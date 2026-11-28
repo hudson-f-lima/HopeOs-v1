@@ -1,5 +1,9 @@
 # Changelog
 
+## Escala, folga e lembretes com o mesmo seletor de datas (D-088)
+- Data especial (folga, férias, bloqueio) e escala em lote: escolha Hoje, Amanhã, Esta semana, Próxima semana, Resto do mês, Próximo mês ou toque no primeiro e no último dia. Dias passados ficam desligados.
+- Lembretes: Hoje, Amanhã ou um toque no dia.
+
 ## Painel: caixa por período (D-088)
 - No Fechamento de caixa, escolha o período como na aba Comandas.
 - Com um dia, tudo continua igual: confira a gaveta e feche o caixa.

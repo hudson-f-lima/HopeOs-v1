@@ -65,6 +65,7 @@ const CASOS = [
   { nome: 'comandas-periodo' },
   { nome: 'estorno-periodo' },
   { nome: 'caixa-periodo' },
+  { nome: 'periodo-escala' },
   { nome: 'gestao-navegacao' },
   { nome: 'gestao-aparencia' },
   { nome: 'checkout-retomada' },

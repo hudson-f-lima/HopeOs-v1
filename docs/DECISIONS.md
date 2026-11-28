@@ -1577,3 +1577,28 @@ Pedido do Platform Owner na missão Kortex Intelligence Dashboard. Implementaç�
     - **Controle negativo:** se "Fechar" não sumir no período, o E2E cai.
   - `caixa.e2e` passou a ler o dia pelo seletor (começa em Hoje).
 - **Achado no caminho:** o checkout recusa preço enviado pela tela (`FRONTEND_FINANCIAL_INPUT_FORBIDDEN`). Isso confirma que o servidor é a fonte do preço; o E2E usa o preço do serviço.
+
+### D-088, parte 3 — Escala em lote, data especial (folga e bloqueio) e Lembretes
+- **Data especial e Escala em lote:** os campos De/Até deram lugar ao seletor para frente.
+  - Atalhos: Hoje, Amanhã, Esta semana (até sábado), Próxima semana (domingo a sábado), Resto do mês, Próximo mês e Personalizado.
+  - Aceita de hoje a 92 dias para frente; ontem fica desligado.
+  - O seletor preenche campos ocultos, que o envio já usava. Por isso o envio ao servidor não mudou.
+  - Tocar num dia do calendário do mês continua abrindo a data especial naquele dia (`definirPeriodo`).
+  - No lote, mudar o período invalida a prévia: o botão "Aplicar" desliga e a prévia some, como acontece ao mudar qualquer outro campo.
+- **Lembretes:** um dia só (`tipo: 'dia'`), com Hoje, Amanhã e Personalizado. No Personalizado, um toque já escolhe o dia, num intervalo de 30 dias para trás e 30 para frente. Abre em Amanhã, como antes.
+- **Componente:** `criarSeletorPeriodo` ganhou:
+  - `tipo: 'dia'`;
+  - `inicial`, para começar num atalho escolhido;
+  - `definirPeriodo`, que marca o atalho com o mesmo intervalo ou o Personalizado, sem consultar.
+  - `htmlCalendario` ganhou `umDia`, que mostra a dica "Toque no dia.".
+- **Verificação:**
+  - Gate `periodo-seletor` subiu para 7 testes:
+    - P06: modo dia, começando em Amanhã; um toque escolhe; 28/10 aceito e 27/10 desligado;
+    - P07: `definirPeriodo` marca Amanhã ou o Personalizado, sem chamar `aoMudar`.
+  - E2E novo `periodo-escala`:
+    - atalhos para frente, ontem desligado, e "Próxima semana" preenche domingo a sábado;
+    - no lote, a prévia habilita "Aplicar", e mudar o período desliga o botão e limpa a prévia;
+    - Lembretes abre em Amanhã, e um toque consulta aquele dia.
+  - **Controle negativo:** sem invalidar a prévia, o E2E cai.
+  - `escalas.e2e` e `lembretes.e2e` passaram a escolher as datas pelo seletor; `agenda-mes` e `agenda-bloqueio` continuam verdes.
+- **Achado no caminho:** um objeto com uma vírgula faltando passou no `node --check` e só quebrou ao carregar o app (o E2E pegou). A checagem de sintaxe passou a importar o módulo.

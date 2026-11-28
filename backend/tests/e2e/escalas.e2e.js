@@ -35,6 +35,18 @@ const slots = (p, prof, data) => p.evaluate(async ([prof, data, serv]) => {
   return api(`/agenda/slots?data=${data}&profissionalId=${prof}&servicoId=${serv}`);
 }, [prof, data, CORTE]);
 
+// D-088, parte 3: as datas vêm do seletor de período (Personalizado + dois toques), como uma pessoa faria.
+async function escolherPeriodo(pg, raiz, de, ate) {
+  await pg.click(`${raiz} [data-atalho="pers"]`);
+  for (const dia of [de, ate]) {
+    for (let i = 0; i < 4 && !(await pg.locator(`${raiz} [data-dia="${dia}"]:not(.fora)`).count()); i++) {
+      const mesVisivel = await pg.$eval(`${raiz} .per-dia:not(.fora)`, b => b.dataset.dia.slice(0, 7));
+      await pg.click(`${raiz} [data-cal-nav="${dia.slice(0, 7) > mesVisivel ? 1 : -1}"]`);
+    }
+    await pg.click(`${raiz} [data-dia="${dia}"]:not(.fora)`);
+  }
+}
+
 (async () => {
   const b = await chromium.launch();
 
@@ -44,13 +56,13 @@ const slots = (p, prof, data) => p.evaluate(async ([prof, data, serv]) => {
   confere('escalas: unidade e profissionais com a semana padrão', await a.locator('#escConteudo .esc-linha').count() >= 3);
   await a.click('#btnEscNovaExcecao'); await a.waitForSelector('#modalEscExcecao:not(.hidden)');
   await a.selectOption('#escExcAlvo', ''); await a.selectOption('#escExcTipo', 'horario');
-  await a.fill('#escExcDe', D); await a.fill('#escExcAte', D);
+  await escolherPeriodo(a, '#escExcPeriodo', D, D);
   await a.fill('#escExcPeriodos .esc-ini', '08:00'); await a.fill('#escExcPeriodos .esc-fim', '18:00');
   await a.fill('#escExcMotivo', 'Mutirão');
   await a.click('#btnEscExcSalvar'); await a.waitForSelector('#modalEscExcecao', { state: 'hidden' });
   await a.click('#btnEscNovaExcecao'); await a.waitForSelector('#modalEscExcecao:not(.hidden)');
   await a.selectOption('#escExcAlvo', PROF_ANA); await a.selectOption('#escExcTipo', 'horario');
-  await a.fill('#escExcDe', D); await a.fill('#escExcAte', D);
+  await escolherPeriodo(a, '#escExcPeriodo', D, D);
   await a.fill('#escExcPeriodos .esc-ini', '14:00'); await a.fill('#escExcPeriodos .esc-fim', '18:00');
   await a.click('#btnEscExcSalvar'); await a.waitForSelector('#modalEscExcecao', { state: 'hidden' });
   await a.waitForSelector('.esc-excecao');
@@ -69,7 +81,7 @@ const slots = (p, prof, data) => p.evaluate(async ([prof, data, serv]) => {
   confere('servidor recusa fora da disponibilidade', fora === 'FORA_DA_DISPONIBILIDADE', fora);
   await a.click('#btnEscNovaExcecao'); await a.waitForSelector('#modalEscExcecao:not(.hidden)');
   await a.selectOption('#escExcAlvo', PROF_ANA); await a.selectOption('#escExcTipo', 'ausencia');
-  await a.fill('#escExcDe', D); await a.fill('#escExcAte', D);
+  await escolherPeriodo(a, '#escExcPeriodo', D, D);
   await a.click('#btnEscExcSalvar'); await a.waitForSelector('#escExcErro:not(.hidden) .esc-conflitos');
   confere('conflito mostrado com o agendamento afetado', /15:00/.test(await a.textContent('#escExcErro')));
   confere('nada gravado sem decisão', !(await db('disponibilidade_excecoes')).some(e => e.tipo === 'ausencia'));
@@ -92,7 +104,7 @@ const slots = (p, prof, data) => p.evaluate(async ([prof, data, serv]) => {
   await a.click('#btnEscLote'); await a.waitForSelector('#modalEscLote:not(.hidden)');
   await a.check(`#escLoteAlvos input[data-lote-alvo="${PROF_ANA}"]`); await a.check(`#escLoteAlvos input[data-lote-alvo="${PROF_BRUNO}"]`);
   await a.selectOption('#escLoteAcao', 'ausencia');
-  await a.fill('#escLoteDe', L); await a.fill('#escLoteAte', L); await a.fill('#escLoteMotivo', 'Treinamento');
+  await escolherPeriodo(a, '#escLotePeriodo', L, L); await a.fill('#escLoteMotivo', 'Treinamento');
   confere('aplicar só depois da prévia', await a.isDisabled('#btnEscLoteAplicar'));
   await a.click('#btnEscLotePrevia'); await a.waitForSelector('#escLotePrevia p');
   const previa = await a.textContent('#escLotePrevia');
@@ -124,7 +136,7 @@ const slots = (p, prof, data) => p.evaluate(async ([prof, data, serv]) => {
   const tiposProf = await p.$$eval('#escExcTipo option', os => os.map(o => o.value));
   confere('profissional: só para si, só bloqueio e ausência', JSON.stringify(alvosProf) === JSON.stringify([PROF_ANA]) && !tiposProf.includes('horario'), `${alvosProf} ${tiposProf}`);
   const amanha2 = add(D, 1);
-  await p.fill('#escExcDe', amanha2); await p.fill('#escExcAte', amanha2);
+  await escolherPeriodo(p, '#escExcPeriodo', amanha2, amanha2);
   await p.selectOption('#escExcTipo', 'bloqueio');
   await p.fill('#escExcPeriodos .esc-ini', '09:00'); await p.fill('#escExcPeriodos .esc-fim', '10:00');
   await p.fill('#escExcMotivo', 'Médico');

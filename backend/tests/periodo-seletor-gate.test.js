@@ -91,6 +91,33 @@ function raizFalsa() {
     assert.doesNotMatch(r.innerHTML, /data-dia="2026-11-27" disabled/, 'hoje vale');
   });
 
+  test('P06 modo dia (Lembretes): começa em Amanhã; um toque escolhe o dia; ±30 dias', () => {
+    const r = raizFalsa(); const chamadas = [];
+    const s = P.criarSeletorPeriodo(r, { tipo: 'dia', inicial: 'amanha', hoje: () => HOJE, aoMudar: x => chamadas.push(x) });
+    assert.deepStrictEqual(P.ATALHOS_POR_TIPO.dia, ['hoje', 'amanha', 'pers']);
+    assert.deepStrictEqual(s.periodo(), { inicio: '2026-11-28', fim: '2026-11-28' });
+    assert.match(r.innerHTML, /data-atalho="amanha"[^>]*aria-pressed="true"/);
+    r.clicar({ atalho: 'pers' });
+    assert.match(r.innerHTML, /Toque no dia\./);
+    r.clicar({ dia: '2026-11-20' });
+    assert.deepStrictEqual(chamadas.pop(), { inicio: '2026-11-20', fim: '2026-11-20' }, 'um toque basta');
+    r.clicar({ calNav: '-1' });
+    assert.match(r.innerHTML, /data-dia="2026-10-27" disabled/, 'mais de 30 dias para trás fica desligado');
+    assert.doesNotMatch(r.innerHTML, /data-dia="2026-10-28" disabled/, '30 dias para trás vale');
+  });
+
+  test('P07 definirPeriodo: marca o atalho que dá o mesmo intervalo ou o Personalizado; não chama aoMudar', () => {
+    const r = raizFalsa(); const chamadas = [];
+    const s = P.criarSeletorPeriodo(r, { tipo: 'futuro', hoje: () => HOJE, aoMudar: x => chamadas.push(x) });
+    s.definirPeriodo({ inicio: '2026-11-28', fim: '2026-11-28' });
+    assert.match(r.innerHTML, /data-atalho="amanha"[^>]*aria-pressed="true"/);
+    s.definirPeriodo({ inicio: '2026-12-10', fim: '2026-12-10' });
+    assert.match(r.innerHTML, /data-atalho="pers"[^>]*aria-pressed="true"/);
+    assert.match(r.innerHTML, /dezembro de 2026/, 'abre no mês do período');
+    assert.deepStrictEqual(s.periodo(), { inicio: '2026-12-10', fim: '2026-12-10' });
+    assert.strictEqual(chamadas.length, 0);
+  });
+
   let ok = 0;
   for (const { n, f } of tests) {
     try { await f(); ok++; console.log(`✓ ${n}`); } catch (err) { console.log(`✗ ${n}\n   ${err.message}`); }
