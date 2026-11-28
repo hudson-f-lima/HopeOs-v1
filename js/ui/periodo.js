@@ -132,3 +132,42 @@ export function criarSeletorPeriodo(raiz, { tipo = 'passado', hoje, aoMudar, rot
     }
   };
 }
+
+// Seletor de mês (D-088, parte 4): Ganhos e Assinantes continuam por mês (a meta é mensal e o pagamento
+// de comissão grava o mês de referência). Atalhos "Este mês" e "Mês anterior"; "Escolher mês" abre a
+// grade do ano (um toque). Meses depois do atual ficam desligados. `aoMudar(mes)` com 'AAAA-MM'.
+export function criarSeletorMes(raiz, { hoje, aoMudar, inicial = null, rotulo = 'Mês' }) {
+  const atual = () => hoje().slice(0, 7);
+  let mes = inicial || atual();
+  let ano = Number(mes.slice(0, 4));
+  let grade = false;
+  const ativo = () => (mes === atual() ? 'mes' : mes === mesSeguinte(atual(), -1) ? 'mesant' : 'escolher');
+  function desenhar() {
+    const a = ativo();
+    const chips = [['mes', 'Este mês'], ['mesant', 'Mês anterior'], ['escolher', 'Escolher mês']]
+      .map(([k, t]) => `<button type="button" class="chip per-atalho${k === a ? ' selected' : ''}" data-mes-atalho="${k}" aria-pressed="${k === a}">${t}</button>`).join('');
+    const [aa, mm] = mes.split('-').map(Number);
+    let g = '';
+    if (grade) {
+      const fimAno = ano >= Number(atual().slice(0, 4));
+      const meses = MESES.map((nome, i) => {
+        const m = `${ano}-${String(i + 1).padStart(2, '0')}`;
+        return `<button type="button" class="per-mes${m === mes ? ' ini fim' : ''}" data-mes="${m}"${m > atual() ? ' disabled' : ''} aria-pressed="${m === mes}" aria-label="${escapeHtml(nome)} de ${ano}">${escapeHtml(nome.slice(0, 3))}</button>`;
+      }).join('');
+      g = `<div class="per-cal" role="group" aria-label="Escolher mês"><div class="per-cal-h"><button type="button" data-ano-nav="-1" aria-label="Ano anterior">‹</button><b>${ano}</b><button type="button" data-ano-nav="1" aria-label="Próximo ano"${fimAno ? ' disabled' : ''}>›</button></div><div class="per-meses">${meses}</div></div>`;
+    }
+    raiz.innerHTML = `<div class="per-atalhos" role="group" aria-label="${escapeHtml(rotulo)}">${chips}</div><p class="per-resumo" role="status">${escapeHtml(MESES[mm - 1])} de ${aa}</p>${g}`;
+  }
+  function definir(m) { mes = m; ano = Number(m.slice(0, 4)); grade = false; desenhar(); aoMudar && aoMudar(mes); }
+  raiz.addEventListener('click', ev => {
+    const b = ev.target.closest && ev.target.closest('[data-mes-atalho], [data-mes], [data-ano-nav]');
+    if (!b || b.disabled || !raiz.contains(b)) return;
+    if (b.dataset.mesAtalho === 'mes') return definir(atual());
+    if (b.dataset.mesAtalho === 'mesant') return definir(mesSeguinte(atual(), -1));
+    if (b.dataset.mesAtalho === 'escolher') { grade = !grade; ano = Number(mes.slice(0, 4)); desenhar(); return; }
+    if (b.dataset.anoNav) { ano += Number(b.dataset.anoNav); desenhar(); return; }
+    if (b.dataset.mes) definir(b.dataset.mes);
+  });
+  desenhar();
+  return { mes: () => mes, definirMes(m) { if (/^\d{4}-\d{2}$/.test(m)) { mes = m; ano = Number(m.slice(0, 4)); desenhar(); } } };
+}

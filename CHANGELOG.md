@@ -1,5 +1,8 @@
 # Changelog
 
+## Ganhos e Assinantes: escolha de mês com atalhos (D-088)
+- Em Metas e ganhos e no Resumo do mês dos Assinantes, escolha "Este mês", "Mês anterior" ou toque em "Escolher mês" e no mês da grade.
+
 ## Escala, folga e lembretes com o mesmo seletor de datas (D-088)
 - Data especial (folga, férias, bloqueio) e escala em lote: escolha Hoje, Amanhã, Esta semana, Próxima semana, Resto do mês, Próximo mês ou toque no primeiro e no último dia. Dias passados ficam desligados.
 - Lembretes: Hoje, Amanhã ou um toque no dia.

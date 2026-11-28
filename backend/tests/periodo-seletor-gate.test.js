@@ -118,6 +118,31 @@ function raizFalsa() {
     assert.strictEqual(chamadas.length, 0);
   });
 
+  test('P08 seletor de mês (Ganhos, Assinantes): atalhos, grade do ano, mês futuro desligado, definirMes', () => {
+    const r = raizFalsa(); const chamadas = [];
+    const s = P.criarSeletorMes(r, { hoje: () => HOJE, aoMudar: m => chamadas.push(m) });
+    assert.strictEqual(s.mes(), '2026-11');
+    assert.match(r.innerHTML, /data-mes-atalho="mes"[^>]*aria-pressed="true"/);
+    assert.match(r.innerHTML, /novembro de 2026/);
+    r.clicar({ mesAtalho: 'mesant' });
+    assert.strictEqual(chamadas.pop(), '2026-10');
+    r.clicar({ mesAtalho: 'escolher' });
+    assert.match(r.innerHTML, /data-mes="2026-12" disabled/, 'mês depois do atual desligado');
+    assert.match(r.innerHTML, /data-mes-atalho="escolher"[^>]*aria-pressed="false"/, 'outubro é o "Mês anterior", não "Escolher"');
+    r.clicar({ anoNav: '-1' });
+    assert.match(r.innerHTML, /<b>2025<\/b>/);
+    r.clicar({ mes: '2025-07' });
+    assert.strictEqual(chamadas.pop(), '2025-07');
+    assert.match(r.innerHTML, /data-mes-atalho="escolher"[^>]*aria-pressed="true"/);
+    assert.doesNotMatch(r.innerHTML, /per-meses/, 'a grade fecha depois de escolher');
+    s.definirMes('2026-11');
+    assert.strictEqual(chamadas.length, 0, 'definirMes não consulta');
+    assert.match(r.innerHTML, /data-mes-atalho="mes"[^>]*aria-pressed="true"/);
+    const r2 = raizFalsa();
+    P.criarSeletorMes(r2, { hoje: () => HOJE, inicial: '2026-10' });
+    assert.match(r2.innerHTML, /data-mes-atalho="mesant"[^>]*aria-pressed="true"/, 'inicial');
+  });
+
   let ok = 0;
   for (const { n, f } of tests) {
     try { await f(); ok++; console.log(`✓ ${n}`); } catch (err) { console.log(`✗ ${n}\n   ${err.message}`); }
