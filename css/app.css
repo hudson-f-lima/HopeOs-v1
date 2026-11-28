@@ -1693,6 +1693,10 @@ body{font-variant-numeric:tabular-nums;}
 .per-atalho{min-height:40px;}
 .aviso-periodo{margin:0 0 8px;padding:8px 10px;border-radius:10px;background:var(--bg-app-light);font-size:13px;color:var(--text-secondary);}
 .aviso-periodo b{color:var(--text-primary);}
+.per-meses{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;}
+.per-mes{min-height:42px;border:1px solid var(--border);border-radius:10px;background:var(--bg-glass-light);color:var(--text-primary);font-size:14px;text-transform:capitalize;cursor:pointer;}
+.per-mes.ini{background:var(--primary);border-color:var(--primary);color:var(--on-primary);font-weight:700;}
+.per-mes:disabled{opacity:.3;cursor:not-allowed;}
 .per-resumo{margin:0;font-size:13px;font-weight:600;color:var(--text-secondary);font-variant-numeric:tabular-nums;}
 .per-cal{border:1px solid var(--border);border-radius:14px;padding:10px;display:flex;flex-direction:column;gap:8px;background:var(--bg-surface);}
 .per-cal-h{display:flex;justify-content:space-between;align-items:center;}

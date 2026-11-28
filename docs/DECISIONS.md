@@ -1602,3 +1602,29 @@ Pedido do Platform Owner na missão Kortex Intelligence Dashboard. Implementaç�
   - **Controle negativo:** sem invalidar a prévia, o E2E cai.
   - `escalas.e2e` e `lembretes.e2e` passaram a escolher as datas pelo seletor; `agenda-mes` e `agenda-bloqueio` continuam verdes.
 - **Achado no caminho:** um objeto com uma vírgula faltando passou no `node --check` e só quebrou ao carregar o app (o E2E pegou). A checagem de sintaxe passou a importar o módulo.
+
+### D-088, parte 4 — Ganhos e Assinantes: escolha de mês (fecha a padronização de datas)
+- **Por que mês, e não período:** a meta é mensal. Além disso, o mês de Ganhos vai como `referenciaMes` no pagamento de comissão.
+- **Componente:** `criarSeletorMes(raiz, { hoje, aoMudar, inicial })` em `periodo.js`.
+  - Atalhos: "Este mês", "Mês anterior" e "Escolher mês". Este último abre a grade do ano, com navegação entre anos; um toque escolhe e a grade fecha.
+  - Meses depois do atual ficam desligados.
+  - Um mês fora dos atalhos marca "Escolher mês".
+  - `definirMes` muda o mês sem consultar.
+- **Ganhos (Metas e ganhos):**
+  - o campo de mês do navegador foi trocado pelo seletor;
+  - o mês vai para o campo oculto `ganhosMes`, que a consulta, o ranking, o desempenho e o pagamento de comissão já usavam, e dispara o mesmo `change`;
+  - o servidor não mudou.
+- **Assinantes, "Resumo do mês":** usa o mesmo seletor. A tela é redesenhada por inteiro, então o seletor é montado de novo a cada desenho, já no mês escolhido.
+- **Com isto, os 7 campos aprovados estão no mesmo componente:** Estornos, Caixa, Escala em lote, Data especial, Lembretes, Ganhos e Assinantes.
+- **Verificação:**
+  - Gate `periodo-seletor`, P08:
+    - atalhos, grade, mês futuro desligado e navegação de ano;
+    - mês fora dos atalhos e grade que fecha;
+    - `definirMes` sem consulta, e `inicial`.
+  - E2E novo `periodo-mes`:
+    - Ganhos abre no mês atual;
+    - "Mês anterior" muda o campo do pagamento e a consulta;
+    - na grade, o mês seguinte fica desligado, e tocar num mês consulta aquele mês;
+    - em Assinantes, "Mês anterior" consulta `/assinaturas/relatorio?mes=` e continua marcado depois de redesenhar.
+  - **Controle negativo:** sem `inicial`, Assinantes volta para "Este mês" ao redesenhar, e o E2E cai.
+  - `metas`, `ganhos`, `assinantes` e `finops` continuam verdes.

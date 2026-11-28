@@ -611,7 +611,8 @@
       <div class="card">
         <h2 class="m-0" id="ganhosTitulo" style="margin-bottom:4px;">Ganhos do mês</h2>
         <p class="body-sm text-tertiary" id="ganhosDescricao" style="margin:0 0 10px;">Comissão e gorjeta de cada comanda fechada.</p>
-        <div class="field"><label for="ganhosMes">Mês</label><input type="month" id="ganhosMes"></div>
+        <div id="ganhosMesSeletor" class="per-seletor" aria-label="Mês dos ganhos"></div>
+        <input type="hidden" id="ganhosMes">
         <div class="field hidden" id="ganhosProfissionalWrap"><label for="ganhosProfissional">Profissional</label><select id="ganhosProfissional"></select></div>
         <p class="body-sm" id="ganhosErro" role="alert" style="color:var(--md-error);margin:0;"></p>
         <div id="ganhosResultado"></div>
