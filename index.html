@@ -1285,9 +1285,9 @@
       <div class="field"><label for="escLoteAcao">O que fazer</label><select id="escLoteAcao"></select></div>
       <div class="field hidden" id="escLoteModeloBox"><label for="escLoteModelo">Modelo</label><select id="escLoteModelo"></select></div>
       <p class="body-sm hidden" id="escLoteDatasAvulsas" aria-live="polite"></p>
-      <div class="esc-datas" id="escLoteDatasBox">
-        <div class="field"><label for="escLoteDe">De</label><input id="escLoteDe" type="date"/></div>
-        <div class="field"><label for="escLoteAte">Até</label><input id="escLoteAte" type="date"/></div>
+      <div id="escLoteDatasBox">
+        <div id="escLotePeriodo" class="per-seletor" aria-label="Período da escala em lote"></div>
+        <input id="escLoteDe" type="hidden"/><input id="escLoteAte" type="hidden"/>
       </div>
       <div class="hidden" id="escLotePeriodosBox">
         <div id="escLotePeriodos"></div>
@@ -1344,10 +1344,8 @@
     <h2 id="escExcTitulo">Data especial</h2>
     <div class="field"><label for="escExcAlvo">Para</label><select id="escExcAlvo"></select></div>
     <div class="field"><label for="escExcTipo">O que acontece</label><select id="escExcTipo"></select></div>
-    <div class="esc-datas">
-      <div class="field"><label for="escExcDe">De</label><input id="escExcDe" type="date"/></div>
-      <div class="field"><label for="escExcAte">Até</label><input id="escExcAte" type="date"/></div>
-    </div>
+    <div id="escExcPeriodo" class="per-seletor" aria-label="Período da data especial"></div>
+    <input id="escExcDe" type="hidden"/><input id="escExcAte" type="hidden"/>
     <div id="escExcPeriodosBox">
       <p class="body-sm text-tertiary hidden" id="escExcDicaFechar">Sem período = o dia inteiro. Com período, fecha só esse trecho.</p>
       <div id="escExcPeriodos"></div>
@@ -1394,7 +1392,8 @@
     <h2 id="lembretesTitulo" class="m-0">Lembretes</h2>
     <button class="btn" type="button" id="btnFecharLembretes" aria-label="Fechar">✕</button>
   </div>
-  <label class="body-sm">Dia <input type="date" id="lembretesData"/></label>
+  <div id="lembretesPeriodo" class="per-seletor" aria-label="Dia dos lembretes"></div>
+  <input type="hidden" id="lembretesData"/>
   <p class="body-sm text-tertiary">Abra o WhatsApp de cada cliente, envie a mensagem pronta e marque "Confirmou" quando a resposta chegar.</p>
   <div id="lembretesConteudo"></div>
 </dialog>

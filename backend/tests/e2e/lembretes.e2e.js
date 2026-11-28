@@ -37,7 +37,7 @@ const legado = (method, path, body) => fetch(`${API}/api${path}`, { method, head
 
   // Hoje: Cliente Teste sem WhatsApp aparece sem link, com o motivo
   const hoje = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
-  await p.fill('#lembretesData', hoje); await p.dispatchEvent('#lembretesData', 'change'); await p.waitForTimeout(900);
+  await p.click('#lembretesPeriodo [data-atalho="hoje"]'); await p.waitForTimeout(900); // D-088: atalho "Hoje" do seletor
   console.log('HOJE:', (await p.textContent('#lembretesConteudo')).replace(/\s+/g, ' ').trim().slice(0, 120));
   console.log('ERROS:', JSON.stringify(errs)); if (errs.length) process.exitCode = 1; // erro de console/página reprova o E2E (CI)
   await b.close();

@@ -21,7 +21,9 @@ export const ROTULOS_ATALHO = {
 };
 export const ATALHOS_POR_TIPO = {
   passado: ['hoje', 'ontem', 'semana', 'mes', 'mesant', 'pers'],
-  futuro: ['hoje', 'amanha', 'semanaToda', 'proxSemana', 'mesResto', 'proxMes', 'pers']
+  futuro: ['hoje', 'amanha', 'semanaToda', 'proxSemana', 'mesResto', 'proxMes', 'pers'],
+  // Um dia só (Lembretes): o calendário escolhe o dia com um toque.
+  dia: ['hoje', 'amanha', 'pers']
 };
 
 export function intervaloDoAtalho(atalho, hoje) {
@@ -46,7 +48,7 @@ export function rotuloPeriodo(inicio, fim) {
 
 // Calendário de um mês ('AAAA-MM'). `escolha` = primeiro toque ainda sem o segundo.
 // `min`/`max` (D-088): datas fora ficam desligadas. Sem eles, vale o de antes: nada depois de hoje.
-export function htmlCalendario(mes, { inicio, fim, escolha, hoje, min = null, max = hoje }) {
+export function htmlCalendario(mes, { inicio, fim, escolha, hoje, min = null, max = hoje, umDia = false }) {
   const [a, m] = mes.split('-').map(Number);
   const prim = paraIso(a, m, 1);
   const comeco = somarDias(prim, -new Date(Date.UTC(a, m - 1, 1)).getUTCDay());
@@ -66,7 +68,7 @@ export function htmlCalendario(mes, { inicio, fim, escolha, hoje, min = null, ma
   return `<div class="per-cal" role="group" aria-label="Escolher período">
     <div class="per-cal-h"><button type="button" data-cal-nav="-1" aria-label="Mês anterior">‹</button><b>${escapeHtml(MESES[m - 1])} de ${a}</b><button type="button" data-cal-nav="1" aria-label="Próximo mês">›</button></div>
     <div class="per-cal-g">${dias}</div>
-    <p class="per-cal-dica" role="status">${escolha ? 'Agora toque no último dia.' : 'Toque no primeiro dia e depois no último.'}</p>
+    <p class="per-cal-dica" role="status">${umDia ? 'Toque no dia.' : escolha ? 'Agora toque no último dia.' : 'Toque no primeiro dia e depois no último.'}</p>
   </div>`;
 }
 
@@ -78,19 +80,23 @@ export function mesSeguinte(mes, n) {
 // Seletor de período reutilizável (D-088): atalhos, resumo e o calendário de dois toques, como o das
 // Comandas. `tipo` escolhe os atalhos e os limites (passado: até hoje; futuro: de hoje a +92 dias).
 // `aoMudar({inicio, fim})` só é chamado quando o intervalo fica completo (o primeiro toque espera o segundo).
-export function criarSeletorPeriodo(raiz, { tipo = 'passado', hoje, aoMudar, rotulo = 'Período' }) {
+// `tipo: 'dia'` (D-088, parte 3): um dia só; o calendário escolhe com um toque, 30 dias para trás e para frente.
+// `inicial`: atalho com que começa (padrão: o primeiro do tipo).
+export function criarSeletorPeriodo(raiz, { tipo = 'passado', hoje, aoMudar, rotulo = 'Período', inicial = null }) {
   const chaves = ATALHOS_POR_TIPO[tipo] || ATALHOS_POR_TIPO.passado;
-  let atalho = chaves[0];
+  let atalho = inicial && chaves.includes(inicial) ? inicial : chaves[0];
   let periodo = intervaloDoAtalho(atalho, hoje());
   let calMes = null;
   let escolha = null;
-  const limites = () => (tipo === 'futuro' ? { min: hoje(), max: somarDias(hoje(), MAX_DIAS_PERIODO - 1) } : { min: null, max: hoje() });
+  const umDia = tipo === 'dia';
+  const limites = () => (tipo === 'futuro' ? { min: hoje(), max: somarDias(hoje(), MAX_DIAS_PERIODO - 1) }
+    : umDia ? { min: somarDias(hoje(), -30), max: somarDias(hoje(), 30) } : { min: null, max: hoje() });
   function desenhar() {
     const chips = chaves.map(k => `<button type="button" class="chip per-atalho${k === atalho ? ' selected' : ''}" data-atalho="${k}" aria-pressed="${k === atalho}">${escapeHtml(ROTULOS_ATALHO[k])}</button>`).join('');
     const n = diasNoIntervalo(periodo.inicio, periodo.fim);
     const resumo = escolha ? 'A partir de ' + rotuloPeriodo(escolha, escolha) + '…' : rotuloPeriodo(periodo.inicio, periodo.fim) + (n > 1 ? ' · ' + n + ' dias' : '');
     const cal = atalho === 'pers'
-      ? htmlCalendario(calMes || periodo.fim.slice(0, 7), { inicio: periodo.inicio, fim: periodo.fim, escolha, hoje: hoje(), ...limites() })
+      ? htmlCalendario(calMes || periodo.fim.slice(0, 7), { inicio: periodo.inicio, fim: periodo.fim, escolha, hoje: hoje(), umDia, ...limites() })
       : '';
     raiz.innerHTML = `<div class="per-atalhos" role="group" aria-label="${escapeHtml(rotulo)}">${chips}</div><p class="per-resumo" role="status">${escapeHtml(resumo)}</p>${cal}`;
   }
@@ -106,6 +112,7 @@ export function criarSeletorPeriodo(raiz, { tipo = 'passado', hoje, aoMudar, rot
     }
     if (b.dataset.calNav) { calMes = mesSeguinte(calMes, Number(b.dataset.calNav)); desenhar(); return; }
     const dia = b.dataset.dia;
+    if (umDia) { definir({ inicio: dia, fim: dia }); return; }
     if (!escolha) { escolha = dia; desenhar(); return; }
     let [ini, fim] = [escolha, dia].sort();
     if (diasNoIntervalo(ini, fim) > MAX_DIAS_PERIODO) fim = somarDias(ini, MAX_DIAS_PERIODO - 1);
@@ -114,6 +121,14 @@ export function criarSeletorPeriodo(raiz, { tipo = 'passado', hoje, aoMudar, rot
   desenhar();
   return {
     periodo: () => ({ ...periodo }),
-    voltarAoInicio() { atalho = chaves[0]; escolha = null; periodo = intervaloDoAtalho(atalho, hoje()); desenhar(); }
+    voltarAoInicio() { atalho = inicial && chaves.includes(inicial) ? inicial : chaves[0]; escolha = null; periodo = intervaloDoAtalho(atalho, hoje()); desenhar(); },
+    // A tela já chega com um período (ex.: tocar num dia do mês abre a folga naquele dia). Marca o atalho
+    // que dá o mesmo intervalo ou "Personalizado" aberto no mês. Não chama aoMudar: quem chama já sabe.
+    definirPeriodo(r) {
+      periodo = { inicio: r.inicio, fim: r.fim || r.inicio }; escolha = null;
+      const igual = chaves.find(k => { const x = intervaloDoAtalho(k, hoje()); return x && x.inicio === periodo.inicio && x.fim === periodo.fim; });
+      atalho = igual || 'pers'; calMes = periodo.fim.slice(0, 7);
+      desenhar();
+    }
   };
 }
