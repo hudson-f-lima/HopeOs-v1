@@ -1,5 +1,8 @@
 # Changelog
 
+## Ritmo do dia: meta do dia, já na agenda e quanto falta (D-094, parte 1)
+- Novo cálculo no servidor, ainda sem tela: com a meta do mês cadastrada, mostra a meta do dia, o que já foi feito, o que já está na agenda e quanto falta (e quanto por cliente que ainda vem). Vale para o salão e para cada profissional com meta. É uma estimativa e só aparece para quem vê o financeiro. Sem meta, diz "Cadastre a meta do mês".
+
 ## Ganhos e Assinantes: escolha de mês com atalhos (D-088)
 - Em Metas e ganhos e no Resumo do mês dos Assinantes, escolha "Este mês", "Mês anterior" ou toque em "Escolher mês" e no mês da grade.
 

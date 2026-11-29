@@ -12,6 +12,7 @@ const { addDays, daysBetween } = require('../engines/insights/retention');
 const { FIDELIDADE_JANELA_DIAS } = require('../engines/insights/piloto');
 const { computeDesempenhoSalao } = require('../engines/insights/desempenhoSalao');
 const { computeCockpit } = require('../engines/insights/cockpit');
+const { computeRitmoDia } = require('../engines/insights/ritmoDia');
 const { CAMPOS_AGENDA_PRODUCAO, CAMPOS_COMANDA_PRODUCAO, CAMPOS_ITEM_PRODUCAO } = require('../engines/insights/eventosProducao');
 const { carregarVinculosDeProducao } = require('../repositories/producaoPeriodo');
 const { SupabaseRepository } = require('../repositories/SupabaseRepository');
@@ -72,6 +73,43 @@ router.get('/cockpit/desempenho', authorize('painel:financeiro'), async (req, re
     const data = computeDesempenhoSalao({ inicio, fim, producao: { ...producao, comandoItens }, comandos, agendamentos, estornos, profissionais, empresa: empresa || {}, comandoItens, estornoItens });
     if (mes !== undefined) data.periodoPredefinido = mes;
     res.json({ ok: true, data });
+  } catch (err) { next(err); }
+});
+
+// Ritmo do dia (D-094): meta do dia derivada da meta do mês, o que já foi feito e o que já está na
+// agenda. Só leitura; só o mês da data e o dia da agenda são lidos. Padrão: hoje no fuso do salão.
+router.get('/cockpit/ritmo', authorize('painel:financeiro'), async (req, res, next) => {
+  try {
+    const agora = agoraNoFuso(env.APP_TIMEZONE, clock.agora());
+    const data = dataValida(req.query.data ?? agora.data, 'data');
+    // Hoje: a hora real. Dia passado: o dia já acabou. Dia futuro: ainda nada começou.
+    const agoraMinuto = data === agora.data ? agora.minuto : (data < agora.data ? 1440 : 0);
+    const mes = data.slice(0, 7);
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    const f = { empresa_id: repo.empresaId };
+    const periodo = { inicio: `${mes}-01`, fim: data, ordem: 'id' };
+    const [comandos, estornos, metas, agendamentos, profissionais, empresa] = await Promise.all([
+      repo.list('comandos', f, { ...periodo, campos: CAMPOS_COMANDA_PRODUCAO + ',itens_liquidos_centavos' }),
+      repo.list('comanda_estornos', f, { ...periodo, campos: 'id,data,comando_id,itens_centavos' }),
+      repo.list('metas', { ...f, mes }, { campos: 'profissional_id,mes,tipo,valor_alvo' }),
+      repo.list('agendamentos', f, { inicio: data, fim: data, ordem: 'id', campos: 'id,data,horario,status,profissional_id,servico_id,cliente_id,valor_centavos' }),
+      repo.list('profissionais', f, { ordem: 'id', campos: 'id,nome,ativo,overrides,horario,escala_publicada_em' }),
+      repo.empresaComDisponibilidade()
+    ]);
+    const comMeta = new Set(metas.filter(m => m.tipo === 'faturamento' || m.tipo === 'produtos').map(m => m.profissional_id));
+    const idsServico = [...new Set(agendamentos.map(a => a.servico_id).filter(Boolean))];
+    const idsVenda = comandos.map(c => c.id);
+    const idsEstornadas = estornos.map(e => e.comando_id);
+    // Itens só quando algum profissional tem meta (é a única conta que precisa deles).
+    const [servicos, comandoItens, estornoItens] = await Promise.all([
+      idsServico.length ? repo.list('servicos', f, { ids: idsServico, campos: 'id,valor_centavos' }) : [],
+      comMeta.size ? repo.listDasComandas('comando_itens', idsVenda.concat(idsEstornadas), 'id,comando_id,tipo,profissional_id,valor_liquido_centavos') : [],
+      comMeta.size ? repo.listDasComandas('comanda_estorno_itens', idsEstornadas, 'estorno_id,comando_item_id,valor_liquido_centavos') : []
+    ]);
+    res.json({ ok: true, data: computeRitmoDia({
+      hoje: data, agoraMinuto, empresaId: repo.empresaId, comandos, estornos, metas, agendamentos, profissionais, servicos,
+      empresa: empresa || {}, comandoItens, estornoItens
+    }) });
   } catch (err) { next(err); }
 });
 

@@ -276,6 +276,9 @@ Na remarcação pela equipe, `novaDuracaoMin` (opcional, inteiro de 10 a 480; fo
 
 Com `GET /api/dashboard?visao=painel`, a gestão recebe apenas `paymentsByMethod` e `finance.repassesPorProfissional`. Os dois agregados incluem os ajustes de estornos e gorjetas do modelo financeiro. A chamada sem o parâmetro continua disponível para clientes anteriores. O formato operacional da recepção segue `{kpis:{realizadosPct}}` nos dois casos.
 
+## Ritmo do dia (D-094)
+`GET /api/cockpit/ritmo?data=YYYY-MM-DD` exige `painel:financeiro` (recepção e profissional recebem 403). Padrão: hoje no fuso do salão; `data` inválida recebe 422 `INVALID_DATE`. Só leitura, estimativa. `data` é `{ data, mes, estimativa: true, salao, profissionais[] }`. `salao` e cada item de `profissionais` (só quem tem meta de faturamento ou produtos no mês) trazem `meta`, `motivo`, `nota` e `fonteDias` (`'escala'` ou `'expediente'`). `meta` é `{ metaMesCentavos, realizadoAteOntemCentavos, diasRestantes, metaDiaCentavos, feitoHojeCentavos, jaNaAgendaCentavos, faltaCentavos, clientesRestantesHoje, faltaPorClienteCentavos|null, estimativa: true }`, ou `null` sem meta, com `motivo: 'Cadastre a meta do mês'`. Regras em `DECISIONS.md` (D-094).
+
 ## Desempenho do salão (D-070)
 
 `GET /api/cockpit/desempenho?inicio=YYYY-MM-DD&fim=YYYY-MM-DD` exige `painel:financeiro`. As duas datas são inclusivas. Por padrão, o fim é hoje no fuso configurado do salão, e o início é o primeiro dia do mês do fim. Intervalos invertidos, futuros ou acima de 366 dias recebem 422.
