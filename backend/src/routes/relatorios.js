@@ -7,6 +7,7 @@ const express = require('express');
 const { createAppError } = require('../errors');
 const { authorize, assertOwn } = require('../auth/rbac');
 const { computeGanhos, listServicosPrestados } = require('../engines/insights/ganhos');
+const { computeGanhosLinhas } = require('../engines/insights/ganhosLinhas');
 const { SupabaseRepository } = require('../repositories/SupabaseRepository');
 
 const router = express.Router();
@@ -25,14 +26,17 @@ router.get('/relatorios/meus-ganhos', authorize('ganhos:ver'), async (req, res, 
     assertOwn(req, profissionalId);
     const repo = new SupabaseRepository(req.auth.empresa_id);
     const filtro = { empresa_id: repo.empresaId };
-    const [profissionais, comandos, comandoItens, gorjetas, estornos, estornoItens, estornoGorjetas] = await Promise.all([
+    const [profissionais, comandos, comandoItens, gorjetas, estornos, estornoItens, estornoGorjetas, pagamentos] = await Promise.all([
       repo.list('profissionais', { ...filtro, id: profissionalId }), repo.list('comandos', filtro), repo.list('comando_itens', filtro), repo.list('comando_gorjetas', filtro),
-      repo.list('comanda_estornos', filtro), repo.list('comanda_estorno_itens', filtro), repo.list('comanda_estorno_gorjetas', filtro)
+      repo.list('comanda_estornos', filtro), repo.list('comanda_estorno_itens', filtro), repo.list('comanda_estorno_gorjetas', filtro),
+      repo.list('comissao_pagamentos', { ...filtro, profissional_id: profissionalId })
     ]);
     // Profissional de outra empresa (ou inexistente) = 404: não confirma que o id existe.
     if (!profissionais[0]) throw createAppError('PROFESSIONAL_NOT_FOUND', 'Profissional não encontrado.', 404);
     const assinatura = await require('../services/AssinaturaDados').dadosDeAssinatura(repo);
-    res.json({ ok: true, data: { ...computeGanhos({ comandos, comandoItens, gorjetas, estornos, estornoItens, estornoGorjetas, profissionalId, mes, assinatura }), nome: profissionais[0].nome } });
+    // D-095: as coleções são lidas uma vez; o mês, o anterior e a evolução são filtrados em memória.
+    const colecoes = { comandos, comandoItens, gorjetas, estornos, estornoItens, estornoGorjetas };
+    res.json({ ok: true, data: { ...computeGanhos({ ...colecoes, profissionalId, mes, assinatura }), ...computeGanhosLinhas({ ...colecoes, pagamentos, assinatura, profissionalId, mes }), nome: profissionais[0].nome } });
   } catch (err) { next(err); }
 });
 

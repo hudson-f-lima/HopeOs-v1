@@ -258,6 +258,7 @@ Na remarcação pela equipe, `novaDuracaoMin` (opcional, inteiro de 10 a 480; fo
   - RBAC `ganhos:ver`: admin, gestor e profissional. Profissional: escopo próprio, `profissionalId` da query é ignorado. Gestão: `profissionalId` obrigatório (422 `PROFESSIONAL_REQUIRED`); de outra empresa ou inexistente → 404 `PROFESSIONAL_NOT_FOUND`.
   - Devolve `{mes, profissionalId, nome, atendimentos, valorServicosCentavos, comissaoCentavos, gorjetaLiquidaCentavos, estornos:{quantidade, comissaoCentavos, gorjetaCentavos}, totalCentavos, porDia:[{data, atendimentos, comissaoCentavos, gorjetaCentavos}]}`.
   - Estorno entra no mês do estorno. Só leitura: não há registro de pagamento de comissão.
+  - **D-095:** a mesma resposta traz também `linhas[]` (`servicos`, `produtos`, `assinatura`, `gorjetas`, `estornos`; e `vales`, `pagamentos`, `estornoPagamentos` como valores negativos/positivos do mês), `liquidoCentavos`, `aLiberar` (assinatura prevista, fora do total), `anterior` (mês anterior com as mesmas linhas), `variacaoTotal`, `evolucao` (3 meses fechados antes do escolhido), `saldo` e `etapas` (`aberto`, `pago`). Sem mês anterior com dados, `variacao` é `null`. Detalhe na D-095.
 - **`GET /api/relatorios/servicos-prestados?mes=YYYY-MM`** (D-016)
   - RBAC `painel:financeiro`. Devolve `{mes, linhas:[{data, lancamento:'venda'|'estorno', comandaId, tipo, descricao, profissional, quantidade, valorCentavos, cotaParteProfissionalCentavos, cotaParteSalaoCentavos}], totais}`. Estornos são linhas negativas. Sem dado de cliente.
 - **`X-Request-Id`** (D-016): cabeçalho em toda resposta; em erro 5xx também em `error.requestId`.
@@ -276,9 +277,14 @@ Na remarcação pela equipe, `novaDuracaoMin` (opcional, inteiro de 10 a 480; fo
 
 Com `GET /api/dashboard?visao=painel`, a gestão recebe apenas `paymentsByMethod` e `finance.repassesPorProfissional`. Os dois agregados incluem os ajustes de estornos e gorjetas do modelo financeiro. A chamada sem o parâmetro continua disponível para clientes anteriores. O formato operacional da recepção segue `{kpis:{realizadosPct}}` nos dois casos.
 
+## Ritmo do dia (D-094)
+`GET /api/cockpit/ritmo?data=YYYY-MM-DD` exige `painel:financeiro` (recepção e profissional recebem 403). Padrão: hoje no fuso do salão; `data` inválida recebe 422 `INVALID_DATE`. Só leitura, estimativa. `data` é `{ data, mes, estimativa: true, salao, profissionais[] }`. `salao` e cada item de `profissionais` (só quem tem meta de faturamento ou produtos no mês) trazem `meta`, `motivo`, `nota` e `fonteDias` (`'escala'` ou `'expediente'`). `meta` é `{ metaMesCentavos, realizadoAteOntemCentavos, diasRestantes, metaDiaCentavos, feitoHojeCentavos, jaNaAgendaCentavos, faltaCentavos, clientesRestantesHoje, faltaPorClienteCentavos|null, estimativa: true }`, ou `null` sem meta, com `motivo: 'Cadastre a meta do mês'`. Regras em `DECISIONS.md` (D-094).
+
 ## Desempenho do salão (D-070)
 
 `GET /api/cockpit/desempenho?inicio=YYYY-MM-DD&fim=YYYY-MM-DD` exige `painel:financeiro`. As duas datas são inclusivas. Por padrão, o fim é hoje no fuso configurado do salão, e o início é o primeiro dia do mês do fim. Intervalos invertidos, futuros ou acima de 366 dias recebem 422.
+
+`GET /api/cockpit/composicao?mes=AAAA-MM` (D-091) exige `painel:financeiro`; só leitura. Sem `mes`, usa o mês atual no fuso do salão; mês inválido ou depois do atual recebe 422 `INVALID_MONTH`. Resposta: `{ mes, mesAnterior, salao{assinaturaCentavos, avulsoCentavos, produtosCentavos, totalCentavos, assinaturaBrutaCentavos, assinaturaTaxaCentavos, cobrancasPagas, cobrancasFormaDesconhecida, naoAtribuidoCentavos, conciliacaoCockpit{receitaCockpitCentavos, avulsoMaisProdutosCentavos, diferencaCentavos, nota}}, profissionais[{profissionalId, nome, assinaturaAtribuidaCentavos, avulsoCentavos, produtosCentavos, totalCentavos, comandas, ticketMedioCentavos, faixa:'abaixo'|'perto'|'no_alvo'|'sem_dado', percentualDoAlvo|null}], alvo{centavos|null, baseMes, n, motivo|null} }`. Definições em `METRICAS_DASHBOARD.md` (`financeiro.composicao_receita`, `comercial.ticket_alvo`).
 
 O objeto `data` contém `inicio`, `fim`, `faturamentoCentavos`, `comandas`, `ticketMedioCentavos`, `visitasIdentificadas`, `atendimentosSemCliente`, `produtosUnidades`, `minutosOcupados`, `minutosDisponiveis`, os indicadores de ocupação realizada descritos abaixo, `estornosVendasAnterioresCentavos` (D-071: estornos de vendas de outros períodos, fora do ticket), `clientesIdentificados`, `clientesFieis`, `parteSalaoServicosCentavos`, `parteSalaoServicosPorHoraCentavos` e `resultadoFinanceiro`. O ticket e a parte por hora retornam `null` quando o denominador é zero. A capacidade usa a escala disponível para consulta e os status do motor de ocupação. Não há fotografia imutável da escala histórica.
 
@@ -287,6 +293,8 @@ No Desempenho (D-072), `mes=atual` cobre o dia 1 até hoje, e `mes=anterior` cob
 No Cockpit, cada linha de `ocupacao.porDia` expõe também `preenchimentoGradePct` realizado e os minutos de diagnóstico do período. A chave anterior `ocupacaoPct` continua representando o preenchimento da grade de compromissos.
 
 Em `GET /api/insights/retention`, `painel:operacional` dá acesso aos dados operacionais. Segmentação, candidatos de assinatura e prioridade econômica exigem `painel:financeiro`. A projeção de WhatsApp exige a permissão específica de contato. O backend deriva o escopo da sessão.
+
+`GET /api/insights/oportunidades` (D-090): `painel:operacional`; devolve `{ hoje, recompra, semHorario }`. `recompra[]`: `clienteId`, `clienteNome`, `horario`, `profissionalId`, `profissionalNome`, `produtoId`, `produtoNome`, `diasDesdeUltimaCompra`, `intervaloDias`, `origemIntervalo` (`cliente` ou `salao`). `semHorario[]`: `clienteId`, `nome`, `diasDesdeUltima`, `intervaloMedianoDias`, `risco`. Com `painel:financeiro` acrescenta `precoAtualCentavos` em cada recompra, `somaEstimadaCentavos` com `estimativa: true` na raiz e `valor180dCentavos`/`prioridade` em `semHorario`. `whatsapp` em `semHorario` só com `clientes:contato`. Histórico de compras de 365 dias; `empresa_id` só da sessão.
 
 ### Indicadores de ocupação (D-071)
 

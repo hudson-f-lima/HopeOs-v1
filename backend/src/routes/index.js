@@ -1308,6 +1308,19 @@ router.get('/insights/retention', authorize('painel:operacional'), async (req, r
   } catch (err) { next(err); }
 });
 
+// Oportunidades de hoje (D-090): recompra vencida de quem vem hoje e atrasados sem horário. Só leitura.
+// Preço e soma só com painel:financeiro; WhatsApp só com clientes:contato; tenant só de req.auth.
+router.get('/insights/oportunidades', authorize('painel:operacional'), async (req, res, next) => {
+  try {
+    const service = new RetentionService(req.auth.empresa_id);
+    const data = await service.loadOportunidadesHoje({
+      financeiro: pode(req.auth, 'painel:financeiro'),
+      contato: pode(req.auth, 'clientes:contato')
+    });
+    res.json({ ok: true, data });
+  } catch (err) { next(err); }
+});
+
 router.get('/insights/clients/:id/reliability', authorize('painel:operacional'), async (req, res, next) => {
   try {
     const id = validateUUID(req.params.id, 'id');

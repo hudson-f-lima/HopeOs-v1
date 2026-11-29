@@ -12,6 +12,9 @@ const { addDays, daysBetween } = require('../engines/insights/retention');
 const { FIDELIDADE_JANELA_DIAS } = require('../engines/insights/piloto');
 const { computeDesempenhoSalao } = require('../engines/insights/desempenhoSalao');
 const { computeCockpit } = require('../engines/insights/cockpit');
+const { computeComposicaoReceita } = require('../engines/insights/composicaoReceita');
+const { mesesAnteriores } = require('../engines/insights/gamificacao');
+const { computeRitmoDia } = require('../engines/insights/ritmoDia');
 const { CAMPOS_AGENDA_PRODUCAO, CAMPOS_COMANDA_PRODUCAO, CAMPOS_ITEM_PRODUCAO } = require('../engines/insights/eventosProducao');
 const { carregarVinculosDeProducao } = require('../repositories/producaoPeriodo');
 const { SupabaseRepository } = require('../repositories/SupabaseRepository');
@@ -72,6 +75,83 @@ router.get('/cockpit/desempenho', authorize('painel:financeiro'), async (req, re
     const data = computeDesempenhoSalao({ inicio, fim, producao: { ...producao, comandoItens }, comandos, agendamentos, estornos, profissionais, empresa: empresa || {}, comandoItens, estornoItens });
     if (mes !== undefined) data.periodoPredefinido = mes;
     res.json({ ok: true, data });
+  } catch (err) { next(err); }
+});
+
+// Composição da receita do mês (assinatura / avulso / produtos) e ticket médio contra o alvo (D-091).
+// O alvo vem do mês anterior, então a consulta pega os dois meses; só as colunas que o motor lê.
+router.get('/cockpit/composicao', authorize('painel:financeiro'), async (req, res, next) => {
+  try {
+    const hoje = agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data;
+    const mes = req.query.mes === undefined ? hoje.slice(0, 7) : String(req.query.mes);
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(mes) || mes > hoje.slice(0, 7)) {
+      throw createAppError('INVALID_MONTH', 'mes deve ser AAAA-MM, até o mês atual.', 422);
+    }
+    const anterior = mesesAnteriores(mes, 1)[0];
+    const inicio = `${anterior}-01`;
+    const fim = new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 0)).toISOString().slice(0, 10);
+    // Tenant só do token; empresa_id de query ou corpo é ignorado.
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    const filtro = { empresa_id: repo.empresaId };
+    const [comandos, estornos, profissionais, planos, assinaturas, cobrancas, usos, usosEstornos, formasPagamento] = await Promise.all([
+      repo.list('comandos', filtro, { inicio, fim, ordem: 'id', campos: 'id,data,status,itens_liquidos_centavos' }),
+      repo.list('comanda_estornos', filtro, { inicio, fim, ordem: 'id', campos: 'id,data,comando_id,itens_centavos' }),
+      repo.list('profissionais', filtro, { ordem: 'id', campos: 'id,nome,ativo' }),
+      repo.list('assinatura_planos', filtro, { ordem: 'id', campos: 'id,nome,periodicidade,comissao_regra,comissao_percentual,comissao_fixa_centavos' }),
+      repo.list('assinaturas', filtro, { ordem: 'id', campos: 'id,plano_id,cliente_id,inicio' }),
+      // Só as cobranças pagas e os usos cobertos entram na conta; o uso do ciclo pode ser de meses antes (plano anual).
+      repo.list('assinatura_cobrancas', { ...filtro, estado: 'paga' }, { ordem: 'id', campos: 'id,assinatura_id,ciclo_inicio,estado,pago_em,valor_centavos,forma' }),
+      repo.list('assinatura_usos', { ...filtro, tipo: 'coberto' }, { ordem: 'id', campos: 'id,assinatura_id,ciclo_inicio,tipo,profissional_id' }),
+      repo.list('assinatura_usos_estornos', filtro, { ordem: 'id', campos: 'id,uso_id' }),
+      repo.list('formas_pagamento', filtro, { campos: 'code,taxa_pct,taxa_fixa_centavos,dias_recebimento' })
+    ]);
+    // O estorno do mês pode ser de uma venda anterior: o tipo e o profissional vêm do item original.
+    const idsDasComandas = [...new Set(comandos.map(c => c.id).concat(estornos.map(e => e.comando_id)))];
+    const [comandoItens, estornoItens] = await Promise.all([
+      repo.listDasComandas('comando_itens', idsDasComandas, 'id,comando_id,tipo,profissional_id,quantidade,valor_liquido_centavos'),
+      repo.listDasComandas('comanda_estorno_itens', estornos.map(e => e.comando_id), 'estorno_id,comando_item_id,quantidade,valor_liquido_centavos')
+    ]);
+    res.json({ ok: true, data: computeComposicaoReceita({
+      mes, comandos, estornos, comandoItens, estornoItens, profissionais,
+      assinatura: { planos, assinaturas, cobrancas, usos, usosEstornos, formasPagamento, hoje }
+    }) });
+  } catch (err) { next(err); }
+});
+
+// Ritmo do dia (D-094): meta do dia derivada da meta do mês, o que já foi feito e o que já está na
+// agenda. Só leitura; só o mês da data e o dia da agenda são lidos. Padrão: hoje no fuso do salão.
+router.get('/cockpit/ritmo', authorize('painel:financeiro'), async (req, res, next) => {
+  try {
+    const agora = agoraNoFuso(env.APP_TIMEZONE, clock.agora());
+    const data = dataValida(req.query.data ?? agora.data, 'data');
+    // Hoje: a hora real. Dia passado: o dia já acabou. Dia futuro: ainda nada começou.
+    const agoraMinuto = data === agora.data ? agora.minuto : (data < agora.data ? 1440 : 0);
+    const mes = data.slice(0, 7);
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    const f = { empresa_id: repo.empresaId };
+    const periodo = { inicio: `${mes}-01`, fim: data, ordem: 'id' };
+    const [comandos, estornos, metas, agendamentos, profissionais, empresa] = await Promise.all([
+      repo.list('comandos', f, { ...periodo, campos: CAMPOS_COMANDA_PRODUCAO + ',itens_liquidos_centavos' }),
+      repo.list('comanda_estornos', f, { ...periodo, campos: 'id,data,comando_id,itens_centavos' }),
+      repo.list('metas', { ...f, mes }, { campos: 'profissional_id,mes,tipo,valor_alvo' }),
+      repo.list('agendamentos', f, { inicio: data, fim: data, ordem: 'id', campos: 'id,data,horario,status,profissional_id,servico_id,cliente_id,valor_centavos' }),
+      repo.list('profissionais', f, { ordem: 'id', campos: 'id,nome,ativo,overrides,horario,escala_publicada_em' }),
+      repo.empresaComDisponibilidade()
+    ]);
+    const comMeta = new Set(metas.filter(m => m.tipo === 'faturamento' || m.tipo === 'produtos').map(m => m.profissional_id));
+    const idsServico = [...new Set(agendamentos.map(a => a.servico_id).filter(Boolean))];
+    const idsVenda = comandos.map(c => c.id);
+    const idsEstornadas = estornos.map(e => e.comando_id);
+    // Itens só quando algum profissional tem meta (é a única conta que precisa deles).
+    const [servicos, comandoItens, estornoItens] = await Promise.all([
+      idsServico.length ? repo.list('servicos', f, { ids: idsServico, campos: 'id,valor_centavos' }) : [],
+      comMeta.size ? repo.listDasComandas('comando_itens', idsVenda.concat(idsEstornadas), 'id,comando_id,tipo,profissional_id,valor_liquido_centavos') : [],
+      comMeta.size ? repo.listDasComandas('comanda_estorno_itens', idsEstornadas, 'estorno_id,comando_item_id,valor_liquido_centavos') : []
+    ]);
+    res.json({ ok: true, data: computeRitmoDia({
+      hoje: data, agoraMinuto, empresaId: repo.empresaId, comandos, estornos, metas, agendamentos, profissionais, servicos,
+      empresa: empresa || {}, comandoItens, estornoItens
+    }) });
   } catch (err) { next(err); }
 });
 
