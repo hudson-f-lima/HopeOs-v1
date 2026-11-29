@@ -2042,3 +2042,83 @@ Pedido do Platform Owner na missão Kortex Intelligence Dashboard. Implementaç�
     - `painel-periodo`: o resumo entra na lista do que é de hoje e não pode ser buscado de novo ao trocar o período.
   - **Suíte E2E inteira, com a trava:** 68/68 verdes.
 - **Limitações:** ambiente local, com banco em memória para o tempo de tela e Postgres local só para o custo das consultas. Não é produção: rede, PostgREST e tamanho do plano do Supabase seguem **DESCONHECIDOS**. Sem cache no servidor, sem migration, sem índice e sem SQL em produção.
+
+## D-097 — A ocupação lê as comandas fora do período uma vez só (sem migration)
+- **Pedido:** Platform Owner aprovou a opção A da D-096: ler as comandas fora do período uma vez só e resolver o vínculo em memória. A regra de vínculo da D-071 (recibo, PK estável, heurística) não muda. Muda só a forma de leitura.
+- **O que cada `ilike` fazia (código até 3285f06, `producaoPeriodo.js` + `SupabaseRepository.list`):**
+  - Quem chama: a ocupação (`InsightsService.loadOccupancyInsights`) e o Desempenho do salão (`GET /cockpit/desempenho`), por `carregarVinculosDeProducao`. O `/cockpit` não passa por aqui: ele lê as tabelas inteiras.
+  - Os vínculos são as agendas concluídas ou fechadas da janela, as longas da véspera e as que algum recibo da janela cita. Cada vínculo tem o id da agenda e a PK estável do checkout (`comandoIdDoAgendamento`, UUIDv8).
+  - Em lotes de 40 vínculos, em sequência, uma consulta a `comandos` com:
+    - `snapshot->request->raw->>agendamentoId ilike '%<id da agenda>%'` para cada vínculo (40 termos). É substring sem diferença de caixa, porque recibos antigos guardaram o id com espaços e maiúsculas;
+    - `OR id in (<as 40 PKs estáveis>)`;
+    - **janela:** `data < início OR data > fim` do período carregado, ou seja, **todo o histórico fora do período**, sem limite de data;
+    - ordem por `id`. Quem chama guarda a primeira cópia de cada comanda, então a ordem dos lotes decide a ordem final.
+  - Atalho: com mais de 40 vínculos, uma leitura de 50 comandas fora do período. Se vinham menos de 50, o casamento era em memória, por identidade exata (`idAgendaDoRecibo`), sem lotes.
+  - O motor (`eventosDeProducao`) confere a identidade exata depois. O `ilike` só trazia candidatas.
+  - O outro `ilike` do repositório (`temComandaDoAgendamento`, uma linha com `limit 1`, usado no checkout) não é da ocupação e não mudou.
+- **Como ficou (`recibosForaDoPeriodo`):**
+  - **Uma leitura** de `comandos` com a mesma janela (`foraPeriodo`), a mesma ordem por `id` e só duas colunas: `id` e a projeção do vínculo (`agendamento_checkout:snapshot->request->raw->agendamentoId::text`). São cerca de 110 bytes por linha.
+  - **Resolução em memória com `Map`:** o texto que o `->>` devolveria é refeito a partir da projeção. Para cada comanda, cada trecho do texto (em minúsculas) do tamanho de um id pedido é procurado num `Map` id → lotes, e a PK é procurada num `Map` PK → lotes. É a mesma substring sem caixa do `ilike`: os ids são UUID do banco, só hexadecimal e hífen, sem curinga `%` ou `_`. JSON null e campo ausente não casam, como no SQL.
+  - A comanda entra em cada lote que a teria devolvido, na ordem da leitura. Os lotes são concatenados na ordem de antes.
+  - O atalho de menos de 50 comandas com mais de 40 vínculos continua com identidade exata, como antes.
+  - As colunas completas (`CAMPOS_COMANDA_PRODUCAO`) só das comandas escolhidas, pela PK, em lotes de 40 (`ids`). Normalmente são poucas ou nenhuma.
+  - Sem vínculo nenhum, nenhuma leitura, como antes.
+  - **Teto:** 20.000 linhas, ou 20 páginas de 1.000 (cerca de 2,2 MB). Acima disso, volta para a leitura em lotes de antes, com o mesmo resultado e o custo antigo. Assim, o volume lido pela leitura única nunca passa do teto.
+  - **Pior caso:**
+    - até o teto: 20 páginas sequenciais, cerca de 2,2 MB, mais as PKs escolhidas;
+    - acima do teto: as 20 páginas descartadas **mais** os lotes antigos. Medido abaixo: +10% sobre o custo de antes. Para esses salões, a correção real continua sendo o índice de expressão da proposta DRAFT da D-096 (migration 029, não autorizada).
+  - `memoryBackend` (só dev e testes): o filtro `vinculosAgenda` passa a imitar o `ilike` de substring, em vez da igualdade exata. Fica fiel ao Postgres no caminho de reserva.
+  - Sem migration, índice, RPC, SQL em produção ou cache no servidor. `SupabaseRepository` não mudou. Nenhum arquivo da PWA mudou e o `CACHE_NAME` também não.
+- **Equivalência (gate novo `ocupacao-leitura`, 5 testes `node:test`):**
+  - **Fixture** `tests/ocupacao-leitura-fixture.js`, com sementes 97 e 98: 4.981 agendamentos e 4.165 comandas em 400 dias, mais uma "loja nova" com 33 dias. Inclui:
+    - recibo com `agendamentoId` exato, com maiúsculas e espaços, com texto em volta (`ag:<id>`, que o `ilike` traz e o motor não une), com número, com JSON null (avulsa) e sem o campo (legado, heurística);
+    - PK estável com e sem `agendamentoId`;
+    - fechamento antes e depois do período ligado a agenda dentro dele, e dois recibos para a mesma agenda;
+    - estorno total e parcial, comanda aberta ou cancelada, agendamento cancelado e no-show com recibo;
+    - atendimento longo da véspera e outra empresa com os mesmos ids no snapshot.
+  - **`list` fiel ao PostgREST** no banco em memória: ordem por `id`, `ilike` de substring, `limite` e projeção.
+  - **L01:** ocupação (5 períodos) e Desempenho do salão (3 períodos), nas duas fixtures, dão o **mesmo sha256** que o código anterior. As impressões foram gravadas rodando o commit 3285f06 sobre a mesma fixture. Vale com o teto normal e com teto 10, que força o caminho de reserva.
+  - **L02:** `carregarVinculosDeProducao` dá as mesmas agendas e comandas, **na mesma ordem**, que a versão anterior copiada no teste. São 42 comparações: 2 fixtures × 7 períodos × tetos 20.000, 200 e 0. Nada de outra empresa.
+  - **L03:** a fixture traz de fato, de fora do período, recibo exato, com caixa e espaços, com substring, PK estável sem snapshot, depois e antes do período, comanda não fechada e comanda estornada.
+  - **L04 (leituras):**
+    - antes, o mês fazia vários lotes com `ilike`; agora faz uma leitura e nenhum filtro no snapshot;
+    - com teto 10, faz os mesmos lotes de antes;
+    - a loja nova usa o atalho;
+    - um período sem atendimento concluído não lê comandas.
+  - **L05, controles negativos:**
+    - a leitura em ordem invertida dá as mesmas comandas em outra ordem, e a impressão muda;
+    - tirar da leitura um recibo de fora do período muda a ocupação de outubro;
+    - mudar esse recibo na fixture também muda.
+  - Medição de equivalência também no Postgres local: o sha256 da resposta da ocupação é igual antes e depois nas três empresas medidas.
+- **Medição antes e depois.** "Antes" é o commit 3285f06 (D-096); "depois" é este código. Mesma máquina e mesma sessão.
+  - **Postgres local** (`hopeos_d096_medicao`, cluster 16, migrations 001–028; não é produção):
+    - O código real da rota (`loadOccupancyInsights`, mês de 01/11 a 29/11) roda com um cliente falso do supabase-js que traduz as chamadas do PostgREST para SQL (`pg`, pool de 12 conexões).
+    - "Banco" é a soma do tempo de cada consulta; "total" é o tempo da rota.
+    - Sem rede, PostgREST nem autenticação.
+    - Além do volume da D-096, duas empresas novas de medição, com 40 atendimentos por dia em 520 e em 700 dias.
+
+    | Empresa (comandas fora do período) | Versão | Consultas (com `ilike`) | Fora do período: consultas / ms / bytes | Banco | Total da rota | Mediana de |
+    |---|---|---|---|---|---|---|
+    | D-096 (3.000) | antes | 52 (30) | 31 / 3.025 ms / 12,8 KB | 3.085 ms | 3.093 ms | 7 |
+    | D-096 (3.000) | depois | 25 (0) | 4 / 14,1 ms / 333 KB | 75 ms | 83 ms | 7 |
+    | D-097 nº 1 (19.600) | antes | 52 (30) | 31 / 10.510 ms / 12,8 KB | 10.823 ms | 10.815 ms | 3 |
+    | D-097 nº 1 (19.600) | depois | 41 (0) | 20 / 323 ms / 2,18 MB | 685 ms | 682 ms | 3 |
+    | D-097 nº 2 (26.800, acima do teto) | antes | 52 (30) | 31 / 13.119 ms / 12,8 KB | 13.471 ms | 13.455 ms | 3 |
+    | D-097 nº 2 (26.800, acima do teto) | depois | 72 (30) | 51 / 14.455 ms / 2,22 MB | 14.821 ms | 14.791 ms | 3 |
+
+    - **Leitura:**
+      - no volume da D-096, o banco da ocupação cai de 3,1 s para 75 ms (−98%), e as consultas de 52 para 25;
+      - com 19.600 comandas fora do período, cai de 10,8 s para 0,69 s;
+      - acima do teto, fica 10% pior, pelas 20 páginas lidas e descartadas.
+    - **Custo novo:** bytes. A leitura traz cerca de 110 bytes por comanda fora do período, contra quase nada antes. No volume da D-096 são +320 KB por abertura, entre o banco e a API, e não para o navegador.
+  - **Em memória** (`backend/scripts/medir-painel.js`, volume da D-071, 12 rodadas e 3 aquecimentos):
+    - modo `rotas`, `/insights/occupancy`, mediana (p25–p75): admin de 227 ms (196–244) para **31 ms** (27–33); recepção de 214 ms (209–223) para **25 ms** (24–26). A resposta tem os mesmos 3.114 bytes;
+    - as outras rotas ficaram iguais, dentro da variação;
+    - modo navegador, tempo do toque em "Painel" até ficar pronto, mediana (p25–p75): gestor (admin) de 412 ms (365–443) para **191 ms** (180–203); recepção de 366 ms (341–414) para **135 ms** (124–158). As requisições (6 e 3) e os bytes (13.639 e 4.251) são os mesmos;
+    - a ocupação era a maior rota da abertura (D-096). Agora a maior é `/painel/resumo`, com cerca de 63 ms.
+- **Testes:** TESTES_D097
+- **Riscos e limites:**
+  - Produção não medida: rede, PostgREST e plano do Supabase seguem **DESCONHECIDOS**. As 20 páginas sequenciais custam 20 idas e voltas ao PostgREST, que o Postgres local não mostra.
+  - O volume transferido entre o banco e a API cresce com o histórico fora do período até o teto: cerca de 2,2 MB no limite. Acima dele, o custo é o de antes mais as páginas descartadas.
+  - A equivalência supõe ids de agenda em UUID canônico (coluna `uuid`). Um id com `%` ou `_` seria curinga no `ilike` e texto comum aqui. Isso não ocorre no banco.
+  - **Achado (PARCIAL, já existia e foi mantido de propósito):** o atalho de menos de 50 comandas fora do período usa identidade exata, e os lotes usam substring. Só muda a busca de candidatas, porque o motor confere a identidade exata depois. Não foi uniformizado aqui, para não mudar resultado.

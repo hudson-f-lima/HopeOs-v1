@@ -57,12 +57,18 @@ Este arquivo guarda o estado, as pendências e o handoff do ciclo atual. A crono
 | Backup automático em produção | **AUSENTE**: ferramentas e teste de restauração existem (D-021); a rotina diária foi adiada pelo dono | `RUNBOOK_BACKUP.md` |
 
 ## 3. Entregas recentes (detalhe em `DECISIONS.md`)
+- **D-097 (29/11, branch local sobre a D-096):** a ocupação lê as comandas fora do período uma vez só.
+  - Uma leitura de `id` e do vínculo do snapshot, com teto de 20.000 linhas, e vínculo resolvido em memória com `Map`. Acima do teto, volta à leitura em lotes de antes. A regra da D-071 não muda.
+  - Gate `ocupacao-leitura`: mesmo sha256 do código anterior na ocupação e no Desempenho do salão, mesma ordem das fontes, cobertura da fixture e controles negativos.
+  - Postgres local, ocupação do mês: banco de 3.085 para 75 ms e de 52 para 25 consultas. Em memória, a rota foi de 227 para 31 ms.
+  - Acima do teto fica 10% pior. A correção para esses salões segue sendo o índice da proposta DRAFT da D-096 (029 não autorizada).
+  - Sem migration. Produção não medida.
 - **D-096 (29/11, branch local sobre a main com D-092 e D-093):** desempenho da abertura do Painel.
   - Causa raiz medida por perfil de CPU: o rebooking era quadrático (comandas × agendamentos) e recriava um `Intl.DateTimeFormat` por chamada; o ranking RFM era quadrático; e a retenção era calculada duas vezes por abertura.
   - Os motores foram corrigidos sem mudar resultado: gate `painel-desempenho` com a impressão do JSON do código anterior numa fixture de 6.000 comandas.
   - Rota nova `GET /painel/resumo`, que junta retenção e oportunidades e calcula a retenção uma vez.
   - Medição local (mesmo script, mesmo volume), mediana até o Painel ficar pronto: gestor de 1.954 para 560 ms; recepção de 2.119 para 531 ms.
-  - **Pendente (CRÍTICO de desempenho, DESCONHECIDO em produção):** no Postgres local, a ocupação gasta cerca de 3,4 s de banco em 30 lotes de `ilike` sobre o snapshot. A correção precisa de índice ou RPC (proposta DRAFT na D-096, migration 029 não autorizada).
+  - **Pendente (CRÍTICO de desempenho, DESCONHECIDO em produção):** no Postgres local, a ocupação gasta cerca de 3,4 s de banco em 30 lotes de `ilike` sobre o snapshot. A correção precisa de índice ou RPC (proposta DRAFT na D-096, migration 029 não autorizada). **Atualização:** a D-097 tirou os lotes até 20.000 comandas fora do período.
   - Sem migration.
 - **D-093 (29/11, branch local sobre a D-092):** Painel sob demanda. A abertura busca só as rotas das faces; o detalhe das folhas Dinheiro e Clientes é buscado ao abrir e fica guardado até o período mudar ou o Painel recarregar, com carregando e erro na folha (`painelSobDemanda.js`). Medição local (`backend/scripts/medir-painel.js`, 5.600 agendamentos e 4.200 comandas em memória, 12 rodadas após 3 aquecimentos), mediana do tempo até o Painel ficar pronto:
   - gestor: de 13 para 7 requisições e de 22.173 para 14.048 bytes; de 2.019 para 1.873 ms;
