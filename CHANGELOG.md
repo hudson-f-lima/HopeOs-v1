@@ -1,5 +1,9 @@
 # Changelog
 
+## Painel: ritmo de hoje nas folhas Dinheiro e Caixa (D-094, parte 2)
+- Com a meta do mês cadastrada, as folhas Dinheiro e Caixa mostram o "Ritmo de hoje": a meta de hoje, o que já foi feito, o que já está na agenda e quanto falta, numa barra com as duas partes. Por cliente que ainda vem, o valor aparece como estimativa. Há também a lista "Por profissional".
+- O cartão Caixa de hoje ganha a linha "Falta R$ ... para a meta de hoje".
+- Sem meta, a tela diz "Cadastre a meta do mês" e leva para Metas. A recepção não vê o ritmo.
 ## Painel em cartões (D-089)
 - O Painel virou uma grade de cartões: Precisa de você, Dinheiro, Caixa de hoje, Agenda, Clientes, Equipe, Comandas e estornos e Simulador. Cada cartão mostra o número principal que o Painel já tinha.
 - Toque num cartão para abrir o detalhe numa folha que sobe de baixo. Esc, o ✕ ou um toque fora fecham, e você volta ao cartão.

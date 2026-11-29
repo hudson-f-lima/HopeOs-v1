@@ -4,6 +4,7 @@
 // Sem dado, o cartão diz por quê. Texto vindo do servidor entra só por textContent.
 import { state, stateBus, sessionPode } from '../state.js';
 import { centsToBRL, overlayDoTopo } from '../utils.js';
+import { textoDaFace } from './painelRitmo.js';
 import { atualizandoOcupacao, ocupacaoPctTxt, resumoOcupacao, temOcupacaoRealizada } from './ocupacao.js';
 
 const el = id => document.getElementById(id);
@@ -26,6 +27,7 @@ let cockpit;              // undefined = ainda não veio; null = falhou
 let cockpitErro = '';
 let caixaHoje = null;     // evento caixa:status (só quem confere o caixa)
 let pendencias = null;    // itens da faixa "Precisa de você"
+let ritmo = null;         // GET /cockpit/ritmo (só quem tem painel:financeiro)
 
 let retorno = null;       // onde o foco volta quando a última folha fecha
 let semFoco = false;      // fechar ao trocar de aba ou ao abrir o Desempenho: o foco não volta
@@ -127,6 +129,15 @@ function faceCaixa() {
   escrever('bentoCaixa', centsToBRL(caixaHoje.totalBrutoCentavos || 0), plural(n, 'comanda', 'comandas') + ' · ' + situacao);
 }
 
+// D-094: "Falta R$ W para a meta de hoje" na face do Caixa; sem meta (ou sem permissão) a face não muda.
+function faceRitmo() {
+  const n = el('bentoCaixaRitmo');
+  if (!n) return;
+  const texto = sessionPode('painel:financeiro') ? textoDaFace(ritmo) : null;
+  n.textContent = texto || '';
+  n.classList.toggle('hidden', !texto);
+}
+
 function diasDaSemana() {
   const caixa = el('bentoAgendaDias');
   if (!caixa) return;
@@ -184,7 +195,7 @@ export function renderFaces() {
   if (!el('painelBento')) return;
   facePrecisa(); faceAgenda(); faceClientes();
   if (sessionPode('painel:financeiro')) { faceDinheiro(); faceEquipe(); }
-  if (visivel('bentoCaixa')) faceCaixa();
+  if (visivel('bentoCaixa')) { faceCaixa(); faceRitmo(); }
   if (visivel('bentoComandas')) faceComandas();
 }
 
@@ -230,6 +241,7 @@ export function initPainelBento() {
   }
   document.addEventListener('keydown', prenderFoco);
   stateBus.addEventListener('caixa:status', ev => { caixaHoje = ev.detail; renderFaces(); });
+  stateBus.addEventListener('ritmo:dados', ev => { ritmo = ev.detail || null; renderFaces(); });
   stateBus.addEventListener('painel:pendencias', ev => { pendencias = ev.detail || []; renderFaces(); });
   stateBus.addEventListener('cockpit:dados', ev => {
     cockpit = ev.detail && ev.detail.dados ? ev.detail.dados : null;

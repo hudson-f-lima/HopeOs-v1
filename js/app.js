@@ -27,6 +27,7 @@ import { initCheckout, onServicoSelected, onCheckoutFieldChanged } from './ui/ch
 import { initComandas, abrirComandas } from './ui/comandas.js';
 import { initDashboard, atualizarDashboard } from './ui/dashboard.js';
 import { initCockpit, atualizarCockpit } from './ui/cockpit.js';
+import { atualizarRitmo } from './ui/painelRitmo.js';
 import { initPainelBento, abrirFolha, fecharFolhas, folhaAberta, atualizarCartoes } from './ui/painelBento.js';
 import { initDesempenho, atualizarAcessoDesempenho, fecharDesempenho } from './ui/desempenhoSalao.js';
 import {
@@ -69,6 +70,7 @@ export function showTab(name, { abrirLista = true } = {}) {
     atualizarAcessoDesempenho();
     atualizarDashboard();
     atualizarCockpit();
+    atualizarRitmo();
     if (sessionPode('caixa:conferir')) atualizarCaixa();
     if (folhaAberta('folhaComandas') && podeEstornar()) atualizarComandasEstorno();
   }
@@ -149,12 +151,18 @@ function initNavegacao() {
     abrirFolha('folhaCaixa');
   });
   // Folha Equipe do Painel (D-089): atalho para Metas e ganhos; "Voltar" devolve ao cartão Equipe.
-  document.getElementById('btnEquipeMetas').addEventListener('click', () => {
+  const metasDoPainel = atalho => {
     fecharFolhas({ devolverFoco: false });
-    retornoMetas = { tab: 'dashboard', atalho: document.getElementById('bentoEquipe') };
+    retornoMetas = { tab: 'dashboard', atalho };
     voltarMetas.classList.remove('hidden');
     showTab('metas');
     document.getElementById('metasTitulo').focus();
+  };
+  document.getElementById('btnEquipeMetas').addEventListener('click', () => metasDoPainel(document.getElementById('bentoEquipe')));
+  // "Cadastrar a meta do mês" do Ritmo de hoje (D-094): o mesmo caminho, voltando ao cartão que abriu a folha.
+  document.addEventListener('click', ev => {
+    const botao = ev.target.closest('[data-ritmo-metas]');
+    if (botao) metasDoPainel(document.getElementById(botao.dataset.ritmoMetas));
   });
   document.getElementById('btnVoltarGestao').addEventListener('click', () => {
     showTab('gestao');
