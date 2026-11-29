@@ -1,5 +1,8 @@
 # Changelog
 
+## Painel: composição da receita e ticket contra o alvo, parte de dados (D-091)
+- Nova consulta `GET /api/cockpit/composicao?mes=AAAA-MM` (gestão e admin): receita do mês dividida em assinatura, serviços avulsos e produtos, no salão e por profissional, e o ticket médio de cada um contra o alvo (média dos 5 que mais faturaram no mês anterior). Sem base suficiente, o alvo diz por quê. A tela vem depois da reorganização do Painel (D-089).
+
 ## Ganhos e Assinantes: escolha de mês com atalhos (D-088)
 - Em Metas e ganhos e no Resumo do mês dos Assinantes, escolha "Este mês", "Mês anterior" ou toque em "Escolher mês" e no mês da grade.
 

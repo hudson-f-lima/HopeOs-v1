@@ -12,6 +12,8 @@ const { addDays, daysBetween } = require('../engines/insights/retention');
 const { FIDELIDADE_JANELA_DIAS } = require('../engines/insights/piloto');
 const { computeDesempenhoSalao } = require('../engines/insights/desempenhoSalao');
 const { computeCockpit } = require('../engines/insights/cockpit');
+const { computeComposicaoReceita } = require('../engines/insights/composicaoReceita');
+const { mesesAnteriores } = require('../engines/insights/gamificacao');
 const { CAMPOS_AGENDA_PRODUCAO, CAMPOS_COMANDA_PRODUCAO, CAMPOS_ITEM_PRODUCAO } = require('../engines/insights/eventosProducao');
 const { carregarVinculosDeProducao } = require('../repositories/producaoPeriodo');
 const { SupabaseRepository } = require('../repositories/SupabaseRepository');
@@ -72,6 +74,46 @@ router.get('/cockpit/desempenho', authorize('painel:financeiro'), async (req, re
     const data = computeDesempenhoSalao({ inicio, fim, producao: { ...producao, comandoItens }, comandos, agendamentos, estornos, profissionais, empresa: empresa || {}, comandoItens, estornoItens });
     if (mes !== undefined) data.periodoPredefinido = mes;
     res.json({ ok: true, data });
+  } catch (err) { next(err); }
+});
+
+// Composição da receita do mês (assinatura / avulso / produtos) e ticket médio contra o alvo (D-091).
+// O alvo vem do mês anterior, então a consulta pega os dois meses; só as colunas que o motor lê.
+router.get('/cockpit/composicao', authorize('painel:financeiro'), async (req, res, next) => {
+  try {
+    const hoje = agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data;
+    const mes = req.query.mes === undefined ? hoje.slice(0, 7) : String(req.query.mes);
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(mes) || mes > hoje.slice(0, 7)) {
+      throw createAppError('INVALID_MONTH', 'mes deve ser AAAA-MM, até o mês atual.', 422);
+    }
+    const anterior = mesesAnteriores(mes, 1)[0];
+    const inicio = `${anterior}-01`;
+    const fim = new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 0)).toISOString().slice(0, 10);
+    // Tenant só do token; empresa_id de query ou corpo é ignorado.
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    const filtro = { empresa_id: repo.empresaId };
+    const [comandos, estornos, profissionais, planos, assinaturas, cobrancas, usos, usosEstornos, formasPagamento] = await Promise.all([
+      repo.list('comandos', filtro, { inicio, fim, ordem: 'id', campos: 'id,data,status,itens_liquidos_centavos' }),
+      repo.list('comanda_estornos', filtro, { inicio, fim, ordem: 'id', campos: 'id,data,comando_id,itens_centavos' }),
+      repo.list('profissionais', filtro, { ordem: 'id', campos: 'id,nome,ativo' }),
+      repo.list('assinatura_planos', filtro, { ordem: 'id', campos: 'id,nome,periodicidade,comissao_regra,comissao_percentual,comissao_fixa_centavos' }),
+      repo.list('assinaturas', filtro, { ordem: 'id', campos: 'id,plano_id,cliente_id,inicio' }),
+      // Só as cobranças pagas e os usos cobertos entram na conta; o uso do ciclo pode ser de meses antes (plano anual).
+      repo.list('assinatura_cobrancas', { ...filtro, estado: 'paga' }, { ordem: 'id', campos: 'id,assinatura_id,ciclo_inicio,estado,pago_em,valor_centavos,forma' }),
+      repo.list('assinatura_usos', { ...filtro, tipo: 'coberto' }, { ordem: 'id', campos: 'id,assinatura_id,ciclo_inicio,tipo,profissional_id' }),
+      repo.list('assinatura_usos_estornos', filtro, { ordem: 'id', campos: 'id,uso_id' }),
+      repo.list('formas_pagamento', filtro, { campos: 'code,taxa_pct,taxa_fixa_centavos,dias_recebimento' })
+    ]);
+    // O estorno do mês pode ser de uma venda anterior: o tipo e o profissional vêm do item original.
+    const idsDasComandas = [...new Set(comandos.map(c => c.id).concat(estornos.map(e => e.comando_id)))];
+    const [comandoItens, estornoItens] = await Promise.all([
+      repo.listDasComandas('comando_itens', idsDasComandas, 'id,comando_id,tipo,profissional_id,quantidade,valor_liquido_centavos'),
+      repo.listDasComandas('comanda_estorno_itens', estornos.map(e => e.comando_id), 'estorno_id,comando_item_id,quantidade,valor_liquido_centavos')
+    ]);
+    res.json({ ok: true, data: computeComposicaoReceita({
+      mes, comandos, estornos, comandoItens, estornoItens, profissionais,
+      assinatura: { planos, assinaturas, cobrancas, usos, usosEstornos, formasPagamento, hoje }
+    }) });
   } catch (err) { next(err); }
 });
 
