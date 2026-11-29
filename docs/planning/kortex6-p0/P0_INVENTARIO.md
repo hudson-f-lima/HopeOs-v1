@@ -6,7 +6,7 @@
 
 ## BLUF
 - **Veredito da P0: PARCIAL → decisões bloqueantes tomadas em 29/11 (ver §3).** O gate de saída (E09: "bases financeiras explicadas, fixtures e permissões verificadas") está atendido quanto a **explicar e fixar**.
-- Esta auditoria encontrou divergências que **bloqueiam a P1 (Dinheiro com meta acumulada) e a P2 (Saúde financeira) até decisão do dono**:
+- Esta auditoria encontrou divergências que **bloqueavam a P1 (Dinheiro com meta acumulada) e a P2 (Saúde financeira)**. As decisões foram tomadas pelo dono em 29/11 (§3):
   - três definições de meta do salão;
   - duas "partes do salão";
   - assinatura reescrita por mudança de cadastro.
@@ -31,7 +31,7 @@
 | Gestor (admin) | 6 | 13.199 | 202 ms (152–215) |
 | Recepção | 3 | 3.657 | 125 ms (108–132) |
 
-Tempo por rota no servidor (modo `rotas`, mediana): `/painel/resumo` 52 ms · `/insights/occupancy` 28 ms · `/cockpit` 24 ms · `/cockpit/composicao` 9 ms · `/cockpit/ritmo` 5 ms · `/caixa/fechamento` 3 ms.
+Tempo por rota no servidor (modo `rotas`, mediana): `/insights/oportunidades` 60 ms · `/insights/retention` 52 ms (as duas fora da abertura desde a D-096, substituídas pelo resumo) · `/painel/resumo` 52 ms · `/insights/occupancy` 28 ms · `/cockpit` 24 ms · `/cockpit/composicao` 9 ms · `/cockpit/ritmo` 5 ms · `/caixa/fechamento` 3 ms.
 Não foram medidos aqui: produção, tempo de primeira pintura e custo de banco no Postgres (este último está na D-097).
 
 Referências do CHANGELOG não contam como baseline: só valem os números acima, reproduzidos agora.
@@ -41,7 +41,7 @@ Referências do CHANGELOG não contam como baseline: só valem os números acima
 |---|---|---|---|
 | E02 bases financeiras distintas e explicadas | **Inconsistente**: duas "partes do salão" (Painel 4.241 × cota-parte 4.256), diferença na taxa da gorjeta estornada | financeiro F09 | bloqueia P2 |
 | E02 assinatura: contratado × reconhecido × recebido | **Inconsistente**: MRR 20.000; composição 129.700 (pagamento); parte do salão 0; caixa 0; `pctDaReceita` 181,8% | financeiro F18 | bloqueia P1/P2 |
-| E06 snapshot de regra histórica | **Parcial**: comanda grava; assinatura recalcula com cadastro atual (40→50% reescreve ciclo fechado) | financeiro F19, F21 | exige migration 029+ |
+| E06 snapshot de regra histórica | **Parcial**: comanda grava; assinatura recalcula com cadastro atual (40→50% reescreve o ciclo: aberto no F21, já liberado no F21b) | financeiro F19, F21, F21b | exige migration 029+ |
 | E06 snapshot — **ciclo já liberado** (Red Team R-03) | **Inconsistente, risco ALTO de pagar a maior**: editar o % do plano reescreve o pool de um ciclo já `liberada` (48.000 → 60.000) e sobe o saldo a pagar do profissional em 12.000 | financeiro F21b | **P0.1 (trava no servidor, sem migration)** |
 | E05 evitar dedução dupla | **Risco confirmado**: parte do salão já líquida de comissão, taxa e custo; "taxas" com duas bases (615 × 578) | financeiro F05–F07 | regra de contrato P2 |
 | E06 sintético = analítico | **Parcial**: comissão bate; contador sem gorjeta/assinatura; `referencia_mes` de pagamento ignorado; nome funde homônimos | financeiro X01–X05, H07 | P3 |
@@ -54,7 +54,7 @@ Referências do CHANGELOG não contam como baseline: só valem os números acima
 | §22 Capacity Yield | **Ausente** (sem contribuição nem denominador de mesmo escopo) | capacidade C03c | P4 |
 | §15 demanda reprimida | **Parcial**: só lista de espera; link público recusado não grava | capacidade C09 | P4 |
 | E03 permissões / isolamento | **Existente validado**: 29 rotas × papéis; `empresa_id` da query ignorado; header alheio 403 | acesso M00–M13 | — |
-| E10 recepção sem financeiro | **Validado nas rotas do Painel**; **exceção aprovada pelo dono em 29/11**, mas com alcance maior que o "caixa do dia": `/caixa/periodo` entrega à recepção bruto, líquido e saldo por dia em até 92 dias (`routes/caixa.js:68-69`), o que na prática é o faturamento do salão. Exceção: `/caixa/fechamento` e `/caixa/periodo` mostram dinheiro (`caixa:conferir` é da operação) | acesso M07, M10 | **decisão do dono** |
+| E10 recepção sem financeiro | **Validado nas rotas do Painel**; **exceção aprovada pelo dono em 29/11**, mas com alcance maior que o "caixa do dia": `/caixa/periodo` entrega à recepção bruto, líquido e saldo por dia em até 92 dias (`routes/caixa.js:68-69`), o que na prática é o faturamento do salão. Exceção: `/caixa/fechamento` e `/caixa/periodo` mostram dinheiro (`caixa:conferir` é da operação) | acesso M07, M10 | decidido em 29/11; alcance do `/caixa/periodo` a confirmar |
 | Token legado | **Inconsistente no código, desligado por padrão**: quando ligado, recebe financeiro e WhatsApp em quase toda a matriz. O padrão é desligado (`env.js:39`, `render.yaml:41-42`), e o dono confirmou que está desligado em produção | acesso M12 | decisão / verificação |
 | §29/30 PII em log | **Risco MÉDIO**: erro 500 autenticado grava a exceção inteira (`app.js:115`, `routes/index.js:1334`). O vetor real são as escritas: erros do Postgres `23505`/`23514` viram 500 e o erro inteiro, que pode repetir o valor da linha, vai para o log | acesso M13, U17 | correção pequena |
 | E08 contrato de insight | **Parcial**: Cockpit 4/11 campos; oportunidades 1–2; deduplicação só no cliente; nenhuma ação automática (bom) | acesso U10–U15 | P5 |
@@ -68,6 +68,7 @@ Referências do CHANGELOG não contam como baseline: só valem os números acima
    - Uma só definição: a soma das metas de faturamento + produtos de cada profissional.
    - "Faturamento" significa serviço + produto em todas as telas (metas, ranking, ritmo, Cockpit).
    - Sem migration. Muda `computeMetas`/ranking, com o teste G01 trocado no mesmo PR.
+   - **Ressalva (Red Team N-02):** na meta individual, o produto não pode contar duas vezes, como faturamento e de novo como produtos. A especificação da P1 define a regra antes do código.
    - **Ressalva (Red Team R-07):** a nova definição muda o percentual de meta exibido nos **meses passados**, porque o ranking passa a somar produtos. É informação gerencial, não ledger, mas a mudança deve ser anunciada na tela e na decisão. Profissional inativo: a meta dele continua somando na meta do salão, como já acontece no Cockpit. Se o dono preferir o contrário, decide na P1.
 2. **Assinatura — DECIDIDO: opção B agora.**
    - **Ressalva (Red Team R-03):** marcar como "recalculado" **não protege o saldo a pagar**. Editar o % do plano depois de um ciclo liberado aumenta a comissão a pagar (teste F21b). A mitigação sem migration é uma trava no servidor: recusar a edição do % ou da regra de comissão de um plano que já tem ciclo pago, e orientar a criar um plano novo. Isso é mudança de produto e precisa de autorização: **proposta como primeiro item da P0.1**.
@@ -108,7 +109,7 @@ Referências do CHANGELOG não contam como baseline: só valem os números acima
 - **Testes de caracterização dentro do `test:offline`:** isso é de propósito (Red Team R-14). Quem corrigir um comportamento `[INCONSISTENTE]` precisa trocar o teste no mesmo PR. O CI vermelho avisa que alguém mudou o comportamento sem decidir.
 
 ## 6. Pendências conhecidas (Red Team, BAIXO)
-- **R-10:** a matriz de acesso cobre as rotas de **leitura** do Painel. As escritas (`/metas`, checkout, caixa, estorno) têm gates próprios (identity, red-team, caixa e estorno), que não foram refeitos aqui.
+- **R-10:** a matriz de acesso cobre as rotas de **leitura** do Painel. As escritas (`/metas`, checkout, caixa, estorno) têm gates próprios: caixa no `financeiro-ops-gate`, metas no `gamificacao-gate` e no `permissoes-gate`, além do `identity-gate` e do `red-team-gate`, que não foram refeitos aqui.
 - **R-15:** não há teste da "fotografia" de estoque, que é D08 e fica para a P7.
 
 ## 7. Riscos
@@ -131,4 +132,12 @@ Referências do CHANGELOG não contam como baseline: só valem os números acima
   - **R-13:** conferência de produção virou o item 0 do roadmap.
   - **R-14:** arquivos e rollback (§5).
   - **R-10 e R-15:** pendências declaradas (§6).
-- **Ciclo 2:** ver abaixo.
+- **Ciclo 2:** o mesmo Red Team deu **ACEITA COM RESSALVAS, Quality Gate 84/100**, sem nenhuma falha crítica.
+  - **R-03:** fechado no documento, mas o risco segue ativo em produção até a trava da P0.1 ser autorizada.
+  - **R-05:** retirado pelo próprio revisor.
+  - **Achados novos (N-01 a N-04, todos BAIXO):** corrigidos no ciclo 3.
+  - **Por que a nota não chega a 95:** a produção não foi verificada, a trava não está autorizada e o E2E e o modo navegador não foram reproduzidos pelo revisor.
+  - Relatório: [`REDTEAM_ciclo2.md`](REDTEAM_ciclo2.md).
+- **Veredito da P0:** aceita com ressalvas. **Não** declara Quality Gate de 95. A P1 só começa depois de dois passos:
+  1. a conferência de produção (item 0);
+  2. a trava R-03 (P0.1).
