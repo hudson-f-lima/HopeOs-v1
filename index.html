@@ -24,6 +24,7 @@
 <script src="js/tema-inicial.js"></script>
 <link rel="stylesheet" href="css/app.css"/>
 <link rel="stylesheet" href="css/painel-composicao.css"/>
+<link rel="stylesheet" href="css/painel-precisa.css"/>
 </head>
 <body>
 
@@ -635,10 +636,18 @@
       <h2 class="dash-precisa-titulo" id="dashPrecisaTitulo" tabindex="-1">Precisa de você</h2>
       <button type="button" class="painel-folha-fechar" data-fechar-folha aria-label="Fechar Precisa de você">×</button>
     </div>
-    <section class="dashboard-action-strip" id="dashboardActionStrip" aria-labelledby="dashPrecisaTitulo" aria-live="polite"></section>
-    <div class="hidden" data-ck-parte>
-      <h3 class="ck-secao">Decidir agora</h3>
-      <div class="ck-alertas" id="ckAlertas"></div>
+    <!-- D-090: lista única (renderizada por js/ui/painelPrecisa.js). As duas fontes de antes seguem aqui, escondidas, com os mesmos ids. -->
+    <div class="precisa-lista" id="precisaLista" aria-labelledby="dashPrecisaTitulo" aria-live="polite"></div>
+    <section class="precisa-oport hidden" id="precisaOportunidades" aria-labelledby="precisaOportTitulo">
+      <h3 id="precisaOportTitulo">Oportunidades de hoje</h3>
+      <div id="precisaOportCorpo"></div>
+    </section>
+    <div class="precisa-fonte" hidden>
+      <section class="dashboard-action-strip" id="dashboardActionStrip" aria-label="Ações do Painel (fonte da lista única)"></section>
+      <div class="hidden" data-ck-parte>
+        <h3 class="ck-secao">Decidir agora</h3>
+        <div class="ck-alertas" id="ckAlertas"></div>
+      </div>
     </div>
   </div>
 </div>

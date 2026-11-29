@@ -28,6 +28,7 @@ import { initComandas, abrirComandas } from './ui/comandas.js';
 import { initDashboard, atualizarDashboard } from './ui/dashboard.js';
 import { initCockpit, atualizarCockpit } from './ui/cockpit.js';
 import { initPainelComposicao } from './ui/painelComposicao.js';
+import { initPainelPrecisa } from './ui/painelPrecisa.js';
 import { initPainelBento, abrirFolha, fecharFolhas, folhaAberta, atualizarCartoes } from './ui/painelBento.js';
 import { initDesempenho, atualizarAcessoDesempenho, fecharDesempenho } from './ui/desempenhoSalao.js';
 import {
@@ -631,6 +632,7 @@ async function init() {
   initCockpit();
   initPainelBento();
   initPainelComposicao();
+  initPainelPrecisa();
   initDesempenho();
   initCadastros();
 

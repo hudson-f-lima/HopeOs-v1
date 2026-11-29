@@ -1,5 +1,9 @@
 # Changelog
 
+## Precisa de você numa lista só e Oportunidades de hoje (D-090, parte 2)
+- Em Precisa de você, as ações do Painel e o "Decidir agora" viram uma lista única, com o urgente primeiro, o motivo e o botão de cada item. A recepção continua vendo só as ações do Painel.
+- Nova seção "Oportunidades de hoje": clientes que vêm hoje com a recompra de um produto vencida e clientes sem horário marcado, com o botão WhatsApp quando há número. O preço e a soma estimada aparecem só para gestão e administração.
+- O cartão Precisa de você mostra o total da lista e um resumo ("2 urgentes · 3 oportunidades hoje").
 ## Painel: de onde veio o dinheiro e ranking da equipe (D-091, parte 2)
 - No cartão Dinheiro, uma barra mostra quanto do mês veio de assinatura, serviços avulsos e produtos. Ao abrir, "De onde veio o dinheiro" traz os valores e a porcentagem de cada parte e explica por que a assinatura não soma com a receita do Cockpit.
 - Em Equipe, o ranking mostra quanto cada profissional trouxe, com a mesma barra, o ticket médio e se está abaixo, perto ou no alvo (a média dos que mais faturaram no mês anterior). Sem base para o alvo, a tela diz por quê.
