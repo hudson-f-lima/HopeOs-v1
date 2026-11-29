@@ -1,5 +1,9 @@
 # Changelog
 
+## Ganhos: total em destaque e uma linha por tipo de ganho (D-095)
+- Em Meu mês / Ganhos e comissões: o total do mês aparece grande, com a variação contra o mês anterior (▲/▼ e %).
+- A lista "Por linha" mostra serviços, produtos, assinaturas liberadas, gorjetas, estornos, vales e pagamentos, cada uma com a variação. A comissão de assinatura ainda não liberada aparece à parte, em "A liberar".
+- Barras dos 3 meses anteriores e as etapas "Em aberto → Pago".
 ## Ritmo do dia: meta do dia, já na agenda e quanto falta (D-094, parte 1)
 - Novo cálculo no servidor, ainda sem tela: com a meta do mês cadastrada, mostra a meta do dia, o que já foi feito, o que já está na agenda e quanto falta (e quanto por cliente que ainda vem). Vale para o salão e para cada profissional com meta. É uma estimativa e só aparece para quem vê o financeiro. Sem meta, diz "Cadastre a meta do mês".
 ## Painel: composição da receita e ticket contra o alvo, parte de dados (D-091)

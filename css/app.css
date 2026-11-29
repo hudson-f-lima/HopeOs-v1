@@ -1714,3 +1714,38 @@ body{font-variant-numeric:tabular-nums;}
 .comandas-resumo{margin:4px 0 8px;padding:10px 12px;border-radius:12px;background:var(--bg-glass-light);font-weight:700;font-variant-numeric:tabular-nums;}
 .comandas-resumo.hidden{display:none;}
 .comandas-dia{list-style:none;font-size:12px;font-weight:800;letter-spacing:.04em;color:var(--text-secondary);padding:10px 2px 2px;}
+/* Ganhos por linha (D-095): destaque do total, lista por linha com variação, 3 meses e etapas de pagamento. */
+.gl-hero{margin:8px 0 12px;padding:18px 18px 16px;border-radius:28px;background:var(--primary);color:var(--on-primary);}
+.gl-hero p{margin:0;}
+.gl-hero-rotulo{font-size:13px;font-weight:700;opacity:.92;}
+.gl-hero-valor{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px 12px;margin-top:4px;}
+.gl-hero-valor b{font-size:34px;line-height:1.1;font-weight:800;font-variant-numeric:tabular-nums;}
+.gl-hero .gl-var{font-size:13px;font-weight:800;padding:2px 8px;border-radius:999px;background:var(--on-primary);color:var(--primary);}
+.gl-hero-nota{margin-top:6px;font-size:12px;opacity:.92;}
+.gl-titulo{margin:14px 0 4px;font-size:13px;font-weight:800;color:var(--text-secondary);}
+.gl-linhas{list-style:none;margin:0;padding:0;}
+.gl-linha{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--surface-variant);font-size:14px;}
+.gl-linha:last-child{border-bottom:0;}
+.gl-linha-nome{min-width:0;overflow-wrap:anywhere;}
+.gl-linha-valor{display:flex;flex-direction:column;align-items:flex-end;flex:none;font-variant-numeric:tabular-nums;}
+.gl-linha-valor b{font-weight:800;}
+.gl-neg{color:var(--error);}
+.gl-liquido{font-weight:800;}
+.gl-var{font-size:11px;font-weight:800;}
+.gl-alta{color:var(--success);}
+.gl-queda{color:var(--error);}
+.gl-estavel{color:var(--text-secondary);}
+.gl-aliberar{margin:8px 0 0;padding:10px 12px;border-radius:12px;background:var(--bg-glass-light);font-size:12px;color:var(--text-secondary);}
+.gl-evolucao{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;align-items:end;}
+.gl-barra-col{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0;}
+.gl-barra-valor{font-size:11px;font-weight:700;font-variant-numeric:tabular-nums;}
+.gl-barra-trilho{display:flex;align-items:flex-end;width:100%;height:72px;border-radius:12px;background:var(--surface-variant);overflow:hidden;}
+.gl-barra{display:block;width:100%;border-radius:12px 12px 0 0;background:var(--primary);}
+.gl-barra-vazia{background:transparent;}
+.gl-barra-mes{font-size:11px;color:var(--text-secondary);}
+.gl-etapas{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+.gl-etapa{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border-radius:16px;border:1px solid var(--border);background:var(--bg-surface);}
+.gl-etapa-atual{border-color:var(--primary);outline:2px solid var(--primary);outline-offset:-2px;}
+.gl-etapa-nome{font-size:12px;font-weight:700;color:var(--text-secondary);}
+.gl-etapa b{font-size:16px;font-variant-numeric:tabular-nums;}
+.gl-etapa small{font-size:11px;color:var(--text-secondary);}
