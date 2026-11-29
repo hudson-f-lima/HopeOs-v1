@@ -1,5 +1,11 @@
 # Changelog
 
+## Painel em cartões (D-089)
+- O Painel virou uma grade de cartões: Precisa de você, Dinheiro, Caixa de hoje, Agenda, Clientes, Equipe, Comandas e estornos e Simulador. Cada cartão mostra o número principal que o Painel já tinha.
+- Toque num cartão para abrir o detalhe numa folha que sobe de baixo. Esc, o ✕ ou um toque fora fecham, e você volta ao cartão.
+- O botão "Atualizar dashboard" saiu: o Painel se atualiza sozinho ao abrir a aba.
+- A recepção vê Precisa de você, Caixa de hoje, Agenda e Clientes.
+
 ## Ganhos e Assinantes: escolha de mês com atalhos (D-088)
 - Em Metas e ganhos e no Resumo do mês dos Assinantes, escolha "Este mês", "Mês anterior" ou toque em "Escolher mês" e no mês da grade.
 

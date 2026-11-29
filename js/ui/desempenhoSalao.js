@@ -2,6 +2,7 @@ import { api, StaleContextError } from '../api.js';
 import { state, sessionPode } from '../state.js';
 import { centsToBRL } from '../utils.js';
 import { detalheOcupacao, resumoOcupacao } from './ocupacao.js';
+import { abrirFolha, fecharFolhas } from './painelBento.js';
 
 const el = id => document.getElementById(id);
 const setText = (id, texto) => { el(id).textContent = texto; };
@@ -174,13 +175,15 @@ export function fecharDesempenho(restaurarFoco = false) {
   el('painelDesempenho').classList.add('hidden');
   el('dashboardResumo').classList.remove('hidden');
   window.scrollTo(0, posicao);
-  if (restaurarFoco) el('btnAbrirDesempenho').focus({ preventScroll: true });
+  // D-089: o atalho mora na folha Dinheiro; voltar reabre a folha com o foco no atalho.
+  if (restaurarFoco && abrirFolha('folhaDinheiro')) el('btnAbrirDesempenho').focus({ preventScroll: true });
 }
 
 export function initDesempenho() {
   const painel = el('painelDesempenho');
   el('btnAbrirDesempenho').addEventListener('click', () => {
     if (!podeVer() || state.activeTab !== 'dashboard') return;
+    fecharFolhas({ devolverFoco: false });
     posicao = window.scrollY;
     el('dashboardResumo').classList.add('hidden');
     painel.classList.remove('hidden');

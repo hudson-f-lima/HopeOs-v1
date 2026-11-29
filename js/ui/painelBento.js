@@ -1,0 +1,239 @@
+// Painel em grade bento por intenção (D-089). Só tela: nenhum cálculo novo.
+// Cada cartão mostra 1–2 números que a tela já carrega (Cockpit, widgets do Painel e caixa do dia)
+// e, ao ser tocado, abre uma folha de baixo para cima com os blocos de antes, com os mesmos ids.
+// Sem dado, o cartão diz por quê. Texto vindo do servidor entra só por textContent.
+import { state, stateBus, sessionPode } from '../state.js';
+import { centsToBRL, overlayDoTopo } from '../utils.js';
+import { atualizandoOcupacao, ocupacaoPctTxt, resumoOcupacao, temOcupacaoRealizada } from './ocupacao.js';
+
+const el = id => document.getElementById(id);
+
+// Folha → cartão que a abre. A ordem é a da grade.
+const CARTAO_DA_FOLHA = {
+  folhaPrecisa: 'bentoPrecisa',
+  folhaDinheiro: 'bentoDinheiro',
+  folhaCaixa: 'bentoCaixa',
+  folhaAgenda: 'bentoAgenda',
+  folhaClientes: 'bentoClientes',
+  folhaEquipe: 'bentoEquipe',
+  folhaComandas: 'bentoComandas',
+  folhaSimulador: 'bentoSimulador'
+};
+const FOLHAS = Object.keys(CARTAO_DA_FOLHA);
+
+// Dados já carregados por outras partes do Painel.
+let cockpit;              // undefined = ainda não veio; null = falhou
+let cockpitErro = '';
+let caixaHoje = null;     // evento caixa:status (só quem confere o caixa)
+let pendencias = null;    // itens da faixa "Precisa de você"
+
+let retorno = null;       // onde o foco volta quando a última folha fecha
+let semFoco = false;      // fechar ao trocar de aba ou ao abrir o Desempenho: o foco não volta
+
+export const folhaAberta = id => { const f = el(id); return !!f && !f.classList.contains('hidden'); };
+const algumaAberta = () => FOLHAS.some(folhaAberta);
+const visivel = id => { const n = el(id); return !!n && !n.classList.contains('hidden'); };
+
+// Abre a folha do cartão. Trocar de folha (ex.: "Fechar caixa" dentro de "Precisa de você")
+// fecha a de baixo; o foco volta, no fim, ao cartão que começou.
+export function abrirFolha(id, { foco } = {}) {
+  const folha = el(id);
+  const cartao = el(CARTAO_DA_FOLHA[id]);
+  if (!folha || !cartao || cartao.classList.contains('hidden')) return false; // papel sem acesso
+  if (!algumaAberta()) {
+    const ativo = document.activeElement;
+    retorno = ativo && ativo.classList && ativo.classList.contains('bento-card') && !ativo.classList.contains('hidden') ? ativo : cartao;
+  }
+  FOLHAS.filter(f => f !== id).forEach(f => el(f).classList.add('hidden'));
+  folha.classList.remove('hidden');
+  el('appRoot').inert = true;
+  const caixa = folha.querySelector('.sheet-box');
+  caixa.scrollTop = 0;
+  folha.querySelector('h2').focus({ preventScroll: true });
+  if (foco) el(foco)?.scrollIntoView({ block: 'start' });
+  stateBus.dispatchEvent(new CustomEvent('painel:folha', { detail: id }));
+  return true;
+}
+
+export function fecharFolhas({ devolverFoco = true } = {}) {
+  if (!algumaAberta()) return;
+  semFoco = !devolverFoco;
+  FOLHAS.forEach(f => el(f).classList.add('hidden'));
+  // Já agora (o observador só roda depois): quem fecha costuma focar outra tela em seguida.
+  el('appRoot').inert = false;
+}
+
+// Cada cartão só aparece se o papel pode ver os blocos dele (a mesma regra de antes).
+export function atualizarCartoes() {
+  const financeiro = sessionPode('painel:financeiro');
+  const regra = {
+    bentoDinheiro: financeiro,
+    bentoEquipe: financeiro,
+    bentoSimulador: financeiro,
+    bentoCaixa: visivel('cardCaixa'),
+    bentoComandas: visivel('cardComandasEstorno')
+  };
+  for (const [id, pode] of Object.entries(regra)) {
+    el(id)?.classList.toggle('hidden', !pode);
+    const folha = FOLHAS.find(f => CARTAO_DA_FOLHA[f] === id);
+    if (!pode && folhaAberta(folha)) fecharFolhas();
+  }
+  renderFaces();
+}
+
+function escrever(prefixo, valor, linha, texto = false) {
+  const v = el(prefixo + 'Valor');
+  const l = el(prefixo + 'Linha');
+  if (v) { v.textContent = valor; v.classList.toggle('bento-valor-texto', texto); }
+  if (l) l.textContent = linha;
+}
+
+const pct = v => String(v).replace('.', ',') + '%';
+const plural = (n, um, varios) => n + ' ' + (n === 1 ? um : varios);
+const diaMes = iso => (typeof iso === 'string' && iso.length >= 10 ? iso.slice(8, 10) + '/' + iso.slice(5, 7) : '');
+
+function facePrecisa() {
+  const financeiro = sessionPode('painel:financeiro');
+  const alertas = financeiro && cockpit ? cockpit.alertas || [] : [];
+  if (pendencias === null && (!financeiro || cockpit === undefined)) return escrever('bentoPrecisa', '…', 'Carregando…', true);
+  const itens = (pendencias || []).map(i => i.titulo).concat(alertas.map(a => a.titulo));
+  if (!itens.length) return escrever('bentoPrecisa', 'Tudo em dia', 'Nada pendente agora.', true);
+  const urgentes = alertas.filter(a => a.nivel === 'alta').length;
+  const resto = itens.length > 1 ? ' e mais ' + (itens.length - 1) : '';
+  escrever('bentoPrecisa', String(itens.length), itens[0] + resto + (urgentes ? ' · ' + plural(urgentes, 'urgente', 'urgentes') : ''));
+}
+
+function faceDinheiro() {
+  const barra = el('bentoDinheiroBarra');
+  barra?.classList.add('hidden');
+  if (cockpit === undefined) return escrever('bentoDinheiro', '…', 'Carregando…', true);
+  if (!cockpit) return escrever('bentoDinheiro', '—', cockpitErro || 'Não foi possível calcular agora.', true);
+  const f = cockpit.faturamento;
+  const meta = f.metaCentavos
+    ? pct(f.metaPct) + ' da meta do mês (' + centsToBRL(f.metaCentavos) + ')'
+    : 'Faturamento do mês. Sem meta cadastrada.';
+  escrever('bentoDinheiro', centsToBRL(f.realizadoCentavos), f.metaCentavos ? 'Faturamento do mês · ' + meta : meta);
+  if (f.metaCentavos && Number.isFinite(f.metaPct) && barra) {
+    el('bentoDinheiroBarraValor').style.width = Math.max(0, Math.min(100, f.metaPct)) + '%';
+    barra.classList.remove('hidden');
+  }
+}
+
+function faceCaixa() {
+  if (!caixaHoje) return escrever('bentoCaixa', '…', 'Carregando…', true);
+  const n = caixaHoje.comandas || 0;
+  if (!n) return escrever('bentoCaixa', centsToBRL(caixaHoje.totalBrutoCentavos || 0), 'Nenhuma comanda fechada hoje.');
+  const situacao = !caixaHoje.fechado ? 'caixa aberto' : caixaHoje.desatualizado ? 'mudou depois do fechamento' : 'caixa fechado';
+  escrever('bentoCaixa', centsToBRL(caixaHoje.totalBrutoCentavos || 0), plural(n, 'comanda', 'comandas') + ' · ' + situacao);
+}
+
+function diasDaSemana() {
+  const caixa = el('bentoAgendaDias');
+  if (!caixa) return;
+  const porDia = cockpit && cockpit.ocupacao && temOcupacaoRealizada(cockpit.ocupacao) ? cockpit.ocupacao.porDia : null;
+  caixa.replaceChildren();
+  caixa.classList.toggle('hidden', !Array.isArray(porDia) || !porDia.length);
+  if (!Array.isArray(porDia)) return;
+  const dias = porDia.slice(1).concat(porDia.slice(0, 1)); // segunda primeiro, como no Cockpit
+  const max = Math.max(100, ...dias.map(d => (Number.isFinite(d.ocupacaoRealizadaPct) ? d.ocupacaoRealizadaPct : 0)));
+  for (const d of dias) {
+    const barra = document.createElement('span');
+    const v = Number.isFinite(d.ocupacaoRealizadaPct) ? d.ocupacaoRealizadaPct : 0;
+    barra.style.height = Math.max(4, Math.round(v * 100 / max)) + '%';
+    caixa.appendChild(barra);
+  }
+}
+
+function faceAgenda() {
+  diasDaSemana();
+  const occ = state.insights && state.insights.occupancy;
+  if (!occ) return escrever('bentoAgenda', '…', 'Carregando…', true);
+  if (!Object.hasOwn(occ, 'realizada') || !occ.realizada) return escrever('bentoAgenda', '—', atualizandoOcupacao, true);
+  const r = resumoOcupacao(occ.realizada);
+  const periodo = diaMes(occ.realizada.de) && diaMes(occ.realizada.ate) ? ' de ' + diaMes(occ.realizada.de) + ' a ' + diaMes(occ.realizada.ate) : '';
+  const prevista = !occ.rangePrevisto ? ''
+    : Number.isFinite(occ.ocupacaoPrevistaPct) ? ' · prevista ' + ocupacaoPctTxt(occ.ocupacaoPrevistaPct) : ' · prevista sem escala';
+  escrever('bentoAgenda', r.valor, 'Ocupação realizada' + periodo + prevista, r.valor.length > 7);
+}
+
+function faceClientes() {
+  const ret = state.insights && state.insights.retention;
+  if (!ret) return escrever('bentoClientes', '…', 'Carregando…', true);
+  const n = Array.isArray(ret.quemChamar) ? ret.quemChamar.length : 0;
+  const rebooking = Number.isFinite(Number(ret.rebookingRatePct)) && ret.rebookingRatePct !== null ? ' · rebooking ' + pct(Number(ret.rebookingRatePct).toFixed(1)) : '';
+  if (!n) return escrever('bentoClientes', '0', 'Ninguém para chamar de volta agora' + rebooking + '.');
+  escrever('bentoClientes', String(n), (n === 1 ? 'cliente para chamar de volta' : 'clientes para chamar de volta') + rebooking);
+}
+
+function faceEquipe() {
+  if (cockpit === undefined) return escrever('bentoEquipe', '…', 'Carregando…', true);
+  if (!cockpit) return escrever('bentoEquipe', '—', cockpitErro || 'Não foi possível calcular agora.', true);
+  const equipe = cockpit.equipe || [];
+  if (!equipe.length) return escrever('bentoEquipe', '0', 'Nenhum profissional ativo.');
+  const comMeta = equipe.filter(e => e.metaPct !== null && e.metaPct !== undefined).length;
+  escrever('bentoEquipe', String(equipe.length), (equipe.length === 1 ? 'profissional ativo' : 'profissionais ativos') + ' · ' + (comMeta ? comMeta + ' com meta' : 'sem meta cadastrada'));
+}
+
+function faceComandas() {
+  if (!caixaHoje) return escrever('bentoComandas', 'Ver', 'Comandas fechadas e estorno.', true);
+  const n = caixaHoje.comandas || 0;
+  escrever('bentoComandas', String(n), (n === 1 ? 'comanda fechada hoje' : 'comandas fechadas hoje') + ' · estorno até 30 dias');
+}
+
+export function renderFaces() {
+  if (!el('painelBento')) return;
+  facePrecisa(); faceAgenda(); faceClientes();
+  if (sessionPode('painel:financeiro')) { faceDinheiro(); faceEquipe(); }
+  if (visivel('bentoCaixa')) faceCaixa();
+  if (visivel('bentoComandas')) faceComandas();
+}
+
+// Tab e Shift+Tab ficam dentro da folha de cima (o resto do app está inerte).
+function prenderFoco(ev) {
+  if (ev.key !== 'Tab' || document.querySelector('dialog[open]')) return;
+  const topo = overlayDoTopo();
+  if (!topo || !FOLHAS.includes(topo.id)) return;
+  const focaveis = [...topo.querySelectorAll('button, input, select, textarea, a[href], summary')]
+    .filter(n => !n.disabled && n.tabIndex >= 0 && n.getClientRects().length);
+  const primeiro = focaveis[0];
+  const ultimo = focaveis.at(-1);
+  const atual = document.activeElement;
+  const fora = !focaveis.includes(atual);
+  if (ev.shiftKey ? atual === primeiro || fora : atual === ultimo || !topo.contains(atual)) {
+    ev.preventDefault();
+    (ev.shiftKey ? ultimo : primeiro)?.focus();
+  }
+}
+
+export function initPainelBento() {
+  const grade = el('painelBento');
+  if (!grade) return;
+  grade.addEventListener('click', ev => {
+    const cartao = ev.target.closest('.bento-card[data-folha]');
+    if (cartao) abrirFolha(cartao.dataset.folha);
+  });
+  const observador = new MutationObserver(() => {
+    if (algumaAberta()) return;
+    el('appRoot').inert = false;
+    const alvo = retorno;
+    retorno = null;
+    if (!semFoco && alvo && alvo.isConnected) alvo.focus({ preventScroll: true });
+    semFoco = false;
+  });
+  for (const id of FOLHAS) {
+    const folha = el(id);
+    // Toque fora da caixa ou no ×: fecha. O Esc é do utils.js (fecha só a camada de cima).
+    folha.addEventListener('click', ev => {
+      if (ev.target === folha || ev.target.closest('[data-fechar-folha]')) fecharFolhas();
+    });
+    observador.observe(folha, { attributes: true, attributeFilter: ['class'] });
+  }
+  document.addEventListener('keydown', prenderFoco);
+  stateBus.addEventListener('caixa:status', ev => { caixaHoje = ev.detail; renderFaces(); });
+  stateBus.addEventListener('painel:pendencias', ev => { pendencias = ev.detail || []; renderFaces(); });
+  stateBus.addEventListener('cockpit:dados', ev => {
+    cockpit = ev.detail && ev.detail.dados ? ev.detail.dados : null;
+    cockpitErro = ev.detail && ev.detail.erro ? 'Não foi possível calcular agora.' : '';
+    renderFaces();
+  });
+}

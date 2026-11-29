@@ -7,6 +7,7 @@
 //   3) volta para "Hoje": formulário e Fechar voltam; fechar grava o dia de hoje (POST com data = hoje);
 //   4) período de novo: hoje aparece "fechado".
 const { chromium } = require('playwright');
+const { abrirFolha } = require('./navegacao');
 const API = 'http://127.0.0.1:3399';
 const APP = `http://127.0.0.1:5599/index.html?apiBase=${API}/api`;
 const db = async t => (await fetch(`${API}/__db/${t}`)).json();
@@ -41,7 +42,7 @@ const texto = s => s.replace(/\s+/g, ' ').trim();
   await p.fill('#loginEmail', 'recepcao@dev.local'); await p.fill('#loginSenha', 'dev12345'); await p.click('#btnLogin');
   await p.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 }); await p.waitForTimeout(800);
   await p.click('#navDashboard'); await p.waitForTimeout(500);
-  await p.click('#dobraCaixa > summary'); await p.waitForTimeout(1000);
+  await abrirFolha(p, 'caixa'); await p.waitForTimeout(1000);
   const vis = () => p.evaluate(() => ({ form: !document.getElementById('caixaForm').classList.contains('hidden'), fechar: !document.getElementById('btnFecharCaixa').classList.contains('hidden'), aviso: !!document.getElementById('caixaAvisoPeriodo') }));
 
   // 1) Hoje.

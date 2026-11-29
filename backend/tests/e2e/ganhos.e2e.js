@@ -3,6 +3,7 @@
 // Requer: node backend/scripts/dev-memory-api.js (seed padrão) + PWA em :5599.
 const fs = require('fs');
 const { chromium } = require('playwright');
+const { abrirFolha } = require('./navegacao');
 const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
 const API = process.env.E2E_API || 'http://127.0.0.1:3399';
 const BASE = `${WEB}/index.html?apiBase=${API}/api`;
@@ -63,7 +64,7 @@ async function entrar(b, email) {
   await admin.selectOption('#ganhosProfissional', outro.id); await admin.waitForSelector('#ganhosTotal');
   const totalOutro = Number(await admin.getAttribute('#ganhosTotal', 'data-total'));
   confere('admin: ganhos do profissional escolhido', totalOutro === esperadoOutro && esperadoOutro > 0 && esperadoOutro !== esperadoAna, `tela ${totalOutro} × banco ${esperadoOutro}`);
-  await admin.click('#navDashboard'); await admin.click('#dobraIndicadores > summary'); await admin.waitForSelector('#dbCotaPartePanel:not(.hidden)', { timeout: 10000 });
+  await admin.click('#navDashboard'); await abrirFolha(admin, 'dinheiro'); await admin.waitForSelector('#dbCotaPartePanel:not(.hidden)', { timeout: 10000 });
   const [download] = await Promise.all([admin.waitForEvent('download', { timeout: 10000 }), admin.click('#btnExportarContador')]);
   const csv = fs.readFileSync(await download.path(), 'utf8');
   const linhas = csv.trim().split('\r\n');

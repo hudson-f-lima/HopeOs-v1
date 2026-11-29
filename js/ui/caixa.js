@@ -130,7 +130,7 @@ export async function atualizarCaixa() {
     render(f);
     if (f.data === hojeDoSalao) {
       const u = f.ultimoFechamento;
-      stateBus.dispatchEvent(new CustomEvent('caixa:status', { detail: { comandas: f.quantidadeComandas, fechado: !!u, desatualizado: !!(u && u.desatualizado) } }));
+      stateBus.dispatchEvent(new CustomEvent('caixa:status', { detail: { comandas: f.quantidadeComandas, totalBrutoCentavos: f.totalBrutoCentavos, fechado: !!u, desatualizado: !!(u && u.desatualizado) } }));
     }
   } catch (err) {
     erro.textContent = err.message;

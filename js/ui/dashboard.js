@@ -10,6 +10,7 @@ import {
 import { state, findProfissionalNome, stateBus, sessionRoleIn, sessionPode } from '../state.js';
 import { addDays, baixarArquivo, centsToBRL, centsToDecimal, escapeHtml, formatDDMM, showBanner, startOfWeek, todayStr, toCsv, waLink } from '../utils.js';
 import { atualizandoOcupacao, detalheOcupacao, minutosTxt, ocupacaoPctTxt, resumoOcupacao } from './ocupacao.js';
+import { abrirFolha, atualizarCartoes, renderFaces } from './painelBento.js';
 
 const SEGMENT_COLORS = ['#7c6af7', '#14b8a6', '#3b82f6', '#f59e0b', '#ff7a68', '#b794f6', '#22c55e', '#9490a3'];
 
@@ -83,7 +84,7 @@ function pendencias() {
       titulo: caixaHoje.fechado ? 'O caixa mudou depois do fechamento' : 'O caixa de hoje ainda não foi fechado',
       meta: `${caixaHoje.comandas} comanda(s) fechada(s) hoje.`,
       botao: 'Fechar caixa',
-      abrir: 'dobraCaixa'
+      folha: 'folhaCaixa'
     });
   }
   const agora = new Date();
@@ -95,7 +96,7 @@ function pendencias() {
   }
   const chamar = safeArray(state.insights.retention && state.insights.retention.quemChamar).length;
   if (chamar) {
-    itens.push({ id: 'chamar', titulo: `${chamar} cliente(s) para chamar de volta`, meta: 'Passaram do intervalo normal de retorno.', botao: 'Ver quem', abrir: 'dobraIndicadores', foco: 'dbPeopleWidget' });
+    itens.push({ id: 'chamar', titulo: `${chamar} cliente(s) para chamar de volta`, meta: 'Passaram do intervalo normal de retorno.', botao: 'Ver quem', folha: 'folhaClientes', foco: 'dbPeopleWidget' });
   }
   return itens;
 }
@@ -104,11 +105,12 @@ function renderActionStrip() {
   const actions = el('dashboardActionStrip');
   if (!actions) return;
   const itens = pendencias();
+  stateBus.dispatchEvent(new CustomEvent('painel:pendencias', { detail: itens }));
   actions.innerHTML = itens.length
     ? itens.map(i => `
       <div class="action-card" data-pendencia="${i.id}">
         <div><div class="action-card-title">${escapeHtml(i.titulo)}</div><div class="action-card-meta">${escapeHtml(i.meta)}</div></div>
-        <button type="button" ${i.tab ? `data-dashboard-tab="${i.tab}"` : `data-dashboard-abrir="${i.abrir}" data-dashboard-foco="${i.foco || i.abrir}"`}>${escapeHtml(i.botao)}</button>
+        <button type="button" ${i.tab ? `data-dashboard-tab="${i.tab}"` : `data-dashboard-folha="${i.folha}"${i.foco ? ` data-dashboard-foco="${i.foco}"` : ''}`}>${escapeHtml(i.botao)}</button>
       </div>`).join('')
     : '<p class="empty-state" id="dashNadaPendente">Nada pendente agora.</p>';
 }
@@ -496,6 +498,7 @@ async function atualizarInsights(atual) {
   state.insights.loading = false;
   state.insights.updatedAt = new Date().toLocaleTimeString('pt-BR');
   setText('dashUpdatedAt', state.insights.updatedAt);
+  renderFaces();
 
   if (status) {
     status.innerHTML = '';
@@ -519,6 +522,7 @@ export async function atualizarDashboard() {
   const sessao = state.session;
   const atual = () => atualizacao === atualizacaoPainel && state.session === sessao && state.activeTab === 'dashboard';
   const financeiro = sessionPode('painel:financeiro');
+  atualizarCartoes();
   const dobraRepasses = el('dobraRepasses');
   if (dobraRepasses) dobraRepasses.hidden = !financeiro;
   await Promise.all([
@@ -527,9 +531,8 @@ export async function atualizarDashboard() {
   ]);
 }
 
+// O Painel atualiza ao abrir a aba (app.js → showTab) e depois de fechar comanda ou estornar (D-089: sem botão).
 export function initDashboard() {
-  const refreshBtn = el('btnAtualizarDashboard');
-  if (refreshBtn) refreshBtn.addEventListener('click', atualizarDashboard);
   el('btnExportarContador')?.addEventListener('click', exportarParaContador);
   const janela = el('dbRetornoDias');
   if (janela) {
@@ -543,12 +546,9 @@ export function initDashboard() {
   const actions = el('dashboardActionStrip');
   if (actions) {
     actions.addEventListener('click', (ev) => {
-      const abrir = ev.target.closest('[data-dashboard-abrir]');
+      const abrir = ev.target.closest('[data-dashboard-folha]');
       if (abrir) {
-        const dobra = el(abrir.dataset.dashboardAbrir);
-        if (dobra) dobra.open = true;
-        const reduzir = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        el(abrir.dataset.dashboardFoco)?.scrollIntoView({ behavior: reduzir ? 'auto' : 'smooth', block: 'start' });
+        abrirFolha(abrir.dataset.dashboardFolha, { foco: abrir.dataset.dashboardFoco });
         return;
       }
       const btn = ev.target.closest('[data-dashboard-tab]');

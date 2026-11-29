@@ -73,6 +73,7 @@ const CASOS = [
   { nome: 'agora' },
   { nome: 'dashboard' },
   { nome: 'cockpit' },
+  { nome: 'painel-bento' },
   { nome: 'desempenho-salao' },
   { nome: 'ocupacao-realizada' },
   { nome: 'split' },
