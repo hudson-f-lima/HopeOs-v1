@@ -25,6 +25,7 @@
 <link rel="stylesheet" href="css/app.css"/>
 <link rel="stylesheet" href="css/painel-composicao.css"/>
 <link rel="stylesheet" href="css/painel-precisa.css"/>
+<link rel="stylesheet" href="css/painel-ritmo.css"/>
 </head>
 <body>
 
@@ -386,6 +387,7 @@
           <span class="bento-titulo">Caixa de hoje</span>
           <span class="bento-valor" id="bentoCaixaValor">…</span>
           <span class="bento-linha" id="bentoCaixaLinha">Carregando…</span>
+          <span class="bento-linha bento-ritmo hidden" id="bentoCaixaRitmo"></span>
         </button>
         <button type="button" class="bento-card bento-azul" id="bentoAgenda" data-folha="folhaAgenda" aria-haspopup="dialog" aria-controls="folhaAgenda">
           <span class="bento-titulo">Agenda</span>
@@ -660,6 +662,7 @@
       <button type="button" class="painel-folha-fechar" data-fechar-folha aria-label="Fechar Dinheiro">×</button>
     </div>
     <button type="button" class="dash-analise-atalho hidden" id="btnAbrirDesempenho">Desempenho do salão</button>
+    <div class="ritmo-bloco hidden" id="ritmoDinheiro" data-ritmo-bloco data-ritmo-atalho="bentoDinheiro"></div>
     <section id="cockpit" class="cockpit hidden" aria-labelledby="ckTitulo">
       <div class="ck-cabecalho">
         <h3 id="ckTitulo">Mês até hoje</h3>
@@ -724,6 +727,7 @@
       <h2 id="folhaCaixaTitulo" tabindex="-1">Fechamento de caixa</h2>
       <button type="button" class="painel-folha-fechar" data-fechar-folha aria-label="Fechar Fechamento de caixa">×</button>
     </div>
+    <div class="ritmo-bloco hidden" id="ritmoCaixa" data-ritmo-bloco data-ritmo-atalho="bentoCaixa"></div>
     <section class="dashboard-list hidden" id="cardCaixa" aria-labelledby="folhaCaixaTitulo">
       <div id="caixaPeriodo" class="per-seletor" aria-label="Período do caixa"></div>
       <form id="caixaForm" class="caixa-form">

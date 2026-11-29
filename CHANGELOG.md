@@ -1,5 +1,9 @@
 # Changelog
 
+## Painel: ritmo de hoje nas folhas Dinheiro e Caixa (D-094, parte 2)
+- Com a meta do mês cadastrada, as folhas Dinheiro e Caixa mostram o "Ritmo de hoje": a meta de hoje, o que já foi feito, o que já está na agenda e quanto falta, numa barra com as duas partes. Por cliente que ainda vem, o valor aparece como estimativa. Há também a lista "Por profissional".
+- O cartão Caixa de hoje ganha a linha "Falta R$ ... para a meta de hoje".
+- Sem meta, a tela diz "Cadastre a meta do mês" e leva para Metas. A recepção não vê o ritmo.
 ## Precisa de você numa lista só e Oportunidades de hoje (D-090, parte 2)
 - Em Precisa de você, as ações do Painel e o "Decidir agora" viram uma lista única, com o urgente primeiro, o motivo e o botão de cada item. A recepção continua vendo só as ações do Painel.
 - Nova seção "Oportunidades de hoje": clientes que vêm hoje com a recompra de um produto vencida e clientes sem horário marcado, com o botão WhatsApp quando há número. O preço e a soma estimada aparecem só para gestão e administração.

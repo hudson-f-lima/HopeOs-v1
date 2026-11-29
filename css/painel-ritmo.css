@@ -1,0 +1,56 @@
+/* Ritmo de hoje (D-094, parte 2): container tonal verde (as mesmas cores do cartão Dinheiro, D-089),
+   número grande, barra com duas partes ("feito" cheio, "na agenda" listrado) e lista recolhível por
+   profissional. Contraste do texto ≥ 6,6:1 nos dois temas (os pares bg/fg vêm de css/app.css). */
+.ritmo-bloco{margin:0 0 12px;}
+.ritmo{
+  --r-bg:var(--bento-verde-bg);--r-fg:var(--bento-verde-fg);--r-fg2:var(--bento-verde-fg2);
+  padding:16px;border-radius:28px;background:var(--r-bg);color:var(--r-fg);
+}
+.ritmo-topo{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 10px;}
+.ritmo-topo h3{margin:0;font-size:16px;font-weight:800;color:var(--r-fg);}
+.ritmo-tag{flex:none;padding:2px 8px;border:1px solid currentColor;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--r-fg2);}
+.ritmo-aviso,.ritmo-motivo{margin:0 0 4px;font-size:15px;line-height:1.4;color:var(--r-fg);}
+.ritmo-motivo{font-weight:700;}
+.ritmo .ritmo-metas{margin-top:10px;min-height:44px;width:100%;}
+
+/* Barra do dia */
+.ritmo-barra{display:flex;width:100%;height:14px;border-radius:999px;overflow:hidden;background:color-mix(in srgb,var(--r-fg) 18%,transparent);}
+.ritmo-barra-feito{display:block;height:100%;background:var(--r-fg);}
+.ritmo-barra-agenda{display:block;height:100%;background:repeating-linear-gradient(135deg,var(--r-fg2) 0 4px,transparent 4px 8px);}
+.ritmo-legenda{display:flex;gap:16px;margin:6px 0 10px;font-size:12px;color:var(--r-fg2);}
+.ritmo-legenda span::before{content:"";display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-1px;border-radius:3px;}
+.ritmo-leg-feito::before{background:var(--r-fg);}
+.ritmo-leg-agenda::before{background:repeating-linear-gradient(135deg,var(--r-fg2) 0 3px,transparent 3px 6px);border:1px solid var(--r-fg2);}
+
+/* Linhas */
+.ritmo-linhas{margin:0;}
+.ritmo-linha{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:6px 0;border-top:1px solid color-mix(in srgb,var(--r-fg) 14%,transparent);}
+.ritmo-linha:first-child{border-top:0;}
+.ritmo-linha dt{margin:0;font-size:14px;color:var(--r-fg2);}
+.ritmo-linha dd{margin:0;text-align:right;font-size:15px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--r-fg);}
+.ritmo-linha-falta{padding-top:10px;}
+.ritmo-linha-falta dt{font-size:15px;font-weight:700;color:var(--r-fg);}
+.ritmo-linha-falta dd{font-size:30px;line-height:1.1;font-weight:800;letter-spacing:-.01em;}
+.ritmo-estimativa{font-size:12px;font-weight:600;color:var(--r-fg2);}
+.ritmo-alcancada{margin:8px 0 0;padding:10px 14px;border-radius:16px;background:color-mix(in srgb,var(--r-fg) 12%,transparent);font-size:15px;font-weight:800;text-align:center;color:var(--r-fg);}
+.ritmo-nota{margin:10px 0 0;font-size:12.5px;line-height:1.4;color:var(--r-fg2);overflow-wrap:anywhere;}
+
+/* Por profissional */
+.ritmo-profs{margin-top:10px;border-top:1px solid color-mix(in srgb,var(--r-fg) 14%,transparent);}
+.ritmo-profs summary{display:flex;align-items:center;justify-content:space-between;min-height:44px;font-size:14px;font-weight:700;color:var(--r-fg);cursor:pointer;list-style:none;}
+.ritmo-profs summary::-webkit-details-marker{display:none;}
+.ritmo-profs summary::after{content:"";flex:none;width:8px;height:8px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg);transition:transform .15s;}
+.ritmo-profs[open] summary::after{transform:rotate(225deg);}
+.ritmo-profs summary:focus-visible{outline:3px solid var(--r-fg);outline-offset:2px;border-radius:8px;}
+.ritmo-lista{margin:0;padding:0;list-style:none;}
+.ritmo-prof{padding:10px 0;border-top:1px solid color-mix(in srgb,var(--r-fg) 14%,transparent);}
+.ritmo-prof-nome{display:block;margin-bottom:6px;font-size:15px;overflow-wrap:anywhere;}
+.ritmo-prof-nums{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0;}
+.ritmo-prof-nums dt{margin:0;font-size:11.5px;color:var(--r-fg2);}
+.ritmo-prof-nums dd{margin:2px 0 0;font-size:14px;font-weight:700;font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
+.ritmo-prof-nums small{display:block;font-size:11px;font-weight:500;color:var(--r-fg2);}
+
+/* Linha curta na face do cartão Caixa (usa as cores do cartão âmbar) */
+.bento-ritmo{font-weight:700;color:var(--b-fg);}
+
+@media (prefers-reduced-motion:reduce){.ritmo-profs summary::after{transition:none;}}

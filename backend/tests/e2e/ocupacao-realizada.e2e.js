@@ -117,7 +117,9 @@ async function legado(route, reduzir) {
     await page.keyboard.press('Enter');
     assert.equal(await detalhe.evaluate(n => n.open), true);
     assert.equal(await resumo.evaluate(n => n === document.activeElement), true);
-    assert.ok((await resumo.boundingBox()).height >= 44);
+    // Mesma conta do dashboard (D-089): a posição fracionária na folha mede 43,99998px; arredonda em centésimos.
+    const alturaResumo = (await resumo.boundingBox()).height;
+    assert.ok(Math.round(alturaResumo * 100) / 100 >= 44, `resumo com ${alturaResumo}px`);
     assert.equal(await detalheLinha(detalhe, 'Preenchimento realizado da grade').innerText(), '100%');
     assert.equal(await detalheLinha(detalhe, 'Após o expediente').innerText(), '15 min');
     assert.equal(await detalheLinha(detalhe, 'Sobreposição de serviços').innerText(), '15 min');
