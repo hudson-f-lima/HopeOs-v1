@@ -26,7 +26,6 @@ const FOLHAS = Object.keys(CARTAO_DA_FOLHA);
 let cockpit;              // undefined = ainda não veio; null = falhou
 let cockpitErro = '';
 let caixaHoje = null;     // evento caixa:status (só quem confere o caixa)
-let pendencias = null;    // itens da faixa "Precisa de você"
 let ritmo = null;         // GET /cockpit/ritmo (só quem tem painel:financeiro)
 
 let retorno = null;       // onde o foco volta quando a última folha fecha
@@ -94,15 +93,13 @@ const pct = v => String(v).replace('.', ',') + '%';
 const plural = (n, um, varios) => n + ' ' + (n === 1 ? um : varios);
 const diaMes = iso => (typeof iso === 'string' && iso.length >= 10 ? iso.slice(8, 10) + '/' + iso.slice(5, 7) : '');
 
+// D-090: a face de "Precisa de você" vem da lista única (painelPrecisa.js), que se registra aqui.
+let resumoPrecisa = null;
+export const definirResumoPrecisa = fn => { resumoPrecisa = fn; };
+
 function facePrecisa() {
-  const financeiro = sessionPode('painel:financeiro');
-  const alertas = financeiro && cockpit ? cockpit.alertas || [] : [];
-  if (pendencias === null && (!financeiro || cockpit === undefined)) return escrever('bentoPrecisa', '…', 'Carregando…', true);
-  const itens = (pendencias || []).map(i => i.titulo).concat(alertas.map(a => a.titulo));
-  if (!itens.length) return escrever('bentoPrecisa', 'Tudo em dia', 'Nada pendente agora.', true);
-  const urgentes = alertas.filter(a => a.nivel === 'alta').length;
-  const resto = itens.length > 1 ? ' e mais ' + (itens.length - 1) : '';
-  escrever('bentoPrecisa', String(itens.length), itens[0] + resto + (urgentes ? ' · ' + plural(urgentes, 'urgente', 'urgentes') : ''));
+  const r = resumoPrecisa ? resumoPrecisa() : { valor: '…', linha: 'Carregando…', texto: true };
+  escrever('bentoPrecisa', r.valor, r.linha, r.texto);
 }
 
 function faceDinheiro() {
@@ -242,7 +239,6 @@ export function initPainelBento() {
   document.addEventListener('keydown', prenderFoco);
   stateBus.addEventListener('caixa:status', ev => { caixaHoje = ev.detail; renderFaces(); });
   stateBus.addEventListener('ritmo:dados', ev => { ritmo = ev.detail || null; renderFaces(); });
-  stateBus.addEventListener('painel:pendencias', ev => { pendencias = ev.detail || []; renderFaces(); });
   stateBus.addEventListener('cockpit:dados', ev => {
     cockpit = ev.detail && ev.detail.dados ? ev.detail.dados : null;
     cockpitErro = ev.detail && ev.detail.erro ? 'Não foi possível calcular agora.' : '';

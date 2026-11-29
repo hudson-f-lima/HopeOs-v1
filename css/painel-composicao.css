@@ -1,0 +1,55 @@
+/* D-091, parte 2: gráficos nos cartões do Painel (barra segmentada assinatura / avulso / produtos e ranking da equipe).
+   As 3 cores vêm dos tokens que já existem (--primary, --accent-coral, --accent-teal) e passam 3:1 contra o fundo do
+   cartão e da folha nos dois temas (a legenda é sempre em texto, então a cor nunca é a única pista). */
+.comp-assinatura{background:var(--primary);}
+.comp-avulso{background:var(--accent-coral);}
+.comp-produtos{background:var(--accent-teal);}
+
+/* Barra: as partes usam flex-grow com o valor em centavos, então a largura é a proporção exata. */
+.comp-barra{display:flex;height:10px;max-width:100%;border-radius:999px;overflow:hidden;background:color-mix(in srgb,var(--text-primary) 12%,transparent);}
+.comp-seg{display:block;min-width:0;height:100%;}
+/* Divisória entre partes por sombra interna: não muda a largura de nenhuma parte. */
+.comp-seg+.comp-seg{box-shadow:inset 2px 0 0 var(--comp-sep,var(--bg-surface));}
+
+/* Face do cartão Dinheiro */
+.comp-face{display:flex;flex-direction:column;gap:4px;width:100%;margin-top:8px;--comp-sep:var(--b-bg);}
+.comp-face .comp-barra{width:100%!important;height:8px;}
+.comp-face-legenda{font-size:12px;line-height:1.3;color:var(--b-fg2);}
+.comp-face-alvo{margin-top:2px;font-weight:600;}
+
+/* Legenda com ponto de cor + texto */
+.comp-legenda{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12.5px;color:var(--text-secondary);}
+.comp-legenda-item{display:inline-flex;align-items:center;gap:6px;}
+.comp-ponto{display:inline-block;flex:none;width:10px;height:10px;border-radius:3px;}
+.comp-legenda-linha{margin:6px 0 10px;}
+
+/* Folha Dinheiro: total, barra e três linhas */
+.comp-bloco .ck-secao{margin-top:0;}
+.comp-total{margin:6px 0 10px;font-size:30px;line-height:1.1;font-weight:800;font-variant-numeric:tabular-nums;color:var(--text-primary);}
+.comp-bloco .comp-barra{width:100%;height:14px;}
+.comp-lista{list-style:none;margin:12px 0 4px;padding:0;}
+.comp-lista li{display:flex;align-items:center;gap:8px;min-height:44px;border-top:1px solid var(--border-light);font-size:14px;color:var(--text-primary);}
+.comp-lista li:first-child{border-top:0;}
+.comp-lista-nome{flex:1;min-width:0;}
+.comp-lista li b{font-variant-numeric:tabular-nums;}
+.comp-lista-pct{min-width:3.2em;text-align:right;font-variant-numeric:tabular-nums;color:var(--text-secondary);}
+.comp-detalhe{margin-top:8px;}
+.comp-detalhe summary{display:flex;align-items:center;min-height:44px;font-size:13px;font-weight:600;color:var(--primary);cursor:pointer;}
+
+/* Folha Equipe: ranking */
+.comp-ranking{list-style:none;margin:0;padding:0;}
+.comp-pessoa{display:flex;flex-direction:column;gap:6px;padding:12px 0;border-top:1px solid var(--border-light);}
+.comp-pessoa:first-child{border-top:0;padding-top:4px;}
+.comp-pessoa-topo,.comp-pessoa-base{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 10px;}
+.comp-pessoa-nome{min-width:0;font-size:15px;font-weight:700;color:var(--text-primary);overflow-wrap:anywhere;}
+.comp-pessoa-total{font-size:15px;font-variant-numeric:tabular-nums;color:var(--text-primary);}
+.comp-trilho{display:block;width:100%;}
+.comp-sem-receita{font-size:12.5px;color:var(--text-tertiary);}
+.comp-ticket{font-size:13px;color:var(--text-secondary);font-variant-numeric:tabular-nums;}
+
+/* Selo da faixa do ticket: texto + símbolo, com par fundo/texto dos tokens semânticos (AA nos dois temas). */
+.comp-selo{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:700;line-height:1.2;}
+.comp-faixa-abaixo{background:var(--error-light);color:var(--error);}
+.comp-faixa-perto{background:var(--warning-light);color:var(--warning);}
+.comp-faixa-alvo{background:var(--success-light);color:var(--success);}
+.comp-faixa-sem{background:var(--surface-variant);color:var(--text-tertiary);}

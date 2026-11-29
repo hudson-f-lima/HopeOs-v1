@@ -92,13 +92,15 @@ const foco = p => p.evaluate(() => document.activeElement && document.activeElem
   confere('× fecha e o foco volta ao cartão Agenda', await foco(a) === 'bentoAgenda', String(await foco(a)));
 
   // Cada folha tem os blocos do mapeamento da D-089.
-  const mapa = { precisa: ['#dashboardActionStrip', '#ckAlertas'], caixa: ['#cardCaixa'], clientes: ['#dbPeopleWidget', '#dbPilotoPanel'], equipe: ['#ckEquipe', '#btnEquipeMetas'], simulador: ['#ckSimConverter'] };
+  const mapa = { precisa: ['#precisaLista', '#precisaOportunidades'], caixa: ['#cardCaixa'], clientes: ['#dbPeopleWidget', '#dbPilotoPanel'], equipe: ['#ckEquipe', '#btnEquipeMetas'], simulador: ['#ckSimConverter'] };
   for (const [nome, ids] of Object.entries(mapa)) {
     await abrirFolha(a, nome);
     const faltam = [];
     for (const id of ids) if (!(await a.isVisible(id))) faltam.push(id);
     confere(`folha ${nome} mostra ${ids.join(', ')}`, faltam.length === 0, faltam.join(', '));
   }
+  // D-090: as duas fontes de antes seguem no DOM (escondidas); a lista única é que aparece.
+  confere('folha precisa mantém #dashboardActionStrip e #ckAlertas como fonte escondida', (await a.locator('#folhaPrecisa #dashboardActionStrip').count()) === 1 && (await a.locator('#folhaPrecisa #ckAlertas').count()) === 1 && !(await a.isVisible('#dashboardActionStrip')) && !(await a.isVisible('#ckAlertas')));
   await fecharFolhas(a);
   await abrirFolha(a, 'comandas');
   await a.waitForSelector('#estornoLista [data-estornar], #estornoLista .empty-state', { timeout: 8000 }).catch(() => {});

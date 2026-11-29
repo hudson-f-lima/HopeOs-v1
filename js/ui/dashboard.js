@@ -11,6 +11,7 @@ import { state, findProfissionalNome, stateBus, sessionRoleIn, sessionPode } fro
 import { addDays, baixarArquivo, centsToBRL, centsToDecimal, escapeHtml, formatDDMM, showBanner, startOfWeek, todayStr, toCsv, waLink } from '../utils.js';
 import { atualizandoOcupacao, detalheOcupacao, minutosTxt, ocupacaoPctTxt, resumoOcupacao } from './ocupacao.js';
 import { abrirFolha, atualizarCartoes, renderFaces } from './painelBento.js';
+import { atualizarOportunidades } from './painelPrecisa.js';
 
 const SEGMENT_COLORS = ['#7c6af7', '#14b8a6', '#3b82f6', '#f59e0b', '#ff7a68', '#b794f6', '#22c55e', '#9490a3'];
 
@@ -527,6 +528,7 @@ export async function atualizarDashboard() {
   if (dobraRepasses) dobraRepasses.hidden = !financeiro;
   await Promise.all([
     atualizarInsights(atual),
+    atualizarOportunidades(atual),
     financeiro ? atualizarPagamentosERepasses(atual) : Promise.resolve()
   ]);
 }

@@ -23,6 +23,8 @@
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet"/>
 <script src="js/tema-inicial.js"></script>
 <link rel="stylesheet" href="css/app.css"/>
+<link rel="stylesheet" href="css/painel-composicao.css"/>
+<link rel="stylesheet" href="css/painel-precisa.css"/>
 <link rel="stylesheet" href="css/painel-ritmo.css"/>
 </head>
 <body>
@@ -379,6 +381,7 @@
           <span class="bento-valor" id="bentoDinheiroValor">…</span>
           <span class="bento-linha" id="bentoDinheiroLinha">Carregando…</span>
           <span class="bento-barra hidden" id="bentoDinheiroBarra" aria-hidden="true"><span id="bentoDinheiroBarraValor"></span></span>
+          <span class="comp-face hidden" id="bentoDinheiroComp"></span>
         </button>
         <button type="button" class="bento-card bento-ambar hidden" id="bentoCaixa" data-folha="folhaCaixa" aria-haspopup="dialog" aria-controls="folhaCaixa">
           <span class="bento-titulo">Caixa de hoje</span>
@@ -401,6 +404,7 @@
           <span class="bento-titulo">Equipe</span>
           <span class="bento-valor" id="bentoEquipeValor">…</span>
           <span class="bento-linha" id="bentoEquipeLinha">Carregando…</span>
+          <span class="bento-linha comp-face-alvo hidden" id="bentoEquipeAlvo"></span>
         </button>
         <button type="button" class="bento-card hidden" id="bentoComandas" data-folha="folhaComandas" aria-haspopup="dialog" aria-controls="folhaComandas">
           <span class="bento-titulo">Comandas e estornos</span>
@@ -634,10 +638,18 @@
       <h2 class="dash-precisa-titulo" id="dashPrecisaTitulo" tabindex="-1">Precisa de você</h2>
       <button type="button" class="painel-folha-fechar" data-fechar-folha aria-label="Fechar Precisa de você">×</button>
     </div>
-    <section class="dashboard-action-strip" id="dashboardActionStrip" aria-labelledby="dashPrecisaTitulo" aria-live="polite"></section>
-    <div class="hidden" data-ck-parte>
-      <h3 class="ck-secao">Decidir agora</h3>
-      <div class="ck-alertas" id="ckAlertas"></div>
+    <!-- D-090: lista única (renderizada por js/ui/painelPrecisa.js). As duas fontes de antes seguem aqui, escondidas, com os mesmos ids. -->
+    <div class="precisa-lista" id="precisaLista" aria-labelledby="dashPrecisaTitulo" aria-live="polite"></div>
+    <section class="precisa-oport hidden" id="precisaOportunidades" aria-labelledby="precisaOportTitulo">
+      <h3 id="precisaOportTitulo">Oportunidades de hoje</h3>
+      <div id="precisaOportCorpo"></div>
+    </section>
+    <div class="precisa-fonte" hidden>
+      <section class="dashboard-action-strip" id="dashboardActionStrip" aria-label="Ações do Painel (fonte da lista única)"></section>
+      <div class="hidden" data-ck-parte>
+        <h3 class="ck-secao">Decidir agora</h3>
+        <div class="ck-alertas" id="ckAlertas"></div>
+      </div>
     </div>
   </div>
 </div>
@@ -657,6 +669,12 @@
         <span class="ck-saude" id="ckStatus" aria-live="polite"></span>
       </div>
       <div class="ck-cards" id="ckCards"></div>
+    </section>
+    <!-- D-091 parte 2: composição da receita do salão (GET /cockpit/composicao), só para painel:financeiro. -->
+    <section class="ck-bloco comp-bloco hidden" id="compDinheiro" aria-labelledby="compDinheiroTitulo">
+      <h3 class="ck-secao" id="compDinheiroTitulo">De onde veio o dinheiro</h3>
+      <p class="ck-nota" id="compDinheiroMes"></p>
+      <div id="compDinheiroCorpo"></div>
     </section>
     <div class="dashboard-insights-grid">
       <section class="dashboard-panel">
@@ -804,6 +822,13 @@
       <p class="ck-nota ck-periodo" id="ckEquipePeriodo"></p>
       <div id="ckEquipe"></div>
     </div>
+    <!-- D-091 parte 2: ranking da equipe com o ticket médio contra o alvo (lista, não radar). -->
+    <section class="ck-bloco comp-bloco hidden" id="compEquipe" aria-labelledby="compEquipeTitulo">
+      <h3 class="ck-secao" id="compEquipeTitulo">Quanto cada um trouxe no mês</h3>
+      <p class="ck-nota" id="compEquipeAlvo"></p>
+      <p class="comp-legenda-linha"><span class="comp-legenda"><span class="comp-legenda-item"><span class="comp-ponto comp-assinatura" aria-hidden="true"></span>Assinatura</span><span class="comp-legenda-item"><span class="comp-ponto comp-avulso" aria-hidden="true"></span>Avulso</span><span class="comp-legenda-item"><span class="comp-ponto comp-produtos" aria-hidden="true"></span>Produtos</span></span></p>
+      <ol class="comp-ranking" id="compEquipeLista"></ol>
+    </section>
   </div>
 </div>
 
