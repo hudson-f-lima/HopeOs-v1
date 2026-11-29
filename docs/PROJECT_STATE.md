@@ -57,6 +57,7 @@ Este arquivo guarda o estado, as pendências e o handoff do ciclo atual. A crono
 | Backup automático em produção | **AUSENTE**: ferramentas e teste de restauração existem (D-021); a rotina diária foi adiada pelo dono | `RUNBOOK_BACKUP.md` |
 
 ## 3. Entregas recentes (detalhe em `DECISIONS.md`)
+- **KortexOS 6.0 · P0 (29/11, PR rascunho):** auditoria sem mudança de produto. Baseline: offline 641/641, SQL OK, E2E 68/68. 119 testes de caracterização (`npm run test:p0`), 12 `[INCONSISTENTE]`. Bloqueiam a P1/P2 até decisão do dono: meta do salão (três definições), parte do salão (duas bases), assinatura recalculada com o cadastro atual. Ver [`planning/kortex6-p0/P0_INVENTARIO.md`](planning/kortex6-p0/P0_INVENTARIO.md).
 - **D-097 (29/11, branch local sobre a D-096):** a ocupação lê as comandas fora do período uma vez só.
   - Uma leitura de `id` e do vínculo do snapshot, com teto de 20.000 linhas, e vínculo resolvido em memória com `Map`. Acima do teto, volta à leitura em lotes de antes. A regra da D-071 não muda.
   - Gate `ocupacao-leitura`: mesmo sha256 do código anterior na ocupação e no Desempenho do salão, mesma ordem das fontes, cobertura da fixture e controles negativos.
