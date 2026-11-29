@@ -76,6 +76,8 @@ const hojeSP = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo',
   await abrirFolha(adm, 'dinheiro');
   confere('admin vê Pagamentos e repasses (D-071)', await adm.isVisible('#dobraRepasses'));
   await abrirFolha(adm, 'clientes'); await adm.waitForSelector('#dbPilotoPanel:not(.hidden)', { timeout: 8000 });
+  // D-093/D-096: a folha busca os indicadores ao abrir; o painel aparece antes do conteúdo chegar.
+  await adm.waitForFunction(() => /Taxa de cancelamento/.test(document.querySelector('#dbPilotoWidget')?.textContent || ''), null, { timeout: 10000 }).catch(() => {});
   const painel = (await adm.textContent('#dbPilotoWidget')).replace(/\s+/g, ' ');
   confere('admin vê taxa de cancelamento e fidelização no painel', /Taxa de cancelamento/.test(painel) && /Fidelização/.test(painel) && /Retorno do cliente novo/.test(painel), painel.slice(0, 160));
   confere('janela de retorno começa em 60 dias', /Retorno do cliente novo \(60 dias\)/.test(painel));
