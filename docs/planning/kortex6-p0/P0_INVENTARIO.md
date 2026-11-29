@@ -5,7 +5,7 @@
 **Anexos (evidência linha a linha):** [`financeiro.md`](financeiro.md) · [`capacidade.md`](capacidade.md) · [`acesso-ux-insights.md`](acesso-ux-insights.md).
 
 ## BLUF
-- **Veredito da P0: PARCIAL.** O gate de saída (E09: "bases financeiras explicadas, fixtures e permissões verificadas") está atendido quanto a **explicar e fixar**.
+- **Veredito da P0: PARCIAL → decisões bloqueantes tomadas em 29/11 (ver §3).** O gate de saída (E09: "bases financeiras explicadas, fixtures e permissões verificadas") está atendido quanto a **explicar e fixar**.
 - Esta auditoria encontrou divergências que **bloqueiam a P1 (Dinheiro com meta acumulada) e a P2 (Saúde financeira) até decisão do dono**:
   - três definições de meta do salão;
   - duas "partes do salão";
@@ -53,16 +53,17 @@ Referências do CHANGELOG não contam como baseline: só valem os números acima
 | Arredondamento | **Existente validado** | financeiro X07 | — |
 
 ## 3. Decisões do Platform Owner (bloqueantes, por ordem)
-1. **Meta do salão (bloqueia P1).**
-   - Opção A: uma só definição, a soma das metas faturamento + produtos por profissional, com "faturamento" = serviço + produto em todas as telas. Mexe em `computeMetas`/ranking, sem migration.
-   - Opção B: meta do salão própria, que exige migration.
-   - Recomendação: **A**.
-2. **Assinatura (bloqueia P1/P2 histórico).**
-   - Opção A: snapshot da regra no pagamento do ciclo, que exige migration 029.
-   - Opção B: mostrar como "provisório/recalculado com o cadastro atual" e não usar em histórico.
-   - Recomendação: **B agora, A quando autorizar**.
-3. **Parte do salão única (bloqueia P2).** Escolher a base: itens estornados (contador) ou cabeçalho do estorno (Painel).
-   - Recomendação: **itens**, que batem linha a linha com o contador.
+1. **Meta do salão — DECIDIDO (Platform Owner, 29/11): opção A.**
+   - Uma só definição: a soma das metas de faturamento + produtos de cada profissional.
+   - "Faturamento" significa serviço + produto em todas as telas (metas, ranking, ritmo, Cockpit).
+   - Sem migration. Muda `computeMetas`/ranking, com o teste G01 trocado no mesmo PR.
+2. **Assinatura — DECIDIDO: opção B agora.**
+   - Valores de assinatura de ciclos passados aparecem como "recalculado com o cadastro atual" e não entram em série histórica.
+   - O snapshot da regra no pagamento (opção A) fica para quando a migration 029 for autorizada.
+3. **Parte do salão única — DECIDIDO: base pelos itens estornados.**
+   - É a base que bate linha a linha com o contador.
+   - O Painel passa a usá-la. O teste F09 muda no mesmo PR.
+
 4. **Caixa para a recepção — DECIDIDO (Platform Owner, 29/11):** a recepção **vê os valores do caixa**. É exceção aprovada à regra "recepção sem financeiro" (E10), porque conferir o caixa é operação. O teste M10 fixa esse comportamento.
 5. **Token legado — CONFIRMADO desabilitado em produção pelo Platform Owner (29/11).** Não verificado por requisição: este ambiente não tem o token. O teste M12 continua mostrando o alcance do token, caso alguém o religue.
 6. **Fiscal/contábil — APROVADO pelo Platform Owner (29/11)** o tratamento proposto: onde o número depender de regra fiscal/contábil (Salão-Parceiro, tributos), a P2 mostra "indisponível" com o motivo. Isto **não** registra validação dos números por contador.
