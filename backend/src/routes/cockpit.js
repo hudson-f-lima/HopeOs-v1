@@ -115,7 +115,7 @@ router.get('/cockpit/composicao', authorize('painel:financeiro'), async (req, re
       repo.list('assinatura_planos', filtro, { ordem: 'id', campos: 'id,nome,periodicidade,comissao_regra,comissao_percentual,comissao_fixa_centavos' }),
       repo.list('assinaturas', filtro, { ordem: 'id', campos: 'id,plano_id,cliente_id,inicio' }),
       // Só as cobranças pagas e os usos cobertos entram na conta; o uso do ciclo pode ser de meses antes (plano anual).
-      repo.list('assinatura_cobrancas', { ...filtro, estado: 'paga' }, { ordem: 'id', campos: 'id,assinatura_id,ciclo_inicio,estado,pago_em,valor_centavos,forma' }),
+      repo.list('assinatura_cobrancas', { ...filtro, estado: 'paga' }, { ordem: 'id', campos: 'id,assinatura_id,ciclo_inicio,estado,pago_em,valor_centavos,forma,comissao_regra,comissao_percentual,comissao_fixa_centavos,taxa_pct,taxa_fixa_centavos,regra_origem' }),
       repo.list('assinatura_usos', { ...filtro, tipo: 'coberto' }, { ordem: 'id', campos: 'id,assinatura_id,ciclo_inicio,tipo,profissional_id' }),
       repo.list('assinatura_usos_estornos', filtro, { ordem: 'id', campos: 'id,uso_id' }),
       repo.list('formas_pagamento', filtro, { campos: 'code,taxa_pct,taxa_fixa_centavos,dias_recebimento' })

@@ -57,6 +57,26 @@ function installMemoryBackend(seed = {}) {
     return rows(t).filter(r => r.empresa_id === this.empresaId && set.has(r.comando_id)).map(projetar(campos));
   };
   P.getByIdScoped =async function (t, id) { return rows(t).find(r => r.id === id && r.empresa_id === this.empresaId) || null; };
+  // Espelho do gatilho trg_assinatura_cobranca_regra (029, D-098): ao virar "paga", a cobrança grava a
+  // regra do plano e a taxa da forma vigentes; depois de paga, esses campos (e estado e forma) não mudam.
+  const REGRA_029 = ['comissao_regra', 'comissao_percentual', 'comissao_fixa_centavos', 'taxa_pct', 'taxa_fixa_centavos', 'regra_gravada_em', 'regra_origem'];
+  function regra029(novo, anterior) {
+    if (anterior && anterior.estado === 'paga') {
+      if ([...REGRA_029, 'estado', 'forma'].some(c => (novo[c] ?? null) !== (anterior[c] ?? null))) {
+        const err = new Error('assinatura_cobrancas: a regra gravada de uma cobrança paga não muda (D-098)'); err.code = '55000'; throw err;
+      }
+      return novo;
+    }
+    if (novo.estado !== 'paga') { for (const c of REGRA_029) novo[c] = null; return novo; }
+    const a = rows('assinaturas').find(x => x.id === novo.assinatura_id) || {};
+    const plano = rows('assinatura_planos').find(x => x.id === a.plano_id) || {};
+    const forma = rows('formas_pagamento').find(x => x.empresa_id === novo.empresa_id && x.code === novo.forma);
+    return Object.assign(novo, {
+      comissao_regra: plano.comissao_regra ?? null, comissao_percentual: plano.comissao_percentual ?? null, comissao_fixa_centavos: plano.comissao_fixa_centavos ?? null,
+      taxa_pct: forma ? forma.taxa_pct : null, taxa_fixa_centavos: forma ? forma.taxa_fixa_centavos : null,
+      regra_gravada_em: new Date().toISOString(), regra_origem: 'pagamento'
+    });
+  }
   function insert(t, p) {
     if (!this.empresaId) throw createAppError('TENANT_CONTEXT_MISSING', 'Contexto de tenant ausente.', 500);
     const { empresa_id, empresaId, ...rest } = p;
@@ -66,6 +86,7 @@ function installMemoryBackend(seed = {}) {
     if (UNICAS[t] && rows(t).some(r => UNICAS[t].every(c => r[c] === row[c]))) {
       const err = new Error(`duplicate key value violates unique constraint on ${t}`); err.code = '23505'; throw err;
     }
+    if (t === 'assinatura_cobrancas') regra029(row, null);
     rows(t).push(row);
     return row;
   }
@@ -78,6 +99,7 @@ function installMemoryBackend(seed = {}) {
   P.updateScoped = async function (t, id, p) {
     const row = rows(t).find(r => r.id === id && r.empresa_id === this.empresaId);
     if (!row) { const err = new Error('0 rows'); err.code = 'PGRST116'; throw err; }
+    if (t === 'assinatura_cobrancas') return Object.assign(row, regra029({ ...row, ...p }, row));
     return Object.assign(row, p);
   };
   P.update = P.updateScoped;
