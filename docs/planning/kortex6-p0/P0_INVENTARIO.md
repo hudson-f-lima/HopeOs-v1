@@ -83,6 +83,12 @@ Referências do CHANGELOG não contam como baseline: só valem os números acima
 5. **Token legado — CONFIRMADO desabilitado em produção pelo Platform Owner (29/11).** Não verificado por requisição: este ambiente não tem o token. O teste M12 continua mostrando o alcance do token, caso alguém o religue.
 6. **Fiscal/contábil — APROVADO pelo Platform Owner (29/11)** o tratamento proposto: onde o número depender de regra fiscal/contábil (Salão-Parceiro, tributos), a P2 mostra "indisponível" com o motivo. Isto **não** registra validação dos números por contador.
 
+7. **Regra de negócio — DECIDIDA pelo Platform Owner (29/11): "alterar comissões ou preços não altera o passado, só o futuro".**
+   - **Comanda:** já cumpre. Preço, comissão e taxa ficam gravados no item no fechamento.
+   - **Assinatura:** **não cumpre**. A comissão (percentual ou valor fixo do plano) e a taxa da forma de pagamento são relidas do cadastro atual (testes F21 e F21b). O banco não guarda histórico do plano, então a regra antiga não pode ser reconstruída.
+   - **Opção A, recomendada:** migration 029, que grava a regra e a taxa na cobrança no momento do pagamento. Aguarda a autorização "Migração 029 aprovada".
+   - **Opção B:** trava sem migration. Cumpre a regra só em parte.
+
 ## 4. Reavaliação do roadmap (E09: "reavaliar prioridade após P0")
 | Ordem | Entrega | Sem migration? | Depende de |
 |---|---|---|---|
