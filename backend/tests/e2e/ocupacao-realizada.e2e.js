@@ -97,13 +97,15 @@ async function legado(route, reduzir) {
       await page.click('#navDashboard');
       assert.equal((await dadoDaResposta(respostaAgenda)).realizada.minutosRealizados, 90,
         'A consulta da agenda não depende dos pagamentos e repasses.');
+      // D-093: pagamentos e repasses são detalhe da folha Dinheiro; a abertura do Painel não os consulta.
+      assert.equal(leiturasRepasses, 0);
     } finally {
       liberarRepasses();
     }
+    await abrirFolha(page, 'dinheiro');
     await respostaRepasses;
     await page.unroute(recursoRepasses);
     assert.equal(leiturasRepasses, 1);
-    await abrirFolha(page, 'dinheiro');
     await valorDoCartao(page, '150%');
     assert.match(await cartao(page).innerText(), /90 min em serviços para 60 min disponíveis/);
     const cockpit = await dadoDaResposta(respostaCockpit);

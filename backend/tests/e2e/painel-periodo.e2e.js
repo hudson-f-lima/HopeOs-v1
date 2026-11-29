@@ -119,9 +119,9 @@ const avisoDoMes = (texto, mes) => norm(texto).startsWith('Mostrando ' + mesTxt(
   const linhaAgenda = norm(await a.textContent('#bentoAgendaLinha'));
   confere('face Agenda mostra o período da API (mesmo início e fim)', occAnt.realizada && linhaAgenda.includes(`de ${ddmm(occAnt.realizada.de)} a ${ddmm(occAnt.realizada.ate)}`)
     && occAnt.realizada.de === INI_ANT && occAnt.realizada.ate === FIM_ANT, linhaAgenda);
-  confere('as rotas de período receberam o mesmo início e fim', [
-    `/api/insights/margin?from=${INI_ANT}&to=${FIM_ANT}`, `/api/relatorios/piloto?de=${INI_ANT}&ate=${FIM_ANT}&retornoDias=60`,
-    `/api/cockpit?mes=${MES_ANT}`, `/api/cockpit/composicao?mes=${MES_ANT}`, `/api/relatorios/cota-parte?mes=${MES_ANT}`
+  // D-093: na troca, só as rotas das faces; margem, cota-parte e indicadores vêm quando a folha abre (abaixo).
+  confere('as rotas das faces receberam o mesmo período (mês do fim nas mensais)', [
+    `/api/insights/occupancy?from=${INI_ANT}&to=${FIM_ANT}`, `/api/cockpit?mes=${MES_ANT}`, `/api/cockpit/composicao?mes=${MES_ANT}`
   ].every(x => depois.includes(x)), depois.join(' '));
   confere('o que é de hoje não foi consultado de novo', !DE_HOJE.some(r => pediu(depois, r)), depois.filter(x => DE_HOJE.some(r => x.split('?')[0] === r)).join(' '));
   confere('"Decidir agora" continua do Cockpit de hoje (um /cockpit sem mês)', depois.filter(x => x === '/api/cockpit').length === 1);
@@ -134,12 +134,21 @@ const avisoDoMes = (texto, mes) => norm(texto).startsWith('Mostrando ' + mesTxt(
   confere('CONTROLE NEGATIVO: o conferidor do aviso reprova com o mês atual', !avisoDoMes(aviso, MES_ATUAL));
   await a.waitForSelector('#compDinheiro:not(.hidden)');
   confere('folha Dinheiro: a composição avisa o mesmo mês', avisoDoMes(await a.textContent('#compDinheiroMes'), MES_ANT), norm(await a.textContent('#compDinheiroMes')));
+  await a.waitForFunction(t => document.getElementById('dbMarginRange').textContent.trim() === t, `${ddmm(INI_ANT)} a ${ddmm(FIM_ANT)}`, { timeout: 10000 }).catch(() => {});
   confere('folha Dinheiro: a margem mostra o período', norm(await a.textContent('#dbMarginRange')) === `${ddmm(INI_ANT)} a ${ddmm(FIM_ANT)}`);
+  await a.waitForFunction(() => /Cota-parte do salão/.test(document.getElementById('dbCotaParteWidget').textContent), null, { timeout: 10000 }).catch(() => {});
+  confere('folha Dinheiro: margem e cota-parte com o mesmo período (mês do fim na cota-parte)', [
+    `/api/insights/margin?from=${INI_ANT}&to=${FIM_ANT}`, `/api/relatorios/cota-parte?mes=${MES_ANT}`
+  ].every(x => pedidosDesde(a, n0).includes(x)), pedidosDesde(a, n0).join(' '));
   confere('folha Dinheiro: o faturamento do Cockpit é o do mês anterior', digitos(await a.textContent('#ckCards .ck-card .ck-card-valor')) === digitos((ckAnt.faturamento.realizadoCentavos / 100).toFixed(2)));
   confere('ritmo continua de hoje (mesmo texto, sem nova consulta)', norm(await a.textContent('#ritmoDinheiro')) === ritmoAntes && /Ritmo de hoje/.test(ritmoAntes)
     && !pediu(pedidosDesde(a, n0), '/api/cockpit/ritmo'));
   confere('folha Dinheiro: mês encerrado não tem estimativa até o fim do mês', /Mês encerrado/.test(await a.textContent('#ckCards')) && /^Hoje: /.test(norm(await a.textContent('#ckStatus'))));
   if (SHOTS) { await a.waitForTimeout(500); await a.screenshot({ path: path.join(SHOTS, 'painel-periodo-folha.png') }); }
+  await abrirFolha(a, 'clientes');
+  await a.waitForSelector('#dbPilotoPanel:not(.hidden)');
+  await a.waitForFunction(() => /Período/.test(document.getElementById('dbPilotoWidget').textContent), null, { timeout: 10000 }).catch(() => {});
+  confere('folha Clientes: indicadores com o mesmo início e fim', pedidosDesde(a, n0).includes(`/api/relatorios/piloto?de=${INI_ANT}&ate=${FIM_ANT}&retornoDias=60`));
   await abrirFolha(a, 'equipe');
   confere('folha Equipe avisa o mês', avisoDoMes(await a.textContent('#folhaEquipe [data-periodo-aviso]'), MES_ANT));
   await abrirFolha(a, 'agenda');
