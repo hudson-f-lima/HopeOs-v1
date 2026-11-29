@@ -152,15 +152,34 @@ function fallbackFScore(visits) {
   return 1;
 }
 
+// D-096: o mesmo `scoreRank`, preparado uma vez para a lista inteira. Antes, cada cliente refiltrava e
+// recontava a lista toda (clientes² comparações, três vezes). Agora os valores ficam em ordem e a contagem
+// sai por busca binária. Valor que não é número finito segue pela conta original, para dar o mesmo resultado
+// (comparação com null/NaN tem regras próprias do JavaScript).
+function criarRanker(values, higherIsBetter) {
+  const nums = values.filter(v => Number.isFinite(v));
+  if (!nums.length) return () => 3;
+  if (nums.every(v => v === nums[0])) return () => null;
+  const ordenados = [...nums].sort((a, b) => a - b);
+  const n = ordenados.length;
+  const primeiroMaior = value => { let lo = 0; let hi = n; while (lo < hi) { const m = (lo + hi) >> 1; if (ordenados[m] <= value) lo = m + 1; else hi = m; } return lo; };
+  const primeiroMaiorOuIgual = value => { let lo = 0; let hi = n; while (lo < hi) { const m = (lo + hi) >> 1; if (ordenados[m] < value) lo = m + 1; else hi = m; } return lo; };
+  return value => {
+    if (!Number.isFinite(value)) return scoreRank(values, value, higherIsBetter);
+    const rankCount = higherIsBetter ? primeiroMaior(value) : n - primeiroMaiorOuIgual(value);
+    return clamp(Math.ceil((rankCount / n) * 5), 1, 5);
+  };
+}
+
 function assignScores(entries) {
-  const rValues = entries.map(e => e.diasDesdeUltima);
-  const fValues = entries.map(e => e.visitas180d);
-  const mValues = entries.map(e => e.valor180dCentavos);
+  const rankR = criarRanker(entries.map(e => e.diasDesdeUltima), false);
+  const rankF = criarRanker(entries.map(e => e.visitas180d), true);
+  const rankM = criarRanker(entries.map(e => e.valor180dCentavos), true);
 
   return entries.map(entry => {
-    const dynamicR = scoreRank(rValues, entry.diasDesdeUltima, false);
-    const dynamicF = scoreRank(fValues, entry.visitas180d, true);
-    const dynamicM = scoreRank(mValues, entry.valor180dCentavos, true);
+    const dynamicR = rankR(entry.diasDesdeUltima);
+    const dynamicF = rankF(entry.visitas180d);
+    const dynamicM = rankM(entry.valor180dCentavos);
     return {
       ...entry,
       rScore: dynamicR || fallbackRScore(entry.diasDesdeUltima),
@@ -359,11 +378,25 @@ function scheduledDateTime(agendamento, timeZone = process.env.APP_TIMEZONE || '
 }
 
 // Diferença (min) entre o relógio local do fuso e o UTC no instante dado.
+// D-096: o formatador é criado uma vez por fuso. Antes, cada chamada criava um Intl.DateTimeFormat
+// novo (dezenas de microssegundos cada); na retenção com 4.200 comandas isso passava de 0,5 s por
+// requisição. O formatador não guarda estado entre chamadas: o resultado é o mesmo.
+const formatadoresDeFuso = new Map();
+function formatadorDoFuso(timeZone) {
+  let fmt = formatadoresDeFuso.get(timeZone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat('en-US', {
+      timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
+    });
+    // Sem fuso, o Intl usa o do processo, que pode mudar (TZ): esse caso não fica guardado.
+    if (timeZone !== undefined) formatadoresDeFuso.set(timeZone, fmt);
+  }
+  return fmt;
+}
+
 function offsetMinutos(timeZone, instante) {
   try {
-    const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
-      timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit'
-    }).formatToParts(instante).map(x => [x.type, x.value]));
+    const p = Object.fromEntries(formatadorDoFuso(timeZone).formatToParts(instante).map(x => [x.type, x.value]));
     const local = Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute);
     return Math.round((local - instante.getTime()) / 60000);
   } catch (_) {

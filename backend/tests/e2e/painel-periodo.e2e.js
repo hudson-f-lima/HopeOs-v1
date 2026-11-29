@@ -31,7 +31,7 @@ const INI_ANT = iso(ANO, MES - 1, 1);
 const FIM_ANT = iso(ANO, MES, 0);
 const MES_ANT = INI_ANT.slice(0, 7);
 // Rotas que são de hoje por natureza: trocar o período não pode consultá-las de novo.
-const DE_HOJE = ['/api/cockpit/ritmo', '/api/insights/oportunidades', '/api/insights/retention', '/api/insights/cashflow', '/api/caixa/fechamento', '/api/dashboard'];
+const DE_HOJE = ['/api/cockpit/ritmo', '/api/painel/resumo', '/api/insights/oportunidades', '/api/insights/retention', '/api/insights/cashflow', '/api/caixa/fechamento', '/api/dashboard'];
 
 async function entrar(b, email) {
   const p = await (await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 })).newPage();

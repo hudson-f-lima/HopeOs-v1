@@ -33,7 +33,12 @@ async function entrar(b, email) {
   p.on('console', m => { if (m.type() === 'error') p.errs.push(m.text()); });
   p.on('response', r => { if (r.status() >= 400) p.errs.push(`${r.status()} ${r.url()}`); });
   p.oportunidades = [];
-  p.on('response', r => { if (new URL(r.url()).pathname === '/api/insights/oportunidades') p.oportunidades.push(r.status()); });
+  // D-096: as oportunidades chegam no resumo do Painel (parte `oportunidades`); a rota própria segue valendo se for chamada.
+  p.on('response', async r => {
+    const rota = new URL(r.url()).pathname;
+    if (rota === '/api/insights/oportunidades') p.oportunidades.push(r.status());
+    if (rota === '/api/painel/resumo') { try { const c = await r.json(); p.oportunidades.push(c.data.oportunidades.ok ? r.status() : 'parte com erro'); } catch { p.oportunidades.push(r.status()); } }
+  });
   await p.goto(BASE); await p.waitForSelector('#loginScreen:not(.hidden)');
   await p.fill('#loginEmail', email); await p.fill('#loginSenha', 'dev12345'); await p.click('#btnLogin');
   await p.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 }); await p.waitForTimeout(500);
@@ -86,7 +91,7 @@ const temasRepetidos = itens => { const vistos = new Set(); const rep = new Set(
   confere('face do cartão: o número é o total da lista única', face.trim() === String(total), `${face} × ${total}`);
   confere('sem oportunidade plantada: "Nenhuma oportunidade hoje." (sem tom de erro)', /Nenhuma oportunidade hoje\./.test(await textoOport(a)) && (await a.locator('#precisaOportunidades [role="status"]').count()) === 0);
   confere('sem oportunidade, a face não fala de oportunidade', !/oportunidade/.test(await a.textContent('#bentoPrecisaLinha')), await a.textContent('#bentoPrecisaLinha'));
-  confere('gestor: /insights/oportunidades respondeu 200', a.oportunidades.includes(200) && a.oportunidades.every(s => s === 200), JSON.stringify(a.oportunidades));
+  confere('gestor: as oportunidades (resumo do Painel) responderam 200', a.oportunidades.includes(200) && a.oportunidades.every(s => s === 200), JSON.stringify(a.oportunidades));
 
   // Deduplicação (função pura, no navegador): mesmo tema vira um item; temas diferentes ficam; sem desfazer, o detector acha a repetição.
   const dedupe = await a.evaluate(async () => {
@@ -183,7 +188,7 @@ const temasRepetidos = itens => { const vistos = new Set(); const rep = new Set(
   confere('recepção: sem preço nem soma estimada', await temPreco(r) === false && !/Soma estimada/.test(await textoOport(r)));
   confere('recepção: o botão WhatsApp vem (a recepção tem clientes:contato)', await r.locator('#precisaOportunidades a.oport-wa').count() === 1);
   confere('recepção: a face fala das oportunidades', /4 oportunidades hoje/.test(await r.textContent('#bentoPrecisaLinha')), await r.textContent('#bentoPrecisaLinha'));
-  confere('recepção: /insights/oportunidades respondeu 200', r.oportunidades.includes(200) && r.oportunidades.every(s => s === 200), JSON.stringify(r.oportunidades));
+  confere('recepção: as oportunidades (resumo do Painel) responderam 200', r.oportunidades.includes(200) && r.oportunidades.every(s => s === 200), JSON.stringify(r.oportunidades));
   if (SHOTS) await r.screenshot({ path: path.join(SHOTS, 'precisa-recepcao.png') });
   console.log('RECEPÇÃO erros:', JSON.stringify(r.errs));
   if (a.errs.length || g.errs.length || r.errs.length) falhas++;

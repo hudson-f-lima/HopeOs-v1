@@ -222,13 +222,14 @@ function renderOportunidades() {
 }
 
 // Carrega as oportunidades quando o Painel atualiza (dashboard.js chama). Quem não tem painel:operacional não pede.
-export async function atualizarOportunidades(atual = () => true) {
+// `fonte` (D-096): a parte das oportunidades do resumo do Painel; sem ela, a rota própria.
+export async function atualizarOportunidades(atual = () => true, fonte = null) {
   if (!sessionPode('painel:operacional')) { oport = undefined; renderOportunidades(); return; }
   const sessao = state.session;
   if (!oport || oport.sessao !== sessao) oport = { sessao, estado: 'carregando' };
   renderOportunidades();
   try {
-    const dados = await api('/insights/oportunidades');
+    const dados = await (fonte || api('/insights/oportunidades'));
     if (state.session !== sessao || !atual()) return;
     oport = { sessao, estado: 'ok', dados: dados || {} };
   } catch (err) {

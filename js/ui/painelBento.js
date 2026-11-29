@@ -167,6 +167,7 @@ function faceAgenda() {
 
 function faceClientes() {
   const ret = state.insights && state.insights.retention;
+  if (!ret && state.insights && state.insights.retentionErro) return escrever('bentoClientes', '—', 'Não foi possível carregar os clientes: ' + state.insights.retentionErro, true);
   if (!ret) return escrever('bentoClientes', '…', 'Carregando…', true);
   const n = Array.isArray(ret.quemChamar) ? ret.quemChamar.length : 0;
   const rebooking = Number.isFinite(Number(ret.rebookingRatePct)) && ret.rebookingRatePct !== null ? ' · rebooking ' + pct(Number(ret.rebookingRatePct).toFixed(1)) : '';
