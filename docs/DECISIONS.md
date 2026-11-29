@@ -2116,7 +2116,10 @@ Pedido do Platform Owner na missão Kortex Intelligence Dashboard. Implementaç�
     - as outras rotas ficaram iguais, dentro da variação;
     - modo navegador, tempo do toque em "Painel" até ficar pronto, mediana (p25–p75): gestor (admin) de 412 ms (365–443) para **191 ms** (180–203); recepção de 366 ms (341–414) para **135 ms** (124–158). As requisições (6 e 3) e os bytes (13.639 e 4.251) são os mesmos;
     - a ocupação era a maior rota da abertura (D-096). Agora a maior é `/painel/resumo`, com cerca de 63 ms.
-- **Testes:** TESTES_D097
+- **Testes:**
+  - **Offline:** 734/734 em 46 suítes e 146 em `node:test`: os 141 de antes, mais os 5 novos, com 1 ignorado como antes. Nenhuma asserção existente foi alterada. Também seguem verdes `eventos-producao`, `ocupacao-realizada`, `cockpit` e `painel-desempenho`.
+  - **E2E inteiro, com a trava:** 68/68 verdes, depois do merge do ajuste do E2E `dashboard` da base.
+  - **Gate SQL:** não rodado. Nada de SQL, migration ou RPC foi tocado.
 - **Riscos e limites:**
   - Produção não medida: rede, PostgREST e plano do Supabase seguem **DESCONHECIDOS**. As 20 páginas sequenciais custam 20 idas e voltas ao PostgREST, que o Postgres local não mostra.
   - O volume transferido entre o banco e a API cresce com o histórico fora do período até o teto: cerca de 2,2 MB no limite. Acima dele, o custo é o de antes mais as páginas descartadas.
