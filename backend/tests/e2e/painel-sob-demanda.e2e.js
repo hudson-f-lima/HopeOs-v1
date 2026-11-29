@@ -22,7 +22,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const DETALHE_DINHEIRO = ['/api/insights/margin', '/api/insights/cashflow', '/api/relatorios/cota-parte', '/api/dashboard'];
 const DETALHE_CLIENTES = ['/api/relatorios/piloto'];
 const DETALHE = [...DETALHE_DINHEIRO, ...DETALHE_CLIENTES, '/api/insights/attach'];
-const FACES_GESTOR = ['/api/insights/occupancy', '/api/insights/retention', '/api/insights/oportunidades', '/api/cockpit', '/api/cockpit/composicao', '/api/cockpit/ritmo', '/api/caixa/fechamento'];
+// D-096: retenção e oportunidades vêm juntas em /painel/resumo (a retenção calculada uma vez).
+const FACES_GESTOR = ['/api/insights/occupancy', '/api/painel/resumo', '/api/cockpit', '/api/cockpit/composicao', '/api/cockpit/ritmo', '/api/caixa/fechamento'];
 
 async function entrar(b, email) {
   const p = await (await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 })).newPage();

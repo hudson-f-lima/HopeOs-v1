@@ -15,6 +15,10 @@ function todaySaoPaulo() {
 
 // Janela de histórico de compras das Oportunidades de hoje (D-090).
 const JANELA_OPORTUNIDADES_DIAS = 365;
+// Linhas de `quemChamar`: a rota da retenção devolve 20; as Oportunidades pedem 100, porque quem já tem
+// horário sai da lista depois.
+const LIMITE_QUEM_CHAMAR = 20;
+const LIMITE_QUEM_CHAMAR_OPORTUNIDADES = 100;
 
 function byId(rows) {
   return new Map((rows || []).map(row => [row.id, row]));
@@ -93,24 +97,125 @@ function commandCreatedAt(command) {
   return null;
 }
 
+// Rebooking: fração das comandas (com cliente e instante conhecido) seguidas, em até 24 h, de um
+// agendamento criado pelo mesmo cliente. D-096: a mesma regra, sem varrer todos os agendamentos para cada
+// comanda (antes: comandas × agendamentos, 23,5 milhões de comparações com 4.200 × 5.600, e o instante da
+// comanda calculado duas vezes). Agora os instantes de criação dos agendamentos ficam por cliente, em
+// ordem, e cada comanda procura por busca binária o primeiro >= o dela. O gate de equivalência compara com
+// a versão anterior (tests/retention-rebooking-equivalencia.test.js).
+const DIA_MS = 24 * 60 * 60 * 1000;
 function computeRebookingRate(comandos, agendamentos) {
-  const eligible = (comandos || []).filter(command => command.cliente_id && commandCreatedAt(command));
-  if (!eligible.length) return 0;
+  const elegiveis = [];
+  for (const command of comandos || []) {
+    if (!command.cliente_id) continue;
+    const created = commandCreatedAt(command);
+    if (created) elegiveis.push([command.cliente_id, created.getTime()]);
+  }
+  if (!elegiveis.length) return 0;
+
+  const criadosPorCliente = new Map();
+  for (const agendamento of agendamentos || []) {
+    if (!agendamento.cliente_id || !agendamento.created_at) continue;
+    const t = new Date(agendamento.created_at).getTime();
+    if (Number.isNaN(t)) continue;
+    const lista = criadosPorCliente.get(agendamento.cliente_id);
+    if (lista) lista.push(t); else criadosPorCliente.set(agendamento.cliente_id, [t]);
+  }
+  for (const lista of criadosPorCliente.values()) lista.sort((a, b) => a - b);
 
   let rebooked = 0;
-  eligible.forEach(command => {
-    const commandCreated = commandCreatedAt(command);
-    const hasRebooking = (agendamentos || []).some(agendamento => {
-      if (agendamento.cliente_id !== command.cliente_id || !agendamento.created_at) return false;
-      const created = new Date(agendamento.created_at);
-      if (Number.isNaN(created.getTime())) return false;
-      const delta = created - commandCreated;
-      return delta >= 0 && delta <= (24 * 60 * 60 * 1000);
+  for (const [clienteId, t] of elegiveis) {
+    const lista = criadosPorCliente.get(clienteId);
+    if (!lista) continue;
+    let lo = 0; let hi = lista.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (lista[m] < t) lo = m + 1; else hi = m; }
+    if (lo < lista.length && lista[lo] - t <= DIA_MS) rebooked += 1;
+  }
+
+  return Math.round((rebooked / elegiveis.length) * 1000) / 10;
+}
+
+// Cálculo da retenção sobre o que lerBaseRetencao leu (D-096: separado da leitura). Sem I/O.
+// `limiteQuemChamar` só corta a lista já ordenada.
+function calcularRetencao({ clientes, comandos, comandoItens, agendamentos }, { financeiro = false, contato = false, hoje, limiteQuemChamar = LIMITE_QUEM_CHAMAR } = {}) {
+  const clientesById = byId(clientes);
+  const comandosByCliente = groupByCliente(comandos);
+  const rfm = retention.computeRfm(comandos, hoje);
+  const intervaloPorServico = retention.prepararIntervaloPorServico(comandos, comandoItens);
+  const segmentosMap = new Map(retention.SEGMENTS.map(segment => [
+    segment.nome,
+    { nome: segment.nome, label: segment.label, n: 0, valor180dCentavos: 0 }
+  ]));
+
+  const quemChamar = [];
+  const assinaturaCandidatos = [];
+
+  rfm.clientes.forEach(entry => {
+    const cliente = clientesById.get(entry.clienteId) || {};
+    const segment = financeiro && segmentosMap.get(entry.segmento);
+    if (segment) {
+      segment.n += 1;
+      segment.valor180dCentavos += entry.valor180dCentavos;
+    }
+
+    const churn = retention.computeChurnRisk({
+      comandosCliente: comandosByCliente.get(entry.clienteId) || [],
+      intervaloPorServico,
+      hoje,
+      valor180dCentavos: entry.valor180dCentavos
     });
-    if (hasRebooking) rebooked += 1;
+
+    if (churn.risco !== 'ok' && (!financeiro || churn.prioridade > 0)) {
+      quemChamar.push({
+        clienteId: entry.clienteId,
+        nome: cliente.nome || 'Cliente',
+        ...(contato ? { whatsapp: cliente.whatsapp || null } : {}),
+        diasDesdeUltima: churn.diasDesdeUltima,
+        intervaloMedianoDias: churn.intervaloMedianoDias,
+        risco: churn.risco,
+        ...(financeiro ? { valor180dCentavos: entry.valor180dCentavos, prioridade: churn.prioridade } : {})
+      });
+    }
+
+    if (financeiro && entry.visitas180d >= 4 && entry.mScore >= 4) {
+      assinaturaCandidatos.push({
+        clienteId: entry.clienteId,
+        nome: cliente.nome || 'Cliente',
+        visitas180d: entry.visitas180d,
+        gastoMensalMedioCentavos: Math.round(entry.valor180dCentavos / 6)
+      });
+    }
   });
 
-  return Math.round((rebooked / eligible.length) * 1000) / 10;
+  // A operação prioriza os dias de atraso em relação ao intervalo habitual.
+  const atraso = c => c.diasDesdeUltima - c.intervaloMedianoDias;
+  quemChamar.sort(financeiro
+    ? (a, b) => b.prioridade - a.prioridade
+    : (a, b) => atraso(b) - atraso(a) || a.clienteId.localeCompare(b.clienteId));
+
+  return {
+    quemChamar: quemChamar.slice(0, limiteQuemChamar),
+    novosRetencao: computeNovosRetention(comandos, hoje),
+    rebookingRatePct: computeRebookingRate(comandos, agendamentos),
+    ...(financeiro ? {
+      segmentos: Array.from(segmentosMap.values()),
+      assinaturaCandidatos: assinaturaCandidatos.sort((a, b) => b.gastoMensalMedioCentavos - a.gastoMensalMedioCentavos).slice(0, 20)
+    } : {})
+  };
+}
+
+const inicioJanelaOportunidades = hoje => retention.addDays(hoje, -JANELA_OPORTUNIDADES_DIAS);
+
+// Cálculo das Oportunidades sobre o que lerBaseOportunidades leu (D-096: separado da leitura). Sem I/O.
+function calcularOportunidades({ agendamentos, clientes, produtos, profissionais, comandos, comandoItens, estornoItens }, quemChamar, { financeiro = false, contato = false, hoje }) {
+  const nomeProfissional = new Map(profissionais.map(p => [p.id, p.nome]));
+  const doDia = agendamentos
+    .filter(a => a.data === hoje)
+    .map(a => ({ ...a, profissional_nome: nomeProfissional.get(a.profissional_id) || null }));
+  return computeOportunidadesHoje({
+    clientes, comandos, comandoItens, estornoItens, produtos, hoje, financeiro, contato,
+    agendamentosHoje: doDia, agendamentosFuturos: agendamentos, quemChamar
+  });
 }
 
 class RetentionService {
@@ -119,7 +224,13 @@ class RetentionService {
     this.repo = new SupabaseRepository(empresaId);
   }
 
-  async loadRetentionInsights({ financeiro = false, contato = false, hoje = todaySaoPaulo(), limiteQuemChamar = 20 } = {}) {
+  async loadRetentionInsights({ financeiro = false, contato = false, hoje = todaySaoPaulo(), limiteQuemChamar = LIMITE_QUEM_CHAMAR } = {}) {
+    const base = await this.lerBaseRetencao({ financeiro, contato });
+    return calcularRetencao(base, { financeiro, contato, hoje, limiteQuemChamar });
+  }
+
+  // Leitura da retenção (D-096: separada do cálculo para o resumo do Painel ler uma vez só).
+  async lerBaseRetencao({ financeiro = false, contato = false } = {}) {
     const filtro = { empresa_id: this.repo.empresaId };
     const camposComanda = 'id,cliente_id,status,data,hora,created_at';
     const ler = (tabela, campos) => this.repo.list(tabela, filtro, { campos, ordem: 'id' });
@@ -129,71 +240,7 @@ class RetentionService {
       ler('comando_itens', 'comando_id,tipo,servico_id'),
       ler('agendamentos', 'cliente_id,created_at')
     ]);
-
-    const clientesById = byId(clientes);
-    const comandosByCliente = groupByCliente(comandos);
-    const rfm = retention.computeRfm(comandos, hoje);
-    const intervaloPorServico = retention.prepararIntervaloPorServico(comandos, comandoItens);
-    const segmentosMap = new Map(retention.SEGMENTS.map(segment => [
-      segment.nome,
-      { nome: segment.nome, label: segment.label, n: 0, valor180dCentavos: 0 }
-    ]));
-
-    const quemChamar = [];
-    const assinaturaCandidatos = [];
-
-    rfm.clientes.forEach(entry => {
-      const cliente = clientesById.get(entry.clienteId) || {};
-      const segment = financeiro && segmentosMap.get(entry.segmento);
-      if (segment) {
-        segment.n += 1;
-        segment.valor180dCentavos += entry.valor180dCentavos;
-      }
-
-      const churn = retention.computeChurnRisk({
-        comandosCliente: comandosByCliente.get(entry.clienteId) || [],
-        intervaloPorServico,
-        hoje,
-        valor180dCentavos: entry.valor180dCentavos
-      });
-
-      if (churn.risco !== 'ok' && (!financeiro || churn.prioridade > 0)) {
-        quemChamar.push({
-          clienteId: entry.clienteId,
-          nome: cliente.nome || 'Cliente',
-          ...(contato ? { whatsapp: cliente.whatsapp || null } : {}),
-          diasDesdeUltima: churn.diasDesdeUltima,
-          intervaloMedianoDias: churn.intervaloMedianoDias,
-          risco: churn.risco,
-          ...(financeiro ? { valor180dCentavos: entry.valor180dCentavos, prioridade: churn.prioridade } : {})
-        });
-      }
-
-      if (financeiro && entry.visitas180d >= 4 && entry.mScore >= 4) {
-        assinaturaCandidatos.push({
-          clienteId: entry.clienteId,
-          nome: cliente.nome || 'Cliente',
-          visitas180d: entry.visitas180d,
-          gastoMensalMedioCentavos: Math.round(entry.valor180dCentavos / 6)
-        });
-      }
-    });
-
-    // A operação prioriza os dias de atraso em relação ao intervalo habitual.
-    const atraso = c => c.diasDesdeUltima - c.intervaloMedianoDias;
-    quemChamar.sort(financeiro
-      ? (a, b) => b.prioridade - a.prioridade
-      : (a, b) => atraso(b) - atraso(a) || a.clienteId.localeCompare(b.clienteId));
-
-    return {
-      quemChamar: quemChamar.slice(0, limiteQuemChamar),
-      novosRetencao: computeNovosRetention(comandos, hoje),
-      rebookingRatePct: computeRebookingRate(comandos, agendamentos),
-      ...(financeiro ? {
-        segmentos: Array.from(segmentosMap.values()),
-        assinaturaCandidatos: assinaturaCandidatos.sort((a, b) => b.gastoMensalMedioCentavos - a.gastoMensalMedioCentavos).slice(0, 20)
-      } : {})
-    };
+    return { clientes, comandos, comandoItens, agendamentos };
   }
 
   // Oportunidades de hoje (D-090). Histórico de compras: JANELA_OPORTUNIDADES_DIAS para trás, aplicado às
@@ -201,26 +248,52 @@ class RetentionService {
   // `quemChamar` reaproveita loadRetentionInsights (mesma regra e mesma ordem), pedindo mais linhas
   // porque quem já tem horário sai da lista depois.
   async loadOportunidadesHoje({ financeiro = false, contato = false, hoje = todaySaoPaulo() } = {}) {
+    const [retencao, base] = await Promise.all([
+      this.loadRetentionInsights({ financeiro, contato, hoje, limiteQuemChamar: LIMITE_QUEM_CHAMAR_OPORTUNIDADES }),
+      this.lerBaseOportunidades({ financeiro, contato, hoje })
+    ]);
+    return calcularOportunidades(base, retencao.quemChamar, { financeiro, contato, hoje });
+  }
+
+  // Leitura das Oportunidades. `semClientesNemComandas` (D-096, resumo do Painel): clientes e comandas vêm da
+  // leitura da retenção feita na mesma requisição.
+  async lerBaseOportunidades({ financeiro = false, contato = false, hoje = todaySaoPaulo(), semClientesNemComandas = false } = {}) {
     const filtro = { empresa_id: this.repo.empresaId };
     const ler = (tabela, campos, extra = {}) => this.repo.list(tabela, filtro, { campos, ordem: 'id', ...extra });
-    const [retencao, agendamentos, clientes, produtos, profissionais, comandos, comandoItens, estornoItens] = await Promise.all([
-      this.loadRetentionInsights({ financeiro, contato, hoje, limiteQuemChamar: 100 }),
+    const [agendamentos, clientes, produtos, profissionais, comandos, comandoItens, estornoItens] = await Promise.all([
       ler('agendamentos', 'id,cliente_id,profissional_id,data,horario,status', { inicio: hoje }),
-      ler('clientes', contato ? 'id,nome,whatsapp' : 'id,nome'),
+      semClientesNemComandas ? null : ler('clientes', contato ? 'id,nome,whatsapp' : 'id,nome'),
       ler('produtos', financeiro ? 'id,nome,ativo,preco_venda_centavos' : 'id,nome,ativo'),
       ler('profissionais', 'id,nome'),
-      ler('comandos', 'id,cliente_id,data,status', { inicio: retention.addDays(hoje, -JANELA_OPORTUNIDADES_DIAS) }),
+      semClientesNemComandas ? null : ler('comandos', 'id,cliente_id,data,status', { inicio: inicioJanelaOportunidades(hoje) }),
       this.repo.list('comando_itens', { ...filtro, tipo: 'produto' }, { campos: 'id,comando_id,tipo,produto_id,quantidade', ordem: 'id' }),
       ler('comanda_estorno_itens', 'comando_item_id,quantidade')
     ]);
-    const nomeProfissional = new Map(profissionais.map(p => [p.id, p.nome]));
-    const doDia = agendamentos
-      .filter(a => a.data === hoje)
-      .map(a => ({ ...a, profissional_nome: nomeProfissional.get(a.profissional_id) || null }));
-    return computeOportunidadesHoje({
-      clientes, comandos, comandoItens, estornoItens, produtos, hoje, financeiro, contato,
-      agendamentosHoje: doDia, agendamentosFuturos: agendamentos, quemChamar: retencao.quemChamar
-    });
+    return { agendamentos, clientes, produtos, profissionais, comandos, comandoItens, estornoItens };
+  }
+
+  // Resumo do Painel (D-096): a retenção é lida e calculada UMA vez e serve à face Clientes (o mesmo JSON de
+  // GET /insights/retention) e às Oportunidades (o mesmo JSON de GET /insights/oportunidades).
+  //   - As leituras próprias das Oportunidades correm junto com a da retenção (como antes, em rotas paralelas).
+  //   - Clientes e comandas das Oportunidades saem da leitura da retenção: os mesmos campos (ou mais), a mesma
+  //     ordem, e as comandas passam pelo mesmo filtro do repositório (`data >= início da janela`).
+  //   - O cálculo pede as LIMITE_QUEM_CHAMAR_OPORTUNIDADES primeiras linhas de `quemChamar`; a retenção devolve as
+  //     LIMITE_QUEM_CHAMAR primeiras dessa mesma lista ordenada, que são as que GET /insights/retention devolve.
+  // Erro só das Oportunidades vem em `erroOportunidades` (a retenção segue); erro na leitura da retenção lança.
+  async loadClientesDoPainel({ financeiro = false, contato = false, hoje = todaySaoPaulo() } = {}) {
+    const [base, extra] = await Promise.all([
+      this.lerBaseRetencao({ financeiro, contato }),
+      this.lerBaseOportunidades({ financeiro, contato, hoje, semClientesNemComandas: true }).then(b => ({ b }), erro => ({ erro }))
+    ]);
+    const retencao = calcularRetencao(base, { financeiro, contato, hoje, limiteQuemChamar: LIMITE_QUEM_CHAMAR_OPORTUNIDADES });
+    let oportunidades = null;
+    let erroOportunidades = extra.erro || null;
+    if (!erroOportunidades) {
+      const desde = inicioJanelaOportunidades(hoje);
+      const daRetencao = { clientes: base.clientes, comandos: base.comandos.filter(c => c.data >= desde) };
+      try { oportunidades = calcularOportunidades({ ...extra.b, ...daRetencao }, retencao.quemChamar, { financeiro, contato, hoje }); } catch (err) { erroOportunidades = err; }
+    }
+    return { retencao: { ...retencao, quemChamar: retencao.quemChamar.slice(0, LIMITE_QUEM_CHAMAR) }, oportunidades, erroOportunidades };
   }
 
   async loadClientReliability(clienteId, hoje = todaySaoPaulo()) {
@@ -301,4 +374,4 @@ class RetentionService {
   }
 }
 
-module.exports = { RetentionService, todaySaoPaulo };
+module.exports = { RetentionService, todaySaoPaulo, computeRebookingRate };

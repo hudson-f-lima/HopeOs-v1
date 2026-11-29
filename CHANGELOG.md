@@ -1,5 +1,10 @@
 # Changelog
 
+## Painel abre mais rápido (D-096)
+- Na medição local, o Painel ficou pronto em 560 ms para o gestor (antes 1.954 ms) e em 531 ms para a recepção (antes 2.119 ms).
+- A conta de "clientes para chamar de volta" e do rebooking ficou muito mais rápida, com o mesmo resultado. Os números da tela não mudam.
+- Os cartões Clientes e Precisa de você chegam numa consulta só.
+- Se os clientes não carregarem, o cartão Clientes diz o motivo em vez de ficar em "Carregando…".
 ## Painel mais leve ao abrir (D-093)
 - Ao abrir o Painel, só os números dos cartões são buscados. O detalhe de cada folha (margem, recebíveis, cota-parte, pagamentos e repasses, indicadores de clientes) é buscado quando a folha abre. Ele fica guardado até o período mudar ou o Painel recarregar.
 - Enquanto carrega, a folha mostra o carregando. Se der erro, a folha diz o motivo e tenta de novo ao reabrir.

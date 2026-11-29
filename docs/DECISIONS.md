@@ -1938,3 +1938,107 @@ Pedido do Platform Owner na missão Kortex Intelligence Dashboard. Implementaç�
   - **Suíte E2E inteira:** 66 de 67 na primeira rodada. Só o `painel-periodo` caiu, porque ainda esperava a margem na troca de período. Depois do ajuste, `painel-periodo` e `painel-sob-demanda` passaram, e os 8 E2E do Painel, rodados de novo, também (`painel-bento`, `dashboard`, `cockpit`, `ocupacao-realizada`, `ganhos`, `onda-b`, `desempenho-salao` e `painel-composicao`).
   - **Offline:** 641/641 nas suítes e 130 em `node:test`.
 - **Fica de fora:** rota de resumo, cache no servidor e o tempo até a primeira pintura.
+
+## D-096 — Desempenho máximo na abertura do Painel (sem migration)
+- **Pedido:** Platform Owner, "eficiência e desempenho máximo" na abertura do Painel, partindo da medição da D-093.
+- **Causa raiz, medida antes de mudar:**
+  - **Tempo de cada rota no servidor.** O modo novo `medir-painel.js rotas` chama uma rota de cada vez, no mesmo volume da D-093, com 12 rodadas e 3 aquecimentos. Antes: `/insights/retention` 899 ms (gestor) e 773 ms (recepção); `/insights/oportunidades` 926 ms e 818 ms; `/insights/occupancy` 288 ms; `/cockpit` 42 ms; `/cockpit/composicao` 21 ms; `/cockpit/ritmo` 8 ms; `/caixa/fechamento` 4 ms.
+  - **Perfil de CPU** (`node --cpu-prof` na API, 24 cálculos da retenção):
+    - `loadRetentionInsights` somou 17,4 s, cerca de 725 ms por cálculo;
+    - **`computeRebookingRate` sozinha deu 15,6 s (90%)**;
+    - a leitura (banco em memória) deu cerca de 16 ms por cálculo. O tempo era cálculo, não leitura.
+  - **Defeito 1, algoritmo quadrático (REAL, existe em produção).** O rebooking varria todos os agendamentos para cada comanda: 4.200 × 5.600 = 23,5 milhões de comparações. Ainda calculava o instante da comanda duas vezes.
+  - **Defeito 2, formatador recriado (REAL).** `offsetMinutos` criava um `Intl.DateTimeFormat` novo a cada chamada: 13,6 s dos 15,6 s.
+    - O caminho só roda para comanda sem `created_at`. As comandas semeadas pela medição não têm a coluna; em produção ela é `not null default now()` (001).
+    - Por isso o peso deste defeito no perfil local é maior que em produção.
+    - Com `created_at` preenchido, como em produção, o laço antigo leva 101 ms e o novo 5,7 ms (micro-medição com 4.200 comandas e 5.600 agendamentos, mediana de 7).
+  - **Defeito 3, ranking RFM quadrático (REAL).** `assignScores` refiltrava e recontava a lista inteira para cada cliente, nas três notas: cerca de 24 ms por cálculo com 800 clientes, crescendo com o quadrado do número de clientes.
+  - **Defeito 4, conta repetida (REAL).** `/insights/oportunidades` chamava `loadRetentionInsights` de novo. Cada abertura calculava a retenção duas vezes e lia `clientes` e `comandos` duas vezes.
+- **O que mudou no motor (sem mudar resultado):**
+  - **Rebooking:** os instantes de criação dos agendamentos ficam por cliente, em ordem. Cada comanda procura por busca binária o primeiro instante maior ou igual ao dela. O instante da comanda é calculado uma vez.
+  - **`offsetMinutos`:** um formatador por fuso, guardado. Sem fuso informado, nada fica guardado, porque o padrão do processo pode mudar.
+  - **Ranking RFM:** os valores ficam em ordem e a contagem sai por busca binária. Um valor que não é número finito segue pela conta original.
+  - **`RetentionService`:**
+    - leitura separada do cálculo (`lerBaseRetencao` e `calcularRetencao`; `lerBaseOportunidades` e `calcularOportunidades`);
+    - `loadClientesDoPainel` lê e calcula a retenção uma vez e a reaproveita nas Oportunidades, junto com `clientes` e com as comandas da janela de 365 dias (o mesmo filtro `data >= início`);
+    - as leituras próprias das Oportunidades correm em paralelo com as da retenção.
+  - As rotas antigas continuam iguais, com os mesmos motores (regra D-071: nenhuma segunda conta para a mesma métrica).
+- **Rota nova `GET /api/painel/resumo`** (`painel:operacional`):
+  - Devolve `{ retencao, oportunidades }`. Cada parte vem como `{ ok: true, data }`, e `data` é o mesmo JSON de `/insights/retention` e de `/insights/oportunidades`, com as mesmas permissões:
+    - preço, soma, valor, prioridade e segmentos só com `painel:financeiro`;
+    - WhatsApp só com `clientes:contato`;
+    - tenant só de `req.auth`.
+  - Uma parte que falha vem como `{ ok: false, error }` e não derruba a outra. Erro 5xx sai com texto genérico e `requestId`, como nas rotas.
+  - Falha na leitura da retenção marca as duas partes, porque ela é a base das duas.
+  - **Sem parâmetro de período:** as duas partes são "de hoje" (D-092).
+  - **Ficaram fora do resumo, de propósito:**
+    - a ocupação, que depende do período e é recarregada sozinha quando ele muda, e não repete conta com a retenção;
+    - o Cockpit, a composição, o ritmo e o caixa: outra permissão, 4 a 43 ms cada, e as folhas usam o objeto inteiro. Juntar só pouparia a autenticação de cada requisição.
+- **Tela:**
+  - módulo novo `js/ui/painelResumo.js`;
+  - `dashboard.js` e `painelPrecisa.js` só recebem a fonte nova, e as funções de tela são as mesmas;
+  - quem não tem `painel:operacional` não pede o resumo;
+  - as folhas seguem sob demanda (D-093);
+  - **defeito de tela corrigido:** com a retenção em erro, a face Clientes ficava em "Carregando…", ou com o número da abertura anterior. Agora diz "Não foi possível carregar os clientes: <motivo>", no mesmo padrão da face Agenda;
+  - `CACHE_NAME` = `hope-os-shell-v1-98-resumo`.
+- **Medição antes e depois:** mesmo script, mesmo volume, mesma máquina e mesma sessão. "Antes" é o código da D-093 (commit `ecc8477`). "Só motor" é o backend novo com a tela antiga, para separar o ganho do passo 2 do ganho da rota.
+
+  | Papel | Versão | Requisições | Bytes dos corpos | Tempo até pronto, mediana (p25–p75) |
+  |---|---|---|---|---|
+  | Gestor (admin) | antes (D-093) | 7 | 14.048 | 1.954 ms (1.897–2.088) |
+  | Gestor (admin) | só motor | 7 | 14.048 | 829 ms (749–881) |
+  | Gestor (admin) | depois (D-096) | 6 | 14.097 | 560 ms (508–632) |
+  | Recepção | antes (D-093) | 4 | 4.498 | 2.119 ms (2.055–2.186) |
+  | Recepção | só motor | 4 | 4.498 | 651 ms (616–706) |
+  | Recepção | depois (D-096) | 3 | 4.547 | 531 ms (439–590) |
+
+  Tempo de cada rota no servidor, uma de cada vez (mediana de 12, gestor / recepção):
+
+  | Rota | Antes | Depois |
+  |---|---|---|
+  | `/insights/retention` | 899 / 773 ms | 77 / 82 ms |
+  | `/insights/oportunidades` | 926 / 818 ms | 81 / 86 ms |
+  | `/painel/resumo` (substitui as duas na abertura) | — | 101 / 68 ms |
+  | `/insights/occupancy` | 288 / 290 ms | 320 / 264 ms (sem mudança) |
+  | `/cockpit`, `/cockpit/composicao`, `/cockpit/ritmo`, `/caixa/fechamento` | 42, 21, 8, 4 ms | 43, 19, 6, 4 ms (sem mudança) |
+
+  - **Leitura:**
+    - Gestor: −71% (1.954 → 560 ms). Recepção: −75% (2.119 → 531 ms).
+    - O passo 2 sozinho deu −58% e −69%. O resumo tirou mais 269 ms do gestor e 120 ms da recepção. Duas razões prováveis: uma conta de retenção a menos no único processo Node e uma requisição a menos disputando as 6 conexões do navegador. A segunda não foi medida em separado.
+    - A D-093 registrou 1.873 ms para o mesmo código do gestor; hoje deu 1.954 ms. É variação entre sessões, e só vale comparar dentro da mesma sessão.
+  - **O que não melhorou, e por quê:**
+    - **Ocupação:** 264 a 320 ms, hoje a maior rota da abertura. No banco em memória, quase todo o tempo é a simulação do filtro `vinculosAgenda` (recibos fora do período) em `porLotes`. No Postgres é pior (abaixo). Não foi mexida, porque a correção pede índice ou RPC.
+    - **Bytes:** +49, do envelope `{ ok, data }` de cada parte.
+    - **Cockpit, composição, ritmo e caixa:** já estavam entre 4 e 43 ms.
+    - **Não medidos:** o tempo até a primeira pintura e o tempo de abrir cada folha.
+    - **Não é "máximo":** o próximo limite conhecido é a ocupação.
+- **Postgres local** (não produção): cluster 16 do ambiente, banco `hopeos_d096_medicao` com shim e migrations 001–028, o mesmo volume e as consultas como o repositório as faz (página de 1.000, ordem por `id`, empacotadas em JSON como no PostgREST; mediana de 7 execuções; sem rede, PostgREST nem autenticação):
+  - leituras da retenção: `clientes` 2,0 ms, `comandos` 28,3 ms (5 páginas), `comando_itens` 17,0 ms (5 páginas), `agendamentos` 20,4 ms (6 páginas). Antes da D-096, a abertura fazia essas leituras duas vezes, mais as comandas de 365 dias das Oportunidades (17,4 ms, 5 páginas). Agora faz uma vez: cerca de 86 ms a menos de banco e 23 páginas a menos por abertura do gestor;
+  - **achado CRÍTICO de desempenho em produção (não corrigido):** a ocupação procura os recibos fora do período em lotes de 40 vínculos. Com 1.200 vínculos no mês são 30 consultas em sequência, cada uma com 40 `ilike` sobre o JSON do snapshot e sem índice. Média de 114 ms por lote, **3,4 s de banco por abertura**, mais 30 idas e voltas ao PostgREST. A medição em memória não mostra esse custo;
+  - ler de uma vez as 3.000 comandas fora do período (só `id`, `data` e o `agendamentoId` do snapshot) leva 10,3 ms.
+- **Proposta (DRAFT ONLY, não implementada; precisa de migration 029 e de autorização):**
+  - **Índice de expressão** `(empresa_id, lower(btrim(snapshot->'request'->'raw'->>'agendamentoId')))` e uma RPC `comandas_por_agendamentos(empresa, ids uuid[])` que devolve os recibos numa chamada só, por igualdade.
+  - O motor já confere a identidade exata com `trim` e `lower` (`idAgendaDoRecibo`). Antes de trocar o `ilike` de substring pela igualdade, é preciso um gate de equivalência sobre recibos antigos.
+  - **Alternativa sem migration, que também pede decisão porque muda a forma de leitura de uma regra da D-071:** ler as comandas fora do período uma vez só, com essas três colunas, e casar no motor, com a mesma regra de substring e a mesma ordem de chegada dos lotes. O custo passa a crescer com o histórico transferido.
+- **Verificação:**
+  - **Gate novo `painel-desempenho`** (11 testes, `node:test`), com uma fixture determinística (`tests/painel-desempenho-fixture.js`, semente 96): 1.200 clientes, 6.000 comandas, 8.000 agendamentos, comandas sem `created_at`, `created_at` inválido, bordas de −1 ms, 0, 24 h e 24 h + 1 ms, cliente nulo e outra empresa.
+    - D01: retenção e oportunidades dão o mesmo sha256 de JSON que o código anterior à D-096 (impressões gravadas rodando `ecc8477` sobre a mesma fixture), nas 4 combinações de permissão. Na fixture, o código anterior levava de 1,3 a 1,6 s por chamada; o novo leva de 0,19 a 0,30 s.
+    - D02: controle negativo. Tirar um agendamento da janela de 24 h muda o rebooking (100 → 0), e mudar a fixture muda a impressão.
+    - D03: rebooking, versão nova contra a anterior (copiada no teste), na fixture e em 10 casos de borda.
+    - D04: o formatador guardado dá o mesmo instante que um formatador novo, em 5 fusos (horário de verão e fuso inválido incluídos) × 8 datas × 6 horas.
+    - D05: as notas R, F e M batem com o `scoreRank` anterior, com empates.
+    - R01–R06 (rota): 401 sem token; 403 para o profissional; cada parte igual à rota de detalhe para admin, gestor, recepção e recepção com financeiro extra; a recepção sem campo financeiro, com o gestor de controle; `empresa_id` da query ignorado e nada da outra empresa; `clientes` e `comandos` lidos 1 vez no resumo contra 3 nas duas rotas; parte que falha não derruba a outra, e erro interno não vaza detalhe do banco.
+  - **Gates existentes:** retenção (`retencao-painel`), oportunidades, cockpit, composição, ritmo, desempenho e os demais seguem verdes **sem nenhuma asserção alterada**.
+  - **Offline:** 641/641 em 43 suítes e 141 em `node:test` (130 de antes + 11 novos).
+  - **E2E novo `painel-resumo`** (28 checagens, sob CSP):
+    - a abertura chama `/painel/resumo` uma vez e não chama `/insights/retention` nem `/insights/oportunidades`;
+    - o resumo é igual às rotas de detalhe, para o gestor e para a recepção;
+    - os números das faces Clientes e "Precisa de você" batem com as folhas;
+    - a recepção não recebe campo financeiro, e o mesmo detector acha os 7 campos no resumo do gestor;
+    - controles negativos: o mesmo contador vê o resumo de novo quando o Painel reabre; com a parte da retenção em erro, a face e a folha dizem o motivo, as oportunidades seguem e a tela não cai para as rotas antigas.
+  - **E2E ajustados, sem tirar checagem:**
+    - `painel-sob-demanda`: a lista das rotas das faces troca as duas rotas pelo resumo;
+    - `painel-precisa`: o contador de respostas das oportunidades passa a ler a parte `oportunidades` do resumo;
+    - `painel-periodo`: o resumo entra na lista do que é de hoje e não pode ser buscado de novo ao trocar o período.
+  - **Suíte E2E inteira, com a trava:** 68/68 verdes.
+- **Limitações:** ambiente local, com banco em memória para o tempo de tela e Postgres local só para o custo das consultas. Não é produção: rede, PostgREST e tamanho do plano do Supabase seguem **DESCONHECIDOS**. Sem cache no servidor, sem migration, sem índice e sem SQL em produção.

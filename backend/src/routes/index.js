@@ -61,7 +61,7 @@ async function escalaMudouDepois(repo, { profissional, data, horario, duracaoMin
 }
 const { montarLembretes, normalizarWhatsapp } = require('../engines/ReminderEngine');
 const { env } = require('../config/env');
-const { createAppError } = require('../errors');
+const { createAppError, mapErrorForResponse } = require('../errors');
 const { InsightsService } = require('../services/InsightsService');
 const { RetentionService } = require('../services/RetentionService');
 
@@ -1318,6 +1318,40 @@ router.get('/insights/oportunidades', authorize('painel:operacional'), async (re
       contato: pode(req.auth, 'clientes:contato')
     });
     res.json({ ok: true, data });
+  } catch (err) { next(err); }
+});
+
+// Resumo do Painel (D-096): a face Clientes e "Precisa de você" num JSON só, com a retenção lida e calculada
+// UMA vez (antes, /insights/oportunidades recalculava a retenção inteira). Cada parte é o MESMO JSON da rota
+// de detalhe (GET /insights/retention e GET /insights/oportunidades), pelos mesmos motores e com as mesmas
+// permissões: preço, soma, valor e segmentos só com painel:financeiro; WhatsApp só com clientes:contato.
+// Tenant só de req.auth. Uma parte que falha não derruba a outra: vem { ok: false, error } no lugar dela.
+// Ocupação, Cockpit, composição, ritmo e caixa seguem nas rotas próprias (dependem do período ou de outra
+// permissão e não repetem conta com a retenção).
+function parteComErro(req, err) {
+  const { statusCode, body } = mapErrorForResponse(err);
+  if (statusCode >= 500) {
+    console.error(`[${statusCode}] req=${req.id} ${req.method} ${req.path} (parte do resumo)`, err);
+    body.error.requestId = req.id;
+  }
+  return body;
+}
+
+router.get('/painel/resumo', authorize('painel:operacional'), async (req, res, next) => {
+  try {
+    const service = new RetentionService(req.auth.empresa_id);
+    const flags = { financeiro: pode(req.auth, 'painel:financeiro'), contato: pode(req.auth, 'clientes:contato') };
+    let retencao; let oportunidades;
+    try {
+      const partes = await service.loadClientesDoPainel(flags);
+      retencao = { ok: true, data: partes.retencao };
+      oportunidades = partes.erroOportunidades ? parteComErro(req, partes.erroOportunidades) : { ok: true, data: partes.oportunidades };
+    } catch (err) {
+      // A leitura da retenção é a base das duas partes: sem ela, as duas dizem o mesmo motivo.
+      retencao = parteComErro(req, err);
+      oportunidades = retencao;
+    }
+    res.json({ ok: true, data: { retencao, oportunidades } });
   } catch (err) { next(err); }
 });
 

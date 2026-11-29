@@ -13,6 +13,7 @@ import { abrirFolha, atualizarCartoes, renderFaces } from './painelBento.js';
 import { atualizarOportunidades } from './painelPrecisa.js';
 import { mesDoPainel, periodoPainel, pintarEscopos } from './painelPeriodo.js';
 import { painelRecarregou, recarregarDetalhe, registrarDetalhe } from './painelSobDemanda.js';
+import { pedirResumoDoPainel } from './painelResumo.js';
 
 const SEGMENT_COLORS = ['#7c6af7', '#14b8a6', '#3b82f6', '#f59e0b', '#ff7a68', '#b794f6', '#22c55e', '#9490a3'];
 
@@ -373,15 +374,20 @@ async function loadCashflow() {
 
 // D-093: o "attach" (cesta de produtos) saiu da abertura do Painel: nenhum bloco do Painel o mostra; o
 // checkout busca quando precisa (checkout.js).
-async function loadRetention() {
+// `fonte` (D-096): a parte da retenção do resumo do Painel; sem ela, a rota própria.
+async function loadRetention(fonte = null) {
   const node = el('dbPeopleWidget');
   if (node) node.innerHTML = loadingState();
 
   try {
-    state.insights.retention = await getInsightsRetention();
+    state.insights.retention = await (fonte || getInsightsRetention());
+    state.insights.retentionErro = null;
     renderPeople();
     renderActionStrip();
   } catch(err) {
+    // D-096: a face Clientes diz o motivo em vez de ficar em "Carregando…" ou com o número da abertura anterior.
+    state.insights.retention = null; state.insights.retentionErro = err.message;
+    renderFaces();
     setWidgetError('dbPeopleWidget', 'Erro Retention: ' + err.message);
   }
 }
@@ -493,7 +499,7 @@ async function loadPiloto() {
   }
 }
 
-async function atualizarInsights(atual) {
+async function atualizarInsights(atual, resumo = null) {
   state.insights.loading = true;
   state.insights.error = null;
   
@@ -517,7 +523,7 @@ async function atualizarInsights(atual) {
   // cota-parte, indicadores de clientes e pagamentos são detalhe de folha (painelSobDemanda.js).
   await Promise.allSettled([
     loadOccupancy(from, to),
-    loadRetention()
+    loadRetention(resumo && resumo.retencao)
   ]);
 
   if (!atual()) return;
@@ -574,9 +580,11 @@ export async function atualizarDashboard() {
   // Blocos de gestão que a folha mostra ao carregar (D-093): sem a permissão, ficam escondidos.
   if (!financeiro) for (const id of ['dbCotaPartePanel', 'dbPilotoPanel']) el(id)?.classList.add('hidden');
   painelRecarregou(); // D-093: o detalhe guardado das folhas vale até aqui
+  // D-096: Clientes e "Precisa de você" abrem com o resumo (a retenção calculada uma vez no servidor).
+  const resumo = sessionPode('painel:operacional') ? pedirResumoDoPainel() : null;
   await Promise.all([
-    atualizarInsights(atual),
-    atualizarOportunidades(atual)
+    atualizarInsights(atual, resumo),
+    atualizarOportunidades(atual, resumo && resumo.oportunidades)
   ]);
 }
 
