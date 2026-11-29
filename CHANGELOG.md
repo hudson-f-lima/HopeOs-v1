@@ -1,5 +1,8 @@
 # Changelog
 
+## Ocupação do Painel mais rápida (D-097)
+- A ocupação busca as comandas de fora do período numa leitura só, em vez de 30 buscas em sequência. Os números não mudam.
+- No Postgres local, o tempo de banco da ocupação do mês caiu de 3,1 s para 75 ms. No banco em memória, a rota caiu de 227 ms para 31 ms.
 ## Painel abre mais rápido (D-096)
 - Na medição local, o Painel ficou pronto em 560 ms para o gestor (antes 1.954 ms) e em 531 ms para a recepção (antes 2.119 ms).
 - A conta de "clientes para chamar de volta" e do rebooking ficou muito mais rápida, com o mesmo resultado. Os números da tela não mudam.

@@ -33,14 +33,16 @@ function installMemoryBackend(seed = {}) {
       return Object.hasOwn(r, c) ? [[c, r[c]]] : [];
     }));
   };
+  // `raw->>agendamentoId ilike '*id*'` do SupabaseRepository (D-097): substring sem diferença de caixa sobre o
+  // texto do `->>`; JSON null e campo ausente não casam.
+  const textoIlike = (v, agendaId) => v != null && (typeof v === 'string' ? v : JSON.stringify(v)).toLowerCase().includes(String(agendaId).toLowerCase());
   P.list = async function (t, f = {}, { campos, inicio, fim, comandoIds, ids, clienteIds, agendamentoIds, vinculosAgenda, foraPeriodo, duracaoMaiorQue, limite } = {}) {
     return rows(t).filter(r => match(r, f) && (!inicio || r.data >= inicio) && (!fim || r.data <= fim)
       && (!comandoIds || comandoIds.includes(r.comando_id)) && (!ids || ids.includes(r.id))
       && (!clienteIds || clienteIds.includes(r.cliente_id)) && (!agendamentoIds || agendamentoIds.includes(r.agendamento_id))
       && (duracaoMaiorQue === undefined || r.duracao_min > duracaoMaiorQue)
       && (!foraPeriodo || r.data < foraPeriodo.inicio || r.data > foraPeriodo.fim)
-      && (!vinculosAgenda || vinculosAgenda.some(v => v.comandaId === r.id
-        || String(r.snapshot?.request?.raw?.agendamentoId || '').trim().toLowerCase() === v.agendaId))).slice(0, limite).map(projetar(campos));
+      && (!vinculosAgenda || vinculosAgenda.some(v => v.comandaId === r.id || textoIlike(r.snapshot?.request?.raw?.agendamentoId, v.agendaId)))).slice(0, limite).map(projetar(campos));
   };
   P.contarDesde = async function (t, f = {}, coluna, desde) {
     const limite = new Date(desde).getTime();
