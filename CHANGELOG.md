@@ -1,5 +1,11 @@
 # Changelog
 
+## Assinatura: mudar o plano ou a taxa não muda o passado (D-098, migration 029)
+- Ao registrar o pagamento de um ciclo, a cobrança guarda a regra de comissão do plano (percentual ou valor fixo) e a taxa da forma de pagamento daquele momento. Editar o plano ou a forma depois só vale para os próximos pagamentos.
+- Um ciclo já pago ou já liberado não muda mais de valor, e o saldo a pagar do profissional não sobe por edição do cadastro (E06 da P0, testes F21, F21b e F21c).
+- As cobranças pagas antes da 029 recebem o cadastro atual no momento da migração (marcadas `migracao_029`); o valor anterior a uma edição feita antes dela não pode ser recuperado.
+- Sem regra gravada, a conta usa o cadastro atual e vem marcada como provisória (`regraProvisoria`), para a tela poder avisar.
+- Só entra em produção no merge.
 ## Ocupação do Painel mais rápida (D-097)
 - A ocupação busca as comandas de fora do período numa leitura só, em vez de 30 buscas em sequência. Os números não mudam.
 - No Postgres local, o tempo de banco da ocupação do mês caiu de 3,1 s para 75 ms. No banco em memória, a rota caiu de 227 ms para 31 ms.

@@ -41,8 +41,8 @@ Referências do CHANGELOG não contam como baseline: só valem os números acima
 |---|---|---|---|
 | E02 bases financeiras distintas e explicadas | **Inconsistente**: duas "partes do salão" (Painel 4.241 × cota-parte 4.256), diferença na taxa da gorjeta estornada | financeiro F09 | bloqueia P2 |
 | E02 assinatura: contratado × reconhecido × recebido | **Inconsistente**: MRR 20.000; composição 129.700 (pagamento); parte do salão 0; caixa 0; `pctDaReceita` 181,8% | financeiro F18 | bloqueia P1/P2 |
-| E06 snapshot de regra histórica | **Parcial**: comanda grava; assinatura recalcula com cadastro atual (40→50% reescreve o ciclo: aberto no F21, já liberado no F21b) | financeiro F19, F21, F21b | exige migration 029+ |
-| E06 snapshot — **ciclo já liberado** (Red Team R-03) | **Inconsistente, risco ALTO de pagar a maior**: editar o % do plano reescreve o pool de um ciclo já `liberada` (48.000 → 60.000) e sobe o saldo a pagar do profissional em 12.000 | financeiro F21b | **P0.1 (trava no servidor, sem migration)** |
+| E06 snapshot de regra histórica | **Parcial**: comanda grava; assinatura recalcula com cadastro atual (40→50% reescreve o ciclo: aberto no F21, já liberado no F21b) | financeiro F19, F21, F21b, F21c | **resolvido pela D-098 (após merge)**: migration 029 grava a regra e a taxa na cobrança paga |
+| E06 snapshot — **ciclo já liberado** (Red Team R-03) | **Inconsistente, risco ALTO de pagar a maior**: editar o % do plano reescreve o pool de um ciclo já `liberada` (48.000 → 60.000) e sobe o saldo a pagar do profissional em 12.000 | financeiro F21b | **resolvido pela D-098 (após merge)**: o ciclo pago guarda 40%; a edição não muda o pool nem o saldo |
 | E05 evitar dedução dupla | **Risco confirmado**: parte do salão já líquida de comissão, taxa e custo; "taxas" com duas bases (615 × 578) | financeiro F05–F07 | regra de contrato P2 |
 | E06 sintético = analítico | **Parcial**: comissão bate; contador sem gorjeta/assinatura; `referencia_mes` de pagamento ignorado; nome funde homônimos | financeiro X01–X05, H07 | P3 |
 | E04 meta acumulada / série diária | **Parcial**: só `/caixa/periodo` devolve `dias[]`, em base de **caixa** (não de faturamento); nenhuma rota devolve série de faturamento nem de meta; meta é dinâmica (D-094) e instável se projetada | capacidade G07–G11 | P1 |
@@ -86,7 +86,7 @@ Referências do CHANGELOG não contam como baseline: só valem os números acima
 7. **Regra de negócio — DECIDIDA pelo Platform Owner (29/11): "alterar comissões ou preços não altera o passado, só o futuro".**
    - **Comanda:** já cumpre. Preço, comissão e taxa ficam gravados no item no fechamento.
    - **Assinatura:** **não cumpre**. A comissão (percentual ou valor fixo do plano) e a taxa da forma de pagamento são relidas do cadastro atual (testes F21 e F21b). O banco não guarda histórico do plano, então a regra antiga não pode ser reconstruída.
-   - **Opção A, recomendada:** migration 029, que grava a regra e a taxa na cobrança no momento do pagamento. Aguarda a autorização "Migração 029 aprovada".
+   - **Opção A, recomendada:** migration 029, que grava a regra e a taxa na cobrança no momento do pagamento. **Autorizada em 29/11 ("Migração aprovada") e implementada na D-098; resolve o E06 após o merge.**
    - **Opção B:** trava sem migration. Cumpre a regra só em parte.
 
 ## 4. Reavaliação do roadmap (E09: "reavaliar prioridade após P0")
