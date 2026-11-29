@@ -215,6 +215,18 @@ async function formaValida(repo, forma, campo) {
   return f.code;
 }
 
+// A regra do plano e a taxa da forma do momento do pagamento ficam gravadas na cobrança (D-098,
+// migration 029): editar o cadastro depois não muda este ciclo. No banco real o gatilho
+// trg_assinatura_cobranca_regra grava os mesmos campos lendo o cadastro na própria transação (e ignora
+// estes); aqui eles vão para o banco em memória do dev e deixam explícito o que é gravado.
+async function regraDoPagamento(repo, plano, forma, agora) {
+  const f = (await repo.list('formas_pagamento', { empresa_id: repo.empresaId })).find(x => x.code === forma);
+  return {
+    comissao_regra: plano.comissao_regra || 'rateio', comissao_percentual: plano.comissao_percentual ?? null, comissao_fixa_centavos: plano.comissao_fixa_centavos ?? null,
+    taxa_pct: f ? f.taxa_pct : null, taxa_fixa_centavos: f ? f.taxa_fixa_centavos : null, regra_gravada_em: agora, regra_origem: 'pagamento'
+  };
+}
+
 async function registrarPagamento(repo, a, plano, cicloInicio, { forma, observacao, actorId }) {
   const dia = hoje();
   const ciclo = cicloDe(a.inicio, plano.periodicidade, cicloInicio);
@@ -229,7 +241,8 @@ async function registrarPagamento(repo, a, plano, cicloInicio, { forma, observac
   const agora = clock.agora().toISOString();
   try {
     return await repo.insertScoped('assinatura_cobrancas', { assinatura_id: a.id, ciclo_inicio: cicloInicio, vencimento: vencimentoDoCiclo(plano, cicloInicio),
-      valor_centavos: plano.preco_centavos, estado: 'paga', pago_em: dia, forma, observacao, created_at: agora, created_by: actorId || null, updated_at: agora, updated_by: actorId || null });
+      valor_centavos: plano.preco_centavos, estado: 'paga', pago_em: dia, forma, observacao, created_at: agora, created_by: actorId || null, updated_at: agora, updated_by: actorId || null,
+      ...(await regraDoPagamento(repo, plano, forma, agora)) });
   } catch (err) {
     if (err && err.code === '23505') throw createAppError('COBRANCA_JA_PAGA', 'Este ciclo já está pago.', 409);
     throw err;

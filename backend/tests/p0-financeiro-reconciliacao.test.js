@@ -253,7 +253,8 @@ test('F19 [INCONSISTENTE] divisão provisória: um uso de dezembro no ciclo anua
   const depois = composicao(ass({ usos: [USO_P1, usoDezembroP2] }));
   assert.deepEqual([linha(depois, F.P1).assinaturaAtribuidaCentavos, linha(depois, F.P2).assinaturaAtribuidaCentavos], [60000, 60000]);
   assert.equal(depois.salao.totalCentavos, antes.salao.totalCentavos, 'o total do salão não muda; só a divisão');
-  assert.ok(!/provis/i.test(JSON.stringify(depois)), 'nada na resposta diz que a divisão é provisória');
+  // D-098 acrescentou regraProvisoria (regra/taxa não gravada na cobrança); isso não fala da divisão.
+  assert.ok(!/provis/i.test(JSON.stringify(depois).replace(/(cobrancasR|r)egraProvisoria/g, '')), 'nada na resposta diz que a divisão é provisória');
 });
 
 test('F20 comissão de assinatura só entra no ganho liberada; plano anual libera um ano depois; repasses do Painel não a incluem', () => {
@@ -268,28 +269,55 @@ test('F20 comissão de assinatura só entra no ganho liberada; plano anual liber
   assert.equal(rep.comissaoCentavos + rep.gorjetaLiquidaCentavos, 4804, 'repasses do Painel ignoram a comissão de assinatura');
 });
 
-test('F21 [INCONSISTENTE] sem snapshot da regra de assinatura: mudar o % do plano ou a taxa da forma reescreve o passado', () => {
-  const base = unidadesDeComissao(ass()).find(u => u.assinaturaId === 'A1');
-  const plano50 = unidadesDeComissao(ass({ planos: PLANOS.map(p => (p.id === 'PM' ? { ...p, comissao_percentual: 50 } : p)) })).find(u => u.assinaturaId === 'A1');
-  assert.deepEqual([base.poolCentavos, plano50.poolCentavos], [3880, 4850]);
-  const taxa5 = composicao(ass({ formasPagamento: F.FORMAS.map(f => (f.code === 'credito' ? { ...f, taxa_pct: 5 } : f)) })).salao;
-  assert.deepEqual([composicao(ass()).salao.assinaturaCentavos, taxa5.assinaturaCentavos], [129700, 129500], 'novembro muda depois de editar a forma');
+// D-098 (migration 029): a cobrança paga grava a regra do plano e a taxa da forma do momento do
+// pagamento (no banco, pelo gatilho trg_assinatura_cobranca_regra). gravar() monta essa linha.
+const gravar = (c, planos = PLANOS, formas = F.FORMAS) => {
+  const p = planos.find(x => x.id === ASSINATURAS.find(a => a.id === c.assinatura_id).plano_id);
+  const f = formas.find(x => x.code === c.forma);
+  return { ...c, comissao_regra: p.comissao_regra, comissao_percentual: p.comissao_percentual ?? null, comissao_fixa_centavos: p.comissao_fixa_centavos ?? null,
+    taxa_pct: f ? f.taxa_pct : null, taxa_fixa_centavos: f ? f.taxa_fixa_centavos : null, regra_origem: 'pagamento', regra_gravada_em: `${c.pago_em}T12:00:00Z` };
+};
+const GRAVADAS = COBRANCAS.map(c => gravar(c));
+const planoCom = (id, pct) => PLANOS.map(p => (p.id === id ? { ...p, comissao_percentual: pct } : p));
+
+test('F21 (D-098) regra gravada na cobrança: mudar o % do plano ou a taxa da forma NÃO reescreve o passado', () => {
+  const a1 = (extra) => unidadesDeComissao(ass({ cobrancas: GRAVADAS, ...extra })).find(u => u.assinaturaId === 'A1');
+  assert.deepEqual([a1().poolCentavos, a1({ planos: planoCom('PM', 50) }).poolCentavos, a1().regraProvisoria], [3880, 3880, false]);
+  const taxa5 = F.FORMAS.map(f => (f.code === 'credito' ? { ...f, taxa_pct: 5 } : f));
+  assert.deepEqual([composicao(ass({ cobrancas: GRAVADAS })).salao.assinaturaCentavos, composicao(ass({ cobrancas: GRAVADAS, formasPagamento: taxa5 })).salao.assinaturaCentavos],
+    [129700, 129700], 'novembro não muda depois de editar a forma');
+  assert.equal(composicao(ass({ cobrancas: GRAVADAS })).salao.regraProvisoria, false);
+  // Controle negativo: cobrança SEM regra gravada (anterior à 029) segue o cadastro atual e vem marcada provisória.
+  const legado = unidadesDeComissao(ass({ planos: planoCom('PM', 50) })).find(u => u.assinaturaId === 'A1');
+  assert.deepEqual([legado.poolCentavos, legado.regraProvisoria], [4850, true]);
+  const compLegado = composicao(ass({ formasPagamento: taxa5 })).salao;
+  assert.deepEqual([compLegado.assinaturaCentavos, compLegado.cobrancasRegraProvisoria, compLegado.regraProvisoria], [129500, 2, true]);
   // Controle negativo: a comissão da COMANDA é snapshot no item; nenhum cadastro é relido.
   const k1s1 = db.comando_itens.find(i => i.id === 'K1-i1');
   assert.deepEqual([k1s1.comissao_pct, k1s1.comissao_centavos], [40, 3800]);
   // Controle negativo (Red Team R-09): editar OUTRO plano (PM) não muda o pool da A2 (plano PA).
   const a2 = u => u.find(x => x.assinaturaId === 'A2').poolCentavos;
-  assert.equal(a2(unidadesDeComissao(ass({ planos: PLANOS.map(p => (p.id === 'PM' ? { ...p, comissao_percentual: 90 } : p)) }))), a2(unidadesDeComissao(ass())));
+  assert.equal(a2(unidadesDeComissao(ass({ planos: planoCom('PM', 90) }))), a2(unidadesDeComissao(ass())));
 });
 
-test('F21b [INCONSISTENTE] (Red Team R-03) ciclo JÁ LIBERADO: editar o % do plano reescreve a comissão liberada e o saldo a pagar', () => {
+test('F21b (D-098; Red Team R-03) ciclo JÁ LIBERADO: editar o % do plano não muda a comissão liberada nem o saldo a pagar', () => {
   // A2 (anual) libera em 20/11/2027. Com "hoje" depois disso, o ciclo está liberado e entra no saldo.
   const hoje = '2027-11-21';
-  const plano50 = PLANOS.map(p => (p.id === 'PA' ? { ...p, comissao_percentual: 50 } : p));
-  const antes = unidadesDeComissao(ass({ hoje })).find(u => u.assinaturaId === 'A2');
-  const depois = unidadesDeComissao(ass({ hoje, planos: plano50 })).find(u => u.assinaturaId === 'A2');
-  assert.deepEqual([antes.estado, antes.poolCentavos, depois.estado, depois.poolCentavos], ['liberada', 48000, 'liberada', 60000],
-    '40% × 120.000 = 48.000 liberado; depois da edição, 50% × 120.000 = 60.000 no MESMO ciclo já liberado');
-  const ganho = planos => computeSaldoComissao({ ...F.colecoes(db), assinatura: ass({ hoje, planos }), profissionalId: F.P1 }).ganhoCentavos;
-  assert.equal(ganho(plano50) - ganho(PLANOS), 12000, 'o saldo a pagar de P1 sobe 12.000 só por editar o cadastro: risco de pagar a maior');
+  const antes = unidadesDeComissao(ass({ hoje, cobrancas: GRAVADAS })).find(u => u.assinaturaId === 'A2');
+  const depois = unidadesDeComissao(ass({ hoje, cobrancas: GRAVADAS, planos: planoCom('PA', 50) })).find(u => u.assinaturaId === 'A2');
+  assert.deepEqual([antes.estado, antes.poolCentavos, depois.estado, depois.poolCentavos], ['liberada', 48000, 'liberada', 48000],
+    '40% × 120.000 = 48.000 liberado; a edição do plano para 50% não toca o ciclo pago');
+  const ganho = (planos, cobrancas) => computeSaldoComissao({ ...F.colecoes(db), assinatura: ass({ hoje, planos, cobrancas }), profissionalId: F.P1 }).ganhoCentavos;
+  assert.equal(ganho(planoCom('PA', 50), GRAVADAS) - ganho(PLANOS, GRAVADAS), 0, 'o saldo a pagar de P1 não muda com a edição do cadastro');
+  // Controle negativo: sem a regra gravada (cobrança anterior à 029), o mesmo cenário sobe o saldo em 12.000.
+  assert.equal(ganho(planoCom('PA', 50), COBRANCAS) - ganho(PLANOS, COBRANCAS), 12000);
+});
+
+test('F21c (D-098) ciclo pago ANTES da edição mantém 40%; o pago DEPOIS usa 50%', () => {
+  const plano50 = planoCom('PM', 50);
+  const dez = { id: 'b3', assinatura_id: 'A1', ciclo_inicio: '2026-12-01', estado: 'paga', pago_em: '2026-12-02', valor_centavos: 10000, forma: 'credito' };
+  const cobrancas = [gravar(COBRANCAS[0]), gravar(dez, plano50), GRAVADAS[1]];
+  const us = unidadesDeComissao(ass({ hoje: '2027-01-15', planos: plano50, cobrancas })).filter(u => u.assinaturaId === 'A1');
+  assert.deepEqual(us.map(u => [u.cicloInicio, u.poolCentavos, u.regraProvisoria]), [['2026-11-01', 3880, false], ['2026-12-01', 4850, false]],
+    'líquido 9.700: novembro 40% = 3.880 (pago antes); dezembro 50% = 4.850 (pago depois)');
 });

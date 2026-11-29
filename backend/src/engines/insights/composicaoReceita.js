@@ -5,7 +5,8 @@
 //   assinatura  líquido das COBRANÇAS DE ASSINATURA PAGAS no mês (pago_em dentro do mês): a mensalidade
 //               paga menos a taxa da forma de pagamento. É a mesma unidade e o mesmo líquido de
 //               `unidadesDeComissao` (AssinaturaComissaoEngine, D-044/D-045). Por COBRANÇA PAGA, não por
-//               competência do ciclo: um plano anual pago em março conta tudo em março.
+//               competência do ciclo: um plano anual pago em março conta tudo em março. A taxa é a
+//               GRAVADA na cobrança no pagamento (D-098, migration 029); sem ela, a da forma atual.
 //   avulso      serviços das comandas fechadas do mês, menos os estornos feitos no mês.
 //   produtos    produtos das comandas fechadas do mês, menos os estornos feitos no mês.
 //
@@ -69,15 +70,16 @@ function avulsoEProdutosDoSalao({ comandos, comandoItens, estornos, estornoItens
 function assinaturaDoMes({ assinatura = {}, mes }) {
   const unidades = unidadesDeComissao({ ...assinatura, comandoItens: [] }).filter(u => u.pagoEm && u.pagoEm.startsWith(mes));
   const porProfissional = new Map();
-  let liquido = 0; let bruto = 0; let taxa = 0; let formaDesconhecida = 0;
+  let liquido = 0; let bruto = 0; let taxa = 0; let formaDesconhecida = 0; let regraProvisoria = 0;
   for (const u of unidades) {
     liquido += u.liquidoCentavos; bruto += u.brutoCentavos; taxa += u.taxaCentavos;
     if (!u.formaConhecida) formaDesconhecida++;
+    if (u.regraProvisoria) regraProvisoria++;
     if (!u.profissionais.length) continue;
     allocateProportional(u.liquidoCentavos, u.profissionais, p => p.atendimentos)
       .forEach((v, i) => porProfissional.set(u.profissionais[i].profissionalId, (porProfissional.get(u.profissionais[i].profissionalId) || 0) + v));
   }
-  return { liquido, bruto, taxa, cobrancas: unidades.length, formaDesconhecida, porProfissional };
+  return { liquido, bruto, taxa, cobrancas: unidades.length, formaDesconhecida, regraProvisoria, porProfissional };
 }
 
 // Uma linha por profissional ativo do mês: as três partes, o total e o ticket médio.
@@ -145,6 +147,8 @@ function computeComposicaoReceita({ mes, ...dados }) {
       assinaturaCentavos: atual.ass.liquido, avulsoCentavos: sal.avulso, produtosCentavos: sal.produtos, totalCentavos: total,
       assinaturaBrutaCentavos: atual.ass.bruto, assinaturaTaxaCentavos: atual.ass.taxa, cobrancasPagas: atual.ass.cobrancas,
       cobrancasFormaDesconhecida: atual.ass.formaDesconhecida,
+      // D-098: cobranças pagas sem a taxa gravada (anteriores à 029 ou forma sem cadastro): o líquido usa a forma atual.
+      cobrancasRegraProvisoria: atual.ass.regraProvisoria, regraProvisoria: atual.ass.regraProvisoria > 0,
       // Parte do total que nenhum profissional ativo recebe: ciclo pago sem uso, produto sem vendedor, profissional inativo.
       naoAtribuidoCentavos: total - atribuido,
       conciliacaoCockpit: {
