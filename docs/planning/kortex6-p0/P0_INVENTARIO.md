@@ -63,13 +63,9 @@ Referências do CHANGELOG não contam como baseline: só valem os números acima
    - Recomendação: **B agora, A quando autorizar**.
 3. **Parte do salão única (bloqueia P2).** Escolher a base: itens estornados (contador) ou cabeçalho do estorno (Painel).
    - Recomendação: **itens**, que batem linha a linha com o contador.
-4. **Caixa para a recepção.**
-   - Ou manter, porque conferir o caixa é operação e isso fica registrado como exceção ao E10;
-   - ou esconder os valores e deixar só a conferência.
-5. **Token legado.**
-   - Confirmar por requisição que está desligado em produção.
-   - Se estiver, nada a fazer. Se não, desligar.
-6. **Fiscal/contábil (Salão-Parceiro, tributos):** contador/jurídico. A P2 mostra "indisponível" onde depender disso.
+4. **Caixa para a recepção — DECIDIDO (Platform Owner, 29/11):** a recepção **vê os valores do caixa**. É exceção aprovada à regra "recepção sem financeiro" (E10), porque conferir o caixa é operação. O teste M10 fixa esse comportamento.
+5. **Token legado — CONFIRMADO desabilitado em produção pelo Platform Owner (29/11).** Não verificado por requisição: este ambiente não tem o token. O teste M12 continua mostrando o alcance do token, caso alguém o religue.
+6. **Fiscal/contábil — APROVADO pelo Platform Owner (29/11)** o tratamento proposto: onde o número depender de regra fiscal/contábil (Salão-Parceiro, tributos), a P2 mostra "indisponível" com o motivo. Isto **não** registra validação dos números por contador.
 
 ## 4. Reavaliação do roadmap (E09: "reavaliar prioridade após P0")
 | Ordem | Entrega | Sem migration? | Depende de |
