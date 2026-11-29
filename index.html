@@ -746,6 +746,7 @@
         <div class="field"><label for="caixaFundo">Fundo de troco (R$)</label><input id="caixaFundo" inputmode="decimal" placeholder="Ex.: 100,00"/></div>
         <div class="field"><label for="caixaContado">Dinheiro contado (R$)</label><input id="caixaContado" inputmode="decimal" placeholder="Ex.: 150,00"/></div>
         <button class="btn btn-secondary" type="submit" id="btnConferirCaixa">Conferir</button>
+        <div class="field caixa-justificativa"><label for="caixaJustificativa">Justificativa (obrigatória se houver diferença)</label><textarea id="caixaJustificativa" maxlength="500" rows="2" placeholder="Ex.: troco dado a mais na comanda das 15h"></textarea></div>
       </form>
       <p class="body-sm" id="caixaErro" role="alert" style="color:var(--md-error)"></p>
       <div id="caixaResultado"></div>

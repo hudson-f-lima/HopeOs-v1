@@ -118,7 +118,7 @@ function aplicarAjustesCaixa(fechamento, { ajustes = [], fundoTrocoCentavos = 0,
     ajustes: {
       sangriasCentavos: sangrias,
       suprimentosCentavos: suprimentos,
-      itens: doDia.map(a => ({ id: a.id, tipo: a.tipo, valorCentavos: roundCents(a.valor_centavos), motivo: a.motivo, criadoEm: a.created_at || null })).sort((a, b) => String(a.criadoEm).localeCompare(String(b.criadoEm)))
+      itens: doDia.map(a => ({ id: a.id, tipo: a.tipo, valorCentavos: roundCents(a.valor_centavos), motivo: a.motivo, criadoEm: a.created_at || null, autorId: a.actor_id || null })).sort((a, b) => String(a.criadoEm).localeCompare(String(b.criadoEm)))
     },
     dinheiro
   };

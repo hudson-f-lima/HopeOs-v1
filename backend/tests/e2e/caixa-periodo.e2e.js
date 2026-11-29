@@ -1,5 +1,5 @@
 // E2E (Playwright/Chromium, 390×844) do D-088 sob a CSP de produção: Painel › Fechamento de caixa por período.
-// Duas comandas de hoje pelo checkout de verdade (duas de Pix 60,00 (o seed só tem Pix)). Recepção.
+// Duas comandas de hoje pelo checkout de verdade (duas de Pix 60,00 (o seed só tem Pix)). Admin (o período é da gestão, D-099).
 // Roteiro:
 //   1) começa em "Hoje": conferir e "Fechar caixa do dia" aparecem (como antes), sem consultar /caixa/periodo;
 //   2) Personalizado de ontem a hoje (2 dias): consulta /caixa/periodo; aviso "só consulta"; fundo, contado e
@@ -39,7 +39,7 @@ const texto = s => s.replace(/\s+/g, ' ').trim();
     if (u.pathname === '/api/caixa/fechamentos' && r.method() === 'POST') gravacoes.push(JSON.parse(r.postData() || '{}'));
   });
   await p.goto(APP); await p.waitForSelector('#loginScreen:not(.hidden)');
-  await p.fill('#loginEmail', 'recepcao@dev.local'); await p.fill('#loginSenha', 'dev12345'); await p.click('#btnLogin');
+  await p.fill('#loginEmail', 'admin@dev.local'); /* D-099: o período do caixa é da gestão */ await p.fill('#loginSenha', 'dev12345'); await p.click('#btnLogin');
   await p.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 }); await p.waitForTimeout(800);
   await p.click('#navDashboard'); await p.waitForTimeout(500);
   await abrirFolha(p, 'caixa'); await p.waitForTimeout(1000);

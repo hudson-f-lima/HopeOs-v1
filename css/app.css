@@ -1228,6 +1228,9 @@ body{font-variant-numeric:tabular-nums;}
 .caixa-form{display:grid;grid-template-columns:1fr 1fr auto;gap:8px;align-items:end;}
 .caixa-form .field{margin-bottom:0;}
 .caixa-form .btn{width:auto;}
+.caixa-form .caixa-justificativa{grid-column:1 / -1;}
+.caixa-form textarea{width:100%;resize:vertical;}
+.caixa-diferenca{color:var(--md-error);}
 @media (max-width:480px){.caixa-form{grid-template-columns:1fr 1fr;}.caixa-form .btn{grid-column:1/-1;width:100%;}}
 
 /* ============ Recepção em celular, tablet e computador (D-032) ============

@@ -131,8 +131,8 @@ test('CX05 validação: sem inicio/fim, invertido, mais de 92 dias e data invál
   assert.strictEqual(code(await request('/api/caixa/periodo?inicio=2026-13-01&fim=2026-11-26')), 'INVALID_DATE');
 });
 
-test('CX06 permissão: recepção lê; profissional sem caixa:conferir → 403; sem token → 401', async () => {
-  assert.strictEqual((await request('/api/caixa/periodo?inicio=2026-11-20&fim=2026-11-22', 'c.recep.s')).status, 200);
+test('CX06 permissão (D-099): só a gestão do caixa (painel:financeiro); recepção e profissional → 403; sem token → 401', async () => {
+  assert.strictEqual((await request('/api/caixa/periodo?inicio=2026-11-20&fim=2026-11-22', 'c.recep.s')).status, 403);
   assert.strictEqual((await request('/api/caixa/periodo?inicio=2026-11-20&fim=2026-11-22', 'c.prof.s')).status, 403);
   assert.strictEqual((await request('/api/caixa/periodo?inicio=2026-11-20&fim=2026-11-22', null)).status, 401);
 });

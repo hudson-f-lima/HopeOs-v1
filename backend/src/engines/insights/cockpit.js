@@ -23,6 +23,7 @@ const mesAnterior = mes => { const y = Number(mes.slice(0, 4)); const m = Number
 const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 : null);
 const soma = (lista, campo) => lista.reduce((s, x) => s + (Number(x[campo]) || 0), 0);
 const num = v => String(v).replace('.', ',');
+const CAIXA_DIAS = 7; // D-099: diferença de caixa dos últimos 7 dias vira alerta da gestão
 const brl = c => 'R$ ' + (Math.round(c) / 100).toFixed(2).replace('.', ',');
 
 // Receita e margem de um intervalo: fonte única em metricasPeriodo (D-071).
@@ -148,7 +149,7 @@ function computeCockpit(input) {
     agendamentos: input.agendamentos || [], profissionais: input.profissionais || [], empresa: input.empresa || {},
     assinaturas: input.assinaturas || [], planos: input.planos || [], cobrancas: input.cobrancas || [],
     clientes: input.clientes || [], listaEspera: input.listaEspera || [], comandoItens: input.comandoItens || [],
-    estornoItens: input.estornoItens || []
+    estornoItens: input.estornoItens || [], caixaFechamentos: input.caixaFechamentos || [], autores: input.autores || {}
   };
   const fat = faturamento(entrada, mes, hoje);
   const mar = margem(fat);
@@ -271,6 +272,29 @@ function computeCockpit(input) {
       impactoCentavos: impacto, acao: { rotulo: 'Regras da agenda', destino: 'regras' }
     });
   }
+
+  // 7. Caixa fechado com diferença (D-099): vale o fechamento mais recente de cada dia dos últimos
+  // CAIXA_DIAS dias (fechar de novo substitui). Mostra quem fechou, o valor e a justificativa gravada.
+  const deCaixa = somaDias(hoje, 1 - CAIXA_DIAS);
+  const ultimoDoDia = new Map();
+  for (const f of entrada.caixaFechamentos) {
+    const d = dia(f.data);
+    if (d < deCaixa || d > hoje) continue;
+    const u = ultimoDoDia.get(d);
+    if (!u || String(f.created_at || '') >= String(u.created_at || '')) ultimoDoDia.set(d, f);
+  }
+  [...ultimoDoDia.values()].filter(f => Number(f.diferenca_centavos) !== 0).sort((a, b) => dia(b.data).localeCompare(dia(a.data))).forEach(f => {
+    const dif = Number(f.diferenca_centavos);
+    const [, m, dd] = dia(f.data).split('-');
+    const autor = entrada.autores[f.actor_id] || 'alguém da equipe';
+    alertas.push({
+      id: 'diferenca_caixa:' + dia(f.data), nivel: 'media',
+      titulo: `Caixa de ${dd}/${m} fechou com ${dif > 0 ? 'sobra' : 'falta'} de ${brl(Math.abs(dif))}`,
+      porque: `Fechado por ${autor}: contou ${brl(f.contado_dinheiro_centavos)} e o esperado era ${brl(f.esperado_dinheiro_centavos)}. Justificativa: ${f.observacao ? '“' + f.observacao + '”' : 'sem justificativa (fechamento anterior à D-099)'}.`,
+      impactoCentavos: Math.abs(dif), acao: { rotulo: 'Ver o caixa', destino: 'caixa', data: dia(f.data) },
+      caixa: { data: dia(f.data), diferencaCentavos: dif, fechadoPor: autor, justificativa: f.observacao || null }
+    });
+  });
 
   const ordem = { alta: 0, media: 1, info: 2 };
   alertas.sort((a, b) => ordem[a.nivel] - ordem[b.nivel] || (b.impactoCentavos || 0) - (a.impactoCentavos || 0));
