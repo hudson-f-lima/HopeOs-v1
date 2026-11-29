@@ -21,8 +21,24 @@ const { SupabaseRepository } = require('../repositories/SupabaseRepository');
 
 const router = express.Router();
 
+// Mês do Painel (D-092): sem `mes` (ou com o mês atual), a conta é a de sempre, até hoje e agora.
+// Mês passado: o mesmo motor, como se fosse o último dia daquele mês já encerrado (minuto 1440).
+// Só muda o "hoje" que o motor recebe; nenhuma regra nova. Mês futuro ou inválido: 422.
+function hojeDoCockpit(query) {
+  const agora = agoraNoFuso(env.APP_TIMEZONE, clock.agora());
+  if (query.mes === undefined || query.mes === '') return { hoje: agora.data, minutoAtual: agora.minuto };
+  const mes = String(query.mes);
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(mes) || mes > agora.data.slice(0, 7)) {
+    throw createAppError('INVALID_MONTH', 'mes deve ser AAAA-MM, até o mês atual.', 422);
+  }
+  if (mes === agora.data.slice(0, 7)) return { hoje: agora.data, minutoAtual: agora.minuto };
+  const ultimo = new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 0)).toISOString().slice(0, 10);
+  return { hoje: ultimo, minutoAtual: 1440 };
+}
+
 router.get('/cockpit', authorize('painel:financeiro'), async (req, res, next) => {
   try {
+    const { hoje, minutoAtual } = hojeDoCockpit(req.query);
     // Tenant só do token; empresa_id de query ou corpo é ignorado.
     const repo = new SupabaseRepository(req.auth.empresa_id);
     const f = { empresa_id: repo.empresaId };
@@ -32,7 +48,6 @@ router.get('/cockpit', authorize('painel:financeiro'), async (req, res, next) =>
       repo.list('assinatura_cobrancas', f), repo.list('clientes', f), repo.list('lista_espera', f), repo.list('comando_itens', f),
       repo.list('comanda_estorno_itens', f)
     ]);
-    const { data: hoje, minuto: minutoAtual } = agoraNoFuso(env.APP_TIMEZONE, clock.agora());
     res.json({ ok: true, data: computeCockpit({
       hoje, minutoAtual, comandos, estornos, metas, agendamentos, profissionais, empresa: empresa || {}, assinaturas, planos, cobrancas,
       clientes, listaEspera, comandoItens, estornoItens

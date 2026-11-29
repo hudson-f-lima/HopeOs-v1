@@ -242,6 +242,28 @@ test('K11 RBAC: recepção e profissional 403; sem token 401', async () => {
   assert.strictEqual((await request('/api/cockpit', null)).status, 401);
 });
 
+// D-092: o Painel pede o Cockpit do mês do fim do período. Mês passado = o mesmo motor no último dia dele.
+// Outubro: k4 20000 + k5 9999 = 29999 (k5 é de 25/10: fora de "1–22", dentro do mês inteiro); meta de outubro 99999 → 30,0%.
+test('K12 HTTP ?mes=: mês passado inteiro pelo mesmo motor; mês atual = padrão; futuro e inválido 422', async () => {
+  const out = await request('/api/cockpit?mes=2026-10');
+  assert.strictEqual(out.status, 200);
+  const motor = computeCockpit({ ...dados, hoje: '2026-10-31', minutoAtual: 1440 });
+  assert.deepStrictEqual([out.data.data.hoje, out.data.data.faturamento.realizadoCentavos, out.data.data.faturamento.metaCentavos, out.data.data.faturamento.metaPct],
+    ['2026-10-31', 29999, 99999, 30], 'outubro inteiro, com a meta de outubro');
+  assert.strictEqual(JSON.stringify(out.data.data.faturamento), JSON.stringify(motor.faturamento), 'nenhuma regra nova: é o motor com outro "hoje"');
+  assert.deepStrictEqual([out.data.data.ocupacaoMes.de, out.data.data.ocupacaoMes.ate], ['2026-10-01', '2026-10-31']);
+  const atual = await request('/api/cockpit?mes=2026-11');
+  const padrao = await request('/api/cockpit');
+  assert.strictEqual(JSON.stringify(atual.data.data), JSON.stringify(padrao.data.data), 'mês atual = sem parâmetro');
+  for (const q of ['mes=2026-12', 'mes=2026-13', 'mes=11-2026', 'mes=abc']) {
+    const r = await request('/api/cockpit?' + q);
+    assert.strictEqual(r.status, 422, q);
+  }
+  assert.strictEqual((await request('/api/cockpit?mes=2026-10', 'h.recep.s')).status, 403, 'a permissão não muda');
+  const b = await request('/api/cockpit?mes=2026-10&empresa_id=' + E, 'h.adminb.s');
+  assert.strictEqual(b.data.data.faturamento.realizadoCentavos, 0, 'empresa B: outubro sem comandas; tenant do token');
+});
+
 const pathDesempenho = '/api/cockpit/desempenho';
 
 test('D01 desempenho: RBAC, tenant do token, mês até hoje local e limites de período', async () => {
