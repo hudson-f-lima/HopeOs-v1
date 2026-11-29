@@ -1,5 +1,9 @@
 # Changelog
 
+## Painel mais leve ao abrir (D-093)
+- Ao abrir o Painel, só os números dos cartões são buscados. O detalhe de cada folha (margem, recebíveis, cota-parte, pagamentos e repasses, indicadores de clientes) é buscado quando a folha abre. Ele fica guardado até o período mudar ou o Painel recarregar.
+- Enquanto carrega, a folha mostra o carregando. Se der erro, a folha diz o motivo e tenta de novo ao reabrir.
+- Na medição local, o gestor passou de 13 para 7 consultas ao abrir o Painel, com 37% menos dados.
 ## Painel: um período para todos os cartões (D-092)
 - No topo do Painel há um seletor de período: Hoje, Ontem, Esta semana, Este mês (o padrão), Mês anterior e Personalizado. Os cartões e as folhas passam a seguir esse período, sem recarregar a página.
 - As contas que só existem por mês (Cockpit, composição da receita e cota-parte) usam o mês do fim do período e avisam: "Mostrando outubro de 2026 (esta conta é mensal)".

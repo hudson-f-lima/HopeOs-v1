@@ -1875,3 +1875,66 @@ Pedido do Platform Owner na missão Kortex Intelligence Dashboard. Implementaç�
   - **Controles negativos:** o conferidor "face = API" reprova contra a API do outro mês, e o do aviso reprova com o mês atual.
   - E2E existentes verdes: `painel-bento`, `dashboard`, `cockpit`, `painel-composicao`, `painel-ritmo`, `painel-precisa`, `desempenho-salao`, `ocupacao-realizada` e `permissoes`.
 - **O E2E não vê:** aparelho real, leitor de tela, o que o dono entende dos selos e virada de dia com o app aberto. O "Este mês" escolhido fica com as datas do momento da escolha; o padrão, sem escolha, acompanha o dia.
+
+## D-093 — Painel: carregar sob demanda e medir (sem migration)
+- **Pedido:** plano do Painel por intenção (aprovado pelo Platform Owner em 29/11). Na abertura, o resumo; cada folha consulta ao abrir. Medir antes e depois com o mesmo método da D-071.
+- **O que mudou:**
+  - **Abertura:** busca só o que as faces dos cartões mostram:
+    - `/insights/occupancy` (Agenda);
+    - `/insights/retention` (Clientes e Precisa de você);
+    - `/insights/oportunidades` (Precisa de você);
+    - `/cockpit` (Dinheiro, Equipe, barras da Agenda e alertas);
+    - `/cockpit/composicao` (barra do Dinheiro e alvo da Equipe);
+    - `/cockpit/ritmo` (linha do Caixa);
+    - `/caixa/fechamento` (Caixa, Comandas e Precisa de você).
+  - **Saíram da abertura**, porque são detalhe de folha:
+    - folha Dinheiro: `/insights/margin`, `/insights/cashflow`, `/relatorios/cota-parte` e `/dashboard?visao=painel`;
+    - folha Clientes: `/relatorios/piloto`.
+    - `/insights/attach` também saiu. Nenhum bloco do Painel o mostra; o checkout já buscava sozinho quando faltava (`ensureAttachLoaded`).
+  - **Módulo novo `js/ui/painelSobDemanda.js`:** cada detalhe se registra com as folhas onde aparece e uma chave.
+    - Chave: período para Margem e indicadores, mês para a cota-parte, nenhuma para Recebíveis e Pagamentos, que são de hoje.
+    - Abrir a folha (evento `painel:folha`) busca o que não está guardado ou cuja chave mudou.
+    - O guardado vale até o período mudar (só o que depende dele), o Painel recarregar (abrir a aba, fechar comanda, estornar) ou outra pessoa entrar. A folha aberta durante uma recarga busca de novo na hora.
+    - Erro não fica guardado. A folha mostra "Não foi possível carregar …: <motivo>. Feche e abra a folha para tentar de novo.", e reabrir tenta outra vez.
+    - Carregando: o esqueleto de sempre, também na cota-parte, nos indicadores e em Pagamentos e repasses. Antes, a cota-parte e os indicadores ficavam escondidos até chegar a resposta e sumiam no erro; Pagamentos e repasses davam um aviso no topo.
+    - Trocar a janela de retorno (60, 90 ou 120 dias) busca os indicadores de novo.
+  - A troca de período (D-092) passa a recarregar só a ocupação, o Cockpit e a composição, que estão nas faces. O resto espera a folha abrir.
+  - **Não quebrou:**
+    - o atalho do caixa vindo da Gestão (o caixa continua na abertura, porque a face precisa dele);
+    - o Desempenho do salão (rota própria; voltar dele reabre Dinheiro sem buscar de novo);
+    - os E2E. O `ocupacao-realizada` foi ajustado: antes ele esperava `/dashboard?visao=painel` na abertura. Agora confere que a abertura não o chama (0 leituras) e que abrir a folha Dinheiro o chama uma vez. Nenhuma asserção saiu.
+- **Medição (antes = D-092; depois = D-093):** script novo `backend/scripts/medir-painel.js`. O script da D-071 não foi versionado; este segue o procedimento descrito lá.
+  - Volume e ambiente: API em memória com 5.600 agendamentos, 4.200 comandas (item e pagamento), 800 clientes e 140 dias até hoje; servidor estático com a CSP de produção; Chromium do Playwright a 390px.
+  - Por papel: 3 aquecimentos e 12 rodadas de "Agenda → Painel".
+  - Em cada rodada: requisições à API, soma dos bytes dos corpos das respostas e tempo do toque em Painel até ficar pronto (faces sem "…" e nenhuma requisição pendente). A tabela traz a mediana, com p25–p75 do tempo.
+
+  | Papel | Requisições | Bytes dos corpos | Tempo até pronto, mediana (p25–p75) |
+  |---|---|---|---|
+  | Gestor (admin), antes | 13 | 22.173 | 2.019 ms (1.973–2.072) |
+  | Gestor (admin), depois | 7 | 14.048 | 1.873 ms (1.814–1.966) |
+  | Recepção, antes | 5 | 4.551 | 1.732 ms (1.700–1.780) |
+  | Recepção, depois | 4 | 4.498 | 1.856 ms (1.731–1.941) |
+
+  - **Leitura:**
+    - Gestor: −6 requisições, −37% de bytes e −146 ms na mediana (≈ 7%).
+    - Recepção: sai só o `attach` (53 bytes). A diferença de tempo fica dentro da variação entre rodadas; não é melhora nem piora medida.
+    - O tempo é dominado por `/insights/retention` e `/insights/oportunidades` (≈ 0,6 a 0,7 s cada no banco em memória, servidas em fila por um único processo Node). As duas são necessárias às faces.
+  - **Limitações:**
+    - ambiente local, banco em memória e sem rede real: não é produção, e o custo físico do Postgres segue **DESCONHECIDO**;
+    - os bytes são menores que os da D-071 (49.563) porque o gerador de dados é outro; só a comparação antes e depois, no mesmo script e nos mesmos dados, vale;
+    - o tempo de abrir cada folha não foi medido; ele passa a ser pago na primeira abertura.
+- **Oportunidades registradas (sem rota nova agora):**
+  - a face Clientes usa só a contagem de `quemChamar` e a taxa de rebooking, mas pede `/insights/retention` inteira, a mais lenta: candidata a uma rota de resumo;
+  - a face Dinheiro usa só `faturamento` do `/cockpit`, que lê 13 tabelas de todo o histórico. Os alertas do "Precisa de você" também vêm dele, então um resumo só ajudaria junto com os alertas;
+  - Recebíveis e Pagamentos poderiam vir numa resposta só.
+- **Verificação:**
+  - E2E novo `painel-sob-demanda` (26 checagens, sob CSP). Abrir o Painel não chama as 6 rotas de detalhe, e a abertura chama as 7 rotas das faces (controle). Abrir Dinheiro mostra "carregando" com a cota-parte segurada e chama cada rota uma vez. Reabrir não chama.
+  - Clientes: chama uma vez e não repete; a janela de retorno busca de novo.
+  - Desempenho do salão e a volta funcionam. Trocar o período não busca detalhe de folha fechada; depois dele, a margem, a cota-parte e os indicadores são buscados de novo, e Recebíveis e Pagamentos não.
+  - Erro 500 simulado mostra a mensagem na folha, e reabrir tenta de novo. O atalho do caixa da Gestão funciona. A recepção não chama rota de detalhe nem de gestão.
+  - **Controle negativo:** com o Painel recarregado, o mesmo contador que provou "não chama de novo" vê as 4 rotas de Dinheiro serem buscadas de novo.
+  - O selo de período da Margem passa a mostrar o período pedido mesmo quando a resposta falha. Antes, ficava o período anterior, o que a captura de tela pegou. Há checagem no E2E.
+  - `painel-periodo` (D-092) ajustado: a troca de período confere as rotas das faces, e a margem, a cota-parte e os indicadores são conferidos ao abrir as folhas, com o mesmo início e fim. Agora são 38 checagens.
+  - **Suíte E2E inteira:** 66 de 67 na primeira rodada. Só o `painel-periodo` caiu, porque ainda esperava a margem na troca de período. Depois do ajuste, `painel-periodo` e `painel-sob-demanda` passaram, e os 8 E2E do Painel, rodados de novo, também (`painel-bento`, `dashboard`, `cockpit`, `ocupacao-realizada`, `ganhos`, `onda-b`, `desempenho-salao` e `painel-composicao`).
+  - **Offline:** 641/641 nas suítes e 130 em `node:test`.
+- **Fica de fora:** rota de resumo, cache no servidor e o tempo até a primeira pintura.

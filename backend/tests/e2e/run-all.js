@@ -78,6 +78,7 @@ const CASOS = [
   { nome: 'painel-precisa' },
   { nome: 'painel-ritmo' },
   { nome: 'painel-periodo' },
+  { nome: 'painel-sob-demanda' },
   { nome: 'desempenho-salao' },
   { nome: 'ocupacao-realizada' },
   { nome: 'split' },
