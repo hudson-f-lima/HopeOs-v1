@@ -277,4 +277,19 @@ test('F21 [INCONSISTENTE] sem snapshot da regra de assinatura: mudar o % do plan
   // Controle negativo: a comissão da COMANDA é snapshot no item; nenhum cadastro é relido.
   const k1s1 = db.comando_itens.find(i => i.id === 'K1-i1');
   assert.deepEqual([k1s1.comissao_pct, k1s1.comissao_centavos], [40, 3800]);
+  // Controle negativo (Red Team R-09): editar OUTRO plano (PM) não muda o pool da A2 (plano PA).
+  const a2 = u => u.find(x => x.assinaturaId === 'A2').poolCentavos;
+  assert.equal(a2(unidadesDeComissao(ass({ planos: PLANOS.map(p => (p.id === 'PM' ? { ...p, comissao_percentual: 90 } : p)) }))), a2(unidadesDeComissao(ass())));
+});
+
+test('F21b [INCONSISTENTE] (Red Team R-03) ciclo JÁ LIBERADO: editar o % do plano reescreve a comissão liberada e o saldo a pagar', () => {
+  // A2 (anual) libera em 20/11/2027. Com "hoje" depois disso, o ciclo está liberado e entra no saldo.
+  const hoje = '2027-11-21';
+  const plano50 = PLANOS.map(p => (p.id === 'PA' ? { ...p, comissao_percentual: 50 } : p));
+  const antes = unidadesDeComissao(ass({ hoje })).find(u => u.assinaturaId === 'A2');
+  const depois = unidadesDeComissao(ass({ hoje, planos: plano50 })).find(u => u.assinaturaId === 'A2');
+  assert.deepEqual([antes.estado, antes.poolCentavos, depois.estado, depois.poolCentavos], ['liberada', 48000, 'liberada', 60000],
+    '40% × 120.000 = 48.000 liberado; depois da edição, 50% × 120.000 = 60.000 no MESMO ciclo já liberado');
+  const ganho = planos => computeSaldoComissao({ ...F.colecoes(db), assinatura: ass({ hoje, planos }), profissionalId: F.P1 }).ganhoCentavos;
+  assert.equal(ganho(plano50) - ganho(PLANOS), 12000, 'o saldo a pagar de P1 sobe 12.000 só por editar o cadastro: risco de pagar a maior');
 });
