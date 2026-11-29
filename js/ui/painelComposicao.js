@@ -6,7 +6,8 @@
 // equipe na folha Equipe e "N no alvo de M" no cartão Equipe. Nome vindo do banco sempre por escapeHtml.
 import { api } from '../api.js';
 import { stateBus, sessionPode } from '../state.js';
-import { centsToBRL, escapeHtml, todayStr } from '../utils.js';
+import { centsToBRL, escapeHtml } from '../utils.js';
+import { avisoMensal, mesDoPainel } from './painelPeriodo.js';
 
 const el = id => document.getElementById(id);
 
@@ -81,7 +82,7 @@ function renderFolhaDinheiro() {
   const s = composicao && composicao.salao;
   if (!s) { bloco.classList.add('hidden'); corpo.replaceChildren(); return; }
   bloco.classList.remove('hidden');
-  el('compDinheiroMes').textContent = mesTxt(composicao.mes);
+  el('compDinheiroMes').textContent = avisoMensal(composicao.mes); // D-092: o mês do fim do período
   const valores = valoresDe(s, 'assinaturaCentavos');
   const soma = somar(positivos(valores));
   if (!(soma > 0) || !(s.totalCentavos > 0)) { corpo.innerHTML = '<p class="empty-state">Sem receita no mês ainda.</p>'; return; }
@@ -161,12 +162,12 @@ function renderTudo() {
   renderFaceDinheiro(); renderFolhaDinheiro(); renderFolhaEquipe(); renderFaceEquipe();
 }
 
-// Consulta a composição do mês do Painel. Só para quem tem painel:financeiro (a recepção nem chama).
-async function atualizarComposicao(dadosCockpit) {
+// Consulta a composição do mês do Painel (D-092: o mês do fim do período do topo). Só para quem tem
+// painel:financeiro (a recepção nem chama).
+async function atualizarComposicao() {
   const minha = ++pedido;
   if (!sessionPode('painel:financeiro')) { composicao = null; falhou = false; renderTudo(); return; }
-  const fimDoMes = dadosCockpit && dadosCockpit.ocupacaoMes && dadosCockpit.ocupacaoMes.ate;
-  const mes = (typeof fimDoMes === 'string' && fimDoMes.length >= 7 ? fimDoMes : todayStr()).slice(0, 7);
+  const mes = mesDoPainel();
   try {
     const resposta = await api('/cockpit/composicao?mes=' + encodeURIComponent(mes));
     if (minha !== pedido || !sessionPode('painel:financeiro')) return;
@@ -183,7 +184,7 @@ export function initPainelComposicao() {
   // O Painel já atualiza o Cockpit ao abrir a aba; a composição acompanha a mesma atualização.
   stateBus.addEventListener('cockpit:dados', ev => {
     const d = ev.detail || {};
-    if (d.dados) atualizarComposicao(d.dados);
+    if (d.dados) atualizarComposicao();
     else { pedido++; composicao = null; falhou = !!d.erro; renderTudo(); }
   });
 }

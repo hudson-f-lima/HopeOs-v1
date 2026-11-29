@@ -26,6 +26,7 @@
 <link rel="stylesheet" href="css/painel-composicao.css"/>
 <link rel="stylesheet" href="css/painel-precisa.css"/>
 <link rel="stylesheet" href="css/painel-ritmo.css"/>
+<link rel="stylesheet" href="css/painel-periodo.css"/>
 </head>
 <body>
 
@@ -369,6 +370,13 @@
         <span class="badge" id="dashUpdatedAt"></span>
       </div>
 
+      <!-- D-092: um período para o Painel inteiro (js/ui/painelPeriodo.js). -->
+      <section class="painel-periodo" aria-labelledby="painelPeriodoTitulo">
+        <h3 class="painel-periodo-titulo" id="painelPeriodoTitulo">Período</h3>
+        <div id="painelPeriodo" class="per-seletor"></div>
+        <p class="painel-periodo-nota" id="painelPeriodoNota"></p>
+      </section>
+
       <!-- D-089: grade bento por intenção. Cada cartão abre uma folha com os blocos de antes (ids preservados). -->
       <div class="bento" id="painelBento">
         <button type="button" class="bento-card bento-largo bento-roxo" id="bentoPrecisa" data-folha="folhaPrecisa" aria-haspopup="dialog" aria-controls="folhaPrecisa">
@@ -668,6 +676,7 @@
         <h3 id="ckTitulo">Mês até hoje</h3>
         <span class="ck-saude" id="ckStatus" aria-live="polite"></span>
       </div>
+      <p class="ck-nota periodo-aviso" data-periodo-aviso="mensal"></p>
       <div class="ck-cards" id="ckCards"></div>
     </section>
     <!-- D-091 parte 2: composição da receita do salão (GET /cockpit/composicao), só para painel:financeiro. -->
@@ -681,7 +690,7 @@
         <div class="panel-head">
           <div>
             <h3>Recebíveis</h3>
-            <p>Recebíveis D+7/D+30 e custo de taxa.</p>
+            <p>A partir de hoje: D+7/D+30 e custo de taxa. Não segue o período.</p>
           </div>
         </div>
         <div id="dbMoneyWidget" class="dashboard-widget-body"></div>
@@ -692,6 +701,7 @@
             <h3>Margem</h3>
             <p>Serviços, produtos e repasses por produção.</p>
           </div>
+          <span class="badge-light" id="dbMarginRange"></span>
         </div>
         <div id="dbMarginWidget" class="dashboard-widget-body"></div>
       </section>
@@ -700,6 +710,7 @@
           <div>
             <h3>Cota-parte do mês</h3>
             <p>Salão × profissionais parceiros, para a contabilidade.</p>
+            <p class="periodo-aviso" data-periodo-aviso="mensal"></p>
           </div>
         </div>
         <div id="dbCotaParteWidget" class="dashboard-widget-body"></div>
@@ -708,6 +719,7 @@
       </section>
     </div>
     <section class="dashboard-list-grid" id="dobraRepasses" aria-label="Pagamentos e repasses" hidden>
+      <p class="ck-nota periodo-aviso">Pagamentos e repasses: todo o histórico. Não segue o período.</p>
       <div class="card dashboard-list">
         <h3>Pagamentos por forma</h3>
         <div id="dbPagamentos"><p class="body-sm text-tertiary">Nenhum pagamento fechado ainda.</p></div>
@@ -787,7 +799,7 @@
       <div class="panel-head">
         <div>
           <h3>Agenda e clientes</h3>
-          <p>Indicadores dos últimos 30 dias.</p>
+          <p>Indicadores do período escolhido no topo.</p>
         </div>
         <label class="janela-retorno"><span>Retorno em</span>
           <select id="dbRetornoDias" aria-label="Janela de retorno do cliente novo">
@@ -801,7 +813,7 @@
       <div class="panel-head">
         <div>
           <h3>Pessoas</h3>
-          <p>Segmentos RFM e clientes para contato manual.</p>
+          <p>Até hoje: segmentos RFM e clientes para contato manual. Não segue o período.</p>
         </div>
       </div>
       <div id="dbPeopleWidget" class="dashboard-widget-body"></div>
@@ -816,6 +828,7 @@
       <h2 id="folhaEquipeTitulo" tabindex="-1">Equipe</h2>
       <button type="button" class="painel-folha-fechar" data-fechar-folha aria-label="Fechar Equipe">×</button>
     </div>
+    <p class="ck-nota periodo-aviso" data-periodo-aviso="mensal"></p>
     <button type="button" class="dash-analise-atalho hidden" id="btnEquipeMetas">Metas e ganhos</button>
     <div class="ck-bloco hidden" data-ck-parte>
       <h3 class="ck-secao">Ocupação, meta e espera por profissional</h3>

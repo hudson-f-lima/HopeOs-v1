@@ -1,5 +1,10 @@
 # Changelog
 
+## Painel: um período para todos os cartões (D-092)
+- No topo do Painel há um seletor de período: Hoje, Ontem, Esta semana, Este mês (o padrão), Mês anterior e Personalizado. Os cartões e as folhas passam a seguir esse período, sem recarregar a página.
+- As contas que só existem por mês (Cockpit, composição da receita e cota-parte) usam o mês do fim do período e avisam: "Mostrando outubro de 2026 (esta conta é mensal)".
+- O que é de hoje continua de hoje e diz isso: Precisa de você, Caixa de hoje, Ritmo de hoje, Oportunidades e quem chamar de volta.
+- A ocupação do cartão Agenda e a Margem passam da semana da agenda para o período escolhido (padrão: o mês até hoje), como o Cockpit.
 ## Painel: ritmo de hoje nas folhas Dinheiro e Caixa (D-094, parte 2)
 - Com a meta do mês cadastrada, as folhas Dinheiro e Caixa mostram o "Ritmo de hoje": a meta de hoje, o que já foi feito, o que já está na agenda e quanto falta, numa barra com as duas partes. Por cliente que ainda vem, o valor aparece como estimativa. Há também a lista "Por profissional".
 - O cartão Caixa de hoje ganha a linha "Falta R$ ... para a meta de hoje".

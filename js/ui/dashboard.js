@@ -8,10 +8,11 @@ import {
   getInsightsRetention
 } from '../api.js';
 import { state, findProfissionalNome, stateBus, sessionRoleIn, sessionPode } from '../state.js';
-import { addDays, baixarArquivo, centsToBRL, centsToDecimal, escapeHtml, formatDDMM, showBanner, startOfWeek, todayStr, toCsv, waLink } from '../utils.js';
+import { baixarArquivo, centsToBRL, centsToDecimal, escapeHtml, formatDDMM, showBanner, todayStr, toCsv, waLink } from '../utils.js';
 import { atualizandoOcupacao, detalheOcupacao, minutosTxt, ocupacaoPctTxt, resumoOcupacao } from './ocupacao.js';
 import { abrirFolha, atualizarCartoes, renderFaces } from './painelBento.js';
 import { atualizarOportunidades } from './painelPrecisa.js';
+import { mesDoPainel, periodoPainel, pintarEscopos } from './painelPeriodo.js';
 
 const SEGMENT_COLORS = ['#7c6af7', '#14b8a6', '#3b82f6', '#f59e0b', '#ff7a68', '#b794f6', '#22c55e', '#9490a3'];
 
@@ -45,11 +46,13 @@ function periodoCurto() {
   return dm(from) + ' a ' + dm(to);
 }
 
+// D-092: o período único do topo do Painel (antes: a semana da agenda).
 function insightRange() {
-  const from = state.currentWeekStart || startOfWeek(todayStr());
-  const to = addDays(from, 6);
-  return { from, to };
+  const { inicio, fim } = periodoPainel();
+  return { from: inicio, to: fim };
 }
+// A resposta só vale se o período não mudou enquanto ela vinha.
+const mesmoPeriodo = (from, to) => { const r = insightRange(); return r.from === from && r.to === to; };
 
 function renderPagamentosERepasses(dash) {
   const porForma = dash.paymentsByMethod || [];
@@ -270,6 +273,7 @@ function renderMargin() {
     return `<div class="row" data-forma-taxa="${escapeHtml(f.formaCode)}"><span>${escapeHtml(formaLabel(f.formaCode))} (taxa ${pct}%)</span><b>${centsToBRL(bruto - taxa)}</b></div>`;
   }, 'Sem pagamentos no período.');
 
+  setText('dbMarginRange', periodoCurto());
   node.innerHTML = `
     <div class="row"><span>Ticket médio (${escapeHtml(periodoCurto())})</span><b>${Number.isFinite(margin.ticketMedioCentavos) ? centsToBRL(margin.ticketMedioCentavos) : 'Sem comandas válidas'}</b></div>
     <h4 class="insight-subtitle">Top serviços</h4>
@@ -323,10 +327,15 @@ async function loadOccupancy(from, to) {
   const node = el('dbOccupancyWidget');
   if (node) node.innerHTML = loadingState();
   try {
-    state.insights.occupancy = await getInsightsOccupancy(from, to);
+    const occ = await getInsightsOccupancy(from, to);
+    if (!mesmoPeriodo(from, to)) return;
+    state.insights.occupancy = occ; state.insights.occupancyErro = null;
     renderOccupancy();
     renderActionStrip();
   } catch(err) {
+    if (!mesmoPeriodo(from, to)) return;
+    state.insights.occupancyErro = err.message;
+    renderFaces();
     setWidgetError('dbOccupancyWidget', 'Erro Occupancy: ' + err.message);
   }
 }
@@ -335,10 +344,13 @@ async function loadMargin(from, to) {
   const node = el('dbMarginWidget');
   if (node) node.innerHTML = loadingState();
   try {
-    state.insights.margin = await getInsightsMargin(from, to);
+    const margin = await getInsightsMargin(from, to);
+    if (!mesmoPeriodo(from, to)) return;
+    state.insights.margin = margin;
     renderMargin();
     renderMoney();
   } catch(err) {
+    if (!mesmoPeriodo(from, to)) return;
     setWidgetError('dbMarginWidget', 'Erro Margin: ' + err.message);
   }
 }
@@ -373,14 +385,17 @@ async function loadRetentionAndAttach() {
   }
 }
 
-// Cota-parte do mês corrente (Lei do Salão-Parceiro): só gestão.
+// Cota-parte do mês do Painel (Lei do Salão-Parceiro): só gestão.
+let mesCota = null;
 async function loadCotaParte() {
   const panel = el('dbCotaPartePanel');
   const node = el('dbCotaParteWidget');
   if (!panel || !node) return;
-  const mes = todayStr().slice(0, 7);
+  const mes = mesDoPainel(); // conta mensal: o mês do fim do período (D-092)
+  mesCota = mes;
   try {
     const r = await api(`/relatorios/cota-parte?mes=${mes}`);
+    if (mes !== mesDoPainel()) return;
     panel.classList.remove('hidden');
     const linha = (rotulo, v) => `<div class="cota-linha"><span>${escapeHtml(rotulo)}</span><b>${centsToBRL(v)}</b></div>`;
     node.innerHTML = `
@@ -390,6 +405,7 @@ async function loadCotaParte() {
       ${r.profissionais.map(p => linha(`· ${p.nome}`, p.cotaParteCentavos)).join('')}
       <p class="body-sm text-tertiary">${r.comandas} comanda(s) em ${escapeHtml(mes)}. Confirme o enquadramento com seu contador.</p>`;
   } catch (err) {
+    if (mes !== mesDoPainel()) return;
     panel.classList.add('hidden');
   }
 }
@@ -397,7 +413,7 @@ async function loadCotaParte() {
 // Linhas do mês para o contador (apoio à NFS-e; o sistema não emite nota).
 async function exportarParaContador() {
   const msg = el('exportarContadorMsg');
-  const mes = todayStr().slice(0, 7);
+  const mes = mesDoPainel(); // o mesmo mês da cota-parte na tela
   const botao = el('btnExportarContador');
   msg.textContent = 'Gerando arquivo…';
   botao.disabled = true;
@@ -446,8 +462,12 @@ async function loadPiloto() {
   const panel = el('dbPilotoPanel');
   const node = el('dbPilotoWidget');
   if (!panel || !node) return;
+  const { from, to } = insightRange();
+  const janela = janelaRetorno();
+  const vale = () => mesmoPeriodo(from, to) && janela === janelaRetorno();
   try {
-    const r = await api(`/relatorios/piloto?retornoDias=${janelaRetorno()}`);
+    const r = await api(`/relatorios/piloto?de=${from}&ate=${to}&retornoDias=${janela}`);
+    if (!vale()) return;
     panel.classList.remove('hidden');
     node.innerHTML = PILOTO_KPIS.map(([chave, rotulo]) => {
       const k = r[chave];
@@ -463,6 +483,7 @@ async function loadPiloto() {
         <p class="body-sm text-tertiary">${k.numerador}/${k.denominador}${escapeHtml(extra)} · ${escapeHtml(faixaPiloto(k.referencia))}</p>${categorias}`;
     }).join('') + `<p class="body-sm text-tertiary">Período ${escapeHtml(formatDDMM(r.periodo.de))} a ${escapeHtml(formatDDMM(r.periodo.ate))}.</p>`;
   } catch (err) {
+    if (!vale()) return;
     panel.classList.add('hidden');
   }
 }
@@ -509,6 +530,20 @@ async function atualizarInsights(atual) {
 
 let atualizacaoPainel = 0;
 
+// D-092: trocar o período no topo recarrega só o que depende dele (ocupação, margem, indicadores de
+// clientes e cota-parte). Retenção, recebíveis, oportunidades, pagamentos, ritmo e caixa são de hoje.
+async function atualizarPeloPeriodo() {
+  if (!state.session || state.activeTab !== 'dashboard' || !sessionPode('painel:operacional')) return;
+  const { from, to } = insightRange();
+  const financeiro = sessionPode('painel:financeiro');
+  if (financeiro) { if (mesDoPainel() !== mesCota) loadCotaParte(); loadPiloto(); }
+  state.insights.occupancy = null; state.insights.occupancyErro = null;
+  if (financeiro) state.insights.margin = null;
+  renderFaces();
+  await Promise.allSettled([loadOccupancy(from, to), financeiro ? loadMargin(from, to) : Promise.resolve()]);
+  if (mesmoPeriodo(from, to)) renderFaces();
+}
+
 async function atualizarPagamentosERepasses(atual) {
   try {
     const dash = await api('/dashboard?visao=painel');
@@ -523,6 +558,7 @@ export async function atualizarDashboard() {
   const sessao = state.session;
   const atual = () => atualizacao === atualizacaoPainel && state.session === sessao && state.activeTab === 'dashboard';
   const financeiro = sessionPode('painel:financeiro');
+  pintarEscopos();
   atualizarCartoes();
   const dobraRepasses = el('dobraRepasses');
   if (dobraRepasses) dobraRepasses.hidden = !financeiro;
@@ -560,6 +596,7 @@ export function initDashboard() {
   }
 
   stateBus.addEventListener('caixa:status', (ev) => { caixaHoje = ev.detail; renderActionStrip(); });
+  stateBus.addEventListener('painel:periodo', atualizarPeloPeriodo);
   stateBus.addEventListener('agenda:updated', renderActionStrip);
 
   stateBus.addEventListener('checkout:closed', () => {

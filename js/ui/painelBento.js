@@ -155,6 +155,7 @@ function diasDaSemana() {
 function faceAgenda() {
   diasDaSemana();
   const occ = state.insights && state.insights.occupancy;
+  if (!occ && state.insights && state.insights.occupancyErro) return escrever('bentoAgenda', '—', 'Não foi possível carregar a ocupação agora.', true);
   if (!occ) return escrever('bentoAgenda', '…', 'Carregando…', true);
   if (!Object.hasOwn(occ, 'realizada') || !occ.realizada) return escrever('bentoAgenda', '—', atualizandoOcupacao, true);
   const r = resumoOcupacao(occ.realizada);

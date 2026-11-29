@@ -1830,3 +1830,48 @@ Pedido do Platform Owner na missão Kortex Intelligence Dashboard. Implementaç�
 - **Segurança de tela:** nome de profissional, motivo e nota passam por `escapeHtml`; o scan RT-13 segue verde.
 - **Verificação:** E2E novo `painel-ritmo` (registrado no `run-all`): sem meta (motivo, nenhum R$, botão para Metas, face inalterada); com meta (números das folhas Dinheiro e Caixa e da face iguais aos da resposta da rota capturada no teste, barra com 2 partes proporcionais, estimativa marcada, por profissional com nome em HTML escrito como texto); meta batida; recepção (a rota não é chamada, nada visível); controles negativos (a conferência com um número adulterado reprova; sem o "por cliente" da rota a tela que o mostra reprova; o contador de requisições enxerga a chamada do gestor). Horário: o agendamento semeado está "aguardando" (conta a qualquer hora do dia) e os números esperados vêm da rota.
 - **Fica de fora:** seletor de período (D-092) e carregar a folha só ao abrir (D-093); a meta do dia por turno.
+
+## D-092 — Período único no topo do Painel (sem migration)
+- **Pedido:** plano do Painel por intenção (aprovado pelo Platform Owner em 29/11): um seletor de período no topo controla todos os cartões; o que só existe por mês mostra o mês do fim do período e diz isso; o que é de hoje continua de hoje.
+- **Como era (conferido no código em 29/11):** não havia um período. Cockpit, composição, cota-parte e o CSV do contador: mês atual até hoje. Ocupação (cartão Agenda) e Margem: a **semana da agenda** (`state.currentWeekStart`, domingo a sábado). Indicadores de Agenda e clientes (piloto): últimos 30 dias. Pagamentos e repasses: todo o histórico. O resto (caixa, ritmo, oportunidades, retenção, recebíveis): hoje.
+- **Padrão escolhido:** "Este mês" (1º do mês até hoje). Os números de maior peso (cartões Dinheiro e Equipe, folha Dinheiro, composição e cota-parte) ficam iguais aos de antes. **Mudam:** a ocupação do cartão Agenda e a Margem passam da semana da agenda para o mês até hoje, e o piloto passa dos últimos 30 dias para o mês até hoje. Com isso, a ocupação do cartão Agenda e a do Cockpit ("Ocupação realizada" do mês) passam a usar o mesmo período (D-071).
+- **Tela:** módulo novo `js/ui/painelPeriodo.js` e `css/painel-periodo.css`. Usa `criarSeletorPeriodo` (D-088, tipo `passado`, até 92 dias, atalhos Hoje, Ontem, Esta semana, Este mês, Mês anterior e Personalizado). Abaixo do seletor, uma nota diz o que segue o período. Cada cartão ganha um selo de escopo: "hoje" (Precisa de você, Clientes, Comandas) ou "<mês>/<ano> · mensal" (Dinheiro, Equipe). Caixa e Agenda já dizem o período no próprio texto.
+  - Trocar o período avisa `painel:periodo` e recarrega só o que depende dele, sem recarregar a página. Uma resposta de um período que já foi trocado é descartada.
+  - As contas mensais só são consultadas de novo quando o **mês do fim** muda. Por exemplo, ir de "Este mês" para "Esta semana" no mesmo mês não chama de novo o Cockpit, a composição nem a cota-parte.
+  - O período volta ao padrão quando outra pessoa entra no mesmo aparelho.
+- **Inventário (rota × período):**
+
+  | Rota | Onde aparece | Aceitava | Agora usa |
+  |---|---|---|---|
+  | `GET /insights/occupancy?from&to` | cartão Agenda, folha Agenda | início e fim | o período |
+  | `GET /insights/margin?from&to` | folha Dinheiro (Margem) | início e fim | o período (selo com as datas) |
+  | `GET /relatorios/piloto?de&ate&retornoDias` | folha Clientes | início e fim (padrão 30 dias) | o período |
+  | `GET /cockpit` | cartões Dinheiro, Equipe e Agenda (barras), folhas Dinheiro, Agenda, Equipe e Simulador, alertas | nada (mês atual) | **`?mes=` novo:** mês do fim, com aviso |
+  | `GET /cockpit/composicao?mes` | cartão Dinheiro (barra), folhas Dinheiro e Equipe | mês | mês do fim, com aviso |
+  | `GET /relatorios/cota-parte?mes` e `/relatorios/servicos-prestados?mes` (CSV) | folha Dinheiro | mês | mês do fim, com aviso |
+  | `GET /cockpit/ritmo?data` | folhas Dinheiro e Caixa, cartão Caixa | um dia | **hoje** ("Ritmo de hoje") |
+  | `GET /insights/oportunidades` | Precisa de você | nada | **hoje** |
+  | `GET /insights/retention` | cartão Clientes, Precisa, folha Clientes (Pessoas) | nada | **até hoje** (a folha diz "Não segue o período") |
+  | `GET /insights/cashflow?days` | folha Dinheiro (Recebíveis) | dias para frente | **a partir de hoje** (a folha diz) |
+  | `GET /caixa/fechamento?data` | cartões Caixa e Comandas, Precisa | um dia | **hoje** |
+  | `GET /dashboard?visao=painel` | folha Dinheiro (Pagamentos e repasses) | nada | **todo o histórico** (a folha diz; ver abaixo) |
+  | `GET /insights/attach` | nenhum bloco do Painel (cache do checkout) | nada | não se aplica |
+  | `GET /caixa/periodo`, `GET /comandas` (estorno) | folhas Caixa e Comandas | início e fim | seletor próprio (D-082/D-088), não muda |
+  | `GET /cockpit/desempenho` | Desempenho do salão | início e fim | seletor próprio (mês atual ou anterior), não muda |
+
+- **Backend: `GET /cockpit?mes=AAAA-MM`.** Mudança pequena, permitida pela tarefa: o mesmo motor `computeCockpit`, com `hoje` = último dia do mês pedido e minuto 1440 (o dia já acabou). Não há regra nova nem segunda definição de métrica (D-071). Sem `mes`, ou com o mês atual, a resposta é a de antes. Mês futuro ou inválido recebe 422 `INVALID_MONTH`. A permissão (`painel:financeiro`) e o tenant (só do token) não mudam.
+  - **Mês passado na tela:** os números do mês (faturamento, margem, ocupação do mês, recorrência, dias da semana e equipe) vêm de `?mes=`. A saúde, o "Decidir agora", o simulador e a coluna "Na espera" continuam do Cockpit de hoje: uma segunda chamada `/cockpit`, só quando o mês do fim não é o atual. A saúde aparece como "Hoje: …", e o cartão de faturamento diz "Mês encerrado: sem estimativa até o fim do mês".
+  - **Gate:** `cockpit` K12. Outubro inteiro (29.999 centavos, com a k5 de 25/10 que fica fora de "1–22") é igual ao do motor. Mês atual é igual ao padrão. Os meses `2026-12`, `2026-13`, `11-2026` e `abc` recebem 422. A recepção recebe 403. A empresa B não vê A. **Controle negativo:** com a rota ignorando `mes`, o K12 cai (24/25).
+- **Permissões:** as mesmas. A recepção vê o seletor porque o cartão Agenda dela depende do período. A nota dela fala só da Agenda. Trocar o período não chama nenhuma rota de gestão.
+- **Não mudou (documentado):**
+  - **Pagamentos e repasses** seguem com todo o histórico. Recortar por período exige filtrar pagamentos e repasses pela data da comanda dentro do read model (`FinanceReadModel`), o que não é barato. A Margem já traz o líquido por forma no período.
+  - O **Desempenho do salão** mantém o seletor próprio, porque o E2E `desempenho-salao` e a D-072 dependem dele.
+  - O **caixa** e as **comandas** mantêm os seletores próprios (ferramentas de operação; o estorno vale até 30 dias).
+- **Verificação:**
+  - E2E novo `painel-periodo` (36 checagens, sob CSP, 390px). Padrão "Este mês", com a ocupação de 1º até hoje e a face Dinheiro igual a `/cockpit`.
+  - "Mês anterior": a face Dinheiro muda e é igual a `/cockpit?mes=` consultado no teste. A face Agenda mostra o início e o fim que a API devolveu. Todas as rotas de período recebem o mesmo início e fim, e nada que é de hoje é consultado de novo (ritmo, oportunidades, retenção, recebíveis, caixa, `/dashboard`).
+  - O ritmo fica igual e com "Ritmo de hoje". O aviso de mês aparece nas folhas Dinheiro, composição e Equipe. O cartão encerrado não tem estimativa, a página não recarrega e a volta a "Este mês" devolve o número.
+  - "Esta semana" no mesmo mês não consulta as contas mensais. A recepção vê o seletor e a Agenda confere com a API. Nenhuma rota de gestão é chamada, os atalhos têm 44px e não há rolagem horizontal.
+  - **Controles negativos:** o conferidor "face = API" reprova contra a API do outro mês, e o do aviso reprova com o mês atual.
+  - E2E existentes verdes: `painel-bento`, `dashboard`, `cockpit`, `painel-composicao`, `painel-ritmo`, `painel-precisa`, `desempenho-salao`, `ocupacao-realizada` e `permissoes`.
+- **O E2E não vê:** aparelho real, leitor de tela, o que o dono entende dos selos e virada de dia com o app aberto. O "Este mês" escolhido fica com as datas do momento da escolha; o padrão, sem escolha, acompanha o dia.
