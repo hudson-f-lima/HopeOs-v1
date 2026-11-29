@@ -1628,3 +1628,39 @@ Pedido do Platform Owner na missão Kortex Intelligence Dashboard. Implementaç�
     - em Assinantes, "Mês anterior" consulta `/assinaturas/relatorio?mes=` e continua marcado depois de redesenhar.
   - **Controle negativo:** sem `inicial`, Assinantes volta para "Este mês" ao redesenhar, e o E2E cai.
   - `metas`, `ganhos`, `assinantes` e `finops` continuam verdes.
+
+## D-095 — Ganhos do profissional por linha, com variação e evolução (sem migration)
+- **Pedido (Platform Owner, 2026-11-29, "Aprovado todas as recomendações"; plano em D-089 a D-095):** a tela Ganhos mostra o total do mês e cada linha com variação contra o mês anterior, os últimos 3 meses e as etapas "Em aberto → Pago".
+- **Achados (REAL, no código):**
+  - `computeGanhos` já separava assinatura liberada e prevista, gorjeta e estorno, mas somava serviço e produto numa comissão só. A comissão de produto **é separável**: `comando_itens.tipo = 'produto'` (migration 001). `computeGanhos` ganhou `comissaoServicosCentavos` e `comissaoProdutosCentavos`; os campos antigos não mudaram.
+  - Vale e pagamento já existem em `comissao_pagamentos` (010). O saldo a pagar já existe em `computeSaldoComissao`; foi reutilizado, não duplicado.
+- **Backend (`backend/src/engines/insights/ganhosLinhas.js`, funções puras, centavos inteiros):**
+  - `GET /relatorios/meus-ganhos?mes=` (mesma rota, mesma permissão `ganhos:ver`, profissional só vê os próprios) mantém tudo o que já devolvia e acrescenta:
+    - `linhas[]` `{ codigo, rotulo, grupo, valorCentavos, anteriorCentavos, variacao }`:
+      - grupo `ganho` (somam `totalCentavos`): `servicos`, `produtos`, `assinatura` (liberada), `gorjetas`, `estornos` (negativo);
+      - grupo `recebido` (saem do que falta receber): `vales` e `pagamentos` do mês (negativos) e `estornoPagamentos`;
+      - `servicos` sempre aparece; as demais só se houver valor no mês ou no anterior;
+    - `liquidoCentavos`: total do mês − vales − pagamentos + estornos de pagamento;
+    - `aLiberar`: assinatura prevista e atendimentos aguardando pagamento. Fica à parte e **não entra em total nenhum**;
+    - `anterior`: `{ mes, temDados, totalCentavos, linhas }` do mês anterior;
+    - `variacaoTotal` e `linhas[].variacao`: `{ deltaCentavos, percentual, sentido }`, calculados sobre o valor assinado. Sem mês anterior com dados: `null` (a tela não mostra seta). Anterior zerado: `percentual: null` (só a diferença em R$);
+    - `evolucao`: total dos 3 meses fechados antes do escolhido, do mais antigo ao mais recente, cruzando a virada de ano;
+    - `saldo` `{ ganhoCentavos, recebidoCentavos, saldoCentavos }` (histórico inteiro, igual a `/comissoes/pagamentos`) e `etapas` (`aberto` = saldo a pagar, nunca negativo; `pago` = pagamentos + vales − estornos de pagamento do mês).
+  - **Consultas:** uma só por coleção (acrescentou-se `comissao_pagamentos` do profissional). O mês, o anterior e os 3 da evolução são filtrados em memória, chamando `computeGanhos` por mês.
+- **Tela (`js/ui/ganhosLinhas.js`, usada por `js/ui/ganhos.js`):**
+  - total do mês em destaque (cartão grande com a cor primária) e, ao lado, a variação em ▲/▼ com %;
+  - lista "Por linha" com valor e variação; seta sempre com texto, nunca só cor;
+  - "A liberar" em linha à parte; mini barras dos 3 meses; etapas "Em aberto → Pago";
+  - todo texto do servidor passa por `escapeHtml`; os ids `ganhosTotal` e `ganhosAtendimentos` foram mantidos.
+- **Fora do escopo (decisão do plano):** nota fiscal do parceiro e Pix (fornecedor e migration). Etapas como "Recebido" e "Nota" não existem aqui.
+- **Verificação:**
+  - Gate novo `ganhos-linhas` (11 testes, dados sintéticos com contas à mão):
+    - as linhas somam o total; vale e estorno reduzem exatamente o valor deles;
+    - variação em R$ e %, e anterior zerado só em R$;
+    - mês sem dado dá zero; sem mês anterior não há variação;
+    - evolução cruza a virada de ano (jan/2026 → out, nov, dez/2025);
+    - **controle negativo:** item, gorjeta e pagamento de outro profissional não entram; sem o filtro por profissional, 5 dos 11 testes caem (e 8 caem sem o filtro de itens);
+    - tela: seta e texto, escape de texto malicioso, barras proporcionais.
+  - `ganhos-gate` (HTTP) conferiu os campos novos na rota.
+  - E2E `ganhos` atualizado para a lista por linha (soma = total, gorjeta, 3 meses, etapas sem Nota/Pix, sem seta quando não há mês anterior). **Não executado nesta sessão** (portas fixas em uso por outro trabalho): fica para o CI.
+- **Limites (DESCONHECIDO até uso real):** o desempenho de `computeGanhos` ×5 meses com a assinatura calculada a cada chamada não foi medido com volume de produção (1 empresa e 8 clientes hoje).

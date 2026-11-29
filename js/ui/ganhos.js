@@ -10,23 +10,15 @@ import { atualizarMetas, atualizarRanking, initMetas } from './metas.js';
 import { atualizarDesempenho } from './desempenho.js';
 import { carregarEquipe, initEquipe } from './metasEquipe.js';
 import { criarSeletorMes } from './periodo.js';
+import { htmlGanhosLinhas } from './ganhosLinhas.js';
 
 const el = id => document.getElementById(id);
 const fmtData = d => { const [, m, dd] = String(d).split('-'); return `${dd}/${m}`; };
 export const podeVerMetasGanhos = (total = false) => ['metas:ver', 'ganhos:ver'].some(codigo => sessionPode(codigo, total));
 
 function render(g) {
-  const linha = (rotulo, v, id = '') => `<div class="row"${id ? ` id="${id}"` : ''}><span>${escapeHtml(rotulo)}</span><b>${centsToBRL(v)}</b></div>`;
-  const temEstorno = g.estornos.quantidade > 0;
-  el('ganhosResultado').innerHTML = `
-    <div class="row"><span>Atendimentos</span><b id="ganhosAtendimentos">${g.atendimentos}</b></div>
-    ${linha('Comissão', g.comissaoCentavos)}
-    ${g.assinaturaCentavos ? linha('Comissão de assinaturas (liberada)', g.assinaturaCentavos) : ''}
-    ${g.assinaturaPrevistaCentavos ? `<p class="body-sm text-tertiary">Comissão de assinaturas prevista: ${centsToBRL(g.assinaturaPrevistaCentavos)} (libera depois do fim do ciclo de cada assinante).</p>` : ''}
-    ${linha('Gorjetas (líquido)', g.gorjetaLiquidaCentavos)}
-    ${temEstorno ? linha(`Estornos (${g.estornos.quantidade})`, -(g.estornos.comissaoCentavos + g.estornos.gorjetaCentavos)) : ''}
-    <div class="row total"><span>Total do mês</span><b id="ganhosTotal" data-total="${g.totalCentavos}">${centsToBRL(g.totalCentavos)}</b></div>
-    ${g.porDia.length ? `<h3 class="body-sm text-tertiary" style="margin:10px 0 4px">Por dia</h3>
+  el('ganhosResultado').innerHTML = `${htmlGanhosLinhas(g)}
+    ${g.porDia.length ? `<h3 class="gl-titulo">Por dia</h3>
       ${g.porDia.map(d => `<div class="row"><span>${fmtData(d.data)} · ${d.atendimentos} atend.</span><b>${centsToBRL(d.comissaoCentavos + d.gorjetaCentavos)}</b></div>`).join('')}`
     : '<p class="empty-state">Nenhuma comanda fechada neste mês.</p>'}
     <p class="list-count-hint">Valores calculados no fechamento de cada comanda.</p>`;

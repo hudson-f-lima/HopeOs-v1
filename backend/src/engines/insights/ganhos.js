@@ -14,13 +14,15 @@ function computeGanhos({ comandos = [], comandoItens = [], gorjetas = [], estorn
     if (!dias.has(data)) dias.set(data, { data, atendimentos: 0, comissaoCentavos: 0, gorjetaCentavos: 0 });
     return dias.get(data);
   };
-  const r = { mes, profissionalId, atendimentos: 0, valorServicosCentavos: 0, comissaoCentavos: 0, gorjetaLiquidaCentavos: 0, estornos: { quantidade: 0, comissaoCentavos: 0, gorjetaCentavos: 0 } };
+  const r = { mes, profissionalId, atendimentos: 0, valorServicosCentavos: 0, comissaoCentavos: 0, comissaoServicosCentavos: 0, comissaoProdutosCentavos: 0, gorjetaLiquidaCentavos: 0, estornos: { quantidade: 0, comissaoCentavos: 0, gorjetaCentavos: 0 } };
 
   for (const item of comandoItens) {
     const data = dataDaComanda.get(item.comando_id);
     if (!data || item.profissional_id !== profissionalId) continue;
     if (item.tipo === 'servico') { r.atendimentos += n(item.quantidade) || 1; r.valorServicosCentavos += n(item.valor_liquido_centavos); dia(data).atendimentos += n(item.quantidade) || 1; }
     r.comissaoCentavos += n(item.comissao_centavos);
+    // D-095: comissão de produto é separável pelo tipo do item (comando_itens.tipo); o resto é serviço.
+    if (item.tipo === 'produto') r.comissaoProdutosCentavos += n(item.comissao_centavos); else r.comissaoServicosCentavos += n(item.comissao_centavos);
     dia(data).comissaoCentavos += n(item.comissao_centavos);
   }
   for (const g of gorjetas) {

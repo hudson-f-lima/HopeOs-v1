@@ -57,6 +57,7 @@ Este arquivo guarda o estado, as pendências e o handoff do ciclo atual. A crono
 | Backup automático em produção | **AUSENTE**: ferramentas e teste de restauração existem (D-021); a rotina diária foi adiada pelo dono | `RUNBOOK_BACKUP.md` |
 
 ## 3. Entregas recentes (detalhe em `DECISIONS.md`)
+- **D-095 (29/11, PR rascunho):** Ganhos por linha: `GET /relatorios/meus-ganhos` passa a trazer linhas (serviços, produtos, assinatura liberada, gorjetas, estornos, vales, pagamentos), assinatura prevista à parte, mês anterior com variação, evolução de 3 meses, saldo e etapas Em aberto → Pago; tela com total em destaque e mini barras. Reaproveita `computeGanhos` e `computeSaldoComissao`. Nota e Pix fora. Sem migration.
 - **D-088 (27/11, PR #85 e PR rascunho):** seletor de período reutilizável (passado e futuro, limite de 92 dias); Estornos (PR #85), Caixa por período (PR #86; `GET /caixa/periodo`, só leitura; fechar continua de um dia), escala em lote, data especial e Lembretes (PR #87), Ganhos e Assinantes com escolha de mês (PR rascunho). Os 7 campos aprovados ficam no mesmo componente. Sem migration.
 - **D-087 (27/11, PR #84):** a agenda pergunta antes de recusar: encaixe ao soltar card em horário ocupado, horário que outro aparelho ocupou (remarcar e criar) e duração além da escala (alça e modal). Botão "Encaixar" só para quem tem a permissão. Sem migration.
 - **D-086 (27/11, PR #83):** segurar e arrastar no espaço vazio escolhe início e duração (agendar com `duracaoMin` ou bloquear o trecho), com a mesma dinâmica do arraste do card. Sem migration.

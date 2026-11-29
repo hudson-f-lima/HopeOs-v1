@@ -1,5 +1,10 @@
 # Changelog
 
+## Ganhos: total em destaque e uma linha por tipo de ganho (D-095)
+- Em Meu mês / Ganhos e comissões: o total do mês aparece grande, com a variação contra o mês anterior (▲/▼ e %).
+- A lista "Por linha" mostra serviços, produtos, assinaturas liberadas, gorjetas, estornos, vales e pagamentos, cada uma com a variação. A comissão de assinatura ainda não liberada aparece à parte, em "A liberar".
+- Barras dos 3 meses anteriores e as etapas "Em aberto → Pago".
+
 ## Ganhos e Assinantes: escolha de mês com atalhos (D-088)
 - Em Metas e ganhos e no Resumo do mês dos Assinantes, escolha "Este mês", "Mês anterior" ou toque em "Escolher mês" e no mês da grade.
 
