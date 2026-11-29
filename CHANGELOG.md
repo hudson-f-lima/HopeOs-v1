@@ -2,6 +2,10 @@
 
 ## Ritmo do dia: meta do dia, já na agenda e quanto falta (D-094, parte 1)
 - Novo cálculo no servidor, ainda sem tela: com a meta do mês cadastrada, mostra a meta do dia, o que já foi feito, o que já está na agenda e quanto falta (e quanto por cliente que ainda vem). Vale para o salão e para cada profissional com meta. É uma estimativa e só aparece para quem vê o financeiro. Sem meta, diz "Cadastre a meta do mês".
+## Painel: composição da receita e ticket contra o alvo, parte de dados (D-091)
+- Nova consulta `GET /api/cockpit/composicao?mes=AAAA-MM` (gestão e admin): receita do mês dividida em assinatura, serviços avulsos e produtos, no salão e por profissional, e o ticket médio de cada um contra o alvo (média dos 5 que mais faturaram no mês anterior). Sem base suficiente, o alvo diz por quê. A tela vem depois da reorganização do Painel (D-089).
+## Oportunidades de hoje: o servidor já calcula (D-090, parte 1)
+- Novo `GET /api/insights/oportunidades`: clientes que vêm hoje e estão com a recompra de um produto vencida (pelo intervalo do próprio cliente ou, na falta, do salão) e clientes atrasados no retorno sem horário marcado, com o WhatsApp para quem pode ver contato. Preço e soma estimada só para quem vê o financeiro. A tela vem depois do novo Painel (D-089).
 
 ## Ganhos e Assinantes: escolha de mês com atalhos (D-088)
 - Em Metas e ganhos e no Resumo do mês dos Assinantes, escolha "Este mês", "Mês anterior" ou toque em "Escolher mês" e no mês da grade.

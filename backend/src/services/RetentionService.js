@@ -2,6 +2,7 @@ const { computeReguaFaltas } = require('../engines/NoShowLadder');
 const { SupabaseRepository } = require('../repositories/SupabaseRepository');
 const { createAppError } = require('../errors');
 const retention = require('../engines/insights/retention');
+const { computeOportunidadesHoje } = require('../engines/insights/oportunidades');
 const { prazoCancelamentoMin } = require('../engines/AgendaPoliticaEngine');
 const { agoraNoFuso } = require('../engines/SlotEngine');
 const { env } = require('../config/env');
@@ -11,6 +12,9 @@ const clock = require('../config/clock');
 function todaySaoPaulo() {
   return agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data;
 }
+
+// Janela de histórico de compras das Oportunidades de hoje (D-090).
+const JANELA_OPORTUNIDADES_DIAS = 365;
 
 function byId(rows) {
   return new Map((rows || []).map(row => [row.id, row]));
@@ -115,7 +119,7 @@ class RetentionService {
     this.repo = new SupabaseRepository(empresaId);
   }
 
-  async loadRetentionInsights({ financeiro = false, contato = false, hoje = todaySaoPaulo() } = {}) {
+  async loadRetentionInsights({ financeiro = false, contato = false, hoje = todaySaoPaulo(), limiteQuemChamar = 20 } = {}) {
     const filtro = { empresa_id: this.repo.empresaId };
     const camposComanda = 'id,cliente_id,status,data,hora,created_at';
     const ler = (tabela, campos) => this.repo.list(tabela, filtro, { campos, ordem: 'id' });
@@ -182,7 +186,7 @@ class RetentionService {
       : (a, b) => atraso(b) - atraso(a) || a.clienteId.localeCompare(b.clienteId));
 
     return {
-      quemChamar: quemChamar.slice(0, 20),
+      quemChamar: quemChamar.slice(0, limiteQuemChamar),
       novosRetencao: computeNovosRetention(comandos, hoje),
       rebookingRatePct: computeRebookingRate(comandos, agendamentos),
       ...(financeiro ? {
@@ -190,6 +194,33 @@ class RetentionService {
         assinaturaCandidatos: assinaturaCandidatos.sort((a, b) => b.gastoMensalMedioCentavos - a.gastoMensalMedioCentavos).slice(0, 20)
       } : {})
     };
+  }
+
+  // Oportunidades de hoje (D-090). Histórico de compras: JANELA_OPORTUNIDADES_DIAS para trás, aplicado às
+  // comandas; dos itens só vêm os de produto e das tabelas de estorno só as colunas do cruzamento.
+  // `quemChamar` reaproveita loadRetentionInsights (mesma regra e mesma ordem), pedindo mais linhas
+  // porque quem já tem horário sai da lista depois.
+  async loadOportunidadesHoje({ financeiro = false, contato = false, hoje = todaySaoPaulo() } = {}) {
+    const filtro = { empresa_id: this.repo.empresaId };
+    const ler = (tabela, campos, extra = {}) => this.repo.list(tabela, filtro, { campos, ordem: 'id', ...extra });
+    const [retencao, agendamentos, clientes, produtos, profissionais, comandos, comandoItens, estornoItens] = await Promise.all([
+      this.loadRetentionInsights({ financeiro, contato, hoje, limiteQuemChamar: 100 }),
+      ler('agendamentos', 'id,cliente_id,profissional_id,data,horario,status', { inicio: hoje }),
+      ler('clientes', contato ? 'id,nome,whatsapp' : 'id,nome'),
+      ler('produtos', financeiro ? 'id,nome,ativo,preco_venda_centavos' : 'id,nome,ativo'),
+      ler('profissionais', 'id,nome'),
+      ler('comandos', 'id,cliente_id,data,status', { inicio: retention.addDays(hoje, -JANELA_OPORTUNIDADES_DIAS) }),
+      this.repo.list('comando_itens', { ...filtro, tipo: 'produto' }, { campos: 'id,comando_id,tipo,produto_id,quantidade', ordem: 'id' }),
+      ler('comanda_estorno_itens', 'comando_item_id,quantidade')
+    ]);
+    const nomeProfissional = new Map(profissionais.map(p => [p.id, p.nome]));
+    const doDia = agendamentos
+      .filter(a => a.data === hoje)
+      .map(a => ({ ...a, profissional_nome: nomeProfissional.get(a.profissional_id) || null }));
+    return computeOportunidadesHoje({
+      clientes, comandos, comandoItens, estornoItens, produtos, hoje, financeiro, contato,
+      agendamentosHoje: doDia, agendamentosFuturos: agendamentos, quemChamar: retencao.quemChamar
+    });
   }
 
   async loadClientReliability(clienteId, hoje = todaySaoPaulo()) {
