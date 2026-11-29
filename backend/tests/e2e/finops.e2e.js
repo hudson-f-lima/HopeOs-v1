@@ -2,6 +2,7 @@
 // (recepção) + saldo de comissão com vale, estorno e pagamento acima do saldo (admin),
 // e visão só de leitura do profissional. Migration 010 (D-017), sob a CSP de produção.
 const { chromium } = require('playwright');
+const { abrirFolha } = require('./navegacao');
 const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
 const API = process.env.E2E_API || 'http://127.0.0.1:3399';
 const BASE = `${WEB}/index.html?apiBase=${API}/api`;
@@ -36,7 +37,7 @@ const num = async (p, sel, attr) => Number(await p.getAttribute(sel, attr));
 
   // ---- Recepção: caixa ----
   const r = await entrar(b, 'recepcao@dev.local');
-  await r.click('#navDashboard'); await r.click('#dobraCaixa > summary'); await r.waitForSelector('#caixaEsperado');
+  await r.click('#navDashboard'); await abrirFolha(r, 'caixa'); await r.waitForSelector('#caixaEsperado');
   confere('caixa: esperado inicial = vendas em dinheiro', await num(r, '#caixaEsperado', 'data-esperado') === 5000);
   confere('caixa: dia ainda não fechado', await r.getAttribute('#caixaStatusFechamento', 'data-fechado') === '0');
   await r.selectOption('#caixaAjusteTipo', 'suprimento'); await r.fill('#caixaAjusteValor', '20,00'); await r.fill('#caixaAjusteMotivo', 'Troco do banco');

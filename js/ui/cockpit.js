@@ -2,15 +2,24 @@
 // ocupação por dia, equipe e simulador. Tudo vem calculado do servidor (GET /cockpit); a tela só
 // mostra. Sem número inventado: o que o servidor manda como null aparece como "—" com o motivo.
 // Só para quem tem painel:financeiro (receita, margem e assinaturas são dado gerencial).
+// D-089: os blocos ficam nas folhas do Painel (indicadores em Dinheiro, "Decidir agora" em Precisa de você,
+// dias em Agenda, equipe em Equipe e o simulador no Simulador); cada parte leva [data-ck-parte].
 import { api } from '../api.js';
 import { state, stateBus, sessionPode, loadWeekAgenda } from '../state.js';
 import { escapeHtml, centsToBRL, startOfWeek, todayStr, addDays, showBanner } from '../utils.js';
 import {
   atualizandoOcupacao, detalheOcupacao, minutosTxt, notaEscalaHistorica, ocupacaoPctTxt, resumoOcupacao, temOcupacaoRealizada
 } from './ocupacao.js';
+import { abrirFolha } from './painelBento.js';
 
 const el = id => document.getElementById(id);
 let dados = null;
+
+// O #cockpit (indicadores do mês) e as outras partes espalhadas pelas folhas aparecem juntos.
+function mostrarPartes(mostrar) {
+  for (const parte of [el('cockpit'), ...document.querySelectorAll('[data-ck-parte]')]) parte?.classList.toggle('hidden', !mostrar);
+}
+const avisarPainel = detalhe => stateBus.dispatchEvent(new CustomEvent('cockpit:dados', { detail: detalhe }));
 
 const num = v => String(v).replace('.', ',');
 const pctTxt = v => (v === null || v === undefined ? '—' : num(v) + '%');
@@ -182,19 +191,14 @@ async function executar(acao) {
   if (acao.destino === 'assinaturas') return irParaGestao('subtabBtnAssinantes');
   if (acao.destino === 'escalas') return irParaGestao('subtabBtnEscalas');
   if (acao.destino === 'regras') return irParaGestao('subtabBtnRegras');
-  if (acao.destino === 'financeiro') {
-    const alvo = el('dbMarginWidget');
-    const dobra = alvo && alvo.closest('details');
-    if (dobra) dobra.open = true;
-    alvo?.scrollIntoView({ block: 'start' });
-  }
+  if (acao.destino === 'financeiro') abrirFolha('folhaDinheiro', { foco: 'dbMarginWidget' });
 }
 
 export async function atualizarCockpit() {
   const sec = el('cockpit');
   if (!sec) return;
-  if (!state.session || !sessionPode('painel:financeiro')) { sec.classList.add('hidden'); return; }
-  sec.classList.remove('hidden');
+  if (!state.session || !sessionPode('painel:financeiro')) { mostrarPartes(false); return; }
+  mostrarPartes(true);
   el('ckStatus').textContent = 'Calculando…';
   try {
     const resposta = await api('/cockpit');
@@ -208,7 +212,9 @@ export async function atualizarCockpit() {
     el('ckStatus').textContent = atualizada ? rotulo : atualizandoOcupacao;
     el('ckStatus').className = 'ck-saude' + (atualizada ? ' ' + classe : '');
     renderCards(dados); renderAlertas(dados.alertas); renderDias(dados); renderEquipe(dados); simular();
+    avisarPainel({ dados });
   } catch (err) {
+    avisarPainel({ erro: true });
     el('ckStatus').textContent = 'Não foi possível calcular agora';
     el('ckStatus').className = 'ck-saude ck-saude-atencao';
     el('ckAlertas').innerHTML = '<p class="empty-state">' + escapeHtml(err.message) + '</p>';

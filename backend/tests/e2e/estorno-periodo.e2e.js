@@ -3,12 +3,13 @@
 // Comandas plantadas (dias relativos a hoje, no fuso do salão): hoje−2 e hoje−1 (uma cada) e hoje−10.
 // Roteiro (admin):
 //   1) atalhos Hoje, Ontem, Esta semana, Este mês, Mês anterior, Personalizado; o campo de data sumiu;
-//      abrir a dobra consulta só hoje (?data=);
+//      abrir a folha (D-089) consulta só hoje (?data=);
 //   2) "Ontem" consulta ?data=hoje−1 e mostra a comanda daquele dia;
 //   3) Personalizado: o primeiro toque (hoje−2) não consulta; o segundo (hoje−1) consulta ?inicio=&fim=;
 //      2 comandas, cada uma com a data na frente; o resumo diz "· 2 dias";
 //   4) dia futuro fica desligado no calendário.
 const { chromium } = require('playwright');
+const { abrirFolha } = require('./navegacao');
 const { randomUUID } = require('crypto');
 const API = 'http://127.0.0.1:3399';
 const APP = `http://127.0.0.1:5599/index.html?apiBase=${API}/api`;
@@ -42,7 +43,7 @@ const hoje = dia(0);
   await p.fill('#loginEmail', 'admin@dev.local'); await p.fill('#loginSenha', 'dev12345'); await p.click('#btnLogin');
   await p.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 }); await p.waitForTimeout(800);
   await p.click('#navDashboard'); await p.waitForTimeout(600);
-  await p.click('#dobraComandas > summary'); await p.waitForTimeout(1000);
+  await abrirFolha(p, 'comandas'); await p.waitForTimeout(1000);
 
   // 1) Atalhos e Hoje.
   const vis = await p.evaluate(() => ({ campo: !!document.getElementById('estornoData'), atalhos: [...document.querySelectorAll('#estornoPeriodo [data-atalho]')].map(b => b.textContent.trim()) }));

@@ -1715,3 +1715,80 @@ Pedido do Platform Owner na missão Kortex Intelligence Dashboard. Implementaç�
   - `ganhos-gate` (HTTP) conferiu os campos novos na rota.
   - E2E `ganhos` atualizado para a lista por linha (soma = total, gorjeta, 3 meses, etapas sem Nota/Pix, sem seta quando não há mês anterior). **Não executado nesta sessão** (portas fixas em uso por outro trabalho): fica para o CI.
 - **Limites (DESCONHECIDO até uso real):** o desempenho de `computeGanhos` ×5 meses com a assinatura calculada a cada chamada não foi medido com volume de produção (1 empresa e 8 clientes hoje).
+## D-089 — Painel em grade bento por intenção: cartões que abrem folhas (só tela, sem migration)
+- **Pedido (Platform Owner, 2026-11-29):** reorganizar o Painel por intenção, em cartões clicáveis no estilo Bento + Material 3 Expressive. O dono aprovou o plano D-089 a D-095 ("Aprovado todas as recomendações", 29/11). Esta é a primeira etapa: só o esqueleto da tela. Nenhum cálculo novo.
+- **Antes (REAL, no código):** o Painel era uma coluna com a faixa "Precisa de você", o atalho do Desempenho, a dobra "Análises" (agenda, dinheiro, margem, cota-parte, indicadores de clientes, pessoas), o Cockpit inteiro, a dobra "Pagamentos e repasses", as dobras do caixa e das comandas e o botão "Atualizar dashboard".
+- **Decisão (tela):**
+  - O Painel vira uma grade de 8 cartões, nesta ordem: **Precisa de você** (largura total, roxo), **Dinheiro** (herói, verde), **Caixa de hoje** (âmbar), **Agenda** (azul), **Clientes** (rosa), **Equipe**, **Comandas e estornos** e **Simulador** (borda tracejada, marcado "estimativa").
+  - Celular: 2 colunas, Precisa de você e Dinheiro na largura toda. A partir de 768 px: 4 colunas, Dinheiro ocupa 2×2.
+  - Containers tonais (fundo claro da cor e texto escuro da mesma cor; no tema escuro, o inverso), raio de 28 px e número grande.
+  - Contraste conferido nos dois temas: o texto fica entre 6,6:1 e 15,7:1 (AA pede 4,5:1).
+- **Face do cartão (só o que a tela já carregava):**
+
+| Cartão | Número | Linha | De onde vem |
+|---|---|---|---|
+| Precisa de você | itens da faixa + alertas do Cockpit | o primeiro item e quantos são urgentes | `pendencias()` do Painel e `GET /cockpit` (`alertas`) |
+| Dinheiro | faturamento do mês | % da soma das metas, com barra; ou "Sem meta cadastrada" | `GET /cockpit` (`faturamento`) |
+| Caixa de hoje | total bruto recebido hoje | comandas e situação (aberto, fechado, mudou depois) | `GET /caixa/fechamento` (o evento `caixa:status` passou a levar o `totalBrutoCentavos` que já vinha) |
+| Agenda | ocupação realizada | período e ocupação prevista; 7 barras por dia da semana só quando o Cockpit veio | `GET /insights/occupancy` e `GET /cockpit` (`ocupacao.porDia`) |
+| Clientes | clientes para chamar de volta | taxa de rebooking | `GET /insights/retention` |
+| Equipe | profissionais ativos | quantos têm meta | `GET /cockpit` (`equipe`) |
+| Comandas e estornos | comandas fechadas hoje | prazo de 30 dias do estorno | o mesmo `caixa:status` |
+| Simulador | — | o que os 3 cenários fazem | nada a mostrar sem a pessoa escolher |
+
+  - Sem dado, o cartão diz por quê ("Carregando…", "Dados de ocupação em atualização.", "Não foi possível calcular agora.", "Nada pendente agora.").
+  - Texto vindo do servidor entra só por `textContent`.
+- **Folhas:** tocar num cartão abre uma folha de baixo para cima (o mesmo `.sheet-backdrop`/`.sheet-box` das outras folhas do app). Os blocos de antes foram **movidos** para dentro, com os mesmos ids:
+
+| Folha | Blocos |
+|---|---|
+| Precisa de você | `dashboardActionStrip` e "Decidir agora" (`ckAlertas`) — a D-090 junta os dois |
+| Dinheiro | atalho `btnAbrirDesempenho`, `#cockpit` com `ckCards`, `dbMoneyWidget`, `dbMarginWidget`, `dbCotaPartePanel` com `btnExportarContador`, `dobraRepasses` (`dbPagamentos`, `dbRepasses`) |
+| Caixa de hoje | `cardCaixa` |
+| Agenda | `dbOccupancyWidget` e `ckDias` |
+| Clientes | `dbPilotoPanel` e `dbPeopleWidget` |
+| Equipe | `ckEquipe` e atalho para Metas e ganhos (`btnEquipeMetas`) |
+| Comandas e estornos | `cardComandasEstorno` |
+| Simulador | o simulador do Cockpit |
+
+  - As dobras `dobraIndicadores`, `dobraCaixa` e `dobraComandas` deixaram de existir. `dobraRepasses` ficou como seção (sem dobra) e mantém o id.
+  - As partes do Cockpit espalhadas pelas folhas levam `[data-ck-parte]` e aparecem e somem juntas com o `#cockpit`.
+  - Trocar de folha por dentro (por exemplo, "Fechar caixa" em Precisa de você) fecha a de baixo; o foco volta, no fim, ao cartão que começou.
+  - Abrir a folha Comandas consulta as comandas (antes: abrir a dobra).
+  - O atalho "Caixa" da Gestão abre o Painel já com a folha do caixa.
+  - Desempenho do salão: o atalho fica no topo da folha Dinheiro; abrir fecha a folha, e "‹ Voltar para Dinheiro" reabre a folha com o foco no atalho.
+- **Botão "Atualizar dashboard":** saiu. O Painel já atualizava ao abrir a aba (`showTab`) e depois de fechar comanda ou estornar; isso continua.
+- **Permissão (a mesma regra de antes):**
+  - Dinheiro, Equipe e Simulador só com `painel:financeiro`.
+  - Caixa só quando o bloco do caixa aparece (`caixa:conferir`).
+  - Comandas e estornos só quando o bloco do estorno aparece (admin e gestão).
+  - A recepção vê Precisa de você, Caixa de hoje, Agenda e Clientes. Cartão escondido não abre a folha nem por script.
+  - O backend continua negando (403) o que o papel não pode.
+- **Acessibilidade:**
+  - cada cartão é um `<button aria-haspopup="dialog">`;
+  - a folha é `role="dialog" aria-modal="true"`, com o título como nome; o resto do app fica `inert` enquanto ela está aberta;
+  - o foco vai para o título da folha ao abrir e volta ao cartão ao fechar; Tab e Shift+Tab ficam dentro da folha;
+  - Esc fecha (o mesmo atalho das outras folhas, só a camada de cima), assim como o ✕ de 44 px e o toque fora;
+  - a animação de subida respeita `prefers-reduced-motion`.
+- **Arquivos:** `index.html` (Painel e folhas), `js/ui/painelBento.js` (novo), `js/ui/dashboard.js`, `js/ui/cockpit.js`, `js/ui/desempenhoSalao.js`, `js/ui/caixa.js` (um campo a mais no evento), `js/app.js`, `css/app.css`, `service-worker.js` (`hope-os-shell-v1-91-painel-bento`, com o módulo novo no cache).
+- **Fica para as próximas decisões:** lista única ordenada (D-090), barras e ticket × alvo (D-091), período único no topo (D-092), carregar cada folha só ao abrir e medir (D-093), ritmo do dia (D-094), ganhos por linha (D-095).
+- **Verificação:**
+  - E2E novo `painel-bento`:
+    - o gestor vê os 8 cartões, na ordem, todos `<button aria-haspopup="dialog">`;
+    - o botão de atualizar e as dobras antigas saíram;
+    - a face do Dinheiro é o faturamento do `/cockpit`; a do Caixa, o total de hoje e "1 comanda · caixa aberto";
+    - tocar em Dinheiro abre a folha com o foco dentro, `dbMoneyWidget`, o Cockpit, a margem, os repasses e o atalho do Desempenho, e o resto do app inerte;
+    - Esc fecha e o foco volta ao cartão; Enter em Agenda abre e o ✕ fecha com o foco de volta;
+    - cada folha mostra os blocos do mapeamento; abrir Comandas consulta as comandas;
+    - a recepção não vê Dinheiro, Equipe nem Simulador, vê os outros 4, e o cartão escondido não abre por script;
+    - o atalho Metas e ganhos da folha Equipe abre a tela com o foco no título, e "Voltar" devolve o foco ao cartão Equipe;
+    - nenhum erro de página nem resposta ≥ 400, sem rolagem lateral em 390 px.
+    - **Controle negativo:** com o cartão apontando para uma folha que não existe, a mesma checagem ("a folha abriu com o foco dentro") reprova e o `dbMoneyWidget` segue escondido.
+  - E2E ajustados para abrir o cartão antes (helpers `abrirFolha` e `fecharFolhas` em `navegacao.js`), sem tirar asserção: `dashboard`, `cockpit`, `desempenho-salao`, `ocupacao-realizada`, `caixa`, `caixa-periodo`, `estorno`, `estorno-periodo`, `finops`, `ganhos`, `metas`, `onda-b`, `login` e `gestao-navegacao`.
+    - `cockpit`: a altura dos botões de "Decidir agora" passou a exigir pelo menos um botão visível (antes, lista vazia passava).
+    - `login`: a recepção não abre a folha Dinheiro; a mensagem "Disponível para administração e gestão." continua conferida no bloco, e o cartão Dinheiro tem de estar escondido.
+    - `dashboard`: o seletor de 44 px na folha vem como 43,99998 px (posição fracionária da folha); a conta arredonda em centésimos.
+  - **Resultados (29/11):** gates offline 688/688 (44 suítes, inclusive a varredura RT-13 de `innerHTML` sem `escapeHtml`); E2E da PWA 62/62 (61 de antes + `painel-bento`); os 12 roteiros do Painel rodados de novo depois do último ajuste, 12/12.
+  - Checagem de sintaxe importando cada módulo alterado: sem `SyntaxError`.
+- **Não muda:** backend, rotas, cálculos, permissões do servidor. Sem migration e sem SQL.
+- **O E2E não vê:** aparelho real, leitor de tela e o que o dono entende dos cartões.

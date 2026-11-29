@@ -3,6 +3,7 @@
 // Requer: node backend/scripts/dev-memory-api.js (seed padrão) + PWA em :5599.
 // Uso: NODE_PATH=$(npm root -g) node backend/tests/e2e/caixa.e2e.js  (portas: E2E_WEB / E2E_API)
 const { chromium } = require('playwright');
+const { abrirFolha } = require('./navegacao');
 const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
 const API = process.env.E2E_API || 'http://127.0.0.1:3399';
 const BASE = `${WEB}/index.html?apiBase=${API}/api`;
@@ -32,7 +33,7 @@ async function entrar(b, email) {
   const p = await entrar(b, 'recepcao@dev.local');
   const errs = [];
   p.on('pageerror', e => errs.push(e.message));
-  await p.click('#navDashboard'); await p.click('#dobraCaixa > summary'); await p.waitForTimeout(800);
+  await p.click('#navDashboard'); await abrirFolha(p, 'caixa'); await p.waitForTimeout(800);
   // D-088: o dia vem do seletor de período, que começa em "Hoje".
   const resumoDia = (await p.textContent('#caixaPeriodo .per-resumo')).trim();
   if (resumoDia !== hojeSP.slice(8, 10) + '/' + hojeSP.slice(5, 7)) throw new Error(`o caixa deveria abrir em hoje, abriu em ${resumoDia}`);

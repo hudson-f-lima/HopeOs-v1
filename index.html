@@ -361,176 +361,61 @@
       <div class="dashboard-header">
         <div>
           <h2>Painel</h2>
-          <p class="dashboard-subtitle">O que pede ação hoje e o resumo do período.</p>
+          <p class="dashboard-subtitle">Toque num cartão para ver o detalhe.</p>
         </div>
         <span class="badge" id="dashUpdatedAt"></span>
       </div>
 
-      <h2 class="dash-precisa-titulo" id="dashPrecisaTitulo">Precisa de você</h2>
-      <section class="dashboard-action-strip" id="dashboardActionStrip" aria-labelledby="dashPrecisaTitulo" aria-live="polite"></section>
-
-      <!-- D-071: o Desempenho do salão fica fora da dobra fechada "Análises". -->
-      <button type="button" class="dash-analise-atalho hidden" id="btnAbrirDesempenho">Desempenho do salão</button>
-
-      <details class="dash-dobra" id="dobraIndicadores">
-      <summary>Análises</summary>
-      <div class="dashboard-insights-grid">
-        <section class="dashboard-panel dashboard-panel-wide">
-          <div class="panel-head">
-            <div>
-              <h2>Agenda do período</h2>
-              <p>Atendimentos realizados, reservas e horários livres.</p>
-            </div>
-            <span class="badge-light" id="dbOccRange">Semana</span>
-          </div>
-          <div id="dbOccupancyWidget" class="dashboard-widget-body"></div>
-        </section>
-
-        <section class="dashboard-panel">
-          <div class="panel-head">
-            <div>
-              <h2>Dinheiro</h2>
-              <p>Recebiveis D+7/D+30 e custo de taxa.</p>
-            </div>
-          </div>
-          <div id="dbMoneyWidget" class="dashboard-widget-body"></div>
-        </section>
-
-        <section class="dashboard-panel">
-          <div class="panel-head">
-            <div>
-              <h2>Margem</h2>
-              <p>Servicos, produtos e repasses por producao.</p>
-            </div>
-          </div>
-          <div id="dbMarginWidget" class="dashboard-widget-body"></div>
-        </section>
-
-        <section class="dashboard-panel hidden" id="dbCotaPartePanel">
-          <div class="panel-head">
-            <div>
-              <h2>Cota-parte do mês</h2>
-              <p>Salão × profissionais parceiros, para a contabilidade.</p>
-            </div>
-          </div>
-          <div id="dbCotaParteWidget" class="dashboard-widget-body"></div>
-          <button type="button" class="btn btn-secondary" id="btnExportarContador" style="margin-top:10px;">Exportar para o contador (CSV)</button>
-          <p class="body-sm" id="exportarContadorMsg" role="status" style="margin:6px 0 0;"></p>
-        </section>
-
-        <section class="dashboard-panel hidden" id="dbPilotoPanel">
-          <div class="panel-head">
-            <div>
-              <h2>Agenda e clientes</h2>
-              <p>Indicadores dos últimos 30 dias.</p>
-            </div>
-            <label class="janela-retorno"><span>Retorno em</span>
-              <select id="dbRetornoDias" aria-label="Janela de retorno do cliente novo">
-                <option value="60">60 dias</option><option value="90">90 dias</option><option value="120">120 dias</option>
-              </select>
-            </label>
-          </div>
-          <div id="dbPilotoWidget" class="dashboard-widget-body"></div>
-        </section>
-
-        <section class="dashboard-panel dashboard-panel-wide">
-          <div class="panel-head">
-            <div>
-              <h2>Pessoas</h2>
-              <p>Segmentos RFM e clientes para contato manual.</p>
-            </div>
-          </div>
-          <div id="dbPeopleWidget" class="dashboard-widget-body"></div>
-        </section>
+      <!-- D-089: grade bento por intenção. Cada cartão abre uma folha com os blocos de antes (ids preservados). -->
+      <div class="bento" id="painelBento">
+        <button type="button" class="bento-card bento-largo bento-roxo" id="bentoPrecisa" data-folha="folhaPrecisa" aria-haspopup="dialog" aria-controls="folhaPrecisa">
+          <span class="bento-titulo">Precisa de você</span>
+          <span class="bento-valor" id="bentoPrecisaValor">…</span>
+          <span class="bento-linha" id="bentoPrecisaLinha">Carregando…</span>
+        </button>
+        <button type="button" class="bento-card bento-heroi bento-verde hidden" id="bentoDinheiro" data-folha="folhaDinheiro" aria-haspopup="dialog" aria-controls="folhaDinheiro">
+          <span class="bento-titulo">Dinheiro</span>
+          <span class="bento-valor" id="bentoDinheiroValor">…</span>
+          <span class="bento-linha" id="bentoDinheiroLinha">Carregando…</span>
+          <span class="bento-barra hidden" id="bentoDinheiroBarra" aria-hidden="true"><span id="bentoDinheiroBarraValor"></span></span>
+        </button>
+        <button type="button" class="bento-card bento-ambar hidden" id="bentoCaixa" data-folha="folhaCaixa" aria-haspopup="dialog" aria-controls="folhaCaixa">
+          <span class="bento-titulo">Caixa de hoje</span>
+          <span class="bento-valor" id="bentoCaixaValor">…</span>
+          <span class="bento-linha" id="bentoCaixaLinha">Carregando…</span>
+        </button>
+        <button type="button" class="bento-card bento-azul" id="bentoAgenda" data-folha="folhaAgenda" aria-haspopup="dialog" aria-controls="folhaAgenda">
+          <span class="bento-titulo">Agenda</span>
+          <span class="bento-valor" id="bentoAgendaValor">…</span>
+          <span class="bento-linha" id="bentoAgendaLinha">Carregando…</span>
+          <span class="bento-dias hidden" id="bentoAgendaDias" aria-hidden="true"></span>
+        </button>
+        <button type="button" class="bento-card bento-rosa" id="bentoClientes" data-folha="folhaClientes" aria-haspopup="dialog" aria-controls="folhaClientes">
+          <span class="bento-titulo">Clientes</span>
+          <span class="bento-valor" id="bentoClientesValor">…</span>
+          <span class="bento-linha" id="bentoClientesLinha">Carregando…</span>
+        </button>
+        <button type="button" class="bento-card hidden" id="bentoEquipe" data-folha="folhaEquipe" aria-haspopup="dialog" aria-controls="folhaEquipe">
+          <span class="bento-titulo">Equipe</span>
+          <span class="bento-valor" id="bentoEquipeValor">…</span>
+          <span class="bento-linha" id="bentoEquipeLinha">Carregando…</span>
+        </button>
+        <button type="button" class="bento-card hidden" id="bentoComandas" data-folha="folhaComandas" aria-haspopup="dialog" aria-controls="folhaComandas">
+          <span class="bento-titulo">Comandas e estornos</span>
+          <span class="bento-valor" id="bentoComandasValor">…</span>
+          <span class="bento-linha" id="bentoComandasLinha">Comandas fechadas e estorno.</span>
+        </button>
+        <button type="button" class="bento-card bento-estimativa hidden" id="bentoSimulador" data-folha="folhaSimulador" aria-haspopup="dialog" aria-controls="folhaSimulador">
+          <span class="bento-titulo">Simulador <span class="bento-selo">estimativa</span></span>
+          <span class="bento-valor bento-valor-texto">E se…</span>
+          <span class="bento-linha">Converter avulsos, preencher horas livres e reduzir faltas.</span>
+        </button>
       </div>
-      </details>
-
-      <section id="cockpit" class="cockpit hidden" aria-labelledby="ckTitulo">
-        <div class="ck-cabecalho">
-          <h2 id="ckTitulo">Cockpit do gestor</h2>
-          <span class="ck-saude" id="ckStatus" aria-live="polite"></span>
-        </div>
-        <div class="ck-cards" id="ckCards"></div>
-        <h3 class="ck-secao">Decidir agora</h3>
-        <div class="ck-alertas" id="ckAlertas"></div>
-        <div class="ck-grade">
-          <div class="ck-bloco">
-            <h3 class="ck-secao" id="ckDiasTitulo">Ocupação por dia da semana</h3>
-            <p class="ck-nota ck-periodo" id="ckDiasPeriodo"></p>
-            <div class="ck-dias" id="ckDias" role="group" aria-labelledby="ckDiasTitulo" aria-describedby="ckDiasPeriodo"></div>
-          </div>
-          <div class="ck-bloco">
-            <h3 class="ck-secao">Equipe</h3>
-            <p class="ck-nota ck-periodo" id="ckEquipePeriodo"></p>
-            <div id="ckEquipe"></div>
-          </div>
-          <div class="ck-bloco">
-            <h3 class="ck-secao">Simulador (estimativa)</h3>
-            <label class="ck-sim">Converter avulsos frequentes em assinantes <b id="ckSimConverterVal"></b>
-              <input type="range" id="ckSimConverter" min="0" max="100" step="5" value="15"/><span id="ckSimConverterRes"></span></label>
-            <label class="ck-sim">Preencher horas livres <b id="ckSimPreencherVal"></b>
-              <input type="range" id="ckSimPreencher" min="0" max="50" step="5" value="10"/><span id="ckSimPreencherRes"></span></label>
-            <label class="ck-sim">Reduzir faltas <b id="ckSimFaltasVal"></b>
-              <input type="range" id="ckSimFaltas" min="0" max="100" step="10" value="50"/><span id="ckSimFaltasRes"></span></label>
-            <p class="ck-nota">Cenários independentes. Capacidade e receita podem se sobrepor.</p>
-            <span id="ckSimTotal" hidden></span>
-          </div>
-        </div>
-      </section>
 
       <div class="dashboard-status" id="dashboardInsightsStatus"></div>
-
-
-      <details class="dash-dobra" id="dobraRepasses" hidden>
-      <summary>Pagamentos e repasses</summary>
-      <div class="dashboard-list-grid">
-        <div class="card dashboard-list">
-          <h2>Pagamentos por forma</h2>
-          <div id="dbPagamentos"><p class="body-sm text-tertiary">Nenhum pagamento fechado ainda.</p></div>
-        </div>
-        <div class="card dashboard-list">
-          <h2>Repasse por profissional</h2>
-          <div id="dbRepasses"><p style="font-size:13px;color:var(--md-outline);">Nenhum repasse calculado ainda.</p></div>
-        </div>
       </div>
-      </details>
-      <section class="card dashboard-list dash-dobra-card hidden" id="cardCaixa" aria-label="Fechamento de caixa">
-        <details id="dobraCaixa">
-        <summary>Fechamento de caixa</summary>
-        <div id="caixaPeriodo" class="per-seletor" aria-label="Período do caixa"></div>
-        <form id="caixaForm" class="caixa-form">
-          <div class="field"><label for="caixaFundo">Fundo de troco (R$)</label><input id="caixaFundo" inputmode="decimal" placeholder="Ex.: 100,00"/></div>
-          <div class="field"><label for="caixaContado">Dinheiro contado (R$)</label><input id="caixaContado" inputmode="decimal" placeholder="Ex.: 150,00"/></div>
-          <button class="btn btn-secondary" type="submit" id="btnConferirCaixa">Conferir</button>
-        </form>
-        <p class="body-sm" id="caixaErro" role="alert" style="color:var(--md-error)"></p>
-        <div id="caixaResultado"></div>
-        <button class="btn btn-primary" type="button" id="btnFecharCaixa" style="margin-top:10px;">Fechar caixa do dia</button>
-        <p class="body-sm" id="caixaFechamentoMsg" role="status" style="margin:6px 0 0;"></p>
-        <form id="caixaAjusteForm" class="caixa-form" style="margin-top:14px;">
-          <h3 class="body-sm text-tertiary" style="margin:0 0 6px;">Sangria ou suprimento (hoje)</h3>
-          <div class="field"><label for="caixaAjusteTipo">Tipo</label><select id="caixaAjusteTipo"><option value="sangria">Sangria (retirada)</option><option value="suprimento">Suprimento (reforço)</option></select></div>
-          <div class="field"><label for="caixaAjusteValor">Valor (R$)</label><input id="caixaAjusteValor" inputmode="decimal" placeholder="Ex.: 50,00"/></div>
-          <div class="field"><label for="caixaAjusteMotivo">Motivo</label><input id="caixaAjusteMotivo" maxlength="300" placeholder="Ex.: depósito no banco"/></div>
-          <button class="btn btn-secondary" type="submit" id="btnLancarAjuste">Lançar</button>
-          <p class="body-sm" id="caixaAjusteMsg" role="status" style="margin:6px 0 0;"></p>
-        </form>
-        </details>
-      </section>
-      <section class="card dashboard-list dash-dobra-card hidden" id="cardComandasEstorno" aria-label="Comandas e estorno">
-        <details id="dobraComandas">
-        <summary>Comandas e estorno</summary>
-        <div id="estornoPeriodo" class="per-seletor" aria-label="Período das comandas"></div>
-        <p class="body-sm" id="estornoErro" style="color:var(--md-error)"></p>
-        <div id="estornoLista"></div>
-        <p class="list-count-hint">Estorno só por admin ou gestão, até 30 dias da comanda. O valor sai do caixa de hoje; a taxa da maquininha não volta.</p>
-        </details>
-      </section>
-      <button class="btn btn-secondary" id="btnAtualizarDashboard">Atualizar dashboard</button>
-      </div>
-
       <section class="dash-desempenho hidden" id="painelDesempenho" aria-labelledby="desempenhoSalaoTitulo">
-        <button type="button" class="btn-link" id="btnVoltarAnalises">‹ Voltar para Análises</button>
+        <button type="button" class="btn-link" id="btnVoltarAnalises">‹ Voltar para Dinheiro</button>
         <h2 id="desempenhoSalaoTitulo" tabindex="-1">Desempenho do salão</h2>
         <div class="dash-desempenho-filtro hidden" id="desempenhoFiltro">
           <label for="desempenhoMes">Período</label>
@@ -702,7 +587,7 @@
           <h3 id="gestaoDinheiroTitulo">Dinheiro</h3>
           <button type="button" class="gestao-atalho subtab-btn" data-subtab="formas" aria-haspopup="dialog" aria-controls="subtab-formas" data-termos="financeiro taxas pix cartão">Formas de pagamento</button>
           <button type="button" class="gestao-atalho subtab-btn hidden" data-subtab="comissoes" id="subtabBtnComissoes" aria-haspopup="dialog" aria-controls="subtab-comissoes" data-termos="financeiro">Regras de comissão</button>
-          <button type="button" class="gestao-atalho hidden" id="gestaoCaixa" aria-controls="dobraCaixa" data-termos="financeiro">Caixa</button>
+          <button type="button" class="gestao-atalho hidden" id="gestaoCaixa" aria-controls="folhaCaixa" data-termos="financeiro">Caixa</button>
           <button type="button" class="gestao-atalho hidden" id="navMetas" aria-controls="tab-metas" data-termos="financeiro desempenho"><span id="navMetasLabel">Metas e ganhos</span></button>
         </section>
         <section class="gestao-grupo" aria-labelledby="gestaoPassosTitulo">
@@ -737,6 +622,221 @@
   </nav>
 
   <footer>HOPE OS</footer>
+</div>
+
+<!-- D-089: folhas do Painel. Os blocos que ficavam nas dobras do Painel moram aqui, com os mesmos ids. -->
+<div class="sheet-backdrop hidden painel-folha" id="folhaPrecisa">
+  <div class="sheet-box painel-folha-box" role="dialog" aria-modal="true" aria-labelledby="dashPrecisaTitulo">
+    <div class="sheet-handle"></div>
+    <div class="painel-folha-topo">
+      <h2 class="dash-precisa-titulo" id="dashPrecisaTitulo" tabindex="-1">Precisa de você</h2>
+      <button type="button" class="painel-folha-fechar" data-fechar-folha aria-label="Fechar Precisa de você">×</button>
+    </div>
+    <section class="dashboard-action-strip" id="dashboardActionStrip" aria-labelledby="dashPrecisaTitulo" aria-live="polite"></section>
+    <div class="hidden" data-ck-parte>
+      <h3 class="ck-secao">Decidir agora</h3>
+      <div class="ck-alertas" id="ckAlertas"></div>
+    </div>
+  </div>
+</div>
+
+<div class="sheet-backdrop hidden painel-folha" id="folhaDinheiro">
+  <div class="sheet-box painel-folha-box" role="dialog" aria-modal="true" aria-labelledby="folhaDinheiroTitulo">
+    <div class="sheet-handle"></div>
+    <div class="painel-folha-topo">
+      <h2 id="folhaDinheiroTitulo" tabindex="-1">Dinheiro</h2>
+      <button type="button" class="painel-folha-fechar" data-fechar-folha aria-label="Fechar Dinheiro">×</button>
+    </div>
+    <button type="button" class="dash-analise-atalho hidden" id="btnAbrirDesempenho">Desempenho do salão</button>
+    <section id="cockpit" class="cockpit hidden" aria-labelledby="ckTitulo">
+      <div class="ck-cabecalho">
+        <h3 id="ckTitulo">Mês até hoje</h3>
+        <span class="ck-saude" id="ckStatus" aria-live="polite"></span>
+      </div>
+      <div class="ck-cards" id="ckCards"></div>
+    </section>
+    <div class="dashboard-insights-grid">
+      <section class="dashboard-panel">
+        <div class="panel-head">
+          <div>
+            <h3>Recebíveis</h3>
+            <p>Recebíveis D+7/D+30 e custo de taxa.</p>
+          </div>
+        </div>
+        <div id="dbMoneyWidget" class="dashboard-widget-body"></div>
+      </section>
+      <section class="dashboard-panel">
+        <div class="panel-head">
+          <div>
+            <h3>Margem</h3>
+            <p>Serviços, produtos e repasses por produção.</p>
+          </div>
+        </div>
+        <div id="dbMarginWidget" class="dashboard-widget-body"></div>
+      </section>
+      <section class="dashboard-panel hidden" id="dbCotaPartePanel">
+        <div class="panel-head">
+          <div>
+            <h3>Cota-parte do mês</h3>
+            <p>Salão × profissionais parceiros, para a contabilidade.</p>
+          </div>
+        </div>
+        <div id="dbCotaParteWidget" class="dashboard-widget-body"></div>
+        <button type="button" class="btn btn-secondary" id="btnExportarContador" style="margin-top:10px;">Exportar para o contador (CSV)</button>
+        <p class="body-sm" id="exportarContadorMsg" role="status" style="margin:6px 0 0;"></p>
+      </section>
+    </div>
+    <section class="dashboard-list-grid" id="dobraRepasses" aria-label="Pagamentos e repasses" hidden>
+      <div class="card dashboard-list">
+        <h3>Pagamentos por forma</h3>
+        <div id="dbPagamentos"><p class="body-sm text-tertiary">Nenhum pagamento fechado ainda.</p></div>
+      </div>
+      <div class="card dashboard-list">
+        <h3>Repasse por profissional</h3>
+        <div id="dbRepasses"><p class="body-sm text-tertiary">Nenhum repasse calculado ainda.</p></div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<div class="sheet-backdrop hidden painel-folha" id="folhaCaixa">
+  <div class="sheet-box painel-folha-box" role="dialog" aria-modal="true" aria-labelledby="folhaCaixaTitulo">
+    <div class="sheet-handle"></div>
+    <div class="painel-folha-topo">
+      <h2 id="folhaCaixaTitulo" tabindex="-1">Fechamento de caixa</h2>
+      <button type="button" class="painel-folha-fechar" data-fechar-folha aria-label="Fechar Fechamento de caixa">×</button>
+    </div>
+    <section class="dashboard-list hidden" id="cardCaixa" aria-labelledby="folhaCaixaTitulo">
+      <div id="caixaPeriodo" class="per-seletor" aria-label="Período do caixa"></div>
+      <form id="caixaForm" class="caixa-form">
+        <div class="field"><label for="caixaFundo">Fundo de troco (R$)</label><input id="caixaFundo" inputmode="decimal" placeholder="Ex.: 100,00"/></div>
+        <div class="field"><label for="caixaContado">Dinheiro contado (R$)</label><input id="caixaContado" inputmode="decimal" placeholder="Ex.: 150,00"/></div>
+        <button class="btn btn-secondary" type="submit" id="btnConferirCaixa">Conferir</button>
+      </form>
+      <p class="body-sm" id="caixaErro" role="alert" style="color:var(--md-error)"></p>
+      <div id="caixaResultado"></div>
+      <button class="btn btn-primary" type="button" id="btnFecharCaixa" style="margin-top:10px;">Fechar caixa do dia</button>
+      <p class="body-sm" id="caixaFechamentoMsg" role="status" style="margin:6px 0 0;"></p>
+      <form id="caixaAjusteForm" class="caixa-form" style="margin-top:14px;">
+        <h3 class="body-sm text-tertiary" style="margin:0 0 6px;">Sangria ou suprimento (hoje)</h3>
+        <div class="field"><label for="caixaAjusteTipo">Tipo</label><select id="caixaAjusteTipo"><option value="sangria">Sangria (retirada)</option><option value="suprimento">Suprimento (reforço)</option></select></div>
+        <div class="field"><label for="caixaAjusteValor">Valor (R$)</label><input id="caixaAjusteValor" inputmode="decimal" placeholder="Ex.: 50,00"/></div>
+        <div class="field"><label for="caixaAjusteMotivo">Motivo</label><input id="caixaAjusteMotivo" maxlength="300" placeholder="Ex.: depósito no banco"/></div>
+        <button class="btn btn-secondary" type="submit" id="btnLancarAjuste">Lançar</button>
+        <p class="body-sm" id="caixaAjusteMsg" role="status" style="margin:6px 0 0;"></p>
+      </form>
+    </section>
+  </div>
+</div>
+
+<div class="sheet-backdrop hidden painel-folha" id="folhaAgenda">
+  <div class="sheet-box painel-folha-box" role="dialog" aria-modal="true" aria-labelledby="folhaAgendaTitulo">
+    <div class="sheet-handle"></div>
+    <div class="painel-folha-topo">
+      <h2 id="folhaAgendaTitulo" tabindex="-1">Agenda</h2>
+      <button type="button" class="painel-folha-fechar" data-fechar-folha aria-label="Fechar Agenda">×</button>
+    </div>
+    <section class="dashboard-panel">
+      <div class="panel-head">
+        <div>
+          <h3>Agenda do período</h3>
+          <p>Atendimentos realizados, reservas e horários livres.</p>
+        </div>
+        <span class="badge-light" id="dbOccRange">Semana</span>
+      </div>
+      <div id="dbOccupancyWidget" class="dashboard-widget-body"></div>
+    </section>
+    <div class="ck-bloco hidden" data-ck-parte>
+      <h3 class="ck-secao" id="ckDiasTitulo">Ocupação por dia da semana</h3>
+      <p class="ck-nota ck-periodo" id="ckDiasPeriodo"></p>
+      <div class="ck-dias" id="ckDias" role="group" aria-labelledby="ckDiasTitulo" aria-describedby="ckDiasPeriodo"></div>
+    </div>
+  </div>
+</div>
+
+<div class="sheet-backdrop hidden painel-folha" id="folhaClientes">
+  <div class="sheet-box painel-folha-box" role="dialog" aria-modal="true" aria-labelledby="folhaClientesTitulo">
+    <div class="sheet-handle"></div>
+    <div class="painel-folha-topo">
+      <h2 id="folhaClientesTitulo" tabindex="-1">Clientes</h2>
+      <button type="button" class="painel-folha-fechar" data-fechar-folha aria-label="Fechar Clientes">×</button>
+    </div>
+    <section class="dashboard-panel hidden" id="dbPilotoPanel">
+      <div class="panel-head">
+        <div>
+          <h3>Agenda e clientes</h3>
+          <p>Indicadores dos últimos 30 dias.</p>
+        </div>
+        <label class="janela-retorno"><span>Retorno em</span>
+          <select id="dbRetornoDias" aria-label="Janela de retorno do cliente novo">
+            <option value="60">60 dias</option><option value="90">90 dias</option><option value="120">120 dias</option>
+          </select>
+        </label>
+      </div>
+      <div id="dbPilotoWidget" class="dashboard-widget-body"></div>
+    </section>
+    <section class="dashboard-panel">
+      <div class="panel-head">
+        <div>
+          <h3>Pessoas</h3>
+          <p>Segmentos RFM e clientes para contato manual.</p>
+        </div>
+      </div>
+      <div id="dbPeopleWidget" class="dashboard-widget-body"></div>
+    </section>
+  </div>
+</div>
+
+<div class="sheet-backdrop hidden painel-folha" id="folhaEquipe">
+  <div class="sheet-box painel-folha-box" role="dialog" aria-modal="true" aria-labelledby="folhaEquipeTitulo">
+    <div class="sheet-handle"></div>
+    <div class="painel-folha-topo">
+      <h2 id="folhaEquipeTitulo" tabindex="-1">Equipe</h2>
+      <button type="button" class="painel-folha-fechar" data-fechar-folha aria-label="Fechar Equipe">×</button>
+    </div>
+    <button type="button" class="dash-analise-atalho hidden" id="btnEquipeMetas">Metas e ganhos</button>
+    <div class="ck-bloco hidden" data-ck-parte>
+      <h3 class="ck-secao">Ocupação, meta e espera por profissional</h3>
+      <p class="ck-nota ck-periodo" id="ckEquipePeriodo"></p>
+      <div id="ckEquipe"></div>
+    </div>
+  </div>
+</div>
+
+<div class="sheet-backdrop hidden painel-folha" id="folhaComandas">
+  <div class="sheet-box painel-folha-box" role="dialog" aria-modal="true" aria-labelledby="folhaComandasTitulo">
+    <div class="sheet-handle"></div>
+    <div class="painel-folha-topo">
+      <h2 id="folhaComandasTitulo" tabindex="-1">Comandas e estorno</h2>
+      <button type="button" class="painel-folha-fechar" data-fechar-folha aria-label="Fechar Comandas e estorno">×</button>
+    </div>
+    <section class="dashboard-list hidden" id="cardComandasEstorno" aria-labelledby="folhaComandasTitulo">
+      <div id="estornoPeriodo" class="per-seletor" aria-label="Período das comandas"></div>
+      <p class="body-sm" id="estornoErro" style="color:var(--md-error)"></p>
+      <div id="estornoLista"></div>
+      <p class="list-count-hint">Estorno só por admin ou gestão, até 30 dias da comanda. O valor sai do caixa de hoje; a taxa da maquininha não volta.</p>
+    </section>
+  </div>
+</div>
+
+<div class="sheet-backdrop hidden painel-folha" id="folhaSimulador">
+  <div class="sheet-box painel-folha-box" role="dialog" aria-modal="true" aria-labelledby="folhaSimuladorTitulo">
+    <div class="sheet-handle"></div>
+    <div class="painel-folha-topo">
+      <h2 id="folhaSimuladorTitulo" tabindex="-1">Simulador <span class="bento-selo">estimativa</span></h2>
+      <button type="button" class="painel-folha-fechar" data-fechar-folha aria-label="Fechar Simulador">×</button>
+    </div>
+    <div class="ck-bloco hidden" data-ck-parte>
+      <label class="ck-sim">Converter avulsos frequentes em assinantes <b id="ckSimConverterVal"></b>
+        <input type="range" id="ckSimConverter" min="0" max="100" step="5" value="15"/><span id="ckSimConverterRes"></span></label>
+      <label class="ck-sim">Preencher horas livres <b id="ckSimPreencherVal"></b>
+        <input type="range" id="ckSimPreencher" min="0" max="50" step="5" value="10"/><span id="ckSimPreencherRes"></span></label>
+      <label class="ck-sim">Reduzir faltas <b id="ckSimFaltasVal"></b>
+        <input type="range" id="ckSimFaltas" min="0" max="100" step="10" value="50"/><span id="ckSimFaltasRes"></span></label>
+      <p class="ck-nota">Cenários independentes. Capacidade e receita podem se sobrepor.</p>
+      <span id="ckSimTotal" hidden></span>
+    </div>
+  </div>
 </div>
 
 <div class="modal-backdrop hidden" id="modalNovoAgendamento">

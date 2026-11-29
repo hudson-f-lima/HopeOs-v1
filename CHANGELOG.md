@@ -1,5 +1,10 @@
 # Changelog
 
+## Painel em cartões (D-089)
+- O Painel virou uma grade de cartões: Precisa de você, Dinheiro, Caixa de hoje, Agenda, Clientes, Equipe, Comandas e estornos e Simulador. Cada cartão mostra o número principal que o Painel já tinha.
+- Toque num cartão para abrir o detalhe numa folha que sobe de baixo. Esc, o ✕ ou um toque fora fecham, e você volta ao cartão.
+- O botão "Atualizar dashboard" saiu: o Painel se atualiza sozinho ao abrir a aba.
+- A recepção vê Precisa de você, Caixa de hoje, Agenda e Clientes.
 ## Ganhos: total em destaque e uma linha por tipo de ganho (D-095)
 - Em Meu mês / Ganhos e comissões: o total do mês aparece grande, com a variação contra o mês anterior (▲/▼ e %).
 - A lista "Por linha" mostra serviços, produtos, assinaturas liberadas, gorjetas, estornos, vales e pagamentos, cada uma com a variação. A comissão de assinatura ainda não liberada aparece à parte, em "A liberar".

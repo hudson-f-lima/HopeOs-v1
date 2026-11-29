@@ -53,7 +53,9 @@ async function esperarFoco(p, id) {
     await busca.fill('');
 
     await admin.locator('#gestaoCaixa').click();
-    await admin.locator('#dobraCaixa[open]').waitFor();
+    await admin.locator('#folhaCaixa:not(.hidden)').waitFor();
+    await admin.keyboard.press('Escape');
+    await esperarFoco(admin, 'bentoCaixa');
     await admin.locator('#btnVoltarGestao').click();
     await gestao.waitFor();
 

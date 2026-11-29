@@ -5,6 +5,7 @@
 // Requer: node backend/scripts/dev-memory-api.js (seed padrão) + PWA em :5599.
 // Uso: NODE_PATH=$(npm root -g) node backend/tests/e2e/estorno.e2e.js  (portas: E2E_WEB / E2E_API)
 const { chromium } = require('playwright');
+const { abrirFolha } = require('./navegacao');
 const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
 const API = process.env.E2E_API || 'http://127.0.0.1:3399';
 const BASE = `${WEB}/index.html?apiBase=${API}/api`;
@@ -35,7 +36,7 @@ async function entrar(b, email, errs) {
 
   const b = await chromium.launch();
   const p = await entrar(b, 'admin@dev.local', errs);
-  await p.click('#navDashboard'); await p.click('#dobraComandas > summary');
+  await p.click('#navDashboard'); await abrirFolha(p, 'comandas');
   await p.locator('#estornoLista [data-estornar]').first().waitFor();
   const cardVisivel = await p.isVisible('#cardComandasEstorno');
   const botoes = await p.locator('#estornoLista [data-estornar]').count();

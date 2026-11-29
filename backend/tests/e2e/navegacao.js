@@ -22,4 +22,25 @@ async function sairDaConta(p) {
   await p.click('#btnLogout');
 }
 
-module.exports = { irParaGestao, irParaConta, sairDaConta, GESTAO_ABERTA, CONTA_ABERTA };
+// Painel (D-089): cada cartão da grade abre uma folha com os blocos de antes (ids preservados).
+// Nomes: precisa, dinheiro, caixa, agenda, clientes, equipe, comandas, simulador.
+const FOLHAS = { precisa: 'Precisa', dinheiro: 'Dinheiro', caixa: 'Caixa', agenda: 'Agenda', clientes: 'Clientes', equipe: 'Equipe', comandas: 'Comandas', simulador: 'Simulador' };
+const FOLHA_ABERTA = nome => `#folha${FOLHAS[nome]}:not(.hidden)`;
+
+// Fecha as folhas do Painel com Esc (o mesmo caminho de quem usa o teclado).
+async function fecharFolhas(p) {
+  for (let i = 0; i < 3 && await p.locator('.painel-folha:not(.hidden)').count(); i++) await p.keyboard.press('Escape');
+  await p.waitForFunction(() => !document.querySelector('.painel-folha:not(.hidden)'));
+}
+
+// Vai para o Painel (se preciso) e abre a folha do cartão `nome`.
+async function abrirFolha(p, nome) {
+  if (!FOLHAS[nome]) throw new Error('folha desconhecida: ' + nome);
+  if (await p.locator(FOLHA_ABERTA(nome)).count()) return;
+  await fecharFolhas(p);
+  if (!(await p.isVisible('#painelBento'))) await p.click('#navDashboard');
+  await p.click(`#bento${FOLHAS[nome]}`);
+  await p.waitForSelector(FOLHA_ABERTA(nome));
+}
+
+module.exports = { irParaGestao, irParaConta, sairDaConta, abrirFolha, fecharFolhas, FOLHA_ABERTA, GESTAO_ABERTA, CONTA_ABERTA };

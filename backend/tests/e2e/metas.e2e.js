@@ -2,7 +2,7 @@
 // de produção. Admin define metas e liga o ranking; profissional vê só as próprias
 // metas e o ranking sem o valor em reais do colega; recepção não vê nada disso.
 const { chromium } = require('playwright');
-const { irParaGestao } = require('./navegacao');
+const { irParaGestao, abrirFolha, fecharFolhas } = require('./navegacao');
 const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
 const API = process.env.E2E_API || 'http://127.0.0.1:3399';
 const BASE = `${WEB}/index.html?apiBase=${API}/api`;
@@ -117,9 +117,10 @@ const abrirGanhos = async (p, origem) => { await p.click(origem); await p.click(
   const c6 = await legado('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-mt-6x', itens: [{ tipo: 'servico', servicoId: corte.id, profissionalId: outro.id }], payments: [{ formaCode: 'credito_6x', valorCentavos: 6000 }] });
   const pag6 = (await db('comando_pagamentos')).find(x => x.forma_code === 'credito_6x');
   confere('checkout em 6x grava a taxa da forma', c6.ok && Boolean(pag6) && pag6.taxa_total_centavos === Math.round(pag6.valor_centavos * 9.5795 / 100), JSON.stringify([c6.error, pag6 && [pag6.valor_centavos, pag6.taxa_total_centavos]]));
-  await a.click('#btnFecharGestao'); await a.click('#navDashboard'); await a.click('#dobraIndicadores > summary');
+  await a.click('#btnFecharGestao'); await a.click('#navDashboard'); await abrirFolha(a, 'dinheiro');
   await a.waitForSelector('[data-forma-taxa="credito_6x"]', { timeout: 10000 });
   confere('painel: líquido por forma mostra a taxa do 6x e a do Pix', /taxa 9,5\d%/.test(await a.textContent('[data-forma-taxa="credito_6x"]')) && await a.isVisible('[data-forma-taxa="pix"]'), await a.textContent('[data-forma-taxa="credito_6x"]'));
+  await fecharFolhas(a);
   console.log('ADMIN erros:', JSON.stringify(a.erros));
 
   // ---- Profissional depois: própria meta e ranking sem o valor do colega ----

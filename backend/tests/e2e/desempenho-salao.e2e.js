@@ -17,13 +17,15 @@ async function painel(browser, email) {
   await page.click('#btnLogin');
   await page.click('#navDashboard');
   await page.waitForTimeout(600);
-  // D-071: o acesso fica fora da dobra "Análises", que continua fechada.
-  page.atalhoForaDaDobra = await page.evaluate(() => !document.getElementById('dobraIndicadores').open
-    && !document.getElementById('dobraIndicadores').contains(document.getElementById('btnAbrirDesempenho'))
+  // D-089: o acesso fica na folha Dinheiro (D-071: no topo, fora das análises). Abre pelo teclado.
+  if (await page.isVisible('#bentoDinheiro')) {
+    await page.locator('#bentoDinheiro').focus();
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#folhaDinheiro:not(.hidden)');
+  }
+  page.atalhoNaFolha = await page.evaluate(() => document.getElementById('folhaDinheiro').contains(document.getElementById('btnAbrirDesempenho'))
     && !document.getElementById('btnAbrirDesempenho').classList.contains('hidden'));
-  await page.locator('#dobraIndicadores > summary').focus();
-  await page.keyboard.press('Enter');
-  assert.equal(consultas.length, 0, 'abrir o Painel e o índice não consulta desempenho');
+  assert.equal(consultas.length, 0, 'abrir o Painel e a folha não consulta desempenho');
   return { page, consultas };
 }
 
@@ -49,7 +51,7 @@ async function preparar() {
   const browser = await chromium.launch();
   try {
     const { page, consultas } = await painel(browser, 'admin@dev.local');
-    assert.equal(page.atalhoForaDaDobra, true, 'Desempenho do salão visível sem abrir Análises');
+    assert.equal(page.atalhoNaFolha, true, 'Desempenho do salão na folha Dinheiro');
     const abrir = page.getByRole('button', { name: 'Desempenho do salão', exact: true });
     await abrir.focus();
     // Queda de rede antes da leitura, seguida de uma nova consulta autorizada. A falha é simulada
@@ -118,7 +120,7 @@ async function preparar() {
     assert.equal(consultas.length, 2, 'uma leitura para cada seleção de período');
     await page.click('#btnVoltarAnalises');
     assert.equal(await abrir.evaluate(n => n === document.activeElement), true);
-    assert.equal(await page.locator('#dobraIndicadores').evaluate(n => n.open), true);
+    assert.equal(await page.locator('#folhaDinheiro').evaluate(n => !n.classList.contains('hidden')), true, 'voltar reabre a folha Dinheiro');
     const recepcao = await painel(browser, 'recepcao@dev.local');
     assert.equal(await recepcao.page.getByRole('button', { name: 'Desempenho do salão', exact: true }).isVisible(), false);
     assert.equal(recepcao.consultas.length, 0);
