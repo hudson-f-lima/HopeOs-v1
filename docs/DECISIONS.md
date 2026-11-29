@@ -1629,6 +1629,27 @@ Pedido do Platform Owner na missão Kortex Intelligence Dashboard. Implementaç�
   - **Controle negativo:** sem `inicial`, Assinantes volta para "Este mês" ao redesenhar, e o E2E cai.
   - `metas`, `ganhos`, `assinantes` e `finops` continuam verdes.
 
+## D-090 — "Precisa de você" único e Oportunidades de hoje, parte 1: motor e rota (sem migration)
+- **Origem:** plano do Painel por intenção, aprovado pelo Platform Owner em 29/11 ("Aprovado todas as recomendações"). Esta parte é só o servidor; **a unificação do "Precisa de você" na tela vem depois da D-089** (esqueleto bento), e a tela de Oportunidades também.
+- **Motor puro** `backend/src/engines/insights/oportunidades.js`, `computeOportunidadesHoje`. Duas listas:
+  - **(a) `recompra`:** cliente com agendamento hoje (fora cancelado, falta e reagendado; com vários, vale o mais cedo) cujo produto comprado antes está vencido.
+    - Compra = item de produto de comanda fechada. Várias compras no mesmo dia valem uma. **Item estornado por inteiro não conta** (estorno parcial deixa a compra de pé).
+    - Intervalo: mediana dos intervalos de compra do próprio cliente (precisa de 2 compras). Senão, o do salão: mediana, entre os clientes com 2 ou mais compras do produto, do intervalo de cada um (um voto por cliente), com pelo menos 3 clientes. Sem nenhum dos dois, o produto não entra ("sem base, sem número").
+    - Vencido quando os dias desde a última compra são maiores ou iguais ao intervalo (já arredondado, o mesmo número da tela). Produto inativo ou fora do catálogo não entra.
+    - Cada entrada: cliente, horário de hoje, profissional, produto, dias desde a última compra, intervalo e `origemIntervalo` (`cliente` ou `salao`). Ordem: horário de hoje.
+  - **(b) `semHorario`:** os atrasados de `quemChamar` que não têm agendamento de hoje em diante (cancelado, falta e reagendado não valem como horário; um atendimento de hoje já concluído vale, porque o cliente acabou de vir). Mantém a ordem atual de `quemChamar`, no máximo 20. O cálculo é o de `loadRetentionInsights`, que ganhou o parâmetro `limiteQuemChamar` (padrão 20, então a rota de retenção não muda); a rota pede 100 e corta em 20 depois de tirar quem já tem horário.
+- **Rota** `GET /api/insights/oportunidades`, `painel:operacional` (a mesma de quem vê "Precisa de você", inclusive a recepção). `empresa_id` só de `req.auth`.
+  - **Valores só com `painel:financeiro`:** preço atual do produto (`precoAtualCentavos`), `somaEstimadaCentavos` com `estimativa: true`, e `valor180dCentavos`/`prioridade` do cliente. Sem a permissão, o servidor nem lê a coluna de preço.
+  - **WhatsApp só com `clientes:contato`**, para a tela montar o link `wa.me`. Sem a permissão, nem a coluna é lida.
+- **Leitura:** comandas dos últimos **365 dias** (documentado em `JANELA_OPORTUNIDADES_DIAS`), itens só de produto e as colunas do cruzamento nos estornos. Compra mais antiga que a janela não entra no intervalo.
+- **Gate** `backend/tests/oportunidades-gate.test.js` (9 testes; em `test:offline` e `test:gate`), números calculados à mão no cabeçalho:
+  - cliente sem agendamento hoje, compra recente, agendamento cancelado e compra estornada não entram em (a); estorno parcial mantém a compra; estorno total tira a base do intervalo próprio;
+  - o intervalo do salão vale para quem tem 1 compra; com 2 clientes na base, não vale; sem base o produto não entra; produto inativo não entra;
+  - (b) exclui quem tem horário futuro e quem tem horário hoje; cancelado não conta como horário;
+  - sem `financeiro` não há preço, soma, valor nem prioridade; sem `contato` não há WhatsApp;
+  - rota: recepção 200 sem valores e com WhatsApp, admin e gestor com valores, sem token 401, profissional 403, `empresa_id` da query ignorado e outro salão não aparece.
+  - **Controles negativos** (cada um revertido depois): sem a exclusão de estornos, 4 testes caem (O01 a O04); sem a exclusão de quem tem horário, caem O05 e O07; sem o filtro de status do agendamento de hoje, caem O01 e O04.
+- **Limites:** não há papel que tenha `painel:operacional` e não tenha `clientes:contato` hoje (permissão individual só acrescenta); o caso "sem contato" fica provado no motor, não na rota. Produção tem 1 empresa e 8 clientes: a lista pode vir vazia, e isso é a resposta certa (D-065).
 ## D-091 — Gráficos nos cards, parte 1: composição da receita e alvo do ticket
 - **Origem:** painel por intenção aprovado pelo Platform Owner em 29/11 ("Aprovado todas as recomendações"). Esta é a parte de dados da D-091; **a tela (barra segmentada e lista ticket × alvo) vem depois da D-089** (esqueleto bento). Sem migration, sem SQL, sem mudança de tela.
 - **Rota nova:** `GET /api/cockpit/composicao?mes=AAAA-MM` (`painel:financeiro`; padrão: mês atual em São Paulo; mês inválido ou futuro = 422 `INVALID_MONTH`). Só leitura. O tenant vem de `req.auth`; `empresa_id` de query é ignorado. Lê só as colunas que o motor usa, dos dois meses (o do pedido e o anterior).
