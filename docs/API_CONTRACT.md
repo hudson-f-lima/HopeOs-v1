@@ -288,6 +288,8 @@ No Cockpit, cada linha de `ocupacao.porDia` expõe também `preenchimentoGradePc
 
 Em `GET /api/insights/retention`, `painel:operacional` dá acesso aos dados operacionais. Segmentação, candidatos de assinatura e prioridade econômica exigem `painel:financeiro`. A projeção de WhatsApp exige a permissão específica de contato. O backend deriva o escopo da sessão.
 
+`GET /api/insights/oportunidades` (D-090): `painel:operacional`; devolve `{ hoje, recompra, semHorario }`. `recompra[]`: `clienteId`, `clienteNome`, `horario`, `profissionalId`, `profissionalNome`, `produtoId`, `produtoNome`, `diasDesdeUltimaCompra`, `intervaloDias`, `origemIntervalo` (`cliente` ou `salao`). `semHorario[]`: `clienteId`, `nome`, `diasDesdeUltima`, `intervaloMedianoDias`, `risco`. Com `painel:financeiro` acrescenta `precoAtualCentavos` em cada recompra, `somaEstimadaCentavos` com `estimativa: true` na raiz e `valor180dCentavos`/`prioridade` em `semHorario`. `whatsapp` em `semHorario` só com `clientes:contato`. Histórico de compras de 365 dias; `empresa_id` só da sessão.
+
 ### Indicadores de ocupação (D-071)
 
 O Cockpit (`ocupacaoMes`) e o Desempenho retornam os mesmos indicadores para as mesmas datas. A capacidade soma a disponibilidade de cada profissional. Um profissional escalado sem atendimento participa do denominador. Um profissional hoje inativo com execução registrada entra nos dias com evidência de trabalho.
