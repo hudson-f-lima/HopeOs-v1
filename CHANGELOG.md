@@ -1,5 +1,10 @@
 # Changelog
 
+## Painel: de onde veio o dinheiro e ranking da equipe (D-091, parte 2)
+- No cartão Dinheiro, uma barra mostra quanto do mês veio de assinatura, serviços avulsos e produtos. Ao abrir, "De onde veio o dinheiro" traz os valores e a porcentagem de cada parte e explica por que a assinatura não soma com a receita do Cockpit.
+- Em Equipe, o ranking mostra quanto cada profissional trouxe, com a mesma barra, o ticket médio e se está abaixo, perto ou no alvo (a média dos que mais faturaram no mês anterior). Sem base para o alvo, a tela diz por quê.
+- Só gestão e administração veem. A recepção não vê e não consulta.
+
 ## Painel em cartões (D-089)
 - O Painel virou uma grade de cartões: Precisa de você, Dinheiro, Caixa de hoje, Agenda, Clientes, Equipe, Comandas e estornos e Simulador. Cada cartão mostra o número principal que o Painel já tinha.
 - Toque num cartão para abrir o detalhe numa folha que sobe de baixo. Esc, o ✕ ou um toque fora fecham, e você volta ao cartão.
