@@ -46,8 +46,8 @@ const hojeSP = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo',
   confere('título "Precisa de você" visível', await p.isVisible('#dashPrecisaTitulo'));
 
   // O seed tem comanda fechada hoje e o caixa não foi fechado: vira pendência.
-  const cartaoCaixa = p.locator('[data-pendencia="caixa"]');
-  confere('caixa aberto com comanda vira pendência', (await cartaoCaixa.count()) === 1, (await p.textContent('#dashboardActionStrip')).replace(/\s+/g, ' ').trim());
+  const cartaoCaixa = p.locator('#precisaLista [data-pendencia="caixa"]');
+  confere('caixa aberto com comanda vira pendência', (await cartaoCaixa.count()) === 1, (await p.textContent('#precisaLista')).replace(/\s+/g, ' ').trim());
   confere('botão da pendência ≥ 44px', (await cartaoCaixa.locator('button').boundingBox()).height >= 44);
   await cartaoCaixa.locator('button').click(); await p.waitForTimeout(600);
   confere('"Fechar caixa" abre a folha do caixa', await p.isVisible('#folhaCaixa') && await p.isVisible('#caixaContado'));
@@ -55,9 +55,9 @@ const hojeSP = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo',
   await p.click('#confirm-action-ok');
   await p.waitForSelector('#caixaStatusFechamento[data-fechado="1"]', { timeout: 8000 });
   await p.waitForTimeout(400);
-  confere('pendência do caixa some depois de fechar', (await p.locator('[data-pendencia="caixa"]').count()) === 0);
+  confere('pendência do caixa some depois de fechar', (await p.locator('#precisaLista [data-pendencia="caixa"]').count()) === 0);
   await abrirFolha(p, 'precisa');
-  confere('sem pendência: mostra "Nada pendente agora."', await p.isVisible('#dashNadaPendente') || (await p.locator('[data-pendencia]').count()) > 0);
+  confere('sem pendência: mostra "Nada pendente agora."', await p.isVisible('#precisaVazio') || (await p.locator('#precisaLista [data-pendencia]').count()) > 0);
 
   // Controle negativo: o profissional não recebe pendência de caixa nem vê o painel.
   const prof = await entrar(b, 'profissional@dev.local');

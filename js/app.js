@@ -27,6 +27,7 @@ import { initCheckout, onServicoSelected, onCheckoutFieldChanged } from './ui/ch
 import { initComandas, abrirComandas } from './ui/comandas.js';
 import { initDashboard, atualizarDashboard } from './ui/dashboard.js';
 import { initCockpit, atualizarCockpit } from './ui/cockpit.js';
+import { initPainelPrecisa } from './ui/painelPrecisa.js';
 import { initPainelBento, abrirFolha, fecharFolhas, folhaAberta, atualizarCartoes } from './ui/painelBento.js';
 import { initDesempenho, atualizarAcessoDesempenho, fecharDesempenho } from './ui/desempenhoSalao.js';
 import {
@@ -629,6 +630,7 @@ async function init() {
   initDashboard();
   initCockpit();
   initPainelBento();
+  initPainelPrecisa();
   initDesempenho();
   initCadastros();
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## Precisa de você numa lista só e Oportunidades de hoje (D-090, parte 2)
+- Em Precisa de você, as ações do Painel e o "Decidir agora" viram uma lista única, com o urgente primeiro, o motivo e o botão de cada item. A recepção continua vendo só as ações do Painel.
+- Nova seção "Oportunidades de hoje": clientes que vêm hoje com a recompra de um produto vencida e clientes sem horário marcado, com o botão WhatsApp quando há número. O preço e a soma estimada aparecem só para gestão e administração.
+- O cartão Precisa de você mostra o total da lista e um resumo ("2 urgentes · 3 oportunidades hoje").
+
 ## Painel em cartões (D-089)
 - O Painel virou uma grade de cartões: Precisa de você, Dinheiro, Caixa de hoje, Agenda, Clientes, Equipe, Comandas e estornos e Simulador. Cada cartão mostra o número principal que o Painel já tinha.
 - Toque num cartão para abrir o detalhe numa folha que sobe de baixo. Esc, o ✕ ou um toque fora fecham, e você volta ao cartão.

@@ -194,6 +194,9 @@ async function executar(acao) {
   if (acao.destino === 'financeiro') abrirFolha('folhaDinheiro', { foco: 'dbMarginWidget' });
 }
 
+// D-090: a lista única de "Precisa de você" (painelPrecisa.js) reaproveita a ação de cada alerta.
+export { executar as executarAcaoCockpit };
+
 export async function atualizarCockpit() {
   const sec = el('cockpit');
   if (!sec) return;
