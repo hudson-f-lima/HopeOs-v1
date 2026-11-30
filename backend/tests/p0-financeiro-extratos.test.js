@@ -12,7 +12,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const F = require('./p0-financeiro-fixture');
-const { computeGanhos, listServicosPrestados } = require('../src/engines/insights/ganhos');
+const { computeGanhos, listServicosPrestados, extratoDoProfissional } = require('../src/engines/insights/ganhos');
 const { computeGanhosLinhas } = require('../src/engines/insights/ganhosLinhas');
 const { computeSaldoComissao } = require('../src/engines/ComissaoPagamentos');
 const { calculateItemCommission } = require('../src/engines/CommissionEngine');
@@ -45,25 +45,51 @@ test('X01 extrato sintético × analítico (contador): a comissão líquida do m
   assert.equal(a.totais.valorCentavos, 11000);
 });
 
-test('X02 [INCONSISTENTE] total do extrato ≠ soma analítica: gorjetas e assinatura não têm linha no analítico; a linha "estornos" mistura comissão e gorjeta', () => {
+test('X02 total do extrato = soma do analítico do profissional (D-106): gorjeta, gorjeta estornada e comissão com linhas próprias', () => {
   const g = computeGanhosLinhas({ ...F.colecoes(db), pagamentos: [], profissionalId: F.P2, mes: F.MES });
-  assert.deepEqual(linhasG(g), { servicos: 5211, produtos: 200, gorjetas: 839, estornos: -3110 });
+  // A linha "estornos" agora é só comissão (−2.625); a gorjeta estornada (−485) tem linha própria.
+  assert.deepEqual(linhasG(g), { servicos: 5211, produtos: 200, gorjetas: 839, estornos: -2625, estornosGorjeta: -485 });
   assert.equal(g.totalCentavos, 3140);
-  const analiticoBia = somaDe(analitico(F.MES).linhas, 'Bia');
-  assert.equal(analiticoBia, 2786);
-  // Ponte: analítico 2.786 + gorjetas 839 − gorjeta estornada 485 = 3.140. Os 485 não aparecem em linha nenhuma da resposta:
-  assert.equal(analiticoBia + 839 - 485, g.totalCentavos);
-  assert.ok(!g.linhas.some(l => l.valorCentavos === -485 || l.valorCentavos === -2625), 'estorno de comissão (−2.625) e de gorjeta (−485) vêm somados');
-  assert.ok(!analitico(F.MES).linhas.some(l => /gorjeta|assinatura/i.test(l.tipo)), 'analítico só tem serviço e produto');
+  const ex = extratoDoProfissional({ ...F.colecoes(db), profissionalId: F.P2, mes: F.MES });
+  assert.equal(ex.totalCentavos, g.totalCentavos, 'sintético = analítico');
+  assert.deepEqual(ex.linhas.filter(l => l.tipo === 'gorjeta').map(l => [l.lancamento, l.comandaId, l.valorCentavos]), [['venda', 'K1', 354], ['venda', 'K4', 485], ['estorno', 'K4', -485]]);
+  // Controle negativo: sem as gorjetas estornadas, os dois lados mudam juntos (o analítico não é cópia do total).
+  const semEG = { ...F.colecoes(db), estornoGorjetas: [] };
+  assert.equal(extratoDoProfissional({ ...semEG, profissionalId: F.P2, mes: F.MES }).totalCentavos, 3140 + 485);
+  assert.equal(computeGanhosLinhas({ ...semEG, pagamentos: [], profissionalId: F.P2, mes: F.MES }).totalCentavos, 3140 + 485);
+  // O relatório do contador continua só com serviço e produto (cota-parte), agora com o id.
+  assert.ok(!analitico(F.MES).linhas.some(l => /gorjeta|assinatura/i.test(l.tipo)));
 });
 
-test('X03 [INCONSISTENTE] analítico identifica o profissional pelo NOME: homônimos se fundem e não há id na linha', () => {
+test('X02b assinatura liberada no mês entra no analítico por ciclo, com o mesmo valor do total (D-106)', () => {
+  // Plano rateio 40%; ciclo de outubro pago em 05/10 no Pix (sem taxa): pool 4.000, 2 usos da Ana e 2 da Bia → 2.000 cada.
+  // Libera em 01/11 (dia seguinte ao fim do ciclo): entra no ganho de novembro de cada uma.
+  const assinatura = {
+    planos: [{ id: 'PL', nome: 'Clube', periodicidade: 'mensal', comissao_regra: 'rateio', comissao_percentual: 40 }],
+    assinaturas: [{ id: 'A', plano_id: 'PL', cliente_id: 'c', inicio: '2026-10-01' }],
+    cobrancas: [{ id: 'b', assinatura_id: 'A', ciclo_inicio: '2026-10-01', estado: 'paga', pago_em: '2026-10-05', valor_centavos: 10000, forma: 'pix', comissao_regra: 'rateio', comissao_percentual: 40, taxa_pct: 0, taxa_fixa_centavos: 0 }],
+    usos: ['u1', 'u2', 'u3', 'u4'].map((id, k) => ({ id, assinatura_id: 'A', ciclo_inicio: '2026-10-01', tipo: 'coberto', profissional_id: k < 2 ? F.P1 : F.P2 })),
+    usosEstornos: [], formasPagamento: F.FORMAS, hoje: F.HOJE
+  };
+  for (const id of [F.P1, F.P2]) {
+    const g = computeGanhos({ ...F.colecoes(db), profissionalId: id, mes: F.MES, assinatura });
+    const ex = extratoDoProfissional({ ...F.colecoes(db), profissionalId: id, mes: F.MES, assinatura });
+    assert.equal(g.assinaturaCentavos, 2000);
+    assert.deepEqual(ex.linhas.filter(l => l.tipo === 'assinatura').map(l => [l.data, l.valorCentavos]), [['2026-11-01', 2000]]);
+    assert.equal(ex.totalCentavos, g.totalCentavos, 'sintético = analítico com assinatura');
+  }
+  // Outubro: o ciclo ainda não estava liberado; nenhuma linha de assinatura.
+  assert.ok(!extratoDoProfissional({ ...F.colecoes(db), profissionalId: F.P1, mes: '2026-10', assinatura }).linhas.some(l => l.tipo === 'assinatura'));
+});
+
+test('X03 analítico traz o id do profissional (D-106): homônimos não se fundem quando se agrupa pelo id', () => {
   const homonimos = [{ id: F.P1, nome: 'Ana' }, { id: F.P2, nome: 'Ana' }];
   const a = analitico(F.MES, homonimos);
+  const porId = id => a.linhas.filter(l => l.profissionalId === id).reduce((s, l) => s + l.cotaParteProfissionalCentavos, 0);
+  assert.deepEqual([porId(F.P1), porId(F.P2)], [980, 2786]);
+  assert.ok(a.linhas.every(l => l.profissionalId === F.P1 || l.profissionalId === F.P2));
+  // Controle negativo: pelo nome, os dois continuam fundidos (por isso o id é a chave).
   assert.equal(somaDe(a.linhas, 'Ana'), 980 + 2786);
-  assert.ok(a.linhas.every(l => !('profissionalId' in l)));
-  // Controle negativo: com nomes distintos, as somas se separam (X01).
-  assert.equal(somaDe(analitico(F.MES).linhas, 'Ana'), 980);
 });
 
 // ---------- Vale e liquidação parcial (D-017, migration 010) ----------
@@ -75,20 +101,28 @@ test('X04 vale e liquidação parcial: vale 1.000 + pagamento 2.000 deixam 1.804
   const s = computeSaldoComissao({ ...F.colecoes(db), pagamentos, profissionalId: F.P1 });
   assert.deepEqual([s.ganhoCentavos, s.valesCentavos, s.pagamentosCentavos, s.recebidoCentavos, s.saldoCentavos], [4804, 1000, 2000, 3000, 1804]);
   const g = computeGanhosLinhas({ ...F.colecoes(db), pagamentos, profissionalId: F.P1, mes: F.MES });
-  assert.deepEqual(linhasG(g), { servicos: 3800, produtos: 380, gorjetas: 624, estornos: -3200, vales: -1000, pagamentos: -2000 });
+  // D-106: o pagamento com referencia_mes 2026-10 é de outubro; em novembro fica só o vale (a linha de
+  // pagamentos aparece zerada porque outubro, o mês anterior, tem pagamento).
+  assert.deepEqual(linhasG(g), { servicos: 3800, produtos: 380, gorjetas: 624, estornos: -3200, vales: -1000, pagamentos: 0 });
   assert.equal(g.totalCentavos, 1604, 'vale e pagamento não mudam o ganho (adiantamento não é despesa nova)');
-  assert.deepEqual(g.etapas.map(e => [e.codigo, e.valorCentavos, e.atual]), [['aberto', 1804, true], ['pago', 3000, false]]);
+  assert.deepEqual(g.etapas.map(e => [e.codigo, e.valorCentavos, e.atual]), [['aberto', 1804, true], ['pago', 1000, false]]);
 });
 
-test('X05 [INCONSISTENTE] referencia_mes é ignorado: pagamento de outubro feito em novembro deixa o "líquido" de novembro negativo', () => {
+test('X05 referencia_mes decide o mês do pagamento (D-106): pagamento de outubro feito em novembro conta em outubro', () => {
   const pagamentos = [pag('v1', 'vale', 1000, '2026-11-05'), pag('p1', 'pagamento', 2000, '2026-11-20', { referencia_mes: '2026-10' })];
   const nov = computeGanhosLinhas({ ...F.colecoes(db), pagamentos, profissionalId: F.P1, mes: F.MES });
   const out = computeGanhosLinhas({ ...F.colecoes(db), pagamentos, profissionalId: F.P1, mes: '2026-10' });
-  assert.equal(nov.liquidoCentavos, 1604 - 1000 - 2000);
-  assert.equal(out.liquidoCentavos, 3200, 'outubro não recebe o pagamento que diz ser dele');
-  // Controle negativo: sem referencia_mes o resultado é o mesmo (o campo não é lido).
+  assert.equal(nov.liquidoCentavos, 1604 - 1000, 'novembro: só o vale');
+  assert.equal(out.liquidoCentavos, 3200 - 2000, 'outubro recebe o pagamento que diz ser dele');
+  // O estorno do pagamento segue o mês do pagamento (outubro), mesmo lançado em novembro.
+  const comEstorno = pagamentos.concat([pag('x1', 'estorno', 2000, '2026-11-25', { estorna_id: 'p1' })]);
+  assert.equal(computeGanhosLinhas({ ...F.colecoes(db), pagamentos: comEstorno, profissionalId: F.P1, mes: '2026-10' }).liquidoCentavos, 3200);
+  assert.equal(computeGanhosLinhas({ ...F.colecoes(db), pagamentos: comEstorno, profissionalId: F.P1, mes: F.MES }).liquidoCentavos, 604);
+  // O saldo histórico não muda com a referência (mesmo total pago).
+  assert.equal(nov.saldo.saldoCentavos, 4804 - 3000);
+  // Controle negativo: sem referencia_mes, o pagamento volta ao mês da data (novembro).
   const semRef = computeGanhosLinhas({ ...F.colecoes(db), pagamentos: pagamentos.map(({ referencia_mes, ...p }) => p), profissionalId: F.P1, mes: F.MES });
-  assert.equal(semRef.liquidoCentavos, nov.liquidoCentavos);
+  assert.equal(semRef.liquidoCentavos, 1604 - 1000 - 2000);
 });
 
 test('X06 estorno de pagamento devolve ao saldo; vale acima do saldo deixa o saldo negativo e "em aberto" fica 0', () => {

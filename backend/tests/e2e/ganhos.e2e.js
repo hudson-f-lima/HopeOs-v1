@@ -54,6 +54,11 @@ async function entrar(b, email) {
   // A comissão de serviço do seed pode ser 0 (regra da comissão do dev); o que vale é bater com o banco.
   const comissaoServicoAna = itens.filter(i => i.profissional_id === ana.id && i.tipo === 'servico').reduce((s, i) => s + i.comissao_centavos, 0);
   confere('profissional: linha de serviços = comissão de serviço dela no banco', (linhasProf.find(([c]) => c === 'servicos') || [])[1] === comissaoServicoAna, `tela ${JSON.stringify(linhasProf)} × banco ${comissaoServicoAna}`);
+  // D-106: extrato do mês, uma linha por lançamento; a soma é o total e a gorjeta aparece como lançamento.
+  await prof.click('#ganhosExtrato summary');
+  const extrato = await prof.$$eval('#ganhosExtrato [data-extrato-tipo]', ls => ls.map(l => [l.dataset.extratoTipo, Number(l.dataset.valor)]));
+  confere('profissional: extrato do mês soma o total', extrato.length >= 2 && extrato.reduce((t, [, v]) => t + v, 0) === totalProf, JSON.stringify(extrato));
+  confere('profissional: extrato tem a gorjeta como lançamento próprio', extrato.filter(([t]) => t === 'gorjeta').reduce((t, [, v]) => t + v, 0) === gorjetaAna);
   confere('profissional: 3 meses de evolução', await prof.locator('#ganhosEvolucao [data-mes]').count() === 3);
   confere('profissional: etapas Em aberto e Pago, sem Nota nem Pix', await prof.locator('#ganhosEtapas [data-etapa]').count() === 2 && !/\b(Pix|Nota)\b/.test(await prof.textContent('#ganhosResultado')));
   confere('profissional: sem mês anterior não mostra variação', await prof.locator('#ganhosLinhas .gl-var').count() === 0);

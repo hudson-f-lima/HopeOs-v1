@@ -73,7 +73,7 @@ function listServicosPrestados({ comandos = [], comandoItens = [], profissionais
   for (const item of comandoItens) {
     const data = dataDaComanda.get(item.comando_id);
     if (!data) continue;
-    linhas.push({ data, lancamento: 'venda', comandaId: item.comando_id, tipo: item.tipo, descricao: item.descricao || '', profissional: item.profissional_id ? (nome.get(item.profissional_id) || 'Profissional removido') : '', quantidade: n(item.quantidade) || 1, valorCentavos: n(item.valor_liquido_centavos), cotaParteProfissionalCentavos: n(item.comissao_centavos), cotaParteSalaoCentavos: n(item.receita_empresa_centavos) });
+    linhas.push({ data, lancamento: 'venda', comandaId: item.comando_id, tipo: item.tipo, descricao: item.descricao || '', profissionalId: item.profissional_id || null, profissional: item.profissional_id ? (nome.get(item.profissional_id) || 'Profissional removido') : '', quantidade: n(item.quantidade) || 1, valorCentavos: n(item.valor_liquido_centavos), cotaParteProfissionalCentavos: n(item.comissao_centavos), cotaParteSalaoCentavos: n(item.receita_empresa_centavos) });
   }
   const estornoPorId = new Map(estornos.filter(e => String(e.data).startsWith(mes)).map(e => [e.id, e]));
   const itemOriginal = new Map(comandoItens.map(i => [i.id, i]));
@@ -81,11 +81,51 @@ function listServicosPrestados({ comandos = [], comandoItens = [], profissionais
     const estorno = estornoPorId.get(ei.estorno_id);
     if (!estorno) continue;
     const o = itemOriginal.get(ei.comando_item_id) || {};
-    linhas.push({ data: String(estorno.data), lancamento: 'estorno', comandaId: estorno.comando_id || o.comando_id || '', tipo: o.tipo || '', descricao: o.descricao || '', profissional: o.profissional_id ? (nome.get(o.profissional_id) || 'Profissional removido') : '', quantidade: -(n(ei.quantidade) || 0), valorCentavos: -n(ei.valor_liquido_centavos), cotaParteProfissionalCentavos: -n(ei.comissao_centavos), cotaParteSalaoCentavos: -n(ei.receita_empresa_centavos) });
+    linhas.push({ data: String(estorno.data), lancamento: 'estorno', comandaId: estorno.comando_id || o.comando_id || '', tipo: o.tipo || '', descricao: o.descricao || '', profissionalId: o.profissional_id || null, profissional: o.profissional_id ? (nome.get(o.profissional_id) || 'Profissional removido') : '', quantidade: -(n(ei.quantidade) || 0), valorCentavos: -n(ei.valor_liquido_centavos), cotaParteProfissionalCentavos: -n(ei.comissao_centavos), cotaParteSalaoCentavos: -n(ei.receita_empresa_centavos) });
   }
   linhas.sort((a, b) => a.data.localeCompare(b.data) || a.comandaId.localeCompare(b.comandaId));
   const soma = k => linhas.reduce((s, l) => s + l[k], 0);
   return { mes, linhas, totais: { valorCentavos: soma('valorCentavos'), cotaParteProfissionalCentavos: soma('cotaParteProfissionalCentavos'), cotaParteSalaoCentavos: soma('cotaParteSalaoCentavos') } };
 }
 
-module.exports = { computeGanhos, listServicosPrestados };
+// Extrato analítico do profissional no mês (D-106): uma linha por lançamento que compõe o ganho de
+// computeGanhos, com o id do profissional. A soma das linhas é o total do mês (o gate prova):
+//   comissão de cada item vendido (+) e estornado (−), gorjeta líquida de cada comanda (+) e estornada (−),
+//   comissão de assinatura liberada no mês, por ciclo (+). A prevista não entra (como no total).
+function extratoDoProfissional({ comandos = [], comandoItens = [], gorjetas = [], estornos = [], estornoItens = [], estornoGorjetas = [], profissionalId, mes, assinatura = null }) {
+  const dataDaComanda = new Map(comandos.filter(c => String(c.data).startsWith(mes)).map(c => [c.id, String(c.data)]));
+  const dataDoEstorno = new Map(estornos.filter(e => String(e.data).startsWith(mes)).map(e => [e.id, e]));
+  const itemOriginal = new Map(comandoItens.map(i => [i.id, i]));
+  const linhas = [];
+  const push = (data, lancamento, tipo, comandaId, descricao, valor) => linhas.push({ data, lancamento, tipo, comandaId: comandaId || '', descricao: descricao || '', profissionalId, valorCentavos: valor });
+  for (const i of comandoItens) {
+    const data = dataDaComanda.get(i.comando_id);
+    if (data && i.profissional_id === profissionalId) push(data, 'venda', i.tipo === 'produto' ? 'produto' : 'servico', i.comando_id, i.descricao, n(i.comissao_centavos));
+  }
+  for (const g of gorjetas) {
+    const data = dataDaComanda.get(g.comando_id);
+    if (data && g.profissional_id === profissionalId) push(data, 'venda', 'gorjeta', g.comando_id, 'Gorjeta (líquida)', n(g.valor_liquido_centavos));
+  }
+  for (const ei of estornoItens) {
+    const e = dataDoEstorno.get(ei.estorno_id);
+    const o = itemOriginal.get(ei.comando_item_id);
+    if (e && o && o.profissional_id === profissionalId) push(String(e.data), 'estorno', o.tipo === 'produto' ? 'produto' : 'servico', e.comando_id || o.comando_id, o.descricao, -n(ei.comissao_centavos));
+  }
+  for (const eg of estornoGorjetas) {
+    const e = dataDoEstorno.get(eg.estorno_id);
+    if (e && eg.profissional_id === profissionalId) push(String(e.data), 'estorno', 'gorjeta', e.comando_id, 'Gorjeta estornada', -n(eg.valor_liquido_centavos));
+  }
+  if (assinatura) {
+    const { unidadesDeComissao } = require('../AssinaturaComissaoEngine');
+    for (const u of unidadesDeComissao({ ...assinatura, comandoItens })) {
+      if (u.estado !== 'liberada' || !String(u.liberaEm).startsWith(mes)) continue;
+      const p = u.profissionais.find(x => x.profissionalId === profissionalId);
+      if (p && p.comissaoCentavos) push(String(u.liberaEm), 'liberacao', 'assinatura', '', `Assinatura ${u.planoNome || ''} (ciclo ${u.cicloInicio} a ${u.cicloFim})`.replace('  ', ' '), p.comissaoCentavos);
+    }
+  }
+  const ordemTipo = { servico: 0, produto: 1, gorjeta: 2, assinatura: 3 };
+  linhas.sort((a, b) => a.data.localeCompare(b.data) || a.comandaId.localeCompare(b.comandaId) || ordemTipo[a.tipo] - ordemTipo[b.tipo] || a.lancamento.localeCompare(b.lancamento));
+  return { mes, profissionalId, linhas, totalCentavos: linhas.reduce((s, l) => s + l.valorCentavos, 0) };
+}
+
+module.exports = { computeGanhos, listServicosPrestados, extratoDoProfissional };

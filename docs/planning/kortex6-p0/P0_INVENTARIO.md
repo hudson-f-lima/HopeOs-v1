@@ -96,7 +96,7 @@ Referências do CHANGELOG não contam como baseline: só valem os números acima
 | 1 | **P0.1 — correções pequenas e seguras (D-100, 30/11: PII no log, 92 dias, RT-13 e doc do `ocupacaoPct` feitos; R-03 já resolvido pela D-098)**: (a) trava contra a edição do % de plano com ciclo pago (R-03, **precisa de autorização**); PII nos logs de erro 500; `ocupacaoPct` renomeado/explicado nos contratos (sem mudar valor); RT-13 cobrindo `titulo/porque/botao/quem`; limite de 92 dias também nas rotas `/insights/*` | Sim | — |
 | 2 | **P1 — Dinheiro** (feito: D-102): série diária do faturamento de comandas (base única), realizado acumulado × meta acumulada, categorias que somam (avulso, produtos, estornos) e as que ficam ao lado (assinatura recebida, MRR como fotografia, pacotes/taxas "indisponível" com motivo) | Sim | decisões 1 e 2 |
 | 3 | **P2 — Saúde financeira** (feito: D-105) partindo da parte do salão sem nova dedução; taxas separadas por quem paga; despesas/tributos "indisponível" | Sim, para o que existe | decisão 3; despesas exigem migration |
-| 4 | P3 extratos unificados (gorjeta e assinatura no analítico; `referencia_mes`; id em vez de nome) | Sim | — |
+| 4 | P3 extratos unificados (feito: D-106) (gorjeta e assinatura no analítico; `referencia_mes`; id em vez de nome) | Sim | — |
 | 5 | P4 capacidade (escala histórica pela trilha, Yield experimental) | Sim | P2 (contribuição) |
 | 6 | P5 contrato de insight no servidor | Sim | — |
 | 7 | P6 preferências por intenção | Sim (localStorage) ou migration (servidor) | decisão |

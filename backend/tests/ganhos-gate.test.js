@@ -126,8 +126,12 @@ test('G05 profissional vê os próprios ganhos sem informar id', async () => {
   assert.strictEqual(r.status, 200);
   assert.deepStrictEqual([r.data.data.profissionalId, r.data.data.nome, r.data.data.totalCentavos], [P1, 'Ana', 5300]);
   // D-095: o mesmo GET traz as linhas, o mês anterior, a evolução e as etapas (sem consulta extra).
-  assert.deepStrictEqual(r.data.data.linhas.filter(l => l.grupo === 'ganho').map(l => [l.codigo, l.valorCentavos]), [['servicos', 8000], ['produtos', 300], ['gorjetas', 1500], ['estornos', -4500]]);
+  assert.deepStrictEqual(r.data.data.linhas.filter(l => l.grupo === 'ganho').map(l => [l.codigo, l.valorCentavos]), [['servicos', 8000], ['produtos', 300], ['gorjetas', 1500], ['estornos', -4000], ['estornosGorjeta', -500]]);
   assert.strictEqual(r.data.data.linhas.filter(l => l.grupo === 'ganho').reduce((t, l) => t + l.valorCentavos, 0), 5300);
+  // D-106: o estorno vem separado (comissão −4.000, gorjeta −500) e o extrato analítico soma o mesmo total, com o id.
+  const ex = r.data.data.extrato;
+  assert.deepStrictEqual([ex.totalCentavos, ex.confereComTotal, ex.linhas.reduce((t, l) => t + l.valorCentavos, 0)], [5300, true, 5300]);
+  assert.ok(ex.linhas.length > 0 && ex.linhas.every(l => l.profissionalId === P1));
   assert.deepStrictEqual([r.data.data.anterior.mes, r.data.data.evolucao.map(e => e.mes)], ['2026-05', ['2026-03', '2026-04', '2026-05']]);
   assert.deepStrictEqual(r.data.data.etapas.map(e => e.codigo), ['aberto', 'pago']);
 });
