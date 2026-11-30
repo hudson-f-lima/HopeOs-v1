@@ -61,7 +61,7 @@ async function escalaMudouDepois(repo, { profissional, data, horario, duracaoMin
 }
 const { montarLembretes, normalizarWhatsapp } = require('../engines/ReminderEngine');
 const { env } = require('../config/env');
-const { createAppError, mapErrorForResponse } = require('../errors');
+const { createAppError, mapErrorForResponse, resumoErroParaLog } = require('../errors');
 const { InsightsService } = require('../services/InsightsService');
 const { RetentionService } = require('../services/RetentionService');
 
@@ -1252,8 +1252,9 @@ router.post('/comandas/:id/estorno', authorize('comanda:estornar'), async (req, 
 
 // F1 Insights — read-only, serão cacheáveis depois
 // Período dos insights: padrão = hoje NO FUSO DA EMPRESA (antes: data UTC, que
-// das 21h às 24h de Brasília já era "amanhã"). Datas reais, de <= ate, até 366 dias.
-const INSIGHTS_PERIODO_MAX_DIAS = 366;
+// das 21h às 24h de Brasília já era "amanhã"). Datas reais, de <= ate, até 92 dias (D-100: a mesma regra e o mesmo erro
+// RANGE_TOO_LONG/422 das Comandas e do caixa; o seletor da tela já limita a 92).
+const INSIGHTS_PERIODO_MAX_DIAS = 92;
 function periodoInsights(query) {
   const { data: hoje, minuto: minutoAtual } = agoraNoFuso(env.APP_TIMEZONE, clock.agora());
   const from = query.from === undefined || query.from === '' ? hoje : String(query.from);
@@ -1262,7 +1263,7 @@ function periodoInsights(query) {
   if (!valida(from) || !valida(to)) throw createAppError('INVALID_DATES', 'Datas devem estar em formato YYYY-MM-DD', 400);
   if (from > to) throw createAppError('INVALID_DATES', 'from não pode ser depois de to.', 400);
   if ((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 864e5 + 1 > INSIGHTS_PERIODO_MAX_DIAS) {
-    throw createAppError('INVALID_DATES', `Período máximo de ${INSIGHTS_PERIODO_MAX_DIAS} dias.`, 400);
+    throw createAppError('RANGE_TOO_LONG', `Escolha um período de até ${INSIGHTS_PERIODO_MAX_DIAS} dias.`, 422, { maxDias: INSIGHTS_PERIODO_MAX_DIAS });
   }
   return { from, to, hoje, minutoAtual };
 }
@@ -1331,7 +1332,7 @@ router.get('/insights/oportunidades', authorize('painel:operacional'), async (re
 function parteComErro(req, err) {
   const { statusCode, body } = mapErrorForResponse(err);
   if (statusCode >= 500) {
-    console.error(`[${statusCode}] req=${req.id} ${req.method} ${req.path} (parte do resumo)`, err);
+    console.error(`[${statusCode}] req=${req.id} ${req.method} ${req.path} (parte do resumo) ${resumoErroParaLog(err)}`);
     body.error.requestId = req.id;
   }
   return body;

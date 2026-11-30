@@ -172,6 +172,24 @@ test('J07 /insights/occupancy e /insights/margin sem datas usam HOJE no fuso da 
   assert.strictEqual(inv.status, 400, 'from > to é recusado');
 });
 
+test('J07b (D-100) /insights/occupancy e /insights/margin aceitam até 92 dias (como Comandas e caixa); 93 dias → 422 RANGE_TOO_LONG; 366 dias, que passava, agora é recusado', async () => {
+  const soma = (inicio, dias) => new Date(Date.parse(`${inicio}T00:00:00Z`) + dias * 864e5).toISOString().slice(0, 10);
+  const de = '2026-06-01';
+  for (const rota of ['occupancy', 'margin']) {
+    const ate92 = await request('GET', `/api/insights/${rota}?from=${de}&to=${soma(de, 91)}`);
+    assert.strictEqual(ate92.status, 200, `${rota}: 92 dias inclusive é o limite aceito ${JSON.stringify(ate92.data)}`);
+    const dia93 = await request('GET', `/api/insights/${rota}?from=${de}&to=${soma(de, 92)}`);
+    assert.deepStrictEqual([dia93.status, dia93.data.error.code, dia93.data.error.details && dia93.data.error.details.maxDias], [422, 'RANGE_TOO_LONG', 92], `${rota}: 93 dias`);
+    const ano = await request('GET', `/api/insights/${rota}?from=${de}&to=${soma(de, 365)}`);
+    assert.deepStrictEqual([ano.status, ano.data.error.code], [422, 'RANGE_TOO_LONG'], `${rota}: 366 dias não passa mais`);
+  }
+  // Mesma regra e mesmo código das rotas que já limitavam a 92 (Comandas): o contrato do erro é um só.
+  const comandas = await request('GET', `/api/comandas?inicio=${de}&fim=${soma(de, 92)}`);
+  assert.deepStrictEqual([comandas.status, comandas.data.error.code], [422, 'RANGE_TOO_LONG']);
+  // Datas invertidas continuam 400 INVALID_DATES (regra anterior, intacta).
+  assert.strictEqual((await request('GET', `/api/insights/margin?from=${soma(de, 5)}&to=${de}`)).status, 400);
+});
+
 test('J08 /insights/cashflow: só recebíveis de hoje (local) até D+N; pagamento antigo não reaparece como entrada de hoje', async () => {
   const E2 = 'e0000000-0000-4000-8000-0000000000f2';
   db.empresas.push({ id: E2, nome: 'Fluxo' });
