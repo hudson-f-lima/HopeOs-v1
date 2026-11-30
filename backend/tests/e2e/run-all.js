@@ -76,6 +76,7 @@ const CASOS = [
   { nome: 'cockpit' },
   { nome: 'painel-bento' },
   { nome: 'painel-composicao' },
+  { nome: 'painel-dinheiro' },
   { nome: 'painel-precisa' },
   { nome: 'painel-ritmo' },
   { nome: 'painel-periodo' },

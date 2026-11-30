@@ -2,7 +2,7 @@
 // próprio detalhe ao abrir e guarda até o período mudar ou o Painel recarregar. Carregando e erro aparecem
 // na folha; erro não fica guardado. O atalho do caixa vindo da Gestão e o Desempenho do salão seguem.
 // Rotas de detalhe (não podem sair na abertura): /insights/margin, /insights/cashflow, /relatorios/cota-parte,
-// /dashboard?visao=painel (folha Dinheiro), /relatorios/piloto (folha Clientes) e /insights/attach (nenhuma folha).
+// /dashboard?visao=painel e /cockpit/dinheiro (folha Dinheiro), /relatorios/piloto (folha Clientes) e /insights/attach (nenhuma folha).
 // Controle negativo: o mesmo contador que prova "não chamou de novo" enxerga a chamada quando o guardado é
 // invalidado (período novo, Painel recarregado), e a recepção não chama nenhuma rota de gestão.
 // Uso: node backend/tests/e2e/run-all.js painel-sob-demanda
@@ -19,7 +19,7 @@ const legado = (p, body) => fetch(`${API}/api${p}`, { method: 'POST', headers: {
 const hojeSP = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-const DETALHE_DINHEIRO = ['/api/insights/margin', '/api/insights/cashflow', '/api/relatorios/cota-parte', '/api/dashboard'];
+const DETALHE_DINHEIRO = ['/api/insights/margin', '/api/insights/cashflow', '/api/relatorios/cota-parte', '/api/dashboard', '/api/cockpit/dinheiro'];
 const DETALHE_CLIENTES = ['/api/relatorios/piloto'];
 const DETALHE = [...DETALHE_DINHEIRO, ...DETALHE_CLIENTES, '/api/insights/attach'];
 // D-096: retenção e oportunidades vêm juntas em /painel/resumo (a retenção calculada uma vez).

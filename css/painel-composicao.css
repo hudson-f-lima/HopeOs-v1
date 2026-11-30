@@ -53,3 +53,28 @@
 .comp-faixa-perto{background:var(--warning-light);color:var(--warning);}
 .comp-faixa-alvo{background:var(--success-light);color:var(--success);}
 .comp-faixa-sem{background:var(--surface-variant);color:var(--text-tertiary);}
+
+/* P1 (D-102): realizado × meta acumulada na folha Dinheiro. Linha cheia = realizado; tracejada = meta
+   (a forma do traço, não só a cor, separa as duas). SVG com classes: nada de estilo inline. */
+.din-bloco .ck-secao{margin-top:0;}
+.din-contra{margin:0;font-size:14px;color:var(--text-secondary);}
+.din-dif{margin:4px 0 8px;font-size:14px;font-weight:700;}
+.din-acima{color:var(--success);}
+.din-abaixo{color:var(--error);}
+.din-grafico{display:block;width:100%;height:150px;margin:6px 0 4px;overflow:visible;}
+.din-linha-real{fill:none;stroke:var(--primary);stroke-width:2.5;stroke-linejoin:round;vector-effect:non-scaling-stroke;}
+.din-linha-meta{fill:none;stroke:var(--text-secondary);stroke-width:1.5;stroke-dasharray:5 4;vector-effect:non-scaling-stroke;}
+.din-zero{stroke:var(--border-light);stroke-width:1;vector-effect:non-scaling-stroke;}
+.din-ponto{fill:var(--primary);}
+.din-eixo{font-size:10px;fill:var(--text-secondary);}
+.din-legenda{margin:2px 0 8px;}
+.din-traco{display:inline-block;width:18px;height:0;border-top:3px solid var(--primary);}
+.din-traco-meta{border-top:2px dashed var(--text-secondary);}
+.din-sub{margin:14px 0 2px;font-size:13px;font-weight:700;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.03em;}
+.din-lista .comp-lista-nome small{display:block;font-size:12px;line-height:1.3;color:var(--text-secondary);}
+.din-lista li{padding:6px 0;}
+.din-total{font-weight:700;}
+.din-tabela{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums;}
+.din-tabela th,.din-tabela td{padding:6px 4px;text-align:right;border-top:1px solid var(--border-light);}
+.din-tabela th[scope=row],.din-tabela thead th:first-child{text-align:left;}
+.din-atualizado{margin-top:10px;}

@@ -679,6 +679,12 @@
       <p class="ck-nota periodo-aviso" data-periodo-aviso="mensal"></p>
       <div class="ck-cards" id="ckCards"></div>
     </section>
+    <!-- P1 (D-102): realizado acumulado × meta acumulada pela escala (GET /cockpit/dinheiro), só para painel:financeiro. -->
+    <section class="ck-bloco din-bloco hidden" id="dinheiroMes" aria-labelledby="dinheiroMesTitulo">
+      <h3 class="ck-secao" id="dinheiroMesTitulo">Realizado × meta acumulada</h3>
+      <p class="ck-nota" id="dinheiroMesAviso"></p>
+      <div id="dinheiroMesCorpo" aria-live="polite"></div>
+    </section>
     <!-- D-091 parte 2: composição da receita do salão (GET /cockpit/composicao), só para painel:financeiro. -->
     <section class="ck-bloco comp-bloco hidden" id="compDinheiro" aria-labelledby="compDinheiroTitulo">
       <h3 class="ck-secao" id="compDinheiroTitulo">De onde veio o dinheiro</h3>

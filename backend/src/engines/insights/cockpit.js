@@ -323,4 +323,4 @@ function computeCockpit(input) {
   };
 }
 
-module.exports = { computeCockpit, financeiroDoIntervalo, mensalDoPlano, DIAS_SEMANA };
+module.exports = { computeCockpit, financeiroDoIntervalo, mensalDoPlano, recorrencia, DIAS_SEMANA };
