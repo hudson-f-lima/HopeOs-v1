@@ -1,5 +1,9 @@
 # Changelog
 
+## Meta de mês fechado não muda mais (D-103)
+- Virado o mês, a meta dele fica fixa: o servidor recusa alterar ou remover, e a tela de metas mostra o mês só para leitura, com o aviso "Mês fechado".
+- O mês atual e os próximos continuam editáveis.
+- Sem migration.
 ## Dinheiro do mês: realizado contra a meta acumulada (D-102)
 - Na folha Dinheiro do Painel, um bloco novo mostra quanto o salão faturou no mês contra quanto já devia ter faturado para bater a meta, com um gráfico de duas linhas: o realizado (linha cheia) e a meta acumulada (tracejada).
 - A meta acumulada anda pelos minutos de trabalho de cada dia, pela escala: um dia com mais gente trabalhando pesa mais; domingo fechado não anda.

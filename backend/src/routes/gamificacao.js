@@ -5,11 +5,19 @@ const express = require('express');
 const { createAppError } = require('../errors');
 const { authorize, assertNaoProprioDinheiro } = require('../auth/rbac');
 const { SupabaseRepository } = require('../repositories/SupabaseRepository');
+const { env } = require('../config/env');
+const clock = require('../config/clock');
+const { agoraNoFuso } = require('../engines/SlotEngine');
 const { computeDesempenho, computeMetas, computeRanking, computeMetaSalao, sugerirMetas, mesesAnteriores, CRITERIOS } = require('../engines/insights/gamificacao');
 
 const router = express.Router();
 const ALVO_MAX = { faturamento: 1000000000, atendimentos: 100000, produtos: 1000000000 }; // R$ 10 mi; 100 mil atendimentos
 const CAMPOS_PROIBIDOS = ['empresa_id', 'empresaId', 'created_by', 'updated_by', 'actor_id', 'id'];
+
+// Mês fechado (D-103): todo mês anterior ao mês atual no fuso do salão. A meta dele não muda mais:
+// nem alterar nem remover. Mês atual e futuros continuam editáveis.
+const mesAtualDoSalao = () => agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data.slice(0, 7);
+const mesFechado = mes => mes < mesAtualDoSalao();
 
 function mesValido(v) {
   const mes = String(v || '');
@@ -53,7 +61,7 @@ router.get('/metas', authorize('metas:ver'), async (req, res, next) => {
     const [desempenho, metas] = await Promise.all([desempenhoDoMes(repo, mes), repo.list('metas', { empresa_id: repo.empresaId, mes })]);
     let lista = computeMetas({ metas, desempenho, mes });
     if (req.authz.own) lista = lista.filter(m => m.profissionalId === req.authz.profissionalId);
-    res.json({ ok: true, data: { mes, metas: lista } });
+    res.json({ ok: true, data: { mes, mesFechado: mesFechado(mes), metas: lista } });
   } catch (err) { next(err); }
 });
 
@@ -79,6 +87,9 @@ router.put('/metas', authorize('metas:definir'), async (req, res, next) => {
     }
     const mes = mesValido(b.mes);
     if (!Object.keys(ALVO_MAX).includes(b.tipo)) throw createAppError('INVALID_FIELD', 'tipo deve ser faturamento, atendimentos ou produtos.', 422, { field: 'tipo' });
+    if (mesFechado(mes)) {
+      throw createAppError('MES_FECHADO', `Mês fechado: a meta de ${mes} não pode mais ser alterada nem removida.`, 422, { field: 'mes' });
+    }
     const remover = b.valorAlvo === null || b.valorAlvo === 0;
     if (!remover && (!Number.isInteger(b.valorAlvo) || b.valorAlvo < 1 || b.valorAlvo > ALVO_MAX[b.tipo])) {
       throw createAppError('INVALID_FIELD', `valorAlvo deve ser inteiro entre 1 e ${ALVO_MAX[b.tipo]} (centavos para faturamento e produtos).`, 422, { field: 'valorAlvo' });
