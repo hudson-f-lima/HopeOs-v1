@@ -98,6 +98,13 @@ function render(dados) {
   setText('desempenhoParteHoraBase', disponivel
     ? dinheiro(dados.parteSalaoServicosCentavos) + ' em serviços ÷ ' + horas(dados.minutosDisponiveis) + ' disponíveis'
     : 'Sem tempo disponível registrado no período.');
+  // D-107 (experimental): parte do salão em serviços e produtos por hora disponível, só de quem teve escala.
+  const y = dados.contribuicaoPorHoraDisponivel;
+  setText('desempenhoContribHora', y && Number.isFinite(y.centavosPorHora)
+    ? 'Experimental: ' + dinheiro(y.centavosPorHora) + ' de parte do salão (serviços e produtos) por hora disponível, em ' + y.horasDisponiveis.toString().replace('.', ',') + ' h de ' + y.profissionaisNoEscopo + ' profissional(is) com escala'
+      + (y.parteSalaoForaDoEscopoCentavos ? '. Fora da conta: ' + dinheiro(y.parteSalaoForaDoEscopoCentavos) + ' de quem não tinha escala' : '')
+      + (y.escalaEstimada ? '. Parte das datas usou a escala mais antiga conhecida' : '') + '.'
+    : '');
 
   setText('desempenhoFaturamento', dinheiro(dados.faturamentoCentavos));
   setText('desempenhoTicket', Number.isFinite(dados.ticketMedioCentavos) ? dinheiro(dados.ticketMedioCentavos) : 'Sem comandas válidas');

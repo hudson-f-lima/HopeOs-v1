@@ -1,5 +1,10 @@
 # Changelog
 
+## Ocupação de meses passados com a escala da época (D-107)
+- A ocupação de datas passadas (Painel, Cockpit, Desempenho do salão) passa a usar a escala que valia naquela data, reconstruída pelo histórico de trocas de escala que o sistema já grava. Antes, a escala de hoje era aplicada ao passado: trocar a escala mudava a ocupação de meses já fechados.
+- O aviso "a escala atual foi aplicada às datas passadas" só aparece quando alguma data é anterior ao histórico de escalas.
+- Desempenho do salão: linha experimental com a parte do salão (serviços e produtos) por hora disponível, contando só quem tinha escala; a venda de quem não tinha escala aparece à parte.
+- Sem migration.
 ## Extratos unificados (D-106)
 - Na tela de Ganhos, "Ver extrato do mês" lista cada lançamento (comissão de cada serviço e produto, gorjeta de cada comanda, estornos e assinatura liberada). A soma do extrato é o total do mês, e o servidor confere.
 - O estorno aparece separado: "Estornos de comandas (comissão)" e "Gorjetas estornadas" (antes vinham somados).

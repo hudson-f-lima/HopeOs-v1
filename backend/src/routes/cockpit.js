@@ -59,7 +59,7 @@ router.get('/cockpit', authorize('painel:financeiro'), async (req, res, next) =>
     const f = { empresa_id: repo.empresaId };
     const [comandos, estornos, metas, agendamentos, profissionais, empresa, assinaturas, planos, cobrancas, clientes, listaEspera, comandoItens, estornoItens] = await Promise.all([
       repo.list('comandos', f), repo.list('comanda_estornos', f), repo.list('metas', f), repo.list('agendamentos', f),
-      repo.list('profissionais', f), repo.empresaComDisponibilidade(), repo.list('assinaturas', f), repo.list('assinatura_planos', f),
+      repo.list('profissionais', f), repo.empresaComEscalaHistorica(), repo.list('assinaturas', f), repo.list('assinatura_planos', f),
       repo.list('assinatura_cobrancas', f), repo.list('clientes', f), repo.list('lista_espera', f), repo.list('comando_itens', f),
       repo.list('comanda_estorno_itens', f)
     ]);
@@ -95,7 +95,7 @@ router.get('/cockpit/desempenho', authorize('painel:financeiro'), async (req, re
       repo.list('comandos', filtro, { ...historico, campos: CAMPOS_COMANDA_PRODUCAO + ',itens_liquidos_centavos,receita_empresa_centavos,total_comissao_centavos,taxa_servico_centavos,total_custo_produtos_centavos' }),
       repo.list('agendamentos', filtro, { ...historico, campos: CAMPOS_AGENDA_PRODUCAO }),
       repo.list('comanda_estornos', filtro, { inicio, fim, ordem: 'id', campos: 'id,data,tipo,comando_id,itens_centavos,receita_empresa_centavos,comissao_centavos,gorjeta_bruta_centavos,gorjeta_liquida_centavos' }),
-      repo.list('profissionais', filtro, { ordem: 'id' }), repo.empresaComDisponibilidade()
+      repo.list('profissionais', filtro, { ordem: 'id' }), repo.empresaComEscalaHistorica()
     ]);
     const producao = await carregarVinculosDeProducao(repo, agendamentos, comandos, vespera, fim, historico);
     const devolvidas = estornos.map(e => e.comando_id);

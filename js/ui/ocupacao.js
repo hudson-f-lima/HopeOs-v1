@@ -4,7 +4,9 @@ const numero = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 });
 const percentual = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
 
 export const atualizandoOcupacao = 'Dados de ocupação em atualização.';
-export const notaEscalaHistorica = 'A escala atual foi aplicada às datas passadas.';
+// D-107: as datas passadas usam a escala da época, reconstruída pelo histórico de escalas; o aviso aparece
+// só quando alguma data é anterior a esse histórico (aí vale a escala mais antiga conhecida).
+export const notaEscalaHistorica = 'Parte das datas é anterior ao histórico de escalas: usamos a escala mais antiga conhecida.';
 export const temOcupacaoRealizada = dados => Boolean(dados && Object.hasOwn(dados, 'ocupacaoRealizadaPct'));
 export const minutosTxt = valor => Number.isFinite(valor) ? numero.format(valor) + ' min' : 'Indisponível';
 export const ocupacaoPctTxt = valor => Number.isFinite(valor) ? percentual.format(valor) + '%' : 'Sem escala para calcular';

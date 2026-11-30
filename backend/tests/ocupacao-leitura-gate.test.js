@@ -34,26 +34,29 @@ after(() => { producao.LIMITES.teto = TETO_PADRAO; });
 // ITENS estornados. Nesta fixture o item estornado não traz `comando_id` (a 009 exige), a rota não o carrega
 // e a ponte mostra a falta como diferença sem causa. Conferido: repondo na saída nova só parteSalao,
 // diferencaConciliacao e outraDiferenca pela conta antiga do cabeçalho, o sha256 volta a ser o de 3285f06.
+// D-107: todas as impressões foram regravadas porque a ocupação ganhou `coberturaEscala` (soma) e `fonteEscala`
+// (linha por profissional×dia), e o Desempenho, `contribuicaoPorHoraDisponivel`. Conferido: tirando só esses três campos da saída nova, as 16 impressões voltam a
+// ser exatamente as anteriores (nenhum número mudou; nesta fixture não há trilha, então a escala segue estimada).
 const REFERENCIA = {
   principal: {
-    'ocupacao 2026-11-01..2026-11-29': '8e8f32c77edfa980ba6648898e01fdf3c1b2aa3b5a4b4f3d6259351ad9a6d37a',
-    'ocupacao 2026-10-01..2026-10-31': '5c6c2d3af3f014677830f6a1b532375adef1bd230cd4f46c7a0df9d34f50861f',
-    'ocupacao 2026-11-20..2026-11-20': 'b0ea35ef8f2fab2bc0e3d208cfd64ac2625e094b4219e689e4aca73dea0683c4',
-    'ocupacao 2026-11-23..2026-12-05': '7343bc2c93c92863e38ca0480f4316f7221bc01b814b9a5386cf389b1db7708a',
-    'ocupacao 2026-06-01..2026-08-31': 'd1912d2fe583fd5b64e61cc75cf754df4c3098146576784631b269913641d7d1',
-    'desempenho {"mes":"atual"}': '39cc63250fff98c29823076e9f0d42413addbc74ffc8f6e15fed9a473b739528',
-    'desempenho {"mes":"anterior"}': 'cc6a73f26f7be7876905ca40025a2250370ddbf399dffb03ec70042f7ecbb4cc',
-    'desempenho {"inicio":"2026-09-15","fim":"2026-11-10"}': '50489a777515944456a0b294b9ef6cfb53442f2c5b0f64940f9c0417e4bbc672'
+    'ocupacao 2026-11-01..2026-11-29': 'f0d787d98d69c5a41d65146f132a3c8f70da02bd47b87c4192555a905d82d550',
+    'ocupacao 2026-10-01..2026-10-31': 'fdb45e17361822b0102f35c74868471445a938f6b758671326925341fd368f11',
+    'ocupacao 2026-11-20..2026-11-20': 'f406698ce14da51d9431c429af6ca0df8bc567ccc9f7fa51ee989af01a5b4350',
+    'ocupacao 2026-11-23..2026-12-05': '56e1da4dcdda4c1cc8cf62754fdae8a9279f4a89f3c63bcbd881c8bac7bd3063',
+    'ocupacao 2026-06-01..2026-08-31': '821a5d1a936404072b5993dc6cab7cfdd5037ec028b9f10a3c45f5d3b0684084',
+    'desempenho {"mes":"atual"}': '6b82520c35a06f1da4cbc81a736616ececdf07666fa86a6fb7513865a258568f',
+    'desempenho {"mes":"anterior"}': 'ca6a500d536262bda698c89015cd293d1d18358b03ec0f51a4560d06513a8c96',
+    'desempenho {"inicio":"2026-09-15","fim":"2026-11-10"}': '250d1991de09a79a230ce20af4d129444470126083e26bc07db0d19906379c9c'
   },
   lojaNova: {
-    'ocupacao 2026-11-01..2026-11-29': 'd7cd1654fcabb111b4db6cfb603e027f998167b6aa40c9f29ce20c949384106b',
-    'ocupacao 2026-10-01..2026-10-31': '2a4c341d73776c972ffc5278e3177975e7dd8a66b54a15c96654d515e45a4229',
-    'ocupacao 2026-11-20..2026-11-20': '35adb7d2a8591c9bef908ed126dd65c36dec7b5105ca4400506decf3bc4cb5a4',
-    'ocupacao 2026-11-23..2026-12-05': 'a105dcc460a9d9a6486b58f6a212887633c641db2460ecfcf832794ea9541ee7',
-    'ocupacao 2026-06-01..2026-08-31': 'b54c808f3229432a9627c97296d36ac176a57fed19af645d0b2cdfc1b08c899a',
-    'desempenho {"mes":"atual"}': 'e3487afd71241cee4d29d2c2c94ef893c45a0e7404a21b7227acd3deca7f6896',
-    'desempenho {"mes":"anterior"}': '26964e713e5933cb56e00ed0c2cacf9f9ffa27c14719df94d275f25dee1a794b',
-    'desempenho {"inicio":"2026-09-15","fim":"2026-11-10"}': 'e2efa7a81884fc9748b927c812f88b96fbd31844ce39c7743305afbde94f2176'
+    'ocupacao 2026-11-01..2026-11-29': '72ceacbcebdc50474b80628fe297de64d848a510debc923010f90c492021432d',
+    'ocupacao 2026-10-01..2026-10-31': '319f490ec2134715a0f0811ae0664c4ba939a7eab8749840e39a5cf6ae3393e9',
+    'ocupacao 2026-11-20..2026-11-20': '501568a0b804f6900c97c2298ed99d7327a3c30e7b347e1c712b346aa5639fd0',
+    'ocupacao 2026-11-23..2026-12-05': 'e9d6d3f9c410bd46ba48d7c0bd2e4abf051e26bf1f07bdaf5b7bc4ff5f271d46',
+    'ocupacao 2026-06-01..2026-08-31': 'f676587a28f04efe3b8d055a8354812c914c9ea3a3d488ff5b9b16d46a57aff8',
+    'desempenho {"mes":"atual"}': 'e7cef281747380b9f5d71a12c3268741becccd580c4c041ce4802d7fb22fd22d',
+    'desempenho {"mes":"anterior"}': 'd0049155bebe768c3f0947806d28bb3f62da8e2008210e9b76bf0a77a41257a2',
+    'desempenho {"inicio":"2026-09-15","fim":"2026-11-10"}': 'e555a8f2a52f6c24429aa03486ec65ebc7ad7b788136704e954a93e2efc10610'
   }
 };
 
