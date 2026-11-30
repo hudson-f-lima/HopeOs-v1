@@ -514,7 +514,7 @@ test('M12 [INCONSISTENTE] o token legado (API_ACCESS_TOKEN, sem papel) recebe fi
 });
 
 // ---------------------------------------------------------------- logs
-test('M13 [INCONSISTENTE] erro 500 em rota autenticada do Painel grava a exceção inteira no log (com o WhatsApp, se o banco o repetir); a resposta ao cliente não leva o dado. O RT-10 só cobre o agendamento público', async () => {
+test('M13 (D-100) erro 500 em rota autenticada do Painel não grava a exceção inteira no log: sem WhatsApp, sem detail e sem a mensagem do banco; só req id, método, rota, status, code e name. 23505 sem tratamento vira 409 genérico', async () => {
   const util = require('util');
   const { SupabaseRepository } = require('../src/repositories/SupabaseRepository');
   const P = SupabaseRepository.prototype;
@@ -523,25 +523,41 @@ test('M13 [INCONSISTENTE] erro 500 em rota autenticada do Painel grava a exceç�
   const linhas = [];
   const w = console.warn; const e = console.error;
   console.warn = (...a) => linhas.push(util.format(...a)); console.error = (...a) => linhas.push(util.format(...a));
-  let r1; let r2; let r3;
+  let r1; let r2; let r3; let r4; let r5;
+  let modo = '500';
   try {
-    // O Postgres repete o valor da chave no detalhe do erro de violação de unicidade (o mesmo caso do RT-10).
+    // O Postgres repete o valor da chave no detalhe do erro (o mesmo caso do RT-10). `detail`/`hint` são os campos do pg.
     P.list = async function (tabela, ...resto) {
-      if (tabela === 'clientes') { const err = new Error(`duplicate key value violates unique constraint "clientes_whatsapp" Key (whatsapp)=(${PII})`); err.details = `Key (empresa_id, whatsapp)=(x, ${PII})`; throw err; }
+      if (tabela === 'clientes') {
+        const err = new Error(`duplicate key value violates unique constraint "clientes_whatsapp" Key (whatsapp)=(${PII})`);
+        err.detail = `Key (empresa_id, whatsapp)=(x, ${PII}) already exists.`; err.hint = `hint ${PII}`; err.details = `Key (empresa_id, whatsapp)=(x, ${PII})`;
+        if (modo === '23505') err.code = '23505';
+        throw err;
+      }
       return original.call(this, tabela, ...resto);
     };
     r1 = await pedir('/insights/retention', { papel: 'recepcao' });
     r2 = await pedir('/painel/resumo', { papel: 'recepcao' });
+    modo = '23505';
+    r4 = await pedir('/insights/retention', { papel: 'recepcao' });
+    // Controle negativo do próprio teste: com o log antigo (objeto inteiro) o mesmo valor apareceria.
+    r5 = util.format('[500] x', Object.assign(new Error(`Key (whatsapp)=(${PII})`), { detail: PII }));
   } finally { P.list = original; r3 = await pedir('/painel/resumo', { papel: 'recepcao' }); console.warn = w; console.error = e; }
   assert.strictEqual(r1.status, 500);
   assert.ok(!r1.raw.includes(PII), 'a resposta ao cliente não leva o dado');
   assert.strictEqual(r2.status, 200, '/painel/resumo devolve ok com a parte em erro');
   assert.ok(!r2.raw.includes(PII));
   const log = linhas.join('\n');
-  assert.ok(log.includes(PII), 'ATUAL: o log contém o WhatsApp (app.js:115 e index.js:1334 passam o erro inteiro ao console.error)');
-  assert.ok(/\[500\] req=\S+ GET \/api\/insights\/retention Error: duplicate key/.test(log), 'linha do 500 com a exceção inteira (mensagem e pilha)');
-  assert.ok(/\(parte do resumo\)/.test(log), 'o /painel/resumo também grava a exceção inteira da parte que falhou');
-  // Controle negativo: restaurado o repositório, o mesmo pedido volta a 200 com a retenção calculada.
+  assert.ok(!log.includes(PII), `o log não pode conter o WhatsApp:\n${log}`);
+  assert.ok(!/duplicate key|Key \(|already exists|hint /.test(log), 'nem a mensagem, nem o detail, nem o hint do banco');
+  assert.ok(/\[500\] req=\S+ GET \/api\/insights\/retention code=sem_codigo name=Error stack=/.test(log), 'linha do 500: req id, método, rota, status, code e name');
+  assert.ok(/\(parte do resumo\) code=sem_codigo name=Error/.test(log), 'o /painel/resumo grava a parte que falhou só pelo resumo');
+  // 23505 sem tratamento: 409 com texto genérico (o log, em aviso, leva só o código do pg).
+  assert.deepStrictEqual([r4.status, r4.corpo.error.code], [409, 'REGISTRO_DUPLICADO']);
+  assert.ok(!r4.raw.includes(PII) && !/duplicate key|Key \(/.test(r4.raw));
+  assert.ok(/\[409\] req=\S+ REGISTRO_DUPLICADO: [^\n]* \(pg 23505\)/.test(log));
+  // Controle negativo: o formato antigo (erro inteiro) conteria o dado; e, restaurado o repositório, o pedido volta a 200.
+  assert.ok(r5.includes(PII), 'controle: o detector enxerga o dado quando o erro entra inteiro');
   assert.strictEqual(r3.status, 200);
   assert.strictEqual(r3.corpo.data.retencao.ok, true);
 });

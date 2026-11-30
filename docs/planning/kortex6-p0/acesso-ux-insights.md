@@ -47,14 +47,14 @@ Execução automática: nenhuma. `executarAcaoCockpit` só navega ou abre folha;
 
 | Sev. | Achado | Prova |
 |---|---|---|
-| MÉDIO | Log 5xx grava a exceção inteira (`app.js:115`, `index.js:1334`). Se o erro do Postgres repete o WhatsApp (ex.: unicidade), o número vai para o log. O RT-10 só cobre o agendamento público. | M13 |
+| MÉDIO → **resolvido (D-100)** | Log 5xx gravava a exceção inteira (`app.js:115`, `index.js:1334`). Se o erro do Postgres repete o WhatsApp (ex.: unicidade), o número vai para o log. O RT-10 só cobre o agendamento público. | M13 |
 | MÉDIO | Token legado (`API_ACCESS_TOKEN`) recebe financeiro e WhatsApp e abre toda a matriz (só `desempenho` o recusa). Já conhecido; desligado em produção. | M12 |
 | MÉDIO | Recepção recebe dinheiro em `/caixa/fechamento` e `/caixa/periodo` (`caixa:conferir` é da operação). Única exceção ao "recepção sem financeiro" do E10; precisa de decisão do dono se o E10 valer ao pé da letra. | M10 |
 | BAIXO | Ordem de "quem chamar" muda com o papel (atraso para recepção, valor × risco para financeiro): o mesmo cartão mostra listas diferentes. | M09 |
 | BAIXO | "Última sincronização": selo sem rótulo, não cobre Cockpit, caixa, ritmo; SW nunca guarda `/api`, então offline não há dado nem indicação. | U09 |
-| BAIXO | RT-13 só reconhece campos `nome, label, icon, code, motivo, descricao, observ`; `titulo`, `porque`, `botao`, `quem` ficam de fora. A varredura estendida está limpa hoje. | U16 |
+| BAIXO → **resolvido (D-100)** | RT-13 só reconhecia campos `nome, label, icon, code, motivo, descricao, observ`; `titulo`, `porque`, `botao`, `quem` ficam de fora. A varredura estendida está limpa hoje. | U16 |
 | BAIXO | Painel sem `aria-live`: faces mudam de "Carregando…" para o valor sem anúncio. | U07 |
-| BAIXO | Seletor de período limita a 92 dias; `/insights/*` aceita 366 (cliente mais restritivo que o servidor, sem teste). | `periodo.js`, `index.js:1256` |
+| BAIXO → **resolvido (D-100)** | Seletor de período limita a 92 dias; `/insights/occupancy` e `/margin` aceitavam 366 (agora 422 `RANGE_TOO_LONG`) (cliente mais restritivo que o servidor, sem teste). | `periodo.js`, `index.js:1256` |
 | INFO | Meta do salão entrega ao profissional `metaCentavos` e `realizadoCentavos` totais (decisão D-027, sem valor por pessoa). | M03 |
 | INFO | Integração só com `relatorios:operacional` recebe o Painel sem WhatsApp nem financeiro; o ramo "sem contato" só é alcançável por integração (nenhum papel humano tem `painel:operacional` sem `clientes:contato`). | M11 |
 
@@ -66,6 +66,6 @@ Reutilizar: `unificar`/`TEMA_DO_ALERTA` (deduplicação), `nivel`+`impactoCentav
 
 ## 5. Exige decisão, migration ou terceiros
 
-- Decisão do dono: caixa para a recepção sob o E10; sanitizar o log 5xx (mudança de código, sem migration).
+- Decisão do dono: caixa para a recepção sob o E10; sanitizar o log 5xx (feito na D-100, sem migration).
 - Migration: só se a P6 guardar preferência no servidor; `localStorage` não precisa. Registro de execução/medição de sucesso de insight exige tabela nova (029+ não autorizada).
 - Fornecedor/contador/jurídico: nada nesta frente. Não verificável localmente: RLS e comportamento em produção.

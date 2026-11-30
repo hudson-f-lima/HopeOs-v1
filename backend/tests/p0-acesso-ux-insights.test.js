@@ -403,8 +403,10 @@ test('U15 nenhuma ação sai sozinha: o Painel e os insights só leem (rotas GET
 
 // ================================================================ C. Governança (seções 21 e 30)
 
-// A varredura RT-13 (backend/tests/redteam-gate.test.js) só olha campos com estes nomes.
-const RT13_CAMPO_LIVRE = /(nome|Nome|label|\.icon|\.code\b|motivo|descricao|observ)/;
+// A varredura RT-13 (backend/tests/redteam-gate.test.js) reconhece, desde a D-100, titulo, porque, botao, quem, rotulo,
+// detalhe e erro além dos campos de cadastro. Esta varredura própria continua valendo como segunda barreira (ela também
+// pega message e whatsapp e olha só os arquivos do Painel).
+const RT13_FONTE = fs.readFileSync(path.join(__dirname, 'redteam-gate.test.js'), 'utf8');
 // Texto do servidor que os templates do Painel interpolam e que o RT-13 não reconhece pelo nome.
 const TEXTO_DO_SERVIDOR = /\b(titulo|porque|botao|rotulo|quem|detalhe|erro|message|whatsapp)\b/;
 function varrerSemEscape(texto) {
@@ -423,11 +425,14 @@ function varrerSemEscape(texto) {
   return achados;
 }
 
-test('U16 escape nos templates do Painel: a varredura estendida (titulo, porque, botao, rotulo, quem, detalhe, erro, WhatsApp) não acha texto do servidor sem escapeHtml; o RT-13 sozinho não enxergaria esses campos', () => {
+test('U16 escape nos templates do Painel: a varredura estendida (titulo, porque, botao, rotulo, quem, detalhe, erro, WhatsApp) não acha texto do servidor sem escapeHtml, e o RT-13 passou a reconhecer esses campos (D-100)', () => {
   for (const arq of ARQUIVOS_PAINEL) assert.deepStrictEqual(varrerSemEscape(ler(arq)), [], arq);
-  // Controle negativo 1: uma linha nova e insegura, com campo que o RT-13 não reconhece, passa no RT-13 e é pega aqui.
+  // O RT-13 (D-100) lista os campos que antes eram ponto cego.
+  const lista = RT13_FONTE.match(/^const CAMPO_LIVRE = (.*);$/m);
+  assert.ok(lista, 'o RT-13 declara CAMPO_LIVRE');
+  for (const campo of ['titulo', 'porque', 'botao', 'quem', 'rotulo', 'detalhe', 'erro']) assert.ok(lista[1].includes(campo), `RT-13 deve reconhecer ${campo}`);
+  // Controle negativo 1: uma linha nova e insegura, com campo de texto do servidor, é pega por esta varredura (uma ocorrência por interpolação).
   const insegura = 'el.innerHTML = `<h4>${a.titulo}</h4><p>${a.porque}</p>`;';
-  assert.ok(!RT13_CAMPO_LIVRE.test('a.titulo') && !RT13_CAMPO_LIVRE.test('a.porque'), 'o RT-13 não casa titulo/porque');
   assert.strictEqual(varrerSemEscape(insegura).length, 2, "uma ocorrência por interpolação (titulo e porque)");
   // Controle negativo 2: a mesma linha escapada, ou com o valor pré-escapado, passa.
   assert.deepStrictEqual(varrerSemEscape('el.innerHTML = `<h4>${escapeHtml(a.titulo)}</h4>`;'), []);
@@ -439,7 +444,7 @@ test('U16 escape nos templates do Painel: a varredura estendida (titulo, porque,
   assert.ok(/const href = digitos\.length >= 8 \? escapeHtml\(waLink\(c\.whatsapp, MENSAGEM_WHATSAPP\(c\.nome\)\)\) : ''/.test(PRECISA));
 });
 
-test('U17 PII em logs do servidor: nenhum console.* das rotas e serviços do Painel interpola nome, WhatsApp, e-mail ou corpo da requisição; o vazamento possível é só pelo objeto de erro (ver M13 no teste da matriz)', () => {
+test('U17 PII em logs do servidor: nenhum console.* das rotas e serviços do Painel interpola nome, WhatsApp, e-mail ou corpo da requisição; o objeto de erro não vai inteiro ao log (D-100; ver M13 no teste da matriz)', () => {
   const dirs = ['backend/src/routes', 'backend/src/services', 'backend/src/middleware', 'backend/src/engines', 'backend/src/repositories'];
   const suspeitos = [];
   const varrer = dir => {
@@ -459,5 +464,9 @@ test('U17 PII em logs do servidor: nenhum console.* das rotas e serviços do Pai
   assert.ok(/console\.(log|warn|error|info)\(/.test(falsa) && /(whatsapp|req\.body)/i.test(falsa));
   // O log HTTP não grava query nem corpo (RT-10 prova); o console de erro 5xx grava o erro inteiro (ver M13).
   assert.ok(/morgan\.token\('url', req => \(req\.originalUrl \|\| req\.url\)\.split\('\?'\)\[0\]\)/.test(ler('backend/src/app.js')));
-  assert.ok(/console\.error\(`\[\$\{statusCode\}\] req=\$\{req\.id\} \$\{req\.method\} \$\{req\.path\}`, err\)/.test(ler('backend/src/app.js')), 'ATUAL: o erro 5xx entra inteiro no log');
+  const appJs = ler('backend/src/app.js');
+  assert.ok(/resumoErroParaLog\(err\)/.test(appJs), 'D-100: o erro 5xx entra no log só pelo resumo (código, nome e pilha)');
+  assert.ok(!/console\.error\([^\n]*,\s*err\)/.test(appJs + ler('backend/src/routes/index.js')), 'D-100: nenhum console.error recebe o objeto de erro inteiro (app.js e routes/index.js)');
+  // Controle negativo: o detector acha a forma antiga.
+  assert.ok(/console\.error\([^\n]*,\s*err\)/.test('console.error(`[500] req=1 GET /x`, err);'));
 });
