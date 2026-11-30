@@ -11,10 +11,11 @@ const { dataValida } = require('./financeiroOps');
 const { addDays, daysBetween } = require('../engines/insights/retention');
 const { FIDELIDADE_JANELA_DIAS } = require('../engines/insights/piloto');
 const { computeDesempenhoSalao } = require('../engines/insights/desempenhoSalao');
-const { computeCockpit } = require('../engines/insights/cockpit');
+const { computeCockpit, recorrencia } = require('../engines/insights/cockpit');
 const { computeComposicaoReceita } = require('../engines/insights/composicaoReceita');
 const { mesesAnteriores } = require('../engines/insights/gamificacao');
 const { computeRitmoDia } = require('../engines/insights/ritmoDia');
+const { computeDinheiroMes } = require('../engines/insights/dinheiroMes');
 const { CAMPOS_AGENDA_PRODUCAO, CAMPOS_COMANDA_PRODUCAO, CAMPOS_ITEM_PRODUCAO } = require('../engines/insights/eventosProducao');
 const { carregarVinculosDeProducao } = require('../repositories/producaoPeriodo');
 const { SupabaseRepository } = require('../repositories/SupabaseRepository');
@@ -145,6 +146,45 @@ router.get('/cockpit/composicao', authorize('painel:financeiro'), async (req, re
     res.json({ ok: true, data: computeComposicaoReceita({
       mes, comandos, estornos, comandoItens, estornoItens, profissionais,
       assinatura: { planos, assinaturas, cobrancas, usos, usosEstornos, formasPagamento, hoje }
+    }) });
+  } catch (err) { next(err); }
+});
+
+// Dinheiro do mês (P1, D-102): série diária do faturamento, realizado acumulado × meta acumulada pela
+// escala, categorias que somam e o que fica ao lado. Só leitura; mês corrente até hoje, mês passado inteiro.
+router.get('/cockpit/dinheiro', authorize('painel:financeiro'), async (req, res, next) => {
+  try {
+    const { hoje } = hojeDoCockpit(req.query);
+    const mes = hoje.slice(0, 7);
+    const inicio = `${mes}-01`;
+    const agoraIso = clock.agora().toISOString();
+    // Tenant só do token; empresa_id de query ou corpo é ignorado.
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    const f = { empresa_id: repo.empresaId };
+    const periodo = { inicio, fim: hoje, ordem: 'id' };
+    const [comandos, estornos, metas, profissionais, empresa, planos, assinaturas, cobrancas, usos, usosEstornos, formasPagamento] = await Promise.all([
+      repo.list('comandos', f, { ...periodo, campos: 'id,data,status,itens_liquidos_centavos' }),
+      repo.list('comanda_estornos', f, { ...periodo, campos: 'id,data,comando_id,itens_centavos' }),
+      repo.list('metas', { ...f, mes }, { campos: 'profissional_id,mes,tipo,valor_alvo' }),
+      repo.list('profissionais', f, { ordem: 'id', campos: 'id,nome,ativo,horario,escala_publicada_em' }),
+      repo.empresaComDisponibilidade(),
+      repo.list('assinatura_planos', f, { ordem: 'id' }),
+      repo.list('assinaturas', f, { ordem: 'id' }),
+      repo.list('assinatura_cobrancas', f, { ordem: 'id' }),
+      repo.list('assinatura_usos', { ...f, tipo: 'coberto' }, { ordem: 'id', campos: 'id,assinatura_id,ciclo_inicio,tipo,profissional_id' }),
+      repo.list('assinatura_usos_estornos', f, { ordem: 'id', campos: 'id,uso_id' }),
+      repo.list('formas_pagamento', f, { campos: 'code,taxa_pct,taxa_fixa_centavos,dias_recebimento' })
+    ]);
+    // O estorno do mês pode ser de uma venda anterior: o item estornado vem da venda original.
+    const [comandoItens, estornoItens] = await Promise.all([
+      repo.listDasComandas('comando_itens', comandos.map(c => c.id), 'id,comando_id,tipo,valor_liquido_centavos'),
+      repo.listDasComandas('comanda_estorno_itens', estornos.map(e => e.comando_id), 'estorno_id,comando_item_id,valor_liquido_centavos')
+    ]);
+    const mesCorrente = mes === agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data.slice(0, 7);
+    res.json({ ok: true, data: computeDinheiroMes({
+      mes, ate: hoje, mesCorrente, geradoEm: agoraIso, comandos, estornos, comandoItens, estornoItens, metas, profissionais, empresa: empresa || {},
+      assinatura: { planos, assinaturas, cobrancas, usos, usosEstornos, formasPagamento, hoje },
+      recorrencia: mesCorrente ? recorrencia({ assinaturas, planos, cobrancas }, mes, hoje) : null
     }) });
   } catch (err) { next(err); }
 });

@@ -28,6 +28,7 @@ import { initComandas, abrirComandas } from './ui/comandas.js';
 import { initDashboard, atualizarDashboard } from './ui/dashboard.js';
 import { initCockpit, atualizarCockpit } from './ui/cockpit.js';
 import { initPainelComposicao } from './ui/painelComposicao.js';
+import { initPainelDinheiro } from './ui/painelDinheiro.js';
 import { initPainelPrecisa } from './ui/painelPrecisa.js';
 import { initPainelPeriodo } from './ui/painelPeriodo.js';
 import { initPainelSobDemanda } from './ui/painelSobDemanda.js';
@@ -642,6 +643,7 @@ async function init() {
   initCockpit();
   initPainelBento();
   initPainelComposicao();
+  initPainelDinheiro();
   initPainelPrecisa();
   initPainelPeriodo();
   initPainelSobDemanda();

@@ -1,5 +1,11 @@
 # Changelog
 
+## Dinheiro do mês: realizado contra a meta acumulada (D-102)
+- Na folha Dinheiro do Painel, um bloco novo mostra quanto o salão faturou no mês contra quanto já devia ter faturado para bater a meta, com um gráfico de duas linhas: o realizado (linha cheia) e a meta acumulada (tracejada).
+- A meta acumulada anda pelos minutos de trabalho de cada dia, pela escala: um dia com mais gente trabalhando pesa mais; domingo fechado não anda.
+- Abaixo: o que soma o faturamento (serviços, produtos e estornos) e o que fica ao lado sem somar (assinaturas recebidas, assinaturas ativas, pacotes e taxa do cliente, estes dois "indisponível" com o motivo).
+- "Ver dia a dia" abre a tabela de cada dia. "Atualizado às HH:MM" diz a hora da leitura.
+- Só para a gestão. Carrega quando a folha abre. Sem migration.
 ## Uma meta do salão e uma parte do salão (D-101)
 - A meta do salão é uma só nas metas, no Cockpit e no ritmo do dia: soma das metas de faturamento e de produtos de toda a equipe, contra tudo o que o salão vendeu (serviços e produtos). Na fixture da P0, as três telas mostram 56,3% (antes 30%, 56,3% e 90.000 de 160.000).
 - As metas de cada profissional não mudam: faturamento mede serviços e produtos mede produtos.
