@@ -28,36 +28,36 @@ test('Composição conserva os centavos registrados e faz cada barra começar no
   assert.deepEqual(limites(modelo), [0, 12000]);
 });
 
+// D-101: a parte do salão segue os itens; a taxa da gorjeta devolvida é informada à parte (tabela), não é parcela.
 test('Venda estornada mantém as taxas registradas e pode deixar a parte do salão negativa', async () => {
   const { modeloComposicao } = await modulo;
   const modelo = modeloComposicao({
     faturamentoCentavos: 0, comissoesCentavos: 0, taxasItensCentavos: 300,
-    custoProdutosVendidosCentavos: 0, parteSalaoCentavos: -350,
-    diferencaConciliacaoCentavos: 50, taxaGorjetaEstornadaCentavos: 50, outraDiferencaCentavos: 0
+    custoProdutosVendidosCentavos: 0, parteSalaoCentavos: -300,
+    diferencaConciliacaoCentavos: 0, taxaGorjetaEstornadaCentavos: 50, outraDiferencaCentavos: 0
   });
-  assert.deepEqual(trajetoria(modelo).slice(-4), [
+  assert.deepEqual(trajetoria(modelo).slice(-3), [
     ['taxas', 0, -300],
     ['custo', -300, -300],
-    ['taxaGorjeta', -300, -350],
-    ['parteSalao', 0, -350]
+    ['parteSalao', 0, -300]
   ]);
-  assert.deepEqual(limites(modelo), [-350, 0]);
+  assert.ok(!modelo.linhas.some(l => l.id === 'taxaGorjeta'), 'a taxa da gorjeta fica fora da ponte');
+  assert.deepEqual(limites(modelo), [-300, 0]);
 });
 
 test('Comissão líquida negativa acresce ao saldo em período com apenas estorno', async () => {
   const { modeloComposicao } = await modulo;
   const modelo = modeloComposicao({
     faturamentoCentavos: -10000, comissoesCentavos: -4000, taxasItensCentavos: 0,
-    custoProdutosVendidosCentavos: 0, parteSalaoCentavos: -6050,
-    diferencaConciliacaoCentavos: 50, taxaGorjetaEstornadaCentavos: 50, outraDiferencaCentavos: 0
+    custoProdutosVendidosCentavos: 0, parteSalaoCentavos: -6000,
+    diferencaConciliacaoCentavos: 0, taxaGorjetaEstornadaCentavos: 50, outraDiferencaCentavos: 0
   });
   assert.deepEqual(trajetoria(modelo), [
     ['faturamento', 0, -10000],
     ['comissoes', -10000, -6000],
     ['taxas', -6000, -6000],
     ['custo', -6000, -6000],
-    ['taxaGorjeta', -6000, -6050],
-    ['parteSalao', 0, -6050]
+    ['parteSalao', 0, -6000]
   ]);
   assert.equal(modelo.linhas[1].tipo, 'acrescimo');
   assert.deepEqual(limites(modelo), [-10000, 0]);
@@ -78,14 +78,14 @@ test('Escala inclui saldo intermediário negativo com faturamento e parte do sal
   assert.deepEqual(limites(modelo), [-60, 40]);
 });
 
-test('Taxa de gorjeta e diferença sem causa permanecem visíveis mesmo quando se anulam', async () => {
+test('Diferença sem causa continua visível; a taxa da gorjeta não a compensa (D-101)', async () => {
   const { modeloComposicao } = await modulo;
-  const modelo = modeloComposicao({ ...periodo, taxaGorjetaEstornadaCentavos: 50, outraDiferencaCentavos: -50 });
-  assert.deepEqual(trajetoria(modelo).slice(-3), [
-    ['taxaGorjeta', 7900, 7850],
-    ['outraDiferenca', 7850, 7900],
-    ['parteSalao', 0, 7900]
+  const modelo = modeloComposicao({ ...periodo, parteSalaoCentavos: 7950, diferencaConciliacaoCentavos: -50, taxaGorjetaEstornadaCentavos: 50, outraDiferencaCentavos: -50 });
+  assert.deepEqual(trajetoria(modelo).slice(-2), [
+    ['outraDiferenca', 7900, 7950],
+    ['parteSalao', 0, 7950]
   ]);
+  assert.equal(modeloComposicao({ ...periodo, taxaGorjetaEstornadaCentavos: 50, outraDiferencaCentavos: -50 }), null, 'a diferença sem causa tem de ser a diferença registrada');
 });
 
 test('Contrato legado usa a diferença registrada sem atribuir uma causa', async () => {
@@ -106,8 +106,8 @@ test('Valores zerados são válidos e faturamento zerado por si só preserva out
   assert.deepEqual(limites(modelo), [0, 0]);
   assert.ok(modelo.linhas.every(linha => linha.inicioCentavos === 0 && linha.fimCentavos === 0));
 
-  const comAjuste = modeloComposicao({ ...zeros, taxaGorjetaEstornadaCentavos: 50, outraDiferencaCentavos: -50 });
-  assert.deepEqual(limites(comAjuste), [-50, 0]);
+  const comAjuste = modeloComposicao({ ...zeros, parteSalaoCentavos: 50, diferencaConciliacaoCentavos: -50, outraDiferencaCentavos: -50 });
+  assert.deepEqual(limites(comAjuste), [0, 50]);
 });
 
 test('Valores ausentes ou contraditórios deixam o gráfico indisponível', async () => {
@@ -120,5 +120,6 @@ test('Valores ausentes ou contraditórios deixam o gráfico indisponível', asyn
     assert.equal(renderGraficoComposicao(incompleto), null);
   }
   assert.equal(modeloComposicao({ ...periodo, parteSalaoCentavos: 7899 }), null, 'parte do salão vem do backend');
-  assert.equal(modeloComposicao({ ...periodo, taxaGorjetaEstornadaCentavos: 50 }), null, 'parcelas têm de fechar com a diferença registrada');
+  assert.equal(modeloComposicao({ ...periodo, outraDiferencaCentavos: 50 }), null, 'parcelas têm de fechar com a diferença registrada');
+  assert.notEqual(modeloComposicao({ ...periodo, taxaGorjetaEstornadaCentavos: 50 }), null, 'a taxa da gorjeta informada não entra na conta (D-101)');
 });

@@ -8,6 +8,9 @@ import { escapeHtml, centsToBRL } from '../utils.js';
 import { reaisParaCentavos } from './caixa.js';
 
 const el = id => document.getElementById(id);
+// Meta do salão (D-101): percentual com uma casa, vírgula decimal.
+const pctSalao = v => String(v).replace('.', ',') + '%';
+const NOTA_META_SALAO = '<p class="body-sm text-tertiary" data-meta-salao-nota style="margin:4px 0 0;">Soma das metas de faturamento e de produtos da equipe contra tudo o que o salão vendeu. Desde a D-101 (29/11) entram os produtos: o percentual de meses passados pode ter mudado.</p>';
 const gestao = () => sessionPode('metas:definir');
 const ROTULO = { faturamento: 'Faturamento em serviços', atendimentos: 'Atendimentos', produtos: 'Venda de produtos' };
 const valor = (tipo, v) => (tipo === 'atendimentos' ? String(v) : centsToBRL(v));
@@ -33,8 +36,8 @@ async function atualizarMetaSalao(mes) {
     if (!m.temMetas) { bloco.classList.add('hidden'); bloco.innerHTML = ''; return; }
     const pct = Math.min(100, Math.max(0, m.percentual));
     bloco.innerHTML = m.reconhecida
-      ? `<div class="meta-salao-selo"><span aria-hidden="true">★</span> Meta do salão atingida neste mês</div><p class="body-sm text-tertiary" style="margin:4px 0 0;">${centsToBRL(m.realizadoCentavos)} de ${centsToBRL(m.metaCentavos)} em serviços.</p>`
-      : `<div class="body-sm"><b>Meta do salão:</b> ${m.percentual}% (${centsToBRL(m.realizadoCentavos)} de ${centsToBRL(m.metaCentavos)} em serviços)</div><progress max="100" value="${pct}" aria-label="Meta do salão: ${m.percentual}%"></progress>`;
+      ? `<div class="meta-salao-selo"><span aria-hidden="true">★</span> Meta do salão atingida neste mês</div><p class="body-sm text-tertiary" style="margin:4px 0 0;">${centsToBRL(m.realizadoCentavos)} de ${centsToBRL(m.metaCentavos)} em serviços e produtos.</p>${NOTA_META_SALAO}`
+      : `<div class="body-sm"><b>Meta do salão:</b> ${pctSalao(m.percentual)} (${centsToBRL(m.realizadoCentavos)} de ${centsToBRL(m.metaCentavos)} em serviços e produtos)</div><progress max="100" value="${pct}" aria-label="Meta do salão: ${pctSalao(m.percentual)}"></progress>${NOTA_META_SALAO}`;
     bloco.classList.remove('hidden');
   } catch (_) {
     bloco.classList.add('hidden'); bloco.innerHTML = '';

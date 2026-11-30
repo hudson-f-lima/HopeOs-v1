@@ -105,10 +105,10 @@ test('H05 profissional só vê os próprios ganhos: o id da colega na query é i
   assert.equal((await get('/api/relatorios/servicos-prestados?mes=2026-11', 'h.prof.s')).status, 403);
 });
 
-test('H06 rota = motor puro: desempenho de novembro fecha a ponte com diferença 15; cota-parte do salão 4.256 na mesma janela', async () => {
+test('H06 rota = motor puro: desempenho de novembro fecha a ponte em zero com parte do salão 4.256, a mesma da cota-parte (D-101)', async () => {
   const d = (await get('/api/cockpit/desempenho?inicio=2026-11-01&fim=2026-11-29')).data.data.resultadoFinanceiro;
-  assert.deepEqual([d.faturamentoCentavos, d.parteSalaoCentavos, d.comissoesCentavos, d.taxasItensCentavos, d.custoProdutosVendidosCentavos, d.diferencaConciliacaoCentavos, d.outraDiferencaCentavos],
-    [11000, 4241, 3766, 578, 2400, 15, 0]);
+  assert.deepEqual([d.faturamentoCentavos, d.parteSalaoCentavos, d.comissoesCentavos, d.taxasItensCentavos, d.custoProdutosVendidosCentavos, d.diferencaConciliacaoCentavos, d.outraDiferencaCentavos, d.taxaGorjetaEstornadaCentavos],
+    [11000, 4256, 3766, 578, 2400, 0, 0, 15]);
   const c = (await get('/api/relatorios/cota-parte?mes=2026-11')).data.data;
   assert.equal(c.cotaParteSalaoCentavos, 4256);
 });

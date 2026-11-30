@@ -138,10 +138,15 @@ const abrirGanhos = async (p, origem) => { await p.click(origem); await p.click(
   // ---- Meta do salão (D-027): reconhecimento sem valor ----
   const mesAtual = hojeSP.slice(0, 7);
   const aberto = async pg => { await pg.dispatchEvent('#ganhosMes', 'change'); await pg.waitForTimeout(700); };
+  // D-101: a meta do salão conta tudo o que o salão vendeu (serviços + produtos de todos). Para o cenário
+  // "ainda não batida", o colega recebe uma meta de produtos de R$ 1.000,00, retirada logo depois.
+  const metaColega = valorAlvo => a.evaluate(async ({ id, mes, valorAlvo }) => { const { api } = await import('/js/api.js'); await api('/metas', { method: 'PUT', body: { profissionalId: id, mes, tipo: 'produtos', valorAlvo } }); }, { id: outro.id, mes: mesAtual, valorAlvo });
+  await metaColega(100000);
   await aberto(a);
   confere('gestão: bloco "Meta do salão" aparece com percentual', /Meta do salão:/.test(await a.textContent('[data-meta-salao-equipe]')) && !(await a.isVisible('[data-meta-salao-equipe] .meta-salao-selo')), (await a.textContent('[data-meta-salao-equipe]')).replace(/\s+/g, ' ').trim());
   // Baixa a meta da Ana para o que ela já fez no mês: o salão passa a ter a meta batida.
   const meta = await a.evaluate(async ({ id, mes }) => { const { api } = await import('/js/api.js'); try { await api('/metas', { method: 'PUT', body: { profissionalId: id, mes, tipo: 'faturamento', valorAlvo: 4000 } }); return { ok: true }; } catch (e) { return { ok: false, erro: e.message }; } }, { id: ana.id, mes: mesAtual });
+  await metaColega(null);
   confere('meta de teste baixada para o realizado da Ana', meta.ok === true, JSON.stringify(meta.erro));
   await abrirGanhos(a, '#navGestao'); await a.waitForSelector('[data-meta-salao-equipe] .meta-salao-selo', { timeout: 8000 }).catch(() => {});
   confere('gestão: meta do salão atingida aparece como reconhecimento no topo da equipe', await a.isVisible('[data-meta-salao-equipe] .meta-salao-selo') && !(await a.isVisible('#metaSalaoBloco')));
