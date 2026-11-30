@@ -36,6 +36,28 @@ function financeiroDoIntervalo({ comandos, estornos, estornoItens }, de, ate) {
   return { receita, receitaEmpresa, recebido, taxas, comandas: cs.length };
 }
 
+// Cascata financeira do período (D-070, D-101; fonte única desde a D-105): do faturamento à parte do salão.
+//   parte do salão = faturamento − comissões − taxas dos itens (salão) − custo dos produtos − diferença.
+// A parte do salão já é líquida de comissão, taxa e custo: quem usa esta cascata não deduz de novo (E05).
+// A taxa da gorjeta devolvida é linha explicada, fora da parte do salão (R-08); a das gorjetas vendidas é
+// paga pelo profissional. Com o ledger íntegro a diferença é zero; o que sobrar é "conferir", nunca custo.
+function cascataFinanceira({ comandos, estornos, estornoItens }, de, ate) {
+  const vendas = (comandos || []).filter(isClosedCommand).filter(dentro(de, ate));
+  const devolucoes = (estornos || []).filter(dentro(de, ate));
+  const { receita: faturamentoCentavos, receitaEmpresa: parteSalaoCentavos } = financeiroDoIntervalo({ comandos: vendas, estornos: devolucoes, estornoItens: estornoItens || [] }, de, ate);
+  const comissoesCentavos = soma(vendas, 'total_comissao_centavos') - soma(devolucoes, 'comissao_centavos');
+  const taxasItensCentavos = soma(vendas, 'taxa_servico_centavos');
+  const custoProdutosVendidosCentavos = soma(vendas, 'total_custo_produtos_centavos');
+  const diferencaConciliacaoCentavos = faturamentoCentavos - parteSalaoCentavos - comissoesCentavos - taxasItensCentavos - custoProdutosVendidosCentavos;
+  const taxaGorjetaEstornadaCentavos = devolucoes.reduce((s, e) =>
+    s + (Number(e.gorjeta_bruta_centavos) || 0) - (Number(e.gorjeta_liquida_centavos) || 0), 0);
+  return {
+    faturamentoCentavos, parteSalaoCentavos, comissoesCentavos, taxasItensCentavos, custoProdutosVendidosCentavos, diferencaConciliacaoCentavos,
+    taxaGorjetaEstornadaCentavos, outraDiferencaCentavos: diferencaConciliacaoCentavos,
+    taxaGorjetasVendasCentavos: soma(vendas, 'taxa_gorjeta_centavos'), recebidoCentavos: financeiroDoIntervalo({ comandos: vendas, estornos: devolucoes }, de, ate).recebido
+  };
+}
+
 // Ticket da coorte: só as vendas do período e os estornos DELAS. Estorno de venda de um período
 // anterior não mexe no ticket deste; aparece à parte (estornosVendasAnterioresCentavos).
 function ticketDoPeriodo({ comandos, estornos }, de, ate) {
@@ -77,4 +99,4 @@ function metaDoSalao({ metas, comandos, estornos }, mes, ate) {
   };
 }
 
-module.exports = { financeiroDoIntervalo, parteSalaoEstornadaDosItens, metaDoSalao, TIPOS_META_SALAO, ticketDoPeriodo, ocupacaoDoPeriodo, ocupacaoPorProfissionalDia, somarOcupacao };
+module.exports = { financeiroDoIntervalo, cascataFinanceira, parteSalaoEstornadaDosItens, metaDoSalao, TIPOS_META_SALAO, ticketDoPeriodo, ocupacaoDoPeriodo, ocupacaoPorProfissionalDia, somarOcupacao };

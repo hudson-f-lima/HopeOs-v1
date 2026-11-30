@@ -1,5 +1,12 @@
 # Changelog
 
+## Saúde financeira do mês (D-105)
+- Na folha Dinheiro do Painel, um bloco novo mostra o caminho do faturamento até a contribuição antes de despesas: faturamento das comandas, comissões, taxas pagas pelo salão, custo dos produtos, parte do salão, assinaturas recebidas e comissão das assinaturas.
+- A parte do salão é a mesma do Desempenho do salão: nada é descontado duas vezes.
+- A assinatura entra pela cobrança paga no mês, com a taxa e a comissão dela. Enquanto o ciclo está aberto, a comissão aparece como "provisório".
+- Despesas, tributos e resultado (lucro) aparecem como "indisponível", com o motivo: o sistema não tem cadastro de despesas, e tributos dependem do contador.
+- As taxas aparecem separadas por quem paga (salão ou profissional). O dinheiro recebido aparece à parte, com o aviso de que não é lucro.
+- Só para a gestão. Carrega quando a folha abre. Sem migration.
 ## Histórico das metas e dia de corte (D-104, migration 030)
 - Toda mudança de meta fica registrada: quem mudou, quando, de quanto para quanto e por quê. O registro não pode ser editado nem apagado.
 - Depois do dia de corte (padrão dia 10, configurável pela gestão de 1 a 28), mudar a meta do mês atual exige um motivo.

@@ -16,6 +16,7 @@ const { computeComposicaoReceita } = require('../engines/insights/composicaoRece
 const { mesesAnteriores } = require('../engines/insights/gamificacao');
 const { computeRitmoDia } = require('../engines/insights/ritmoDia');
 const { computeDinheiroMes } = require('../engines/insights/dinheiroMes');
+const { computeSaudeFinanceira } = require('../engines/insights/saudeFinanceira');
 const { CAMPOS_AGENDA_PRODUCAO, CAMPOS_COMANDA_PRODUCAO, CAMPOS_ITEM_PRODUCAO } = require('../engines/insights/eventosProducao');
 const { carregarVinculosDeProducao } = require('../repositories/producaoPeriodo');
 const { SupabaseRepository } = require('../repositories/SupabaseRepository');
@@ -186,6 +187,37 @@ router.get('/cockpit/dinheiro', authorize('painel:financeiro'), async (req, res,
       assinatura: { planos, assinaturas, cobrancas, usos, usosEstornos, formasPagamento, hoje },
       recorrencia: mesCorrente ? recorrencia({ assinaturas, planos, cobrancas }, mes, hoje) : null
     }) });
+  } catch (err) { next(err); }
+});
+
+// Saúde financeira do mês (P2, D-105): do faturamento à contribuição antes de despesas, com a assinatura
+// pela cobrança paga, taxas por pagador e despesas/tributos indisponíveis. Só leitura.
+router.get('/cockpit/saude', authorize('painel:financeiro'), async (req, res, next) => {
+  try {
+    const { hoje } = hojeDoCockpit(req.query);
+    const inicio = `${hoje.slice(0, 7)}-01`;
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    const f = { empresa_id: repo.empresaId };
+    const periodo = { inicio, fim: hoje, ordem: 'id' };
+    const [comandos, estornos, planos, assinaturas, cobrancas, usos, usosEstornos, formasPagamento] = await Promise.all([
+      repo.list('comandos', f, { ...periodo, campos: 'id,data,status,itens_liquidos_centavos,receita_empresa_centavos,total_comissao_centavos,taxa_servico_centavos,taxa_gorjeta_centavos,total_custo_produtos_centavos,total_recebido_centavos' }),
+      repo.list('comanda_estornos', f, { ...periodo, campos: 'id,data,comando_id,itens_centavos,comissao_centavos,reembolso_centavos,gorjeta_bruta_centavos,gorjeta_liquida_centavos' }),
+      repo.list('assinatura_planos', f, { ordem: 'id', campos: 'id,nome,periodicidade,comissao_regra,comissao_percentual,comissao_fixa_centavos' }),
+      repo.list('assinaturas', f, { ordem: 'id', campos: 'id,plano_id,cliente_id,inicio' }),
+      repo.list('assinatura_cobrancas', { ...f, estado: 'paga' }, { ordem: 'id', campos: 'id,assinatura_id,ciclo_inicio,estado,pago_em,valor_centavos,forma,comissao_regra,comissao_percentual,comissao_fixa_centavos,taxa_pct,taxa_fixa_centavos,regra_origem' }),
+      repo.list('assinatura_usos', { ...f, tipo: 'coberto' }, { ordem: 'id', campos: 'id,assinatura_id,ciclo_inicio,tipo,profissional_id,comando_id,comando_item_id,valor_tabela_centavos' }),
+      repo.list('assinatura_usos_estornos', f, { ordem: 'id', campos: 'id,uso_id' }),
+      repo.list('formas_pagamento', f, { campos: 'code,taxa_pct,taxa_fixa_centavos,dias_recebimento' })
+    ]);
+    // O item estornado vem do estorno; o % de comissão do item (regra "tabela" da assinatura) vem do item do uso.
+    const [estornoItens, itensDosUsos] = await Promise.all([
+      repo.listDasComandas('comanda_estorno_itens', estornos.map(e => e.comando_id), 'estorno_id,comando_item_id,receita_empresa_centavos'),
+      repo.listDasComandas('comando_itens', [...new Set(usos.map(u => u.comando_id).filter(Boolean))], 'id,comando_id,comissao_pct')
+    ]);
+    res.json({ ok: true, data: { mes: hoje.slice(0, 7), ...computeSaudeFinanceira({
+      de: inicio, ate: hoje, comandos, estornos, estornoItens,
+      assinatura: { planos, assinaturas, cobrancas, usos, usosEstornos, formasPagamento, comandoItens: itensDosUsos, hoje }
+    }) } });
   } catch (err) { next(err); }
 });
 

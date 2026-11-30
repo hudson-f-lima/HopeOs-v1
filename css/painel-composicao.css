@@ -78,3 +78,10 @@
 .din-tabela th,.din-tabela td{padding:6px 4px;text-align:right;border-top:1px solid var(--border-light);}
 .din-tabela th[scope=row],.din-tabela thead th:first-child{text-align:left;}
 .din-atualizado{margin-top:10px;}
+
+/* P2 (D-105): saúde financeira. Subtotal e total em negrito; indisponível em itálico com o motivo. */
+.saude-cascata .saude-subtotal,.saude-cascata .saude-total{font-weight:700;}
+.saude-cascata .saude-total{border-top:2px solid var(--text-primary);}
+.saude-cascata .saude-deducao b{color:var(--text-secondary);}
+.saude-indisp{font-style:italic;font-weight:600;color:var(--text-secondary);}
+.saude-prov{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;font-size:11px;font-weight:700;color:var(--text-secondary);border:1px solid var(--border);vertical-align:middle;}
