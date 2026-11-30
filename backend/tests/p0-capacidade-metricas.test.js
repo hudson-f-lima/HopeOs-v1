@@ -18,6 +18,7 @@ const { ocupacaoDoPeriodo, ocupacaoPorProfissionalDia, somarOcupacao } = require
 const occupancy = require('../src/engines/insights/occupancy');
 const { computeCockpit } = require('../src/engines/insights/cockpit');
 const { computeDesempenhoSalao } = require('../src/engines/insights/desempenhoSalao');
+const { criarEscalaHistorica } = require('../src/engines/escalaHistorica');
 const { marcadoresDoDia } = require('../src/engines/MarcadoresAgendaEngine');
 
 const SEG = '2026-11-23';
@@ -120,12 +121,16 @@ test('C03b capacidade zero sem produção, sem profissionais e lista vazia: tudo
   assert.ok(finito(vazio) && finito(soma));
 });
 
-test('C03c [INCONSISTENTE] capacidadeHistoricaEstimada é constante: vale true até com lista vazia e para um período sem passado', () => {
-  // O sinalizador deveria dizer "esta capacidade foi reconstruída com a escala de hoje". Hoje ele é `true`
-  // sempre (ocupacaoRealizada.js: somarOcupacao), inclusive sem nenhuma linha. Não distingue cobertura.
-  assert.equal(somarOcupacao([]).capacidadeHistoricaEstimada, true);
+test('C03c capacidadeHistoricaEstimada mede a cobertura (D-107): estimada sem a trilha, provada com ela', () => {
+  // Antes era `true` sempre. Agora: verdadeiro quando algum dia com capacidade usou escala sem prova da trilha.
   const empresa = escala(faixa(null, '09:00', '10:00', 2), faixa('p', '09:00', '10:00', 2));
-  assert.equal(ocupacaoDoPeriodo(entrada([], empresa), TER, TER).capacidadeHistoricaEstimada, true);
+  const sem = ocupacaoDoPeriodo(entrada([], empresa), TER, TER);
+  assert.deepEqual([sem.capacidadeHistoricaEstimada, sem.coberturaEscala.estimados], [true, 1], 'sem trilha: estimada');
+  const h = criarEscalaHistorica({ semanal: empresa.disponibilidade.semanal, eventos: [{ acao: 'excecao_criar', created_at: '2026-11-01T12:00:00Z' }], fuso: 'America/Sao_Paulo' });
+  const com = ocupacaoDoPeriodo(entrada([], { ...empresa, disponibilidade: { ...empresa.disponibilidade, historico: h } }), TER, TER);
+  assert.deepEqual([com.capacidadeHistoricaEstimada, com.coberturaEscala.reconstruidos], [false, 1], 'data coberta pela trilha: provada');
+  // Lista vazia: nenhum dia com capacidade, nada estimado.
+  assert.equal(somarOcupacao([]).capacidadeHistoricaEstimada, false);
 });
 
 test('C03d Cockpit: capacidade zero vira nulo na equipe, no dia da semana e no resumo do mês', () => {
@@ -218,7 +223,7 @@ test('C04c profissional inativo não entra na previsão, nem no numerador nem no
 // 4. Escala atual aplicada ao passado (reconstrução histórica)
 // ---------------------------------------------------------------------------------------------
 
-test('C05 [INCONSISTENTE] período passado usa a escala de HOJE: mudar a escala muda a ocupação de uma data já encerrada', () => {
+test('C05 sem a trilha, o período passado usa a escala de HOJE; com a trilha (D-107), a escala da época', () => {
   // 02/11 (segunda): execução 09:00–10:00. Quando aconteceu, a escala era 09:00–10:00 (100%).
   // Hoje a escala semanal é 09:00–12:00. O motor só recebe UMA fotografia: a mesma data passa a dar 60 ÷ 180.
   const passado = [exec('a1', '2026-11-02', '09:00', 60)];
@@ -228,6 +233,15 @@ test('C05 [INCONSISTENTE] período passado usa a escala de HOJE: mudar a escala 
   assert.deepEqual([hoje.minutosDisponiveis, hoje.ocupacaoRealizadaPct], [180, 33.3]);
   // Não existe parâmetro de vigência: a assinatura aceita só (entrada, de, ate).
   assert.equal(ocupacaoDoPeriodo.length, 3);
+  // D-107: com a trilha (a escala de "p" passou de 09–10 para 09–12 em 10/11), 02/11 volta a dar 60 min e 100%.
+  const atual = escala(faixa(null, '09:00', '12:00'), faixa('p', '09:00', '12:00'));
+  const h = criarEscalaHistorica({ semanal: atual.disponibilidade.semanal, fuso: 'America/Sao_Paulo', eventos: [
+    { acao: 'excecao_criar', created_at: '2026-10-20T12:00:00Z' },
+    { acao: 'semanal_definir', profissional_id: 'p', created_at: '2026-11-10T12:00:00Z', antes: [{ diaSemana: 1, inicio: '09:00', fim: '10:00' }] },
+    { acao: 'semanal_definir', profissional_id: null, created_at: '2026-11-10T12:00:00Z', antes: [{ diaSemana: 1, inicio: '09:00', fim: '10:00' }] }
+  ] });
+  const comTrilha = ocupacaoDoPeriodo(entrada(passado, { ...atual, disponibilidade: { ...atual.disponibilidade, historico: h } }), '2026-11-02', '2026-11-02');
+  assert.deepEqual([comTrilha.minutosDisponiveis, comTrilha.ocupacaoRealizadaPct, comTrilha.capacidadeHistoricaEstimada], [60, 100, false]);
 });
 
 test('C05b [INCONSISTENTE] profissional admitido depois do período recebe capacidade retroativa (escala_publicada_em e created_at são ignorados)', () => {
@@ -288,14 +302,13 @@ test('C07 [INCONSISTENTE] `ocupacaoPct` significa preenchimento por execução e
 // 6. Capacity Yield (E07, seções 22 e 23): denominador e contribuição
 // ---------------------------------------------------------------------------------------------
 
-test('C08 não existe Capacity Yield nem contribuição por hora: nenhum campo nas respostas do Cockpit e do Desempenho', () => {
-  const c = computeCockpit({ hoje: TER, minutoAtual: 600, empresa: escala(faixa(null, '09:00', '10:00', 1)), profissionais: [prof('p')] });
+test('C08 contribuição por hora disponível existe no Desempenho, experimental e com o denominador do período (D-107)', () => {
   const d = computeDesempenhoSalao({ inicio: SEG, fim: SEG, comandos: [], comandoItens: [], estornos: [], estornoItens: [], agendamentos: [], profissionais: [prof('p')], empresa: escala(faixa(null, '09:00', '10:00', 1), faixa('p', '09:00', '10:00', 1)) });
-  const chaves = obj => JSON.stringify(Object.keys(obj)) + JSON.stringify(Object.keys(obj.resultadoFinanceiro || {}));
-  const todas = [chaves(c), chaves(c.faturamento), chaves(c.margem), chaves(c.simulador), chaves(d)].join(' ').toLowerCase();
-  assert.ok(!/yield|contribuic|contribuição|horasdisponiveis|receitaporhora/.test(todas), 'nenhum nome de campo de rendimento por capacidade');
-  // O denominador existe em minutos (÷ 60 = horas disponíveis) no mesmo objeto do período.
   assert.equal(d.minutosDisponiveis, 60);
+  assert.deepEqual([d.contribuicaoPorHoraDisponivel.experimental, d.contribuicaoPorHoraDisponivel.horasDisponiveis, d.contribuicaoPorHoraDisponivel.centavosPorHora], [true, 1, 0]);
+  // O Cockpit continua sem esse campo (o simulador segue por minuto realizado, I-07).
+  const c = computeCockpit({ hoje: TER, minutoAtual: 600, empresa: escala(faixa(null, '09:00', '10:00', 1)), profissionais: [prof('p')] });
+  assert.ok(!/contribuicaoporhora/.test(JSON.stringify(Object.keys(c.simulador)).toLowerCase()));
 });
 
 test('C08b a aproximação mais próxima é parteSalaoServicosPorHoraCentavos: cota-parte do salão em serviços × 60 ÷ minutos disponíveis', () => {

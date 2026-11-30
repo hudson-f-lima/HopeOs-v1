@@ -28,7 +28,8 @@ class InsightsService {
       this.repo.list('profissionais', filtro, { ordem: 'id', campos: 'id,nome,ativo,horario,escala_publicada_em' }),
       this.repo.empresaComDisponibilidade()
     ]);
-    const empresa = config || {};
+    // D-107: só quem mede dias passados reconstrói a escala pela trilha; a previsão (futuro) usa a de hoje.
+    const empresa = (dataFrom <= fimRealizado ? await this.repo.anexarEscalaHistorica(config) : config) || {};
     let agendamentos = agenda;
     let realizadas = [];
     if (dataFrom <= fimRealizado) {

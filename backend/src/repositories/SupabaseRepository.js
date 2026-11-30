@@ -310,6 +310,21 @@ class SupabaseRepository {
     }
   }
 
+  // P4 (D-107): a empresa com a disponibilidade e a escala histórica (trilha disponibilidade_eventos). Usado
+  // só por quem mede capacidade de dias passados (ocupação, Cockpit, Desempenho). Sem a trilha: como antes.
+  async empresaComEscalaHistorica() {
+    return this.anexarEscalaHistorica(await this.empresaComDisponibilidade());
+  }
+
+  async anexarEscalaHistorica(empresa) {
+    if (!empresa || !empresa.disponibilidade) return empresa;
+    const eventos = await this.list('disponibilidade_eventos', { empresa_id: this.empresaId }, { campos: 'acao,profissional_id,created_at,antes' }).catch(() => []);
+    const { criarEscalaHistorica } = require('../engines/escalaHistorica');
+    const { env } = require('../config/env');
+    const historico = criarEscalaHistorica({ semanal: empresa.disponibilidade.semanal, eventos, fuso: env.APP_TIMEZONE, empresaId: this.empresaId });
+    return { ...empresa, disponibilidade: { ...empresa.disponibilidade, historico } };
+  }
+
   // Link público (016, D-037): a empresa dona do slug, sem contexto de tenant. Só id e
   // liga/desliga; o slug chega já validado pelo formato. Nunca devolve mais de uma linha
   // (índice único), e um slug vazio nunca vira "sem filtro".

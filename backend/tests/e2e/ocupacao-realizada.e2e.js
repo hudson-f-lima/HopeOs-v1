@@ -125,7 +125,8 @@ async function legado(route, reduzir) {
     assert.equal(await detalheLinha(detalhe, 'Preenchimento realizado da grade').innerText(), '100%');
     assert.equal(await detalheLinha(detalhe, 'Após o expediente').innerText(), '15 min');
     assert.equal(await detalheLinha(detalhe, 'Sobreposição de serviços').innerText(), '15 min');
-    assert.match(await detalhe.innerText(), /escala atual foi aplicada/i);
+    // D-107: sem histórico de escalas cobrindo as datas, a tela avisa que usou a escala mais antiga conhecida.
+    assert.match(await detalhe.innerText(), /anterior ao histórico de escalas/i);
     await page.keyboard.press('Enter');
     assert.equal(await detalhe.evaluate(n => n.open), false);
 

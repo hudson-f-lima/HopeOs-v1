@@ -2,7 +2,7 @@
 // reversões na data do estorno. Devolver dinheiro não desfaz uma visita.
 const { sumCents } = require('../money');
 const { itensNegativos } = require('../EstornoEngine');
-const { cascataFinanceira, ticketDoPeriodo, ocupacaoDoPeriodo } = require('./metricasPeriodo');
+const { cascataFinanceira, ticketDoPeriodo, ocupacaoPorProfissionalDia, somarOcupacao } = require('./metricasPeriodo');
 const { atendimentosDe, ATENDIDO, FIDELIDADE_JANELA_DIAS, FIDELIDADE_VISITAS } = require('./piloto');
 const { addDays, isClosedCommand } = require('./retention');
 
@@ -37,8 +37,23 @@ function computeDesempenhoSalao({ inicio, fim, comandos, comandoItens, estornos,
   const agendaPeriodo = agendamentos.filter(noPeriodo);
   const atendimentosSemCliente = agendaPeriodo.some(a => !a.cliente_id && ATENDIDO.includes(a.status))
     || comandasServico.some(c => !c.cliente_id && noPeriodo(c));
-  const ocupacao = ocupacaoDoPeriodo({ ...(producao || { agendamentos, comandos, comandoItens }), profissionais, empresa }, inicio, fim);
+  const linhasOcupacao = ocupacaoPorProfissionalDia({ ...(producao || { agendamentos, comandos, comandoItens }), profissionais, empresa }, inicio, fim);
+  const ocupacao = somarOcupacao(linhasOcupacao);
   const { minutosDisponiveis } = ocupacao;
+  // P4 (D-107), experimental: contribuição (parte do salão nas comandas) por hora disponível, no MESMO escopo nos
+  // dois lados (I-06): só a parte do salão dos itens de quem teve capacidade no período. A venda de quem não tem
+  // escala aparece à parte, fora da conta. Sem capacidade: null com motivo.
+  const comCapacidade = new Set(linhasOcupacao.filter(l => l.minutosDisponiveis > 0).map(l => l.profissionalId));
+  const parteDoEscopo = sumCents(itens.filter(i => comCapacidade.has(i.profissional_id)), 'receita_empresa_centavos');
+  const parteFora = sumCents(itens.filter(i => !comCapacidade.has(i.profissional_id)), 'receita_empresa_centavos');
+  const contribuicaoPorHoraDisponivel = {
+    experimental: true,
+    centavosPorHora: minutosDisponiveis ? Math.round(parteDoEscopo * 60 / minutosDisponiveis) : null,
+    parteSalaoNoEscopoCentavos: parteDoEscopo, parteSalaoForaDoEscopoCentavos: parteFora,
+    horasDisponiveis: Math.round((minutosDisponiveis / 60) * 10) / 10, profissionaisNoEscopo: comCapacidade.size,
+    escalaEstimada: ocupacao.capacidadeHistoricaEstimada,
+    motivo: minutosDisponiveis ? null : 'Sem horas disponíveis na escala do período.'
+  };
   return {
     inicio, fim, faturamentoCentavos, comandas: ticket.comandas, ticketMedioCentavos: ticket.ticketMedioCentavos,
     estornosVendasAnterioresCentavos: ticket.estornosVendasAnterioresCentavos,
@@ -46,6 +61,7 @@ function computeDesempenhoSalao({ inicio, fim, comandos, comandoItens, estornos,
     clientesIdentificados: clientes.size, clientesFieis: [...diasPorCliente.values()].filter(n => n >= FIDELIDADE_VISITAS).length,
     parteSalaoServicosCentavos,
     parteSalaoServicosPorHoraCentavos: minutosDisponiveis ? Math.round(parteSalaoServicosCentavos * 60 / minutosDisponiveis) : null,
+    contribuicaoPorHoraDisponivel,
     resultadoFinanceiro: {
       faturamentoCentavos, parteSalaoCentavos: cascata.parteSalaoCentavos, comissoesCentavos: cascata.comissoesCentavos, taxasItensCentavos: cascata.taxasItensCentavos,
       custoProdutosVendidosCentavos: cascata.custoProdutosVendidosCentavos, diferencaConciliacaoCentavos: cascata.diferencaConciliacaoCentavos,
