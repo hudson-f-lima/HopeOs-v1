@@ -385,7 +385,7 @@ test('G22 ninguém mexe no próprio dinheiro: gerente que atende não paga a si,
   g.profissional_id = P2;
   try {
     const mes = hoje.slice(0, 7);
-    const meta = (prof, token = 'h.gestor.s') => request('PUT', '/api/metas', { token, body: { profissionalId: prof, mes, tipo: 'atendimentos', valorAlvo: 10 } });
+    const meta = (prof, token = 'h.gestor.s') => request('PUT', '/api/metas', { token, body: { profissionalId: prof, mes, tipo: 'atendimentos', valorAlvo: 10, motivo: 'Teste de permissão (D-104: depois do corte o motivo é exigido)' } });
     const proprios = async () => [
       await meta(P2),
       await request('POST', '/api/comissoes/pagamentos', { token: 'h.gestor.s', body: { profissionalId: P2, tipo: 'vale', valorCentavos: 1000, idempotencyKey: `g22-${Date.now()}` } }),

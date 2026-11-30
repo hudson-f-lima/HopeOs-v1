@@ -89,7 +89,7 @@ async function divergencias(p, id, r) {
   const a = await entrar(b, 'admin@dev.local');
   const definir = async (profissionalId, valor) => a.evaluate(async ({ id, mes, valor }) => {
     const { api } = await import('/js/api.js');
-    try { await api('/metas', { method: 'PUT', body: { profissionalId: id, mes, tipo: 'faturamento', valorAlvo: valor } }); return { ok: true }; } catch (e) { return { ok: false, erro: e.message }; }
+    try { await api('/metas', { method: 'PUT', body: { profissionalId: id, mes, tipo: 'faturamento', valorAlvo: valor, motivo: 'E2E (D-104: depois do corte o motivo é exigido)' } }); return { ok: true }; } catch (e) { return { ok: false, erro: e.message }; }
   }, { id: profissionalId, mes: hojeSP.slice(0, 7), valor });
 
   // ---- A) Sem meta: o motivo, nenhum número, e o caminho para cadastrar ----

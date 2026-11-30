@@ -53,7 +53,7 @@
     "test:ganhos": "node tests/ganhos-gate.test.js",
     "test:finops": "node tests/financeiro-ops-gate.test.js",
     "test:privacidade": "node tests/privacidade-gate.test.js",
-    "test:gamificacao": "node tests/gamificacao-gate.test.js",
+    "test:gamificacao": "node tests/gamificacao-gate.test.js && node tests/metas-historico-gate.test.js",
     "test:permissoes": "node tests/permissoes-gate.test.js",
     "test:disponibilidade": "node tests/disponibilidade-gate.test.js",
     "test:redteam": "node tests/redteam-gate.test.js",

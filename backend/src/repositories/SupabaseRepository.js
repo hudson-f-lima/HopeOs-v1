@@ -347,6 +347,16 @@ class SupabaseRepository {
     return disponibilidade ? { ...empresa, disponibilidade } : empresa;
   }
 
+  // D-104, migration 030: meta, motivo e autor numa transação só; o gatilho grava o histórico.
+  async definirMeta({ profissionalId, mes, tipo, valorAlvo, motivo = null, actorId }) {
+    const { data, error } = await this.supabase.rpc('meta_definir', {
+      p_empresa_id: this.empresaId, p_profissional_id: profissionalId, p_mes: mes, p_tipo: tipo,
+      p_valor_alvo: valorAlvo || null, p_motivo: motivo, p_actor_id: actorId
+    });
+    if (error) throw error;
+    return data;
+  }
+
   async definirDisponibilidadeSemanal({ profissionalId = null, periodos, publicar = false, actorId, decisoes = [] }) {
     const { data, error } = await this.supabase.rpc('disponibilidade_semanal_definir', {
       p_empresa_id: this.empresaId, p_profissional_id: profissionalId, p_periodos: periodos, p_publicar: !!publicar, p_actor_id: actorId, p_decisoes: decisoes

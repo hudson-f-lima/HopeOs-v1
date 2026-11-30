@@ -136,7 +136,7 @@ const metas = async (opts) => (await request('GET', `/api/metas?mes=${MES}`, opt
 const ranking = opts => request('GET', `/api/gamificacao/ranking?mes=${MES}`, opts);
 
 test('M05 gestão cria, altera e remove meta; autor fica gravado', async () => {
-  clock.definirRelogio(() => new Date('2026-06-15T15:00:00Z')); // M05–M09: junho é o mês atual (D-103)
+  clock.definirRelogio(() => new Date('2026-06-05T15:00:00Z')); // M05–M09: junho é o mês atual (D-103), antes do dia de corte (D-104)
   const criar = await meta({ profissionalId: P1, mes: MES, tipo: 'faturamento', valorAlvo: 20000 });
   assert.strictEqual(criar.status, 201, JSON.stringify(criar.data));
   assert.deepStrictEqual([banco.metas[0].empresa_id, banco.metas[0].created_by, banco.metas[0].valor_alvo], [E, U.admin, 20000]);
@@ -241,7 +241,7 @@ test('M11 salão liga a visibilidade: equipe vê posição e proporção, só o 
 });
 
 test('M14 HTTP: meta de produtos e ranking por critério; critério inválido → 422', async () => {
-  clock.definirRelogio(() => new Date('2026-06-15T15:00:00Z')); // junho é o mês atual (D-103)
+  clock.definirRelogio(() => new Date('2026-06-05T15:00:00Z')); // junho é o mês atual (D-103), antes do corte (D-104)
   try {
     const r = await meta({ profissionalId: P1, mes: MES, tipo: 'produtos', valorAlvo: 6000 });
     assert.strictEqual(r.status, 201, JSON.stringify(r.data));

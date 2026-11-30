@@ -530,10 +530,20 @@
               <button class="btn btn-secondary" type="button" id="btnSugerirMetas">Sugerir pela média de 3 meses</button>
             </div>
             <p class="body-sm text-tertiary" id="metasSugestaoMsg" role="status" style="margin:6px 0 10px;"></p>
+            <div class="field hidden" id="metaMotivoWrap"><label for="metaMotivo" id="metaMotivoRotulo">Motivo da mudança</label><input id="metaMotivo" maxlength="500" placeholder="Ex.: férias de 10 dias"/></div>
             <button class="btn btn-secondary" type="submit" id="btnSalvarMetas">Salvar metas</button>
             <p class="body-sm" id="metasMsg" role="status" style="margin:6px 0 0;"></p>
             <p class="list-count-hint">Campo vazio remove a meta. A meta não altera comissão, agenda nem distribuição de clientes.</p>
+            <div class="meta-corte hidden" id="metaCorteWrap">
+              <div class="field"><label for="metaDiaCorte">Dia de corte: depois dele, mudar a meta do mês pede motivo</label><input id="metaDiaCorte" inputmode="numeric" maxlength="2"/></div>
+              <button class="btn btn-secondary" type="button" id="btnSalvarCorte">Salvar dia de corte</button>
+              <p class="body-sm" id="metaCorteMsg" role="status" style="margin:6px 0 0;"></p>
+            </div>
           </form>
+          <details class="metas-historico hidden" id="metasHistorico">
+            <summary>Histórico das alterações</summary>
+            <ul class="metas-historico-lista" id="metasHistoricoLista"></ul>
+          </details>
         </div>
         <div id="rankingBloco" class="hidden">
           <h3 class="body-sm text-tertiary" style="margin:14px 0 4px">Ranking do mês</h3>
