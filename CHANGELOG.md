@@ -1,5 +1,12 @@
 # Changelog
 
+## Histórico das metas e dia de corte (D-104, migration 030)
+- Toda mudança de meta fica registrada: quem mudou, quando, de quanto para quanto e por quê. O registro não pode ser editado nem apagado.
+- Depois do dia de corte (padrão dia 10, configurável pela gestão de 1 a 28), mudar a meta do mês atual exige um motivo.
+- A meta revisada mostra a original ("Meta revisada no mês · original R$ X"). Retirar e recolocar a meta não muda a original.
+- Na tela de metas, "Histórico das alterações" lista as mudanças do mês e marca a redução feita depois do dia de corte. O profissional vê só o histórico dele.
+- As metas que já existiam ganham um registro de base com o valor de hoje. Mudanças anteriores a esta versão não foram registradas e não podem ser recuperadas.
+- Só entra em produção no merge.
 ## Meta de mês fechado não muda mais (D-103)
 - Virado o mês, a meta dele fica fixa: o servidor recusa alterar ou remover, e a tela de metas mostra o mês só para leitura, com o aviso "Mês fechado".
 - O mês atual e os próximos continuam editáveis.

@@ -60,8 +60,8 @@ const rotaCom = mutar => async route => {
   const token = sessao.data.access_token || sessao.data.session.access_token;
   const auth = { 'content-type': 'application/json', authorization: `Bearer ${token}` };
   const putMeta = body => fetch(`${API}/api/metas`, { method: 'PUT', headers: auth, body: JSON.stringify(body) }).then(r => r.json());
-  const m1 = await putMeta({ profissionalId: ana.id, mes, tipo: 'faturamento', valorAlvo: 300000 });
-  const m2 = await putMeta({ profissionalId: bruno.id, mes, tipo: 'produtos', valorAlvo: 50000 });
+  const m1 = await putMeta({ profissionalId: ana.id, mes, tipo: 'faturamento', valorAlvo: 300000, motivo: 'E2E' });
+  const m2 = await putMeta({ profissionalId: bruno.id, mes, tipo: 'produtos', valorAlvo: 50000, motivo: 'E2E' });
   const m = { ok: m1.ok === true && m2.ok === true, m1, m2 };
   confere('preparo: metas do mês semeadas', m.ok === true, JSON.stringify(m));
 

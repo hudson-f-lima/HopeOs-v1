@@ -9,6 +9,8 @@ const { env } = require('../config/env');
 const clock = require('../config/clock');
 const { agoraNoFuso } = require('../engines/SlotEngine');
 const { computeDesempenho, computeMetas, computeRanking, computeMetaSalao, sugerirMetas, mesesAnteriores, CRITERIOS } = require('../engines/insights/gamificacao');
+const { diaCorteDe, exigeMotivo, comOriginal, linhaDoTempo } = require('../engines/insights/metasHistorico');
+const { getIdentityStore } = require('../auth/identityStore');
 
 const router = express.Router();
 const ALVO_MAX = { faturamento: 1000000000, atendimentos: 100000, produtos: 1000000000 }; // R$ 10 mi; 100 mil atendimentos
@@ -16,13 +18,33 @@ const CAMPOS_PROIBIDOS = ['empresa_id', 'empresaId', 'created_by', 'updated_by',
 
 // Mês fechado (D-103): todo mês anterior ao mês atual no fuso do salão. A meta dele não muda mais:
 // nem alterar nem remover. Mês atual e futuros continuam editáveis.
-const mesAtualDoSalao = () => agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data.slice(0, 7);
+const hojeDoSalao = () => agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data;
+const mesAtualDoSalao = () => hojeDoSalao().slice(0, 7);
 const mesFechado = mes => mes < mesAtualDoSalao();
 
 function mesValido(v) {
   const mes = String(v || '');
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(mes)) throw createAppError('INVALID_MONTH', 'mes deve ser YYYY-MM.', 422);
   return mes;
+}
+
+async function empresaDe(repo) {
+  return (await repo.list('empresas', { id: repo.empresaId }))[0] || null;
+}
+
+// Histórico do mês (030). Banco sem a 030 (janela do deploy): lista vazia, sem derrubar a tela.
+async function historicoDoMes(repo, mes, filtro = {}) {
+  try { return await repo.list('metas_historico', { empresa_id: repo.empresaId, mes, ...filtro }); } catch (_) { return []; }
+}
+
+async function nomesDosAutores(ids) {
+  const store = getIdentityStore();
+  const out = {};
+  for (const id of [...new Set(ids.filter(Boolean))].slice(0, 50)) {
+    const u = await store.getAppUser(id).catch(() => null);
+    if (u) out[id] = u.nome || u.email || 'alguém da equipe';
+  }
+  return out;
 }
 
 async function dadosDeDesempenho(repo) {
@@ -58,10 +80,13 @@ router.get('/metas', authorize('metas:ver'), async (req, res, next) => {
   try {
     const mes = mesValido(req.query.mes);
     const repo = new SupabaseRepository(req.auth.empresa_id);
-    const [desempenho, metas] = await Promise.all([desempenhoDoMes(repo, mes), repo.list('metas', { empresa_id: repo.empresaId, mes })]);
-    let lista = computeMetas({ metas, desempenho, mes });
+    const [desempenho, metas, historico, empresa] = await Promise.all([
+      desempenhoDoMes(repo, mes), repo.list('metas', { empresa_id: repo.empresaId, mes }), historicoDoMes(repo, mes), empresaDe(repo)
+    ]);
+    let lista = comOriginal(computeMetas({ metas, desempenho, mes }), historico);
     if (req.authz.own) lista = lista.filter(m => m.profissionalId === req.authz.profissionalId);
-    res.json({ ok: true, data: { mes, mesFechado: mesFechado(mes), metas: lista } });
+    const diaCorte = diaCorteDe(empresa);
+    res.json({ ok: true, data: { mes, mesFechado: mesFechado(mes), diaCorte, exigeMotivo: exigeMotivo({ mes, hoje: hojeDoSalao(), diaCorte }), metas: lista } });
   } catch (err) { next(err); }
 });
 
@@ -83,13 +108,17 @@ router.put('/metas', authorize('metas:definir'), async (req, res, next) => {
     const b = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
     for (const k of Object.keys(b)) {
       if (CAMPOS_PROIBIDOS.includes(k)) throw createAppError('FORBIDDEN_FIELD', `Campo não permitido: ${k}.`, 422, { field: k });
-      if (!['profissionalId', 'mes', 'tipo', 'valorAlvo'].includes(k)) throw createAppError('INVALID_FIELD', `Campo desconhecido: ${k}.`, 422, { field: k });
+      if (!['profissionalId', 'mes', 'tipo', 'valorAlvo', 'motivo'].includes(k)) throw createAppError('INVALID_FIELD', `Campo desconhecido: ${k}.`, 422, { field: k });
     }
     const mes = mesValido(b.mes);
     if (!Object.keys(ALVO_MAX).includes(b.tipo)) throw createAppError('INVALID_FIELD', 'tipo deve ser faturamento, atendimentos ou produtos.', 422, { field: 'tipo' });
     if (mesFechado(mes)) {
       throw createAppError('MES_FECHADO', `Mês fechado: a meta de ${mes} não pode mais ser alterada nem removida.`, 422, { field: 'mes' });
     }
+    if (b.motivo !== undefined && b.motivo !== null && (typeof b.motivo !== 'string' || b.motivo.trim().length > 500)) {
+      throw createAppError('INVALID_FIELD', 'motivo deve ser texto de até 500 caracteres.', 422, { field: 'motivo' });
+    }
+    const motivo = typeof b.motivo === 'string' && b.motivo.trim() ? b.motivo.trim() : null;
     const remover = b.valorAlvo === null || b.valorAlvo === 0;
     if (!remover && (!Number.isInteger(b.valorAlvo) || b.valorAlvo < 1 || b.valorAlvo > ALVO_MAX[b.tipo])) {
       throw createAppError('INVALID_FIELD', `valorAlvo deve ser inteiro entre 1 e ${ALVO_MAX[b.tipo]} (centavos para faturamento e produtos).`, 422, { field: 'valorAlvo' });
@@ -98,16 +127,39 @@ router.put('/metas', authorize('metas:definir'), async (req, res, next) => {
     const [prof] = b.profissionalId ? await repo.list('profissionais', { empresa_id: repo.empresaId, id: String(b.profissionalId) }) : [];
     if (!prof) throw createAppError('PROFESSIONAL_NOT_FOUND', 'Profissional não encontrado.', 404);
     assertNaoProprioDinheiro(req, [prof.id]);
-    const [atual] = await repo.list('metas', { empresa_id: repo.empresaId, profissional_id: prof.id, mes, tipo: b.tipo });
-    if (remover) {
-      if (atual) await repo.deleteScoped('metas', atual.id);
-      return res.json({ ok: true, data: { profissionalId: prof.id, mes, tipo: b.tipo, alvo: null } });
+    const [[atual], empresa] = await Promise.all([
+      repo.list('metas', { empresa_id: repo.empresaId, profissional_id: prof.id, mes, tipo: b.tipo }), empresaDe(repo)
+    ]);
+    const novo = remover ? null : b.valorAlvo;
+    // Nada muda (mesmo valor, ou remover o que não existe): nada é gravado e o motivo não é pedido.
+    if ((atual ? atual.valor_alvo : null) === novo) {
+      return res.json({ ok: true, data: { id: atual ? atual.id : null, profissionalId: prof.id, mes, tipo: b.tipo, alvo: novo, acao: 'nenhuma' } });
     }
-    const agora = new Date().toISOString();
-    const linha = atual
-      ? await repo.updateScoped('metas', atual.id, { valor_alvo: b.valorAlvo, updated_by: req.auth.actor_id, updated_at: agora })
-      : await repo.insert('metas', { profissional_id: prof.id, mes, tipo: b.tipo, valor_alvo: b.valorAlvo, created_by: req.auth.actor_id, updated_by: req.auth.actor_id });
-    res.status(atual ? 200 : 201).json({ ok: true, data: { id: linha.id, profissionalId: prof.id, mes, tipo: b.tipo, alvo: linha.valor_alvo } });
+    // D-104: no mês atual, depois do dia de corte, toda mudança pede motivo.
+    const diaCorte = diaCorteDe(empresa);
+    if (!motivo && exigeMotivo({ mes, hoje: hojeDoSalao(), diaCorte })) {
+      throw createAppError('MOTIVO_OBRIGATORIO', `Depois do dia ${diaCorte}, mudar a meta do mês exige um motivo.`, 422, { field: 'motivo' });
+    }
+    const r = await repo.definirMeta({ profissionalId: prof.id, mes, tipo: b.tipo, valorAlvo: novo, motivo, actorId: req.auth.actor_id });
+    res.status(r.acao === 'criacao' ? 201 : 200).json({ ok: true, data: { id: r.id, profissionalId: prof.id, mes, tipo: b.tipo, alvo: r.alvo ?? null, acao: r.acao } });
+  } catch (err) { next(err); }
+});
+
+// Histórico das metas do mês (D-104): quem mudou, quando, de quanto para quanto e por quê. A gestão vê
+// todos (ou um profissional); o profissional vê só o dele.
+router.get('/metas/historico', authorize('metas:ver'), async (req, res, next) => {
+  try {
+    const mes = mesValido(req.query.mes);
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    let alvo = req.query.profissionalId ? String(req.query.profissionalId) : null;
+    if (req.authz.own) alvo = req.authz.profissionalId;
+    const [historico, empresa, profissionais] = await Promise.all([
+      historicoDoMes(repo, mes, alvo ? { profissional_id: alvo } : {}), empresaDe(repo),
+      repo.list('profissionais', { empresa_id: repo.empresaId }, { campos: 'id,nome' })
+    ]);
+    const nomes = await nomesDosAutores(historico.map(h => h.actor_id));
+    const diaCorte = diaCorteDe(empresa);
+    res.json({ ok: true, data: { mes, diaCorte, eventos: linhaDoTempo({ historico, diaCorte, fuso: env.APP_TIMEZONE, nomes, profissionais }) } });
   } catch (err) { next(err); }
 });
 

@@ -498,6 +498,40 @@ function installMemoryBackend(seed = {}) {
   }); // fim da trava do estorno
   };
 
+  // ---------- Metas (D-104): espelho da RPC meta_definir e do gatilho da migration 030 ----------
+  // O vínculo do autor com a empresa é conferido pela RPC real; aqui o backend já autorizou.
+  P.definirMeta = async function ({ profissionalId, mes, tipo, valorAlvo, motivo = null, actorId }) {
+    if (!rows('profissionais').some(p => p.id === profissionalId && p.empresa_id === this.empresaId)) {
+      const err = new Error('meta: profissional não pertence à empresa'); err.code = 'P0002'; throw err;
+    }
+    const m = (motivo === null || motivo === undefined) ? null : (String(motivo).trim() || null);
+    if (m && m.length > 500) { const err = new Error('meta: motivo com mais de 500 caracteres'); err.code = '22023'; throw err; }
+    const metas = rows('metas');
+    const atual = metas.find(x => x.empresa_id === this.empresaId && x.profissional_id === profissionalId && x.mes === mes && x.tipo === tipo);
+    const registrar = (acao, anterior, novo, metaId) => rows('metas_historico').push({
+      id: randomUUID(), empresa_id: this.empresaId, meta_id: metaId, profissional_id: profissionalId, mes, tipo, acao,
+      valor_anterior: anterior, valor_novo: novo, motivo: m, actor_id: actorId || null, pelo_app: Boolean(actorId), created_at: clock.agora().toISOString()
+    });
+    if (!valorAlvo) {
+      if (!atual) return { id: null, alvo: null, acao: 'nenhuma' };
+      metas.splice(metas.indexOf(atual), 1);
+      registrar('remocao', atual.valor_alvo, null, atual.id);
+      return { id: null, alvo: null, acao: 'remocao' };
+    }
+    if (atual) {
+      if (atual.valor_alvo === valorAlvo) return { id: atual.id, alvo: atual.valor_alvo, acao: 'nenhuma' };
+      const anterior = atual.valor_alvo;
+      Object.assign(atual, { valor_alvo: valorAlvo, updated_by: actorId, updated_at: clock.agora().toISOString() });
+      registrar('alteracao', anterior, valorAlvo, atual.id);
+      return { id: atual.id, alvo: valorAlvo, acao: 'alteracao' };
+    }
+    const nova = { id: randomUUID(), empresa_id: this.empresaId, profissional_id: profissionalId, mes, tipo, valor_alvo: valorAlvo,
+      created_by: actorId, updated_by: actorId, created_at: clock.agora().toISOString(), updated_at: clock.agora().toISOString() };
+    metas.push(nova);
+    registrar('criacao', null, valorAlvo, nova.id);
+    return { id: nova.id, alvo: valorAlvo, acao: 'criacao' };
+  };
+
   // ---------- Disponibilidade (D-033): espelho da migration 013 ----------
   // Conversão dos horários antigos, como na migration: só para empresas do seed sem regras.
   converterDisponibilidadeLegada(db);

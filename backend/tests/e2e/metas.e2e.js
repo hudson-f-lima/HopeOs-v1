@@ -60,14 +60,16 @@ const abrirGanhos = async (p, origem) => { await p.click(origem); await p.click(
   confere('gestão: lista da equipe à vista na aba Metas', await a.locator('#metasEquipe [data-equipe-prof]').count() >= 2 && await a.textContent('#navMetasLabel') === 'Metas e ganhos');
   await a.click(`#metasEquipe [data-equipe-prof="${ana.id}"]`); await a.waitForSelector('#metasForm:not(.hidden)');
   confere('gestão: tocar na pessoa escolhe o profissional', await a.inputValue('#ganhosProfissional') === ana.id);
-  await a.fill('#metaFaturamento', '80,00'); await a.fill('#metaProdutos', '60,00'); await a.fill('#metaAtendimentos', '1'); await a.click('#btnSalvarMetas');
+  // D-104: depois do dia de corte o motivo é obrigatório; o roteiro preenche quando a tela pede.
+  const salvarMetas = async (motivo = 'Ajuste do E2E') => { if (await a.isVisible('#metaMotivo')) await a.fill('#metaMotivo', motivo); await a.click('#btnSalvarMetas'); };
+  await a.fill('#metaFaturamento', '80,00'); await a.fill('#metaProdutos', '60,00'); await a.fill('#metaAtendimentos', '1'); await salvarMetas();
   await a.waitForSelector('[data-meta="faturamento"]');
   confere('admin: meta de faturamento 40,00 de 80,00 = 50%', await a.getAttribute('[data-meta="faturamento"]', 'data-percentual') === '50' && await a.getAttribute('[data-meta="faturamento"]', 'data-atingida') === '0');
   confere('admin: meta de atendimentos 1 de 1 atingida', await a.getAttribute('[data-meta="atendimentos"]', 'data-atingida') === '1');
   const metas = await db('metas');
   confere('admin: meta de produtos 30,00 de 60,00 = 50%', await a.getAttribute('[data-meta="produtos"]', 'data-percentual') === '50');
   confere('admin: 3 metas gravadas com autor', metas.length === 3 && metas.every(m => m.profissional_id === ana.id && Boolean(m.created_by)) && metas.find(m => m.tipo === 'faturamento').valor_alvo === 8000);
-  await a.fill('#metaAtendimentos', ''); await a.click('#btnSalvarMetas');
+  await a.fill('#metaAtendimentos', ''); await salvarMetas();
   await a.waitForFunction(() => document.querySelectorAll('#metasLista [data-meta]').length === 2);
   confere('admin: campo vazio remove a meta', (await db('metas')).length === 2);
   // Sugestão de meta: média de 3 meses (40,00) + 5% = 42,00. Só preenche; não grava.
@@ -92,6 +94,35 @@ const abrirGanhos = async (p, origem) => { await p.click(origem); await p.click(
   confere('mês fechado: o servidor recusa mesmo sem a tela', /Mês fechado/.test(recusa), recusa);
   await mesDaTela(hojeSP.slice(0, 7));
   confere('mês atual: formulário volta a editar, sem o aviso', !(await a.isVisible('#metasFechado')) && !(await a.isDisabled('#metaFaturamento')) && !(await a.isDisabled('#btnSalvarMetas')));
+  // D-104: com o dia de corte em 1 (configurável), hoje já passou do corte: mudar pede motivo, a meta
+  // revisada mostra a original e o histórico mostra quem, quando, de quanto para quanto e por quê.
+  if (Number(hojeSP.slice(8, 10)) >= 2) {
+    await a.fill('#metaDiaCorte', '1'); await a.click('#btnSalvarCorte');
+    await a.waitForFunction(() => /Dia de corte salvo/.test(document.getElementById('metaCorteMsg').textContent));
+    confere('corte em 1: o campo de motivo aparece', await a.isVisible('#metaMotivo') && /depois do dia 1\)/.test(await a.textContent('#metaMotivoRotulo')));
+    const nHist = (await db('metas_historico')).length;
+    await a.fill('#metaFaturamento', '70,00'); await a.fill('#metaMotivo', ''); await a.click('#btnSalvarMetas');
+    await a.waitForFunction(() => /motivo/.test(document.getElementById('metasMsg').textContent));
+    a.erros = a.erros.filter(x => !/422 \/api\/metas$/.test(x));
+    const fatAna = async () => (await db('metas')).find(m => m.profissional_id === ana.id && m.tipo === 'faturamento').valor_alvo;
+    confere('sem motivo: o servidor recusa e nada é gravado', (await db('metas_historico')).length === nHist && await fatAna() === 8000);
+    await a.fill('#metaFaturamento', '70,00'); await a.fill('#metaMotivo', 'Férias da Ana'); await a.click('#btnSalvarMetas');
+    await a.waitForSelector('#metasLista .meta-revisada');
+    confere('meta revisada mostra a original (80,00)', /original R\$\s?80,00/.test(await a.textContent('#metasLista [data-meta="faturamento"]')) && await fatAna() === 7000);
+    await a.click('#metasHistorico summary');
+    await a.waitForSelector('#metasHistoricoLista [data-acao="alteracao"]');
+    const linha = await a.textContent('#metasHistoricoLista [data-acao="alteracao"]');
+    confere('histórico: alteração 80,00 → 70,00 com autor e motivo, marcada como redução depois do corte',
+      /80,00 → R\$\s?70,00/.test(linha) && /Férias da Ana/.test(linha) && /redução depois do dia de corte/.test(linha) && await a.getAttribute('#metasHistoricoLista [data-acao="alteracao"]', 'data-tardia') === '1', linha.replace(/\s+/g, ' '));
+    const ult = (await db('metas_historico')).at(-1);
+    confere('histórico gravado pelo app com autor', ult.acao === 'alteracao' && ult.pelo_app === true && Boolean(ult.actor_id) && ult.motivo === 'Férias da Ana');
+    await a.fill('#metaFaturamento', '80,00'); await a.fill('#metaMotivo', 'Volta ao combinado'); await a.click('#btnSalvarMetas');
+    await a.waitForFunction(() => !document.querySelector('#metasLista .meta-revisada'));
+    await a.fill('#metaDiaCorte', '10'); await a.click('#btnSalvarCorte');
+    await a.waitForFunction(() => /Dia de corte salvo/.test(document.getElementById('metaCorteMsg').textContent));
+  } else {
+    console.log('dia 1 do mês: o cenário do motivo depende de hoje passar do dia de corte; não roda hoje');
+  }
   await a.selectOption('#rankingCriterio', 'produtos');
   await a.waitForFunction(nome => (document.querySelector('#rankingLista [data-posicao="1"]') || {}).textContent?.includes(nome), ana.nome);
   confere('admin: ranking por produtos põe a Ana em 1º com 30,00', (await a.textContent('#rankingLista [data-posicao="1"]')).includes('R$ 30,00'));
@@ -151,12 +182,12 @@ const abrirGanhos = async (p, origem) => { await p.click(origem); await p.click(
   const aberto = async pg => { await pg.dispatchEvent('#ganhosMes', 'change'); await pg.waitForTimeout(700); };
   // D-101: a meta do salão conta tudo o que o salão vendeu (serviços + produtos de todos). Para o cenário
   // "ainda não batida", o colega recebe uma meta de produtos de R$ 1.000,00, retirada logo depois.
-  const metaColega = valorAlvo => a.evaluate(async ({ id, mes, valorAlvo }) => { const { api } = await import('/js/api.js'); await api('/metas', { method: 'PUT', body: { profissionalId: id, mes, tipo: 'produtos', valorAlvo } }); }, { id: outro.id, mes: mesAtual, valorAlvo });
+  const metaColega = valorAlvo => a.evaluate(async ({ id, mes, valorAlvo }) => { const { api } = await import('/js/api.js'); await api('/metas', { method: 'PUT', body: { profissionalId: id, mes, tipo: 'produtos', valorAlvo, motivo: 'E2E' } }); }, { id: outro.id, mes: mesAtual, valorAlvo });
   await metaColega(100000);
   await aberto(a);
   confere('gestão: bloco "Meta do salão" aparece com percentual', /Meta do salão:/.test(await a.textContent('[data-meta-salao-equipe]')) && !(await a.isVisible('[data-meta-salao-equipe] .meta-salao-selo')), (await a.textContent('[data-meta-salao-equipe]')).replace(/\s+/g, ' ').trim());
   // Baixa a meta da Ana para o que ela já fez no mês: o salão passa a ter a meta batida.
-  const meta = await a.evaluate(async ({ id, mes }) => { const { api } = await import('/js/api.js'); try { await api('/metas', { method: 'PUT', body: { profissionalId: id, mes, tipo: 'faturamento', valorAlvo: 4000 } }); return { ok: true }; } catch (e) { return { ok: false, erro: e.message }; } }, { id: ana.id, mes: mesAtual });
+  const meta = await a.evaluate(async ({ id, mes }) => { const { api } = await import('/js/api.js'); try { await api('/metas', { method: 'PUT', body: { profissionalId: id, mes, tipo: 'faturamento', valorAlvo: 4000, motivo: 'E2E' } }); return { ok: true }; } catch (e) { return { ok: false, erro: e.message }; } }, { id: ana.id, mes: mesAtual });
   await metaColega(null);
   confere('meta de teste baixada para o realizado da Ana', meta.ok === true, JSON.stringify(meta.erro));
   await abrirGanhos(a, '#navGestao'); await a.waitForSelector('[data-meta-salao-equipe] .meta-salao-selo', { timeout: 8000 }).catch(() => {});

@@ -359,11 +359,13 @@ test('H02 HTTP: PUT /metas não aceita meta do salão, de ocupação ou sem prof
   }
   assert.deepEqual((await get('/api/metas?mes=2026-09')).data.data.metas, [], 'nada gravado em setembro');
   assert.equal((await get('/api/metas?mes=2026-09')).data.data.mesFechado, true);
-  // Controle negativo: o mês atual continua editável (a linha muda no lugar; o histórico vem na D-104).
-  const atual = await put({ profissionalId: PA, mes: '2026-11', tipo: 'atendimentos', valorAlvo: 7 });
-  const atual2 = await put({ profissionalId: PA, mes: '2026-11', tipo: 'atendimentos', valorAlvo: 9 });
+  // Controle negativo: o mês atual continua editável (a linha muda no lugar).
+  // Hoje = 26/11, depois do dia de corte (10): a mudança pede motivo (D-104) e entra no histórico.
+  const motivo = 'Teste da caracterização H02';
+  const atual = await put({ profissionalId: PA, mes: '2026-11', tipo: 'atendimentos', valorAlvo: 7, motivo });
+  const atual2 = await put({ profissionalId: PA, mes: '2026-11', tipo: 'atendimentos', valorAlvo: 9, motivo });
   assert.deepEqual([atual.status, atual2.status, atual2.data.data.alvo, atual.data.data.id === atual2.data.data.id], [201, 200, 9, true]);
-  assert.equal((await put({ profissionalId: PA, mes: '2026-11', tipo: 'atendimentos', valorAlvo: null })).status, 200);
+  assert.equal((await put({ profissionalId: PA, mes: '2026-11', tipo: 'atendimentos', valorAlvo: null, motivo })).status, 200);
 });
 
 test('H03 HTTP ritmo no último dia do mês: 30/11 (futuro) = 1 dia restante, meta do dia = o que falta; sem série; contrato por chaves', async () => {

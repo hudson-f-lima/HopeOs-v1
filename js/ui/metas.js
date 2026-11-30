@@ -20,7 +20,8 @@ let contexto = { mes: null, profissionalId: null };
 function renderMetas(lista) {
   const linhas = lista.map(m => `
     <div class="meta-linha" data-meta="${escapeHtml(m.tipo)}" data-percentual="${m.percentual}" data-atingida="${m.atingida ? 1 : 0}">
-      <div class="row"><span>${ROTULO[m.tipo]}${m.atingida ? ' · meta atingida' : ''}</span><b>${valor(m.tipo, m.realizado)} de ${valor(m.tipo, m.alvo)} (${m.percentual}%)</b></div>
+      <div class="row"><span>${ROTULO[m.tipo]}${m.atingida ? ' · meta atingida' : ''}</span><b>${valor(m.tipo, m.realizado)} de ${valor(m.tipo, m.alvo)} (${m.percentual}%)</b></div>${m.revisada ? `
+      <p class="list-count-hint meta-revisada" data-meta-original="${m.alvoOriginal}">Meta revisada no mês · original ${valor(m.tipo, m.alvoOriginal)}</p>` : ''}
       <progress max="100" value="${Math.min(100, m.percentual)}" aria-label="${ROTULO[m.tipo]}: ${m.percentual}% da meta"></progress>
     </div>`).join('');
   el('metasLista').innerHTML = linhas || `<p class="empty-state">${gestao() ? 'Nenhuma meta definida para este mês.' : 'O salão não definiu meta para você neste mês.'}</p>`;
@@ -60,10 +61,76 @@ export async function atualizarMetas(mes, profissionalId) {
       el('metaAtendimentos').value = alvo('atendimentos') || '';
       el('metasForm').classList.toggle('hidden', !profissionalId);
       travarMesFechado(Boolean(r.mesFechado));
+      prepararMotivo(r);
+      prepararCorte(r.diaCorte);
     }
     el('metasBloco').classList.remove('hidden');
+    prepararHistorico();
   } catch (err) {
     el('metasErro').textContent = err.message;
+  }
+}
+
+// D-104: depois do dia de corte, mudar a meta do mês atual pede motivo (o servidor exige).
+function prepararMotivo(r) {
+  contexto.exigeMotivo = Boolean(r.exigeMotivo) && !r.mesFechado;
+  el('metaMotivoWrap').classList.toggle('hidden', !contexto.exigeMotivo);
+  el('metaMotivoRotulo').textContent = `Motivo da mudança (obrigatório depois do dia ${r.diaCorte})`;
+  el('metaMotivo').value = '';
+}
+
+// Dia de corte: só quem configura a empresa muda.
+function prepararCorte(diaCorte) {
+  const pode = sessionPode('empresa:configurar');
+  el('metaCorteWrap').classList.toggle('hidden', !pode);
+  if (pode) { el('metaDiaCorte').value = String(diaCorte || 10); el('metaCorteMsg').textContent = ''; }
+}
+
+async function salvarCorte() {
+  const msg = el('metaCorteMsg');
+  const n = Number(el('metaDiaCorte').value.trim());
+  if (!Number.isInteger(n) || n < 1 || n > 28) { msg.textContent = 'Use um dia entre 1 e 28.'; return; }
+  const botao = el('btnSalvarCorte');
+  botao.disabled = true;
+  try {
+    await api('/empresa', { method: 'PATCH', body: { metasDiaCorte: n } });
+    const aviso = `Dia de corte salvo: a partir do dia ${n + 1}, mudar a meta do mês pede motivo.`;
+    if (contexto.mes) await atualizarMetas(contexto.mes, contexto.profissionalId); // recarrega e limpa a mensagem
+    msg.textContent = aviso;
+  } catch (err) {
+    msg.textContent = err.message;
+  } finally { botao.disabled = false; }
+}
+
+// Histórico das alterações (D-104): carregado quando a pessoa abre o bloco.
+const ACAO = { criacao: 'Definiu', alteracao: 'Mudou', remocao: 'Retirou', migracao_030: 'Valor de base' };
+const dataBr = d => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+function prepararHistorico() {
+  const det = el('metasHistorico');
+  if (!det) return;
+  const alvo = gestao() ? contexto.profissionalId : 'eu';
+  det.classList.toggle('hidden', !alvo);
+  det.open = false;
+  el('metasHistoricoLista').replaceChildren();
+}
+
+async function carregarHistorico() {
+  const lista = el('metasHistoricoLista');
+  if (!el('metasHistorico').open || !contexto.mes) return;
+  lista.innerHTML = '<li class="empty-state">Carregando…</li>';
+  try {
+    const q = `mes=${encodeURIComponent(contexto.mes)}` + (gestao() && contexto.profissionalId ? `&profissionalId=${encodeURIComponent(contexto.profissionalId)}` : '');
+    const r = await api(`/metas/historico?${q}`);
+    lista.innerHTML = r.eventos.length ? r.eventos.map(e => {
+      const de = e.valorAnterior === null ? '' : valor(e.tipo, e.valorAnterior) + ' → ';
+      const para = e.valorNovo === null ? 'sem meta' : valor(e.tipo, e.valorNovo);
+      return `<li data-acao="${escapeHtml(e.acao)}"${e.reducaoTardia ? ' data-tardia="1"' : ''}>
+        <div class="row"><span>${escapeHtml(dataBr(e.dataLocal))} · ${escapeHtml(ACAO[e.acao] || e.acao)} ${escapeHtml(ROTULO[e.tipo] || e.tipo)}</span><b>${escapeHtml(de + para)}</b></div>
+        <p class="list-count-hint">${e.autor ? escapeHtml(e.autor) : 'Registro da migração'}${e.motivo ? ' · “' + escapeHtml(e.motivo) + '”' : ''}${e.reducaoTardia ? ' · <span class="meta-tardia">redução depois do dia de corte</span>' : ''}</p>
+      </li>`;
+    }).join('') : '<li class="empty-state">Nenhuma alteração neste mês.</li>';
+  } catch (err) {
+    lista.innerHTML = `<li class="empty-state">${escapeHtml(err.message)}</li>`;
   }
 }
 
@@ -93,7 +160,8 @@ async function salvarMetas() {
   try {
     // Campo vazio remove a meta daquele tipo.
     for (const [tipo, valorAlvo] of [['faturamento', fat], ['produtos', prod], ['atendimentos', atd]]) {
-      await api('/metas', { method: 'PUT', body: { profissionalId: contexto.profissionalId, mes: contexto.mes, tipo, valorAlvo: valorAlvo || null } });
+      const motivo = el('metaMotivo').value.trim();
+      await api('/metas', { method: 'PUT', body: { profissionalId: contexto.profissionalId, mes: contexto.mes, tipo, valorAlvo: valorAlvo || null, ...(motivo ? { motivo } : {}) } });
     }
     msg.textContent = 'Metas salvas.';
     await atualizarMetas(contexto.mes, contexto.profissionalId);
@@ -177,4 +245,6 @@ export function initMetas() {
   el('btnSugerirMetas').addEventListener('click', sugerirMetas);
   el('rankingVisivel').addEventListener('change', alternarVisibilidade);
   el('rankingCriterio').addEventListener('change', () => { if (contexto.mes) atualizarRanking(contexto.mes); });
+  el('btnSalvarCorte').addEventListener('click', salvarCorte);
+  el('metasHistorico').addEventListener('toggle', carregarHistorico);
 }

@@ -8,7 +8,7 @@ const TEXTOS = ['nome', 'telefone', 'whatsapp', 'endereco', 'cidade'];
 const PERMITIDOS = [...TEXTOS, 'horarioPorDia', 'slotPadrao', 'intervaloAlmoco', 'almocoInicio', 'almocoFim',
   'cnpj', 'razaoSocial', 'salaoParceiro', 'bufferMin', 'reguaAlertaFaltas', 'reguaSinalFaltas', 'rankingVisivelEquipe', 'atendimentoEsperaMaxMin',
   'cancelamentoPrazoMin', 'agendaJanelaDiasRecepcao', 'agendaMaxFuturosRecepcao', 'agendaIntervaloMinDias', 'agendaAtrasoAlertaMin', 'agendaPolitica',
-  'agendaUsaChegada'];
+  'agendaUsaChegada', 'metasDiaCorte'];
 
 const invalido = (field, message) => createAppError('INVALID_FIELD', message, 422, { field });
 const minutos = h => Number(h.slice(0, 2)) * 60 + Number(h.slice(3));
@@ -88,6 +88,8 @@ function validateUpdateEmpresaPayload(payload = {}) {
   if (payload.salaoParceiro !== undefined) out.salao_parceiro = payload.salaoParceiro === true;
   // Ranking do mês visível para a equipe (D-019). Só liga com `true` explícito.
   if (payload.rankingVisivelEquipe !== undefined) out.ranking_visivel_equipe = payload.rankingVisivelEquipe === true;
+  // Dia de corte das metas (D-104, migration 030): depois dele, mudar a meta do mês pede motivo.
+  if (payload.metasDiaCorte !== undefined) out.metas_dia_corte = inteiro(payload.metasDiaCorte, 'metasDiaCorte', 1, 28);
   if (payload.bufferMin !== undefined) {
     const n = Number(payload.bufferMin);
     if (![0, 5, 10, 15].includes(n)) throw invalido('bufferMin', 'bufferMin deve ser 0, 5, 10 ou 15.');
