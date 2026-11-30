@@ -25,7 +25,7 @@ const { randomUUID } = require('crypto');
 const { publicBookingRouter } = require('./routes/publicBooking');
 const { requireAuth } = require('./middleware/auth');
 const { securityHeaders } = require('./middleware/securityHeaders');
-const { mapErrorForResponse } = require('./errors');
+const { mapErrorForResponse, resumoErroParaLog } = require('./errors');
 
 const app = express();
 app.disable('x-powered-by'); // não anunciar Express/versão
@@ -112,9 +112,10 @@ app.use((err, req, res, next) => {
   const { statusCode, body } = mapErrorForResponse(err);
   // 4xx e esperado (sem token, validacao): uma linha, sem pilha, para nao afogar os erros reais.
   if (statusCode >= 500) {
-    console.error(`[${statusCode}] req=${req.id} ${req.method} ${req.path}`, err);
+    // Sem o objeto de erro inteiro (D-100): a mensagem e o detail do Postgres podem repetir o valor da linha.
+    console.error(`[${statusCode}] req=${req.id} ${req.method} ${req.path} ${resumoErroParaLog(err)}`);
     body.error.requestId = req.id;
-  } else console.warn(`[${statusCode}] req=${req.id} ${body.error.code}: ${body.error.message}`);
+  } else console.warn(`[${statusCode}] req=${req.id} ${body.error.code}: ${body.error.message}${err && /^23\d{3}$/.test(String(err.code)) ? ` (pg ${err.code})` : ''}`);
   res.status(statusCode).json(body);
 });
 

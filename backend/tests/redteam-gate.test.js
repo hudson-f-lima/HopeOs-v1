@@ -448,7 +448,7 @@ test('RT-12 FuzzyField (busca de cliente/serviço/profissional) escapa o rótulo
 // Varredura estática: interpolação ${...} de campo de texto livre (nome, label,
 // ícone, código, motivo, descrição, observação) em HTML precisa de escapeHtml.
 // Exceções só com justificativa (textContent, title, link wa.me codificado etc.).
-const CAMPO_LIVRE = /(nome|Nome|label|\.icon|\.code\b|motivo|descricao|observ)/;
+const CAMPO_LIVRE = /(nome|Nome|label|\.icon|\.code\b|motivo|descricao|observ|(?<![\w-])(?:titulo|porque|botao|quem|rotulo|detalhe|erro)(?![\w-]))/;
 const CONTEXTO_SEGURO = /textContent|\.title\s*=|labelFn|waLink\(|encodeURIComponent|console\.|api\(`|showToast|showBanner|confirm(Dialog|Modal)?\(|throw new Error|Error\(`|setAttribute\('aria-label'|document\.title/;
 const EXCECOES = [
   // agendar.js: tudo por textContent (el(..., { text })), sem innerHTML.
@@ -472,7 +472,29 @@ const EXCECOES = [
   /^js\/ui\/equipe\.js:.*aria-label="Cadastro de profissional"/,
   /^js\/ui\/onboarding\.js:.*existentes\.has\(f\.code\)/,
   // onboarding.js: o match é o <label> literal do campo de e-mail (sem dado).
-  /^js\/ui\/onboarding\.js:.*<label for="onbProfEmail">/
+  /^js\/ui\/onboarding\.js:.*<label for="onbProfEmail">/,
+  // Campos acrescentados ao RT-13 na D-100 (titulo, porque, botao, quem, rotulo, detalhe, erro). Todos revisados
+  // à mão: constante do código, número, texto literal ou valor já passado por escapeHtml antes de chegar aqui.
+  // agenda.js: `quem` (frase montada com contagens) só vai para textContent/title; `titulo` é uma de duas constantes.
+  /^js\/ui\/agenda\.js:496:/, /^js\/ui\/agenda\.js:666:.*\$\{titulo\}/,
+  // atendimento.js: "com quem foi escolhido" é texto literal dentro do template, não um campo.
+  /^js\/ui\/atendimento\.js:61:/,
+  // caixa.js: `rotulo` é uma de três constantes ('Caixa confere', 'Sobra...', 'Falta...').
+  /^js\/ui\/caixa\.js:30:/,
+  // comandas.js: ATALHOS é constante do periodo.js; campo(rotulo, valor) só recebe literais e escapa o valor.
+  /^js\/ui\/comandas\.js:38:/, /^js\/ui\/comandas\.js:94:/,
+  // dashboard.js: `nome` (com o rótulo constante do KPI) passa por escapeHtml(nome) no template.
+  /^js\/ui\/dashboard\.js:490:.*const nome = /,
+  // escalas.js: `botao` é botão literal ou já montado com escapeHtml(p.id).
+  /^js\/ui\/escalas\.js:61:\s+\$\{botao\}/,
+  // onboarding.js: campo(id, rotulo, ...) só recebe rótulos literais; o valor sai por escapeHtml.
+  /^js\/ui\/onboarding\.js:57:/,
+  // painelPrecisa.js: titulo, porque, quem e botao são const = escapeHtml(...) logo acima (U16 cobre o arquivo).
+  /^js\/ui\/painelPrecisa\.js:157:/,
+  // painelPrecisa.js: em linhaRecompra/linhaSemHorario, cliente, produto, detalhe e botao são const = escapeHtml(...) (ou o <a> montado com href escapado).
+  /^js\/ui\/painelPrecisa\.js:\d+:.*<div class="oport-quem"><b>\$\{cliente\}<\/b>/,
+  // permissoes.js: `rotulo` = escapeHtml(rótulo do catálogo) + etiqueta fixa "Sensível".
+  /^js\/ui\/permissoes\.js:\d+:.*<span>\$\{rotulo\}/
 ];
 function varrerPwa() {
   const achados = [];
@@ -491,9 +513,24 @@ function varrerPwa() {
   }
   return achados;
 }
-test('RT-13 varredura: nenhum nome/rótulo/ícone/código de cadastro interpolado em HTML sem escapeHtml', async () => {
+test('RT-13 varredura: nenhum nome/rótulo/ícone/código/título/porquê/botão de texto livre interpolado em HTML sem escapeHtml', async () => {
   const achados = varrerPwa();
   assert.deepStrictEqual(achados, [], `interpolações sem escape:\n${achados.join('\n')}`);
+});
+
+test('RT-13 (D-100) controle negativo: a lista ampliada reconhece titulo/porque/botao/quem/rotulo/detalhe/erro, sem acusar --error nem "error"', () => {
+  for (const campo of ['a.titulo', 'a.porque', 'i.botao', 'i.quem', 'x.rotulo', 'x.detalhe', 'r.erro', 'titulo']) {
+    assert.ok(CAMPO_LIVRE.test(campo), `${campo} deveria ser reconhecido`);
+    assert.ok(!/escapeHtml\(/.test(campo));
+  }
+  for (const falso of ["'var(--md-error)'", 'errorMsg', 'tituloLongoDemais-x']) assert.ok(!CAMPO_LIVRE.test(falso), `${falso} não deveria casar`);
+  // O mesmo detector, com a interpolação insegura: o `contexto seguro` e as exceções não a liberam, e a versão escapada passa.
+  const insegura = 'el.innerHTML = `<h4>${a.titulo}</h4><p>${a.porque}</p>`;';
+  const achada = [...insegura.matchAll(/\$\{((?:[^{}]|\{[^{}]*\})*)\}/g)].filter(m => CAMPO_LIVRE.test(m[1]) && !/escapeHtml\(/.test(m[1]));
+  assert.strictEqual(achada.length, 2);
+  assert.ok(!CONTEXTO_SEGURO.test(insegura) && !EXCECOES.some(re => re.test(`js/ui/novo.js:1: ${insegura}`)));
+  const escapada = 'el.innerHTML = `<h4>${escapeHtml(a.titulo)}</h4>`;';
+  assert.strictEqual([...escapada.matchAll(/\$\{((?:[^{}]|\{[^{}]*\})*)\}/g)].filter(m => CAMPO_LIVRE.test(m[1]) && !/escapeHtml\(/.test(m[1])).length, 0);
 });
 
 // ===========================================================================

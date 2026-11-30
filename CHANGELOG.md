@@ -6,6 +6,13 @@
 - O percentual da meta do salão em meses passados pode ter mudado. A tela de metas avisa.
 - A parte do salão do Painel e do Cockpit passa a usar a mesma base da cota-parte do contador (os itens estornados). Na fixture, os dois mostram 4.256 (antes 4.241 no Painel).
 - A taxa da gorjeta devolvida em estornos continua visível na conciliação do Desempenho, como linha à parte.
+## Correções pequenas da P0 (D-100)
+- O log de erro do servidor deixa de gravar o erro inteiro: sem o WhatsApp ou outro valor que o banco repete na mensagem. Fica só o pedido (id, método, rota, status), o código e o nome do erro.
+- Cadastro duplicado ou dado fora da regra que o servidor não tratava (erros `23505` e `23514` do banco) agora responde 409 ou 422 com mensagem genérica, em vez de erro interno.
+- Ocupação e margem do Painel aceitam até 92 dias, como Comandas e Caixa. Acima disso, o servidor responde 422 "Escolha um período de até 92 dias" (o seletor da tela já limitava a 92).
+- O teste de segurança dos textos da tela passou a olhar também título, motivo, botão, quem, rótulo, detalhe e erro. Nenhum texto sem proteção foi encontrado.
+- Documento de métricas explica o que cada "ocupação" mede e qual campo usar. Nenhum número mudou.
+
 ## Caixa: a recepção conta às cegas (D-099)
 - A recepção abre o caixa, conta o dinheiro, digita o valor e fecha sem ver o esperado. Depois de fechar, vê "Conferido: diferença R$ X", com o esperado e o contado gravados.
 - O servidor garante isso: sem a gestão do caixa (`painel:financeiro`), a conferência não traz esperado, diferença, totais por forma nem líquido enquanto o dia não foi fechado.

@@ -28,3 +28,31 @@ Contrato de leitura dos indicadores do Painel. Os motores do backend continuam r
 | `pessoas.reativacao` | Clientes com sinal para contato operacional | Recência e frequência conforme as janelas atuais. Segmentação econômica somente com autorização financeira | `RetentionService`, agenda, visitas e comandas | Empresa, cliente identificado | Janela de 180 dias e cadência histórica | `painel:operacional`; atributos e classificação econômicos com `painel:financeiro` | GET de indicadores | A recência é um sinal de contato. Causalidade, gasto e LTV exigem método e permissão próprios | Gate retenção e E2E recepção |
 
 **Outros contratos.** Caixa trata recebimento e devolução por data de movimento e permissão própria. Desempenho usa data de venda e data de estorno para faturamento, e coorte de vendas para ticket. Competência de execução (agenda) permanece distinta dessas bases monetárias. Repasse confirmado, meta, previsão de recebimento, saldo de assinatura e uso de pacote continuam nos destinos atuais. Novos comparativos de caixa × competência, funil, LTV e previsão sazonal dependem de eventos históricos, reconciliação e definição formal antes de expor um número.
+
+## `ocupacaoPct`: o mesmo nome, três significados (P0, C07; D-100)
+
+O campo `ocupacaoPct` aparece em vários objetos da API e **não mede a mesma coisa em todos**. A API não muda (valores e nomes ficam como estão, porque a PWA e os testes dependem deles). Quem consome deve escolher o campo pelo uso, de acordo com a tabela, e **não** comparar `ocupacaoPct` de objetos diferentes.
+
+Os três significados:
+
+- **Realizado (execução):** só serviços concluídos, com a hora de execução, dentro da escala. É o `preenchimentoGradePct` do motor `somarOcupacao` (`ocupacaoRealizada.js`), repetido em `ocupacaoPct` por compatibilidade com a PWA antiga. Reservas que não aconteceram não entram.
+- **Grade com reservas (atendimentos e reservas):** minutos da escala tomados por agendamentos válidos, inclusive os ainda não executados ou não confirmados como concluídos (`occupancy.totaisGrade`, campo `preenchimentoGradePct` da grade). Sobe com reserva, não com serviço feito.
+- **Média do salão (Desempenho):** vendido ÷ disponível por `computeSur` (grade com agendamentos), somado entre os profissionais ativos e limitado a 100. É só uma referência de comparação.
+
+| Onde aparece | Significado de `ocupacaoPct` | Campo a usar para cada uso |
+|---|---|---|
+| `GET /cockpit` → `ocupacao.mensal.ocupacaoPct` | Realizado (execução) | "Quanto da escala foi trabalhado": `ocupacaoRealizadaPct` (intensidade) ou `preenchimentoGradePct` (cobertura), no mesmo objeto |
+| `GET /insights/occupancy` → `realizada.ocupacaoPct` | Realizado (execução) | Idem. O topo do mesmo JSON (`preenchimentoGradePct`) é **grade com reservas** do período inteiro; não é o de `realizada` |
+| `GET /cockpit` → `ocupacao.historico.ocupacaoPct` | Grade com reservas das 4 semanas completas (substitui o realizado que o objeto traria) | Realizado das 4 semanas: `ocupacaoRealizadaPct` do mesmo `historico`. Reservas e janelas livres: este campo |
+| `GET /cockpit` → `ocupacao.historico.porDia[].ocupacaoPct` e `tardePct` | Grade com reservas, por dia da semana (e na faixa da tarde) | Realizado do dia: `ocupacaoRealizadaPct`/`preenchimentoGradePct` do mesmo item. Buraco e janela livre para encaixar: `ocupacaoPct`, `tardePct`, `minutosOciosos` |
+| `GET /cockpit` → `ocupacao.equipe[].ocupacaoPct` | Grade com reservas, por profissional | Realizado da pessoa: `ocupacaoRealizadaPct` do mesmo item. O alerta de gargalo e de saturação usa **este** (grade com reservas), por isso reservas ainda não executadas o inflam |
+| `GET /insights/occupancy` → `heatmap[].ocupacaoPct` | Grade com reservas, por dia da semana e hora | Mapa de calor da ocupação da agenda; não serve para dizer o que foi executado |
+| `GET /desempenho/profissional` → `mediaSalao.ocupacaoPct` | Média do salão (Desempenho) | Para a pessoa, use `atual.ocupacao.pct` (e `mesAnterior.ocupacao.pct`); este é só o comparativo |
+| `GET /insights/occupancy` → `ocupacaoPrevistaPct` | Utilização prevista (parte futura da escala já reservada) | É o campo certo para "quanto da escala que resta já está reservado" |
+
+Regras de uso:
+
+1. **Em código novo, não leia `ocupacaoPct`.** Leia `ocupacaoRealizadaPct` (intensidade realizada), `preenchimentoGradePct` **dentro de um objeto realizado** (cobertura realizada), `ocupacaoPrevistaPct` (futuro) ou o campo de grade com reservas do objeto que a tela mostra, sempre citando qual dos três a tela está mostrando.
+2. Nunca compare nem subtraia dois `ocupacaoPct` de objetos diferentes (por exemplo, `mensal` e `historico`): bases, janelas e denominadores diferentes.
+3. Capacidade zero ou sem escala é `null` (a tela mostra "Sem escala para calcular"), nunca 0 nem infinito.
+4. A renomeação definitiva dos campos (por exemplo `ocupacaoGradePct`, `ocupacaoRealizadaPct` no lugar de `ocupacaoPct`) fica para a P4 (capacidade), com versão do contrato e ajuste da PWA no mesmo PR. O Yield (§22) também fica na P4.
