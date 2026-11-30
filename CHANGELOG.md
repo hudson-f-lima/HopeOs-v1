@@ -1,5 +1,11 @@
 # Changelog
 
+## Extratos unificados (D-106)
+- Na tela de Ganhos, "Ver extrato do mês" lista cada lançamento (comissão de cada serviço e produto, gorjeta de cada comanda, estornos e assinatura liberada). A soma do extrato é o total do mês, e o servidor confere.
+- O estorno aparece separado: "Estornos de comandas (comissão)" e "Gorjetas estornadas" (antes vinham somados).
+- O pagamento de comissão passa a contar no mês de referência dele: um pagamento de outubro feito em novembro aparece em outubro. Sem referência (como o vale), vale o mês da data. O saldo a pagar não muda.
+- O arquivo do contador ganhou a coluna "ID do profissional": dois profissionais com o mesmo nome não se misturam mais.
+- Sem migration.
 ## Saúde financeira do mês (D-105)
 - Na folha Dinheiro do Painel, um bloco novo mostra o caminho do faturamento até a contribuição antes de despesas: faturamento das comandas, comissões, taxas pagas pelo salão, custo dos produtos, parte do salão, assinaturas recebidas e comissão das assinaturas.
 - A parte do salão é a mesma do Desempenho do salão: nada é descontado duas vezes.

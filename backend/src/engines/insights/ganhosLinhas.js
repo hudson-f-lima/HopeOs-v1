@@ -2,7 +2,10 @@
 // Reaproveita computeGanhos (uma chamada por mês, em memória, sobre as coleções já lidas uma vez)
 // e resumirPagamentos / computeSaldoComissao (010). Nada é gravado nem estimado.
 // Linhas do GANHO (somam o total do mês): serviços, produtos, assinatura liberada, gorjetas e estornos (negativo).
-// Linhas do RECEBIDO (reduzem o que falta receber): vales e pagamentos feitos no mês (negativos) e estornos de pagamento.
+// Linhas do RECEBIDO (reduzem o que falta receber): vales e pagamentos do mês (negativos) e estornos de pagamento.
+// Mês de um lançamento (D-106): o `referencia_mes` gravado no pagamento; sem ele (vale, pagamento sem referência),
+// o mês da data. O estorno de pagamento segue o mês do pagamento que ele desfaz.
+// Estornos de comandas (D-106): comissão e gorjeta em linhas separadas (antes vinham somadas).
 // A assinatura PREVISTA não entra em total nenhum: vai à parte, como "a liberar".
 const { computeGanhos } = require('./ganhos');
 const { resumirPagamentos, computeSaldoComissao } = require('../ComissaoPagamentos');
@@ -11,9 +14,9 @@ const n = v => Number(v || 0);
 
 const ROTULOS = {
   servicos: 'Serviços (comissão)', produtos: 'Produtos (comissão)', assinatura: 'Assinaturas (liberada)', gorjetas: 'Gorjetas (líquido)',
-  estornos: 'Estornos de comandas', vales: 'Vales', pagamentos: 'Pagamentos feitos', estornoPagamentos: 'Estornos de pagamentos'
+  estornos: 'Estornos de comandas (comissão)', estornosGorjeta: 'Gorjetas estornadas', vales: 'Vales', pagamentos: 'Pagamentos deste mês', estornoPagamentos: 'Estornos de pagamentos'
 };
-const GRUPO = { servicos: 'ganho', produtos: 'ganho', assinatura: 'ganho', gorjetas: 'ganho', estornos: 'ganho', vales: 'recebido', pagamentos: 'recebido', estornoPagamentos: 'recebido' };
+const GRUPO = { servicos: 'ganho', produtos: 'ganho', assinatura: 'ganho', gorjetas: 'ganho', estornos: 'ganho', estornosGorjeta: 'ganho', vales: 'recebido', pagamentos: 'recebido', estornoPagamentos: 'recebido' };
 const ORDEM = Object.keys(ROTULOS);
 const CHAVES_GANHO = ORDEM.filter(k => GRUPO[k] === 'ganho');
 
@@ -24,15 +27,24 @@ function somarMeses(mes, delta) {
   return `${Math.floor(idx / 12)}-${String(idx % 12 + 1).padStart(2, '0')}`;
 }
 
+// Mês a que o lançamento pertence (D-106).
+function mesDoLancamento(p, porId) {
+  if (p.tipo === 'estorno' && p.estorna_id && porId.has(p.estorna_id)) return mesDoLancamento(porId.get(p.estorna_id), porId);
+  const ref = /^\d{4}-(0[1-9]|1[0-2])$/.test(String(p.referencia_mes || '')) ? String(p.referencia_mes) : null;
+  return ref || String(p.data).slice(0, 7);
+}
+
 // Valores assinados por linha do mês. Pagamento e vale saem como negativos (reduzem); estorno de pagamento, positivo.
 function valoresDoMes({ dados, pagamentos, profissionalId, mes }) {
   const g = computeGanhos({ ...dados, profissionalId, mes });
-  const rec = resumirPagamentos(pagamentos.filter(p => String(p.data).startsWith(mes)), profissionalId);
+  const porId = new Map(pagamentos.map(p => [p.id, p]));
+  const rec = resumirPagamentos(pagamentos.filter(p => mesDoLancamento(p, porId) === mes), profissionalId);
   const valores = {
     servicos: g.comissaoServicosCentavos, produtos: g.comissaoProdutosCentavos, assinatura: g.assinaturaCentavos,
-    gorjetas: g.gorjetaLiquidaCentavos, estornos: -(g.estornos.comissaoCentavos + g.estornos.gorjetaCentavos),
+    gorjetas: g.gorjetaLiquidaCentavos, estornos: -g.estornos.comissaoCentavos, estornosGorjeta: -g.estornos.gorjetaCentavos,
     vales: -rec.valesCentavos, pagamentos: -rec.pagamentosCentavos, estornoPagamentos: rec.estornadoCentavos
   };
+  for (const k of Object.keys(valores)) valores[k] = valores[k] || 0; // sem −0 na resposta
   const temDados = g.atendimentos > 0 || Object.values(valores).some(v => v !== 0);
   return {
     valores, totalCentavos: g.totalCentavos, recebidoCentavos: rec.recebidoCentavos, temDados,
@@ -97,4 +109,4 @@ function computeGanhosLinhas({ pagamentos = [], assinatura = null, profissionalI
   };
 }
 
-module.exports = { computeGanhosLinhas, somarMeses, variacao, etapasDoPagamento, valoresDoMes, CHAVES_GANHO, ROTULOS };
+module.exports = { computeGanhosLinhas, somarMeses, variacao, etapasDoPagamento, valoresDoMes, mesDoLancamento, CHAVES_GANHO, ROTULOS };

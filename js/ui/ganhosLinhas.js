@@ -80,10 +80,24 @@ export function htmlEtapas(g) {
   return `<h3 class="gl-titulo">Pagamento</h3>
     <ol class="gl-etapas" id="ganhosEtapas">${g.etapas.map(e => `<li class="gl-etapa${e.atual ? ' gl-etapa-atual' : ''}" data-etapa="${escapeHtml(e.codigo)}"${e.atual ? ' aria-current="step"' : ''}>
       <span class="gl-etapa-nome">${escapeHtml(e.rotulo)}</span><b>${centsToBRL(e.valorCentavos)}</b>
-      ${e.codigo === 'aberto' ? '<small>saldo a pagar (histórico)</small>' : '<small>pagos e vales no mês</small>'}
+      ${e.codigo === 'aberto' ? '<small>saldo a pagar (histórico)</small>' : '<small>pagos e vales deste mês (pelo mês de referência)</small>'}
     </li>`).join('')}</ol>`;
 }
 
+// Extrato do mês (D-106): uma linha por lançamento; a soma é o total do mês (o servidor confere).
+const TIPO_EXTRATO = { servico: 'Serviço', produto: 'Produto', gorjeta: 'Gorjeta', assinatura: 'Assinatura' };
+export function htmlExtrato(g) {
+  const ex = g.extrato;
+  if (!ex || !ex.linhas || !ex.linhas.length) return '';
+  const dia = d => `${String(d).slice(8, 10)}/${String(d).slice(5, 7)}`;
+  return `<details class="gl-extrato" id="ganhosExtrato"><summary>Ver extrato do mês (${ex.linhas.length} lançamento${ex.linhas.length > 1 ? 's' : ''})</summary>
+    <ul class="gl-linhas">${ex.linhas.map(l => `<li class="gl-linha" data-extrato-tipo="${escapeHtml(l.tipo)}" data-valor="${Number(l.valorCentavos) || 0}">
+      <span class="gl-linha-nome">${escapeHtml(dia(l.data))} · ${escapeHtml(TIPO_EXTRATO[l.tipo] || l.tipo)}${l.lancamento === 'estorno' ? ' estornado' : ''}<small>${escapeHtml(l.descricao || '')}${l.comandaId ? ' · comanda ' + escapeHtml(String(l.comandaId).slice(0, 8)) : ''}</small></span>
+      <span class="gl-linha-valor"><b class="${l.valorCentavos < 0 ? 'gl-neg' : ''}">${centsToBRL(l.valorCentavos)}</b></span></li>`).join('')}
+      <li class="gl-linha gl-liquido"><span class="gl-linha-nome">Soma do extrato</span><span class="gl-linha-valor"><b id="ganhosExtratoTotal">${centsToBRL(ex.totalCentavos)}</b></span></li>
+    </ul>${ex.confereComTotal === false ? '<p class="gl-aliberar">A soma do extrato não bate com o total do mês. Avise o suporte.</p>' : ''}</details>`;
+}
+
 export function htmlGanhosLinhas(g) {
-  return `${htmlDestaque(g)}${htmlLinhas(g)}${htmlEvolucao(g)}${htmlEtapas(g)}`;
+  return `${htmlDestaque(g)}${htmlLinhas(g)}${htmlExtrato(g)}${htmlEvolucao(g)}${htmlEtapas(g)}`;
 }

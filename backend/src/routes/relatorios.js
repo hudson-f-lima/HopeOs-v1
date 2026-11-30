@@ -6,7 +6,7 @@
 const express = require('express');
 const { createAppError } = require('../errors');
 const { authorize, assertOwn } = require('../auth/rbac');
-const { computeGanhos, listServicosPrestados } = require('../engines/insights/ganhos');
+const { computeGanhos, listServicosPrestados, extratoDoProfissional } = require('../engines/insights/ganhos');
 const { computeGanhosLinhas } = require('../engines/insights/ganhosLinhas');
 const { SupabaseRepository } = require('../repositories/SupabaseRepository');
 
@@ -36,7 +36,10 @@ router.get('/relatorios/meus-ganhos', authorize('ganhos:ver'), async (req, res, 
     const assinatura = await require('../services/AssinaturaDados').dadosDeAssinatura(repo);
     // D-095: as coleções são lidas uma vez; o mês, o anterior e a evolução são filtrados em memória.
     const colecoes = { comandos, comandoItens, gorjetas, estornos, estornoItens, estornoGorjetas };
-    res.json({ ok: true, data: { ...computeGanhos({ ...colecoes, profissionalId, mes, assinatura }), ...computeGanhosLinhas({ ...colecoes, pagamentos, assinatura, profissionalId, mes }), nome: profissionais[0].nome } });
+    const ganhos = computeGanhos({ ...colecoes, profissionalId, mes, assinatura });
+    // D-106: o extrato analítico (uma linha por lançamento) soma o mesmo total do mês.
+    const extrato = extratoDoProfissional({ ...colecoes, profissionalId, mes, assinatura });
+    res.json({ ok: true, data: { ...ganhos, ...computeGanhosLinhas({ ...colecoes, pagamentos, assinatura, profissionalId, mes }), extrato: { linhas: extrato.linhas, totalCentavos: extrato.totalCentavos, confereComTotal: extrato.totalCentavos === ganhos.totalCentavos }, nome: profissionais[0].nome } });
   } catch (err) { next(err); }
 });
 

@@ -429,8 +429,8 @@ async function exportarParaContador() {
     const r = await api(`/relatorios/servicos-prestados?mes=${mes}`);
     if (!r.linhas.length) { msg.textContent = 'Nenhuma comanda fechada neste mês.'; return; }
     const csv = toCsv(
-      ['Data', 'Lançamento', 'Comanda', 'Tipo', 'Descrição', 'Profissional', 'Quantidade', 'Valor (R$)', 'Cota-parte profissional (R$)', 'Cota-parte salão (R$)'],
-      r.linhas.map(l => [l.data, l.lancamento, l.comandaId, l.tipo, l.descricao, l.profissional, l.quantidade, centsToDecimal(l.valorCentavos), centsToDecimal(l.cotaParteProfissionalCentavos), centsToDecimal(l.cotaParteSalaoCentavos)])
+      ['Data', 'Lançamento', 'Comanda', 'Tipo', 'Descrição', 'Profissional', 'Quantidade', 'Valor (R$)', 'Cota-parte profissional (R$)', 'Cota-parte salão (R$)', 'ID do profissional'],
+      r.linhas.map(l => [l.data, l.lancamento, l.comandaId, l.tipo, l.descricao, l.profissional, l.quantidade, centsToDecimal(l.valorCentavos), centsToDecimal(l.cotaParteProfissionalCentavos), centsToDecimal(l.cotaParteSalaoCentavos), l.profissionalId || ''])
     );
     baixarArquivo(`servicos-prestados-${mes}.csv`, csv);
     msg.textContent = `${r.linhas.length} linha(s) exportada(s). Total ${centsToBRL(r.totais.valorCentavos)}.`;
