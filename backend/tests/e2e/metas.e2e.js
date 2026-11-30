@@ -81,6 +81,17 @@ const abrirGanhos = async (p, origem) => { await p.click(origem); await p.click(
   confere('admin: colega sem 3 meses de histórico não recebe sugestão', await a.inputValue('#metaFaturamento') === '');
   await a.selectOption('#ganhosProfissional', ana.id); await a.waitForTimeout(600);
   confere('admin: voltar para a Ana mostra a meta gravada (80,00)', await a.inputValue('#metaFaturamento') === '80,00');
+  // D-103: mês fechado fica só para leitura na tela (o servidor também recusa); o mês atual volta a editar.
+  const mesDaTela = async m => { await a.evaluate(v => { document.getElementById('ganhosMes').value = v; }, m); await a.dispatchEvent('#ganhosMes', 'change'); await a.waitForTimeout(700); };
+  const [anoH, mesH] = hojeSP.split('-').map(Number);
+  const mesPassado = new Date(Date.UTC(anoH, mesH - 2, 1)).toISOString().slice(0, 7);
+  await mesDaTela(mesPassado);
+  confere('mês fechado: aviso à vista e formulário desligado', await a.isVisible('#metasFechado') && await a.isDisabled('#metaFaturamento') && await a.isDisabled('#btnSalvarMetas') && await a.isDisabled('#btnSugerirMetas'));
+  const recusa = await a.evaluate(async ({ id, mes }) => { const { api } = await import('/js/api.js'); try { await api('/metas', { method: 'PUT', body: { profissionalId: id, mes, tipo: 'faturamento', valorAlvo: 100 } }); return 'gravou'; } catch (e) { return e.message; } }, { id: ana.id, mes: mesPassado });
+  a.erros = a.erros.filter(x => !/\/api\/metas/.test(x) || !/422/.test(x));
+  confere('mês fechado: o servidor recusa mesmo sem a tela', /Mês fechado/.test(recusa), recusa);
+  await mesDaTela(hojeSP.slice(0, 7));
+  confere('mês atual: formulário volta a editar, sem o aviso', !(await a.isVisible('#metasFechado')) && !(await a.isDisabled('#metaFaturamento')) && !(await a.isDisabled('#btnSalvarMetas')));
   await a.selectOption('#rankingCriterio', 'produtos');
   await a.waitForFunction(nome => (document.querySelector('#rankingLista [data-posicao="1"]') || {}).textContent?.includes(nome), ana.nome);
   confere('admin: ranking por produtos põe a Ana em 1º com 30,00', (await a.textContent('#rankingLista [data-posicao="1"]')).includes('R$ 30,00'));

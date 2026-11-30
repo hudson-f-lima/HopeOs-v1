@@ -59,6 +59,7 @@ export async function atualizarMetas(mes, profissionalId) {
       el('metaProdutos').value = emReais(alvo('produtos'));
       el('metaAtendimentos').value = alvo('atendimentos') || '';
       el('metasForm').classList.toggle('hidden', !profissionalId);
+      travarMesFechado(Boolean(r.mesFechado));
     }
     el('metasBloco').classList.remove('hidden');
   } catch (err) {
@@ -66,10 +67,20 @@ export async function atualizarMetas(mes, profissionalId) {
   }
 }
 
+// Mês fechado (D-103): o servidor recusa; a tela já mostra o formulário só para leitura.
+const CAMPOS_META = ['metaFaturamento', 'metaProdutos', 'metaAtendimentos', 'metaIncremento', 'btnSugerirMetas', 'btnSalvarMetas'];
+function travarMesFechado(fechado) {
+  contexto.fechado = fechado;
+  CAMPOS_META.forEach(id => { const x = el(id); if (x) x.disabled = fechado; });
+  const aviso = el('metasFechado');
+  if (aviso) aviso.classList.toggle('hidden', !fechado);
+}
+
 async function salvarMetas() {
   const msg = el('metasMsg');
   msg.textContent = '';
   if (!contexto.profissionalId) { msg.textContent = 'Escolha um profissional.'; return; }
+  if (contexto.fechado) { msg.textContent = 'Mês fechado: as metas deste mês não podem mais ser alteradas.'; return; }
   const fat = reaisParaCentavos(el('metaFaturamento').value);
   const atdTexto = el('metaAtendimentos').value.trim();
   const atd = atdTexto === '' ? null : Number(atdTexto);
@@ -88,7 +99,7 @@ async function salvarMetas() {
     await atualizarMetas(contexto.mes, contexto.profissionalId);
   } catch (err) {
     msg.textContent = err.message;
-  } finally { botao.disabled = false; }
+  } finally { botao.disabled = Boolean(contexto.fechado); }
 }
 
 // Preenche o formulário com a sugestão do servidor (média de 3 meses + crescimento).
