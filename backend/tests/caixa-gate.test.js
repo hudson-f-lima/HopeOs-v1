@@ -139,7 +139,7 @@ test('K03 RBAC: recepção e gestão leem; profissional recebe 403; sem credenci
   assert.strictEqual(p.status, 403); assert.strictEqual(code(p), 'INSUFFICIENT_ROLE');
   assert.strictEqual((await fechamento(`?data=${D}`, { token: null })).status, 401);
   const src = fs.readFileSync(require.resolve('../src/routes/caixa.js'), 'utf8');
-  const semRbac = src.split('\n').filter(l => /^router\.(get|post|patch|put|delete)\(/.test(l) && !l.includes("authorize('caixa:conferir')"));
+  const semRbac = src.split('\n').filter(l => /^router\.(get|post|patch|put|delete)\(/.test(l) && !l.includes("authorize('caixa:conferir')") && !l.includes('authorize(GESTAO_CAIXA)'));
   assert.deepStrictEqual(semRbac, [], 'toda rota de caixa declara authorize');
   assert.ok(!/router\.(post|patch|put|delete)\(/.test(src), 'caixa é somente leitura');
 });
@@ -176,7 +176,12 @@ test('K06 checkout real entra no fechamento de HOJE no fuso da empresa; data env
   } });
   assert.strictEqual(close.status, 201, JSON.stringify(close.data));
   assert.strictEqual(db.comandos.filter(c => c.data === '2020-01-01').length, 0, 'não aceita data retroativa do cliente');
-  const f = (await fechamento(`?data=${DIA}&contadoDinheiroCentavos=1500`, { token: 'h.recep.s' })).data.data;
+  // D-099: a recepção conta às cegas (sem total nem esperado); a conta completa é lida pelo admin.
+  const cega = (await fechamento(`?data=${DIA}&contadoDinheiroCentavos=1500`, { token: 'h.recep.s' })).data.data;
+  assert.strictEqual(cega.contagemCega, true);
+  assert.strictEqual(cega.quantidadeComandas, 1);
+  assert.strictEqual(cega.totalBrutoCentavos, undefined);
+  const f = (await fechamento(`?data=${DIA}&contadoDinheiroCentavos=1500`)).data.data;
   assert.strictEqual(f.quantidadeComandas, 1);
   assert.strictEqual(f.totalBrutoCentavos, 3500);
   assert.strictEqual(f.gorjetas.brutaCentavos, 500);

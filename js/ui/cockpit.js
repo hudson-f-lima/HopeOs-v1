@@ -196,6 +196,7 @@ async function executar(acao) {
   if (acao.destino === 'escalas') return irParaGestao('subtabBtnEscalas');
   if (acao.destino === 'regras') return irParaGestao('subtabBtnRegras');
   if (acao.destino === 'financeiro') abrirFolha('folhaDinheiro', { foco: 'dbMarginWidget' });
+  if (acao.destino === 'caixa') abrirFolha('folhaCaixa');
 }
 
 // D-090: a lista única de "Precisa de você" (painelPrecisa.js) reaproveita a ação de cada alerta.

@@ -286,12 +286,12 @@ test('U11 Cockpit: a ação do alerta é só navegação (destino + parâmetros 
   assert.deepStrictEqual(alerta('gargalo_ocupacao').acao, { rotulo: 'Ver horários livres', destino: 'agenda', dow: 1, data: '2026-11-30' });
   assert.deepStrictEqual(alerta('avulsos_frequentes').acao, { rotulo: 'Ver planos e assinantes', destino: 'assinaturas' });
   assert.deepStrictEqual(alerta('faltas').acao, { rotulo: 'Regras da agenda', destino: 'regras' });
-  const destinos = new Set(['agenda', 'assinaturas', 'escalas', 'regras', 'financeiro']);
+  const destinos = new Set(['agenda', 'assinaturas', 'escalas', 'regras', 'financeiro', 'caixa']);
   assert.ok(cockpit.alertas.every(a => destinos.has(a.acao.destino)));
   // O executor da tela (cockpit.js) só navega e abre folha: nenhum api(... method) dentro dele.
   const executar = /async function executar\(acao\) \{[\s\S]*?\n\}/.exec(COCKPIT_UI)[0];
   assert.ok(!/method:/.test(executar) && !/fetch\(/.test(executar));
-  assert.deepStrictEqual([...executar.matchAll(/acao\.destino === '(\w+)'/g)].map(m => m[1]), ['agenda', 'assinaturas', 'escalas', 'regras', 'financeiro']);
+  assert.deepStrictEqual([...executar.matchAll(/acao\.destino === '(\w+)'/g)].map(m => m[1]), ['agenda', 'assinaturas', 'escalas', 'regras', 'financeiro', 'caixa']);
 });
 
 // Fixture de Oportunidades e quem chamar pelo serviço (banco em memória), hoje = 2026-11-26.

@@ -91,9 +91,9 @@ Total: **170 rotas**.
 | Método | Caminho | Permissão (RBAC) | Perímetro |
 |---|---|---|---|
 | POST | `/api/caixa/ajustes` | `caixa:movimentar` | autenticado |
-| GET | `/api/caixa/fechamento` | `caixa:conferir` | autenticado |
+| GET | `/api/caixa/fechamento` | `caixa:conferir` (sem `painel:financeiro`: contagem cega, D-099) | autenticado |
 | POST | `/api/caixa/fechamentos` | `caixa:fechar` | autenticado |
-| GET | `/api/caixa/periodo` | `caixa:conferir` | autenticado |
+| GET | `/api/caixa/periodo` | `painel:financeiro` (D-099) | autenticado |
 
 ## cargos
 

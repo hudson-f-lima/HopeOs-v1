@@ -3,7 +3,7 @@
 // (comissão) ou fechar o dia de novo (caixa). Tenant e autor vêm só do req.auth.
 const express = require('express');
 const { createAppError } = require('../errors');
-const { authorize, assertOwn, assertNaoProprioDinheiro } = require('../auth/rbac');
+const { authorize, assertOwn, assertNaoProprioDinheiro, pode } = require('../auth/rbac');
 const { env } = require('../config/env');
 const clock = require('../config/clock');
 const { agoraNoFuso } = require('../engines/SlotEngine');
@@ -170,6 +170,21 @@ router.post('/caixa/ajustes', authorize('caixa:movimentar'), async (req, res, ne
 
 const fechamentoPublico = f => ({ id: f.id, data: String(f.data), fundoTrocoCentavos: f.fundo_troco_centavos, esperadoDinheiroCentavos: f.esperado_dinheiro_centavos, contadoDinheiroCentavos: f.contado_dinheiro_centavos, diferencaCentavos: f.diferenca_centavos, totalBrutoCentavos: f.total_bruto_centavos, quantidadeComandas: f.quantidade_comandas, observacao: f.observacao || null, fechadoEm: f.created_at || null });
 
+// Contagem cega (D-099): quem não tem a gestão do caixa (painel:financeiro) recebe do fechamento só o
+// resultado da conferência (esperado, contado e diferença), sem o total bruto do dia.
+const fechamentoCego = f => { const { totalBrutoCentavos, ...resto } = fechamentoPublico(f); return resto; };
+
+// Justificativa obrigatória com diferença (D-099), gravada em caixa_fechamentos.observacao (500 caracteres
+// pela migration 010). Quem fecha às cegas só fica sabendo que há diferença, sem o valor; para que a recusa
+// não sirva de teste para achar o esperado, depois de MAX_RECUSAS_CEGAS recusas no mesmo dia a justificativa
+// passa a ser exigida sempre, com ou sem diferença. PARCIAL: a contagem fica em memória (zera no restart e
+// não é compartilhada entre instâncias), como o rate limit do login.
+const JUSTIFICATIVA_MIN = 5;
+const MAX_RECUSAS_CEGAS = 3;
+const recusasCegas = new Map();
+function resetRecusasCegas() { recusasCegas.clear(); }
+const exigirJustificativa = () => createAppError('JUSTIFICATIVA_OBRIGATORIA', `Há diferença entre o dinheiro contado e o esperado. Escreva a justificativa (de ${JUSTIFICATIVA_MIN} a 500 caracteres) para fechar o caixa.`, 422, { field: 'observacao' });
+
 router.post('/caixa/fechamentos', authorize('caixa:fechar'), async (req, res, next) => {
   try {
     const b = corpo(req, ['data', 'contadoDinheiroCentavos', 'fundoTrocoCentavos', 'observacao', 'idempotencyKey']);
@@ -180,19 +195,31 @@ router.post('/caixa/fechamentos', authorize('caixa:fechar'), async (req, res, ne
     const fundo = b.fundoTrocoCentavos === undefined ? 0 : centavos(b.fundoTrocoCentavos, 'fundoTrocoCentavos', { min: 0 });
     const observacao = texto(b.observacao, 'observacao', { max: 500 });
     const repo = new SupabaseRepository(req.auth.empresa_id);
+    const cego = !pode(req.auth, 'painel:financeiro');
+    const saida = cego ? fechamentoCego : fechamentoPublico;
     const igual = e => String(e.data) === data && e.contado_dinheiro_centavos === contado && e.fundo_troco_centavos === fundo;
     const ja = await idempotente(repo, 'caixa_fechamentos', key, igual);
-    if (ja) return res.json({ ok: true, data: { ...fechamentoPublico(ja), idempotente: true } });
+    if (ja) return res.json({ ok: true, data: { ...saida(ja), idempotente: true } });
     // O esperado é calculado AQUI, na hora: o cliente só informa o contado e o fundo.
     const r = await resumoDoDia(repo, data, { fundoTrocoCentavos: fundo, contadoDinheiroCentavos: contado });
+    const chaveRecusa = `${repo.empresaId}|${req.auth.actor_id}|${data}`;
+    const semJustificativa = !observacao || observacao.length < JUSTIFICATIVA_MIN;
+    if (semJustificativa && cego && (recusasCegas.get(chaveRecusa) || 0) >= MAX_RECUSAS_CEGAS) throw exigirJustificativa();
+    if (semJustificativa && r.dinheiro.diferencaCentavos !== 0) {
+      if (cego) {
+        if (recusasCegas.size > 10000) recusasCegas.clear();
+        recusasCegas.set(chaveRecusa, (recusasCegas.get(chaveRecusa) || 0) + 1);
+      }
+      throw exigirJustificativa();
+    }
     const { linha, repetido } = await gravar(repo, 'caixa_fechamentos', {
       data, fundo_troco_centavos: fundo, esperado_dinheiro_centavos: r.dinheiro.esperadoCentavos, contado_dinheiro_centavos: contado, diferenca_centavos: r.dinheiro.diferencaCentavos,
       total_bruto_centavos: r.totalBrutoCentavos, quantidade_comandas: r.quantidadeComandas, observacao,
       snapshot: { porForma: r.porForma, estornos: r.estornos, ajustes: r.ajustes, saldoDoDiaCentavos: r.saldoDoDiaCentavos, ledgerConsistente: r.ledger.consistente },
       idempotency_key: key, actor_id: req.auth.actor_id
     }, igual);
-    res.status(repetido ? 200 : 201).json({ ok: true, data: { ...fechamentoPublico(linha), idempotente: repetido } });
+    res.status(repetido ? 200 : 201).json({ ok: true, data: { ...saida(linha), idempotente: repetido } });
   } catch (err) { next(err); }
 });
 
-module.exports = { financeiroOpsRouter: router, resumoDoDia, fechamentoPublico, dataValida };
+module.exports = { financeiroOpsRouter: router, resumoDoDia, fechamentoPublico, dataValida, resetRecusasCegas, MAX_RECUSAS_CEGAS };

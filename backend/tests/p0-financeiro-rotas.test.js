@@ -75,10 +75,13 @@ test('H02 recepção no /dashboard: só o indicador operacional, nenhum valor em
   assert.ok(!/Centavos/.test(JSON.stringify(r.data)));
 });
 
-test('H03 recepção confere o caixa do dia (caixa:conferir, por desenho): recebe recebido e TAXA por forma', async () => {
+test('H03 recepção confere o caixa do dia às cegas (D-099): sem recebido nem taxa; o admin recebe os dois (controle negativo)', async () => {
   const r = await get('/api/caixa/fechamento?data=2026-11-10', 'h.recep.s');
   assert.equal(r.status, 200);
-  assert.deepEqual([r.data.data.totalBrutoCentavos, r.data.data.taxaTotalCentavos], [20000, 450]);
+  assert.equal(r.data.data.contagemCega, true);
+  assert.deepEqual([r.data.data.totalBrutoCentavos, r.data.data.taxaTotalCentavos], [undefined, undefined]);
+  const g = await get('/api/caixa/fechamento?data=2026-11-10');
+  assert.deepEqual([g.data.data.totalBrutoCentavos, g.data.data.taxaTotalCentavos], [20000, 450]);
 });
 
 test('H04 isolamento: empresa B só vê o dela em resumo, cota-parte e desempenho; empresa_id na query é ignorado', async () => {

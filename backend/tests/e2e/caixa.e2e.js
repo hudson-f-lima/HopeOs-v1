@@ -1,4 +1,4 @@
-// E2E manual (Playwright/Chromium): Dashboard > Fechamento de caixa (recepção),
+// E2E manual (Playwright/Chromium): Dashboard > Fechamento de caixa (gestão; a recepção conta às cegas, D-099: caixa-cego.e2e.js),
 // conferência do dinheiro contado e ausência do card para o profissional.
 // Requer: node backend/scripts/dev-memory-api.js (seed padrão) + PWA em :5599.
 // Uso: NODE_PATH=$(npm root -g) node backend/tests/e2e/caixa.e2e.js  (portas: E2E_WEB / E2E_API)
@@ -30,7 +30,7 @@ async function entrar(b, email) {
   console.log('CHECKOUTS:', c1.ok, c2.ok, '| caixa_movimentos:', (await db('caixa_movimentos')).length);
 
   const b = await chromium.launch();
-  const p = await entrar(b, 'recepcao@dev.local');
+  const p = await entrar(b, 'admin@dev.local');
   const errs = [];
   p.on('pageerror', e => errs.push(e.message));
   await p.click('#navDashboard'); await abrirFolha(p, 'caixa'); await p.waitForTimeout(800);

@@ -121,8 +121,12 @@ function faceDinheiro() {
 function faceCaixa() {
   if (!caixaHoje) return escrever('bentoCaixa', '…', 'Carregando…', true);
   const n = caixaHoje.comandas || 0;
-  if (!n) return escrever('bentoCaixa', centsToBRL(caixaHoje.totalBrutoCentavos || 0), 'Nenhuma comanda fechada hoje.');
   const situacao = !caixaHoje.fechado ? 'caixa aberto' : caixaHoje.desatualizado ? 'mudou depois do fechamento' : 'caixa fechado';
+  // Contagem cega (D-099): sem a gestão do caixa não vem o total; a face mostra a situação.
+  if (typeof caixaHoje.totalBrutoCentavos !== 'number') {
+    return escrever('bentoCaixa', caixaHoje.fechado ? 'Fechado' : 'Aberto', n ? plural(n, 'comanda', 'comandas') + ' · ' + situacao : 'Nenhuma comanda fechada hoje.', true);
+  }
+  if (!n) return escrever('bentoCaixa', centsToBRL(caixaHoje.totalBrutoCentavos || 0), 'Nenhuma comanda fechada hoje.');
   escrever('bentoCaixa', centsToBRL(caixaHoje.totalBrutoCentavos || 0), plural(n, 'comanda', 'comandas') + ' · ' + situacao);
 }
 

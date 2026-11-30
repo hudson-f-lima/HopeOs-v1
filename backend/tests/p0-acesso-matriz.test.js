@@ -200,6 +200,7 @@ async function silenciar(fn) { // 4xx/5xx esperados poluem a saída
 //   painel:operacional  (admin, gestor, recepcao)         → admin 200, gestor 200, recepcao 200, recepcaoFin 200, profissional 403
 //   painel:financeiro   (admin, gestor)                   → 200, 200, 403, 200 (extra individual), 403
 //   caixa:conferir      (admin, gestor, recepcao)         → 200, 200, 200, 200, 403
+//   /caixa/periodo exige painel:financeiro desde a D-099 (grupo FIN)
 //   comanda:historico   (admin, gestor)                   → 200, 200, 403, 403, 403
 //   ganhos:ver / metas:ver / ranking:ver / desempenho:ver (admin, gestor, profissional "próprio")
 //                                                          → 200, 200, 403, 403, 200
@@ -237,7 +238,7 @@ const ROTAS = [
   { rota: `/assinaturas/relatorio?mes=${MES}`, perm: 'painel:financeiro', g: 'FIN' },
   // Cartão Caixa de hoje e Comandas e estornos
   { rota: `/caixa/fechamento?data=${HOJE}`, perm: 'caixa:conferir', g: 'CAIXA' },
-  { rota: `/caixa/periodo?inicio=2026-11-01&fim=${HOJE}`, perm: 'caixa:conferir', g: 'CAIXA' },
+  { rota: `/caixa/periodo?inicio=2026-11-01&fim=${HOJE}`, perm: 'painel:financeiro', g: 'FIN' },
   { rota: `/comandas?inicio=2026-11-01&fim=${HOJE}`, perm: 'comanda:historico', g: 'COMANDA' },
   // Folha Equipe / ganhos / metas (profissional vê só o que é dele)
   { rota: `/relatorios/meus-ganhos?mes=${MES}&profissionalId=${PA}`, perm: 'ganhos:ver', g: 'PROPRIO' },
@@ -441,14 +442,22 @@ test('M09 [INCONSISTENTE] a ordem de "quem chamar" muda com o papel: atraso para
   assert.deepStrictEqual(await nomes('recepcaoFin'), ['Dora Valiosa', 'Carla Atrasada']);
 });
 
-test('M10 [INCONSISTENTE] a recepção recebe dinheiro nas rotas de caixa (caixa:conferir é da operação por decisão): única exceção ao "recepção sem financeiro" do Blueprint E10', async () => {
-  for (const rota of ['/caixa/fechamento', '/caixa/periodo']) {
-    const campos = financeiros({ data: await dados(rota, 'recepcao') });
-    assert.ok(campos.length >= 8, `${rota}: ${campos.length} campos monetários para a recepção`);
+test('M10 contagem cega (D-099): antes do fechamento a recepção recebe do caixa só o fundo que informou (sem esperado, total ou forma); /caixa/periodo é da gestão; quem tem painel:financeiro vê tudo', async () => {
+  const cega = await dados('/caixa/fechamento', 'recepcao');
+  assert.strictEqual(cega.contagemCega, true);
+  assert.strictEqual(cega.fechado, false);
+  assert.deepStrictEqual(financeiros({ data: cega }), ['.fundoTrocoCentavos'], 'único campo monetário: o fundo de troco que a própria recepção digitou');
+  assert.strictEqual(cega.quantidadeComandas, 1, 'a quantidade de comandas continua chegando (a comanda de hoje)');
+  for (const c of ['totalBrutoCentavos', 'porForma', 'dinheiro', 'liquidoEsperadoCentavos', 'saldoDoDiaCentavos']) assert.ok(!(c in cega), `${c} não chega à recepção antes de fechar`);
+  assert.strictEqual((await observar())[`${achar('/caixa/periodo').rota}|recepcao`].status, 403);
+  // Controle negativo: a mesma rota com painel:financeiro (gestor e recepção com o extra) traz o dinheiro do dia,
+  // o profissional não passa na porta e a recepção continua fora das rotas de gestão.
+  for (const papel of ['gestor', 'recepcaoFin']) {
+    const f = await dados('/caixa/fechamento', papel);
+    assert.strictEqual(f.contagemCega, false, papel);
+    assert.strictEqual(f.totalBrutoCentavos, 8000, `${papel}: o total bruto do dia (8000 da comanda de hoje)`);
+    assert.ok(financeiros({ data: f }).length >= 8, papel);
   }
-  const fechamento = await dados('/caixa/fechamento', 'recepcao');
-  assert.strictEqual(fechamento.totalBrutoCentavos, 8000, 'o total bruto do dia (8000 da comanda de hoje) chega à recepção');
-  // Controle negativo: o profissional não passa nessa porta, e a recepção continua fora das rotas de gestão.
   assert.strictEqual((await pedir(`/caixa/fechamento?data=${HOJE}`, { papel: 'profissional' })).status, 403);
   assert.strictEqual((await pedir('/cockpit', { papel: 'recepcao' })).status, 403);
 });

@@ -1,5 +1,11 @@
 # Changelog
 
+## Caixa: a recepção conta às cegas (D-099)
+- A recepção abre o caixa, conta o dinheiro, digita o valor e fecha sem ver o esperado. Depois de fechar, vê "Conferido: diferença R$ X", com o esperado e o contado gravados.
+- O servidor garante isso: sem a gestão do caixa (`painel:financeiro`), a conferência não traz esperado, diferença, totais por forma nem líquido enquanto o dia não foi fechado.
+- O caixa por período passa a ser só da gestão. A recepção vê só o caixa de hoje.
+- Fechar com diferença exige justificativa (até 500 caracteres), gravada no fechamento.
+- A diferença aparece para o gestor em "Precisa de você", com quem fechou, o valor e a justificativa.
 ## Assinatura: mudar o plano ou a taxa não muda o passado (D-098, migration 029)
 - Ao registrar o pagamento de um ciclo, a cobrança guarda a regra de comissão do plano (percentual ou valor fixo) e a taxa da forma de pagamento daquele momento. Editar o plano ou a forma depois só vale para os próximos pagamentos.
 - Um ciclo já pago ou já liberado não muda mais de valor, e o saldo a pagar do profissional não sobe por edição do cadastro (E06 da P0, testes F21, F21b e F21c).

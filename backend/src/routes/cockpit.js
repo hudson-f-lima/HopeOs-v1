@@ -18,8 +18,21 @@ const { computeRitmoDia } = require('../engines/insights/ritmoDia');
 const { CAMPOS_AGENDA_PRODUCAO, CAMPOS_COMANDA_PRODUCAO, CAMPOS_ITEM_PRODUCAO } = require('../engines/insights/eventosProducao');
 const { carregarVinculosDeProducao } = require('../repositories/producaoPeriodo');
 const { SupabaseRepository } = require('../repositories/SupabaseRepository');
+const { getIdentityStore } = require('../auth/identityStore');
 
 const router = express.Router();
+
+// Nome de quem gravou (app_users), para o alerta de diferença de caixa. Sem nome, fica o e-mail; sem
+// conta, o alerta diz "alguém da equipe". Só ids que vieram de linhas da própria empresa.
+async function nomesDosAutores(ids) {
+  const store = getIdentityStore();
+  const out = {};
+  for (const id of [...new Set(ids.filter(Boolean))].slice(0, 20)) {
+    const u = await store.getAppUser(id).catch(() => null);
+    if (u) out[id] = u.nome || u.email || 'alguém da equipe';
+  }
+  return out;
+}
 
 // Mês do Painel (D-092): sem `mes` (ou com o mês atual), a conta é a de sempre, até hoje e agora.
 // Mês passado: o mesmo motor, como se fosse o último dia daquele mês já encerrado (minuto 1440).
@@ -48,9 +61,12 @@ router.get('/cockpit', authorize('painel:financeiro'), async (req, res, next) =>
       repo.list('assinatura_cobrancas', f), repo.list('clientes', f), repo.list('lista_espera', f), repo.list('comando_itens', f),
       repo.list('comanda_estorno_itens', f)
     ]);
+    // D-099: fechamentos de caixa dos últimos 7 dias e o nome de quem fechou com diferença.
+    const caixaFechamentos = await repo.list('caixa_fechamentos', f, { inicio: addDays(hoje, -6), fim: hoje });
+    const autores = await nomesDosAutores(caixaFechamentos.filter(x => Number(x.diferenca_centavos) !== 0).map(x => x.actor_id));
     res.json({ ok: true, data: computeCockpit({
       hoje, minutoAtual, comandos, estornos, metas, agendamentos, profissionais, empresa: empresa || {}, assinaturas, planos, cobrancas,
-      clientes, listaEspera, comandoItens, estornoItens
+      clientes, listaEspera, comandoItens, estornoItens, caixaFechamentos, autores
     }) });
   } catch (err) { next(err); }
 });

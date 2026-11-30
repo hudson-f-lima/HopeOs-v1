@@ -1,9 +1,11 @@
 // Conferência de caixa do dia (leitura). Desde a migration 010 (D-017) considera
 // fundo de troco, sangrias e suprimentos e informa o último fechamento salvo do dia.
 // Quem grava (ajuste e fechamento) é routes/financeiroOps.js.
+// Contagem cega (D-099): quem não tem a gestão do caixa (painel:financeiro) não recebe o esperado
+// enquanto o dia não foi fechado; depois do fechamento, recebe só o resultado gravado da conferência.
 const express = require('express');
 const { createAppError } = require('../errors');
-const { authorize } = require('../auth/rbac');
+const { authorize, pode } = require('../auth/rbac');
 const { SupabaseRepository } = require('../repositories/SupabaseRepository');
 const { agoraNoFuso } = require('../engines/SlotEngine');
 const { env } = require('../config/env');
@@ -38,11 +40,35 @@ function validarFundo(valor) {
   return Number(s);
 }
 
+// Gestão do caixa (D-099): ver o esperado antes de fechar e o caixa por período. É a mesma permissão
+// do painel financeiro: quem a tem já vê a receita do dia por forma, de onde o esperado se deduz.
+const GESTAO_CAIXA = 'painel:financeiro';
+
+// O que a recepção recebe (D-099). Antes de fechar: data, situação, fundo informado, as sangrias e
+// suprimentos que ela mesma lançou e a quantidade de comandas. Depois de fechar: o resultado gravado
+// (esperado, contado e diferença daquele fechamento), nunca o esperado de agora.
+const conferenciaCega = u => ({
+  id: u.id, data: String(u.data), fundoTrocoCentavos: u.fundo_troco_centavos, esperadoDinheiroCentavos: u.esperado_dinheiro_centavos,
+  contadoDinheiroCentavos: u.contado_dinheiro_centavos, diferencaCentavos: u.diferenca_centavos, observacao: u.observacao || null, fechadoEm: u.created_at || null
+});
+function visaoCega({ resumo, ultimo, desatualizado, quantidadeFechamentos, actorId }) {
+  return {
+    data: resumo.data, contagemCega: true, fechado: Boolean(ultimo), persistido: Boolean(ultimo),
+    quantidadeComandas: resumo.quantidadeComandas,
+    fundoTrocoCentavos: resumo.fundoTrocoCentavos,
+    ajustes: { itens: resumo.ajustes.itens.filter(a => actorId && a.autorId === actorId) },
+    ultimoFechamento: ultimo ? { ...conferenciaCega(ultimo), desatualizado } : null,
+    quantidadeFechamentos
+  };
+}
+
 router.get('/caixa/fechamento', authorize('caixa:conferir'), async (req, res, next) => {
   try {
     const { resumoDoDia, fechamentoPublico } = require('./financeiroOps');
     const data = validarData(req.query.data);
-    const contadoDinheiroCentavos = validarContado(req.query.contadoDinheiroCentavos);
+    const gestao = pode(req.auth, GESTAO_CAIXA);
+    // Sem a gestão, o contado da query é ignorado: a diferença só sai do fechamento gravado.
+    const contadoDinheiroCentavos = gestao ? validarContado(req.query.contadoDinheiroCentavos) : undefined;
     const fundoTrocoCentavos = validarFundo(req.query.fundoTrocoCentavos);
     // Tenant só do req.auth; empresa_id de query/body é ignorado.
     const repo = new SupabaseRepository(req.auth.empresa_id);
@@ -58,15 +84,17 @@ router.get('/caixa/fechamento', authorize('caixa:conferir'), async (req, res, ne
       const agora = await resumoDoDia(repo, data, { fundoTrocoCentavos: ultimo.fundo_troco_centavos });
       desatualizado = agora.dinheiro.esperadoCentavos !== ultimo.esperado_dinheiro_centavos || agora.totalBrutoCentavos !== ultimo.total_bruto_centavos;
     }
-    res.json({ ok: true, data: { ...resumo, persistido: Boolean(ultimo), ultimoFechamento: ultimo ? { ...fechamentoPublico(ultimo), desatualizado } : null, quantidadeFechamentos: fechamentos.length } });
+    if (!gestao) return res.json({ ok: true, data: visaoCega({ resumo, ultimo, desatualizado, quantidadeFechamentos: fechamentos.length, actorId: req.auth.actor_id }) });
+    res.json({ ok: true, data: { ...resumo, contagemCega: false, fechado: Boolean(ultimo), persistido: Boolean(ultimo), ultimoFechamento: ultimo ? { ...fechamentoPublico(ultimo), desatualizado } : null, quantidadeFechamentos: fechamentos.length } });
   } catch (err) { next(err); }
 });
 
 // Caixa por período (D-088): só leitura, até 92 dias. Busca o período uma vez (comandas, pagamentos,
 // movimentos, ajustes e fechamentos) e calcula cada dia pela conta do fechamento do dia.
 // Não grava nada: fechar continua sendo POST /caixa/fechamentos, de um dia.
+// D-099: só a gestão do caixa (o período mostra o saldo de cada dia, inclusive o de hoje).
 const MAX_DIAS_PERIODO = 92;
-router.get('/caixa/periodo', authorize('caixa:conferir'), async (req, res, next) => {
+router.get('/caixa/periodo', authorize(GESTAO_CAIXA), async (req, res, next) => {
   try {
     const { resumoCaixaPeriodo } = require('../engines/CaixaEngine');
     if (req.query.inicio === undefined || req.query.inicio === '' || req.query.fim === undefined || req.query.fim === '') {
