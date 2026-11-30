@@ -1,5 +1,6 @@
 const { sumCents } = require('../engines/money');
 const { itensNegativos, gorjetasNegativas, comandasEstornadasTotal } = require('../engines/EstornoEngine');
+const { parteSalaoEstornadaDosItens } = require('../engines/insights/metricasPeriodo');
 
 // Estornos (D-013, migration 009): o ledger original nunca muda; aqui cada estorno
 // entra como linha negativa (itens, gorjetas, reembolso por forma) e os totais
@@ -76,7 +77,8 @@ function buildFinanceReadModel(snapshot) {
       totalComissaoCentavos: sumCents(comandos, 'total_comissao_centavos') - sumCents(estornos, 'comissao_centavos'),
       gorjetaBrutaCentavos: sumCents(comandos, 'gorjeta_bruta_centavos') - sumCents(estornos, 'gorjeta_bruta_centavos'),
       gorjetaLiquidaCentavos: sumCents(comandos, 'total_gorjeta_liquida_centavos') - sumCents(estornos, 'gorjeta_liquida_centavos'),
-      receitaEmpresaCentavos: sumCents(comandos, 'receita_empresa_centavos') - sumCents(estornos, 'receita_empresa_centavos')
+      // Parte do salão (D-101): o estorno sai pelos itens estornados, como na cota-parte e no Painel.
+      receitaEmpresaCentavos: sumCents(comandos, 'receita_empresa_centavos') - parteSalaoEstornadaDosItens(snapshot.comandaEstornoItens, new Set(estornos.map(e => e.id)))
     },
     estornos: {
       quantidade: estornos.length,

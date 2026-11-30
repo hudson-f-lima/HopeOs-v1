@@ -45,37 +45,44 @@ const METAS = [meta(PA, 'faturamento', 100000), meta(PA, 'produtos', 20000), met
 const COMANDOS = [cmd('c1', '2026-11-03', 40000), cmd('c2', '2026-11-04', 50000)];
 const ITENS = [item('i1', 'c1', 'servico', PA, 30000), item('i2', 'c1', 'produto', PA, 10000), item('i3', 'c2', 'servico', PB, 50000)];
 
-test('G01 [INCONSISTENTE] três "metas do salão" para o mesmo mês: 30% (meta-salao), 56,3% (Cockpit) e a soma dos profissionais do ritmo não fecha com o salão', () => {
-  const desempenho = computeDesempenho({ comandos: COMANDOS, comandoItens: ITENS, estornos: [], estornoItens: [], profissionais: PROFS, mes: '2026-11' });
-  // Reconhecimento (D-027): só metas de FATURAMENTO, só profissionais ATIVOS e COM meta; realizado = serviços deles.
-  //   alvo = 100000 (Ana; a meta do Caio inativo some), realizado = 30000 → 30%. A venda da Bia (50000) fica de fora.
-  const salao = computeMetaSalao({ desempenho, metas: METAS, mes: '2026-11' });
-  assert.deepEqual([salao.metaCentavos, salao.realizadoCentavos, salao.percentual, salao.profissionaisComMeta], [100000, 30000, 30, 1]);
-
-  // Cockpit: meta = faturamento + produtos de TODOS que têm meta, inclusive inativo = 100000 + 20000 + 40000 = 160000.
-  //   Realizado = receita de todas as comandas = 90000 → 90000 ÷ 160000 = 56,25 → 56,3%.
+test('G01 meta do salão única (D-101): meta-salao, Cockpit e ritmo dão o mesmo percentual no mesmo mês (56,3%)', () => {
+  // Meta = faturamento + produtos de TODOS com meta, inclusive o Caio inativo = 100000 + 20000 + 40000 = 160000.
+  // Realizado = receita do mês (serviços + produtos, financeiroDoIntervalo) = 90000 → 56,25 → 56,3%.
+  const salao = computeMetaSalao({ metas: METAS, comandos: COMANDOS, estornos: [], mes: '2026-11' });
+  assert.deepEqual([salao.metaCentavos, salao.realizadoCentavos, salao.percentual, salao.profissionaisComMeta, salao.reconhecida], [160000, 90000, 56.3, 2, false]);
   const cockpit = computeCockpit({ hoje: HOJE, minutoAtual: 720, comandos: COMANDOS, comandoItens: ITENS, metas: METAS, profissionais: PROFS, empresa: { horario_por_dia: SEG_A_SAB } });
   assert.deepEqual([cockpit.faturamento.metaCentavos, cockpit.faturamento.realizadoCentavos, cockpit.faturamento.metaPct], [160000, 90000, 56.3]);
-
-  // Ritmo: mesma meta do Cockpit para o salão (160000), mas a lista de profissionais só traz ATIVOS com meta (Ana: 120000).
   const r = ritmo({ comandos: COMANDOS, comandoItens: ITENS, metas: METAS, profissionais: PROFS });
-  assert.equal(r.salao.meta.metaMesCentavos, 160000);
+  assert.deepEqual([r.salao.meta.metaMesCentavos, r.salao.meta.realizadoAteOntemCentavos + r.salao.meta.feitoHojeCentavos, r.salao.percentualMes], [160000, 90000, 56.3]);
+  assert.equal(new Set([salao.percentual, cockpit.faturamento.metaPct, r.salao.percentualMes]).size, 1, 'um percentual só');
+  // A lista do ritmo continua individual (só ativos com meta); a meta do salão não é a soma dela.
   assert.deepEqual(r.profissionais.map(p => [p.nome, p.meta.metaMesCentavos]), [['Ana', 120000]]);
-  assert.notEqual(r.profissionais.reduce((s, p) => s + p.meta.metaMesCentavos, 0), r.salao.meta.metaMesCentavos);
-  // Três respostas ao "quanto da meta do salão eu já fiz?": 30%, 56,3% e (ritmo) 90000 de 160000.
-  assert.notEqual(salao.percentual, cockpit.faturamento.metaPct);
+  // Controle negativo 1: a definição antiga do meta-salao (só `faturamento`, só ativos, só serviços deles) dava 30%.
+  const antiga = computeDesempenho({ comandos: COMANDOS, comandoItens: ITENS, estornos: [], estornoItens: [], profissionais: PROFS, mes: '2026-11' })
+    .filter(d => d.profissionalId === PA).reduce((t, d) => t + d.faturamentoCentavos, 0) * 100 / 100000;
+  assert.equal(antiga, 30);
+  assert.notEqual(antiga, salao.percentual);
+  // Controle negativo 2: mudar as metas move as três rotas juntas (sem o Caio: 90000 ÷ 120000 = 75%).
+  const semCaio = METAS.filter(m => m.profissional_id !== PC);
+  const tres = [computeMetaSalao({ metas: semCaio, comandos: COMANDOS, mes: '2026-11' }).percentual,
+    computeCockpit({ hoje: HOJE, minutoAtual: 720, comandos: COMANDOS, comandoItens: ITENS, metas: semCaio, profissionais: PROFS, empresa: { horario_por_dia: SEG_A_SAB } }).faturamento.metaPct,
+    ritmo({ comandos: COMANDOS, comandoItens: ITENS, metas: semCaio, profissionais: PROFS }).salao.percentualMes];
+  assert.deepEqual(tres, [75, 75, 75]);
 });
 
-test('G02 [INCONSISTENTE] "faturamento" de meta é só serviço em metas/ranking e serviço+produto no Cockpit e no ritmo', () => {
+test('G02 metas individuais (D-101, N-02): `faturamento` mede serviços e `produtos` mede produtos; o produto conta uma vez', () => {
   const desempenho = computeDesempenho({ comandos: COMANDOS, comandoItens: ITENS, estornos: [], estornoItens: [], profissionais: PROFS, mes: '2026-11' });
   const metas = computeMetas({ metas: METAS, desempenho, mes: '2026-11' });
-  // Ana: faturamento 30000 ÷ 100000 = 30% (produto de 10000 NÃO entra); produtos 10000 ÷ 20000 = 50%.
+  // Ana: faturamento 30000 ÷ 100000 = 30% (o produto de 10000 NÃO entra); produtos 10000 ÷ 20000 = 50%.
   assert.deepEqual(metas.map(m => [m.nome, m.tipo, m.realizado, m.percentual]), [['Ana', 'faturamento', 30000, 30], ['Ana', 'produtos', 10000, 50]]);
-  // No ritmo, o realizado da Ana soma serviço + produto (40000) contra a soma das duas metas (120000) = 33,3%.
+  // No ritmo, a Ana soma as duas metas (120000) contra serviço + produto (40000): cada real conta uma vez.
   const r = ritmo({ comandos: COMANDOS, comandoItens: ITENS, metas: METAS, profissionais: PROFS });
   const ana = r.profissionais[0].meta;
   assert.deepEqual([ana.realizadoAteOntemCentavos, ana.metaMesCentavos], [40000, 120000]);
-  // No mesmo Cockpit, o profissional é medido só em serviço (30%) e o salão em serviço+produto (56,3%).
+  assert.equal(metas.reduce((t, m) => t + m.realizado, 0), ana.realizadoAteOntemCentavos, 'serviços + produtos da Ana = realizado do ritmo, sem contar o produto duas vezes');
+  // Controle negativo: se `faturamento` incluísse o produto, a Ana somaria 50000 (o produto duas vezes).
+  assert.notEqual(metas.find(m => m.tipo === 'faturamento').realizado + 10000 + metas.find(m => m.tipo === 'produtos').realizado, ana.realizadoAteOntemCentavos);
+  // A equipe do Cockpit segue a meta individual de faturamento: serviços (30%).
   const cockpit = computeCockpit({ hoje: HOJE, minutoAtual: 720, comandos: COMANDOS, comandoItens: ITENS, metas: METAS, profissionais: PROFS, empresa: { horario_por_dia: SEG_A_SAB } });
   assert.equal(cockpit.equipe.find(e => e.profissionalId === PA).metaPct, 30);
 });
@@ -319,15 +326,20 @@ test.before(async () => {
 });
 test.after(() => { clock.definirRelogio(); server.close(); });
 
-test('H01 HTTP [INCONSISTENTE] as mesmas metas dão 30% em /gamificacao/meta-salao e 56,3% em /cockpit; /metas omite o inativo', async () => {
+test('H01 HTTP: /gamificacao/meta-salao, /cockpit e /cockpit/ritmo dão o mesmo percentual da meta do salão (D-101); /metas omite o inativo', async () => {
   const salao = (await get('/api/gamificacao/meta-salao?mes=2026-11')).data.data;
-  assert.deepEqual([salao.metaCentavos, salao.realizadoCentavos, salao.percentual], [100000, 30000, 30]);
+  assert.deepEqual([salao.metaCentavos, salao.realizadoCentavos, salao.percentual], [160000, 90000, 56.3]);
   const cockpit = (await get('/api/cockpit')).data.data;
   assert.deepEqual([cockpit.faturamento.metaCentavos, cockpit.faturamento.realizadoCentavos, cockpit.faturamento.metaPct], [160000, 90000, 56.3]);
+  const ritmoSalao = (await get('/api/cockpit/ritmo')).data.data.salao;
+  assert.deepEqual([ritmoSalao.meta.metaMesCentavos, ritmoSalao.meta.realizadoAteOntemCentavos, ritmoSalao.percentualMes], [160000, 90000, 56.3]);
+  assert.equal(new Set([salao.percentual, cockpit.faturamento.metaPct, ritmoSalao.percentualMes]).size, 1);
+  // Metas individuais não mudam (N-02): faturamento = serviços, produtos = produtos; o inativo não aparece.
   const metas = (await get('/api/metas?mes=2026-11')).data.data.metas;
   assert.deepEqual(metas.map(m => [m.nome, m.tipo, m.percentual]), [['Ana', 'faturamento', 30], ['Ana', 'produtos', 50]]);
-  const ritmoSalao = (await get('/api/cockpit/ritmo')).data.data.salao.meta;
-  assert.deepEqual([ritmoSalao.metaMesCentavos, ritmoSalao.realizadoAteOntemCentavos], [160000, 90000]);
+  // Controle negativo: em outubro não há meta; as rotas não inventam percentual.
+  const out = (await get('/api/gamificacao/meta-salao?mes=2026-10')).data.data;
+  assert.deepEqual([out.temMetas, out.percentual], [false, null]);
 });
 
 test('H02 HTTP: PUT /metas não aceita meta do salão, de ocupação ou sem profissional; mês passado é editável (sem trava histórica)', async () => {

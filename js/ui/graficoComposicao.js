@@ -16,9 +16,10 @@ export function modeloComposicao(resultado) {
     ['custo', 'Custo dos produtos vendidos', custoProdutosVendidosCentavos]
   ];
   if (taxaGorjetaEstornadaCentavos !== undefined || outraDiferencaCentavos !== undefined) {
+    // D-101: a parte do salão sai pela base dos itens; a ponte fecha sem a taxa da gorjeta devolvida,
+    // que é informada à parte (fora do gráfico, na tabela). Toda a diferença que sobra é sem causa.
     if (![taxaGorjetaEstornadaCentavos, outraDiferencaCentavos].every(Number.isSafeInteger)
-      || taxaGorjetaEstornadaCentavos + outraDiferencaCentavos !== diferencaConciliacaoCentavos) return null;
-    if (taxaGorjetaEstornadaCentavos) parcelas.push(['taxaGorjeta', 'Taxa da gorjeta devolvida', taxaGorjetaEstornadaCentavos]);
+      || outraDiferencaCentavos !== diferencaConciliacaoCentavos) return null;
     if (outraDiferencaCentavos) parcelas.push(['outraDiferenca', 'Diferença sem causa identificada', outraDiferencaCentavos]);
   } else if (diferencaConciliacaoCentavos) {
     // D-070: o contrato anterior registra a diferença total, sem apontar uma causa.

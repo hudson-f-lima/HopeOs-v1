@@ -57,14 +57,15 @@ router.get('/metas', authorize('metas:ver'), async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// Meta do salão (D-027): reconhecimento sem valor para admin, gestão e profissional.
+// Meta do salão (D-027; definição única da D-101): reconhecimento sem valor para admin, gestão e profissional.
 // Só totais; nenhum nome, nenhum valor por pessoa.
 router.get('/gamificacao/meta-salao', authorize('metas:ver'), async (req, res, next) => {
   try {
     const mes = mesValido(req.query.mes);
     const repo = new SupabaseRepository(req.auth.empresa_id);
-    const [desempenho, metas] = await Promise.all([desempenhoDoMes(repo, mes), repo.list('metas', { empresa_id: repo.empresaId, mes })]);
-    res.json({ ok: true, data: computeMetaSalao({ desempenho, metas, mes }) });
+    const filtro = { empresa_id: repo.empresaId };
+    const [comandos, estornos, metas] = await Promise.all([repo.list('comandos', filtro), repo.list('comanda_estornos', filtro), repo.list('metas', { ...filtro, mes })]);
+    res.json({ ok: true, data: computeMetaSalao({ metas, comandos, estornos, mes }) });
   } catch (err) { next(err); }
 });
 

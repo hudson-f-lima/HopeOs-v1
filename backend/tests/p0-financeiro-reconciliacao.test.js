@@ -6,11 +6,13 @@
 // Mês 2026-11 (de 01 a 30). Vendas do mês: K1 19.000 + K3 2.000 + K4 5.000 = 26.000.
 // Estornos lançados no mês: K2 8.000 (venda de 28/10) + K3 2.000 + K4 5.000 = 15.000.
 //   faturamento     = 26.000 − 15.000 = 11.000
-//   parte do salão  = (10.006 + 1.000 + 2.425) − (4.800 + 1.800 + 2.590) = 13.431 − 9.190 = 4.241
+//   parte do salão  = (10.006 + 1.000 + 2.425) − (4.800 + 1.800 + 2.575) = 13.431 − 9.175 = 4.256
+//     (D-101: pelos ITENS estornados, como a cota-parte do contador; o cabeçalho de EK4 grava 2.590)
 //   comissões       = (6.966 + 200 + 2.425) − (3.200 + 200 + 2.425) = 9.591 − 5.825 = 3.766
 //   taxas dos itens = 428 + 0 + 150 = 578 (só das vendas; a taxa não volta no estorno)
 //   custo produtos  = 1.600 + 800 = 2.400 (só das vendas; K3 voltou ao estoque e o custo continua)
-//   diferença       = 11.000 − 4.241 − 3.766 − 578 − 2.400 = 15 = taxa da gorjeta devolvida em K4 (500 − 485)
+//   diferença       = 11.000 − 4.256 − 3.766 − 578 − 2.400 = 0; a taxa da gorjeta devolvida em K4 (500 − 485 = 15)
+//     fica fora da parte do salão e aparece na ponte como linha explicada (D-101, R-08)
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const F = require('./p0-financeiro-fixture');
@@ -50,9 +52,9 @@ test('F01 o ledger da fixture é o que o checkout e o estorno reais gravam (cont
 });
 
 test('F02 faturamento do período (financeiroDoIntervalo): vendas do mês menos estornos do mês, inclusive de venda de outubro', () => {
-  const nov = financeiroDoIntervalo({ comandos: db.comandos, estornos: db.comanda_estornos }, '2026-11-01', '2026-11-30');
-  assert.deepEqual(nov, { receita: 11000, receitaEmpresa: 4241, recebido: 12000, taxas: 615, comandas: 3 });
-  const out = financeiroDoIntervalo({ comandos: db.comandos, estornos: db.comanda_estornos }, '2026-10-01', '2026-10-31');
+  const nov = financeiroDoIntervalo({ comandos: db.comandos, estornos: db.comanda_estornos, estornoItens: db.comanda_estorno_itens }, '2026-11-01', '2026-11-30');
+  assert.deepEqual(nov, { receita: 11000, receitaEmpresa: 4256, recebido: 12000, taxas: 615, comandas: 3 });
+  const out = financeiroDoIntervalo({ comandos: db.comandos, estornos: db.comanda_estornos, estornoItens: db.comanda_estorno_itens }, '2026-10-01', '2026-10-31');
   assert.deepEqual([out.receita, out.receitaEmpresa], [8000, 4800], 'outubro não muda com o estorno de novembro (D-013)');
   // Pagamento misto (pix + crédito): a comanda K1 conta uma vez, não por perna de pagamento.
   assert.equal(nov.comandas, 3);
@@ -64,17 +66,17 @@ test('F03 estorno de venda anterior: sai do faturamento do mês, mas não do tic
   assert.deepEqual(t, { comandas: 1, valorCentavos: 19000, ticketMedioCentavos: 19000, estornosVendasAnterioresCentavos: 8000 });
 });
 
-test('F04 ponte faturamento → parte do salão fecha com a diferença conciliatória identificada (taxa da gorjeta devolvida)', () => {
+test('F04 ponte faturamento → parte do salão (itens, D-101) fecha em zero; a taxa da gorjeta devolvida fica como linha explicada', () => {
   const r = desempenho('2026-11-01', '2026-11-30').resultadoFinanceiro;
-  assert.deepEqual(r, { faturamentoCentavos: 11000, parteSalaoCentavos: 4241, comissoesCentavos: 3766, taxasItensCentavos: 578,
-    custoProdutosVendidosCentavos: 2400, diferencaConciliacaoCentavos: 15, taxaGorjetaEstornadaCentavos: 15, outraDiferencaCentavos: 0 });
+  assert.deepEqual(r, { faturamentoCentavos: 11000, parteSalaoCentavos: 4256, comissoesCentavos: 3766, taxasItensCentavos: 578,
+    custoProdutosVendidosCentavos: 2400, diferencaConciliacaoCentavos: 0, taxaGorjetaEstornadaCentavos: 15, outraDiferencaCentavos: 0 });
   assert.equal(r.faturamentoCentavos - r.comissoesCentavos - r.taxasItensCentavos - r.custoProdutosVendidosCentavos - r.diferencaConciliacaoCentavos, r.parteSalaoCentavos);
 });
 
 test('F05 dedução dupla: a parte do salão JÁ está líquida de comissão, taxa e custo; deduzir de novo dá outro número', () => {
   const r = desempenho('2026-11-01', '2026-11-30').resultadoFinanceiro;
   const deducaoDupla = r.parteSalaoCentavos - r.comissoesCentavos - r.taxasItensCentavos - r.custoProdutosVendidosCentavos;
-  assert.equal(deducaoDupla, -2503, '4.241 − 3.766 − 578 − 2.400');
+  assert.equal(deducaoDupla, -2488, '4.256 − 3.766 − 578 − 2.400');
   assert.notEqual(deducaoDupla, r.parteSalaoCentavos);
   // Controle negativo: sem estorno de gorjeta, a diferença some e a ponte fecha exata.
   const semK4 = F.cenarioPrincipal();
@@ -92,7 +94,7 @@ test('F06 [INCONSISTENTE] duas bases de "taxas": Cockpit soma a taxa total (com 
   assert.equal(nov.taxas, 615);
   assert.equal(r.taxasItensCentavos, 578);
   assert.equal(nov.taxas - r.taxasItensCentavos, 22 + 15);
-  // E os 15 da gorjeta de K4 também estão na diferença conciliatória: somar "taxas do Cockpit + diferença" conta 15 duas vezes.
+  // Os 15 da gorjeta de K4 aparecem na ponte como linha explicada, fora da parte do salão e fora da diferença (D-101).
   assert.equal(r.taxaGorjetaEstornadaCentavos, 15);
 });
 
@@ -112,12 +114,25 @@ test('F08 composição da receita (sem assinatura) bate com o Cockpit: avulso 7.
   assert.deepEqual([r.salao.conciliacaoCockpit.receitaCockpitCentavos, r.salao.conciliacaoCockpit.diferencaCentavos], [11000, 0]);
 });
 
-test('F09 [INCONSISTENTE] cota-parte do salão (contador) ≠ parte do salão do Painel: 4.256 contra 4.241 (taxa da gorjeta devolvida)', () => {
+test('F09 parte do salão única (D-101): Painel, Cockpit, resumo e contador dão 4.256; a ponte mostra os 15 da taxa da gorjeta devolvida', () => {
   const c = computeCotaParte({ comandos: db.comandos, comandoItens: db.comando_itens, profissionais: PROFS, mes: F.MES, estornos: db.comanda_estornos, estornoItens: db.comanda_estorno_itens });
   // Itens: 13.431 − (4.800 + 1.800 + 2.575). O item estornado de K4 grava 5.000 − 2.425 = 2.575; o cabeçalho grava 2.590.
   assert.deepEqual([c.valorItensCentavos, c.cotaParteSalaoCentavos, c.cotaParteProfissionaisCentavos], [11000, 4256, 3766]);
-  const painel = financeiroDoIntervalo({ comandos: db.comandos, estornos: db.comanda_estornos }, '2026-11-01', '2026-11-30').receitaEmpresa;
-  assert.equal(c.cotaParteSalaoCentavos - painel, 15);
+  const painel = financeiroDoIntervalo({ comandos: db.comandos, estornos: db.comanda_estornos, estornoItens: db.comanda_estorno_itens }, '2026-11-01', '2026-11-30').receitaEmpresa;
+  const r = desempenho('2026-11-01', '2026-11-30').resultadoFinanceiro;
+  const ck = computeCockpit({ hoje: '2026-11-30', minutoAtual: 720, comandos: db.comandos, estornos: db.comanda_estornos, comandoItens: db.comando_itens,
+    estornoItens: db.comanda_estorno_itens, profissionais: PROFS, empresa: {} });
+  assert.deepEqual([painel, r.parteSalaoCentavos, ck.margem.margemCentavos], [4256, 4256, 4256]);
+  assert.equal(c.cotaParteSalaoCentavos, painel, 'Painel e contador batem');
+  // R-08: os 15 continuam visíveis na ponte, como linha explicada, e a ponte fecha sem eles.
+  assert.deepEqual([r.taxaGorjetaEstornadaCentavos, r.diferencaConciliacaoCentavos, r.outraDiferencaCentavos], [15, 0, 0]);
+  // Controle negativo: a conta antiga, pelo CABEÇALHO do estorno, dá 4.241 e não bate com o contador.
+  const peloCabecalho = db.comandos.filter(k => k.data >= '2026-11-01' && k.data <= '2026-11-30').reduce((s, k) => s + k.receita_empresa_centavos, 0)
+    - db.comanda_estornos.filter(e => e.data >= '2026-11-01' && e.data <= '2026-11-30').reduce((s, e) => s + e.receita_empresa_centavos, 0);
+  assert.equal(peloCabecalho, 4241);
+  assert.equal(c.cotaParteSalaoCentavos - peloCabecalho, r.taxaGorjetaEstornadaCentavos, 'a diferença das bases é exatamente a linha explicada');
+  // Sem os itens estornados na entrada, não há parte do salão (null), nunca a conta do cabeçalho.
+  assert.equal(financeiroDoIntervalo({ comandos: db.comandos, estornos: db.comanda_estornos }, '2026-11-01', '2026-11-30').receitaEmpresa, null);
   const porProf = Object.fromEntries(c.profissionais.map(p => [p.profissionalId, [p.itens, p.valorCentavos, p.cotaParteCentavos]]));
   assert.deepEqual(porProf, { [F.P1]: [2, 5300, 980], [F.P2]: [3, 5700, 2786] });
 });
@@ -138,7 +153,7 @@ test('F11 FinanceReadModel não tem recorte de período: soma outubro e novembro
   const fm = buildFinanceReadModel(F.snapshot(db));
   assert.deepEqual([fm.totals.itensLiquidosCentavos, fm.totals.receitaEmpresaCentavos, fm.totals.totalComissaoCentavos, fm.totals.gorjetaLiquidaCentavos,
     fm.totals.totalRecebidoCentavos, fm.totals.taxaTotalCentavos, fm.totals.comandos, fm.totals.comandasValidas],
-  [19000, 9041, 6966, 978, 20000, 615, 4, 1]);
+  [19000, 9056, 6966, 978, 20000, 615, 4, 1]); // 9.056: parte do salão com o estorno pelos itens (D-101; antes 9.041 pelo cabeçalho)
   const rep = Object.fromEntries(fm.repassesPorProfissional.map(r => [r.profissionalId, [r.comissaoCentavos, r.gorjetaLiquidaCentavos]]));
   assert.deepEqual(rep, { [F.P1]: [4180, 624], [F.P2]: [2786, 354] });
   for (const id of [F.P1, F.P2]) {
@@ -243,7 +258,7 @@ test('F18 [INCONSISTENTE] MRR × receita: pctDaReceita divide MRR nominal (assin
   assert.equal(ck.recorrencia.pctDaReceita, 181.8);
   // A mesma assinatura vale 20.000 no MRR, 129.700 na composição de novembro e 0 na parte do salão (não há receita de comanda).
   assert.equal(composicao(ass()).salao.assinaturaCentavos, 129700);
-  assert.equal(ck.margem.margemCentavos, 4241);
+  assert.equal(ck.margem.margemCentavos, 4256, 'margem do Cockpit = parte do salão pelos itens (D-101)');
 });
 
 test('F19 [INCONSISTENTE] divisão provisória: um uso de dezembro no ciclo anual muda a atribuição de novembro, sem marca de provisório', () => {

@@ -51,7 +51,8 @@ const ITENS = [
   { id: 'i3', empresa_id: E, comando_id: 'k3', tipo: 'servico', profissional_id: P1, valor_liquido_centavos: 8000 }
 ];
 const ESTORNOS = [{ id: 'e1', empresa_id: E, comando_id: 'k3', data: '2026-11-21', itens_centavos: 2000, receita_empresa_centavos: 1200, reembolso_centavos: 2000 }];
-const ESTORNO_ITENS = [{ id: 'x1', empresa_id: E, estorno_id: 'e1', comando_item_id: 'i3', valor_liquido_centavos: 2000 }];
+// D-101: a parte do salão tira o estorno pelos itens; o item estornado grava a receita do salão (1200), como o RPC 009.
+const ESTORNO_ITENS = [{ id: 'x1', empresa_id: E, estorno_id: 'e1', comando_item_id: 'i3', valor_liquido_centavos: 2000, receita_empresa_centavos: 1200 }];
 const METAS = [
   { empresa_id: E, profissional_id: P1, mes: '2026-11', tipo: 'faturamento', valor_alvo: 15000 },
   { empresa_id: E, profissional_id: P1, mes: '2026-11', tipo: 'produtos', valor_alvo: 5000 },
@@ -372,7 +373,7 @@ test('D04 fonte única (D-071): Cockpit e Desempenho mostram o mesmo faturamento
   assert.deepStrictEqual([de.comandas, de.ticketMedioCentavos, de.estornosVendasAnterioresCentavos], [3, 7000, 0]);
 });
 
-test('D05 conciliação discrimina a taxa da gorjeta devolvida (009: receita do estorno = valor − comissão + taxa da gorjeta)', async () => {
+test('D05 conciliação: parte do salão pelos itens (D-101); a taxa da gorjeta devolvida aparece à parte, fora da parte do salão', async () => {
   const d = '2026-11-17';
   installMemoryBackend({
     empresas: [EMPRESA], profissionais: PROFS, agendamentos: [],
@@ -385,25 +386,26 @@ test('D05 conciliação discrimina a taxa da gorjeta devolvida (009: receita do 
     comanda_estorno_itens: [{ id: 'gx', empresa_id: E, estorno_id: 'ge', comando_id: 'g', comando_item_id: 'gi', quantidade: 1, receita_empresa_centavos: 6000 }]
   });
   const r = (await request(pathDesempenho + '?inicio=' + d + '&fim=' + d)).data.data.resultadoFinanceiro;
-  // Faturamento 0; parte do salão 5700 − 6050 = −350 (a taxa de 300 e a da gorjeta, 50, não voltam); comissão 0; taxas 300.
-  // Diferença = 0 − (−350) − 0 − 300 − 0 = 50, toda ela da taxa da gorjeta devolvida.
+  // D-101: parte do salão pelos itens = 5700 − 6000 = −300 (a taxa de 300 não volta); comissão 0; taxas 300.
+  // Diferença = 0 − (−300) − 0 − 300 − 0 = 0. A taxa da gorjeta devolvida (50) é linha explicada, fora da ponte (R-08).
   assert.deepStrictEqual([r.faturamentoCentavos, r.parteSalaoCentavos, r.comissoesCentavos, r.taxasItensCentavos],
-    [0, -350, 0, 300]);
-  assert.deepStrictEqual([r.diferencaConciliacaoCentavos, r.taxaGorjetaEstornadaCentavos, r.outraDiferencaCentavos], [50, 50, 0]);
+    [0, -300, 0, 300]);
+  assert.deepStrictEqual([r.diferencaConciliacaoCentavos, r.taxaGorjetaEstornadaCentavos, r.outraDiferencaCentavos], [0, 50, 0]);
 });
 
-test('D05b conciliação: se o estorno registrou uma taxa de gorjeta que não bate com os totais, o resto vira divergência', async () => {
+test('D05b conciliação: estorno sem itens gravados não fecha a ponte; a falta vira divergência, nunca taxa de gorjeta (D-101)', async () => {
   const d = '2026-11-17';
   installMemoryBackend({
     empresas: [EMPRESA], profissionais: PROFS, agendamentos: [], comando_itens: [], comanda_estorno_itens: [],
     comandos: [{ id: 'h', empresa_id: E, cliente_id: C(1), data: d, status: 'fechado', itens_liquidos_centavos: 10000,
       total_comissao_centavos: 4000, taxa_servico_centavos: 300, total_custo_produtos_centavos: 0, receita_empresa_centavos: 5700 }],
-    // Receita do estorno 6080 implica taxa de gorjeta 80, mas o estorno registrou 50 (1000 − 950): sobram 30 sem causa.
+    // O cabeçalho do estorno diz 6080, mas nenhum item estornado foi gravado: pelos itens o salão não perdeu nada,
+    // parte 5700, e a ponte fica 0 − 5700 − 0 − 300 − 0 = −6000 sem causa. A taxa da gorjeta (50) não cobre a falta.
     comanda_estornos: [{ id: 'he', empresa_id: E, comando_id: 'h', tipo: 'total', data: d, itens_centavos: 10000, comissao_centavos: 4000, receita_empresa_centavos: 6080,
       gorjeta_bruta_centavos: 1000, gorjeta_liquida_centavos: 950 }]
   });
   const r = (await request(pathDesempenho + '?inicio=' + d + '&fim=' + d)).data.data.resultadoFinanceiro;
-  assert.deepStrictEqual([r.diferencaConciliacaoCentavos, r.taxaGorjetaEstornadaCentavos, r.outraDiferencaCentavos], [80, 50, 30]);
+  assert.deepStrictEqual([r.diferencaConciliacaoCentavos, r.taxaGorjetaEstornadaCentavos, r.outraDiferencaCentavos], [-6000, 50, -6000]);
 });
 
 test('D06 atendimento em domingo fechado entra na produção e deixa a grade de segunda livre', async () => {

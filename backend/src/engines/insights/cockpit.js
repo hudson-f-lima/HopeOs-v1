@@ -6,7 +6,7 @@
 //   - alerta só aparece quando a regra dispara (nada de "operação estável" para completar a lista);
 //   - "impacto" é sempre uma estimativa rotulada, com a conta explicada em `porque`.
 const occupancy = require('./occupancy');
-const { financeiroDoIntervalo, ocupacaoPorProfissionalDia, somarOcupacao } = require('./metricasPeriodo');
+const { financeiroDoIntervalo, metaDoSalao, ocupacaoPorProfissionalDia, somarOcupacao } = require('./metricasPeriodo');
 const { intersecao } = require('../DisponibilidadeEngine');
 const { situacao } = require('../AssinaturaCicloEngine');
 
@@ -27,21 +27,21 @@ const CAIXA_DIAS = 7; // D-099: diferença de caixa dos últimos 7 dias vira ale
 const brl = c => 'R$ ' + (Math.round(c) / 100).toFixed(2).replace('.', ',');
 
 // Receita e margem de um intervalo: fonte única em metricasPeriodo (D-071).
-function faturamento({ comandos, estornos, metas }, mes, hoje) {
+// Meta: a meta do salão única (metaDoSalao, D-101), a mesma de /gamificacao/meta-salao e do ritmo.
+function faturamento({ comandos, estornos, metas, estornoItens }, mes, hoje) {
   const inicio = `${mes}-01`;
   const decorridos = Number(hoje.slice(8, 10));
   const total = diasNoMes(mes);
-  const atual = financeiroDoIntervalo({ comandos, estornos }, inicio, hoje);
+  const atual = financeiroDoIntervalo({ comandos, estornos, estornoItens }, inicio, hoje);
   const ant = mesAnterior(mes);
   const fimAntMesmoPeriodo = `${ant}-${String(Math.min(decorridos, diasNoMes(ant))).padStart(2, '0')}`;
-  const anterior = financeiroDoIntervalo({ comandos, estornos }, `${ant}-01`, fimAntMesmoPeriodo);
-  const metasDoMes = metas.filter(m => m.mes === mes && (m.tipo === 'faturamento' || m.tipo === 'produtos'));
-  const metaCentavos = metasDoMes.length ? soma(metasDoMes, 'valor_alvo') : null;
+  const anterior = financeiroDoIntervalo({ comandos, estornos, estornoItens }, `${ant}-01`, fimAntMesmoPeriodo);
+  const meta = metaDoSalao({ metas, comandos, estornos }, mes, hoje);
   const projecao = decorridos >= MIN_DIAS_PROJECAO ? Math.round((atual.receita / decorridos) * total) : null;
   return {
     realizadoCentavos: atual.receita,
-    metaCentavos,
-    metaPct: metaCentavos ? pct(atual.receita, metaCentavos) : null,
+    metaCentavos: meta.temMetas ? meta.metaCentavos : null,
+    metaPct: meta.percentual,
     projecaoCentavos: projecao,
     projecaoNota: projecao === null ? `Projeção a partir do dia ${MIN_DIAS_PROJECAO} (amostra pequena).` : `Ritmo de ${decorridos} dia(s) levado aos ${total} dias do mês.`,
     mesmoPeriodoAnteriorCentavos: anterior.receita,

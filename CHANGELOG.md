@@ -1,5 +1,11 @@
 # Changelog
 
+## Uma meta do salão e uma parte do salão (D-101)
+- A meta do salão é uma só nas metas, no Cockpit e no ritmo do dia: soma das metas de faturamento e de produtos de toda a equipe, contra tudo o que o salão vendeu (serviços e produtos). Na fixture da P0, as três telas mostram 56,3% (antes 30%, 56,3% e 90.000 de 160.000).
+- As metas de cada profissional não mudam: faturamento mede serviços e produtos mede produtos.
+- O percentual da meta do salão em meses passados pode ter mudado. A tela de metas avisa.
+- A parte do salão do Painel e do Cockpit passa a usar a mesma base da cota-parte do contador (os itens estornados). Na fixture, os dois mostram 4.256 (antes 4.241 no Painel).
+- A taxa da gorjeta devolvida em estornos continua visível na conciliação do Desempenho, como linha à parte.
 ## Correções pequenas da P0 (D-100)
 - O log de erro do servidor deixa de gravar o erro inteiro: sem o WhatsApp ou outro valor que o banco repete na mensagem. Fica só o pedido (id, método, rota, status), o código e o nome do erro.
 - Cadastro duplicado ou dado fora da regra que o servidor não tratava (erros `23505` e `23514` do banco) agora responde 409 ou 422 com mensagem genérica, em vez de erro interno.

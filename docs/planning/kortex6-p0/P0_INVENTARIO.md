@@ -11,7 +11,7 @@
   - duas "partes do salão";
   - assinatura reescrita por mudança de cadastro.
 - Isolamento entre empresas e permissões: **sólidos**. Há duas exceções que pedem decisão.
-- **120 testes de caracterização** fixam o comportamento atual; 35 deles estão marcados `[INCONSISTENTE]` e 1 está marcado `[AUSENTE]` (contagem por `grep` nos títulos).
+- **120 testes de caracterização** fixam o comportamento atual; 35 deles estão marcados `[INCONSISTENTE]` e 1 está marcado `[AUSENTE]` (contagem por `grep` nos títulos, na data da auditoria; a D-101 retirou a marca de G01, G02, H01 e F09).
 - Production, fiscal/contábil (Salão-Parceiro) e cobertura histórica de escala: **não verificáveis** daqui.
 
 ## 1. Baseline reproduzido (E10)
@@ -39,14 +39,14 @@ Referências do CHANGELOG não contam como baseline: só valem os números acima
 ## 2. Inventário por exigência do Blueprint
 | Exigência | Situação | Evidência | Fase |
 |---|---|---|---|
-| E02 bases financeiras distintas e explicadas | **Inconsistente**: duas "partes do salão" (Painel 4.241 × cota-parte 4.256), diferença na taxa da gorjeta estornada | financeiro F09 | bloqueia P2 |
+| E02 bases financeiras distintas e explicadas | **Resolvido pela D-101 (29/11):** uma parte do salão, pelos itens estornados. Painel, Cockpit e cota-parte dão 4.256; a taxa da gorjeta devolvida (15) fica na ponte como linha explicada (R-08). Antes: Painel 4.241 × cota-parte 4.256 | financeiro F09 | resolvido pela D-101 |
 | E02 assinatura: contratado × reconhecido × recebido | **Inconsistente**: MRR 20.000; composição 129.700 (pagamento); parte do salão 0; caixa 0; `pctDaReceita` 181,8% | financeiro F18 | bloqueia P1/P2 |
 | E06 snapshot de regra histórica | **Parcial**: comanda grava; assinatura recalcula com cadastro atual (40→50% reescreve o ciclo: aberto no F21, já liberado no F21b) | financeiro F19, F21, F21b, F21c | **resolvido pela D-098 (após merge)**: migration 029 grava a regra e a taxa na cobrança paga |
 | E06 snapshot — **ciclo já liberado** (Red Team R-03) | **Inconsistente, risco ALTO de pagar a maior**: editar o % do plano reescreve o pool de um ciclo já `liberada` (48.000 → 60.000) e sobe o saldo a pagar do profissional em 12.000 | financeiro F21b | **resolvido pela D-098 (após merge)**: o ciclo pago guarda 40%; a edição não muda o pool nem o saldo |
 | E05 evitar dedução dupla | **Risco confirmado**: parte do salão já líquida de comissão, taxa e custo; "taxas" com duas bases (615 × 578) | financeiro F05–F07 | regra de contrato P2 |
 | E06 sintético = analítico | **Parcial**: comissão bate; contador sem gorjeta/assinatura; `referencia_mes` de pagamento ignorado; nome funde homônimos | financeiro X01–X05, H07 | P3 |
 | E04 meta acumulada / série diária | **Parcial**: só `/caixa/periodo` devolve `dias[]`, em base de **caixa** (não de faturamento); nenhuma rota devolve série de faturamento nem de meta; meta é dinâmica (D-094) e instável se projetada | capacidade G07–G11 | P1 |
-| E04 meta única do salão | **Inconsistente**: três metas (30% × 56,3% × soma do ritmo); "faturamento" = só serviço em metas, serviço+produto no ritmo/Cockpit | capacidade G01, G02, H01 | **bloqueia P1** |
+| E04 meta única do salão | **Resolvido pela D-101 (29/11):** uma função (`metaDoSalao`) em meta-salao, Cockpit e ritmo: 56,3% nas três. Metas individuais seguem `faturamento` = serviços e `produtos` = produtos (N-02). R-07: meses passados mudam (nota na tela). Antes: 30% × 56,3% × soma do ritmo | capacidade G01, G02, H01 | resolvido pela D-101 |
 | E04 meta ponderada por escala | **Ausente**: ritmo conta dias, não minutos | capacidade G07 | P1 |
 | E07 três ocupações distintas | **Existente validado** no motor; **inconsistente** no nome: `ocupacaoPct` muda de sentido por objeto; alertas usam o inflado por reservas. **Documentado na D-100** (`METRICAS_DASHBOARD.md`: significado por objeto e campo a usar); renomear fica para a P4 | capacidade C07, C10b | P4 (renomeação) |
 | E07 capacidade zero = indisponível | **Existente validado** (`null`, nunca 0/∞) | capacidade C03* | — |
@@ -64,7 +64,7 @@ Referências do CHANGELOG não contam como baseline: só valem os números acima
 | Arredondamento | **Existente validado** | financeiro X07 | — |
 
 ## 3. Decisões do Platform Owner (bloqueantes, por ordem)
-1. **Meta do salão — DECIDIDO (Platform Owner, 29/11): opção A.**
+1. **Meta do salão — DECIDIDO (Platform Owner, 29/11): opção A. Implementado na D-101.**
    - Uma só definição: a soma das metas de faturamento + produtos de cada profissional.
    - "Faturamento" significa serviço + produto em todas as telas (metas, ranking, ritmo, Cockpit).
    - Sem migration. Muda `computeMetas`/ranking, com o teste G01 trocado no mesmo PR.
@@ -74,7 +74,7 @@ Referências do CHANGELOG não contam como baseline: só valem os números acima
    - **Ressalva (Red Team R-03):** marcar como "recalculado" **não protege o saldo a pagar**. Editar o % do plano depois de um ciclo liberado aumenta a comissão a pagar (teste F21b). A mitigação sem migration é uma trava no servidor: recusar a edição do % ou da regra de comissão de um plano que já tem ciclo pago, e orientar a criar um plano novo. Isso é mudança de produto e precisa de autorização: **proposta como primeiro item da P0.1**.
    - Valores de assinatura de ciclos passados aparecem como "recalculado com o cadastro atual" e não entram em série histórica.
    - O snapshot da regra no pagamento (opção A) fica para quando a migration 029 for autorizada.
-3. **Parte do salão única — DECIDIDO: base pelos itens estornados.**
+3. **Parte do salão única — DECIDIDO: base pelos itens estornados. Implementado na D-101.**
    - É a base que bate linha a linha com o contador.
    - O Painel passa a usá-la. O teste F09 muda no mesmo PR.
    - **Ressalva (Red Team R-08):** os 15 centavos da taxa da gorjeta estornada continuam visíveis na ponte de conciliação. A escolha de base é gerencial. O enquadramento fiscal do Salão-Parceiro segue com o contador (item 6).

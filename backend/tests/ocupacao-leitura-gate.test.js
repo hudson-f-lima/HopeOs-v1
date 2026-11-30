@@ -30,6 +30,10 @@ const TETO_PADRAO = producao.LIMITES.teto;
 after(() => { producao.LIMITES.teto = TETO_PADRAO; });
 
 // sha256 do JSON das rotas no código anterior à D-097 (commit 3285f06), mesma fixture, `list` fiel.
+// D-101: as impressões do Desempenho foram regravadas porque a parte do salão passou a tirar o estorno pelos
+// ITENS estornados. Nesta fixture o item estornado não traz `comando_id` (a 009 exige), a rota não o carrega
+// e a ponte mostra a falta como diferença sem causa. Conferido: repondo na saída nova só parteSalao,
+// diferencaConciliacao e outraDiferenca pela conta antiga do cabeçalho, o sha256 volta a ser o de 3285f06.
 const REFERENCIA = {
   principal: {
     'ocupacao 2026-11-01..2026-11-29': '8e8f32c77edfa980ba6648898e01fdf3c1b2aa3b5a4b4f3d6259351ad9a6d37a',
@@ -37,9 +41,9 @@ const REFERENCIA = {
     'ocupacao 2026-11-20..2026-11-20': 'b0ea35ef8f2fab2bc0e3d208cfd64ac2625e094b4219e689e4aca73dea0683c4',
     'ocupacao 2026-11-23..2026-12-05': '7343bc2c93c92863e38ca0480f4316f7221bc01b814b9a5386cf389b1db7708a',
     'ocupacao 2026-06-01..2026-08-31': 'd1912d2fe583fd5b64e61cc75cf754df4c3098146576784631b269913641d7d1',
-    'desempenho {"mes":"atual"}': 'b0adebb623aac0e254171bff6fb56a4b0b80477d45ca9f6b8aa62013e2c2ffdc',
-    'desempenho {"mes":"anterior"}': 'c107f9fc4a12d71ea7796f5c1284a70dbba04f816560bf161e2daa899d1d3fa9',
-    'desempenho {"inicio":"2026-09-15","fim":"2026-11-10"}': '76ef8bd8619268f05cf288e2c3d83a2a17b1c0618c300e1a2384510b6ea95526'
+    'desempenho {"mes":"atual"}': '39cc63250fff98c29823076e9f0d42413addbc74ffc8f6e15fed9a473b739528',
+    'desempenho {"mes":"anterior"}': 'cc6a73f26f7be7876905ca40025a2250370ddbf399dffb03ec70042f7ecbb4cc',
+    'desempenho {"inicio":"2026-09-15","fim":"2026-11-10"}': '50489a777515944456a0b294b9ef6cfb53442f2c5b0f64940f9c0417e4bbc672'
   },
   lojaNova: {
     'ocupacao 2026-11-01..2026-11-29': 'd7cd1654fcabb111b4db6cfb603e027f998167b6aa40c9f29ce20c949384106b',
@@ -47,9 +51,9 @@ const REFERENCIA = {
     'ocupacao 2026-11-20..2026-11-20': '35adb7d2a8591c9bef908ed126dd65c36dec7b5105ca4400506decf3bc4cb5a4',
     'ocupacao 2026-11-23..2026-12-05': 'a105dcc460a9d9a6486b58f6a212887633c641db2460ecfcf832794ea9541ee7',
     'ocupacao 2026-06-01..2026-08-31': 'b54c808f3229432a9627c97296d36ac176a57fed19af645d0b2cdfc1b08c899a',
-    'desempenho {"mes":"atual"}': '924e8758d7cf398c1c29bea7ca77c111324e59ef53eec5949f40325564bd54f7',
-    'desempenho {"mes":"anterior"}': 'bb6804763cc51ef740a703c51e35c37a786ce15645e1299813bf822e05a2ae78',
-    'desempenho {"inicio":"2026-09-15","fim":"2026-11-10"}': '3930df6ac0297c9262d371d27ebdf113250b68ee0d44446d8cf02e380495585a'
+    'desempenho {"mes":"atual"}': 'e3487afd71241cee4d29d2c2c94ef893c45a0e7404a21b7227acd3deca7f6896',
+    'desempenho {"mes":"anterior"}': '26964e713e5933cb56e00ed0c2cacf9f9ffa27c14719df94d275f25dee1a794b',
+    'desempenho {"inicio":"2026-09-15","fim":"2026-11-10"}': 'e2efa7a81884fc9748b927c812f88b96fbd31844ce39c7743305afbde94f2176'
   }
 };
 

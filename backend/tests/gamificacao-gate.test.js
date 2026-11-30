@@ -222,15 +222,21 @@ test('M14 HTTP: meta de produtos e ranking por critério; critério inválido �
 // ---------- Sugestão de meta e taxa efetiva (Onda 1 da análise de desempenho e margem) ----------
 const dm = (id, nome, atendimentos, fat, prod = 0) => ({ profissionalId: id, nome, atendimentos, faturamentoCentavos: fat, produtosCentavos: prod, totalCentavos: fat + prod });
 
-test('R01 meta do salão: soma das metas de faturamento; quem não tem meta fica fora; reconhece só ao chegar', () => {
-  const metas = [{ profissional_id: 'a', mes: MES, tipo: 'faturamento', valor_alvo: 20000 }, { profissional_id: 'b', mes: MES, tipo: 'faturamento', valor_alvo: 30000 },
+test('R01 meta do salão (D-101): soma das metas de faturamento e produtos, inclusive de inativo, contra a receita do mês; reconhece só ao chegar', () => {
+  const metas = [{ profissional_id: 'a', mes: MES, tipo: 'faturamento', valor_alvo: 20000 }, { profissional_id: 'b', mes: MES, tipo: 'produtos', valor_alvo: 30000 },
     { profissional_id: 'c', mes: MES, tipo: 'atendimentos', valor_alvo: 5 }, { profissional_id: 'd', mes: MES, tipo: 'faturamento', valor_alvo: 0 }];
-  const des = [{ profissionalId: 'a', faturamentoCentavos: 10000 }, { profissionalId: 'b', faturamentoCentavos: 20000 }, { profissionalId: 'c', faturamentoCentavos: 99999 }, { profissionalId: 'd', faturamentoCentavos: 99999 }];
-  const r = computeMetaSalao({ desempenho: des, metas, mes: MES });
+  const cmd = (id, data, v) => ({ id, data, status: 'fechado', itens_liquidos_centavos: v });
+  const comandos = [cmd('x1', `${MES}-03`, 20000), cmd('x2', `${MES}-04`, 10000)];
+  const r = computeMetaSalao({ metas, comandos, estornos: [], mes: MES });
   assert.deepStrictEqual([r.metaCentavos, r.realizadoCentavos, r.percentual, r.reconhecida, r.profissionaisComMeta], [50000, 30000, 60, false, 2]);
-  const bateu = computeMetaSalao({ desempenho: [{ profissionalId: 'a', faturamentoCentavos: 20000 }, { profissionalId: 'b', faturamentoCentavos: 30000 }], metas, mes: MES });
+  // Estorno no mês do estorno (D-013) e teto de 99,9% enquanto a meta não é batida.
+  const quase = computeMetaSalao({ metas, comandos: comandos.concat(cmd('x3', `${MES}-05`, 19990)), estornos: [], mes: MES });
+  assert.deepStrictEqual([quase.percentual, quase.reconhecida], [99.9, false]);
+  const bateu = computeMetaSalao({ metas, comandos: comandos.concat(cmd('x3', `${MES}-05`, 20000)), estornos: [], mes: MES });
   assert.deepStrictEqual([bateu.percentual, bateu.reconhecida], [100, true]);
-  assert.deepStrictEqual(computeMetaSalao({ desempenho: des, metas: [], mes: MES }), { mes: MES, temMetas: false, metaCentavos: 0, realizadoCentavos: 0, percentual: null, reconhecida: false, profissionaisComMeta: 0 });
+  const estornada = computeMetaSalao({ metas, comandos: comandos.concat(cmd('x3', `${MES}-05`, 20000)), estornos: [{ id: 'e', data: `${MES}-06`, itens_centavos: 5000 }], mes: MES });
+  assert.deepStrictEqual([estornada.realizadoCentavos, estornada.reconhecida], [45000, false]);
+  assert.deepStrictEqual(computeMetaSalao({ metas: [], comandos, mes: MES }), { mes: MES, temMetas: false, metaCentavos: 0, realizadoCentavos: 30000, percentual: null, reconhecida: false, profissionaisComMeta: 0 });
   assert.ok(Object.keys(r).every(k => !/nome|profissional_?id|profissionalId/i.test(k) || k === 'profissionaisComMeta'), 'sem dados por pessoa');
 });
 

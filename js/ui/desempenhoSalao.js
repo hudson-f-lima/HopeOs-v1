@@ -61,10 +61,6 @@ function renderResultado(resultado) {
     ['Taxas sobre vendas', resultado.taxasItensCentavos],
     ['Custo dos produtos vendidos', resultado.custoProdutosVendidosCentavos]
   ];
-  // D-071: a diferença aparece separada pela causa conhecida (taxa da gorjeta devolvida em estorno).
-  if (resultado.taxaGorjetaEstornadaCentavos) {
-    linhas.push(['Taxa de gorjetas devolvidas em estornos', resultado.taxaGorjetaEstornadaCentavos]);
-  }
   if (resultado.taxaGorjetaEstornadaCentavos === undefined && resultado.outraDiferencaCentavos === undefined
       && resultado.diferencaConciliacaoCentavos) {
     linhas.push(['Diferença de conciliação', resultado.diferencaConciliacaoCentavos]);
@@ -73,6 +69,11 @@ function renderResultado(resultado) {
     linhas.push(['Diferença sem causa identificada (conferir)', resultado.outraDiferencaCentavos]);
   }
   linhas.push(['Parte do salão', resultado.parteSalaoCentavos]);
+  // D-101 (R-08): a parte do salão segue a base dos itens, como a cota-parte do contador. A taxa da
+  // gorjeta devolvida em estorno continua visível, como linha explicada fora da parte do salão.
+  if (resultado.taxaGorjetaEstornadaCentavos) {
+    linhas.push(['Taxa de gorjetas devolvidas em estornos (fora da parte do salão)', resultado.taxaGorjetaEstornadaCentavos]);
+  }
   for (const [rotulo, valor] of linhas) {
     const linha = document.createElement('div');
     const label = document.createElement('dt');
@@ -83,7 +84,8 @@ function renderResultado(resultado) {
     composicao.append(linha);
   }
   setText('desempenhoComposicaoNota', 'A parte do salão é o faturamento menos comissões, taxas, custos e diferenças registradas. Uma parcela negativa eleva o saldo. O resultado é anterior às despesas fixas. As taxas sobre vendas excluem gorjetas.'
-    + ' Num estorno, a taxa e o custo da venda devolvida não voltam: saem da parte do salão.');
+    + ' Num estorno, a taxa e o custo da venda devolvida não voltam: saem da parte do salão.'
+    + ' Desde a D-101 a parte do salão segue os itens estornados, a mesma base da cota-parte do contador; a taxa da gorjeta devolvida aparece à parte.');
 }
 
 function render(dados) {

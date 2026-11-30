@@ -3,8 +3,8 @@
 // meta, a meta do dia derivada, o que já foi feito, o que já está na agenda e o que falta.
 //
 // Regras (todas estimativas, rotuladas como tal; nada é gravado):
-//   - meta do mês = soma das metas `faturamento` + `produtos` do mês — a MESMA definição do Cockpit
-//     (cockpit.js, faturamento()). Sem meta cadastrada: `meta: null` e o motivo, nenhum número;
+//   - meta do mês do salão = metaDoSalao (metricasPeriodo, D-101): a MESMA de /gamificacao/meta-salao e
+//     do Cockpit; `percentualMes` é o percentual dela até hoje. A do profissional soma as metas dele. Sem meta cadastrada: `meta: null` e o motivo, nenhum número;
 //   - realizado = comandas fechadas menos estornos (D-013: estorno no dia DO estorno). O salão usa
 //     `financeiroDoIntervalo` (fonte única, D-071); o profissional usa os itens da comanda
 //     (serviço e produto) menos os itens estornados dele, que fecham com a mesma conta;
@@ -24,7 +24,7 @@
 //   - falta = max(0, metaDia − feitoHoje − jaNaAgenda);
 //   - clientes restantes = clientes distintos dos agendamentos contados em "já na agenda";
 //   - faltaPorCliente = ceil(falta / clientes restantes); null se não houver cliente restante.
-const { financeiroDoIntervalo } = require('./metricasPeriodo');
+const { financeiroDoIntervalo, metaDoSalao } = require('./metricasPeriodo');
 const { isClosedCommand } = require('./retention');
 const { idAgendaDoRecibo } = require('./eventosProducao');
 const { comandoIdDoAgendamento } = require('../../services/CheckoutReplay');
@@ -176,13 +176,16 @@ function computeRitmoDia(input) {
   // Salão.
   let salao = { meta: null, motivo: MOTIVO_SEM_META, nota: null };
   if (metasDoMes.length) {
-    const metaMes = soma(metasDoMes, 'valor_alvo');
+    // Meta do salão única (D-101): a mesma conta de /gamificacao/meta-salao e do Cockpit.
+    const metaSalao = metaDoSalao({ metas: input.metas, comandos, estornos }, mes, hoje);
+    const metaMes = metaSalao.metaCentavos;
     const realizadoAteOntem = ontem >= inicioMes ? financeiroDoIntervalo({ comandos, estornos }, inicioMes, ontem).receita : 0;
     const feitoHoje = financeiroDoIntervalo({ comandos, estornos }, hoje, hoje).receita;
     const restantes = diasRestantes(doSalao, hoje, mes, feitoHoje !== 0 || agenda.length > 0);
     salao = {
       meta: montar({ metaMes, realizadoAteOntem, feitoHoje, agenda, restantes }),
-      motivo: null, nota: notaDosDias(fonteSalao, restantes, metaMes, realizadoAteOntem), fonteDias: fonteSalao
+      motivo: null, nota: notaDosDias(fonteSalao, restantes, metaMes, realizadoAteOntem), fonteDias: fonteSalao,
+      percentualMes: metaSalao.percentual
     };
   }
 
