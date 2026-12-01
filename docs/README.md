@@ -5,11 +5,11 @@ Leia [INDEX.md](INDEX.md) para o mapa completo de autoridade e ordem de leitura.
 ## Fatos de fundação (não negociáveis)
 
 ```text
-- Base física do banco: supabase/migrations/001–027.
-  Todas aplicadas em produção (conferido por list_migrations em 2026-11-23); a 027 (D-063) entrou no merge do PR #58.
+- Base física do banco: supabase/migrations/001–030.
+  Todas aplicadas em produção (conferido por list_migrations em 2026-12-01); a 030 (D-104, histórico das metas) entrou no merge do PR #109.
 - Produção: projeto Supabase "hopeos-v1" (ID gsttjozcmdvgstcpadiq, sa-east-1).
   Os IDs qosioymzswhkqkziocas que aparecem em documentos antigos (docs/historico) não existem mais nesta organização.
-- SQL novo: faixa 028+ NÃO autorizada. Só com autorização registrada em DECISIONS.md.
+- SQL novo: faixa 031+ NÃO autorizada. Só com autorização registrada em DECISIONS.md.
 - Faixa 046–060: OBSOLETA como numeração (vem do plano KortexOS 5.1, nunca aplicado).
 - Os SQL drafts do KortexOS 5.1 em docs/planning/ são DRAFT ONLY: não executar.
 - Não criar documentos paralelos (*_REVISED, copy, final): correção é reescrita in-place.

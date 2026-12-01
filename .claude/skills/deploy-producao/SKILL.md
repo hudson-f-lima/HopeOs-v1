@@ -22,7 +22,7 @@ Segredos só por variável de ambiente; as ferramentas mostram apenas tipo e tam
 - SQL em produção: só com autorização explícita do Platform Owner. `bootstrap-admin` não roda SQL arbitrário (usa o PostgREST do backend), mas grava em produção: `--apply` também precisa de autorização.
 
 ## 1. Ordem (não pular, não inverter)
-1. **Banco já com 001–027** no `hopeos-v1` (`gsttjozcmdvgstcpadiq`; conferido em 2026-11-23 por `list_migrations`). Conferir pela verificação SQL do runbook (passo 4 e §4.1) ou pelo `doctor` (passo 4 abaixo). Migration nova só entra pela `main` com linha em `supabase/migrations.lock` e decisão em `docs/DECISIONS.md`.
+1. **Banco já com 001–030** no `hopeos-v1` (`gsttjozcmdvgstcpadiq`; conferido em 2026-11-23 por `list_migrations`). Conferir pela verificação SQL do runbook (passo 4 e §4.1) ou pelo `doctor` (passo 4 abaixo). Migration nova só entra pela `main` com linha em `supabase/migrations.lock` e decisão em `docs/DECISIONS.md`.
 2. **Supabase Auth → URL Configuration**: Site URL e Redirect URLs = URL pública da PWA. Providers → Email: *Confirm email* ligado; *Allow new users to sign up* desligado (o app é por convite).
 3. **Render → `hopeos-v1` → Environment** (lista exata; nada além disto):
 

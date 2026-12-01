@@ -2,6 +2,8 @@
 
 **Proposta de produto · 2026-11-25 · Base analisada `ce68cfb`**
 
+**Revisão documental em 2026-12-01 · base `af01c52` (PR #115) · D-111.** Os destinos, jornadas, contratos e critérios abaixo descrevem a evolução proposta. Apenas a tabela de estado distingue o que existe no código atual. Mesclar esta proposta não habilita o link público, autoriza migrations ou aprova integrações, fornecedores, despesas e novas regras comerciais.
+
 O App Cliente reúne descoberta, agendamento e retorno para negócios de beleza, barbearia e bem-estar. A navegação tem quatro destinos fixos, **Início, Explorar, Agenda e Conta**. Da escolha do primeiro serviço à confirmação, um único fluxo mantém o carrinho visível e revela profissional, horário, identidade e pagamento conforme a etapa.
 
 A decisão central é oferecer **uma janela para a visita inteira**. A API pública atual calcula e reserva um serviço por vez. A evolução para vários serviços exige que o servidor valide todas as etapas, ofereça um horário com preço e duração definidos e grave a visita de forma atômica.
@@ -21,7 +23,7 @@ A decisão central é oferecer **uma janela para a visita inteira**. A API públ
 ## Jornada e interação
 
 ```mermaid
-flowchart LR
+flowchart TD
     entry["Início ou link do salão"] --> intent["Buscar por intenção ou repetir ritual"]
     intent --> cart["Compor a visita"]
     cart --> slot["Escolher uma janela completa"]
@@ -74,8 +76,10 @@ A identidade de cliente tem vínculo verificado e permissões próprias. O link 
 | Classificação | Evidência e implicação |
 |---|---|
 | **REAL no código** | Catálogo público, seleção sem preferência, grade pela duração efetiva, revisão de oferta e reserva atômica de um serviço. Link pessoal com confirmação, cancelamento e remarcação atômica. D-063, D-068 e D-069. [Rotas públicas](../../backend/src/routes/publicBooking.js) |
-| **PARCIAL** | O atendimento interno aceita vários serviços. A consulta pública de horários recebe um único `servicoId`. Há planos e créditos com cobrança manual. A visita encadeada pública, a área do assinante e a cobrança automática exigem evolução. [Estado do projeto](../PROJECT_STATE.md) |
+| **PARCIAL** | O atendimento interno aceita vários serviços. A consulta e a reserva públicas recebem um único `servicoId`. Há planos, limites de uso e cobrança manual de assinatura; esses usos não são saldo monetário de carteira. A visita encadeada pública, a área do assinante e a cobrança automática exigem evolução. [Rotas públicas](../../backend/src/routes/publicBooking.js) · [Estado do projeto](../PROJECT_STATE.md) |
 | **BLOQUEADO para operação** | O link público consta como desligado. A ativação depende de aviso de privacidade aprovado, dados do salão no aviso e Red Team com o link ligado. Rede multiunidade segue a direção da D-073 para V1.5. Evoluções de regra, integrações e schema dependem das autorizações registradas. [Estado do projeto](../PROJECT_STATE.md) · [Decisões](../DECISIONS.md) |
+| **PARCIAL — identidade** | Google, Apple, Magic Link e código por e-mail existem atrás de flags; provedores e SMTP reais não foram validados. Esse login de usuário não comprova uma conta de cliente com acesso ao histórico. WhatsApp OTP e biometria são propostas, sem implementação demonstrada nesta revisão. [Autenticação](AUTH_PWA_IMPLEMENTACAO.md) |
+| **BLOQUEADO — integrações propostas** | Pagamento online, sinal, cashback, carteira monetária e cobrança recorrente automática não estão implementados; exigem contratos, regras e autorizações próprias. Wallet Pass e Live Activity também não têm implementação demonstrada. A disponibilidade do recurso no provedor não prova integração no KortexOS. [Integrações futuras](INTEGRACOES_FUTURAS.md) · [Estado do projeto](../PROJECT_STATE.md) |
 | **MOCKADO** | O Floot usa catálogo, agenda, identidade, pagamentos, cashback, histórico e clube simulados. Calcula janelas sequenciais para um mesmo profissional. A especificação cobre encadeamento entre profissionais e paralelismo. |
 
 A sequência de evolução começa pela validação do fluxo público de um serviço e da recuperação de conflitos. A etapa seguinte é a oferta e reserva da visita inteira. Identidade do cliente, pagamento e carteira dependem de contratos de integração e decisões comerciais. Clube, recomendações, vale-presente e Home Care evoluem conforme dados, estoque e integrações.
@@ -94,6 +98,8 @@ As referências do briefing orientam hipóteses de interação. As metas devem p
 
 ## Critérios de aceite
 
+São critérios para a implementação futura, não resultados de testes do produto atual. A revisão de 01/12 conferiu código e documentação; não exercitou integrações reais nem repetiu os testes externos do protótipo.
+
 | Cenário | Resultado esperado |
 |---|---|
 | Visitante, busca e login | Explora e revisa a oferta como visitante. A identificação preserva os serviços escolhidos e a oferta válida, ou informa a mudança antes de confirmar. |
@@ -104,6 +110,8 @@ As referências do briefing orientam hipóteses de interação. As metas devem p
 | Acessibilidade | O fluxo funciona com teclado e leitor de tela. O foco acompanha a etapa ativa e as mensagens de status são compreensíveis sem depender da cor. |
 
 ## Artefatos e evidências do protótipo
+
+Registro da sessão de 25/11, preservado como referência. A existência, disponibilidade e comportamento atuais desses artefatos externos não foram revalidados em 01/12.
 
 - Organograma editável no FigJam. [KortexOS Cliente · Organograma](https://www.figma.com/board/wOWC8xZAOXpHG28hIzXikH)
 - Quinze telas editáveis no Figma, com a jornada principal ligada. Parte da navegação auxiliar ficou pendente após atingir a cota do Figma. [KortexOS Cliente · Experiência de agendamento](https://www.figma.com/design/xTTfF97FNj6etwk0Dl6utT)

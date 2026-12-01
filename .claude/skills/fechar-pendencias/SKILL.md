@@ -18,7 +18,7 @@ Siga também `steward`. Para implementar, use `completar-lacuna` (sem migration)
 |---|---|---|
 | LIVRE | Só código, testes ou docs. Sem coluna nova, sem fornecedor, sem produção | Pode começar |
 | AUTORIZAÇÃO | Lê ou muda produção (SQL, deploy, Render, dados reais) | Pergunta objetiva ao Platform Owner. Não executar |
-| MIGRATION | Coluna, tabela, RPC ou trigger novos (028+) | `integracao-futura` + pergunta. Não criar o arquivo |
+| MIGRATION | Coluna, tabela, RPC ou trigger novos (031+) | `integracao-futura` + pergunta. Não criar o arquivo |
 | BLOQUEADO | Decisão do dono adia (ex.: D-073 até V1.5) ou há P0 aberto | Só registrar |
 | DESCONHECIDO | Falta evidência para classificar | Investigar antes de prometer |
 
