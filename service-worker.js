@@ -1,5 +1,5 @@
 // HOPE OS PWA — cache do app shell só. Nunca cacheia /api/* (dados sempre do backend real).
-const CACHE_NAME = 'hope-os-shell-v1-109-preferencias-painel';
+const CACHE_NAME = 'hope-os-shell-v1-112-monorepo';
 const SHELL_ASSETS = [
   './index.html',
   './manifest.json',
@@ -12,6 +12,9 @@ const SHELL_ASSETS = [
   './js/app.js',
   './js/api.js',
   './js/api-base.js',
+  './js/public-links.js',
+  './js/client-links.js',
+  './js/client-config.js',
   './js/auth-storage.js',
   './js/auth-sdk.js',
   './js/context-storage.js',
@@ -87,8 +90,9 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) => {
       // Havia um cache de outra versão: é uma atualização (e não a primeira instalação).
-      const eraAtualizacao = keys.some((k) => k !== CACHE_NAME);
-      return Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      const antigos = keys.filter((k) => k.startsWith('hope-os-shell-') && k !== CACHE_NAME);
+      const eraAtualizacao = antigos.length > 0;
+      return Promise.all(antigos.map((k) => caches.delete(k)))
         .then(() => self.clients.claim())
         // Avisa as páginas já abertas: elas seguem com o código antigo na memória até recarregar.
         .then(() => (eraAtualizacao ? self.clients.matchAll({ type: 'window' }) : []))
@@ -133,7 +137,7 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         })
-        .catch(() => caches.match(req))
+        .catch(() => caches.open(CACHE_NAME).then(cache => cache.match(req)))
     );
     return;
   }
@@ -141,7 +145,7 @@ self.addEventListener('fetch', (event) => {
   // Demais assets do shell (manifest, ícone): cache-first com atualização em segundo
   // plano, aceitável porque não escondem lógica/regra alguma.
   event.respondWith(
-    caches.match(req).then((cached) => {
+    caches.open(CACHE_NAME).then(cache => cache.match(req)).then((cached) => {
       const network = fetch(req)
         .then((res) => {
           if (res && res.ok) {

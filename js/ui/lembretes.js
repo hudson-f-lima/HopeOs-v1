@@ -7,6 +7,7 @@ import { api } from '../api.js';
 import { loadWeekAgenda } from '../state.js';
 import { addDays, escapeHtml, formatDDMM, showBanner, todayStr } from '../utils.js';
 import { criarSeletorPeriodo } from './periodo.js';
+import { urlCliente } from '../client-links.js';
 
 const el = id => document.getElementById(id);
 const MOTIVO = { sem_whatsapp: 'Sem WhatsApp no cadastro', whatsapp_invalido: 'WhatsApp inválido no cadastro', sem_cliente: 'Sem cliente vinculado' };
@@ -68,8 +69,7 @@ async function abrirWhatsappComLink(ev, a) {
   let destino = a.href;
   try {
     const { token } = await api(`/agenda/${a.dataset.zap}/link-cliente`, { method: 'POST', body: {} });
-    const pessoal = new URL('meu-horario.html', location.href);
-    pessoal.hash = `t=${token}`;
+    const pessoal = urlCliente('meu-horario.html', { token });
     const u = new URL(a.href);
     u.searchParams.set('text', `${u.searchParams.get('text') || ''}\n\nPara confirmar, cancelar ou remarcar: ${pessoal}`);
     destino = u.toString();

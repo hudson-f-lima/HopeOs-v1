@@ -1,21 +1,18 @@
 const assert = require('assert');
-const path = require('path');
 const { validateCheckoutPayload } = require('../src/validators/checkout.validator');
 const { resolveCheckoutInput } = require('../src/engines/CheckoutInputResolver');
 const { previewCheckout } = require('../src/engines/FinanceEngine');
 
-const servicos = require(path.join(__dirname, '../../data/servicos.json'));
-const produtos = require(path.join(__dirname, '../../data/produtos.json'));
-const profissionais = require(path.join(__dirname, '../../data/profissionais.json'));
-const profissionalServicos = require(path.join(__dirname, '../../data/profissional_servicos.json'));
-const formasPagamento = require(path.join(__dirname, '../../data/formas_pagamento.json'));
-
-const PROD = {
-  pomada: '44444444-4444-4444-4444-444444444441'
-};
-const P = {
-  eduardo: '33333333-3333-3333-3333-333333333331'
-};
+const {
+  servicos,
+  produtos,
+  profissionais,
+  profissionalServicos,
+  formasPagamento,
+  servicoIds,
+  profissionalId,
+  produtoId
+} = require('./fixtures/finance-catalog');
 
 function errCode(fn) {
   try { fn(); }
@@ -49,7 +46,7 @@ test('12.1 bloqueia item sem tipo', () => {
 
 test('12.2 produto resolve preço, custo, margem e comissão pelo catálogo', () => {
   const out = runPreview({
-    itens: [{ tipo: 'produto', produtoId: PROD.pomada, quantidade: 2, profissionalId: P.eduardo }],
+    itens: [{ tipo: 'produto', produtoId, quantidade: 2, profissionalId }],
     payments: [{ formaCode: 'dinheiro', valorCentavos: 9000 }]
   });
   const item = out.itens[0];
@@ -82,7 +79,7 @@ test('12.3 produto sem estoque bloqueia antes do cálculo', () => {
 
 test('12.4 frontend não pode enviar preço/custo/margem/comissão de produto', () => {
   const code = errCode(() => validateCheckoutPayload({
-    itens: [{ tipo: 'produto', produtoId: PROD.pomada, quantidade: 1, precoUnitarioCentavos: 1, custoUnitarioCentavos: 1, comissaoPct: 99 }],
+    itens: [{ tipo: 'produto', produtoId, quantidade: 1, precoUnitarioCentavos: 1, custoUnitarioCentavos: 1, comissaoPct: 99 }],
     payments: [{ formaCode: 'dinheiro', valorCentavos: 1 }]
   }));
   assert.strictEqual(code, 'FRONTEND_FINANCIAL_INPUT_FORBIDDEN');
@@ -91,8 +88,8 @@ test('12.4 frontend não pode enviar preço/custo/margem/comissão de produto', 
 test('12.5 produto com serviço separa serviços líquidos, produtos líquidos e itens líquidos', () => {
   const out = runPreview({
     itens: [
-      { tipo: 'servico', servicoId: '22222222-2222-2222-2222-222222222221', profissionalId: P.eduardo },
-      { tipo: 'produto', produtoId: PROD.pomada, quantidade: 1, profissionalId: P.eduardo }
+      { tipo: 'servico', servicoId: servicoIds.corte, profissionalId },
+      { tipo: 'produto', produtoId, quantidade: 1, profissionalId }
     ],
     payments: [{ formaCode: 'dinheiro', valorCentavos: 9500 }]
   });
@@ -121,7 +118,7 @@ test('12.6 produto cadastrado abaixo do custo bloqueia PRODUCT_BELOW_COST', () =
 
 test('12.7 desconto que joga produto abaixo do custo bloqueia PRODUCT_BELOW_COST', () => {
   const code = errCode(() => runPreview({
-    itens: [{ tipo: 'produto', produtoId: PROD.pomada, quantidade: 1 }],
+    itens: [{ tipo: 'produto', produtoId, quantidade: 1 }],
     descontoCentavos: 3000,
     payments: [{ formaCode: 'dinheiro', valorCentavos: 1500 }]
   }));
@@ -130,7 +127,7 @@ test('12.7 desconto que joga produto abaixo do custo bloqueia PRODUCT_BELOW_COST
 
 test('12.8 produto sem vendedor tem comissão zero', () => {
   const out = runPreview({
-    itens: [{ tipo: 'produto', produtoId: PROD.pomada, quantidade: 1 }],
+    itens: [{ tipo: 'produto', produtoId, quantidade: 1 }],
     payments: [{ formaCode: 'dinheiro', valorCentavos: 4500 }]
   });
   const item = out.itens[0];

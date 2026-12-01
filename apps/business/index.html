@@ -1,0 +1,1654 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover"/>
+<!-- Segurança (checklist de lançamento, D-052): o GitHub Pages não envia os headers do render.yaml,
+     então a política vai aqui. Mesma CSP do render.yaml + a API local (dev/E2E). frame-ancestors não
+     vale em <meta>: o bloqueio de iframe está em js/app.js. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com 'unsafe-inline'; style-src-elem 'self' https://fonts.googleapis.com; style-src-attr 'unsafe-inline'; font-src https://fonts.gstatic.com; img-src 'self'; connect-src 'self' https://hopeos-v1.onrender.com https://gsttjozcmdvgstcpadiq.supabase.co http://127.0.0.1:* http://localhost:*; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'"/>
+<meta name="referrer" content="no-referrer"/>
+<meta name="theme-color" content="#f7f7f9" media="(prefers-color-scheme: light)"/>
+<meta name="theme-color" content="#0b0d12" media="(prefers-color-scheme: dark)"/>
+<meta name="color-scheme" content="light dark"/>
+<meta name="apple-mobile-web-app-capable" content="yes"/>
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+<meta name="apple-mobile-web-app-title" content="HOPE OS"/>
+<link rel="manifest" href="manifest.json"/>
+<link rel="apple-touch-icon" href="icon.svg"/>
+<link rel="icon" href="icon.svg"/>
+<title>HOPE OS — Comanda</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet"/>
+<script src="js/tema-inicial.js"></script>
+<link rel="stylesheet" href="css/app.css"/>
+<link rel="stylesheet" href="css/painel-composicao.css"/>
+<link rel="stylesheet" href="css/painel-precisa.css"/>
+<link rel="stylesheet" href="css/painel-ritmo.css"/>
+<link rel="stylesheet" href="css/painel-periodo.css"/>
+</head>
+<body>
+
+<div id="loadingScreen">
+  <div class="spinner"></div>
+  <div>Carregando HOPE OS…</div>
+</div>
+
+<div id="fatalError" class="card hidden" style="margin:16px;border:1px solid #f3c6c6;">
+  <h2 class="text-error" id="fatalTitulo">Acesso indisponível</h2>
+  <p class="body-lg" id="fatalMensagem">Não foi possível conectar ao servidor agora. Tente novamente em instantes.</p>
+  <button id="btnTentarNovamente" class="btn btn-primary" type="button">Tentar novamente</button>
+</div>
+
+<div id="loginScreen" class="login-screen hidden">
+  <form id="loginForm" class="card login-card" novalidate>
+    <h1 class="login-title">HOPE OS</h1>
+    <p class="login-sub">Acesse sua conta.</p>
+    <div id="loginSocial" class="login-actions hidden">
+      <button id="btnGoogle" class="btn btn-secondary hidden" type="button">Continuar com Google</button>
+      <button id="btnApple" class="btn btn-secondary hidden" type="button">Continuar com Apple</button>
+    </div>
+    <div class="field">
+      <label for="loginEmail">E-mail</label>
+      <input id="loginEmail" type="email" autocomplete="username" inputmode="email" required/>
+    </div>
+    <div id="loginSenhaCampos">
+      <div class="field">
+        <label for="loginSenha">Senha</label>
+        <input id="loginSenha" type="password" autocomplete="current-password"/>
+      </div>
+      <button id="btnLogin" class="btn btn-primary" type="submit">Entrar</button>
+      <button id="btnEsqueciSenha" class="login-link" type="button">Esqueci minha senha</button>
+    </div>
+    <button id="btnLinkAcesso" class="btn btn-primary hidden" type="button">Receber link de acesso</button>
+    <button id="btnMostrarCodigo" class="login-link hidden" type="button">Digitar código</button>
+    <div id="loginCodigoCampos" class="hidden">
+      <div class="field">
+        <label for="loginCodigo">Código por e-mail</label>
+        <input id="loginCodigo" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10"/>
+      </div>
+      <button id="btnValidarCodigo" class="btn btn-primary" type="button">Verificar código</button>
+    </div>
+    <button id="btnMostrarSenha" class="login-link hidden" type="button" aria-expanded="false" aria-controls="loginSenhaCampos">Entrar com senha</button>
+    <button id="btnVoltarAcesso" class="login-link hidden" type="button">Outras formas de entrar</button>
+    <p id="loginStatus" class="login-status hidden" role="status"></p>
+    <p id="loginErro" class="login-erro" role="alert"></p>
+  </form>
+  <section id="empresaCard" class="card login-card hidden" aria-labelledby="empresaTitulo">
+    <h1 id="empresaTitulo" class="login-title">Escolha a empresa</h1>
+    <p id="empresaMensagem" class="login-sub hidden"></p>
+    <div id="loginEmpresas" class="login-empresas"></div>
+    <button id="btnVoltarEmpresa" class="login-link hidden" type="button">Voltar</button>
+    <button id="btnTrocarConta" class="login-link" type="button">Trocar de conta</button>
+  </section>
+  <section id="privacyCard" class="card login-card hidden" aria-labelledby="privacyTitulo">
+    <h1 class="login-title" id="privacyTitulo">Aviso de privacidade</h1>
+    <p class="login-sub">Leia antes de continuar. Versão <span id="privacyVersao"></span>.</p>
+    <div class="privacy-texto" tabindex="0">
+      <p><b>Quem decide sobre os dados.</b> O salão ou barbearia em que você trabalha é o controlador dos dados tratados neste sistema. O HOPE OS guarda e processa os dados em nome dele, como operador.</p>
+      <p><b>Seus dados de acesso.</b> Guardamos seu nome, e-mail, papel na equipe e o registro das ações que você faz no sistema (quem criou, alterou, fechou ou estornou). Servem para dar acesso, proteger a conta e manter o histórico financeiro e da agenda.</p>
+      <p><b>Dados dos clientes do salão.</b> Ao usar o sistema você acessa nome, telefone, agendamentos e compras dos clientes. Use esses dados só para o atendimento e a gestão do salão. Não copie, não repasse e não use para fins pessoais.</p>
+      <p><b>Com quem compartilhamos.</b> Com os provedores de nuvem que hospedam o sistema, apenas para o funcionamento. Não vendemos dados.</p>
+      <p><b>Por quanto tempo.</b> Enquanto durar o seu vínculo com o salão. Registros financeiros e de autoria são mantidos pelo prazo que a lei exigir e não podem ser apagados.</p>
+      <p><b>Seus direitos.</b> Você pode pedir acesso, correção ou informação sobre o uso dos seus dados ao responsável pelo salão, e reclamar à Autoridade Nacional de Proteção de Dados (ANPD).</p>
+      <p><b>Segurança.</b> Acesso por login individual, conexão criptografada e registro de autoria. Proteja suas credenciais de acesso.</p>
+    </div>
+    <p id="privacyErro" class="login-erro" role="alert"></p>
+    <button id="btnAceitarPrivacidade" class="btn btn-primary" type="button">Li e aceito</button>
+    <button id="btnRecusarPrivacidade" class="login-link" type="button">Não aceito (sair)</button>
+  </section>
+  <form id="senhaForm" class="card login-card hidden" novalidate>
+    <h1 class="login-title" id="senhaTitulo">Defina sua senha</h1>
+    <p class="login-sub">Use ao menos 8 caracteres.</p>
+    <div class="field">
+      <label for="novaSenha">Nova senha</label>
+      <input id="novaSenha" type="password" autocomplete="new-password" minlength="8" required/>
+    </div>
+    <div class="field">
+      <label for="novaSenha2">Repita a senha</label>
+      <input id="novaSenha2" type="password" autocomplete="new-password" minlength="8" required/>
+    </div>
+    <p id="senhaErro" class="login-erro" role="alert"></p>
+    <button id="btnSalvarSenha" class="btn btn-primary" type="submit">Salvar senha</button>
+    <button id="btnReiniciarSenha" class="login-link" type="button">Solicitar outro link de recuperação</button>
+  </form>
+</div>
+
+<div id="onboardingScreen" class="onb-screen hidden" role="dialog" aria-labelledby="onbTitulo">
+  <div class="card onb-card">
+    <p class="onb-marca">HOPE OS · Configuração do salão</p>
+    <nav id="onbProgresso" class="onb-progresso" aria-label="Fases da configuração"></nav>
+    <h1 id="onbTitulo" class="onb-titulo"></h1>
+    <div id="onbBody" class="onb-body"></div>
+    <p id="onbErro" class="login-erro" role="alert"></p>
+    <div class="onb-acoes">
+      <button id="btnOnbVoltar" type="button" class="btn btn-secondary">Voltar</button>
+      <button id="btnOnbProximo" type="button" class="btn btn-primary">Salvar e continuar</button>
+    </div>
+    <button id="btnOnbDepois" type="button" class="login-link">Fazer depois</button>
+  </div>
+</div>
+
+<div id="appRoot" class="hidden">
+  <div id="bannerAtualizacao" class="hidden" role="status" style="display:flex;gap:8px;align-items:center;justify-content:space-between;padding:8px 12px;background:var(--md-primary);color:var(--md-on-primary,#fff);font-size:13px;">
+    <span>Há uma versão nova do app.</span>
+    <button id="btnAtualizarApp" type="button" class="session-sair">Atualizar agora</button>
+  </div>
+  <header class="topbar">
+    <h1>HOPE OS</h1>
+    <button class="conta-trigger" type="button" id="navAvatar" aria-haspopup="dialog" aria-controls="sheetConta">
+      <span class="avatar-circle" id="navAvatarIniciais" aria-hidden="true">HO</span>
+      <span>Minha conta</span>
+    </button>
+  </header>
+
+  <main>
+    <div id="banner"></div>
+
+    <section id="tab-agenda" class="tab-content agenda-android">
+      <section id="agoraCard" class="agora hidden" aria-label="Atendimento de agora"></section>
+      <div class="agenda-surface">
+        <!-- Agenda (D-053): data → profissionais → grade. Ícones abrem painéis; nada fixo competindo com a grade. -->
+        <div class="agx-top">
+          <h2 class="agx-titulo">Agenda</h2>
+          <div class="agx-icones">
+            <button type="button" class="agx-ic" id="btnAgBuscar" aria-expanded="false" aria-controls="agBusca" aria-label="Buscar cliente na semana"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="2"/><line x1="21" y1="21" x2="16.5" y2="16.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+            <button type="button" class="agx-ic" id="btnAgMes" aria-expanded="false" aria-controls="agMes" aria-label="Abrir o calendário do mês"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2.5" stroke="currentColor" stroke-width="2"/><line x1="3.5" y1="10" x2="20.5" y2="10" stroke="currentColor" stroke-width="2"/><line x1="8" y1="3" x2="8" y2="7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><line x1="16" y1="3" x2="16" y2="7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+            <button type="button" class="agx-ic" id="btnAgendaLembretes" aria-label="Lembretes de confirmação"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M10 20.5a2 2 0 0 0 4 0" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+            <button type="button" class="agx-ic" id="btnAgInfo" aria-expanded="false" aria-controls="agInfo" aria-label="Legenda, totais, zoom e lista de espera"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2"/><line x1="12" y1="11" x2="12" y2="17" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="7.5" r="1.3" fill="currentColor"/></svg></button>
+          </div>
+        </div>
+        <div class="agx-data">
+          <button type="button" class="agx-seta" id="btnPrevWeekMobile" aria-label="Semana anterior">‹</button>
+          <button type="button" class="agx-data-pill" id="btnAgData" aria-expanded="false" aria-controls="agMes" aria-label="Escolher a data no calendário do mês"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2.5" stroke="currentColor" stroke-width="2"/><line x1="3.5" y1="10" x2="20.5" y2="10" stroke="currentColor" stroke-width="2"/></svg><span id="agendaDateLabel">Carregando…</span><span class="agx-seta-baixo" aria-hidden="true">⌄</span></button>
+          <button type="button" class="agx-seta" id="btnNextWeekMobile" aria-label="Próxima semana">›</button>
+          <button type="button" class="agx-hoje" id="btnAgendaToday">Hoje</button>
+        </div>
+        <div class="week-header">
+          <button class="week-nav-btn" id="btnPrevWeek" aria-label="Semana anterior">‹</button>
+          <span class="week-range" id="weekRangeLabel">—</span>
+          <button class="week-nav-btn" id="btnNextWeek" aria-label="Próxima semana">›</button>
+        </div>
+        <div class="day-pills" id="dayPills"></div>
+        <section class="ag-mes hidden" id="agMes" aria-label="Calendário do mês"></section>
+        <section class="agx-painel hidden" id="agBusca" aria-label="Buscar na semana">
+          <input type="search" id="agBuscaTermo" placeholder="Cliente, telefone ou serviço" autocomplete="off" aria-describedby="agBuscaEscopo"/>
+          <p class="agx-escopo" id="agBuscaEscopo"></p>
+          <div id="agBuscaResultado" aria-live="polite"></div>
+        </section>
+        <section class="agx-painel hidden" id="agInfo" aria-label="Legenda, totais, zoom e lista de espera">
+          <p class="agx-escopo" id="weekCountLabel">—</p>
+          <div class="ag-legenda" id="agLegenda" aria-label="Legenda da agenda"><span><i class="lg lg-livre"></i>Livre</span><span><i class="lg lg-fora"></i>Fora da escala</span><span><i class="lg lg-bloq"></i>Bloqueado</span><span><i class="lg lg-conf">⚠</i>Conflito</span><span><i class="lg lg-incerto"></i>Não confirmado</span></div>
+          <p class="agx-escopo">Contam os agendamentos ativos (sem cancelados e remarcados) dos profissionais selecionados. Nenhum número aqui é estimado.</p>
+          <button type="button" class="btn btn-secondary" id="btnAgAparencia">Zoom e passo do arraste</button>
+          <button class="btn btn-secondary" id="btnAbrirListaEspera" type="button">+ Lista de espera</button>
+        </section>
+        <div class="agx-profs">
+          <button type="button" class="agx-profs-btn" id="btnAgProfs" aria-expanded="false" aria-controls="agFiltroProfs"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 5h18l-7 8v6l-4 2v-8z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>Profissionais · <b id="agProfsResumo">Todos</b><span class="agx-seta-baixo" aria-hidden="true">⌄</span></button>
+          <span class="agx-direita"><button type="button" class="agx-selo-fora hidden" id="agSeloFora"></button><span class="agx-total" id="dayCountLabel">—</span></span>
+        </div>
+        <div class="ag-filtro-profs hidden" id="agFiltroProfs" role="group" aria-label="Profissionais na agenda (vários)"></div>
+        <p class="agx-status hidden" id="agStatus" role="status" aria-live="polite"></p>
+        <div class="agenda-scroll-container" id="timelineContainer">
+          <div class="agenda-grid" id="agendaGrid"></div>
+        </div>
+      </div>
+      <button class="agenda-today-pill agenda-online-pill hidden" id="btnOnlineNovos" type="button" aria-live="polite"></button>
+    </section>
+
+    <section id="tab-checkout" class="tab-content hidden">
+      <section id="comandasHome" aria-labelledby="comandasTitulo">
+        <div id="comandasLista">
+          <header class="comandas-cabecalho">
+            <h2 id="comandasTitulo" tabindex="-1">Comandas</h2>
+            <button type="button" id="btnNovaComanda" class="btn btn-primary hidden">+ Nova comanda</button>
+          </header>
+          <div id="comandasModos" class="comandas-modos hidden" role="group" aria-label="Listas de comandas">
+            <button type="button" id="btnComandasAgenda" class="btn btn-secondary" aria-pressed="true" aria-controls="comandasRegistros">Atendimentos da agenda</button>
+            <button type="button" id="btnComandasHistorico" class="btn btn-secondary" aria-pressed="false" aria-controls="comandasRegistros">Histórico de comandas</button>
+          </div>
+          <div id="comandasPeriodo" class="comandas-periodo hidden" aria-label="Período do histórico"></div>
+          <div id="comandasFiltros" class="comandas-filtros">
+            <div class="field" id="comandasDataCampo">
+              <label for="comandasData">Data</label>
+              <input type="date" id="comandasData" required />
+            </div>
+            <button type="button" id="btnAtualizarComandas" class="btn btn-secondary">Atualizar</button>
+          </div>
+          <p id="comandasResumo" class="comandas-resumo hidden" role="status"></p>
+          <p id="comandasContexto" class="body-sm text-tertiary"></p>
+          <p id="comandasStatus" class="body-sm" role="status"></p>
+          <ul id="comandasRegistros" class="comandas-registros" role="list" aria-label="Atendimentos da agenda"></ul>
+        </div>
+        <div id="comandasDetalhe" class="hidden">
+          <button type="button" id="btnVoltarComandas" class="btn btn-secondary comandas-voltar">Voltar à lista</button>
+          <div id="comandasDetalheConteudo" class="card comandas-detalhe"></div>
+        </div>
+      </section>
+      <div id="comandasCheckout" class="hidden">
+      <button type="button" id="btnVoltarCheckoutComandas" class="btn btn-secondary comandas-voltar">Voltar à lista</button>
+      <div class="checkout-header">
+        <div>
+          <h2>Comanda</h2>
+          <p class="checkout-subtitle">Confira os itens e o pagamento antes de fechar.</p>
+        </div>
+      </div>
+
+      <div class="checkout-grid">
+        <div class="card checkout-card">
+          <h2><span class="checkout-step">1</span> Atendimento</h2>
+          <div class="field">
+            <label for="coCliente">Cliente (opcional)</label>
+            <input id="coCliente" type="text" placeholder="Digite cliente..." class="input-light"/>
+            <p id="coVinculo" class="body-sm hidden" role="status"></p>
+          </div>
+          <div class="field">
+            <label for="coProfissional">Profissional (quem atendeu ou vendeu)</label>
+            <input id="coProfissional" type="text" placeholder="Digite profissional..." class="input-light"/>
+          </div>
+          <div class="co-atalhos hidden" id="coAtalhos">
+            <h3 class="body-sm text-tertiary" id="coAtalhosTitulo">Mais vendidos</h3>
+            <div class="co-atalhos-grid" id="coAtalhosLista" role="group" aria-labelledby="coAtalhosTitulo"></div>
+            <p class="body-sm text-tertiary" id="coAtalhosMsg" role="status"></p>
+          </div>
+          <div class="field">
+            <label for="coServico">Serviço</label>
+            <input id="coServico" type="text" placeholder="Digite serviço..." class="input-light"/>
+          </div>
+          <div class="field">
+            <label for="coProduto">Produto (opcional)</label>
+            <input id="coProduto" type="text" placeholder="Digite produto..." class="input-light"/>
+          </div>
+          <div class="field">
+            <label for="coProdutoQtd">Quantidade do produto</label>
+            <input id="coProdutoQtd" type="number" inputmode="numeric" min="1" max="99" step="1" value="1" class="input-light"/>
+          </div>
+          <div class="attach-suggestion hidden" id="attachSuggestion">
+            <span id="attachSuggestionText"></span>
+            <button type="button" class="btn btn-secondary" id="btnAttachSuggestionAdd" style="width:auto;padding:6px 12px;">Adicionar</button>
+          </div>
+          <button type="button" class="btn btn-secondary" id="btnAddItem">+ Adicionar à comanda</button>
+          <p class="list-count-hint">Para vários serviços, produtos ou profissionais: escolha, toque em "Adicionar à comanda" e repita.</p>
+          <div id="coItens" class="co-itens hidden" aria-live="polite">
+            <h3 class="body-sm text-tertiary">Itens da comanda</h3>
+            <div id="coItensLista"></div>
+            <div class="row total"><span>Subtotal dos itens</span><b id="coItensSubtotal" data-subtotal="0">R$ 0,00</b></div>
+          </div>
+          <div class="field" id="coFormaField">
+            <label for="coForma">Forma de pagamento</label>
+            <input id="coForma" type="text" placeholder="Digite forma..." class="input-light"/>
+          </div>
+          <div id="coTaxaAviso" class="taxa-aviso hidden" role="status" aria-live="polite"></div>
+          <div id="coPlanoAviso" class="taxa-aviso hidden" role="status" aria-live="polite"></div>
+          <div class="field">
+            <span id="coGorjetaLabel">Gorjeta</span>
+            <div class="tip-stepper" role="group" aria-labelledby="coGorjetaLabel">
+              <button class="stepper-btn" id="tipMinusBtn" aria-label="Diminuir gorjeta">−</button>
+              <div class="stepper-value" id="tipValue">R$ 0,00</div>
+              <button class="stepper-btn" id="tipPlusBtn" aria-label="Aumentar gorjeta">+</button>
+            </div>
+          </div>
+          <div class="split-toggle-row">
+            <span class="split-toggle-label">Dividir pagamento</span>
+            <button class="split-toggle" id="splitToggle" type="button" role="switch" aria-checked="false" aria-label="Dividir pagamento em mais de uma forma">
+              <div class="toggle-knob"></div>
+            </button>
+          </div>
+
+          <div id="splitRowsContainer" class="hidden">
+            <label>Formas de pagamento</label>
+            <div id="splitRowsList" class="split-rows-container"></div>
+            <button id="addSplitRowBtn" class="split-add-btn" type="button">+ Adicionar forma</button>
+            <p class="body-sm text-tertiary" id="splitDica" role="status" style="margin:8px 0 0;"></p>
+          </div>
+
+          <div class="checkout-actions">
+            <button class="btn btn-primary" id="btnSimular">Simular comanda</button>
+          </div>
+        </div>
+
+        <div class="checkout-summary-stack">
+          <div class="card checkout-preview hidden" id="cardPreview">
+            <h2><span class="checkout-step">2</span> Resumo</h2>
+            <dl class="checkout-intencao">
+              <dt>Cliente</dt><dd id="pvCliente"></dd>
+              <dt>Itens</dt><dd id="pvItens"></dd>
+              <dt>Pagamento</dt><dd id="pvFormas"></dd>
+            </dl>
+            <div class="preview-section-label">Bruto</div>
+            <div class="row"><span>Serviços</span><b id="pvServicos">—</b></div>
+            <div class="row"><span>Produtos</span><b id="pvProdutos">—</b></div>
+            <div class="row"><span>Gorjeta bruta</span><b id="pvGorjetaBruta">—</b></div>
+            <div class="row"><span>Total a receber</span><b id="pvRecebido">—</b></div>
+
+            <div class="preview-section-label">Deduções</div>
+            <div class="row"><span>Custo produtos</span><b id="pvCustoProdutos">—</b></div>
+            <div class="row"><span>Comissão profissional</span><b id="pvComissao">—</b></div>
+            <div class="row"><span>Taxa (forma pgto)</span><b id="pvTaxa">—</b></div>
+            <div class="row"><span>Gorjeta líquida (profissional)</span><b id="pvGorjetaLiquida">—</b></div>
+
+            <div class="preview-section-label">Resultado</div>
+            <div class="row total"><span>Receita empresa</span><b id="pvReceita">—</b></div>
+
+            <div class="checkout-actions">
+              <button class="btn btn-primary" id="btnFechar" disabled>Fechar comanda</button>
+            </div>
+          </div>
+
+          <div class="card checkout-result hidden" id="cardResultado">
+            <h2>Comanda fechada</h2>
+            <div class="row"><span>Comanda ID</span><b id="resComandaId">—</b></div>
+            <div class="row"><span>Status</span><b id="resStatus">—</b></div>
+            <div class="row"><span>Itens / Pagamentos / Gorjetas</span><b id="resCounts">—</b></div>
+            <div class="row"><span>Movimentos de caixa</span><b id="resCaixa">—</b></div>
+            <p id="resVinculoAgenda" role="status"></p>
+            <button type="button" id="btnRepararVinculo" class="btn btn-secondary hidden">Tentar concluir o agendamento</button>
+          </div>
+
+          <div class="card checkout-result hidden" id="rebookingCard">
+            <h2>Sugestão de reagendamento</h2>
+            <p id="rebookingText" class="body-sm text-tertiary"></p>
+            <div style="display:flex;gap:8px;margin-top:12px;">
+              <button class="btn btn-secondary" id="btnRebookingDismiss" style="flex:1;">Dispensar</button>
+              <button class="btn btn-primary" id="btnRebookingConfirm" style="flex:1;">Confirmar</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      </div>
+    </section>
+
+    <section id="tab-dashboard" class="tab-content hidden">
+      <div id="dashboardResumo">
+      <button class="btn-link hidden" type="button" id="btnVoltarGestao">‹ Voltar para Gestão</button>
+      <div class="dashboard-header">
+        <div>
+          <h2>Painel</h2>
+          <p class="dashboard-subtitle">Toque num cartão para ver o detalhe.</p>
+        </div>
+        <span class="badge" id="dashUpdatedAt"></span>
+      </div>
+
+      <!-- D-092: um período para o Painel inteiro (js/ui/painelPeriodo.js). -->
+      <section class="painel-periodo" aria-labelledby="painelPeriodoTitulo">
+        <h3 class="painel-periodo-titulo" id="painelPeriodoTitulo">Período</h3>
+        <div id="painelPeriodo" class="per-seletor"></div>
+        <p class="painel-periodo-nota" id="painelPeriodoNota"></p>
+      </section>
+
+      <!-- D-089: grade bento por intenção. Cada cartão abre uma folha com os blocos de antes (ids preservados). -->
+      <div class="bento" id="painelBento">
+        <button type="button" class="bento-card bento-largo bento-roxo" id="bentoPrecisa" data-folha="folhaPrecisa" aria-haspopup="dialog" aria-controls="folhaPrecisa">
+          <span class="bento-titulo">Precisa de você</span>
+          <span class="bento-valor" id="bentoPrecisaValor">…</span>
+          <span class="bento-linha" id="bentoPrecisaLinha">Carregando…</span>
+        </button>
+        <button type="button" class="bento-card bento-heroi bento-verde hidden" id="bentoDinheiro" data-folha="folhaDinheiro" aria-haspopup="dialog" aria-controls="folhaDinheiro">
+          <span class="bento-titulo">Dinheiro</span>
+          <span class="bento-valor" id="bentoDinheiroValor">…</span>
+          <span class="bento-linha" id="bentoDinheiroLinha">Carregando…</span>
+          <span class="bento-barra hidden" id="bentoDinheiroBarra" aria-hidden="true"><span id="bentoDinheiroBarraValor"></span></span>
+          <span class="comp-face hidden" id="bentoDinheiroComp"></span>
+        </button>
+        <button type="button" class="bento-card bento-ambar hidden" id="bentoCaixa" data-folha="folhaCaixa" aria-haspopup="dialog" aria-controls="folhaCaixa">
+          <span class="bento-titulo">Caixa de hoje</span>
+          <span class="bento-valor" id="bentoCaixaValor">…</span>
+          <span class="bento-linha" id="bentoCaixaLinha">Carregando…</span>
+          <span class="bento-linha bento-ritmo hidden" id="bentoCaixaRitmo"></span>
+        </button>
+        <button type="button" class="bento-card bento-azul" id="bentoAgenda" data-folha="folhaAgenda" aria-haspopup="dialog" aria-controls="folhaAgenda">
+          <span class="bento-titulo">Agenda</span>
+          <span class="bento-valor" id="bentoAgendaValor">…</span>
+          <span class="bento-linha" id="bentoAgendaLinha">Carregando…</span>
+          <span class="bento-dias hidden" id="bentoAgendaDias" aria-hidden="true"></span>
+        </button>
+        <button type="button" class="bento-card bento-rosa" id="bentoClientes" data-folha="folhaClientes" aria-haspopup="dialog" aria-controls="folhaClientes">
+          <span class="bento-titulo">Clientes</span>
+          <span class="bento-valor" id="bentoClientesValor">…</span>
+          <span class="bento-linha" id="bentoClientesLinha">Carregando…</span>
+        </button>
+        <button type="button" class="bento-card hidden" id="bentoEquipe" data-folha="folhaEquipe" aria-haspopup="dialog" aria-controls="folhaEquipe">
+          <span class="bento-titulo">Equipe</span>
+          <span class="bento-valor" id="bentoEquipeValor">…</span>
+          <span class="bento-linha" id="bentoEquipeLinha">Carregando…</span>
+          <span class="bento-linha comp-face-alvo hidden" id="bentoEquipeAlvo"></span>
+        </button>
+        <button type="button" class="bento-card hidden" id="bentoComandas" data-folha="folhaComandas" aria-haspopup="dialog" aria-controls="folhaComandas">
+          <span class="bento-titulo">Comandas e estornos</span>
+          <span class="bento-valor" id="bentoComandasValor">…</span>
+          <span class="bento-linha" id="bentoComandasLinha">Comandas fechadas e estorno.</span>
+        </button>
+        <button type="button" class="bento-card bento-estimativa hidden" id="bentoSimulador" data-folha="folhaSimulador" aria-haspopup="dialog" aria-controls="folhaSimulador">
+          <span class="bento-titulo">Simulador <span class="bento-selo">estimativa</span></span>
+          <span class="bento-valor bento-valor-texto">E se…</span>
+          <span class="bento-linha">Converter avulsos, preencher horas livres e reduzir faltas.</span>
+        </button>
+      </div>
+      <!-- P6 (D-109): preferências do Painel guardadas neste aparelho (fixar, esconder, voltar ao padrão). -->
+      <div class="personalizar">
+        <button type="button" class="btn-link" id="btnPersonalizarPainel" aria-expanded="false" aria-controls="painelPersonalizar">Personalizar o Painel</button>
+        <section class="personalizar-painel hidden" id="painelPersonalizar" aria-labelledby="personalizarTitulo">
+          <h3 id="personalizarTitulo">Seus cartões</h3>
+          <p class="body-sm text-tertiary">Fica guardado neste aparelho. "Precisa de você" e os alertas urgentes sempre aparecem.</p>
+          <ul class="personalizar-lista" id="personalizarLista"></ul>
+          <button type="button" class="btn btn-secondary" id="btnRestaurarPainel">Voltar ao padrão</button>
+          <p class="body-sm" id="personalizarMsg" role="status"></p>
+        </section>
+      </div>
+
+      <div class="dashboard-status" id="dashboardInsightsStatus"></div>
+      </div>
+      <section class="dash-desempenho hidden" id="painelDesempenho" aria-labelledby="desempenhoSalaoTitulo">
+        <button type="button" class="btn-link" id="btnVoltarAnalises">‹ Voltar para Dinheiro</button>
+        <h2 id="desempenhoSalaoTitulo" tabindex="-1">Desempenho do salão</h2>
+        <div class="dash-desempenho-filtro hidden" id="desempenhoFiltro">
+          <label for="desempenhoMes">Período</label>
+          <select id="desempenhoMes">
+            <option value="atual">Mês atual até hoje</option>
+            <option value="anterior">Mês anterior completo</option>
+          </select>
+        </div>
+        <p class="dash-desempenho-periodo" id="desempenhoPeriodo"></p>
+        <p class="dash-desempenho-status" id="desempenhoStatus" role="status"></p>
+        <button type="button" class="btn btn-secondary hidden" id="btnRecarregarDesempenho">Tentar novamente</button>
+        <div id="desempenhoIndicadores" class="hidden">
+          <section class="dash-desempenho-destaque" aria-labelledby="desempenhoParteHoraTitulo">
+            <h3 id="desempenhoParteHoraTitulo">Parte do salão com serviços por hora disponível</h3>
+            <p class="dash-desempenho-valor" id="desempenhoParteHora"></p>
+            <p class="dash-desempenho-nota" id="desempenhoParteHoraBase"></p>
+            <p class="dash-desempenho-nota" id="desempenhoContribHora"></p>
+          </section>
+          <h3 class="dash-desempenho-grupo">Vendas e atendimento</h3>
+          <dl class="dash-desempenho-grade">
+            <div class="dash-desempenho-indicador" data-indicador="faturamento">
+              <dt>Faturamento</dt>
+              <dd class="dash-desempenho-valor" id="desempenhoFaturamento"></dd>
+              <dd><button type="button" class="btn-link dash-desempenho-composicao" id="btnVerResultadoFinanceiro" aria-controls="dobraResultadoFinanceiro">Ver composição do faturamento</button></dd>
+            </div>
+            <div class="dash-desempenho-indicador" data-indicador="ticket">
+              <dt>Ticket por comanda</dt>
+              <dd class="dash-desempenho-valor" id="desempenhoTicket"></dd>
+              <dd class="dash-desempenho-nota" id="desempenhoComandas"></dd>
+            </div>
+            <div class="dash-desempenho-indicador" data-indicador="visitas">
+              <dt>Visitas identificadas</dt>
+              <dd class="dash-desempenho-valor" id="desempenhoVisitas"></dd>
+              <dd class="dash-desempenho-nota" id="desempenhoVisitasNota" hidden>Também houve atendimentos sem cliente identificado.</dd>
+            </div>
+            <div class="dash-desempenho-indicador" data-indicador="produtos">
+              <dt>Produtos vendidos</dt>
+              <dd class="dash-desempenho-valor" id="desempenhoProdutos"></dd>
+              <dd class="dash-desempenho-nota">Em unidades</dd>
+            </div>
+          </dl>
+          <details class="dash-dobra" id="dobraResultadoFinanceiro">
+            <summary id="resultadoFinanceiroTitulo">Resultado financeiro</summary>
+            <div class="dashboard-panel dash-desempenho-resultado">
+              <div id="desempenhoGraficoComposicao"></div>
+              <dl class="dash-desempenho-composicao-lista" id="desempenhoComposicao"></dl>
+              <p class="dash-desempenho-nota" id="desempenhoComposicaoNota"></p>
+            </div>
+          </details>
+          <h3 class="dash-desempenho-grupo">Agenda e clientes</h3>
+          <dl class="dash-desempenho-grade">
+            <div class="dash-desempenho-indicador" data-indicador="ocupacao">
+              <dt>Ocupação realizada</dt>
+              <dd class="dash-desempenho-valor" id="desempenhoOcupacao"></dd>
+              <dd class="dash-desempenho-nota" id="desempenhoOcupacaoBase"></dd>
+            </div>
+            <div class="dash-desempenho-indicador" data-indicador="fidelizacao">
+              <dt>Fidelização</dt>
+              <dd class="dash-desempenho-valor" id="desempenhoFidelizacao"></dd>
+              <dd class="dash-desempenho-nota" id="desempenhoFidelizacaoBase"></dd>
+              <dd class="dash-desempenho-nota" id="desempenhoFidelizacaoNota" hidden>Clientes com 3 ou mais visitas em dias distintos nos 365 dias até o fim do período.</dd>
+            </div>
+          </dl>
+          <div id="desempenhoOcupacaoDetalhe"></div>
+        </div>
+      </section>
+    </section>
+
+    <section id="tab-metas" class="tab-content hidden" aria-labelledby="metasTitulo">
+      <button class="btn-link hidden" type="button" id="btnVoltarMetas">‹ Voltar</button>
+      <div class="dashboard-header">
+        <div>
+          <h2 id="metasTitulo" tabindex="-1">Metas e desempenho</h2>
+          <p class="dashboard-subtitle" id="metasSubtitulo">Meta do salão, equipe e desempenho do mês.</p>
+        </div>
+      </div>
+      <section id="metasEquipe" class="metas-equipe hidden" aria-label="Equipe"></section>
+      <div id="metasDetalhe">
+      <div class="card">
+        <h2 class="m-0" id="ganhosTitulo" style="margin-bottom:4px;">Ganhos do mês</h2>
+        <p class="body-sm text-tertiary" id="ganhosDescricao" style="margin:0 0 10px;">Comissão e gorjeta de cada comanda fechada.</p>
+        <div id="ganhosMesSeletor" class="per-seletor" aria-label="Mês dos ganhos"></div>
+        <input type="hidden" id="ganhosMes">
+        <div class="field hidden" id="ganhosProfissionalWrap"><label for="ganhosProfissional">Profissional</label><select id="ganhosProfissional"></select></div>
+        <p class="body-sm" id="ganhosErro" role="alert" style="color:var(--md-error);margin:0;"></p>
+        <div id="ganhosResultado"></div>
+        <div id="metasBloco" class="hidden">
+          <h3 class="body-sm text-tertiary" style="margin:14px 0 4px">Metas do mês</h3>
+          <p class="body-sm" id="metasErro" role="alert" style="color:var(--md-error);margin:0;"></p>
+          <div id="metaSalaoBloco" class="meta-salao hidden" role="status" aria-live="polite"></div>
+          <div id="metasLista"></div>
+          <form id="metasForm" class="hidden" style="margin-top:8px;">
+            <p class="body-sm meta-fechada hidden" id="metasFechado" role="note">Mês fechado: as metas deste mês não podem mais ser alteradas.</p>
+            <div class="field"><label for="metaFaturamento">Meta de faturamento em serviços (R$)</label><input id="metaFaturamento" inputmode="decimal" placeholder="Ex.: 5000,00"/></div>
+            <div class="field"><label for="metaProdutos">Meta de venda de produtos (R$)</label><input id="metaProdutos" inputmode="decimal" placeholder="Ex.: 800,00"/></div>
+            <div class="field"><label for="metaAtendimentos">Meta de atendimentos</label><input id="metaAtendimentos" inputmode="numeric" placeholder="Ex.: 80"/></div>
+            <div class="meta-sugestao">
+              <div class="field"><label for="metaIncremento">Crescimento sobre a média (%)</label><input id="metaIncremento" inputmode="decimal" value="5"/></div>
+              <button class="btn btn-secondary" type="button" id="btnSugerirMetas">Sugerir pela média de 3 meses</button>
+            </div>
+            <p class="body-sm text-tertiary" id="metasSugestaoMsg" role="status" style="margin:6px 0 10px;"></p>
+            <div class="field hidden" id="metaMotivoWrap"><label for="metaMotivo" id="metaMotivoRotulo">Motivo da mudança</label><input id="metaMotivo" maxlength="500" placeholder="Ex.: férias de 10 dias"/></div>
+            <button class="btn btn-secondary" type="submit" id="btnSalvarMetas">Salvar metas</button>
+            <p class="body-sm" id="metasMsg" role="status" style="margin:6px 0 0;"></p>
+            <p class="list-count-hint">Campo vazio remove a meta. A meta não altera comissão, agenda nem distribuição de clientes.</p>
+            <div class="meta-corte hidden" id="metaCorteWrap">
+              <div class="field"><label for="metaDiaCorte">Dia de corte: depois dele, mudar a meta do mês pede motivo</label><input id="metaDiaCorte" inputmode="numeric" maxlength="2"/></div>
+              <button class="btn btn-secondary" type="button" id="btnSalvarCorte">Salvar dia de corte</button>
+              <p class="body-sm" id="metaCorteMsg" role="status" style="margin:6px 0 0;"></p>
+            </div>
+          </form>
+          <details class="metas-historico hidden" id="metasHistorico">
+            <summary>Histórico das alterações</summary>
+            <ul class="metas-historico-lista" id="metasHistoricoLista"></ul>
+          </details>
+        </div>
+        <div id="rankingBloco" class="hidden">
+          <h3 class="body-sm text-tertiary" style="margin:14px 0 4px">Ranking do mês</h3>
+          <div class="field"><label for="rankingCriterio">Ordenar por</label><select id="rankingCriterio"><option value="servicos">Serviços</option><option value="produtos">Produtos vendidos</option><option value="total">Total (serviços + produtos)</option></select></div>
+          <div id="rankingLista"></div>
+          <label class="hidden ranking-opcao" id="rankingVisivelWrap"><input type="checkbox" id="rankingVisivel"/> Mostrar o ranking para a equipe</label>
+          <p class="body-sm" id="rankingMsg" role="status" style="margin:6px 0 0;"></p>
+        </div>
+        <section id="desempenhoBloco" class="hidden" aria-labelledby="desempenhoTitulo">
+          <h3 class="body-sm text-tertiary" id="desempenhoTitulo" style="margin:14px 0 4px">Desempenho do mês</h3>
+          <p class="body-sm" id="desempenhoErro" role="alert" style="color:var(--md-error);margin:0;"></p>
+          <div id="desempenhoTabela"></div>
+        </section>
+        <div id="ganhosSaldo"></div>
+        <form id="ganhosPagarForm" class="hidden" style="margin-top:12px;">
+          <h3 class="body-sm text-tertiary" style="margin:0 0 6px;">Registrar pagamento</h3>
+          <div class="field"><label for="ganhosPagarTipo">Tipo</label><select id="ganhosPagarTipo"><option value="pagamento">Pagamento de comissão</option><option value="vale">Vale (adiantamento)</option></select></div>
+          <div class="field"><label for="ganhosPagarValor">Valor (R$)</label><input id="ganhosPagarValor" inputmode="decimal" placeholder="Ex.: 200,00"/></div>
+          <div class="field"><label for="ganhosPagarObs">Observação</label><input id="ganhosPagarObs" maxlength="500" placeholder="Ex.: Pix em 10/11"/></div>
+          <button class="btn btn-primary" type="submit" id="btnGanhosPagar">Registrar</button>
+          <p class="body-sm" id="ganhosPagarMsg" role="status" style="margin:6px 0 0;"></p>
+        </form>
+      </div>
+      </div>
+    </section>
+
+    <section id="tab-gestao" class="tab-content hidden" aria-labelledby="gestaoTitulo">
+      <h2 id="gestaoTitulo" class="gestao-page-title">Gestão</h2>
+      <div class="field gestao-busca">
+        <label for="buscaGestao">Buscar na gestão</label>
+        <input id="buscaGestao" type="search" placeholder="Ex.: escalas ou pagamentos" autocomplete="off" aria-controls="subtabRow"/>
+      </div>
+      <p id="gestaoSemResultados" class="empty-state hidden" role="status">Nenhum recurso encontrado.</p>
+      <div class="gestao-grupos" id="subtabRow">
+        <section class="gestao-grupo" aria-labelledby="gestaoFuncionaTitulo">
+          <h3 id="gestaoFuncionaTitulo">Como o salão funciona</h3>
+          <button type="button" class="gestao-atalho subtab-btn hidden" data-subtab="escalas" id="subtabBtnEscalas" aria-haspopup="dialog" aria-controls="subtab-escalas" data-termos="agenda e atendimento expediente folga">Horários e escalas</button>
+          <button type="button" class="gestao-atalho subtab-btn hidden" data-subtab="regras" id="subtabBtnRegras" aria-haspopup="dialog" aria-controls="subtab-regras" data-termos="agenda e atendimento antecedência tolerância atraso faltas no-show intervalo buffer sugestão de horários">Regras da agenda</button>
+        </section>
+        <section class="gestao-grupo" aria-labelledby="gestaoApareceTitulo">
+          <h3 id="gestaoApareceTitulo">Como a agenda aparece</h3>
+          <button type="button" class="gestao-atalho subtab-btn" data-subtab="aparencia" id="subtabBtnAparencia" aria-haspopup="dialog" aria-controls="subtab-aparencia" data-termos="neste aparelho zoom grade passo arraste">Zoom e passo do arraste</button>
+        </section>
+        <section class="gestao-grupo" aria-labelledby="gestaoSozinhosTitulo">
+          <h3 id="gestaoSozinhosTitulo">Clientes que agendam sozinhos</h3>
+          <button type="button" class="gestao-atalho subtab-btn hidden" data-subtab="online" id="subtabBtnOnline" aria-haspopup="dialog" aria-controls="subtab-online" data-termos="agenda e atendimento link">Agendamento online</button>
+          <button type="button" class="gestao-atalho subtab-btn" data-subtab="espera" aria-haspopup="dialog" aria-controls="subtab-espera" data-termos="agenda e atendimento fila">Lista de espera</button>
+        </section>
+        <section class="gestao-grupo" aria-labelledby="gestaoEquipeTitulo">
+          <h3 id="gestaoEquipeTitulo">Equipe</h3>
+          <button type="button" class="gestao-atalho subtab-btn" data-subtab="profissionais" aria-haspopup="dialog" aria-controls="subtab-profissionais" data-termos="pessoas e acessos">Profissionais</button>
+          <button type="button" class="gestao-atalho subtab-btn hidden" data-subtab="equipe" id="subtabBtnEquipe" aria-haspopup="dialog" aria-controls="subtab-equipe" data-termos="pessoas e acessos permissões convites usuários">Equipe e acessos</button>
+        </section>
+        <section class="gestao-grupo" aria-labelledby="gestaoVendeTitulo">
+          <h3 id="gestaoVendeTitulo">O que o salão vende</h3>
+          <button type="button" class="gestao-atalho subtab-btn" data-subtab="servicos" aria-haspopup="dialog" aria-controls="subtab-servicos" data-termos="serviços e produtos duração preço">Serviços</button>
+          <button type="button" class="gestao-atalho subtab-btn" data-subtab="produtos" aria-haspopup="dialog" aria-controls="subtab-produtos" data-termos="serviços e produtos estoque">Produtos</button>
+          <button type="button" class="gestao-atalho subtab-btn hidden" data-subtab="planos" id="subtabBtnPlanos" aria-haspopup="dialog" aria-controls="subtab-planos" data-termos="clientes e assinaturas clube">Planos de assinatura</button>
+        </section>
+        <section class="gestao-grupo" aria-labelledby="gestaoClientesTitulo">
+          <h3 id="gestaoClientesTitulo">Clientes</h3>
+          <button type="button" class="gestao-atalho subtab-btn" data-subtab="clientes" aria-haspopup="dialog" aria-controls="subtab-clientes" data-termos="clientes e assinaturas cadastro">Clientes</button>
+          <button type="button" class="gestao-atalho subtab-btn hidden" data-subtab="assinantes" id="subtabBtnAssinantes" aria-haspopup="dialog" aria-controls="subtab-assinantes" data-termos="clientes e assinaturas inadimplente">Assinantes</button>
+        </section>
+        <section class="gestao-grupo" aria-labelledby="gestaoDinheiroTitulo">
+          <h3 id="gestaoDinheiroTitulo">Dinheiro</h3>
+          <button type="button" class="gestao-atalho subtab-btn" data-subtab="formas" aria-haspopup="dialog" aria-controls="subtab-formas" data-termos="financeiro taxas pix cartão">Formas de pagamento</button>
+          <button type="button" class="gestao-atalho subtab-btn hidden" data-subtab="comissoes" id="subtabBtnComissoes" aria-haspopup="dialog" aria-controls="subtab-comissoes" data-termos="financeiro">Regras de comissão</button>
+          <button type="button" class="gestao-atalho hidden" id="gestaoCaixa" aria-controls="folhaCaixa" data-termos="financeiro">Caixa</button>
+          <button type="button" class="gestao-atalho hidden" id="navMetas" aria-controls="tab-metas" data-termos="financeiro desempenho"><span id="navMetasLabel">Metas e ganhos</span></button>
+        </section>
+        <section class="gestao-grupo" aria-labelledby="gestaoPassosTitulo">
+          <h3 id="gestaoPassosTitulo">Primeiros passos</h3>
+          <button type="button" class="gestao-atalho hidden" id="btnAbrirAssistente" data-termos="pessoas e acessos onboarding">Assistente de configuração</button>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <button class="fab" id="fab" title="Novo agendamento" aria-label="Criar novo agendamento">
+    <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+  </button>
+
+  <nav class="bottom-nav" aria-label="Navegação principal">
+    <button type="button" class="nav-btn active" id="navAgenda" data-tab="agenda" aria-controls="tab-agenda" aria-current="page">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="8" y1="3" x2="8" y2="7"/><line x1="16" y1="3" x2="16" y2="7"/></svg>
+      <span class="nav-label" id="navAgendaLabel">Agenda</span>
+    </button>
+    <button type="button" class="nav-btn" id="navCheckout" data-tab="checkout" aria-controls="tab-checkout">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2h12v20l-3-2-3 2-3-2-3 2V2z"/><line x1="9" y1="7" x2="15" y2="7"/><line x1="9" y1="11" x2="15" y2="11"/></svg>
+      <span class="nav-label">Comandas</span>
+    </button>
+    <button type="button" class="nav-btn" id="navDashboard" data-tab="dashboard" aria-controls="tab-dashboard">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="4" height="10"/><rect x="10" y="6" width="4" height="14"/><rect x="16" y="13" width="4" height="7"/></svg>
+      <span class="nav-label">Painel</span>
+    </button>
+    <button type="button" class="nav-btn" id="navGestao" data-tab="gestao" aria-controls="tab-gestao">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="15" rx="2"/><path d="M8 6V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v1M3 12h18m-11 0v2h4v-2"/></svg>
+      <span class="nav-label">Gestão</span>
+    </button>
+  </nav>
+
+  <footer>HOPE OS</footer>
+</div>
+
+<!-- D-089: folhas do Painel. Os blocos que ficavam nas dobras do Painel moram aqui, com os mesmos ids. -->
+<div class="sheet-backdrop hidden painel-folha" id="folhaPrecisa">
+  <div class="sheet-box painel-folha-box" role="dialog" aria-modal="true" aria-labelledby="dashPrecisaTitulo">
+    <div class="sheet-handle"></div>
+    <div class="painel-folha-topo">
+      <h2 class="dash-precisa-titulo" id="dashPrecisaTitulo" tabindex="-1">Precisa de você</h2>
+      <button type="button" class="painel-folha-fechar" data-fechar-folha aria-label="Fechar Precisa de você">×</button>
+    </div>
+    <!-- D-090: lista única (renderizada por js/ui/painelPrecisa.js). As duas fontes de antes seguem aqui, escondidas, com os mesmos ids. -->
+    <div class="precisa-lista" id="precisaLista" aria-labelledby="dashPrecisaTitulo" aria-live="polite"></div>
+    <section class="precisa-oport hidden" id="precisaOportunidades" aria-labelledby="precisaOportTitulo">
+      <h3 id="precisaOportTitulo">Oportunidades de hoje</h3>
+      <div id="precisaOportCorpo"></div>
+    </section>
+    <div class="precisa-fonte" hidden>
+      <section class="dashboard-action-strip" id="dashboardActionStrip" aria-label="Ações do Painel (fonte da lista única)"></section>
+      <div class="hidden" data-ck-parte>
+        <h3 class="ck-secao">Decidir agora</h3>
+        <div class="ck-alertas" id="ckAlertas"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="sheet-backdrop hidden painel-folha" id="folhaDinheiro">
+  <div class="sheet-box painel-folha-box" role="dialog" aria-modal="true" aria-labelledby="folhaDinheiroTitulo">
+    <div class="sheet-handle"></div>
+    <div class="painel-folha-topo">
+      <h2 id="folhaDinheiroTitulo" tabindex="-1">Dinheiro</h2>
+      <button type="button" class="painel-folha-fechar" data-fechar-folha aria-label="Fechar Dinheiro">×</button>
+    </div>
+    <button type="button" class="dash-analise-atalho hidden" id="btnAbrirDesempenho">Desempenho do salão</button>
+    <div class="ritmo-bloco hidden" id="ritmoDinheiro" data-ritmo-bloco data-ritmo-atalho="bentoDinheiro"></div>
+    <section id="cockpit" class="cockpit hidden" aria-labelledby="ckTitulo">
+      <div class="ck-cabecalho">
+        <h3 id="ckTitulo">Mês até hoje</h3>
+        <span class="ck-saude" id="ckStatus" aria-live="polite"></span>
+      </div>
+      <p class="ck-nota periodo-aviso" data-periodo-aviso="mensal"></p>
+      <div class="ck-cards" id="ckCards"></div>
+    </section>
+    <!-- P1 (D-102): realizado acumulado × meta acumulada pela escala (GET /cockpit/dinheiro), só para painel:financeiro. -->
+    <section class="ck-bloco din-bloco hidden" id="dinheiroMes" aria-labelledby="dinheiroMesTitulo">
+      <h3 class="ck-secao" id="dinheiroMesTitulo">Realizado × meta acumulada</h3>
+      <p class="ck-nota" id="dinheiroMesAviso"></p>
+      <div id="dinheiroMesCorpo" aria-live="polite"></div>
+    </section>
+    <!-- P2 (D-105): saúde financeira do mês (GET /cockpit/saude), só para painel:financeiro. -->
+    <section class="ck-bloco din-bloco hidden" id="saudeMes" aria-labelledby="saudeMesTitulo">
+      <h3 class="ck-secao" id="saudeMesTitulo">Saúde financeira do mês</h3>
+      <p class="ck-nota" id="saudeMesAviso"></p>
+      <div id="saudeMesCorpo" aria-live="polite"></div>
+    </section>
+    <!-- D-091 parte 2: composição da receita do salão (GET /cockpit/composicao), só para painel:financeiro. -->
+    <section class="ck-bloco comp-bloco hidden" id="compDinheiro" aria-labelledby="compDinheiroTitulo">
+      <h3 class="ck-secao" id="compDinheiroTitulo">De onde veio o dinheiro</h3>
+      <p class="ck-nota" id="compDinheiroMes"></p>
+      <div id="compDinheiroCorpo"></div>
+    </section>
+    <div class="dashboard-insights-grid">
+      <section class="dashboard-panel">
+        <div class="panel-head">
+          <div>
+            <h3>Recebíveis</h3>
+            <p>A partir de hoje: D+7/D+30 e custo de taxa. Não segue o período.</p>
+          </div>
+        </div>
+        <div id="dbMoneyWidget" class="dashboard-widget-body"></div>
+      </section>
+      <section class="dashboard-panel">
+        <div class="panel-head">
+          <div>
+            <h3>Margem</h3>
+            <p>Serviços, produtos e repasses por produção.</p>
+          </div>
+          <span class="badge-light" id="dbMarginRange"></span>
+        </div>
+        <div id="dbMarginWidget" class="dashboard-widget-body"></div>
+      </section>
+      <section class="dashboard-panel hidden" id="dbCotaPartePanel">
+        <div class="panel-head">
+          <div>
+            <h3>Cota-parte do mês</h3>
+            <p>Salão × profissionais parceiros, para a contabilidade.</p>
+            <p class="periodo-aviso" data-periodo-aviso="mensal"></p>
+          </div>
+        </div>
+        <div id="dbCotaParteWidget" class="dashboard-widget-body"></div>
+        <button type="button" class="btn btn-secondary" id="btnExportarContador" style="margin-top:10px;">Exportar para o contador (CSV)</button>
+        <p class="body-sm" id="exportarContadorMsg" role="status" style="margin:6px 0 0;"></p>
+      </section>
+    </div>
+    <section class="dashboard-list-grid" id="dobraRepasses" aria-label="Pagamentos e repasses" hidden>
+      <p class="ck-nota periodo-aviso">Pagamentos e repasses: todo o histórico. Não segue o período.</p>
+      <div class="card dashboard-list">
+        <h3>Pagamentos por forma</h3>
+        <div id="dbPagamentos"><p class="body-sm text-tertiary">Nenhum pagamento fechado ainda.</p></div>
+      </div>
+      <div class="card dashboard-list">
+        <h3>Repasse por profissional</h3>
+        <div id="dbRepasses"><p class="body-sm text-tertiary">Nenhum repasse calculado ainda.</p></div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<div class="sheet-backdrop hidden painel-folha" id="folhaCaixa">
+  <div class="sheet-box painel-folha-box" role="dialog" aria-modal="true" aria-labelledby="folhaCaixaTitulo">
+    <div class="sheet-handle"></div>
+    <div class="painel-folha-topo">
+      <h2 id="folhaCaixaTitulo" tabindex="-1">Fechamento de caixa</h2>
+      <button type="button" class="painel-folha-fechar" data-fechar-folha aria-label="Fechar Fechamento de caixa">×</button>
+    </div>
+    <div class="ritmo-bloco hidden" id="ritmoCaixa" data-ritmo-bloco data-ritmo-atalho="bentoCaixa"></div>
+    <section class="dashboard-list hidden" id="cardCaixa" aria-labelledby="folhaCaixaTitulo">
+      <div id="caixaPeriodo" class="per-seletor" aria-label="Período do caixa"></div>
+      <form id="caixaForm" class="caixa-form">
+        <div class="field"><label for="caixaFundo">Fundo de troco (R$)</label><input id="caixaFundo" inputmode="decimal" placeholder="Ex.: 100,00"/></div>
+        <div class="field"><label for="caixaContado">Dinheiro contado (R$)</label><input id="caixaContado" inputmode="decimal" placeholder="Ex.: 150,00"/></div>
+        <button class="btn btn-secondary" type="submit" id="btnConferirCaixa">Conferir</button>
+        <div class="field caixa-justificativa"><label for="caixaJustificativa">Justificativa (obrigatória se houver diferença)</label><textarea id="caixaJustificativa" maxlength="500" rows="2" placeholder="Ex.: troco dado a mais na comanda das 15h"></textarea></div>
+      </form>
+      <p class="body-sm" id="caixaErro" role="alert" style="color:var(--md-error)"></p>
+      <div id="caixaResultado"></div>
+      <button class="btn btn-primary" type="button" id="btnFecharCaixa" style="margin-top:10px;">Fechar caixa do dia</button>
+      <p class="body-sm" id="caixaFechamentoMsg" role="status" style="margin:6px 0 0;"></p>
+      <form id="caixaAjusteForm" class="caixa-form" style="margin-top:14px;">
+        <h3 class="body-sm text-tertiary" style="margin:0 0 6px;">Sangria ou suprimento (hoje)</h3>
+        <div class="field"><label for="caixaAjusteTipo">Tipo</label><select id="caixaAjusteTipo"><option value="sangria">Sangria (retirada)</option><option value="suprimento">Suprimento (reforço)</option></select></div>
+        <div class="field"><label for="caixaAjusteValor">Valor (R$)</label><input id="caixaAjusteValor" inputmode="decimal" placeholder="Ex.: 50,00"/></div>
+        <div class="field"><label for="caixaAjusteMotivo">Motivo</label><input id="caixaAjusteMotivo" maxlength="300" placeholder="Ex.: depósito no banco"/></div>
+        <button class="btn btn-secondary" type="submit" id="btnLancarAjuste">Lançar</button>
+        <p class="body-sm" id="caixaAjusteMsg" role="status" style="margin:6px 0 0;"></p>
+      </form>
+    </section>
+  </div>
+</div>
+
+<div class="sheet-backdrop hidden painel-folha" id="folhaAgenda">
+  <div class="sheet-box painel-folha-box" role="dialog" aria-modal="true" aria-labelledby="folhaAgendaTitulo">
+    <div class="sheet-handle"></div>
+    <div class="painel-folha-topo">
+      <h2 id="folhaAgendaTitulo" tabindex="-1">Agenda</h2>
+      <button type="button" class="painel-folha-fechar" data-fechar-folha aria-label="Fechar Agenda">×</button>
+    </div>
+    <section class="dashboard-panel">
+      <div class="panel-head">
+        <div>
+          <h3>Agenda do período</h3>
+          <p>Atendimentos realizados, reservas e horários livres.</p>
+        </div>
+        <span class="badge-light" id="dbOccRange">Semana</span>
+      </div>
+      <div id="dbOccupancyWidget" class="dashboard-widget-body"></div>
+    </section>
+    <div class="ck-bloco hidden" data-ck-parte>
+      <h3 class="ck-secao" id="ckDiasTitulo">Ocupação por dia da semana</h3>
+      <p class="ck-nota ck-periodo" id="ckDiasPeriodo"></p>
+      <div class="ck-dias" id="ckDias" role="group" aria-labelledby="ckDiasTitulo" aria-describedby="ckDiasPeriodo"></div>
+    </div>
+  </div>
+</div>
+
+<div class="sheet-backdrop hidden painel-folha" id="folhaClientes">
+  <div class="sheet-box painel-folha-box" role="dialog" aria-modal="true" aria-labelledby="folhaClientesTitulo">
+    <div class="sheet-handle"></div>
+    <div class="painel-folha-topo">
+      <h2 id="folhaClientesTitulo" tabindex="-1">Clientes</h2>
+      <button type="button" class="painel-folha-fechar" data-fechar-folha aria-label="Fechar Clientes">×</button>
+    </div>
+    <section class="dashboard-panel hidden" id="dbPilotoPanel">
+      <div class="panel-head">
+        <div>
+          <h3>Agenda e clientes</h3>
+          <p>Indicadores do período escolhido no topo.</p>
+        </div>
+        <label class="janela-retorno"><span>Retorno em</span>
+          <select id="dbRetornoDias" aria-label="Janela de retorno do cliente novo">
+            <option value="60">60 dias</option><option value="90">90 dias</option><option value="120">120 dias</option>
+          </select>
+        </label>
+      </div>
+      <div id="dbPilotoWidget" class="dashboard-widget-body"></div>
+    </section>
+    <section class="dashboard-panel">
+      <div class="panel-head">
+        <div>
+          <h3>Pessoas</h3>
+          <p>Até hoje: segmentos RFM e clientes para contato manual. Não segue o período.</p>
+        </div>
+      </div>
+      <div id="dbPeopleWidget" class="dashboard-widget-body"></div>
+    </section>
+  </div>
+</div>
+
+<div class="sheet-backdrop hidden painel-folha" id="folhaEquipe">
+  <div class="sheet-box painel-folha-box" role="dialog" aria-modal="true" aria-labelledby="folhaEquipeTitulo">
+    <div class="sheet-handle"></div>
+    <div class="painel-folha-topo">
+      <h2 id="folhaEquipeTitulo" tabindex="-1">Equipe</h2>
+      <button type="button" class="painel-folha-fechar" data-fechar-folha aria-label="Fechar Equipe">×</button>
+    </div>
+    <p class="ck-nota periodo-aviso" data-periodo-aviso="mensal"></p>
+    <button type="button" class="dash-analise-atalho hidden" id="btnEquipeMetas">Metas e ganhos</button>
+    <div class="ck-bloco hidden" data-ck-parte>
+      <h3 class="ck-secao">Ocupação, meta e espera por profissional</h3>
+      <p class="ck-nota ck-periodo" id="ckEquipePeriodo"></p>
+      <div id="ckEquipe"></div>
+    </div>
+    <!-- D-091 parte 2: ranking da equipe com o ticket médio contra o alvo (lista, não radar). -->
+    <section class="ck-bloco comp-bloco hidden" id="compEquipe" aria-labelledby="compEquipeTitulo">
+      <h3 class="ck-secao" id="compEquipeTitulo">Quanto cada um trouxe no mês</h3>
+      <p class="ck-nota" id="compEquipeAlvo"></p>
+      <p class="comp-legenda-linha"><span class="comp-legenda"><span class="comp-legenda-item"><span class="comp-ponto comp-assinatura" aria-hidden="true"></span>Assinatura</span><span class="comp-legenda-item"><span class="comp-ponto comp-avulso" aria-hidden="true"></span>Avulso</span><span class="comp-legenda-item"><span class="comp-ponto comp-produtos" aria-hidden="true"></span>Produtos</span></span></p>
+      <ol class="comp-ranking" id="compEquipeLista"></ol>
+    </section>
+  </div>
+</div>
+
+<div class="sheet-backdrop hidden painel-folha" id="folhaComandas">
+  <div class="sheet-box painel-folha-box" role="dialog" aria-modal="true" aria-labelledby="folhaComandasTitulo">
+    <div class="sheet-handle"></div>
+    <div class="painel-folha-topo">
+      <h2 id="folhaComandasTitulo" tabindex="-1">Comandas e estorno</h2>
+      <button type="button" class="painel-folha-fechar" data-fechar-folha aria-label="Fechar Comandas e estorno">×</button>
+    </div>
+    <section class="dashboard-list hidden" id="cardComandasEstorno" aria-labelledby="folhaComandasTitulo">
+      <div id="estornoPeriodo" class="per-seletor" aria-label="Período das comandas"></div>
+      <p class="body-sm" id="estornoErro" style="color:var(--md-error)"></p>
+      <div id="estornoLista"></div>
+      <p class="list-count-hint">Estorno só por admin ou gestão, até 30 dias da comanda. O valor sai do caixa de hoje; a taxa da maquininha não volta.</p>
+    </section>
+  </div>
+</div>
+
+<div class="sheet-backdrop hidden painel-folha" id="folhaSimulador">
+  <div class="sheet-box painel-folha-box" role="dialog" aria-modal="true" aria-labelledby="folhaSimuladorTitulo">
+    <div class="sheet-handle"></div>
+    <div class="painel-folha-topo">
+      <h2 id="folhaSimuladorTitulo" tabindex="-1">Simulador <span class="bento-selo">estimativa</span></h2>
+      <button type="button" class="painel-folha-fechar" data-fechar-folha aria-label="Fechar Simulador">×</button>
+    </div>
+    <div class="ck-bloco hidden" data-ck-parte>
+      <label class="ck-sim">Converter avulsos frequentes em assinantes <b id="ckSimConverterVal"></b>
+        <input type="range" id="ckSimConverter" min="0" max="100" step="5" value="15"/><span id="ckSimConverterRes"></span></label>
+      <label class="ck-sim">Preencher horas livres <b id="ckSimPreencherVal"></b>
+        <input type="range" id="ckSimPreencher" min="0" max="50" step="5" value="10"/><span id="ckSimPreencherRes"></span></label>
+      <label class="ck-sim">Reduzir faltas <b id="ckSimFaltasVal"></b>
+        <input type="range" id="ckSimFaltas" min="0" max="100" step="10" value="50"/><span id="ckSimFaltasRes"></span></label>
+      <p class="ck-nota">Cenários independentes. Capacidade e receita podem se sobrepor.</p>
+      <span id="ckSimTotal" hidden></span>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop hidden" id="modalNovoAgendamento">
+  <div class="modal-box">
+    <h2>Novo agendamento</h2>
+    <div class="field">
+      <label for="agCliente">Cliente (opcional)</label>
+      <input id="agCliente" type="text" placeholder="Digite cliente..." style="width:100%; padding:10px 12px; border-radius:10px; border:1px solid var(--md-surface-variant); background:var(--md-surface);"/>
+      <p id="agReguaAviso" class="regua-aviso hidden" role="status"></p>
+      <button type="button" class="btn-link" id="btnAgNovoCliente">+ Cadastrar cliente novo</button>
+      <div id="agNovoCliente" class="ag-novo-cliente hidden">
+        <label for="agNovoClienteNome">Nome do cliente</label>
+        <input id="agNovoClienteNome" type="text" autocomplete="off" maxlength="120"/>
+        <label for="agNovoClienteZap">WhatsApp (opcional)</label>
+        <input id="agNovoClienteZap" type="tel" inputmode="tel" autocomplete="off" maxlength="30"/>
+        <p id="agNovoClienteErro" class="body-sm hidden" role="alert"></p>
+        <div class="ag-novo-cliente-acoes">
+          <button type="button" class="btn btn-secondary" id="btnAgNovoClienteCancelar">Cancelar</button>
+          <button type="button" class="btn btn-primary" id="btnAgNovoClienteSalvar">Salvar cliente</button>
+        </div>
+      </div>
+    </div>
+    <div class="field">
+      <label for="agServico">Serviço</label>
+      <input id="agServico" type="text" placeholder="Digite serviço..." style="width:100%; padding:10px 12px; border-radius:10px; border:1px solid var(--md-surface-variant); background:var(--md-surface);"/>
+    </div>
+    <div class="field">
+      <label for="agProfissional">Profissional</label>
+      <input id="agProfissional" type="text" placeholder="Digite profissional..." style="width:100%; padding:10px 12px; border-radius:10px; border:1px solid var(--md-surface-variant); background:var(--md-surface);"/>
+    </div>
+    <div class="field">
+      <label for="agData">Data</label>
+      <input id="agData" type="date"/>
+    </div>
+    <div class="field">
+      <label for="agHorario">Horário</label>
+      <input id="agHorario" type="time"/>
+      <div id="agSlots" class="ag-slots" aria-live="polite"></div>
+    </div>
+    <div class="field">
+      <div id="agExtras" class="ag-extras"></div>
+      <button type="button" class="btn-link" id="btnAgAddServico">+ Adicionar serviço</button>
+    </div>
+    <div class="field hidden" id="agRepetirBox">
+      <label for="agRepetir">Repetir</label>
+      <select id="agRepetir">
+        <option value="">Não repete</option>
+        <option value="semanal">Toda semana</option>
+        <option value="quinzenal">A cada 15 dias</option>
+        <option value="mensal">Todo mês</option>
+      </select>
+      <div class="hidden" id="agOcorrenciasBox" style="margin-top:6px;">
+        <label for="agOcorrencias">Quantas vezes</label>
+        <input id="agOcorrencias" type="number" min="2" max="52" value="8" inputmode="numeric"/>
+      </div>
+    </div>
+    <p id="agDuracaoPreview" class="body-sm text-tertiary mb-md"></p>
+    <div style="display:flex;gap:8px;">
+      <button class="btn btn-secondary" id="btnCancelarNovoAgendamento" style="flex:1;">Cancelar</button>
+      <button class="btn btn-primary" id="btnConfirmarNovoAgendamento" style="flex:1;">Agendar</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop hidden" id="modalReagendar">
+  <div class="modal-box">
+    <h2>Reagendar</h2>
+    <div class="field">
+      <label for="reNovaData">Nova data</label>
+      <input id="reNovaData" type="date"/>
+    </div>
+    <div class="field">
+      <label for="reNovoHorario">Novo horário</label>
+      <input id="reNovoHorario" type="time"/>
+    </div>
+    <div class="field">
+      <label for="reNovoServico">Novo serviço (opcional)</label>
+      <input id="reNovoServico" type="text" placeholder="Manter serviço atual ou digite novo..." style="width:100%; padding:10px 12px; border-radius:10px; border:1px solid var(--md-surface-variant); background:var(--md-surface);"/>
+    </div>
+    <div class="field">
+      <label for="reNovoProfissional">Novo profissional (opcional)</label>
+      <input id="reNovoProfissional" type="text" placeholder="Manter profissional atual ou digite novo..." style="width:100%; padding:10px 12px; border-radius:10px; border:1px solid var(--md-surface-variant); background:var(--md-surface);"/>
+    </div>
+    <div style="display:flex;gap:8px;">
+      <button class="btn btn-secondary" id="btnCancelarReagendar" style="flex:1;">Cancelar</button>
+      <button class="btn btn-primary" id="btnConfirmarReagendar" style="flex:1;">Confirmar reagendamento</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop hidden" id="modalListaEspera">
+  <div class="modal-box">
+    <h2>Adicionar à lista de espera</h2>
+    <p class="modal-error hidden" id="leError"></p>
+    <div class="field">
+      <label for="leCliente">Cliente</label>
+      <input id="leCliente" type="text" placeholder="Digite cliente..." style="width:100%; padding:10px 12px; border-radius:10px; border:1px solid var(--md-surface-variant); background:var(--md-surface);"/>
+    </div>
+    <div class="field">
+      <label for="leServico">Serviço</label>
+      <input id="leServico" type="text" placeholder="Digite serviço..." style="width:100%; padding:10px 12px; border-radius:10px; border:1px solid var(--md-surface-variant); background:var(--md-surface);"/>
+    </div>
+    <div class="field">
+      <label for="leProfissional">Profissional (opcional)</label>
+      <input id="leProfissional" type="text" placeholder="Digite profissional..." style="width:100%; padding:10px 12px; border-radius:10px; border:1px solid var(--md-surface-variant); background:var(--md-surface);"/>
+    </div>
+    <div class="field">
+      <label for="leDataPreferencia">Data de preferência (opcional)</label>
+      <input id="leDataPreferencia" type="date"/>
+    </div>
+    <fieldset class="field le-faixa"><legend>Faixa de horário (opcional)</legend>
+      <div class="le-faixa-campos"><label>De <input id="leFaixaInicio" type="time" step="900"/></label><label>Até <input id="leFaixaFim" type="time" step="900"/></label></div>
+      <p class="body-sm text-tertiary" style="margin:4px 0 0;">Ex.: só à tarde, 14:00 até 18:00. Ajuda a achar quem combina quando abre uma vaga.</p>
+    </fieldset>
+    <div class="field"><label for="leObservacoes">Observações (opcional)</label><input id="leObservacoes" type="text"/></div>
+    <div style="display:flex;gap:8px;">
+      <button class="btn btn-secondary" id="btnCancelarListaEspera" style="flex:1;">Cancelar</button>
+      <button class="btn btn-primary" id="btnSalvarListaEspera" style="flex:1;">Adicionar</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop hidden" id="modalCliente">
+  <div class="modal-box">
+    <h2 id="modalClienteTitulo">Novo cliente</h2>
+    <p class="modal-error hidden" id="clError"></p>
+    <input type="hidden" id="clId"/>
+    <div class="field"><label for="clNome">Nome</label><input id="clNome" type="text"/></div>
+    <div class="field"><label for="clWhatsapp">WhatsApp (opcional)</label><input id="clWhatsapp" type="text"/></div>
+    <div class="field"><label for="clObservacoes">Observações (opcional)</label><input id="clObservacoes" type="text"/></div>
+    <div class="field hidden" id="clAtivoField">
+      <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="clAtivo" style="width:auto;"/> Ativo</label>
+    </div>
+    <div style="display:flex;gap:8px;">
+      <button class="btn btn-secondary" id="btnCancelarCliente" style="flex:1;">Cancelar</button>
+      <button class="btn btn-primary" id="btnSalvarCliente" style="flex:1;">Salvar</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop hidden" id="modalEstorno">
+  <div class="modal-box">
+    <h2>Estornar comanda</h2>
+    <p class="body-sm text-tertiary" id="estResumo"></p>
+    <p class="modal-error hidden" id="estErro"></p>
+    <div class="field" role="radiogroup" aria-label="Tipo de estorno">
+      <label style="display:flex;align-items:center;gap:6px;"><input type="radio" name="estTipo" id="estTipoTotal" value="total" style="width:auto;" checked/> Total (tudo o que ainda não foi estornado, com a gorjeta)</label>
+      <label style="display:flex;align-items:center;gap:6px;"><input type="radio" name="estTipo" id="estTipoParcial" value="parcial" style="width:auto;"/> Parcial (escolher itens; a gorjeta fica)</label>
+    </div>
+    <div class="field hidden" id="estItensBox"><div id="estItens"></div></div>
+    <div class="field hidden" id="estFormaBox"><label for="estForma">Devolver em</label><select id="estForma"></select></div>
+    <div class="field"><label for="estMotivoCodigo">Motivo</label><select id="estMotivoCodigo"></select></div>
+    <div class="field"><label for="estMotivo">Descrição do motivo</label><textarea id="estMotivo" rows="2" maxlength="500" placeholder="Ex.: cobrança lançada duas vezes no balcão"></textarea></div>
+    <div class="field"><label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="estDevolverEstoque" style="width:auto;" checked/> Devolver produtos ao estoque</label></div>
+    <div class="field"><label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="estConfirmo" style="width:auto;"/> Confirmo: o valor será devolvido ao cliente e o estorno não pode ser desfeito.</label></div>
+    <div style="display:flex;gap:8px;">
+      <button class="btn btn-secondary" id="btnCancelarEstorno" style="flex:1;">Cancelar</button>
+      <button class="btn btn-primary" id="btnConfirmarEstorno" style="flex:1;" disabled>Estornar</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop hidden" id="modalServico">
+  <div class="modal-box">
+    <h2 id="modalServicoTitulo">Novo serviço</h2>
+    <p class="modal-error hidden" id="svError"></p>
+    <input type="hidden" id="svId"/>
+    <div class="field"><label for="svNome">Nome</label><input id="svNome" type="text"/></div>
+    <div class="field"><label for="svCategoria">Categoria</label><input id="svCategoria" type="text" placeholder="Sem categoria"/></div>
+    <div class="field"><label for="svValor">Valor (R$)</label><input id="svValor" type="number" min="0" step="0.01"/></div>
+    <div class="field"><label for="svDuracao">Duração (min)</label><input id="svDuracao" type="number" min="5" max="480" step="1"/></div>
+    <div class="field"><label for="svSlot">Slot (min, opcional)</label><input id="svSlot" type="number" min="5" max="480" step="1"/></div>
+    <div class="field"><label for="svComissao">Comissão (%)</label><input id="svComissao" type="number" min="0" max="100" step="0.01"/></div>
+    <div class="field"><label for="svAntecedencia">Antecedência no link (este serviço)</label>
+      <select id="svAntecedencia"><option value="">Igual à do salão</option><option value="0">Sem antecedência</option><option value="60">1 h</option><option value="120">2 h</option><option value="240">4 h</option><option value="720">12 h</option><option value="1440">24 h</option><option value="2880">48 h</option></select></div>
+    <div class="field"><label for="svPrazo">Prazo de cancelamento (este serviço)</label>
+      <select id="svPrazo"><option value="">Igual ao do salão</option><option value="0">Até o horário</option><option value="60">1 h antes</option><option value="120">2 h antes</option><option value="240">4 h antes</option><option value="720">12 h antes</option><option value="1440">24 h antes</option><option value="2880">48 h antes</option></select></div>
+    <div class="field hidden" id="svAtivoField">
+      <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="svAtivo" style="width:auto;"/> Ativo</label>
+    </div>
+    <div style="display:flex;gap:8px;">
+      <button class="btn btn-secondary" id="btnCancelarServico" style="flex:1;">Cancelar</button>
+      <button class="btn btn-primary" id="btnSalvarServico" style="flex:1;">Salvar</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop hidden" id="modalProfissional">
+  <div class="modal-box">
+    <h2 id="modalProfissionalTitulo">Novo profissional</h2>
+    <p class="modal-error hidden" id="pfError"></p>
+    <input type="hidden" id="pfId"/>
+    <div class="field"><label for="pfNome">Nome</label><input id="pfNome" type="text"/></div>
+    <div class="field"><label for="pfWhatsapp">WhatsApp (opcional)</label><input id="pfWhatsapp" type="text"/></div>
+    <div class="field">
+      <label for="pfModeloComissao">Modelo de comissão</label>
+      <select id="pfModeloComissao">
+        <option value="bruto_salao">Bruto salão</option>
+        <option value="dividido">Dividido</option>
+        <option value="bruto_staff">Bruto staff</option>
+      </select>
+    </div>
+    <div class="field hidden" id="pfAtivoField">
+      <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="pfAtivo" style="width:auto;"/> Ativo</label>
+    </div>
+    <div style="display:flex;gap:8px;">
+      <button class="btn btn-secondary" id="btnCancelarProfissional" style="flex:1;">Cancelar</button>
+      <button class="btn btn-primary" id="btnSalvarProfissional" style="flex:1;">Salvar</button>
+    </div>
+  </div>
+</div>
+
+<dialog id="sheetConta" class="conta-dialog" aria-labelledby="contaTitulo">
+    <div class="gestao-header">
+      <h2 id="contaTitulo">Minha conta</h2>
+      <button type="button" class="gestao-close" id="btnFecharConta" aria-label="Fechar minha conta" autofocus>×</button>
+    </div>
+    <div id="sessionChip" class="session-chip hidden">
+      <span id="sessionLabel"></span>
+      <span id="appVersao" class="body-sm text-tertiary" title="Versão do app neste aparelho"></span>
+      <div class="conta-acoes" id="contaAcoes">
+        <button id="btnTrocarEmpresa" type="button" class="session-sair hidden">Trocar empresa</button>
+        <button id="btnLogout" type="button" class="session-sair">Sair</button>
+      </div>
+    </div>
+    <div id="vincularProvedores" class="login-actions hidden">
+      <button id="btnVincularGoogle" type="button" class="btn btn-secondary hidden">Vincular Google</button>
+      <button id="btnVincularApple" type="button" class="btn btn-secondary hidden">Vincular Apple</button>
+      <p id="vincularErro" class="login-erro" role="alert"></p>
+    </div>
+
+    <fieldset class="tema-escolha" id="temaEscolha">
+      <legend>Aparência</legend>
+      <div class="tema-opcoes">
+        <label><input type="radio" name="tema" value="auto" checked/><span>Automático</span></label>
+        <label><input type="radio" name="tema" value="claro"/><span>Claro</span></label>
+        <label><input type="radio" name="tema" value="escuro"/><span>Escuro</span></label>
+      </div>
+    </fieldset>
+</dialog>
+
+<div class="sheet-backdrop hidden" id="sheetGestao">
+  <div class="sheet-box gestao-sheet" role="dialog" aria-modal="true" aria-labelledby="gestaoDetalheTitulo">
+    <div class="gestao-header">
+      <h2 id="gestaoDetalheTitulo" tabindex="-1"></h2>
+      <button type="button" class="gestao-close" id="btnFecharGestao" aria-label="Voltar para Gestão">×</button>
+    </div>
+
+    <div class="subtab-content hidden" id="subtab-aparencia">
+      <p class="aparelho-aviso" role="note"><b>Só neste aparelho.</b> Cada pessoa escolhe a sua. Não muda a agenda de mais ninguém.</p>
+      <div class="field">
+        <label for="agZoom">Zoom da grade</label>
+        <select id="agZoom" aria-describedby="agZoomDica"><option value="compacto">Compacto</option><option value="normal">Normal</option><option value="largo">Largo</option></select>
+        <p class="body-sm" id="agZoomDica">Compacto mostra o dia em menos espaço; largo mostra mais detalhe em cada card.</p>
+      </div>
+      <div class="field">
+        <label for="agPasso">Passo do arraste</label>
+        <select id="agPasso" aria-describedby="agPassoDica"><option value="5">5 min</option><option value="10">10 min</option><option value="15">15 min</option><option value="20">20 min</option><option value="30">30 min</option></select>
+        <p class="body-sm" id="agPassoDica">De quantos em quantos minutos o card anda ao arrastar ou ao puxar as bordas.</p>
+      </div>
+    </div>
+    <div class="subtab-content hidden" id="subtab-assinantes">
+      <section class="card" aria-labelledby="assinantesTitulo">
+        <h2 class="m-0" id="assinantesTitulo" style="margin-bottom:4px;">Assinantes</h2>
+        <p class="body-sm text-tertiary" style="margin-bottom:8px;">Quem assina cada plano, a situação do pagamento e os usos do ciclo. A cobrança é registrada à mão nesta etapa.</p>
+        <div id="assinantesConteudo"><p class="body-sm text-tertiary">Carregando…</p></div>
+      </section>
+    </div>
+
+    <div class="subtab-content hidden" id="subtab-planos">
+      <section class="card" aria-labelledby="planosTitulo">
+        <h2 class="m-0" id="planosTitulo" style="margin-bottom:4px;">Planos de assinatura</h2>
+        <p class="body-sm text-tertiary" style="margin-bottom:8px;">Serviços cobertos, regras de uso (dias, horário, profissionais) e o que acontece quando o cliente usa fora da regra. Assinantes e cobrança chegam na próxima etapa.</p>
+        <div id="planosConteudo"><p class="body-sm text-tertiary">Carregando…</p></div>
+      </section>
+    </div>
+
+    <div class="subtab-content hidden" id="subtab-online">
+      <section class="card" aria-labelledby="onlineTitulo">
+        <h2 class="m-0" id="onlineTitulo" style="margin-bottom:4px;">Agendamento online</h2>
+        <p class="body-sm text-tertiary" style="margin-bottom:8px;">O link que o cliente usa para marcar sozinho. Os horários oferecidos seguem as escalas; o servidor confere tudo de novo ao gravar.</p>
+        <div id="onlineConteudo"><p class="body-sm text-tertiary">Carregando…</p></div>
+      </section>
+    </div>
+
+    <div class="subtab-content hidden" id="subtab-regras">
+      <section class="card" aria-labelledby="regrasTitulo">
+        <h2 class="m-0" id="regrasTitulo" style="margin-bottom:4px;">Regras da agenda</h2>
+        <p class="body-sm text-tertiary" style="margin-bottom:8px;">Na recepção a regra avisa e deixa seguir (a exceção fica no histórico). No link online ela bloqueia.</p>
+        <div id="regrasConteudo"><p class="body-sm text-tertiary">Carregando…</p></div>
+      </section>
+    </div>
+
+
+    <div class="subtab-content hidden" id="subtab-comissoes">
+      <div id="comissoesConteudo"></div>
+    </div>
+
+    <div class="subtab-content hidden" id="subtab-escalas">
+      <section class="card" aria-labelledby="escTitulo">
+        <h2 class="m-0" id="escTitulo" style="margin-bottom:4px;">Horários e escalas</h2>
+        <p class="body-sm text-tertiary" style="margin-bottom:8px;">A agenda oferece só o que cabe no horário da unidade e na escala de cada um, sem as datas especiais e os bloqueios.</p>
+        <div id="escConteudo"><p class="body-sm text-tertiary">Carregando…</p></div>
+        <div class="field hidden" id="esperaBox" style="margin-top:12px;">
+          <label for="esperaMax">Espera máxima entre etapas (atendimento com vários serviços)</label>
+          <select id="esperaMax">
+            <option value="0">Sem espera</option><option value="10">10 min</option><option value="15">15 min</option><option value="20">20 min</option>
+            <option value="30">30 min</option><option value="45">45 min</option><option value="60">1 h</option><option value="90">1 h 30</option><option value="120">2 h</option>
+          </select>
+        </div>
+      </section>
+    </div>
+
+    <div class="subtab-content hidden" id="subtab-equipe">
+      <section class="card hidden" id="cardPermissoes" aria-labelledby="permTitulo">
+        <h2 class="m-0" id="permTitulo" style="margin-bottom:4px;">Permissões individuais</h2>
+        <p class="body-sm text-tertiary" style="margin-bottom:12px;">Cada papel já vem com o mínimo necessário. Aqui você acrescenta permissões a uma pessoa, como um profissional que também atende na recepção. Quem concede, o quê e quando fica registrado.</p>
+        <div id="listPermissoes"></div>
+      </section>
+      <div class="card" id="cardConvite">
+        <h2 class="m-0" style="margin-bottom:4px;">Equipe e acessos</h2>
+        <p class="body-sm text-tertiary" style="margin-bottom:12px;">Enviamos um convite por e-mail; a pessoa define a própria senha pelo link. Se ela já tiver conta, só ganha o acesso.</p>
+        <form id="formEquipe" novalidate>
+          <div class="field"><label for="eqEmail">E-mail da conta</label><input id="eqEmail" type="email" required/></div>
+          <div class="field"><label for="eqRole">Papel</label><select id="eqRole">
+            <option value="recepcao">Recepção</option><option value="profissional">Profissional</option>
+            <option value="gestor">Gestão</option><option value="admin">Admin</option></select></div>
+          <div class="field hidden" id="eqProfField"><label for="eqProfissional">Cadastro de profissional</label><select id="eqProfissional"></select></div>
+          <div class="field"><label>Unidades</label><div id="eqUnidades"></div></div>
+          <p id="eqErro" class="login-erro" role="alert"></p>
+          <button class="btn btn-primary" type="submit">Convidar</button>
+        </form>
+      </div>
+      <div class="card" id="cardListaEquipe"><div id="listEquipe"></div></div>
+    </div>
+
+    <div class="subtab-content hidden" id="subtab-clientes">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <h2 class="m-0">Clientes</h2>
+          <button class="btn btn-secondary" style="width:auto;padding:6px 12px;" id="btnNovoCliente">+ Novo</button>
+        </div>
+        <div class="list-toolbar">
+          <input id="buscaClientes" type="search" placeholder="Buscar cliente por nome ou WhatsApp" autocomplete="off"/>
+          <label class="filter-inline"><input type="checkbox" id="chkClientesInativos"/> Mostrar inativos</label>
+          <div class="list-count-hint" id="clientesListHint"></div>
+        </div>
+        <div id="listClientes"></div>
+      </div>
+    </div>
+
+    <div class="subtab-content hidden" id="subtab-servicos">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <h2 style="margin-bottom:0;">Serviços</h2>
+          <button class="btn btn-secondary" style="width:auto;padding:6px 12px;" id="btnNovoServico">+ Novo</button>
+        </div>
+        <label class="filter-inline"><input type="checkbox" id="chkServicosInativos"/> Mostrar inativos</label>
+        <div id="listServicos"></div>
+      </div>
+    </div>
+
+    <div class="subtab-content hidden" id="subtab-profissionais">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <h2 style="margin-bottom:0;">Profissionais</h2>
+          <button class="btn btn-secondary" style="width:auto;padding:6px 12px;" id="btnNovoProfissional">+ Novo</button>
+        </div>
+        <label class="filter-inline"><input type="checkbox" id="chkProfissionaisInativos"/> Mostrar inativos</label>
+        <div id="listProfissionais"></div>
+      </div>
+    </div>
+
+    <div class="subtab-content hidden" id="subtab-produtos">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <h2 style="margin-bottom:0;">Produtos</h2>
+          <button class="btn btn-secondary" style="width:auto;padding:6px 12px;" id="btnNovoProduto">+ Novo</button>
+        </div>
+        <label class="filter-inline"><input type="checkbox" id="chkProdutosInativos"/> Mostrar inativos</label>
+        <div id="listProdutos"></div>
+      </div>
+    </div>
+
+    <div class="subtab-content hidden" id="subtab-espera">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <h2 style="margin-bottom:0;">Lista de espera</h2>
+          <button class="btn btn-secondary" style="width:auto;padding:6px 12px;" id="btnNovaListaEspera">+ Novo</button>
+        </div>
+        <label class="filter-inline"><input type="checkbox" id="chkListaEsperaTodas"/> Mostrar contatados/agendados/cancelados</label>
+        <div id="listListaEspera"></div>
+      </div>
+    </div>
+
+    <div class="subtab-content hidden" id="subtab-formas">
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <h2 style="margin-bottom:0;">Formas de pagamento</h2>
+          <button class="btn btn-secondary" style="width:auto;padding:6px 12px;" id="btnNovaForma">+ Nova</button>
+        </div>
+        <button class="btn btn-secondary" type="button" id="btnParcelados" style="margin-bottom:10px;">Criar cartão parcelado (2x a 12x)</button>
+        <label class="filter-inline"><input type="checkbox" id="chkFormasInativas"/> Mostrar inativas</label>
+        <div id="listFormas"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="sheet-backdrop hidden" id="modalVinculos">
+  <div class="sheet-box">
+    <div class="sheet-handle"></div>
+    <h2 id="vinculosNomeProfissional">Serviços</h2>
+    <p class="modal-error hidden" id="vnError"></p>
+    <p class="body-sm text-tertiary">Marque os serviços que este profissional realiza.</p>
+    <div id="vinculosChecklist"></div>
+    <button class="btn btn-primary" id="btnSalvarVinculos" style="margin-top:12px;">Salvar vínculos</button>
+
+    <div id="vinculosOverridesSection" class="hidden" style="margin-top:20px;border-top:1px solid var(--md-surface-variant);padding-top:14px;">
+      <h2>Personalizar valores por serviço</h2>
+      <div id="vinculosOverridesList"></div>
+    </div>
+
+    <button class="btn btn-secondary" id="btnFecharVinculos" style="margin-top:16px;">Fechar</button>
+  </div>
+</div>
+
+<div class="modal-backdrop hidden" id="modalProduto">
+  <div class="modal-box">
+    <h2 id="modalProdutoTitulo">Novo produto</h2>
+    <p class="modal-error hidden" id="pdError"></p>
+    <input type="hidden" id="pdId"/>
+    <div class="field"><label for="pdNome">Nome</label><input id="pdNome" type="text"/></div>
+    <div class="field"><label for="pdSku">SKU (opcional)</label><input id="pdSku" type="text"/></div>
+    <div class="field"><label for="pdCategoria">Categoria</label><input id="pdCategoria" type="text" placeholder="Sem categoria"/></div>
+    <div class="field"><label for="pdCusto">Custo (R$)</label><input id="pdCusto" type="number" min="0" step="0.01"/></div>
+    <div class="field"><label for="pdPreco">Preço de venda (R$)</label><input id="pdPreco" type="number" min="0" step="0.01"/></div>
+    <div class="field" id="pdEstoqueInicialField"><label for="pdEstoqueInicial">Estoque inicial</label><input id="pdEstoqueInicial" type="number" min="0" step="1" value="0"/></div>
+    <div class="field"><label for="pdEstoqueMinimo">Estoque mínimo</label><input id="pdEstoqueMinimo" type="number" min="0" step="1" value="0"/></div>
+    <div class="field"><label for="pdComissao">Comissão (%)</label><input id="pdComissao" type="number" min="0" max="100" step="0.01" value="0"/></div>
+    <div class="field">
+      <label for="pdModeloComissao">Modelo de comissão</label>
+      <select id="pdModeloComissao">
+        <option value="bruto_salao">Bruto salão</option>
+        <option value="dividido">Dividido</option>
+        <option value="bruto_staff">Bruto staff</option>
+      </select>
+    </div>
+    <div class="field"><label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="pdControlaEstoque" style="width:auto;" checked/> Controla estoque</label></div>
+    <div class="field hidden" id="pdAtivoField">
+      <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="pdAtivo" style="width:auto;"/> Ativo</label>
+    </div>
+    <div style="display:flex;gap:8px;">
+      <button class="btn btn-secondary" id="btnCancelarProduto" style="flex:1;">Cancelar</button>
+      <button class="btn btn-primary" id="btnSalvarProduto" style="flex:1;">Salvar</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop hidden" id="modalAjusteEstoque">
+  <div class="modal-box">
+    <h2>Ajustar estoque</h2>
+    <p class="modal-error hidden" id="aeError"></p>
+    <p id="ajusteEstoqueProdutoNome" style="font-size:12px;color:var(--md-outline);margin-bottom:12px;"></p>
+    <div class="field">
+      <label for="aeTipo">Operação</label>
+      <select id="aeTipo">
+        <option value="entrada">Entrada (compra/ajuste positivo)</option>
+        <option value="saida">Saída (perda/avaria/ajuste negativo)</option>
+        <option value="balanco">Balanço (sobrescrever quantidade atual)</option>
+      </select>
+    </div>
+    <div class="field"><label for="aeQuantidade">Quantidade (itens)</label><input id="aeQuantidade" type="number" min="1" step="1"/></div>
+    <div class="field"><label for="aeCusto">Custo unitário (R$, opcional para entrada/balanço)</label><input id="aeCusto" type="number" min="0" step="0.01"/></div>
+    <div class="field"><label for="aeMotivo">Motivo / Observação</label><input id="aeMotivo" type="text" placeholder="ex: Inventário mensal"/></div>
+    <div style="display:flex;gap:8px;">
+      <button class="btn btn-secondary" id="btnCancelarAjusteEstoque" style="flex:1;">Cancelar</button>
+      <button class="btn btn-primary" id="btnSalvarAjusteEstoque" style="flex:1;">Confirmar</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop hidden" id="modalForma">
+  <div class="modal-box">
+    <h2 id="modalFormaTitulo">Nova forma de pagamento</h2>
+    <p class="modal-error hidden" id="fmError"></p>
+    <div class="field"><label for="fmCode">Código</label><input id="fmCode" type="text" placeholder="ex: credito_visa"/></div>
+    <div class="field"><label for="fmLabel">Nome (label)</label><input id="fmLabel" type="text"/></div>
+    <div class="field"><label for="fmIcon">Ícone (opcional)</label><input id="fmIcon" type="text" placeholder="💳"/></div>
+    <div class="field"><label for="fmTaxaPct">Taxa (%)</label><input id="fmTaxaPct" type="number" min="0" step="0.0001" value="0"/></div>
+    <details class="taxa-calc" id="fmCalc">
+      <summary>Calcular taxa do cartão parcelado</summary>
+      <div class="field"><label for="fmCalcMdr">Taxa da maquininha (MDR, %)</label><input id="fmCalcMdr" inputmode="decimal" placeholder="Ex.: 3,5"/></div>
+      <div class="field"><label for="fmCalcAnt">Antecipação ao mês (%)</label><input id="fmCalcAnt" inputmode="decimal" placeholder="Ex.: 1,8 (0 se não antecipa)"/></div>
+      <div class="field"><label for="fmCalcParcelas">Parcelas</label><select id="fmCalcParcelas"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option><option>11</option><option>12</option></select></div>
+      <button class="btn btn-secondary" type="button" id="btnFmCalc">Calcular e preencher a taxa</button>
+      <p class="body-sm text-tertiary" id="fmCalcMsg" role="status" style="margin:6px 0 0;"></p>
+    </details>
+    <div class="field"><label for="fmTaxaFixa">Taxa fixa (R$)</label><input id="fmTaxaFixa" type="number" min="0" step="0.01" value="0.00"/></div>
+    <div class="field"><label for="fmDiasRecebimento">Dias para recebimento</label><input id="fmDiasRecebimento" type="number" min="0" step="1" value="0"/></div>
+    <div class="field hidden" id="fmAtivoField">
+      <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="fmAtivo" style="width:auto;"/> Ativo</label>
+    </div>
+    <div style="display:flex;gap:8px;">
+      <button class="btn btn-secondary" id="btnCancelarForma" style="flex:1;">Cancelar</button>
+      <button class="btn btn-primary" id="btnSalvarForma" style="flex:1;">Salvar</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop hidden" id="modalPermissoes" role="dialog" aria-modal="true" aria-labelledby="permModalTitulo">
+  <div class="modal-box">
+    <h2 id="permModalTitulo">Permissões</h2>
+    <p class="body-sm text-tertiary" id="permModalPapel" style="margin:0 0 10px;"></p>
+    <p class="modal-error hidden" id="permErro"></p>
+    <div id="permPacote"></div>
+    <div id="permGrupos"></div>
+    <details class="perm-historico"><summary>Histórico de concessões</summary><div id="permHistorico"></div></details>
+    <div style="display:flex;gap:8px;margin-top:12px;">
+      <button class="btn btn-secondary" type="button" id="btnPermCancelar" style="flex:1;">Cancelar</button>
+      <button class="btn btn-primary" type="button" id="btnPermSalvar" style="flex:1;">Salvar</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop hidden" id="modalEscSemanal" role="dialog" aria-modal="true" aria-labelledby="escSemanalTitulo">
+  <div class="modal-box">
+    <h2 id="escSemanalTitulo">Semana padrão</h2>
+    <p class="body-sm text-tertiary" id="escSemanalAjuda" style="margin:0 0 10px;"></p>
+    <div class="field hidden" id="escSemanalNomeBox"><label for="escSemanalNome">Nome do modelo</label><input id="escSemanalNome" maxlength="80" placeholder="Ex.: Equipe de sábado"/></div>
+    <button type="button" class="btn btn-secondary hidden" id="btnEscUsarUnidade">Usar o horário da unidade</button>
+    <div id="escSemana"></div>
+    <div class="modal-error hidden" id="escSemanalErro" role="alert"></div>
+    <div style="display:flex;gap:8px;margin-top:12px;">
+      <button class="btn btn-secondary" type="button" id="btnEscSemanalCancelar" style="flex:1;">Cancelar</button>
+      <button class="btn btn-primary" type="button" id="btnEscSemanalSalvar" style="flex:1;">Salvar</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop hidden" id="modalEscLote" role="dialog" aria-modal="true" aria-labelledby="escLoteTitulo">
+  <div class="modal-box">
+    <h2 id="escLoteTitulo">Alterar vários de uma vez</h2>
+    <p class="body-sm text-tertiary" style="margin:0 0 10px;">Escolha quem, o que fazer e veja a prévia antes de aplicar. Nada muda até você confirmar.</p>
+    <div id="escLoteCampos">
+      <fieldset class="perm-grupo"><legend>Para quem</legend><div id="escLoteAlvos"></div></fieldset>
+      <div class="field"><label for="escLoteAcao">O que fazer</label><select id="escLoteAcao"></select></div>
+      <div class="field hidden" id="escLoteModeloBox"><label for="escLoteModelo">Modelo</label><select id="escLoteModelo"></select></div>
+      <p class="body-sm hidden" id="escLoteDatasAvulsas" aria-live="polite"></p>
+      <div id="escLoteDatasBox">
+        <div id="escLotePeriodo" class="per-seletor" aria-label="Período da escala em lote"></div>
+        <input id="escLoteDe" type="hidden"/><input id="escLoteAte" type="hidden"/>
+      </div>
+      <div class="hidden" id="escLotePeriodosBox">
+        <div id="escLotePeriodos"></div>
+        <button type="button" class="btn-link" id="btnEscLoteMais">+ período</button>
+      </div>
+      <div class="hidden" id="escLoteSemanaBox"><div id="escLoteSemana"></div></div>
+      <div class="field"><label for="escLoteMotivo">Motivo (opcional)</label><input id="escLoteMotivo" maxlength="200" placeholder="Ex.: treinamento, feriado, inventário"/></div>
+    </div>
+    <div id="escLotePrevia" class="esc-previa" aria-live="polite"></div>
+    <div class="modal-error hidden" id="escLoteErro" role="alert"></div>
+    <div style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;">
+      <button class="btn btn-secondary" type="button" id="btnEscLoteCancelar" style="flex:1;">Cancelar</button>
+      <button class="btn btn-secondary" type="button" id="btnEscLotePrevia" style="flex:1;">Ver prévia</button>
+      <button class="btn btn-primary" type="button" id="btnEscLoteAplicar" style="flex:1;" disabled>Aplicar</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop hidden" id="modalSlot" role="dialog" aria-modal="true" aria-labelledby="slotTitulo">
+  <div class="modal-box">
+    <h2 id="slotTitulo">Horário livre</h2>
+    <div id="slotEscolha" class="slot-escolha">
+      <button class="btn btn-primary" type="button" id="btnSlotAgendar">Agendar cliente</button>
+      <button class="btn btn-secondary" type="button" id="btnSlotBloquear">Bloquear horário</button>
+      <section id="slotEspera" class="slot-espera hidden" aria-live="polite" aria-label="Lista de espera compatível"></section>
+    </div>
+    <div id="slotBloquear" class="hidden">
+      <p class="body-sm text-tertiary" style="margin:0 0 8px;">Bloquear até:</p>
+      <div id="slotFimOpcoes" class="slot-chips"></div>
+      <div class="field"><label for="slotFim">Ou escolha o fim</label><input id="slotFim" type="time" step="300"/></div>
+      <p class="body-sm text-tertiary" style="margin:8px 0 4px;">Motivo (opcional)</p>
+      <div id="slotMotivos" class="slot-chips"></div>
+      <div class="field"><input id="slotMotivo" maxlength="200" placeholder="Ex.: almoço, médico" aria-label="Motivo do bloqueio"/></div>
+      <p class="body-sm text-tertiary" id="slotAviso"></p>
+      <button class="btn btn-primary" type="button" id="btnSlotSalvar" style="width:100%;">Bloquear</button>
+    </div>
+    <div id="slotExistente" class="hidden">
+      <p class="body-sm" id="slotInfo"></p>
+      <div id="slotEncurtarBox" class="hidden">
+        <div class="field" id="slotNovoFimBox"><label for="slotNovoFim">Liberar a partir de</label><input id="slotNovoFim" type="time" step="300"/></div>
+        <div class="field hidden" id="slotNovaDataBox"><label for="slotNovaData">Vai até o dia</label><input id="slotNovaData" type="date"/></div>
+        <button class="btn btn-primary" type="button" id="btnSlotEncurtar" style="width:100%;">Encurtar</button>
+      </div>
+      <p class="body-sm text-tertiary hidden" id="slotSoLeitura"></p>
+      <button class="btn btn-secondary" type="button" id="btnSlotRemover" style="width:100%;margin-top:8px;">Remover bloqueio</button>
+    </div>
+    <div class="modal-error hidden" id="slotErro" role="alert"></div>
+    <button class="btn btn-secondary" type="button" id="btnSlotFechar" style="width:100%;margin-top:12px;">Fechar</button>
+  </div>
+</div>
+
+<div class="modal-backdrop hidden" id="modalEscExcecao" role="dialog" aria-modal="true" aria-labelledby="escExcTitulo">
+  <div class="modal-box">
+    <h2 id="escExcTitulo">Data especial</h2>
+    <div class="field"><label for="escExcAlvo">Para</label><select id="escExcAlvo"></select></div>
+    <div class="field"><label for="escExcTipo">O que acontece</label><select id="escExcTipo"></select></div>
+    <div id="escExcPeriodo" class="per-seletor" aria-label="Período da data especial"></div>
+    <input id="escExcDe" type="hidden"/><input id="escExcAte" type="hidden"/>
+    <div id="escExcPeriodosBox">
+      <p class="body-sm text-tertiary hidden" id="escExcDicaFechar">Sem período = o dia inteiro. Com período, fecha só esse trecho.</p>
+      <div id="escExcPeriodos"></div>
+      <button type="button" class="btn-link" id="btnEscExcMais">+ período</button>
+    </div>
+    <div class="field"><label for="escExcMotivo">Motivo (opcional)</label><input id="escExcMotivo" maxlength="200" placeholder="Ex.: feriado, véspera de Natal, médico"/></div>
+    <div class="modal-error hidden" id="escExcErro" role="alert"></div>
+    <div style="display:flex;gap:8px;margin-top:12px;">
+      <button class="btn btn-secondary" type="button" id="btnEscExcCancelar" style="flex:1;">Cancelar</button>
+      <button class="btn btn-primary" type="button" id="btnEscExcSalvar" style="flex:1;">Salvar</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop hidden" id="modalParcelados">
+  <div class="modal-box">
+    <h2>Cartão parcelado</h2>
+    <p class="body-sm text-tertiary" style="margin:0 0 10px;">Informe as taxas da sua maquininha. O sistema cria uma forma de pagamento para cada parcelamento, já com a taxa efetiva.</p>
+    <p class="modal-error hidden" id="pcError"></p>
+    <div class="field"><label for="pcMdr6">Taxa de 2x a 6x (%)</label><input id="pcMdr6" inputmode="decimal" placeholder="Ex.: 3,5"/></div>
+    <div class="field"><label for="pcMdr12">Taxa de 7x a 12x (%)</label><input id="pcMdr12" inputmode="decimal" placeholder="Em branco = igual à de 2x a 6x"/></div>
+    <div class="field"><label for="pcAnt">Antecipação ao mês (%)</label><input id="pcAnt" inputmode="decimal" placeholder="0 se você não antecipa"/></div>
+    <div class="field"><label for="pcAte">Parcelar em até</label><select id="pcAte"><option value="2">2x</option><option value="3">3x</option><option value="4">4x</option><option value="5">5x</option><option value="6">6x</option><option value="7">7x</option><option value="8">8x</option><option value="9">9x</option><option value="10">10x</option><option value="11">11x</option><option value="12" selected>12x</option></select></div>
+    <button class="btn btn-secondary" type="button" id="btnPcPrevia">Ver taxas</button>
+    <div id="pcPrevia" class="dashboard-list" style="margin-top:10px;" aria-live="polite"></div>
+    <div style="display:flex;gap:8px;margin-top:10px;">
+      <button class="btn btn-secondary" type="button" id="btnPcCancelar" style="flex:1;">Cancelar</button>
+      <button class="btn btn-primary" type="button" id="btnPcGravar" style="flex:1;" disabled>Criar formas</button>
+    </div>
+  </div>
+</div>
+
+<div class="sheet-backdrop hidden" id="actionSheet">
+  <div class="sheet-box">
+    <div class="sheet-handle"></div>
+    <div id="actionSheetContent"></div>
+  </div>
+</div>
+
+<dialog id="conflict-dialog"></dialog>
+
+<dialog id="lembretesDialog" class="lembretes-dialog" aria-labelledby="lembretesTitulo">
+  <div class="lembretes-head">
+    <h2 id="lembretesTitulo" class="m-0">Lembretes</h2>
+    <button class="btn" type="button" id="btnFecharLembretes" aria-label="Fechar">✕</button>
+  </div>
+  <div id="lembretesPeriodo" class="per-seletor" aria-label="Dia dos lembretes"></div>
+  <input type="hidden" id="lembretesData"/>
+  <p class="body-sm text-tertiary">Abra o WhatsApp de cada cliente, envie a mensagem pronta e marque "Confirmou" quando a resposta chegar.</p>
+  <div id="lembretesConteudo"></div>
+</dialog>
+
+<dialog id="atendimentoDialog" class="lembretes-dialog" aria-labelledby="atendimentoTitulo">
+  <div class="lembretes-head">
+    <h2 id="atendimentoTitulo" class="m-0">Escolha a combinação</h2>
+    <button class="btn" type="button" id="btnAtendimentoFechar" aria-label="Fechar">✕</button>
+  </div>
+  <p class="body-sm text-tertiary" id="atendimentoResumo"></p>
+  <label class="at-ordem body-sm">Ordenar por
+    <select id="atendimentoOrdem">
+      <option value="padrao">Sem espera primeiro</option>
+      <option value="preferencia">Profissional escolhido</option>
+      <option value="espera">Menor espera</option>
+      <option value="tempo_total">Menor tempo total</option>
+      <option value="aproveitamento">Melhor aproveitamento da agenda</option>
+      <option value="inicio">Mais cedo</option>
+    </select>
+  </label>
+  <p class="body-sm at-aviso hidden" id="atendimentoAviso" role="status"></p>
+  <p class="body-sm" id="atendimentoMsg" role="alert"></p>
+  <div id="atendimentoOpcoes" class="at-opcoes"></div>
+</dialog>
+
+<dialog id="etapasDialog" class="lembretes-dialog" aria-labelledby="etapasTitulo">
+  <div class="lembretes-head">
+    <h2 id="etapasTitulo" class="m-0">Etapas do atendimento</h2>
+    <button class="btn" type="button" id="btnEtapasFechar" aria-label="Fechar">✕</button>
+  </div>
+  <div id="etapasConteudo"></div>
+  <p class="body-sm" id="etapasMsg" role="alert"></p>
+  <button class="btn danger hidden" type="button" id="btnEtapaCancelarEsta">Cancelar só esta etapa</button>
+  <button class="btn danger hidden" type="button" id="btnEtapaCancelarTodas">Cancelar todas as etapas</button>
+</dialog>
+
+<dialog id="serieDialog" class="lembretes-dialog" aria-labelledby="serieTitulo">
+  <div class="lembretes-head">
+    <h2 id="serieTitulo" class="m-0">Série</h2>
+    <button class="btn" type="button" id="btnSerieFechar" aria-label="Fechar">✕</button>
+  </div>
+  <fieldset class="serie-escopo">
+    <legend class="body-sm">Quais horários</legend>
+    <label><input type="radio" name="serieEscopo" value="este" checked/> Só este</label>
+    <label><input type="radio" name="serieEscopo" value="proximos"/> Este e os próximos</label>
+    <label><input type="radio" name="serieEscopo" value="todos"/> Todos os que ainda vão acontecer</label>
+  </fieldset>
+  <div id="serieAlterarCampos" class="hidden">
+    <div class="field"><label for="serieHorario">Novo horário</label><input id="serieHorario" type="time"/></div>
+    <div class="field"><label for="serieProfissional">Profissional</label><select id="serieProfissional"></select></div>
+    <p class="body-sm text-tertiary">Cada data mantém o dia; a que não couber fica como está.</p>
+  </div>
+  <p class="body-sm" id="serieMsg" role="alert"></p>
+  <button class="btn btn-primary" type="button" id="btnSerieConfirmar">Confirmar</button>
+</dialog>
+
+<dialog id="serieVerDialog" class="lembretes-dialog" aria-labelledby="serieVerTitulo">
+  <div class="lembretes-head">
+    <h2 id="serieVerTitulo" class="m-0">Datas da série</h2>
+    <button class="btn" type="button" id="btnSerieVerFechar" aria-label="Fechar">✕</button>
+  </div>
+  <div id="serieVerConteudo"></div>
+</dialog>
+
+<dialog id="onlineNovosDialog" class="lembretes-dialog" aria-labelledby="onlineNovosTitulo">
+  <div class="lembretes-head">
+    <h2 id="onlineNovosTitulo" class="m-0">Novos pelo link online</h2>
+    <button class="btn" type="button" id="btnFecharOnlineNovos" aria-label="Fechar">✕</button>
+  </div>
+  <p class="body-sm text-tertiary">Agendamentos que clientes marcaram sozinhos desde a última vez que alguém viu neste aparelho.</p>
+  <div id="onlineNovosConteudo"></div>
+  <button class="btn btn-primary" type="button" id="btnOnlineVistos">Marcar como vistos</button>
+</dialog>
+
+<div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+
+<script type="module" src="js/app.js?v=ts1783742622"></script>
+</body>
+</html>

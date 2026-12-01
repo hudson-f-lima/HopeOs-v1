@@ -1,2 +1,3 @@
 # Distribuição oficial preservada byte a byte; integridade conferida nos gates.
 js/vendor/*.js -whitespace linguist-vendored
+apps/business/js/vendor/*.js -whitespace linguist-vendored

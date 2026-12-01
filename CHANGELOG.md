@@ -1,5 +1,12 @@
 # Changelog
 
+## Fundação reproduzível e apps modulares (D-112)
+
+- As fontes da PWA do salão e do app Cliente passam para `apps/business/` e `apps/client/`. Os módulos públicos compartilhados ficam em `packages/shared/`.
+- O build gera `dist/business`, `dist/client` e `dist/legacy`. A raiz recebe uma projeção gerada para preservar os caminhos do Pages legado. O Blueprint do Render prepara a publicação de `dist/legacy`.
+- A raiz do repo ganha instalação reproduzível e gate local com inventário de testes, conferência da projeção e catálogo sintético para finance e product. O smoke `monorepo` cobre a publicação em origens distintas.
+- A alteração é de repositório, sem migration, alteração nos 52 arquivos de engines ou publicação realizada nesta entrega. [Decisão D-112](docs/DECISIONS.md#d-112--m26-fundação-reproduzível-e-transição-modular-dos-apps-sem-migration) · [Handoff](HANDOFF.md)
+
 ## Painel do seu jeito (D-109)
 - "Personalizar o Painel", abaixo dos cartões: esconder cartões, fixar no topo e voltar ao padrão.
 - Fica guardado neste aparelho, para cada pessoa e salão. Trocar de celular ou limpar os dados do navegador volta ao padrão. Nada vai ao servidor.

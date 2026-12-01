@@ -1,53 +1,45 @@
 # HOPE OS → KortexOS™
 
-Sistema operacional para beauty tech: agenda, comandas e caixa, assinaturas, comissões, cockpit do gestor e cadastros, com backend Node/Express, banco Supabase (Postgres) e PWA em JavaScript puro.
+Sistema operacional para beauty tech com agenda, comandas e caixa, assinaturas, comissões, cockpit do gestor e cadastros. A API usa Node.js 22 e Express, o banco é Supabase/Postgres e as PWAs usam HTML, CSS e JavaScript ESM.
 
-**Estado operacional atual:** [`docs/PROJECT_STATE.md`](docs/PROJECT_STATE.md) (única fonte de estado).
-**Regras permanentes para agentes:** [`AGENTS.md`](AGENTS.md) e [`CLAUDE.md`](CLAUDE.md).
-**Mapa documental:** [`docs/INDEX.md`](docs/INDEX.md). Guia para agentes de código: [`CODEX.md`](CODEX.md). Decisões: [`docs/DECISIONS.md`](docs/DECISIONS.md) (D-001 a D-067).
+O estado operacional e o handoff estão em [Estado do projeto](docs/PROJECT_STATE.md). Os guias de trabalho e as decisões estão no [Índice documental](docs/INDEX.md).
 
 ## Estrutura do repositório
 
-```text
-backend/        API Express (src/), testes offline e E2E (tests/), scripts de ops
-js/, css/       PWA: interface, módulos por tela (js/ui/) e service worker na raiz
-supabase/       migrations (001–030), rollbacks, gates SQL e testes de concorrência
-docs/           documentação (ver docs/README.md); docs/ROTAS.md lista todas as rotas da API (gerado)
-frontend/       protótipos antigos e plano de patch histórico (não é o app atual)
-```
+| Caminho | Conteúdo |
+|---|---|
+| `apps/business/` | Fontes da PWA de operação do salão, incluindo `index.html`, `js/ui/` e `service-worker.js` |
+| `apps/client/` | Fontes do agendamento público (`agendar.html`) e do link pessoal (`meu-horario.html`) |
+| `packages/shared/` | Resolução de base da API, construção de links e assets públicos compartilhados, como configuração e ícone |
+| `backend/` | API Express, regras de negócio, testes offline, E2E e scripts operacionais |
+| `supabase/` | Migrations 001–030, rollbacks, gates SQL e testes de concorrência |
+| `docs/` e `frontend/` | Documentação vigente e histórico, incluindo protótipos na pasta `frontend/` |
 
-## Como rodar localmente
+Os assets da PWA versionados na raiz formam uma projeção gerada para o Pages legado (`main:/`). Edite as fontes em `apps/` ou `packages/shared/` e execute `npm run compat:sync`. O CI usa `npm run compat:check` para conferir o conjunto de arquivos e seus bytes. [Arquitetura](ARCHITECTURE.md) · [D-112](docs/DECISIONS.md#d-112--m26-fundação-reproduzível-e-transição-modular-dos-apps-sem-migration)
 
-Requisitos: Node 22 (`backend/package.json` fixa `engines.node = 22.x`).
+## Desenvolvimento local
+
+Use Node **22.22.0** conforme [`.node-version`](.node-version), npm e Python 3 para servir a PWA localmente. Execute na raiz:
 
 ```bash
-cd backend
-npm ci
-API_ACCESS_TOKEN=dev SUPABASE_URL=https://example.invalid SUPABASE_SECRET_KEY=dev npm run test:offline   # suíte sem Supabase
-npm start   # sobe a API com as variáveis de backend/src/config/env.js (valores reais só fora de produção)
+npm run setup
+npm test
+npm run build
 ```
 
-As variáveis que a API lê estão em `backend/src/config/env.js`. Não há exemplo de `.env` versionado; não copie valores de produção para um ambiente local.
+`setup` roda `npm ci` na raiz para os workspaces dos apps e do shared e `npm --prefix backend ci` para o backend, cada um com seu lock. O gate local roda sem segredos, Supabase ou `data/*.json`. O build gera `dist/business`, `dist/client` e `dist/legacy`. Para construir um alvo, use `npm run build:business`, `npm run build:client` ou `npm run build:legacy`. [Testes](TESTING.md)
 
-- `npm run test:offline`: testes de regra, RBAC, isolamento e contratos, sem banco real. É o que o CI roda em "Gates offline".
-- `npm run test:gate`: gates que exigem o Supabase real (`SUPABASE_URL` e `SUPABASE_SECRET_KEY` reais). Não rodar contra produção.
-- Testes ponta a ponta da PWA (Playwright): `NODE_PATH=$(npm root -g) node backend/tests/e2e/run-all.js`. Cada roteiro sobe uma API de memória própria; ver `backend/tests/e2e/run-all.js`.
-- Testes SQL das migrations: `supabase/tests/run.sh` num Postgres 16 limpo (ver [`supabase/README.md`](supabase/README.md)).
+Para navegar localmente, execute `npm run dev:api` e `npm run dev:web` em terminais separados. A API de memória escuta na porta **3399**. O servidor local gera os artefatos e serve `dist/legacy` na porta **5599**.
 
-Os números de testes mudam a cada entrega. O estado atual vem do CI do último commit, não deste README.
+- [Business local](http://127.0.0.1:5599/index.html?apiBase=http://127.0.0.1:3399/api). Contas de dev `admin@dev.local`, `recepcao@dev.local` e `profissional@dev.local`, com senha `dev12345`.
+- [Agendamento local](http://127.0.0.1:5599/agendar.html?s=salao-dev&apiBase=http://127.0.0.1:3399/api). Inicie a API com `DEV_PUBLIC_SLUG=salao-dev npm run dev:api` para habilitar o salão sintético.
 
-## Segurança
+A API conectada a um banco usa `npm --prefix backend start` e lê as variáveis de [`backend/src/config/env.js`](backend/src/config/env.js). Use credenciais exclusivas do ambiente de desenvolvimento.
 
-- Autenticação por JWT do Supabase Auth. O token legado `API_ACCESS_TOKEN` existe só para transição e deve estar desligado em produção (`LEGACY_TOKEN_AUTH_ENABLED=false`). O Platform Owner informou que está desligado em 2026-11-22; não foi verificado por requisição.
-- Tenant vem só do token (`req.auth.empresa_id`). `empresa_id` em query ou corpo é ignorado.
-- `service_role` nunca vai para o frontend.
-- Agendamento pelo link público vem **desligado** (`PUBLIC_BOOKING_LINKS` ausente no `render.yaml`). Ligar exige o aviso de privacidade aprovado e Red Team em produção (D-014).
-- Não colocar URLs de produção com credenciais, tokens ou segredos em documentos ou PRs.
+## Segurança e banco
 
-## Banco e migrations
-
-- Produção: projeto Supabase **`hopeos-v1`** (ID `gsttjozcmdvgstcpadiq`).
-- Migrations físicas: **001–030**. Todas aplicadas em produção (conferido por `list_migrations` em 2026-12-01); a 030 (histórico das metas, D-104) entrou no merge do PR #109.
-- **Merge na `main` aplica `supabase/migrations` em produção** (D-010). Toda migration precisa de autorização do Platform Owner e de linha em `supabase/migrations.lock`.
-- **Não criar migrations 031+** sem autorização registrada em `docs/DECISIONS.md`.
-- Não avançar para V1.5 nem novas features com P0 aberto em [`docs/PROJECT_STATE.md`](docs/PROJECT_STATE.md).
+- A API resolve o tenant autenticado em `req.auth.empresa_id` e valida permissões por rota. `empresa_id` vindo da query ou do corpo não determina o tenant.
+- O frontend recebe somente configuração pública. Credenciais Supabase com privilégios de servidor ficam no backend.
+- JWT do Supabase Auth é o fluxo de sessão. O token legado `API_ACCESS_TOKEN` permanece como transição com controle por flag.
+- O agendamento pelo link público depende de habilitação, aviso de privacidade aprovado e Red Team conforme D-014.
+- A integração Supabase aplica as migrations autorizadas no merge na `main` (D-010). Cada migration exige decisão do Platform Owner e linha em `supabase/migrations.lock`. [Banco e migrations](supabase/README.md) · [Estado em produção](docs/PROJECT_STATE.md)

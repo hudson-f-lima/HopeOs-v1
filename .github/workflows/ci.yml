@@ -12,9 +12,6 @@ jobs:
   offline-gates:
     name: Gates offline (sem Supabase)
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: backend
     env:
       # Valores fictícios: estes gates não tocam banco. Auth precisa de token
       # configurado para testar o perímetro; o cliente Supabase só é instanciado.
@@ -25,13 +22,16 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .node-version
           cache: npm
-          cache-dependency-path: backend/package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            backend/package-lock.json
       - run: npm ci --no-audit --no-fund
+      - run: npm --prefix backend ci --no-audit --no-fund
       # Dependências de produção sem vulnerabilidade alta ou crítica (checklist de lançamento, D-052).
-      - run: npm audit --omit=dev --audit-level=high
-      - run: npm run test:offline
+      - run: npm --prefix backend audit --omit=dev --audit-level=high
+      - run: npm test
 
   migrations:
     name: Migrations + gates SQL (Postgres 16)
@@ -53,6 +53,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # Merge na main aplica as migrations em produção (D-010): só passam as autorizadas.
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
       - run: supabase/tests/check_migrations.sh
       - run: supabase/tests/run.sh
 
@@ -66,11 +69,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: backend/package-lock.json
       - run: npm ci --no-audit --no-fund
-        working-directory: backend
+      - run: npm --prefix backend ci --no-audit --no-fund
       # Playwright fica FORA do backend/package.json (não entra no deploy do Render):
       # instalado num diretório temporário e exposto aos E2E via NODE_PATH.
       - name: Playwright + Chromium
@@ -83,7 +86,7 @@ jobs:
       # PWA servida com os headers do render.yaml (CSP incluída) + uma
       # dev-memory-api nova por script. Falha se um E2E sair ≠ 0 ou imprimir
       # lista de erros/violações de CSP não vazia.
-      - run: node backend/tests/e2e/run-all.js
+      - run: npm run test:e2e
       - if: failure()
         uses: actions/upload-artifact@v4
         with:

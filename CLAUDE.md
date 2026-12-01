@@ -24,7 +24,8 @@ Antes de criar subagentes, avaliar se a delegação tende a melhorar o resultado
 8. Respeitar instruções superiores, limitações da plataforma e disponibilidade de modelos e subagentes. Não afirmar economia de tokens ou custo como fato sem medição.
 
 ## Fundação
-- Stack: Node.js/Express, Supabase/Postgres e PWA.
-- Migrations físicas: **001–030**. A 001–029 estão aplicadas em produção (`hopeos-v1`; a 029 conferida por `list_migrations` na conferência só leitura de 2026-11-29). A **030 (D-104) só é aplicada no merge na `main`**; até lá, não está em produção. A decisão que autorizou cada uma está na regra de migrations acima e em `docs/DECISIONS.md`; os nomes estão nos arquivos de `supabase/migrations/`. Rollbacks da 007 à 030 em `supabase/rollback/`. **031+ não autorizada.** A 009 tornou o ledger financeiro imutável por trigger (D-013): limpar dados ou excluir empresa com histórico exige SQL autorizado (RUNBOOK §4.1). Desde a 030, `metas_historico` também é só inclusão (D-104).
-- **Merge na `main` aplica `supabase/migrations` em produção** (integração GitHub do Supabase, D-010). Toda migration precisa de linha em `supabase/migrations.lock`; o CI (`check_migrations.sh`) barra o resto.
-- Documentação: [`docs/INDEX.md`](docs/INDEX.md).
+- Node 22.22.0, Express, Supabase/Postgres e PWAs em HTML/CSS/JavaScript ESM. A raiz instala workspaces de `apps/` e `packages/shared/`. O backend usa instalação e lock próprios.
+- Fontes dos apps em `apps/business/` e `apps/client/`. Configuração, ícone e módulos públicos compartilhados em `packages/shared/`. A raiz da PWA é projeção gerada para o Pages legado. Faça alterações nas fontes canônicas, execute `npm run compat:sync` e revise o diff da projeção. [Arquitetura](ARCHITECTURE.md)
+- Migrations físicas **001–030**, com rollbacks de 007 a 030. A 009 tornou o ledger financeiro imutável por trigger (D-013). Limpeza de dados ou exclusão de empresa com histórico exige SQL autorizado no [RUNBOOK §4.1](docs/RUNBOOK_MIGRATION_007.md#41-migration-009--estorno-de-comanda-d-013). Desde a 030, `metas_historico` também é só inclusão (D-104).
+- **Merge na `main` aplica `supabase/migrations` em produção** pela integração GitHub do Supabase (D-010). Toda migration precisa de linha em `supabase/migrations.lock`. O gate local roda `check_migrations.sh`.
+- Execute `npm run setup` e `npm test` na raiz. O [guia de testes](TESTING.md) detalha build, E2E, integração tenant e SQL. Para evidências e pendências, consulte o [Estado do Projeto](docs/PROJECT_STATE.md). [Índice documental](docs/INDEX.md)

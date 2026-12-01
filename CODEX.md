@@ -1,32 +1,28 @@
 # CODEX.md — Guia para agentes de código
 
-Para quem escreve código neste repositório (Claude Code, Codex/GPT, Cursor, Copilot). Leia **antes**, nesta ordem: `AGENTS.md`, `CLAUDE.md`, `docs/INDEX.md`, `docs/PROJECT_STATE.md`. Este guia não guarda estado; o estado vive só no `PROJECT_STATE.md`. Atualizado em 2026-11-23.
+Para quem escreve código neste repositório (Claude Code, Codex/GPT, Cursor, Copilot). Leia **antes**, nesta ordem: `AGENTS.md`, `CLAUDE.md`, `docs/INDEX.md`, `docs/PROJECT_STATE.md`. Este guia não guarda estado; o estado vive só no `PROJECT_STATE.md`. Atualizado em 2026-12-01.
 
 ## Stack e estrutura
-- **Backend:** Node 22 + Express (`backend/src/`). **Banco:** Supabase Postgres (`supabase/migrations/001–030`). **App:** PWA em JavaScript puro (`index.html`, `js/`, `css/`, `service-worker.js` na raiz). Sem framework, sem build.
+- A API usa Node 22.22.0 e Express (`backend/src/`), com lock próprio. O banco é Supabase/Postgres (`supabase/migrations/001–030`). As fontes das PWAs HTML/CSS/ESM estão em `apps/business/` e `apps/client/`, com contratos públicos em `packages/shared/`. O build estático gera `dist/business`, `dist/client` e `dist/legacy`. [Arquitetura](ARCHITECTURE.md)
 - **Regra-mãe:** o backend é a fonte de verdade para dinheiro, comissão, estoque, agenda e ledger. O frontend nunca calcula taxa, comissão, gorjeta ou líquido: pede prévia ao backend.
-- **Produção:** API no Render, PWA no GitHub Pages, banco `hopeos-v1`. **Merge na `main` aplica `supabase/migrations` em produção** (D-010) e publica a API.
+- A projeção gerada na raiz preserva o Pages legado (`main:/`). Edite as fontes em `apps/` ou `packages/shared/` e gere a projeção com `npm run compat:sync`. A integração Supabase aplica as migrations autorizadas no merge na `main` (D-010). [Publicação e reversão](RUNBOOK.md) · [Estado em produção](docs/PROJECT_STATE.md)
 
 ## Como rodar e testar
+
+Na raiz e com o Node definido em `.node-version`:
+
 ```bash
-cd backend && npm ci
-
-# 1. Suíte offline (sem Supabase). Os três valores fictícios são obrigatórios (CI faz igual):
-API_ACCESS_TOKEN=x SUPABASE_URL=https://example.invalid SUPABASE_SECRET_KEY=x npm run test:offline
-#    Uma suíte só: node tests/<nome>.test.js   (com as mesmas variáveis)
-
-# 2. E2E da PWA (Playwright, sob a CSP de produção). Portas 5599 e 3399 precisam estar livres:
-pkill -f static-server.py; pkill -f dev-memory-api.js
-NODE_PATH=$(npm root -g) node backend/tests/e2e/run-all.js [nomes...]   # sem nomes = todos
-
-# 3. Migrations + gates SQL (Postgres 16 limpo; roda 001–030, gates, concorrência e rollback):
-su postgres -c "cd <repo> && WITH_ROLLBACK=1 supabase/tests/run.sh"
-bash supabase/tests/check_migrations.sh     # trava: lock confere, nada editado ou não autorizado
+npm run setup
+npm test
+npm run build
 ```
-- Ver a PWA localmente com API e banco **em memória**: `node backend/scripts/dev-memory-api.js` (porta 3399) e um servidor estático na raiz; abrir `index.html?apiBase=http://127.0.0.1:3399/api`. Logins de dev (senha `dev12345`): `admin@dev.local`, `recepcao@dev.local`, `profissional@dev.local`.
-- `npm run test:gate` exige Supabase real e `data/*.json` (não versionado). Não roda no CI. **Nunca declare "gate verde" sem ter rodado**; registre como DESCONHECIDO.
-- Os números de testes mudam a cada entrega: confie no CI do último commit, não em contagens escritas em documentos.
-- O CI (`.github/workflows/ci.yml`) roda 3 jobs: **Gates offline**, **E2E da PWA** e **Migrations + gates SQL**. `monitor.yml` é o monitor agendado de produção.
+
+- `npm run setup` instala workspaces da raiz e backend com `npm ci` separados. `npm test` chama o gate local da raiz, que roda arquitetura, suíte offline, finance e product com fixture sintética.
+- Para navegar com a API e banco em memória, use `npm run dev:api` (3399) e `npm run dev:web` (5599) em terminais separados. O web serve `dist/legacy`. [Logins e links locais](README.md#desenvolvimento-local)
+- Para E2E, instale Playwright 1.56.1 e Chromium à parte e exporte `NODE_PATH` como no CI. Rode `npm run test:e2e` ou `npm run test:e2e -- monorepo`. Encerre seus servidores de dev antes da suíte. [Testes](TESTING.md#e2e-de-navegador)
+- Integração tenant (`npm run test:integration`) exige Supabase loopback isolado, descartável e com dados de teste. O agregado legado `npm --prefix backend run test:gate` depende de Supabase externo ao processo e fica fora do CI. [Integração](TESTING.md#integração-tenant)
+- `bash supabase/tests/check_migrations.sh` confere a trava SQL e integra o gate local. O ciclo SQL completo exige Postgres 16 descartável. [Gates SQL](TESTING.md#gates-sql)
+- O CI roda gates offline, E2E da PWA e migrations + gates SQL. Atribua resultados à revisão que executou cada comando. `monitor.yml` mantém as verificações agendadas de produção.
 
 ## Onde mexer
 | Área | Local |
@@ -37,14 +33,17 @@ bash supabase/tests/check_migrations.sh     # trava: lock confere, nada editado 
 | Validação de entrada | `backend/src/validators/` |
 | Banco (acesso) | `backend/src/repositories/SupabaseRepository.js` e o espelho em memória `backend/src/dev/memoryBackend.js` |
 | Migrations | `supabase/migrations/` (**exige autorização**); rollback em `supabase/rollback/`; gate em `supabase/tests/gate_NNN.sql` |
-| App (telas) | `js/ui/<tela>.js`, estado em `js/state.js`, chamadas em `js/api.js`, utilitários em `js/utils.js` |
-| Service worker | `service-worker.js`: arquivo novo entra em `SHELL_ASSETS` **e** `CACHE_NAME` muda, senão o aparelho fica com a versão antiga |
+| Business | Em `apps/business/`: telas em `js/ui/<tela>.js`, estado em `js/state.js`, chamadas em `js/api.js` e utilitários em `js/utils.js` |
+| Cliente | `apps/client/` contém `agendar.html`, `meu-horario.html` e seus módulos ESM |
+| Módulos e assets públicos | `packages/shared/src/` e `packages/shared/public/`; publicação em `scripts/public-assets.json` |
+| Service workers | `apps/business/service-worker.js` (atualize `SHELL_ASSETS` e `CACHE_NAME` ao mudar o shell) e `apps/client/sw-cliente.js` |
 | Testes | `backend/tests/*.test.js` (gates), `backend/tests/e2e/*.e2e.js` (PWA), `supabase/tests/` (SQL) |
 
 ## Onde NÃO mexer
 | Área | Motivo |
 |---|---|
-| `supabase/migrations/001–030` | Aplicadas em produção. O CI reprova arquivo editado ou apagado |
+| Projeção estática gerada na raiz | Altere a fonte e rode `npm run compat:sync` |
+| `supabase/migrations/001–030` | O CI reprova arquivo editado ou apagado |
 | Migration **031+** | Só com autorização do Platform Owner registrada em `docs/DECISIONS.md`, linha em `supabase/migrations.lock` e decisão própria |
 | Cálculo financeiro no frontend | Regra-mãe: backend é a verdade |
 | `service_role` / `SUPABASE_SECRET_KEY` no frontend | Nunca |
@@ -53,7 +52,7 @@ bash supabase/tests/check_migrations.sh     # trava: lock confere, nada editado 
 | Banco de produção | Sem SQL, dado ou deploy sem autorização explícita |
 
 ## Como entregar uma funcionalidade (modelo: Cockpit, D-064)
-1. **Motor puro** em `engines/` (testável sem banco). 2. **Rota** com `authorize(...)`; `empresa_id` só do token. 3. **Gate** em `backend/tests/<nome>-gate.test.js`, com números calculados à mão e **controle negativo** (quebre a regra, veja o teste cair, restaure); registre em `package.json` nos scripts `test:<nome>` e `test:offline`/`test:gate`. 4. **Tela** em `js/ui/`, `init...()` em `js/app.js`. 5. **Service worker** (`SHELL_ASSETS` + `CACHE_NAME`). 6. **E2E** em `backend/tests/e2e/` e entrada em `CASOS` de `run-all.js`. 7. **Docs:** `DECISIONS.md` (novo `D-0xx`), `PROJECT_STATE.md`, `CHANGELOG.md`, `API_CONTRACT.md` e `node backend/scripts/docs/gerar-indice-rotas.js > docs/ROTAS.md`.
+1. **Motor puro** em `engines/` (testável sem banco). 2. **Rota** com `authorize(...)`; `empresa_id` só do token. 3. **Gate** em `backend/tests/<nome>-gate.test.js`, com números calculados à mão e **controle negativo** (quebre a regra, veja o teste cair, restaure); registre em `package.json` do backend no script `test:<nome>` e no agregado adequado ao ambiente. 4. **Tela Business** em `apps/business/js/ui/`, com `init...()` em `apps/business/js/app.js`. 5. **Assets publicados** na lista pública, shell Business no service worker (`SHELL_ASSETS` + `CACHE_NAME`) e projeção gerada com `npm run compat:sync`. 6. **E2E** em `backend/tests/e2e/` e entrada em `CASOS` de `run-all.js`. 7. **Docs:** `DECISIONS.md` (novo `D-0xx`), `PROJECT_STATE.md`, `CHANGELOG.md`, `API_CONTRACT.md` e `node backend/scripts/docs/gerar-indice-rotas.js > docs/ROTAS.md`.
 
 ## Armadilhas que o projeto já pagou
 - **Toda rota precisa de `authorize`** (RT-20 reprova). Rota pública entra na lista `ROTAS_SEM_RBAC` do `redteam-gate`, com justificativa.
@@ -69,10 +68,11 @@ bash supabase/tests/check_migrations.sh     # trava: lock confere, nada editado 
 ## Commits e PR
 - Mensagem curta e descritiva, em português, citando a decisão: `Cockpit do gestor orientado a decisão (D-064, sem migration)`. Prefixos `docs:` e `fix(escopo):` são aceitos. Sem segredo, credencial, dado pessoal ou nome de cliente em commit, PR ou documento.
 - PR como **rascunho**, com o que mudou, o que foi testado (e como) e o que **não** foi verificado. O merge é decisão do Platform Owner; nunca mescle por conta própria.
-- Antes de pedir revisão: suíte offline verde, E2E verde, `check_migrations.sh` verde, nenhum `.env`, `data/*.json` ou arquivo de `supabase/migrations/` staged sem autorização.
+- Antes de pedir revisão, execute o gate da raiz e o E2E, registre a revisão e os resultados e confira o diff. Exclua `.env` e `data/*.json` do commit. Alterações em `supabase/migrations/` exigem autorização registrada.
 
 ## Variáveis de ambiente (nomes; valores só no Render ou em `.env` local, nunca no Git)
-`PORT` (padrão 3333), `NODE_ENV`, `APP_TIMEZONE`, `APP_PUBLIC_URL`, `CORS_ORIGIN`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY` (ou `SUPABASE_SERVICE_ROLE_KEY`), `SUPABASE_PUBLISHABLE_KEY`, `DEFAULT_EMPRESA_ID`, `API_ACCESS_TOKEN` e `LEGACY_TOKEN_AUTH_ENABLED` (legado, **desligado em produção**), `AUTH_*_ENABLED` (login social, link e código: desligados até prova externa), `PUBLIC_BOOKING_*` (agendamento pelo link: ausente = desligado), `VAPID_*` (lembrete por push), `WHATSAPP_ENABLED`, `SMS_ENABLED`. A lista completa e os padrões estão em `backend/src/config/env.js`.
+`PORT` (padrão 3333), `NODE_ENV`, `APP_TIMEZONE`, `APP_PUBLIC_URL`, `CORS_ORIGIN`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY` (ou `SUPABASE_SERVICE_ROLE_KEY`), `SUPABASE_PUBLISHABLE_KEY`, `DEFAULT_EMPRESA_ID`, `API_ACCESS_TOKEN` e `LEGACY_TOKEN_AUTH_ENABLED` (legado, controle por flag), `AUTH_*_ENABLED` (login social, link e código: desligados até prova externa), `PUBLIC_BOOKING_*` (agendamento pelo link: ausente = desligado), `VAPID_*` (lembrete por push), `WHATSAPP_ENABLED`, `SMS_ENABLED`. A lista completa e os padrões da API estão em `backend/src/config/env.js`. Para `KORTEX_CLIENT_PUBLIC_URL`, configuração pública apenas do alvo Business, consulte o [runbook](RUNBOOK.md#publicação-e-compatibilidade).
 
-## O que está bloqueado hoje (ver `PROJECT_STATE.md` §1 e §6)
-V1.5 e escala global; migration 031+ sem autorização; multi-tenant declarado seguro sem Red Team em produção; WhatsApp/SMS automáticos, Pix, cashback e NFS-e (dependem de fornecedor, contador e jurídico); comandas abertas persistentes (D-057); rede de unidades com CNPJ por unidade (D-073; desde já, tabela nova de operação prevê `unidade_id`); ligar o agendamento pelo link público sem aviso de privacidade aprovado e Red Team.
+## Estado e continuidade
+
+Use o [Estado do Projeto](docs/PROJECT_STATE.md) para bloqueios, validações em produção e handoff. [Handoff M26](HANDOFF.md) · [Tarefas M26](TASKS.md)
