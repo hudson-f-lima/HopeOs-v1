@@ -19,7 +19,7 @@ class SupabaseRepository {
     this.empresaId = empresaId;
   }
 
-  async list(table, filters = {}, { campos = '*', inicio, fim, comandoIds, ids, vinculosAgenda, foraPeriodo, duracaoMaiorQue, limite, ordem } = {}) {
+  async list(table, filters = {}, { campos = '*', inicio, fim, comandoIds, ids, clienteIds, agendamentoIds, vinculosAgenda, foraPeriodo, duracaoMaiorQue, limite, ordem } = {}) {
     // PostgREST limita a 1000 linhas por chamada por padrao. Sem paginacao aqui,
     // qualquer tabela que cresca alem disso (ex: clientes) silenciosamente perde
     // registros em toda leitura (snapshot, export, GET /catalog, etc), sem erro.
@@ -35,6 +35,8 @@ class SupabaseRepository {
       if (fim) query = query.lte('data', fim);
       if (comandoIds) query = query.in('comando_id', comandoIds);
       if (ids) query = query.in('id', ids);
+      if (clienteIds) query = query.in('cliente_id', clienteIds);
+      if (agendamentoIds) query = query.in('agendamento_id', agendamentoIds);
       if (duracaoMaiorQue !== undefined) query = query.gt('duracao_min', duracaoMaiorQue);
       if (vinculosAgenda) {
         // Somente IDs de agendamentos do banco entram nessa expressão. Recibos
@@ -308,6 +310,21 @@ class SupabaseRepository {
     }
   }
 
+  // P4 (D-107): a empresa com a disponibilidade e a escala histórica (trilha disponibilidade_eventos). Usado
+  // só por quem mede capacidade de dias passados (ocupação, Cockpit, Desempenho). Sem a trilha: como antes.
+  async empresaComEscalaHistorica() {
+    return this.anexarEscalaHistorica(await this.empresaComDisponibilidade());
+  }
+
+  async anexarEscalaHistorica(empresa) {
+    if (!empresa || !empresa.disponibilidade) return empresa;
+    const eventos = await this.list('disponibilidade_eventos', { empresa_id: this.empresaId }, { campos: 'acao,profissional_id,created_at,antes' }).catch(() => []);
+    const { criarEscalaHistorica } = require('../engines/escalaHistorica');
+    const { env } = require('../config/env');
+    const historico = criarEscalaHistorica({ semanal: empresa.disponibilidade.semanal, eventos, fuso: env.APP_TIMEZONE, empresaId: this.empresaId });
+    return { ...empresa, disponibilidade: { ...empresa.disponibilidade, historico } };
+  }
+
   // Link público (016, D-037): a empresa dona do slug, sem contexto de tenant. Só id e
   // liga/desliga; o slug chega já validado pelo formato. Nunca devolve mais de uma linha
   // (índice único), e um slug vazio nunca vira "sem filtro".
@@ -343,6 +360,16 @@ class SupabaseRepository {
     const [[empresa], disponibilidade] = await Promise.all([this.list('empresas', { id: this.empresaId }), this.carregarDisponibilidade()]);
     if (!empresa) return null;
     return disponibilidade ? { ...empresa, disponibilidade } : empresa;
+  }
+
+  // D-104, migration 030: meta, motivo e autor numa transação só; o gatilho grava o histórico.
+  async definirMeta({ profissionalId, mes, tipo, valorAlvo, motivo = null, actorId }) {
+    const { data, error } = await this.supabase.rpc('meta_definir', {
+      p_empresa_id: this.empresaId, p_profissional_id: profissionalId, p_mes: mes, p_tipo: tipo,
+      p_valor_alvo: valorAlvo || null, p_motivo: motivo, p_actor_id: actorId
+    });
+    if (error) throw error;
+    return data;
   }
 
   async definirDisponibilidadeSemanal({ profissionalId = null, periodos, publicar = false, actorId, decisoes = [] }) {

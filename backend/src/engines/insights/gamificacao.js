@@ -5,6 +5,8 @@
 // produto. Produto sem vendedor não conta para ninguém. Serviço extra vendido durante o
 // atendimento é um serviço como outro qualquer: entra em serviços e em atendimentos.
 // Sem prêmio e sem efeito em comissão, agenda ou distribuição de clientes.
+const { metaDoSalao } = require('./metricasPeriodo');
+
 const n = v => Number(v || 0);
 
 function computeDesempenho({ comandos = [], comandoItens = [], estornos = [], estornoItens = [], profissionais = [], mes }) {
@@ -109,29 +111,11 @@ function sugerirMetas({ desempenhoPorMes = [], incrementoPct = 5 }) {
   }).sort((a, b) => a.nome.localeCompare(b.nome));
 }
 
-// Meta do salão (reconhecimento sem valor, D-027): a soma das metas de FATURAMENTO já
-// definidas para o mês, e o faturamento de serviços só dos profissionais que têm meta.
-// Devolve totais, nunca nomes. Não entra em comissão, repasse ou pagamento.
-function computeMetaSalao({ desempenho = [], metas = [], mes }) {
-  const comMeta = new Map();
-  for (const m of metas) {
-    if (m.mes !== mes || m.tipo !== 'faturamento' || !(n(m.valor_alvo) > 0)) continue;
-    comMeta.set(m.profissional_id, (comMeta.get(m.profissional_id) || 0) + n(m.valor_alvo));
-  }
-  let alvo = 0; let realizado = 0; let profissionaisComMeta = 0;
-  for (const d of desempenho) {
-    if (!comMeta.has(d.profissionalId)) continue;
-    alvo += comMeta.get(d.profissionalId);
-    realizado += Math.max(0, n(d.faturamentoCentavos));
-    profissionaisComMeta++;
-  }
-  const temMetas = alvo > 0;
-  return {
-    mes, temMetas, metaCentavos: alvo, realizadoCentavos: realizado,
-    percentual: temMetas ? Math.floor((realizado * 100) / alvo) : null,
-    reconhecida: temMetas && realizado >= alvo,
-    profissionaisComMeta
-  };
+// Meta do salão (reconhecimento sem valor, D-027). Definição única desde a D-101 (metaDoSalao):
+// soma das metas `faturamento` + `produtos` de todos os profissionais do mês contra a receita do mês
+// (serviços + produtos). Devolve totais, nunca nomes. Não entra em comissão, repasse ou pagamento.
+function computeMetaSalao({ metas = [], comandos = [], estornos = [], mes }) {
+  return metaDoSalao({ metas, comandos, estornos }, mes);
 }
 
 module.exports = { computeDesempenho, computeMetas, computeRanking, computeMetaSalao, sugerirMetas, mesesAnteriores, CRITERIOS };

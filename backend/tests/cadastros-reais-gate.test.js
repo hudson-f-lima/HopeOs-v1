@@ -302,9 +302,17 @@ test('19 hardening M1: erro de negocio P0001 das RPCs vira HTTP 422, erro generi
   assert.strictEqual(mappedGeneric.statusCode, 500);
   assert.strictEqual(mappedGeneric.body.error.code, 'INTERNAL_ERROR');
 
-  const otherPgError = { code: '23505', message: 'duplicate key value violates unique constraint' };
-  const mappedOther = mapErrorForResponse(otherPgError);
-  assert.strictEqual(mappedOther.statusCode, 500);
+  // D-100: violação de unicidade/CHECK sem tratamento da rota vira 409/422 genérico (nunca o texto do banco, que repete a linha).
+  const dup = { code: '23505', message: 'duplicate key value violates unique constraint "x" Key (whatsapp)=(11987654321)', details: 'Key (whatsapp)=(11987654321)' };
+  const mappedDup = mapErrorForResponse(dup);
+  assert.deepStrictEqual([mappedDup.statusCode, mappedDup.body.error.code, mappedDup.body.error.details], [409, 'REGISTRO_DUPLICADO', null]);
+  const chk = mapErrorForResponse({ code: '23514', message: 'new row for relation "t" violates check constraint "c"', details: 'Failing row contains (11987654321)' });
+  assert.deepStrictEqual([chk.statusCode, chk.body.error.code], [422, 'DADO_INVALIDO']);
+  assert.ok(!JSON.stringify([mappedDup, chk]).includes('11987654321') && !/duplicate key|check constraint/.test(JSON.stringify([mappedDup, chk])));
+  // Outro código do Postgres (ex.: 23503) continua 500 genérico.
+  assert.strictEqual(mapErrorForResponse({ code: '23503', message: 'fk' }).statusCode, 500);
+  // Erro de aplicação com code parecido não é reescrito.
+  assert.strictEqual(mapErrorForResponse(Object.assign(createAppError('X', 'm', 400), { code: '23505' })).statusCode, 400);
 
   // Erros de app (createAppError) ja tem statusCode/code proprios e nao podem ser
   // reescritos por este mapeamento, mesmo que por acidente tenham code parecido.

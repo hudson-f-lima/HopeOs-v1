@@ -1,8 +1,9 @@
-// E2E manual (Playwright/Chromium): Dashboard > Fechamento de caixa (recepção),
+// E2E manual (Playwright/Chromium): Dashboard > Fechamento de caixa (gestão; a recepção conta às cegas, D-099: caixa-cego.e2e.js),
 // conferência do dinheiro contado e ausência do card para o profissional.
 // Requer: node backend/scripts/dev-memory-api.js (seed padrão) + PWA em :5599.
 // Uso: NODE_PATH=$(npm root -g) node backend/tests/e2e/caixa.e2e.js  (portas: E2E_WEB / E2E_API)
 const { chromium } = require('playwright');
+const { abrirFolha } = require('./navegacao');
 const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
 const API = process.env.E2E_API || 'http://127.0.0.1:3399';
 const BASE = `${WEB}/index.html?apiBase=${API}/api`;
@@ -29,12 +30,14 @@ async function entrar(b, email) {
   console.log('CHECKOUTS:', c1.ok, c2.ok, '| caixa_movimentos:', (await db('caixa_movimentos')).length);
 
   const b = await chromium.launch();
-  const p = await entrar(b, 'recepcao@dev.local');
+  const p = await entrar(b, 'admin@dev.local');
   const errs = [];
   p.on('pageerror', e => errs.push(e.message));
-  await p.click('#navDashboard'); await p.click('#dobraCaixa > summary'); await p.waitForTimeout(800);
-  if (await p.inputValue('#caixaData') !== hojeSP) { await p.fill('#caixaData', hojeSP); await p.dispatchEvent('#caixaData', 'change'); await p.waitForTimeout(600); }
-  console.log('CARD VISÍVEL:', await p.isVisible('#cardCaixa'), '| dia:', await p.inputValue('#caixaData'));
+  await p.click('#navDashboard'); await abrirFolha(p, 'caixa'); await p.waitForTimeout(800);
+  // D-088: o dia vem do seletor de período, que começa em "Hoje".
+  const resumoDia = (await p.textContent('#caixaPeriodo .per-resumo')).trim();
+  if (resumoDia !== hojeSP.slice(8, 10) + '/' + hojeSP.slice(5, 7)) throw new Error(`o caixa deveria abrir em hoje, abriu em ${resumoDia}`);
+  console.log('CARD VISÍVEL:', await p.isVisible('#cardCaixa'), '| dia:', resumoDia);
   console.log('RESUMO:', await p.textContent('#caixaQtd'), '|', await p.textContent('#caixaBruto'), '| esperado:', await p.textContent('#caixaEsperado'));
   await p.fill('#caixaContado', '45,00'); await p.click('#btnConferirCaixa'); await p.waitForTimeout(600);
   console.log('CONFERÊNCIA:', (await p.textContent('#caixaDiferenca')).replace(/\s+/g, ' ').trim(), '| data-diferenca=', await p.getAttribute('#caixaDiferenca', 'data-diferenca'));

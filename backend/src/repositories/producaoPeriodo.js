@@ -26,21 +26,80 @@ async function agendamentosLongosAnteriores(repo, vespera, bufferMin = 0) {
   });
 }
 
-async function recibosForaDoPeriodo(repo, vinculos, foraPeriodo) {
-  // Em períodos com muitas etapas, primeiro verificar se existe um arquivo
-  // externo à janela. Uma loja nova costuma caber inteira na leitura original.
-  if (vinculos.length > 40) {
-    const limite = 50;
-    const amostra = await repo.list('comandos', { empresa_id: repo.empresaId }, {
-      campos: CAMPOS_COMANDA_PRODUCAO, foraPeriodo, limite, ordem: 'id'
-    });
-    if (amostra.length < limite) {
-      const agendas = new Set(vinculos.map(v => v.agendaId));
-      const comandas = new Set(vinculos.map(v => v.comandaId));
-      return amostra.filter(c => agendas.has(idAgendaDoRecibo(c)) || comandas.has(c.id));
-    }
-  }
+// D-097: os recibos fora do período saem de UMA leitura (só `id` e o vínculo do snapshot), com teto,
+// e o vínculo é resolvido em memória. A regra é a mesma da leitura em lotes (D-071), que fica como
+// caminho de reserva acima do teto (porLotesDeVinculo):
+// - cada lote de 40 vínculos pedia as comandas fora do período com o snapshot contendo o ID da agenda
+//   (`ilike *id*`, sem diferença de caixa) OU com a PK estável do checkout (`id in (...)`), em ordem de id;
+// - os lotes chegavam em sequência, e quem chama guarda a primeira cópia de cada comanda.
+// Aqui a mesma leitura, também em ordem de id, é filtrada por lote, na mesma ordem.
+const LOTE_VINCULOS = 40;
+// Teto da leitura única: 20 páginas de 1.000 linhas de ~110 bytes (cerca de 2,2 MB). Mutável só nos testes.
+const LIMITES = { teto: 20000 };
+const CAMPO_VINCULO = CAMPOS_COMANDA_PRODUCAO.split(',').find(c => c.startsWith('agendamento_checkout:'));
+const CAMPOS_VARREDURA = 'id,' + CAMPO_VINCULO;
+
+async function porLotesDeVinculo(repo, vinculos, foraPeriodo) {
   return porLotes(repo, 'comandos', CAMPOS_COMANDA_PRODUCAO, 'vinculosAgenda', vinculos, { foraPeriodo });
+}
+
+// Texto que `snapshot->request->raw->>agendamentoId` devolveria, a partir da projeção `->...::text`.
+// SQL NULL (campo ausente) e JSON null não casam com `ilike`.
+function textoDoVinculo(c) {
+  const projetado = c.agendamento_checkout;
+  if (projetado == null || projetado === 'null') return null;
+  return projetado.startsWith('"') ? JSON.parse(projetado) : projetado;
+}
+
+// Para cada comanda da leitura, os lotes que a teriam devolvido. A busca de substring vira consulta
+// a um Map: cada trecho do texto, do tamanho de algum ID pedido, é procurado no índice.
+function lotesPorComanda(vinculos) {
+  const porAgenda = new Map(), porComanda = new Map(), tamanhos = new Set();
+  const anotar = (mapa, chave, lote) => (mapa.get(chave) || mapa.set(chave, new Set()).get(chave)).add(lote);
+  vinculos.forEach((v, i) => {
+    const lote = Math.floor(i / LOTE_VINCULOS), chave = String(v.agendaId).toLowerCase();
+    anotar(porAgenda, chave, lote);
+    anotar(porComanda, v.comandaId, lote);
+    tamanhos.add(chave.length);
+  });
+  return c => {
+    const lotes = new Set(porComanda.get(c.id));
+    const texto = textoDoVinculo(c);
+    if (texto != null) {
+      const t = String(texto).toLowerCase();
+      for (const n of tamanhos) {
+        for (let i = 0; i + n <= t.length; i++) for (const l of porAgenda.get(t.slice(i, i + n)) || []) lotes.add(l);
+      }
+    }
+    return lotes;
+  };
+}
+
+async function recibosForaDoPeriodo(repo, vinculos, foraPeriodo) {
+  if (!vinculos.length) return [];
+  const lidas = await repo.list('comandos', { empresa_id: repo.empresaId }, {
+    campos: CAMPOS_VARREDURA, foraPeriodo, limite: LIMITES.teto + 1, ordem: 'id'
+  });
+  // Histórico maior que o teto: a leitura em lotes de antes, com o mesmo resultado e o custo antigo.
+  if (lidas.length > LIMITES.teto) return porLotesDeVinculo(repo, vinculos, foraPeriodo);
+
+  let escolhidas;
+  if (vinculos.length > LOTE_VINCULOS && lidas.length < 50) {
+    // Mesmo atalho de antes para loja com poucas comandas fora da janela: identidade exata.
+    const agendas = new Set(vinculos.map(v => v.agendaId));
+    const comandas = new Set(vinculos.map(v => v.comandaId));
+    escolhidas = lidas.filter(c => agendas.has(idAgendaDoRecibo(c)) || comandas.has(c.id));
+  } else {
+    const lotesDe = lotesPorComanda(vinculos);
+    const porLote = Array.from({ length: Math.ceil(vinculos.length / LOTE_VINCULOS) }, () => []);
+    for (const c of lidas) for (const l of lotesDe(c)) porLote[l].push(c);
+    escolhidas = porLote.flat();
+  }
+  if (!escolhidas.length) return [];
+  // As colunas completas só das comandas escolhidas, pela PK.
+  const ids = [...new Set(escolhidas.map(c => c.id))];
+  const completas = new Map((await porLotes(repo, 'comandos', CAMPOS_COMANDA_PRODUCAO, 'ids', ids, { foraPeriodo })).map(c => [c.id, c]));
+  return escolhidas.map(c => completas.get(c.id)).filter(Boolean);
 }
 
 async function carregarVinculosDeProducao(repo, agendamentos, comandos, inicio, fim, periodoCarregado = { inicio, fim }, bufferMin = 0) {
@@ -64,4 +123,4 @@ async function carregarVinculosDeProducao(repo, agendamentos, comandos, inicio, 
   return { agendamentos: [...porId.values()], comandos: [...porComanda.values()] };
 }
 
-module.exports = { carregarVinculosDeProducao, agendamentosLongosAnteriores };
+module.exports = { carregarVinculosDeProducao, agendamentosLongosAnteriores, LIMITES, CAMPOS_VARREDURA };

@@ -85,21 +85,22 @@ async function entrar(b, email, viewport = { width: 390, height: 844 }) {
     return { hora: s.dataset.time, top: rr.top, x: rr.left + rr.width / 2 };
   }, BRUNO);
   const alca = await r.evaluate(id => {
-    const bl = document.querySelector(`[data-ag-id="${id}"].ag-block`); const h = bl && bl.querySelector('.drag-handle');
-    if (!h) return null;
+    // D-081: o topo (14 px) agora é a alça de início; pega o card logo abaixo dela, no meio.
+    const bl = document.querySelector(`[data-ag-id="${id}"].ag-block`);
+    if (!bl) return null;
     bl.scrollIntoView({ block: 'center' });
-    const hb = h.getBoundingClientRect(); const bb = bl.getBoundingClientRect();
-    return { x: hb.left + hb.width / 2, y: hb.top + hb.height / 2, pega: hb.top + hb.height / 2 - bb.top };
+    const bb = bl.getBoundingClientRect();
+    return { x: bb.left + bb.width / 2, y: bb.top + 16, pega: 16 };
   }, naSemana2.id);
   if (!destino || !alca) { falhas.push('arraste: sem destino livre ou sem alça'); console.log('ARRASTE: sem destino/alça', JSON.stringify({ destino, alca })); }
   else {
     // A alça pode ter mudado de lugar com o scrollIntoView: mede de novo o destino.
     const d2 = await r.evaluate(([bruno, hora]) => { const s = document.querySelector(`.slot-vazio[data-prof="${bruno}"][data-time="${hora}"]`); const rr = s.getBoundingClientRect(); return { top: rr.top, x: rr.left + rr.width / 2 }; }, [BRUNO, destino.hora]);
-    const a2 = await r.evaluate(id => { const bl = document.querySelector(`[data-ag-id="${id}"].ag-block`); const h = bl.querySelector('.drag-handle'); const hb = h.getBoundingClientRect(); const bb = bl.getBoundingClientRect(); return { x: hb.left + hb.width / 2, y: hb.top + hb.height / 2, pega: hb.top + hb.height / 2 - bb.top }; }, naSemana2.id);
+    const a2 = await r.evaluate(id => { const bb = document.querySelector(`[data-ag-id="${id}"].ag-block`).getBoundingClientRect(); return { x: bb.left + bb.width / 2, y: bb.top + 16, pega: 16 }; }, naSemana2.id);
     await r.mouse.move(a2.x, a2.y); await r.mouse.down();
-    const yFinal = d2.top + a2.pega + 2; // topo do bloco 2 px abaixo da linha do horário
+    const yFinal = d2.top + a2.pega - 1; // topo do bloco 1 px acima da linha (arredonda para ela; o ponteiro fica dentro da coluna, não na borda da grade)
     for (let i = 1; i <= 8; i++) { await r.mouse.move(a2.x + (d2.x - a2.x) * i / 8, a2.y + (yFinal - a2.y) * i / 8); await r.waitForTimeout(30); }
-    const previa = await r.evaluate(() => { const h = document.querySelector('.drag-highlight'); return h ? h.textContent.trim() : null; });
+    const previa = await r.evaluate(() => { const h = document.querySelector('.drag-highlight .dh-ini'); return h ? h.textContent.trim() : null; });
     confere('prévia do arraste mostra o horário da linha (' + destino.hora + ')', previa === destino.hora, String(previa));
     await r.mouse.up();
     await r.waitForTimeout(1200);
@@ -125,20 +126,22 @@ async function entrar(b, email, viewport = { width: 390, height: 844 }) {
 
   // 4) Dia sem resposta.
   const diaFalho = await r.evaluate(() => document.querySelector('.day-pill.selected').dataset.day);
-  await r.route(`**/api/agenda?data=${diaFalho}`, route => route.abort());
+  await r.route(`**/api/agenda?data=${diaFalho}*`, route => route.abort());
   await r.click('#btnAgTentar').catch(() => {});
   await r.evaluate(() => document.getElementById('btnNextWeekMobile').click()); await r.waitForTimeout(800);
   await r.evaluate(() => document.getElementById('btnPrevWeekMobile').click()); await r.waitForTimeout(1500);
   await r.locator(`.day-pill[data-day="${diaFalho}"]`).click(); await r.waitForTimeout(800);
   confere('dia sem resposta: aviso de que os agendamentos não carregaram e nada parece livre', /agendamentos deste dia não carregaram/i.test(await r.textContent('#agStatus')) && await r.locator('#agendaGrid .slot-vazio:not(.incerto)').count() === 0);
-  await r.unroute(`**/api/agenda?data=${diaFalho}`);
+  await r.unroute(`**/api/agenda?data=${diaFalho}*`);
   console.log('RECEPÇÃO erros:', JSON.stringify(r.erros.filter(e => !/ERR_FAILED|net::/.test(e)))); falhas.push(...r.erros.filter(e => !/ERR_FAILED|net::/.test(e)));
 
   // 5) e 6) Três profissionais; filtro com quem foi desativado.
   const caio = (await (await fetch(`${API}/api/profissionais`, { method: 'POST', headers: adm, body: JSON.stringify({ nome: 'Caio Terceiro' }) })).json()).data;
   const g = await entrar(b, 'admin@dev.local');
-  const lado = await g.evaluate(() => { const c = document.getElementById('timelineContainer'); return { cols: document.querySelectorAll('.agenda-grid-col').length, cabe: c.scrollWidth <= c.clientWidth + 1 }; });
-  confere('três profissionais cabem no celular sem rolar de lado', lado.cols === 3 && lado.cabe, JSON.stringify(lado));
+  // D-080 (substitui a regra da D-055 de 3 colunas no celular): 2 por vez, o resto ao deslizar de lado.
+  const lado = await g.evaluate(() => { const c = document.getElementById('timelineContainer'); const h = document.querySelector('.agenda-grid-header').getBoundingClientRect().width;
+    return { cols: document.querySelectorAll('.agenda-grid-col').length, visiveis: Math.round((c.clientWidth - 44) / h), rola: c.scrollWidth > c.clientWidth + 1 }; });
+  confere('três profissionais: 2 por vez no celular, o terceiro ao deslizar', lado.cols === 3 && lado.visiveis === 2 && lado.rola, JSON.stringify(lado));
   await g.click('#btnAgProfs'); await g.click(`#agFiltroProfs [data-agf="${caio.id}"]`); await g.waitForTimeout(300);
   confere('filtro só com o Caio', JSON.stringify(await g.$$eval('.agenda-grid-col', cs => cs.map(c => c.dataset.profId))) === JSON.stringify([caio.id]));
   await fetch(`${API}/api/profissionais/${caio.id}`, { method: 'PATCH', headers: adm, body: JSON.stringify({ ativo: false }) });

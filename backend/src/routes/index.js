@@ -61,7 +61,7 @@ async function escalaMudouDepois(repo, { profissional, data, horario, duracaoMin
 }
 const { montarLembretes, normalizarWhatsapp } = require('../engines/ReminderEngine');
 const { env } = require('../config/env');
-const { createAppError } = require('../errors');
+const { createAppError, mapErrorForResponse, resumoErroParaLog } = require('../errors');
 const { InsightsService } = require('../services/InsightsService');
 const { RetentionService } = require('../services/RetentionService');
 
@@ -70,6 +70,7 @@ const { assertRefsDaEmpresa } = require('./estrutura');
 const { computeCotaParte } = require('../engines/insights/cotaParte');
 const { autoriaDe } = require('../middleware/auth');
 const { registrarEventoAgenda, montarHistorico } = require('../services/AgendaEventosService');
+const { marcadoresDoDia, pagosDoDia } = require('../engines/MarcadoresAgendaEngine');
 const { validateEstornoPayload } = require('../validators/estorno.validator');
 const { saldoDaComanda, diasEntre, PRAZO_DIAS } = require('../engines/EstornoEngine');
 const clock = require('../config/clock');
@@ -455,16 +456,55 @@ router.patch('/profissionais/:id/servicos/:servicoId/override', authorize('catal
   } catch (err) { next(err); }
 });
 
+// Lê, por lista de ids e em lotes de 100, só o que os ícones do card precisam (D-077).
+async function emLotes(ids, ler) {
+  const saida = [];
+  for (let i = 0; i < ids.length; i += 100) saida.push(...await ler(ids.slice(i, i + 100)));
+  return saida;
+}
+async function marcadoresDaAgenda(repo, agendamentos, verAssinatura) {
+  const clienteIds = [...new Set(agendamentos.map(a => a.cliente_id).filter(Boolean))];
+  const agendamentoIds = agendamentos.map(a => a.id);
+  const f = { empresa_id: repo.empresaId };
+  const [empresas, historico, comandas, eventos, assinaturas] = await Promise.all([
+    repo.list('empresas', { id: repo.empresaId }, { campos: 'id,regua_alerta_faltas,regua_sinal_faltas' }),
+    emLotes(clienteIds, l => repo.list('agendamentos', f, { clienteIds: l, campos: 'id,cliente_id,data,horario,status' })),
+    emLotes(clienteIds, l => repo.list('comandos', f, { clienteIds: l, campos: 'id,cliente_id,data,status' })),
+    emLotes(agendamentoIds, l => repo.list('agendamento_eventos', f, { agendamentoIds: l, campos: 'agendamento_id,tipo,payload' })),
+    verAssinatura ? emLotes(clienteIds, l => repo.list('assinaturas', f, { clienteIds: l })) : []
+  ]);
+  const assinaturaIds = new Set(assinaturas.map(a => a.id));
+  const [planos, cobrancas] = assinaturas.length ? await Promise.all([
+    repo.list('assinatura_planos', f),
+    repo.list('assinatura_cobrancas', f).then(r => r.filter(c => assinaturaIds.has(c.assinatura_id)))
+  ]) : [[], []];
+  return {
+    marcadores: marcadoresDoDia({
+      agendamentos, historico, comandas, eventos, assinaturas, planos, cobrancas,
+      empresa: empresas[0] || {}, hoje: agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data, verAssinatura
+    }),
+    pagos: pagosDoDia({ agendamentos, eventos })
+  };
+}
+
 router.get('/agenda', authorize('agenda:ver'), async (req, res, next) => {
   try {
     const filters = { empresa_id: req.auth.empresa_id };
     if (req.query.data) filters.data = req.query.data;
     if (req.authz.own) filters.profissional_id = req.authz.profissionalId;
-    const lista = await new SupabaseRepository(req.auth.empresa_id).list('agendamentos', filters);
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    const lista = await repo.list('agendamentos', filters);
     // Observações (texto livre, pode ter contato do cliente) dos horários de colegas só para
     // quem vê contato de clientes; as do próprio profissional continuam (Red Team D-032).
     const proprio = req.auth.profissional_id || null;
-    res.json({ ok: true, data: pode(req.auth, 'clientes:contato') ? lista : lista.map(a => (a.profissional_id === proprio ? a : { ...a, observacoes: undefined })) });
+    let data = pode(req.auth, 'clientes:contato') ? lista : lista.map(a => (a.profissional_id === proprio ? a : { ...a, observacoes: undefined }));
+    // Ícones do card (D-077): só a pedido da tela e só com o dia informado, para não pesar
+    // em quem lê a agenda inteira. Assinatura só para quem pode ver assinaturas.
+    if (req.query.marcadores === '1' && req.query.data && data.length) {
+      const { marcadores, pagos } = await marcadoresDaAgenda(repo, data, pode(req.auth, 'assinatura:ver'));
+      data = data.map(a => ({ ...a, marcadores: marcadores[a.id] || [], pago: pagos.has(a.id) }));
+    }
+    res.json({ ok: true, data });
   } catch (err) { next(err); }
 });
 
@@ -528,9 +568,13 @@ router.get('/agenda/slots', authorize('agenda:ver'), async (req, res, next) => {
       servicosAtivos: servicos.filter(s => s.ativo !== false),
       agendamentos,
       duracaoMin: query.duracaoMin,
-      agora: agoraNoFuso(env.APP_TIMEZONE, clock.agora())
+      agora: agoraNoFuso(env.APP_TIMEZONE, clock.agora()),
+      // D-079: a recepção e o profissional usam a mesma grade do link (D-069): de cada janela livre,
+      // em passos da duração efetiva. A grade do salão + bordas deixou de aparecer na lista. Horário
+      // digitado à mão continua aceito no POST, que revalida conflito e escala.
+      gradePorDuracao: true
     });
-    // Política de sugestão (D-054): marca `sugerido`; a recepção ainda vê e escolhe qualquer livre.
+    // Política de sugestão (D-054): marca `sugerido` dentro da grade; "Ver todos" mostra a grade inteira.
     res.json({ ok: true, data: { ...result, slots: aplicarPolitica(result.slots, result.politica, 'recepcao'), profissionalId: profissional.id, servicoId: servico.id } });
   } catch (err) { next(err); }
 });
@@ -690,7 +734,7 @@ router.patch('/agenda/:id/status', authorizePor(permissaoDoStatus, 'agenda:atend
     if (reagendamento.novoServicoId) servico = await requireActiveEntity(repo, 'servicos', novoServicoId, 'Serviço', 'SERVICE_NOT_FOUND');
     const profNovo = await requireActiveEntity(repo, 'profissionais', novoProfissionalId, 'Profissional', 'PROFESSIONAL_NOT_FOUND');
 
-    const duracaoMinNovo = servico ? (servico.duracao_min || original.duracao_min) : original.duracao_min;
+    const duracaoMinNovo = reagendamento.novaDuracaoMin || (servico ? (servico.duracao_min || original.duracao_min) : original.duracao_min);
     const dispVersaoRe = await repo.versaoDisponibilidade().catch(() => null); // D-058: antes de conferir
     const foraRe = await assertDentroDaDisponibilidade(req, repo, { profissional: profNovo, data: reagendamento.novaData, horario: reagendamento.novoHorario, duracaoMin: duracaoMinNovo, forcar: reagendamento.foraDaDisponibilidade });
     // Regras da agenda só quando o dia muda (trocar serviço ou hora no mesmo dia não cria horário novo para o cliente).
@@ -1127,17 +1171,40 @@ async function carregarLedgerDasComandas(repo, ids) {
   return { itens, pagamentos, estornos, estornoItens, estornoPagamentos };
 }
 
+// Período das Comandas (D-082): um dia (`data`, como antes) ou de `inicio` a `fim`, até 92 dias.
+const MAX_DIAS_PERIODO = 92;
+function periodoDaQuery(query, hoje) {
+  if (query.inicio === undefined && query.fim === undefined) {
+    const data = validarDataQuery(query.data, hoje);
+    return { inicio: data, fim: data };
+  }
+  if (query.inicio === undefined || query.inicio === '') throw createAppError('INVALID_DATE', 'inicio é obrigatório com fim.', 422, { field: 'inicio' });
+  const inicio = validarDataQuery(query.inicio, hoje);
+  const fim = validarDataQuery(query.fim, inicio);
+  if (fim < inicio) throw createAppError('INVALID_RANGE', 'fim deve ser igual ou posterior a inicio.', 422, { inicio, fim });
+  if (diasEntre(inicio, fim) + 1 > MAX_DIAS_PERIODO) throw createAppError('RANGE_TOO_LONG', `Escolha um período de até ${MAX_DIAS_PERIODO} dias.`, 422, { maxDias: MAX_DIAS_PERIODO });
+  return { inicio, fim };
+}
+
 router.get('/comandas', authorize('comanda:historico'), async (req, res, next) => {
   try {
     const hoje = agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data;
-    const data = validarDataQuery(req.query.data, hoje);
+    const { inicio, fim } = periodoDaQuery(req.query, hoje);
     const repo = new SupabaseRepository(req.auth.empresa_id);
-    const comandos = await repo.list('comandos', { empresa_id: repo.empresaId, data });
+    const comandos = inicio === fim
+      ? await repo.list('comandos', { empresa_id: repo.empresaId, data: inicio })
+      : await repo.list('comandos', { empresa_id: repo.empresaId }, { inicio, fim });
     const [ledger, clientes] = await Promise.all([carregarLedgerDasComandas(repo, comandos.map(c => c.id)), repo.list('clientes', { empresa_id: repo.empresaId })]);
     const nomes = new Map(clientes.map(c => [c.id, c.nome]));
     const lista = comandos.map(c => comandaComSaldo(c, ledger, hoje, nomes))
-      .sort((a, b) => String(b.hora || '').localeCompare(String(a.hora || '')));
-    res.json({ ok: true, data: { data, hoje, prazoDias: PRAZO_DIAS, comandas: lista } });
+      .sort((a, b) => `${b.data} ${b.hora || ''}`.localeCompare(`${a.data} ${a.hora || ''}`));
+    // Resumo do período, do servidor: o recebido nas vendas e, à parte, o devolvido em estornos delas.
+    const resumo = {
+      comandas: lista.length,
+      recebidoCentavos: lista.reduce((s, c) => s + c.totalRecebidoCentavos, 0),
+      estornadoCentavos: lista.reduce((s, c) => s + c.estornos.reduce((t, e) => t + Number(e.reembolsoCentavos || 0), 0), 0)
+    };
+    res.json({ ok: true, data: { data: inicio, inicio, fim, hoje, prazoDias: PRAZO_DIAS, comandas: lista, resumo } });
   } catch (err) { next(err); }
 });
 
@@ -1185,8 +1252,9 @@ router.post('/comandas/:id/estorno', authorize('comanda:estornar'), async (req, 
 
 // F1 Insights — read-only, serão cacheáveis depois
 // Período dos insights: padrão = hoje NO FUSO DA EMPRESA (antes: data UTC, que
-// das 21h às 24h de Brasília já era "amanhã"). Datas reais, de <= ate, até 366 dias.
-const INSIGHTS_PERIODO_MAX_DIAS = 366;
+// das 21h às 24h de Brasília já era "amanhã"). Datas reais, de <= ate, até 92 dias (D-100: a mesma regra e o mesmo erro
+// RANGE_TOO_LONG/422 das Comandas e do caixa; o seletor da tela já limita a 92).
+const INSIGHTS_PERIODO_MAX_DIAS = 92;
 function periodoInsights(query) {
   const { data: hoje, minuto: minutoAtual } = agoraNoFuso(env.APP_TIMEZONE, clock.agora());
   const from = query.from === undefined || query.from === '' ? hoje : String(query.from);
@@ -1195,7 +1263,7 @@ function periodoInsights(query) {
   if (!valida(from) || !valida(to)) throw createAppError('INVALID_DATES', 'Datas devem estar em formato YYYY-MM-DD', 400);
   if (from > to) throw createAppError('INVALID_DATES', 'from não pode ser depois de to.', 400);
   if ((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 864e5 + 1 > INSIGHTS_PERIODO_MAX_DIAS) {
-    throw createAppError('INVALID_DATES', `Período máximo de ${INSIGHTS_PERIODO_MAX_DIAS} dias.`, 400);
+    throw createAppError('RANGE_TOO_LONG', `Escolha um período de até ${INSIGHTS_PERIODO_MAX_DIAS} dias.`, 422, { maxDias: INSIGHTS_PERIODO_MAX_DIAS });
   }
   return { from, to, hoje, minutoAtual };
 }
@@ -1238,6 +1306,53 @@ router.get('/insights/retention', authorize('painel:operacional'), async (req, r
       contato: pode(req.auth, 'clientes:contato')
     });
     res.json({ ok: true, data });
+  } catch (err) { next(err); }
+});
+
+// Oportunidades de hoje (D-090): recompra vencida de quem vem hoje e atrasados sem horário. Só leitura.
+// Preço e soma só com painel:financeiro; WhatsApp só com clientes:contato; tenant só de req.auth.
+router.get('/insights/oportunidades', authorize('painel:operacional'), async (req, res, next) => {
+  try {
+    const service = new RetentionService(req.auth.empresa_id);
+    const data = await service.loadOportunidadesHoje({
+      financeiro: pode(req.auth, 'painel:financeiro'),
+      contato: pode(req.auth, 'clientes:contato')
+    });
+    res.json({ ok: true, data });
+  } catch (err) { next(err); }
+});
+
+// Resumo do Painel (D-096): a face Clientes e "Precisa de você" num JSON só, com a retenção lida e calculada
+// UMA vez (antes, /insights/oportunidades recalculava a retenção inteira). Cada parte é o MESMO JSON da rota
+// de detalhe (GET /insights/retention e GET /insights/oportunidades), pelos mesmos motores e com as mesmas
+// permissões: preço, soma, valor e segmentos só com painel:financeiro; WhatsApp só com clientes:contato.
+// Tenant só de req.auth. Uma parte que falha não derruba a outra: vem { ok: false, error } no lugar dela.
+// Ocupação, Cockpit, composição, ritmo e caixa seguem nas rotas próprias (dependem do período ou de outra
+// permissão e não repetem conta com a retenção).
+function parteComErro(req, err) {
+  const { statusCode, body } = mapErrorForResponse(err);
+  if (statusCode >= 500) {
+    console.error(`[${statusCode}] req=${req.id} ${req.method} ${req.path} (parte do resumo) ${resumoErroParaLog(err)}`);
+    body.error.requestId = req.id;
+  }
+  return body;
+}
+
+router.get('/painel/resumo', authorize('painel:operacional'), async (req, res, next) => {
+  try {
+    const service = new RetentionService(req.auth.empresa_id);
+    const flags = { financeiro: pode(req.auth, 'painel:financeiro'), contato: pode(req.auth, 'clientes:contato') };
+    let retencao; let oportunidades;
+    try {
+      const partes = await service.loadClientesDoPainel(flags);
+      retencao = { ok: true, data: partes.retencao };
+      oportunidades = partes.erroOportunidades ? parteComErro(req, partes.erroOportunidades) : { ok: true, data: partes.oportunidades };
+    } catch (err) {
+      // A leitura da retenção é a base das duas partes: sem ela, as duas dizem o mesmo motivo.
+      retencao = parteComErro(req, err);
+      oportunidades = retencao;
+    }
+    res.json({ ok: true, data: { retencao, oportunidades } });
   } catch (err) { next(err); }
 });
 

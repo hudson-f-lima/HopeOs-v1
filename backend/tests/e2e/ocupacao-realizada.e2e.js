@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { chromium } = require('playwright');
-const { sairDaConta } = require('./navegacao');
+const { sairDaConta, abrirFolha, fecharFolhas } = require('./navegacao');
 
 const base = process.env.E2E_BASE || 'http://127.0.0.1:5599/index.html?apiBase=http://127.0.0.1:3399/api';
 const api = new URL(base).searchParams.get('apiBase');
@@ -97,9 +97,12 @@ async function legado(route, reduzir) {
       await page.click('#navDashboard');
       assert.equal((await dadoDaResposta(respostaAgenda)).realizada.minutosRealizados, 90,
         'A consulta da agenda não depende dos pagamentos e repasses.');
+      // D-093: pagamentos e repasses são detalhe da folha Dinheiro; a abertura do Painel não os consulta.
+      assert.equal(leiturasRepasses, 0);
     } finally {
       liberarRepasses();
     }
+    await abrirFolha(page, 'dinheiro');
     await respostaRepasses;
     await page.unroute(recursoRepasses);
     assert.equal(leiturasRepasses, 1);
@@ -116,21 +119,24 @@ async function legado(route, reduzir) {
     await page.keyboard.press('Enter');
     assert.equal(await detalhe.evaluate(n => n.open), true);
     assert.equal(await resumo.evaluate(n => n === document.activeElement), true);
-    assert.ok((await resumo.boundingBox()).height >= 44);
+    // Mesma conta do dashboard (D-089): a posição fracionária na folha mede 43,99998px; arredonda em centésimos.
+    const alturaResumo = (await resumo.boundingBox()).height;
+    assert.ok(Math.round(alturaResumo * 100) / 100 >= 44, `resumo com ${alturaResumo}px`);
     assert.equal(await detalheLinha(detalhe, 'Preenchimento realizado da grade').innerText(), '100%');
     assert.equal(await detalheLinha(detalhe, 'Após o expediente').innerText(), '15 min');
     assert.equal(await detalheLinha(detalhe, 'Sobreposição de serviços').innerText(), '15 min');
-    assert.match(await detalhe.innerText(), /escala atual foi aplicada/i);
+    // D-107: sem histórico de escalas cobrindo as datas, a tela avisa que usou a escala mais antiga conhecida.
+    assert.match(await detalhe.innerText(), /anterior ao histórico de escalas/i);
     await page.keyboard.press('Enter');
     assert.equal(await detalhe.evaluate(n => n.open), false);
 
-    const analises = page.locator('#dobraIndicadores > summary');
-    await analises.click();
     await esperarTexto(ticketMargem(page), 'Sem comandas válidas');
+    await abrirFolha(page, 'agenda');
     await page.locator('#dbOccupancyWidget').getByText('150%', { exact: true }).waitFor();
     if (diaUTC.getUTCDay() !== 0) {
       await page.locator('#dbOccupancyWidget').getByText('Ocupação prevista', { exact: true }).waitFor();
     }
+    await abrirFolha(page, 'dinheiro');
     const abrir = page.locator('#btnAbrirDesempenho');
     await abrir.focus();
     await page.keyboard.press('Enter');
@@ -148,8 +154,10 @@ async function legado(route, reduzir) {
       id: randomUUID(), empresa_id: ana.empresa_id, cliente_id: cliente.id, data: hoje,
       status: 'fechado', itens_liquidos_centavos: 0, total_recebido_centavos: 0, receita_empresa_centavos: 0
     }]);
+    await fecharFolhas(page);
     await page.click('#navAgenda');
     await page.click('#navDashboard');
+    await abrirFolha(page, 'dinheiro');
     await valorDoCartao(page, '50%');
     await cartao(page).locator('summary').click();
     assert.equal(await detalheLinha(detalhe, 'Sobreposição de serviços').innerText(), '15 min');
@@ -162,8 +170,10 @@ async function legado(route, reduzir) {
 
     // Sem expediente, os 90 minutos de produção continuam presentes.
     await semear('disponibilidade_excecoes', [excecao(ana, 'ausencia', hoje, hoje)]);
+    await fecharFolhas(page);
     await page.click('#navAgenda');
     await page.click('#navDashboard');
+    await abrirFolha(page, 'dinheiro');
     await valorDoCartao(page, 'Sem escala para calcular');
     assert.match(await cartao(page).innerText(), /90 min em serviços para 0 min disponíveis/);
     await cartao(page).locator('summary').click();
@@ -171,6 +181,7 @@ async function legado(route, reduzir) {
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'sem rolagem horizontal');
 
     // Mesma sessão de navegador, agora na recepção, sem consultas nem payloads financeiros.
+    await fecharFolhas(page);
     await sairDaConta(page);
     await page.waitForSelector('#loginScreen:not(.hidden)');
     const requisicoes = [];
@@ -180,8 +191,11 @@ async function legado(route, reduzir) {
     await page.click('#navDashboard');
     const operacional = await respostaOperacional;
     assert.equal((await dadoDaResposta(operacional)).realizada.minutosRealizados, 90);
-    await page.click('#dobraIndicadores > summary');
-    await page.locator('#dbOccupancyWidget b').filter({ hasText: /^Sem escala para calcular$/ }).waitFor();
+    await abrirFolha(page, 'agenda');
+    // A linha da ocupação realizada (D-087): numa sexta, a "Ocupação prevista" (resto da semana, sábado sem
+    // escala no seed) também mostra "Sem escala para calcular", e procurar em qualquer <b> achava dois.
+    await page.locator('#dbOccupancyWidget .row', { has: page.locator('strong', { hasText: 'Ocupação realizada' }) })
+      .locator('b').filter({ hasText: /^Sem escala para calcular$/ }).waitFor();
     assert.ok(!requisicoes.includes('/api/dashboard'), 'A recepção já recebe a ocupação pela consulta operacional.');
     const headers = { authorization: await operacional.request().headerValue('authorization') };
     const empresa = await operacional.request().headerValue('x-empresa-id');
@@ -215,10 +229,12 @@ async function legado(route, reduzir) {
     await antiga.goto(base);
     await entrar(antiga, 'admin@dev.local');
     await antiga.click('#navDashboard');
+    await abrirFolha(antiga, 'dinheiro');
     await valorDoCartao(antiga, 'Em atualização');
     assert.equal(await cartao(antiga).locator('details').count(), 0);
-    await antiga.click('#dobraIndicadores > summary');
+    await abrirFolha(antiga, 'agenda');
     await antiga.locator('#dbOccupancyWidget').getByText('Dados de ocupação em atualização.').waitFor();
+    await abrirFolha(antiga, 'dinheiro');
     await antiga.click('#btnAbrirDesempenho');
     await esperarTexto(antiga.locator('#desempenhoOcupacao'), 'Em atualização');
     assert.equal(await antiga.locator('#desempenhoFiltro').isVisible(), false);

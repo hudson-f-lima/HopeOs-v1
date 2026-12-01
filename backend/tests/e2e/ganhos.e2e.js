@@ -3,6 +3,7 @@
 // Requer: node backend/scripts/dev-memory-api.js (seed padrão) + PWA em :5599.
 const fs = require('fs');
 const { chromium } = require('playwright');
+const { abrirFolha } = require('./navegacao');
 const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
 const API = process.env.E2E_API || 'http://127.0.0.1:3399';
 const BASE = `${WEB}/index.html?apiBase=${API}/api`;
@@ -45,6 +46,22 @@ async function entrar(b, email) {
   confere('profissional: sem seletor de profissional', !(await prof.isVisible('#ganhosProfissional')));
   const totalProf = Number(await prof.getAttribute('#ganhosTotal', 'data-total'));
   confere('profissional: total = comissão + gorjeta dela', totalProf === esperadoAna && esperadoAna > 0, `tela ${totalProf} × banco ${esperadoAna}`);
+  // D-095: lista por linha, 3 meses e etapas; as linhas do ganho somam o total e a gorjeta é a dela.
+  const linhasProf = await prof.$$eval('#ganhosLinhas [data-linha]', ls => ls.map(l => [l.dataset.linha, Number(l.dataset.valor)]));
+  confere('profissional: linhas por linha somam o total', linhasProf.length >= 2 && linhasProf.reduce((t, [, v]) => t + v, 0) === totalProf, JSON.stringify(linhasProf));
+  const gorjetaAna = gorjetas.filter(g => g.profissional_id === ana.id).reduce((t, g) => t + g.valor_liquido_centavos, 0);
+  confere('profissional: linha de gorjetas = gorjeta líquida dela', (linhasProf.find(([c]) => c === 'gorjetas') || [])[1] === gorjetaAna && gorjetaAna > 0, JSON.stringify(linhasProf));
+  // A comissão de serviço do seed pode ser 0 (regra da comissão do dev); o que vale é bater com o banco.
+  const comissaoServicoAna = itens.filter(i => i.profissional_id === ana.id && i.tipo === 'servico').reduce((s, i) => s + i.comissao_centavos, 0);
+  confere('profissional: linha de serviços = comissão de serviço dela no banco', (linhasProf.find(([c]) => c === 'servicos') || [])[1] === comissaoServicoAna, `tela ${JSON.stringify(linhasProf)} × banco ${comissaoServicoAna}`);
+  // D-106: extrato do mês, uma linha por lançamento; a soma é o total e a gorjeta aparece como lançamento.
+  await prof.click('#ganhosExtrato summary');
+  const extrato = await prof.$$eval('#ganhosExtrato [data-extrato-tipo]', ls => ls.map(l => [l.dataset.extratoTipo, Number(l.dataset.valor)]));
+  confere('profissional: extrato do mês soma o total', extrato.length >= 2 && extrato.reduce((t, [, v]) => t + v, 0) === totalProf, JSON.stringify(extrato));
+  confere('profissional: extrato tem a gorjeta como lançamento próprio', extrato.filter(([t]) => t === 'gorjeta').reduce((t, [, v]) => t + v, 0) === gorjetaAna);
+  confere('profissional: 3 meses de evolução', await prof.locator('#ganhosEvolucao [data-mes]').count() === 3);
+  confere('profissional: etapas Em aberto e Pago, sem Nota nem Pix', await prof.locator('#ganhosEtapas [data-etapa]').count() === 2 && !/\b(Pix|Nota)\b/.test(await prof.textContent('#ganhosResultado')));
+  confere('profissional: sem mês anterior não mostra variação', await prof.locator('#ganhosLinhas .gl-var').count() === 0);
   confere('profissional: não vê botão do contador', !(await prof.isVisible('#btnExportarContador')));
   await prof.locator('#tab-metas').screenshot({ path: require('path').join(require('os').tmpdir(), 'hopeos-ganhos.png') });
   console.log('PROFISSIONAL erros:', JSON.stringify(prof.erros));
@@ -63,7 +80,9 @@ async function entrar(b, email) {
   await admin.selectOption('#ganhosProfissional', outro.id); await admin.waitForSelector('#ganhosTotal');
   const totalOutro = Number(await admin.getAttribute('#ganhosTotal', 'data-total'));
   confere('admin: ganhos do profissional escolhido', totalOutro === esperadoOutro && esperadoOutro > 0 && esperadoOutro !== esperadoAna, `tela ${totalOutro} × banco ${esperadoOutro}`);
-  await admin.click('#navDashboard'); await admin.click('#dobraIndicadores > summary'); await admin.waitForSelector('#dbCotaPartePanel:not(.hidden)', { timeout: 10000 });
+  const linhasAdmin = await admin.$$eval('#ganhosLinhas [data-linha]', ls => ls.reduce((t, l) => t + Number(l.dataset.valor), 0));
+  confere('admin: linhas do profissional escolhido somam o total', linhasAdmin === totalOutro, `${linhasAdmin} × ${totalOutro}`);
+  await admin.click('#navDashboard'); await abrirFolha(admin, 'dinheiro'); await admin.waitForSelector('#dbCotaPartePanel:not(.hidden)', { timeout: 10000 });
   const [download] = await Promise.all([admin.waitForEvent('download', { timeout: 10000 }), admin.click('#btnExportarContador')]);
   const csv = fs.readFileSync(await download.path(), 'utf8');
   const linhas = csv.trim().split('\r\n');

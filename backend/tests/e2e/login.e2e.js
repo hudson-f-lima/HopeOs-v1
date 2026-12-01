@@ -202,11 +202,11 @@ async function validarStorageIndisponivel(browser) {
     const recepcao = await entrar(browser, 'recepcao@dev.local');
     await conferirPapel(recepcao, 'Recepção Dev · Recepção');
     await recepcao.click('#navDashboard');
-    const resumo = recepcao.locator('#dobraIndicadores:not([open]) > summary');
-    if (await resumo.count()) await resumo.click();
+    // D-089: os blocos financeiros ficam na folha Dinheiro, cujo cartão a recepção não vê.
     for (const id of ['dbMarginWidget', 'dbMoneyWidget']) {
-      await esperarTexto(recepcao, `#${id} .widget-restrito`, 'Disponível para administração e gestão.');
+      await recepcao.locator(`#${id} .widget-restrito`).filter({ hasText: 'Disponível para administração e gestão.' }).waitFor({ state: 'attached' });
     }
+    assert.equal(await recepcao.isVisible('#bentoDinheiro'), false, 'a recepção não vê o cartão Dinheiro');
     await recepcao.screenshot({ path: path.join(tmpdir(), 'hopeos-recep.png') });
     await recepcao.context().close();
 

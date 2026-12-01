@@ -28,7 +28,7 @@ Este arquivo é só índice. O estado operacional está em [`PROJECT_STATE.md`](
 ## 4. Runbooks
 - [`RUNBOOK_MIGRATION_007.md`](RUNBOOK_MIGRATION_007.md): 007 já aplicada; mantém a verificação (§4) e a limpeza de dados (§4.1).
 - [`RUNBOOK_BACKUP.md`](RUNBOOK_BACKUP.md): backup e teste de restauração; a rotina diária está adiada pelo dono.
-- Skills em [`../.claude/skills/`](../.claude/skills/): `steward` (como trabalhar), `completar-lacuna`, `red-team`, `deploy-producao`, `auditoria-estado`, `avaliar-proposta`, `integracao-futura`, `usabilidade-pwa`, `agendamento-inteligente`.
+- Skills em [`../.claude/skills/`](../.claude/skills/): `steward` (como trabalhar), `completar-lacuna`, `red-team`, `deploy-producao`, `auditoria-estado`, `avaliar-proposta`, `integracao-futura`, `usabilidade-pwa`, `agendamento-inteligente`, `agenda-cards` (grade, cards e arraste da agenda), `fechar-pendencias` (triar e ordenar o que está em aberto).
 
 ## 5. Planejamento e análises (novembro de 2026)
 SQL dentro destes documentos é **DRAFT ONLY**: o schema real está em `supabase/migrations/`. O status de cada um está no cabeçalho do próprio documento.
@@ -36,6 +36,9 @@ SQL dentro destes documentos é **DRAFT ONLY**: o schema real está em `supabase
 | Documento | Situação registrada |
 |---|---|
 | [`planning/APP_CLIENTE_ARQUITETURA.md`](planning/APP_CLIENTE_ARQUITETURA.md) | Proposta de produto de 25/11, com organograma, contratos, critérios de aceite e protótipo simulado |
+| [`planning/kortex6-p0/P0_INVENTARIO.md`](planning/kortex6-p0/P0_INVENTARIO.md) | KortexOS 6.0, fase P0 (29/11): baseline, inventário com evidência, 119 testes de caracterização, decisões bloqueantes do dono e roadmap reavaliado |
+| [`planning/PAINEL_RADAR_PACE_ANALISE.md`](planning/PAINEL_RADAR_PACE_ANALISE.md) | Painel por intenção e referências "Radar & Pace" (29/11): situação real, Red Team e especificação aprovada das D-089 a D-095 |
+| [`planning/AGENDA_CARDS_ETAPA4.md`](planning/AGENDA_CARDS_ETAPA4.md) | Cards etapa 4 (26/11): legenda, estrelas, "$" do pago, alças de cima e de baixo, passo do arraste; ideias de baixo esforço cognitivo; decisões do dono pendentes |
 | [`planning/INTELLIGENCE_DASHBOARD.md`](planning/INTELLIGENCE_DASHBOARD.md) | D-072: inventário, arquitetura, seleção de gráficos e critérios de validação |
 | [`planning/BLUEPRINT_MASTER_V2_ANALISE.md`](planning/BLUEPRINT_MASTER_V2_ANALISE.md) | Ondas 1 e 2 feitas (D-062, D-063); decisões da Onda 3 pendentes |
 | [`planning/CADASTROS_PROFUNDIDADE_ANALISE.md`](planning/CADASTROS_PROFUNDIDADE_ANALISE.md) | Análise; decisões do dono pendentes (ficha do cliente, leitura do AppBarber) |

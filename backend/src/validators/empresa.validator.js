@@ -7,7 +7,8 @@ const HORA = /^([01]\d|2[0-3]):[0-5]\d$/;
 const TEXTOS = ['nome', 'telefone', 'whatsapp', 'endereco', 'cidade'];
 const PERMITIDOS = [...TEXTOS, 'horarioPorDia', 'slotPadrao', 'intervaloAlmoco', 'almocoInicio', 'almocoFim',
   'cnpj', 'razaoSocial', 'salaoParceiro', 'bufferMin', 'reguaAlertaFaltas', 'reguaSinalFaltas', 'rankingVisivelEquipe', 'atendimentoEsperaMaxMin',
-  'cancelamentoPrazoMin', 'agendaJanelaDiasRecepcao', 'agendaMaxFuturosRecepcao', 'agendaIntervaloMinDias', 'agendaAtrasoAlertaMin', 'agendaPolitica'];
+  'cancelamentoPrazoMin', 'agendaJanelaDiasRecepcao', 'agendaMaxFuturosRecepcao', 'agendaIntervaloMinDias', 'agendaAtrasoAlertaMin', 'agendaPolitica',
+  'agendaUsaChegada', 'metasDiaCorte'];
 
 const invalido = (field, message) => createAppError('INVALID_FIELD', message, 422, { field });
 const minutos = h => Number(h.slice(0, 2)) * 60 + Number(h.slice(3));
@@ -87,6 +88,8 @@ function validateUpdateEmpresaPayload(payload = {}) {
   if (payload.salaoParceiro !== undefined) out.salao_parceiro = payload.salaoParceiro === true;
   // Ranking do mês visível para a equipe (D-019). Só liga com `true` explícito.
   if (payload.rankingVisivelEquipe !== undefined) out.ranking_visivel_equipe = payload.rankingVisivelEquipe === true;
+  // Dia de corte das metas (D-104, migration 030): depois dele, mudar a meta do mês pede motivo.
+  if (payload.metasDiaCorte !== undefined) out.metas_dia_corte = inteiro(payload.metasDiaCorte, 'metasDiaCorte', 1, 28);
   if (payload.bufferMin !== undefined) {
     const n = Number(payload.bufferMin);
     if (![0, 5, 10, 15].includes(n)) throw invalido('bufferMin', 'bufferMin deve ser 0, 5, 10 ou 15.');
@@ -109,6 +112,11 @@ function validateUpdateEmpresaPayload(payload = {}) {
   // Prazo de cancelamento único (D-049): o mesmo do link (016), da recepção e da confiabilidade.
   if (payload.cancelamentoPrazoMin !== undefined) out.online_cancelamento_prazo_min = inteiro(payload.cancelamentoPrazoMin, 'cancelamentoPrazoMin', 0, 10080);
   if (payload.agendaAtrasoAlertaMin !== undefined) out.agenda_atraso_alerta_min = inteiro(payload.agendaAtrasoAlertaMin, 'agendaAtrasoAlertaMin', 0, 240);
+  // "Cliente chegou" como opção do salão (028, D-084). Só true ou false: nada de "sim", 1 ou null.
+  if (payload.agendaUsaChegada !== undefined) {
+    if (typeof payload.agendaUsaChegada !== 'boolean') throw invalido('agendaUsaChegada', 'agendaUsaChegada deve ser true ou false.');
+    out.agenda_usa_chegada = payload.agendaUsaChegada;
+  }
   // Política de sugestão de horários (025, D-054). Vazio/null = sem política (como antes).
   if (payload.agendaPolitica !== undefined) {
     const v = payload.agendaPolitica === '' ? null : payload.agendaPolitica;

@@ -12,15 +12,50 @@ const dia = v => (v ? String(v).slice(0, 10) : '');
 const soma = (lista, campo) => lista.reduce((s, x) => s + (Number(x[campo]) || 0), 0);
 const dentro = (de, ate) => x => dia(x.data) >= de && dia(x.data) <= ate;
 
+// Parte do salão (D-101): o estorno sai pela base dos ITENS estornados ("valor − comissão" de cada item),
+// a mesma da cota-parte do contador (cotaParte.js) e do resumo do Painel (FinanceReadModel). O cabeçalho do
+// estorno grava também a taxa da gorjeta devolvida (EstornoEngine: itens + bruta − líquida): essa parcela
+// NÃO entra aqui; a ponte do Desempenho a mostra como linha explicada (R-08). Do lado da venda, o cabeçalho
+// da comanda é a soma dos itens por construção (FinanceEngine), então qualquer dos dois dá o mesmo número.
+function parteSalaoEstornadaDosItens(estornoItens, idsEstornos) {
+  return soma((estornoItens || []).filter(i => idsEstornos.has(i.estorno_id)), 'receita_empresa_centavos');
+}
+
 // Visão de caixa do período: vendas do período menos estornos feitos no período (de qualquer venda).
-function financeiroDoIntervalo({ comandos, estornos }, de, ate) {
+// receitaEmpresa (parte do salão) tira o estorno pelos itens estornados (D-101); sem `estornoItens` na
+// entrada, é null (D-065), nunca a conta antiga do cabeçalho.
+function financeiroDoIntervalo({ comandos, estornos, estornoItens }, de, ate) {
   const cs = (comandos || []).filter(isClosedCommand).filter(dentro(de, ate));
   const es = (estornos || []).filter(dentro(de, ate));
   const receita = soma(cs, 'itens_liquidos_centavos') - soma(es, 'itens_centavos');
-  const receitaEmpresa = soma(cs, 'receita_empresa_centavos') - soma(es, 'receita_empresa_centavos');
+  const receitaEmpresa = Array.isArray(estornoItens)
+    ? soma(cs, 'receita_empresa_centavos') - parteSalaoEstornadaDosItens(estornoItens, new Set(es.map(e => e.id)))
+    : null;
   const recebido = soma(cs, 'total_recebido_centavos') - soma(es, 'reembolso_centavos');
   const taxas = soma(cs, 'taxa_total_centavos');
   return { receita, receitaEmpresa, recebido, taxas, comandas: cs.length };
+}
+
+// Cascata financeira do período (D-070, D-101; fonte única desde a D-105): do faturamento à parte do salão.
+//   parte do salão = faturamento − comissões − taxas dos itens (salão) − custo dos produtos − diferença.
+// A parte do salão já é líquida de comissão, taxa e custo: quem usa esta cascata não deduz de novo (E05).
+// A taxa da gorjeta devolvida é linha explicada, fora da parte do salão (R-08); a das gorjetas vendidas é
+// paga pelo profissional. Com o ledger íntegro a diferença é zero; o que sobrar é "conferir", nunca custo.
+function cascataFinanceira({ comandos, estornos, estornoItens }, de, ate) {
+  const vendas = (comandos || []).filter(isClosedCommand).filter(dentro(de, ate));
+  const devolucoes = (estornos || []).filter(dentro(de, ate));
+  const { receita: faturamentoCentavos, receitaEmpresa: parteSalaoCentavos } = financeiroDoIntervalo({ comandos: vendas, estornos: devolucoes, estornoItens: estornoItens || [] }, de, ate);
+  const comissoesCentavos = soma(vendas, 'total_comissao_centavos') - soma(devolucoes, 'comissao_centavos');
+  const taxasItensCentavos = soma(vendas, 'taxa_servico_centavos');
+  const custoProdutosVendidosCentavos = soma(vendas, 'total_custo_produtos_centavos');
+  const diferencaConciliacaoCentavos = faturamentoCentavos - parteSalaoCentavos - comissoesCentavos - taxasItensCentavos - custoProdutosVendidosCentavos;
+  const taxaGorjetaEstornadaCentavos = devolucoes.reduce((s, e) =>
+    s + (Number(e.gorjeta_bruta_centavos) || 0) - (Number(e.gorjeta_liquida_centavos) || 0), 0);
+  return {
+    faturamentoCentavos, parteSalaoCentavos, comissoesCentavos, taxasItensCentavos, custoProdutosVendidosCentavos, diferencaConciliacaoCentavos,
+    taxaGorjetaEstornadaCentavos, outraDiferencaCentavos: diferencaConciliacaoCentavos,
+    taxaGorjetasVendasCentavos: soma(vendas, 'taxa_gorjeta_centavos'), recebidoCentavos: financeiroDoIntervalo({ comandos: vendas, estornos: devolucoes }, de, ate).recebido
+  };
 }
 
 // Ticket da coorte: só as vendas do período e os estornos DELAS. Estorno de venda de um período
@@ -42,4 +77,26 @@ function ticketDoPeriodo({ comandos, estornos }, de, ate) {
   };
 }
 
-module.exports = { financeiroDoIntervalo, ticketDoPeriodo, ocupacaoDoPeriodo, ocupacaoPorProfissionalDia, somarOcupacao };
+// Meta do salão (D-101): uma definição só, usada por /gamificacao/meta-salao, /cockpit e /cockpit/ritmo.
+//   meta      = soma das metas `faturamento` + `produtos` de TODOS os profissionais no mês (inativo incluído);
+//   realizado = receita do mês até `ate` (serviços + produtos), pela mesma conta do Cockpit (financeiroDoIntervalo);
+//   percentual com uma casa (como o Cockpit); sem bater a meta, no máximo 99,9 (99,95% não vira 100%); sem meta, null.
+// As metas individuais não mudam: `faturamento` mede serviços e `produtos` mede produtos (N-02).
+const TIPOS_META_SALAO = ['faturamento', 'produtos'];
+const ultimoDiaDoMes = mes => `${mes}-${String(new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 0)).getUTCDate()).padStart(2, '0')}`;
+function metaDoSalao({ metas, comandos, estornos }, mes, ate) {
+  const fim = ate && ate < ultimoDiaDoMes(mes) ? ate : ultimoDiaDoMes(mes);
+  const doMes = (metas || []).filter(m => m.mes === mes && TIPOS_META_SALAO.includes(m.tipo) && Number(m.valor_alvo) > 0);
+  const metaCentavos = soma(doMes, 'valor_alvo');
+  const realizadoCentavos = financeiroDoIntervalo({ comandos, estornos }, `${mes}-01`, fim).receita;
+  const temMetas = metaCentavos > 0;
+  const pct1 = temMetas ? Math.round((realizadoCentavos / metaCentavos) * 1000) / 10 : null;
+  return {
+    mes, temMetas, metaCentavos, realizadoCentavos,
+    percentual: temMetas ? (realizadoCentavos >= metaCentavos ? pct1 : Math.min(99.9, pct1)) : null,
+    reconhecida: temMetas && realizadoCentavos >= metaCentavos,
+    profissionaisComMeta: new Set(doMes.map(m => m.profissional_id)).size
+  };
+}
+
+module.exports = { financeiroDoIntervalo, cascataFinanceira, parteSalaoEstornadaDosItens, metaDoSalao, TIPOS_META_SALAO, ticketDoPeriodo, ocupacaoDoPeriodo, ocupacaoPorProfissionalDia, somarOcupacao };

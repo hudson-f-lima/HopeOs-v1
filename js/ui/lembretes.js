@@ -6,6 +6,7 @@
 import { api } from '../api.js';
 import { loadWeekAgenda } from '../state.js';
 import { addDays, escapeHtml, formatDDMM, showBanner, todayStr } from '../utils.js';
+import { criarSeletorPeriodo } from './periodo.js';
 
 const el = id => document.getElementById(id);
 const MOTIVO = { sem_whatsapp: 'Sem WhatsApp no cadastro', whatsapp_invalido: 'WhatsApp inválido no cadastro', sem_cliente: 'Sem cliente vinculado' };
@@ -78,15 +79,18 @@ async function abrirWhatsappComLink(ev, a) {
   if (janela) { janela.opener = null; janela.location.href = destino; } else location.href = destino;
 }
 
+// Dia dos lembretes (D-088, parte 3): Hoje, Amanhã ou um dia no calendário, com um toque.
+let seletor = null;
 export function abrirLembretes(data = addDays(todayStr(), 1)) {
   el('lembretesDialog').showModal();
+  if (!seletor && el('lembretesPeriodo')) seletor = criarSeletorPeriodo(el('lembretesPeriodo'), { tipo: 'dia', inicial: 'amanha', hoje: todayStr, aoMudar: p => carregar(p.inicio), rotulo: 'Dia dos lembretes' });
+  seletor?.definirPeriodo({ inicio: data, fim: data });
   carregar(data);
 }
 
 export function initLembretes() {
   el('btnAgendaLembretes')?.addEventListener('click', () => abrirLembretes());
   el('btnFecharLembretes')?.addEventListener('click', () => el('lembretesDialog').close());
-  el('lembretesData')?.addEventListener('change', ev => { if (ev.target.value) carregar(ev.target.value); });
   el('lembretesConteudo')?.addEventListener('click', ev => {
     const zap = ev.target.closest('[data-zap]');
     if (zap) return abrirWhatsappComLink(ev, zap);

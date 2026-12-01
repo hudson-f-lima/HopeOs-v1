@@ -144,6 +144,21 @@ test('A03 sem pagar desde 01/10: dois ciclos em aberto, suspensa pela tolerânci
   assert.strictEqual(campo(await request('POST', `/api/assinaturas/${a.id}/pagar`, { token: 'h.recep.a', body: { cicloInicio: '2026-10-01' } })), 'forma', 'sem forma');
 });
 
+test('A03b (D-098) o pagamento grava a regra do plano e a taxa da forma; editar o plano depois não muda a cobrança paga', async () => {
+  const pagas = db.assinatura_cobrancas.filter(c => c.assinatura_id === ids.cli2).sort((x, y) => x.ciclo_inicio.localeCompare(y.ciclo_inicio));
+  const regra = c => [c.forma, c.comissao_regra, c.comissao_percentual, c.comissao_fixa_centavos, c.taxa_pct, c.taxa_fixa_centavos, c.regra_origem, Boolean(c.regra_gravada_em)];
+  assert.deepStrictEqual(pagas.map(regra), [['dinheiro', 'rateio', 50, null, 0, 0, 'pagamento', true], ['pix', 'rateio', 50, null, 0, 0, 'pagamento', true]]);
+  const smart = db.assinatura_planos.find(p => p.id === SMART);
+  smart.comissao_percentual = 30;
+  try {
+    assert.deepStrictEqual(pagas.map(c => c.comissao_percentual), [50, 50], 'a edição do plano não toca a cobrança paga');
+    const { SupabaseRepository } = require('../src/repositories/SupabaseRepository');
+    await assert.rejects(new SupabaseRepository(A).updateScoped('assinatura_cobrancas', pagas[0].id, { comissao_percentual: 30 }), e => e.code === '55000');
+    await new SupabaseRepository(A).updateScoped('assinatura_cobrancas', pagas[0].id, { observacao: 'nota' });
+    assert.strictEqual(pagas[0].comissao_percentual, 50);
+  } finally { smart.comissao_percentual = 50; }
+});
+
 test('A04 dentro da tolerância: 4 dias de atraso = atrasada, ainda usa, com aviso', async () => {
   const r = await request('POST', '/api/assinaturas', { token: 'h.recep.a', body: { clienteId: CLI3, planoId: SMART, inicio: '2026-11-12' } });
   assert.deepStrictEqual([r.data.data.situacao.estado, r.data.data.situacao.podeUsar, r.data.data.situacao.maiorAtrasoDias], ['atrasada', true, 4]);

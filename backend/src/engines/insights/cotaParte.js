@@ -3,6 +3,9 @@
 // É apoio à contabilidade; o enquadramento jurídico depende de contrato e contador.
 // Estornos (D-013): descontados no mês DO ESTORNO, nunca no mês da comanda — a
 // cota-parte de um mês já fechado não muda depois.
+// O estorno do salão sai de parteSalaoEstornadaDosItens, a mesma função da parte do salão do Painel (D-101).
+const { parteSalaoEstornadaDosItens } = require('./metricasPeriodo');
+
 function computeCotaParte({ comandos, comandoItens, profissionais, mes, estornos = [], estornoItens = [] }) {
   const doMes = new Set((comandos || []).filter(c => String(c.data).startsWith(mes)).map(c => c.id));
   const nomes = new Map((profissionais || []).map(p => [p.id, p.nome]));
@@ -14,10 +17,9 @@ function computeCotaParte({ comandos, comandoItens, profissionais, mes, estornos
   for (const item of comandoItens || []) {
     if (!doMes.has(item.comando_id)) continue;
     const comissao = Number(item.comissao_centavos || 0);
-    const salao = Number(item.receita_empresa_centavos || 0);
     const valor = Number(item.valor_liquido_centavos || 0);
     bruto += valor;
-    cotaSalao += salao;
+    cotaSalao += Number(item.receita_empresa_centavos || 0);
     cotaProfissionais += comissao;
     if (item.profissional_id) {
       const atual = linhaDe(item.profissional_id);
@@ -36,7 +38,7 @@ function computeCotaParte({ comandos, comandoItens, profissionais, mes, estornos
     const valor = Number(ei.valor_liquido_centavos || 0);
     const comissao = Number(ei.comissao_centavos || 0);
     const salao = Number(ei.receita_empresa_centavos || 0);
-    bruto -= valor; cotaSalao -= salao; cotaProfissionais -= comissao;
+    bruto -= valor; cotaProfissionais -= comissao;
     est.valorCentavos += valor; est.cotaParteSalaoCentavos += salao; est.cotaParteProfissionaisCentavos += comissao;
     const original = itensPorId.get(ei.comando_item_id);
     if (original && original.profissional_id) {
@@ -46,6 +48,7 @@ function computeCotaParte({ comandos, comandoItens, profissionais, mes, estornos
       porProf.set(original.profissional_id, atual);
     }
   }
+  cotaSalao -= parteSalaoEstornadaDosItens(estornoItens, estornosDoMes);
   return {
     mes,
     comandas: doMes.size,

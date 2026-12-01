@@ -1113,3 +1113,1179 @@ Pedido do Platform Owner na missão Kortex Intelligence Dashboard. Implementaç�
 - **Risco principal:** dinheiro atravessando CNPJs. Uma assinatura multi paga numa unidade e usada em outra gera receita num CNPJ e serviço prestado por outro. **Antes de implementar:** regra de repasse entre unidades definida com o contador.
 - **Prática a seguir desde já (desenho, sem migration):** tabela nova de operação (agenda, comanda, caixa, assinatura e similares) deve prever `unidade_id`, mesmo vazio. Qualquer migration continua exigindo autorização do Platform Owner (028+).
 - **Pré-requisitos para começar:** decisão contábil sobre repasse entre CNPJs; validação jurídica do aviso de privacidade por unidade; autorização das migrations; plano de Red Team do isolamento por unidade.
+
+## D-075 — Cockpit: preenchimento da grade no cartão de ocupação realizada (sem migration)
+- **Pedido (pendência do PR #64):** o cartão mensal mostrava a ocupação realizada (ex.: 150%) sem o preenchimento da grade ao lado; o preenchimento só aparecia no detalhe. Pedido para os dois aparecerem juntos.
+- **Regra:** o cartão mensal ganha a linha "Preenchimento da grade: X%" logo abaixo da base em minutos. Nenhum cálculo novo: é o `preenchimentoGradePct` que o servidor já devolve em `ocupacaoMes`.
+- **Verificação:** E2E `cockpit` lê o cartão "Ocupação realizada" e confere a linha de preenchimento (cenário local: 10,4% realizada e 2,8% preenchida).
+- **Não muda:** cálculo, permissão, grade e demais cartões. Sem migration.
+
+## D-074 — Agenda: grade do tamanho do dia e selo de fora da escala (cards, etapa 1; sem migration)
+- **Pedido (Platform Owner, 2026-11-24/25):** um agendamento avulso encaixado às 07:00 "não ficou visível, pois a grade não se adapta". No retorno ao projeto dos cards, o dono escolheu a ordem grade → cards → arraste, com cada etapa num PR de rascunho. Decisões do projeto registradas para as próximas etapas: concluído e pago fica acinzentado e com chanfro; a intensidade padrão é suave; a primeira entrega de ícones usa só os 7 que já têm dado (assinante, assinatura em atraso, primeira visita, recorrente, agendou pelo link, lista de espera, faltas).
+- **Problema (verificado no código):** `js/ui/agenda.js` fixava a grade em 08:00–20:00. Um atendimento fora disso era desenhado com posição negativa (acima da grade) ou além do fim, ficando invisível e impossível de tocar.
+- **Regra:** a janela do dia é a união de 08:00–20:00 com a escala do dia e com os atendimentos dos profissionais na tela, arredondada para horas cheias. **Só cresce, nunca encolhe:** o trecho fora da escala dentro de 08:00–20:00 continua tocável para encaixe, como hoje. Quando a grade cresce para cima, a rolagem é ajustada para manter na tela o mesmo horário.
+- **Selo:** ao lado do total do dia, "N fora da escala" conta os atendimentos ativos fora da escala (os mesmos que o card marca com ⚠). Tocar rola a grade até o primeiro e o destaca por um instante. Sem nenhum, o selo some. Substitui a ideia de uma faixa de aviso, que ocupava espaço na tela da agenda.
+- **Não muda:** escala, servidor, regras de encaixe, card, arrastar. Nenhuma migration.
+- **Verificação:** E2E `agenda-grade-dinamica` (CSP de produção, celular): encaixe às 07:00 e às 20:30 aparecem dentro da grade e tocáveis; régua de 07:00 a 21:00; selo "2 fora da escala" leva ao das 07:00 com destaque; num dia sem encaixe a grade continua 08:00–20:00 e o selo some. **Controle negativo:** com a janela fixa de antes, caem a régua, os dois atendimentos e o selo (o das 07:00 fica coberto pelo cabeçalho dos dias).
+- **Achado sem mudança:** a barra de navegação fixa cobre o que estiver encostado no rodapé da tela; rolando, o horário fica tocável. Já era assim antes.
+- **Pendente nesta frente:** série recorrente fora da escala: ver D-076.
+
+## D-076 — Recorrência: encaixe fora da escala, como no avulso (substitui em parte a D-039; sem migration)
+- **Pedido (Platform Owner, 2026-11-25):** uma série recorrente às 07:00, feita na simulação, foi bloqueada inteira sem o aviso de permissão de encaixe que o agendamento avulso já oferece. Pediu que a série ofereça o mesmo encaixe.
+- **Regra anterior (D-039):** "a série nunca encaixa à força": datas fora da escala ficavam de fora e a tela não oferecia encaixe. Esta decisão substitui essa parte. O restante da D-039 continua valendo (sem encaixe pelo link público, cancelar e alterar por escopo, trilha, série respeita conflito).
+- **Regra nova:**
+  - Só datas **fora da escala** entram como encaixe. **Conflito com outro atendimento continua de fora**: encaixe nunca sobrepõe.
+  - Quem pode: quem tem `agenda:encaixar`, além de `agenda:recorrencia`. O pedido é explícito: `foraDaDisponibilidade: true` no corpo de `POST /api/agenda/series`. Sem o pedido, a série se comporta como antes.
+  - Pedido com o flag sem `agenda:encaixar` → 403 antes de ler a agenda; nada é gravado.
+  - Cada data encaixada grava sem `disp_versao` (como o avulso forçado) e fica na trilha com `fora_da_disponibilidade: serie_encaixe`; a resposta marca essas datas com `encaixe: true`.
+  - A tela pergunta, após a prévia, só para quem tem `agenda:encaixar` e só quando há datas fora da escala. Cancelar a pergunta cria só as livres.
+- **Observação de permissão (verificada):** hoje nenhum papel tem `agenda:recorrencia` sem `agenda:encaixar`, e o profissional não recebe recorrência. Por isso o teste de negação por encaixe não tem usuário real hoje: a defesa existe no código, e o teste de navegação cobre que quem não pode criar série não grava nada.
+- **Verificação:**
+  - `series-gate` S18: recepção encaixa a data fora da escala; o conflito fica de fora; a trilha registra o encaixe. **Controle negativo:** com o encaixe desligado no servidor, S18 cai.
+  - S19: pedido de encaixe sem permissão de recorrência → 403, nada gravado.
+  - S20: flag que não é booleano → 422.
+  - E2E `series` (prévia e criação normais) e `agenda-bloqueio`, `agenda-inteligente` passam.
+  - **Não coberto por navegador:** a pergunta de encaixe na tela. A base de teste não tem data fora da escala no fluxo de "Repetir". Fica como pendência de teste.
+- **Não muda:** escala, conflitos, link público, cancelar e alterar, permissões existentes. Sem migration.
+
+## D-077 — Agenda: card novo com ícones de situação do cliente (cards etapa 2; sem migration)
+- **Pedido (Platform Owner, 2026-11-25):** "Faz a etapa 2 dos cards", conforme o protótipo aprovado em 25/11 (skill `agenda-cards`). Escolhas do dono: suave por padrão, situação no canto, concluído e pago acinzentado + chanfro, só os 7 ícones que já têm dado.
+- **Servidor:** `GET /api/agenda?data=AAAA-MM-DD&marcadores=1` devolve em cada agendamento `marcadores` (códigos dos ícones, na ordem do card) e `pago`. Sem `marcadores=1`, ou sem `data`, a resposta não muda. Motor puro `MarcadoresAgendaEngine`. As leituras são por lista de ids, em lotes de 100: nada de uma consulta por card.
+- **Fonte de cada ícone (conferida no código e nas migrations):**
+  | Ícone | Fonte |
+  |---|---|
+  | Assinante / assinatura em atraso | `situacao()` das assinaturas do cliente HOJE (em dia; atrasada ou suspensa). Só para quem tem `assinatura:ver`: o profissional não recebe |
+  | Primeira visita | Nenhum atendimento concluído/fechado nem comanda fechada em **dia anterior** |
+  | Recorrente | `agendamentos.serie_id` (018) |
+  | Pelo link | Evento `origem_link_publico` na trilha `agendamento_eventos` |
+  | Veio da espera | Evento `criado` com `espera_baixada` (D-060) |
+  | Faltas | `computeReguaFaltas` em `alerta` ou `exigir_sinal`, só com o que veio **antes** do horário do card |
+- **Pago:** status `fechado`, ou `concluido` com o evento de status do checkout (`origem: 'checkout'`). Concluído à mão não é pago.
+- **Limite conhecido:** a trilha de eventos é best-effort (AgendaEventosService). "Pelo link", "veio da espera" e "pago" podem **faltar** se o evento não foi gravado, nunca sobrar.
+- **Tela:** cor do serviço sempre suave. O matiz vem da categoria conhecida; sem categoria conhecida, o matiz é estável pelo id do serviço. Densidade pela duração:
+  - sempre aparecem horário, cliente, ícones e situação;
+  - o serviço aparece a partir de 30 min;
+  - o aviso (observações) aparece a partir de 45 min.
+
+  A falta tem contorno tracejado e nome riscado. O concluído e pago fica acinzentado, com chanfro, "PAGO" e sem alça de arraste. Contraste do texto medido nos 12 matizes: pior caso 5,54:1 (escuro) e 7,16:1 (claro); AA exige 4,5:1.
+- **Verificação:**
+  - `marcadores-gate` M01–M08: valores calculados à mão, papéis, isolamento entre empresas e pago.
+  - Controles negativos:
+    - eventos sem filtro de empresa → M01, M03 e M04 caem;
+    - faltas sem o corte "antes do horário" → M06 cai;
+    - assinatura para todos os papéis → M03 cai;
+    - pago sem exigir o evento do caixa → M08 cai.
+  - E2E `agenda-cards` (390×844, CSP, claro e escuro). Controle negativo: sem a marca de pago, o E2E cai.
+  - `test:offline` verde; E2E 48/48.
+- **Não muda:** arraste (etapa 3), cores por serviço no cadastro (migration 028+, não autorizada), permissões, rotas de escrita. O seed de desenvolvimento passa a declarar `agendamento_eventos` (para o E2E plantar eventos).
+
+## D-078 — Agenda: arrastar e soltar com prévia, desfazer e teclado (cards etapa 3; sem migration)
+- **Pedido (Platform Owner, 2026-11-25):** "Reiniciar etapa 3", com as regras do protótipo aprovado (skill `agenda-cards`).
+- **O que muda na agenda:**
+  - **O card inteiro é a alça.**
+    - Mouse: o arraste começa quando o ponteiro anda mais de 6 px com o botão apertado. Sem andar, é clique e abre o card.
+    - Toque: segurar 0,3 s pega o card. Mexer o dedo antes disso é rolagem.
+    - O soltar de um arraste não abre o card.
+  - **Prévia no destino, antes de soltar:** "início–fim · profissional".
+    - Verde: livre.
+    - Vermelho: "Ocupado: <cliente>". Soltar ali **não muda nada**, e a tela diz por quem está ocupado. Isto substitui o diálogo "Encaixar mesmo assim" no arraste. A remarcação pelo menu continua como estava.
+    - Âmbar: "Fora da escala". Soltar pede o encaixe, como no avulso. O servidor decide, e só quem tem a permissão de encaixe pode.
+  - **Desfazer por 8 s:** depois de soltar, um aviso traz "Desfazer". Desfazer é outra remarcação no servidor, de volta ao horário e ao profissional de antes, com as mesmas checagens. Se o horário antigo foi tomado nesse meio-tempo, o servidor recusa e a tela mostra o erro.
+  - **Teclado:** o card recebe foco (Tab).
+    - Enter ou espaço abrem o card.
+    - ↑/↓ movem um passo; ←/→ trocam de profissional no mesmo horário.
+    - Depois de mover, o foco fica no card novo, e redesenhar a grade não tira o foco.
+  - **Rolagem automática:** começa quando o dedo fica 0,4 s numa faixa de 32 px na borda de cima ou de baixo da grade. Assim é possível soltar no último horário visível sem a grade rolar.
+  - Concluído, falta e pago não se arrastam e não se movem pelo teclado.
+- **Passo:** continua 20 min (`SNAP_MIN`). O passo do salão (`empresas.slot_padrao`) está gravado, mas não chega à tela da agenda. Fica como pendência, para não ter grade de 20 com arraste de 30.
+- **Verificação:**
+  - E2E `agenda-arraste` (390×844, CSP): clique abre o card; prévia livre; grava; desfazer pelo servidor; ocupado não muda nada e diz quem ocupa; fora da escala em âmbar; teclado com foco; pago não se arrasta; rolagem na borda.
+  - Controles negativos: com "Desfazer" sem chamar o servidor, o E2E cai; com o card pago arrastável, o E2E cai.
+  - `agenda-confiavel` passa a ler o início da prévia em `.dh-ini`. A medição mostrou que o teste soltava a 9 px da borda: com a rolagem imediata, o horário mudava. Daí a espera de 0,4 s.
+  - `test:offline` verde; E2E 49/49.
+- **Não coberto por navegador:** o toque com segurar 0,3 s. O Playwright não simula bem o gesto, e o mouse cobre a mesma lógica de destino.
+- **Não muda:** servidor, permissões, regras de conflito e de escala, a remarcação pelo menu. Sem migration.
+## D-079 — Lista de horários do app pela grade por duração, sem exceção (substitui em parte a D-069; sem migration)
+- **Relato (Platform Owner, 2026-11-25, com print):** "a lista de horários disponíveis não segue a regra absoluta". No print (Sandrinho, Corte masculino de 30 min), a lista mostrava `… 13:00 13:10 | 14:20 14:30 15:00 …`.
+- **Diagnóstico (fato):** não era defeito de código. A D-069 tinha decidido que "a recepção conserva sua grade atual": a grade do salão a partir da abertura mais as duas bordas de cada janela livre.
+  - Reproduzi o print exatamente no motor: expediente 09:00–19:30, ocupado 13:40–14:20, serviço de 30.
+  - Pela grade por duração (a do link), o mesmo dia dá `… 13:00 | 14:20 14:50 15:20 …`.
+  - O problema da regra antiga é o mesmo que a D-069 corrigiu no link: horários em sequência que se sobrepõem (14:20 e 14:30) e deixam sobras inúteis de 10 min.
+- **Decisão do dono (pergunta com 3 opções):** "Grade por duração, sem exceção".
+- **Regra nova:**
+  - `GET /api/agenda/slots` (recepção, profissional e edição do card) usa `gradePorDuracao: true`, igual ao link: de cada janela livre, em passos da duração efetiva. A borda final só entra se cair na grade. A grade do salão + bordas não aparece mais em nenhuma lista.
+  - A política de sugestão (D-054) continua marcando `sugerido` dentro dessa grade. "Ver todos" mostra a grade inteira.
+  - **Não muda:** o horário digitado à mão continua aceito no `POST /api/agenda`, que revalida conflito, escala e regras. O atendimento com vários serviços (`/agenda/combinacoes`) já seguia a duração total (D-040).
+- **Correção junto:** a régua de faltas escrevia "1 faltas seguidas". Agora escreve "1 falta seguida" (servidor e tela).
+- **Verificação:**
+  - Gates reescritos para a regra nova, com valores calculados à mão:
+    - `onda-b` B06: buffer de 10 → `09:00, 10:40, 11:10, 11:40, 12:10`; as bordas 09:20 e 12:30 saem.
+    - `agenda-politica` PE02: a borda 10:45 sai, 11:00 fica.
+    - `agenda-politica` PE04b: a recepção é igual à grade do link.
+    - `disponibilidade` D23: o horário liberado volta a partir de 14:30.
+    - B07b: concordância de "1 falta seguida".
+  - E2E `grade-link`: a recepção recebe `09:35, 10:20, 11:05, 11:50`.
+  - **Controle negativo:** com `gradePorDuracao: false` na rota, B06, PE02 e PE04b caem. O D23 passa nas duas regras, porque 14:30 também era borda na regra antiga.
+  - `test:offline` verde; E2E 48/48.
+- **Custo aceito:** menos horários na lista. No print, 13:10 some, e a tarde passa a andar de 14:20 em 30 em 30. Um encaixe fora da grade só é feito digitando o horário.
+
+## D-080 — Legenda dos ícones no card, estrela amarela, "$" do pago e agenda com 2 profissionais por vez (cards 4a; sem migration)
+- **Pedido (Platform Owner, 2026-11-26):**
+  - Depois do protótipo da etapa 4: legenda dos ícones dentro do modal do card, "como o Histórico" (o dono confirmou: o mesmo modal, com um campo a mais).
+  - Estrela amarela para plano ativo e pago; "$" verde para pago no local.
+  - "A agenda está apresentando quatro profissionais mas ficou muito apertado… manter com a visibilidade de apenas dois".
+- **Legenda:**
+  - Campo "Ícones deste card (N)" no modal, fechado por padrão, igual ao Histórico. Só aparece quando o card tem ícone.
+  - Cada linha tem o ícone, o nome e o motivo.
+  - "Ver todos os ícones" troca para a legenda completa (os 8 que existem hoje).
+- **Ícones:**
+  - Assinante em dia: fundo amarelo com estrela escura.
+  - Em atraso ou suspensa: vermelha, sem mudança.
+  - "$" verde (pago no local) entra quando `pago` é verdadeiro (comanda fechada pelo caixa, D-077), logo depois das estrelas. O texto "PAGO" saiu.
+  - O card pago perde cor **só no fundo** (saturação 12%). Antes era `filter` no card inteiro, que apagaria o verde. Continua com o chanfro.
+- **Agenda no celular (até 767 px):**
+  - Com 3 ou mais profissionais, cada coluna ocupa metade da largura útil (fora a régua de 44 px). As outras ficam ao lado, com encaixe por coluna ao deslizar.
+  - **Sem barra extra acima da grade.** A primeira versão tinha um indicador "‹ Ana e Bruno · 1–2 de 4 ›"; o dono testou e pediu para tirar ("acaba poluindo… o movimento rolar de lado é mais inteligente"). Ficou só o deslizar, com encaixe por coluna; os nomes no cabeçalho dizem quem está na tela.
+  - No arraste, segurar perto da borda esquerda (depois da régua) ou direita rola para o lado, com a mesma espera de 0,4 s da rolagem vertical.
+  - Com 1 ou 2 profissionais e em telas largas, nada muda.
+  - **Substitui** a regra da D-055 "no celular cabem até 3 profissionais sem rolar de lado".
+- **Verificação:**
+  - E2E `agenda-colunas`: com 4 profissionais, a coluna mede 149 px de 298 úteis e 2 cabem na tela; não há barra extra; a grade desliza de lado com encaixe até o card da Davi; filtrando 2, a grade não rola de lado. **Controle negativo:** sem a classe de 2 colunas, as colunas voltam a 96 px e o teste cai.
+  - E2E `agenda-cards`: "$" verde primeiro, sem `filter`, com recorte do canto; legenda fechada por padrão com os 2 ícones do card; "Ver todos" mostra 8 e esconde os do card. **Controle negativo:** sem a regra que esconde a lista completa, o teste cai. Esse defeito apareceu na captura de tela e foi corrigido antes de entregar.
+  - `agenda-confiavel`: a asserção da D-055 passou a conferir 2 por vez, com o terceiro ao deslizar.
+  - `test:offline` verde; E2E 50/50.
+- **Não muda:** servidor, permissões, ícones bloqueados (estrela laranja até a V1.5; pago online até haver fornecedor).
+
+## D-081 — Alças de cima e de baixo do card, etiqueta de horário e passo de 10 min por aparelho (cards 4b; sem migration)
+- **Pedido (Platform Owner, 2026-11-26):**
+  - "Segurar no topo do card e redimensiona. Segurar na parte inferior do card e redimensiona. Segurar no meio do card arrastar."
+  - O horário do encaixe aparece enquanto arrasta e enquanto redimensiona.
+  - Passo de 10 min no aparelho (decidido em 26/11).
+- **Zonas do card:**
+  - Faixa de cima (14 px) muda o **início com o fim parado**.
+  - Faixa de baixo muda o **fim com o início parado**.
+  - O meio arrasta.
+  - Card com menos de 30 min só tem a faixa de baixo, para sobrar meio para pegar.
+  - A faixa de cima substitui a barrinha só visual que existia desde a D-078.
+- **Etiqueta única "09:40–11:00 (80 min)"** nos três gestos. No arraste ela fica presa ao card que acompanha o dedo, com o profissional e "ocupado" ou "fora da escala" quando for o caso. Nas alças fica acima ou abaixo do card.
+- **Limites:**
+  - O passo conta a partir do início e da duração originais, não do ponto onde o dedo pegou.
+  - A alça de cima para no fim do atendimento anterior do mesmo profissional; a de baixo para no início do seguinte.
+  - Duração mínima de 10 min.
+  - **Esc** cancela arraste e redimensionamento sem gravar.
+- **Servidor:** `PATCH /api/agenda/:id/status` (reagendado) aceita `novaDuracaoMin` (inteiro de 10 a 480).
+  - Puxar o topo é uma remarcação com duração nova numa operação só. A 027 grava a duração do `jsonb`: sem migration.
+  - O conflito e a escala são conferidos com a duração nova.
+  - "Desfazer" volta horário e duração.
+  - Sem o campo, a remarcação mantém a duração, como antes.
+- **Passo:** escolha por aparelho em Agenda › (i), com as opções 5, 10, 15, 20 e 30. O padrão é 10. Fica guardado no navegador; sem armazenamento, vale 10.
+  - Vale para o arraste, as alças e as setas do teclado.
+  - A grade de toque dos horários livres continua de 20 min, para o alvo de toque não ficar pequeno; o card pode parar entre as linhas.
+- **Verificação:**
+  - `historico-gate` H-DUR:
+    - 10:00/30 puxado para 09:40 grava 09:40/50;
+    - 10:30 com 60 min sobre um atendimento às 11:00 dá `SCHEDULE_CONFLICT`, e nada muda;
+    - 5, 481, "50" e 12,5 dão 422;
+    - sem o campo, a duração é mantida.
+    - **Controle negativo:** com a rota ignorando o campo, o H-DUR cai.
+  - E2E `agenda-alcas` (390×844, CSP). Cobre:
+    - alça de cima "09:40–11:00 (80 min)" gravando 09:40/80, e Desfazer voltando a 10:00/60;
+    - limite no vizinho "09:30–11:00 (90 min)", e Esc sem mudar nada;
+    - alça de baixo "10:00–11:10 (70 min)";
+    - card de 20 min sem alça de cima;
+    - etiqueta do arraste "10:10–11:20 (70 min) · Ana", e Esc;
+    - passo 30 lembrado depois de recarregar, com ↑ movendo 30 min.
+    - **Controles negativos:** sem enviar a duração nova, o E2E cai (grava 09:40/60); sem o limite do vizinho, cai ("09:00–11:00 (120 min)").
+  - Ajustes em testes antigos:
+    - `agenda-confiavel` pega o card logo abaixo da alça de cima. Medido: o ponto de soltar antigo caía na borda de 1 px da grade.
+    - `agenda-arraste`: ↓ anda 10 min (09:10).
+  - `test:offline` verde; E2E 51/51.
+- **Não coberto por navegador:** o toque com o dedo nas alças. O Playwright não simula bem; o mouse cobre a mesma conta.
+
+## D-082 — Comandas: histórico por período, com atalhos e calendário de dois toques (sem migration)
+- **Pedido (Platform Owner, 2026-11-26):** "o filtro que hoje é com data única… um calendário inteligente, aonde você clica na primeira data e na última… e também botões de toque: hoje, esta semana, este mês, mês anterior, e o calendário dentro do personalizado. Vi algo parecido no sistema bancário para consulta de extratos." Protótipo aprovado no mesmo dia.
+- **Tela (Comandas › Histórico de comandas):**
+  - Atalhos de um toque: Hoje, Ontem, Esta semana (a partir de domingo, como a agenda), Este mês, Mês anterior e Personalizado.
+  - Personalizado abre um calendário: o primeiro toque marca o início e o segundo o fim. O primeiro toque sozinho não consulta nada. Datas futuras ficam desligadas; o limite é de 92 dias, contados inclusive. Tocar duas vezes no mesmo dia consulta esse dia.
+  - No topo, o resumo vindo do servidor: "3 comandas · 24/11 a 25/11 · Recebido R$ 130,00" e, se houver, "Estornado R$ X". Com mais de um dia, a lista fica agrupada por dia.
+  - No histórico, o campo de data some; na fila "Atendimentos da agenda", ele continua, com um dia só.
+  - Voltar de uma comanda mantém o período, sem consultar de novo.
+- **Servidor:** `GET /api/comandas?inicio=&fim=`, além do `?data=`, que continua.
+  - Erros de período devolvem 422: `INVALID_RANGE` para intervalo invertido, `RANGE_TOO_LONG` acima de 92 dias e `INVALID_DATE` para data inválida ou só `fim`.
+  - Mesmo cálculo de saldo e estorno de antes. Ordem: data e hora, mais recentes primeiro.
+  - Novo campo `resumo {comandas, recebidoCentavos, estornadoCentavos}`. O recebido é a soma do recebido nas vendas; o estornado, a soma dos reembolsos dos estornos dessas comandas.
+- **Verificação:**
+  - Gate `comandas-periodo` CP01–CP04:
+    - novembro tem 3 comandas, recebido 16000 e estornado 2000;
+    - `data` continua valendo;
+    - os 422, com 92 dias aceito e 93 recusado;
+    - profissional recebe 403 e quem não tem token recebe 401.
+    - **Controles negativos:** sem o limite, o CP03 cai; sem o filtro de empresa no período, o CP01 cai.
+  - E2E `comandas-periodo`:
+    - atalhos visíveis e campo de data escondido; "Hoje" consulta `?data=`;
+    - o primeiro toque não consulta; o segundo consulta `?inicio=&fim=`;
+    - 3 comandas e "Recebido R$ 130,00" em 2 dias;
+    - voltar sem nova consulta;
+    - na fila da agenda, a data volta.
+    - **Controle negativo:** consultando já no primeiro toque, o E2E cai.
+  - `comandas-list-gate` (7/7) passou a injetar o módulo `periodo.js`. O `comandas-navegacao` usa "Ontem" e "Hoje" no lugar de digitar a data no histórico.
+  - `test:offline` verde; E2E 52/52.
+- **Não muda:** estorno, prazos, permissões (`comanda:historico`) e a fila da agenda.
+
+## D-083 — Gestão organizada por intenção e "Como a agenda aparece" (zoom e passo por aparelho; sem migration)
+- **Pedido (Platform Owner, 2026-11-26):** as ideias da 4d "podem ser um campo de configuração (ativar desativar) na aba gestão. E também reorganizar/combinar ou agrupar todas as configurações de forma mais intuitiva por intenção". Escolhas no mesmo dia, depois do protótipo (claude.ai/artifact/7C9vndSEoHvmRSsjSYAJie):
+  - opções da agenda **por aparelho, agora**;
+  - novas opções **ligadas por padrão**;
+  - "Cliente chegou" como opção **do salão (caminho B)**, que precisa da migration 028 e **não entra aqui**.
+- **Gestão em 8 grupos, pelo que a pessoa quer fazer:**
+  - Como o salão funciona: Horários e escalas, Regras da agenda.
+  - Como a agenda aparece (novo): Zoom e passo do arraste.
+  - Clientes que agendam sozinhos: Agendamento online, Lista de espera.
+  - Equipe: Profissionais, Equipe e acessos.
+  - O que o salão vende: Serviços, Produtos, Planos de assinatura.
+  - Clientes: Clientes, Assinantes.
+  - Dinheiro: Formas de pagamento, Regras de comissão, Caixa, Metas e ganhos.
+  - Primeiros passos: Assistente de configuração.
+- **Não muda:** os nomes dos atalhos, os ids, quem vê cada atalho (mesmas permissões) e o que cada tela faz.
+- **Busca:** cada atalho carrega o nome do grupo antigo e palavras do que faz. Por isso "financeiro", "pessoas e acessos", "buffer", "tolerância" e "zoom" continuam achando.
+- **Como a agenda aparece (só neste aparelho, guardado no navegador):**
+  - **Zoom da grade:** compacto 2, normal 3 (como antes) ou largo 4 px por minuto. Chave `hopeos.agenda.zoom`.
+  - **Passo do arraste:** sai do (i) da agenda e vem para cá (D-081, mesma chave `hopeos.agenda.passo`). O (i) ganha o botão "Zoom e passo do arraste", que abre esta tela.
+  - Todo papel vê, inclusive o profissional: é escolha do aparelho, não regra do salão.
+- **Ainda não entra, de propósito:** as chaves de espaço livre, visita ligada, destaque de atraso e lado a lado. Cada uma entra **no PR da própria função**, já ligada por padrão. Uma chave que ainda não faz nada seria enganosa.
+- **Achado no caminho:**
+  - O aviso de atraso já existe para o salão (D-049): tolerância em Regras da agenda, 0 desliga. Hoje ele aparece só no modal do card.
+  - "Cliente chegou" é o status `aguardando`.
+  - O servidor já aceita `agendado → em_atendimento` direto.
+  - O destaque de atraso no card dependerá de o salão usar "Cliente chegou". Por isso o caminho B (opção do salão, migration 028) precisa vir antes ou junto do destaque.
+- **Verificação:**
+  - E2E novo `gestao-aparencia`:
+    - admin vê os 8 grupos na ordem;
+    - "financeiro", "buffer" e "zoom" acham os atalhos certos;
+    - card de 30 min tem 90 px no normal e 60 px no compacto, e continua compacto depois de recarregar;
+    - o (i) leva à tela;
+    - o profissional vê o grupo;
+    - sem CSP nem 5xx.
+    - **Controle negativo:** com compacto = 3 px, o E2E cai (90 px).
+  - `gestao-navegacao` passou a conferir os grupos novos pelo título.
+  - `agenda-alcas` passou a escolher o passo pelo caminho novo.
+
+## D-084 — "Cliente chegou" como opção do salão (migration 028)
+- **Pedido (Platform Owner, 2026-11-26):** "Chegou pode ser uma função ligada e desligada". Entre as opções (A por aparelho, B do salão, C sem migration), o dono escolheu **B** e aprovou a migration ("Migração aprovada") depois da proposta `agenda_usa_chegada`.
+- **Migration 028 `agenda_usa_chegada`:** `empresas.agenda_usa_chegada boolean not null default true`. O padrão `true` mantém tudo como antes. Rollback em `supabase/rollback/028_down.sql`.
+  - Gate `gate_028`: padrão `true`, `null` recusado, `false` grava, tabela sem acesso de `anon`/`authenticated`.
+  - Suíte SQL completa verde, com o ciclo de rollback.
+  - **Controles negativos:** padrão `false` derruba o bloco 1; coluna aceitando `null` derruba o bloco 2.
+- **Servidor:** `PATCH /empresa` aceita `agendaUsaChegada`, só booleano, e só quem tem `empresa:configurar`. `GET /empresa` devolve o campo.
+  - O servidor não bloqueia nenhum status: `agendado → em_atendimento` já era permitido, e `aguardando` continua aceito.
+  - É uma escolha de processo do salão, não uma regra de segurança.
+- **Tela:**
+  - Gestão › Regras da agenda › "Marcar 'Cliente chegou'" (Sim/Não), que vale para toda a equipe.
+  - Com "Não":
+    - o card de um horário agendado ou confirmado oferece "Iniciar atendimento" no lugar de "Cliente chegou";
+    - a tela Agora do profissional faz o mesmo;
+    - o aviso de atraso não aparece, porque sem a chegada marcada todo cliente pareceria atrasado.
+  - A escolha chega a quem abrir ou recarregar o app depois de salva.
+- **Bug corrigido no caminho (REAL, desde a D-049):** `carregarRegras()` roda ao abrir o app, antes do login.
+  - A falha era guardada como `{}` e a busca nunca se repetia. Recepção e profissional nunca recebiam as regras do salão.
+  - O aviso de atraso usava sempre 15 min, e o prazo de cancelamento do salão, no aviso ao cancelar, usava sempre 2 h, mesmo com outro valor configurado.
+  - Agora só a resposta que deu certo é guardada, e a busca se repete quando a agenda carrega.
+- **Segundo bug corrigido (REAL, desde a D-049; achado pelo CI):** abrir Regras da agenda buscava `GET /empresa` com o formulário antigo ainda na tela. Se a pessoa mudasse um campo antes da resposta chegar, o redesenho trazia o valor salvo de volta e "Salvar" gravava o valor antigo, sem aviso.
+  - Agora a tela mostra "Carregando as regras…" até a resposta chegar.
+  - Reproduzido com a resposta atrasada de propósito: o teste antigo cai igual ao CI; com a correção da tela, ele passa.
+- **Numeração:** a 028 estava prevista para consentimento e aniversário. Esses itens passam para a 029, ainda não autorizada.
+- **Verificação:**
+  - Gate `agenda-regras` R04b: `false` grava e o profissional lê; `"sim"`, `1`, `0`, `null` e `"false"` dão 422; recepção recebe 403.
+    - **Controle negativo:** sem a checagem de tipo, R04b cai.
+  - E2E novo `chegada-salao`:
+    - admin desliga pela tela;
+    - a tela Agora do profissional mostra "Iniciar atendimento";
+    - o card da recepção mostra "Iniciar atendimento", sem "Cliente chegou" e sem "atrasado";
+    - tocar grava `em_atendimento`;
+    - religado, "Cliente chegou" e "atrasado" voltam.
+    - **Controles negativos:** com o cache antigo de `{}`, 3 conferências caem; com a opção ignorada, 3 caem.
+  - `test:offline` verde.
+
+## D-085 — Atendimentos ao mesmo tempo lado a lado na agenda (sem migration)
+- **Pedido (Platform Owner, 2026-11-27):** teste em produção, "dois cards no mesmo tempo ficaram parcialmente sobrepostos. O melhor é que eles fiquem lado a lado". Aprovado sem chave: ligado sempre, porque ninguém quer um card escondendo outro. Isso é uma exceção à regra da D-083, de uma chave para cada função.
+- **Antes:** cada card ocupava a largura inteira da coluna. Dois atendimentos ao mesmo tempo, como um encaixe forçado ou um horário marcado pelo link, ficavam um sobre o outro.
+- **Agora:** é a lógica de uma agenda de calendário.
+  - Os cards que se cruzam na mesma coluna formam um grupo. Cada card vai para a primeira faixa livre do grupo, e a largura é dividida pelo número de faixas.
+  - Um card que não cruza com ninguém continua com a largura inteira.
+  - O cruzamento usa o horário real: dois atendimentos seguidos, como 11:00–11:10 e 11:10, não ficam lado a lado.
+  - **Card dividido:** o horário fica na primeira linha e o nome embaixo, em até 2 linhas.
+  - **Com 3 ou mais ao mesmo tempo:** o card mostra o horário e as iniciais. O nome inteiro continua no rótulo de acessibilidade e aparece ao tocar.
+- **Não muda:** arrastar, as alças de cima e de baixo, o teclado, o aviso ⚠ de conflito e as 2 colunas por vez no celular. O alvo do arraste é calculado pela coluna e pela altura, não pela largura do card.
+- **Verificação:**
+  - E2E novo `agenda-lado-a-lado`, em tela de 390×844:
+    - um card sozinho fica com a largura inteira;
+    - dois ao mesmo tempo ficam com metade cada, sem se cobrir;
+    - um card das 10:40 reusa a faixa que ficou livre;
+    - dois seguidos ficam com a largura inteira;
+    - três ao mesmo tempo ficam com um terço cada e mostram as iniciais;
+    - arrastar um card de metade grava o horário novo, e lá ele volta à largura inteira;
+    - sem violação de CSP e sem 5xx.
+  - **Controle negativo:** com todas as faixas iguais a 1, ou seja, como era antes, 6 conferências caem.
+
+## D-086 — Segurar e arrastar no espaço vazio para escolher o trecho (sem migration)
+- **Pedido (Platform Owner, 2026-11-27):** "ao clicar e segurar no espaço vazio e arrastar, escolhe o horário do agendamento de variável usando a mesma dinâmica inteligente do arrastar card". O dono aprovou as quatro recomendações:
+  1. lado a lado sem chave (D-085);
+  2. o agendamento usa a duração escolhida, com botão para trocar pela do serviço;
+  3. o trecho para no próximo atendimento;
+  4. o mesmo gesto também bloqueia.
+- **Gesto:**
+  - No celular, segurar 0,4 s no vazio. O card continua com 0,3 s, e mexer o dedo antes disso é rolagem.
+  - No computador, apertar e mover mais de 6 px.
+  - O toque curto continua igual: abre "Agendar ou Bloquear" naquele horário.
+  - Só aparece para quem pode criar agendamento (`agenda:criar`).
+- **Enquanto arrasta:**
+  - o trecho cresce do passo tocado até o dedo, para baixo ou para cima, no passo do aparelho;
+  - a etiqueta mostra "09:20–10:00 (40 min) · Ana", no mesmo formato da D-081;
+  - o trecho fica na coluna onde começou;
+  - para no próximo atendimento ou bloqueio e, para cima, no fim do anterior;
+  - mínimo de um passo, máximo de 8 h;
+  - fora da escala, a seleção fica laranja com "fora da escala", mas o gesto continua;
+  - a rolagem automática na borda funciona igual (0,4 s na faixa);
+  - Esc cancela.
+- **Ao soltar:** abre a escolha de sempre, com o trecho no título.
+  - **Agendar:** o formulário vem com profissional, dia e início. A prévia diz "Duração: 40 min, escolhida na agenda" e oferece o botão "Usar a do serviço (N min)". A gravação envia `duracaoMin`, que o servidor já aceitava (`resolveDuracaoMin`). Com vários serviços ou repetição, vale a duração de cada serviço, como antes.
+  - **Bloquear:** a opção "O trecho escolhido (até HH:MM)" vem primeiro e já marcada.
+- **Verificação:**
+  - E2E novo `agenda-arrastar-vazio`, com mouse e tela de 390×844:
+    - etiqueta "09:20–10:00 (40 min) · Ana", trecho no título da escolha e formulário com 09:20 e a duração escolhida;
+    - agendamento gravado às 09:20 com 40 min, embora o serviço tenha 45;
+    - parada no cliente das 11:00, e Esc cancela sem abrir nada;
+    - para cima, parada no fim do horário anterior, e bloqueio gravado 10:00–10:50;
+    - o toque curto continua sem trecho;
+    - sem violação de CSP e sem 5xx.
+  - **Controles negativos:**
+    - sem o limite dos vizinhos, 4 verificações falham;
+    - sem enviar `duracaoMin`, o agendamento grava 45 min e 3 verificações falham.
+- **Não coberto por teste automático:** o toque segurado no celular, que usa o mesmo código com espera de 0,4 s. Como na D-078 e na D-081, a conferência é no aparelho.
+
+## D-087 — A agenda pergunta antes de recusar: encaixe e fora do horário (sem migration)
+- **Pedido (Platform Owner, 2026-11-27):** "Arrastei um card do Gustavo para a agenda do Alex e tentei sobrepor/encaixar, mas foi negado. Faltou a opção de perguntar. Verifique esta e outras negativas."
+- **Causa (REAL):** ao soltar um card num horário ocupado, `moverCard` mostrava só "Horário ocupado por X. Nada mudou." e parava. O servidor já aceitava o encaixe na remarcação (`permitirConflito`, com a permissão `agenda:encaixar`); faltava a tela perguntar.
+- **Varredura das negativas da agenda:**
+
+| # | Onde | Antes | Agora |
+|---|---|---|---|
+| 1 | Arrastar ou mover pelo teclado para horário ocupado | Só avisava "Nada mudou" | Pergunta "Encaixar mesmo assim?". Quem não tem a permissão vê o motivo |
+| 2 | Remarcação recusada pelo servidor por horário ocupado (tela desatualizada, outro aparelho marcou antes) | Erro | Pergunta e grava com `permitirConflito` |
+| 3 | Agendamento novo recusado pelo servidor pelo mesmo motivo | Erro | Pergunta e grava com `permitirConflito` |
+| 4 | Esticar o card pela alça de baixo além da escala | Erro, e o card voltava | Pergunta "Alterar mesmo assim?" e grava com `foraDaDisponibilidade` |
+| 5 | Mudar a duração pelo modal do card além da escala | Erro | Pergunta, como a remarcação |
+| 6 | Diálogo de conflito do formulário | Oferecia "Encaixar" a quem não tem a permissão (o servidor recusava com 403) | O botão só aparece para quem pode encaixar |
+
+- **Já perguntavam (conferido no código):**
+  - modal do card ao mudar dia, hora, profissional ou serviço (fora do horário, regras da agenda e horário ocupado);
+  - formulário novo, nos casos de fora do horário e regras;
+  - remarcação pelo arraste, nos casos de fora do horário e regras.
+- **Recusas mantidas de propósito:**
+  - o profissional sem a agenda de todos não move um card para outro profissional (`assertOwn`, 403);
+  - não dá para bloquear por cima de um cliente: a tela diz qual horário está no caminho;
+  - a seleção no vazio (D-086) e a alça de cima (D-081) param no vizinho, como aprovado;
+  - a série recorrente pula os horários ocupados e lista quais foram pulados.
+- **Não verificado nesta rodada:** a escolha de combinações do atendimento com vários serviços e a baixa da lista de espera.
+- **Texto:** a pergunta usa o verbo de cada caso (Agendar, Remarcar, Alterar) e diz que os dois atendimentos ficam lado a lado (D-085) e que o encaixe fica no histórico.
+- **Verificação:**
+  - `agenda-arraste`, passo 3: soltar no ocupado pergunta e diz quem ocupa; Cancelar não muda nada; Encaixar grava ao lado; Desfazer volta ao horário anterior.
+  - E2E novo `encaixe-perguntar`:
+    - a tela desatualizada recebe a recusa do servidor, pergunta e grava (no arraste e ao criar);
+    - esticar além da escala pergunta; Cancelar mantém 30 min; "Alterar mesmo assim" grava 60 min.
+  - **Controle negativo:** com o comportamento antigo de volta, falham as duas suítes, `agenda-arraste` e `encaixe-perguntar`.
+- **Teste do Painel corrigido no caminho (REAL, falhava também na `main`):** `ocupacao-realizada` procurava "Sem escala para calcular" em qualquer valor do widget. Numa sexta-feira, a "Ocupação prevista" (o resto da semana, com o sábado sem escala no seed) também mostra esse texto, e o teste achava dois. Agora ele confere a linha da "Ocupação realizada". O defeito era do teste, não da tela.
+
+## D-088 — Um jeito só de escolher datas: seletor de período reutilizável; Estornos é o primeiro (sem migration)
+- **Pedido (Platform Owner, 2026-11-27):** padronizar outros campos com o calendário da aba Comandas (D-082).
+  - O dono aprovou 7 campos, o limite de 92 dias e o protótipo (claude.ai/artifact/DTwdv8wGzmVxuXFbaJ64gS).
+  - Ordem aprovada:
+    1. Componente e Estornos;
+    2. Caixa;
+    3. Escala em lote, folga/bloqueio e Lembretes;
+    4. Ganhos e Assinantes, com escolha de mês.
+- **Achados que mudaram a lista (REAL, no código):**
+  - **Caixa:** o dia escolhido também é o dia que se fecha (`POST /caixa/fechamentos`). Um período só pode ser consulta.
+  - **Ganhos:** o mês vai como `referenciaMes` no pagamento de comissão. Por isso Ganhos e Assinantes continuam por mês.
+  - **"Início" de Assinantes:** é a data de uma assinatura nova, não um filtro. Saiu da lista.
+- **Componente (`js/ui/periodo.js`):**
+  - `criarSeletorPeriodo(raiz, { tipo, hoje, aoMudar })` monta os atalhos, o resumo ("25/11 a 26/11 · 2 dias") e o calendário de dois toques.
+  - O primeiro toque espera o segundo e só então consulta.
+  - Acima de 92 dias, o período é cortado em 92.
+  - `tipo: 'passado'` usa os atalhos da D-082 e não aceita datas depois de hoje.
+  - `tipo: 'futuro'`:
+    - atalhos: Hoje, Amanhã, Esta semana (até sábado), Próxima semana (domingo a sábado), Resto do mês, Próximo mês;
+    - aceita de hoje a 92 dias para frente;
+    - é para a escala e a folga, nos próximos PRs.
+  - `htmlCalendario` ganhou `min`/`max`. Sem eles, vale o de antes: nada depois de hoje.
+  - A aba Comandas não mudou: continua com o código da D-082. Passar ela para o componente fica para depois, com teste próprio.
+- **Estornos (Painel › "Comandas e estorno"):**
+  - o campo de data saiu e o seletor de período entrou;
+  - um dia consulta `?data=`, mais de um dia consulta `?inicio=&fim=`;
+  - com vários dias, cada comanda mostra a data na frente;
+  - o servidor não mudou, porque `GET /comandas` já aceita período desde a D-082;
+  - o prazo de estorno, de 30 dias, continua no servidor: comandas mais antigas aparecem sem o botão "Estornar".
+- **Verificação:**
+  - Gate novo `periodo-seletor`, com 5 testes:
+    - atalhos para trás iguais aos da D-082;
+    - atalhos para frente, incluindo a virada de ano;
+    - limites do calendário;
+    - o seletor: começa sem consultar, o primeiro toque espera, a consulta sai em ordem e o período é cortado em 92 dias;
+    - o seletor para frente desliga ontem.
+  - E2E novo `estorno-periodo`:
+    - mostra os atalhos e tira o campo antigo;
+    - "Hoje" consulta `?data=`, e "Ontem" também;
+    - o primeiro toque não consulta e o segundo consulta `?inicio=&fim=`;
+    - aparecem 2 comandas, com a data na frente de cada uma, e o resumo "· 2 dias";
+    - amanhã fica desligado.
+  - O E2E `estorno` continua verde.
+  - **Controle negativo:** se o primeiro toque consultar, o gate (P04) e o E2E caem.
+
+### D-088, parte 2 — Caixa por período (consulta), fechamento continua de um dia
+- **Tela (Painel › Fechamento de caixa):**
+  - o campo "Dia" virou o seletor de período (passado);
+  - **um dia:** tudo como antes. Mostra fundo de troco, dinheiro contado, "Conferir" e "Fechar caixa do dia", e consulta `GET /caixa/fechamento?data=`;
+  - **mais de um dia:** só consulta. Aparece o aviso "Período de N dias: só consulta. Para conferir a gaveta e fechar o caixa, escolha um dia", e fundo, contado e "Fechar" somem;
+  - no período aparecem:
+    - os totais (comandas, bruto, taxas, líquido, estornos, saldo, sangrias e suprimentos);
+    - o total por forma de pagamento;
+    - o dia a dia, com a situação de cada dia: fechado e confere, fechado com diferença, fechado mas mudou depois, ou sem fechar;
+    - o resumo de pendências ("1 dia com venda sem fechar").
+  - a sangria e o suprimento continuam sendo de hoje.
+- **Servidor:** rota nova `GET /caixa/periodo?inicio=&fim=`.
+  - Permissão `caixa:conferir`. É só leitura e não grava nada.
+  - Valida as datas como a D-082: `INVALID_DATE`, `INVALID_RANGE` e `RANGE_TOO_LONG`, com limite de 92 dias.
+  - Busca o período de uma vez, em 6 consultas mais os pagamentos em lotes de 100. Antes, seriam cerca de 5 consultas por dia.
+  - Calcula cada dia pela mesma conta do fechamento do dia, na função pura nova `resumoCaixaPeriodo` (`CaixaEngine`).
+  - O fechamento vale pelo mais recente do dia. Ele fica "desatualizado" quando houve movimento depois, pela mesma regra de `GET /caixa/fechamento`.
+  - Dias sem movimento não entram na lista.
+  - `GET /caixa/fechamento` e `POST /caixa/fechamentos` não mudaram.
+- **Verificação:**
+  - Gate novo `caixa-periodo`, com 6 testes:
+    - totais conferidos à mão: bruto 18000, taxa 300, estorno −2000, saldo 16000, por forma de pagamento; a outra empresa e os dias fora do período não entram;
+    - dia a dia: fechado e confere, sem fechar, e dia sem movimento fora da lista;
+    - cada dia bate com `GET /caixa/fechamento` do mesmo dia;
+    - "desatualizado" no motor, e o refechamento limpa a marca;
+    - as respostas 422;
+    - recepção lê, profissional recebe 403, sem token recebe 401.
+    - **Controles negativos:** sem o filtro de empresa, o CX01 e o CX03 caem; sem o limite de 92 dias, o CX05 cai.
+  - E2E novo `caixa-periodo`, com o checkout real:
+    - "Hoje" usa `?data=`, e não o período;
+    - de ontem a hoje usa `/caixa/periodo`, mostra o aviso, esconde fundo, contado e "Fechar", mostra 2 comandas e R$ 120,00, com hoje "sem fechar";
+    - voltando a "Hoje", "Fechar" grava o dia de hoje;
+    - no período, hoje passa a aparecer "fechado".
+    - **Controle negativo:** se "Fechar" não sumir no período, o E2E cai.
+  - `caixa.e2e` passou a ler o dia pelo seletor (começa em Hoje).
+- **Achado no caminho:** o checkout recusa preço enviado pela tela (`FRONTEND_FINANCIAL_INPUT_FORBIDDEN`). Isso confirma que o servidor é a fonte do preço; o E2E usa o preço do serviço.
+
+### D-088, parte 3 — Escala em lote, data especial (folga e bloqueio) e Lembretes
+- **Data especial e Escala em lote:** os campos De/Até deram lugar ao seletor para frente.
+  - Atalhos: Hoje, Amanhã, Esta semana (até sábado), Próxima semana (domingo a sábado), Resto do mês, Próximo mês e Personalizado.
+  - Aceita de hoje a 92 dias para frente; ontem fica desligado.
+  - O seletor preenche campos ocultos, que o envio já usava. Por isso o envio ao servidor não mudou.
+  - Tocar num dia do calendário do mês continua abrindo a data especial naquele dia (`definirPeriodo`).
+  - No lote, mudar o período invalida a prévia: o botão "Aplicar" desliga e a prévia some, como acontece ao mudar qualquer outro campo.
+- **Lembretes:** um dia só (`tipo: 'dia'`), com Hoje, Amanhã e Personalizado. No Personalizado, um toque já escolhe o dia, num intervalo de 30 dias para trás e 30 para frente. Abre em Amanhã, como antes.
+- **Componente:** `criarSeletorPeriodo` ganhou:
+  - `tipo: 'dia'`;
+  - `inicial`, para começar num atalho escolhido;
+  - `definirPeriodo`, que marca o atalho com o mesmo intervalo ou o Personalizado, sem consultar.
+  - `htmlCalendario` ganhou `umDia`, que mostra a dica "Toque no dia.".
+- **Verificação:**
+  - Gate `periodo-seletor` subiu para 7 testes:
+    - P06: modo dia, começando em Amanhã; um toque escolhe; 28/10 aceito e 27/10 desligado;
+    - P07: `definirPeriodo` marca Amanhã ou o Personalizado, sem chamar `aoMudar`.
+  - E2E novo `periodo-escala`:
+    - atalhos para frente, ontem desligado, e "Próxima semana" preenche domingo a sábado;
+    - no lote, a prévia habilita "Aplicar", e mudar o período desliga o botão e limpa a prévia;
+    - Lembretes abre em Amanhã, e um toque consulta aquele dia.
+  - **Controle negativo:** sem invalidar a prévia, o E2E cai.
+  - `escalas.e2e` e `lembretes.e2e` passaram a escolher as datas pelo seletor; `agenda-mes` e `agenda-bloqueio` continuam verdes.
+- **Achado no caminho:** um objeto com uma vírgula faltando passou no `node --check` e só quebrou ao carregar o app (o E2E pegou). A checagem de sintaxe passou a importar o módulo.
+
+### D-088, parte 4 — Ganhos e Assinantes: escolha de mês (fecha a padronização de datas)
+- **Por que mês, e não período:** a meta é mensal. Além disso, o mês de Ganhos vai como `referenciaMes` no pagamento de comissão.
+- **Componente:** `criarSeletorMes(raiz, { hoje, aoMudar, inicial })` em `periodo.js`.
+  - Atalhos: "Este mês", "Mês anterior" e "Escolher mês". Este último abre a grade do ano, com navegação entre anos; um toque escolhe e a grade fecha.
+  - Meses depois do atual ficam desligados.
+  - Um mês fora dos atalhos marca "Escolher mês".
+  - `definirMes` muda o mês sem consultar.
+- **Ganhos (Metas e ganhos):**
+  - o campo de mês do navegador foi trocado pelo seletor;
+  - o mês vai para o campo oculto `ganhosMes`, que a consulta, o ranking, o desempenho e o pagamento de comissão já usavam, e dispara o mesmo `change`;
+  - o servidor não mudou.
+- **Assinantes, "Resumo do mês":** usa o mesmo seletor. A tela é redesenhada por inteiro, então o seletor é montado de novo a cada desenho, já no mês escolhido.
+- **Com isto, os 7 campos aprovados estão no mesmo componente:** Estornos, Caixa, Escala em lote, Data especial, Lembretes, Ganhos e Assinantes.
+- **Verificação:**
+  - Gate `periodo-seletor`, P08:
+    - atalhos, grade, mês futuro desligado e navegação de ano;
+    - mês fora dos atalhos e grade que fecha;
+    - `definirMes` sem consulta, e `inicial`.
+  - E2E novo `periodo-mes`:
+    - Ganhos abre no mês atual;
+    - "Mês anterior" muda o campo do pagamento e a consulta;
+    - na grade, o mês seguinte fica desligado, e tocar num mês consulta aquele mês;
+    - em Assinantes, "Mês anterior" consulta `/assinaturas/relatorio?mes=` e continua marcado depois de redesenhar.
+  - **Controle negativo:** sem `inicial`, Assinantes volta para "Este mês" ao redesenhar, e o E2E cai.
+  - `metas`, `ganhos`, `assinantes` e `finops` continuam verdes.
+
+## D-090 — "Precisa de você" único e Oportunidades de hoje, parte 1: motor e rota (sem migration)
+- **Origem:** plano do Painel por intenção, aprovado pelo Platform Owner em 29/11 ("Aprovado todas as recomendações"). Esta parte é só o servidor; **a unificação do "Precisa de você" na tela vem depois da D-089** (esqueleto bento), e a tela de Oportunidades também.
+- **Motor puro** `backend/src/engines/insights/oportunidades.js`, `computeOportunidadesHoje`. Duas listas:
+  - **(a) `recompra`:** cliente com agendamento hoje (fora cancelado, falta e reagendado; com vários, vale o mais cedo) cujo produto comprado antes está vencido.
+    - Compra = item de produto de comanda fechada. Várias compras no mesmo dia valem uma. **Item estornado por inteiro não conta** (estorno parcial deixa a compra de pé).
+    - Intervalo: mediana dos intervalos de compra do próprio cliente (precisa de 2 compras). Senão, o do salão: mediana, entre os clientes com 2 ou mais compras do produto, do intervalo de cada um (um voto por cliente), com pelo menos 3 clientes. Sem nenhum dos dois, o produto não entra ("sem base, sem número").
+    - Vencido quando os dias desde a última compra são maiores ou iguais ao intervalo (já arredondado, o mesmo número da tela). Produto inativo ou fora do catálogo não entra.
+    - Cada entrada: cliente, horário de hoje, profissional, produto, dias desde a última compra, intervalo e `origemIntervalo` (`cliente` ou `salao`). Ordem: horário de hoje.
+  - **(b) `semHorario`:** os atrasados de `quemChamar` que não têm agendamento de hoje em diante (cancelado, falta e reagendado não valem como horário; um atendimento de hoje já concluído vale, porque o cliente acabou de vir). Mantém a ordem atual de `quemChamar`, no máximo 20. O cálculo é o de `loadRetentionInsights`, que ganhou o parâmetro `limiteQuemChamar` (padrão 20, então a rota de retenção não muda); a rota pede 100 e corta em 20 depois de tirar quem já tem horário.
+- **Rota** `GET /api/insights/oportunidades`, `painel:operacional` (a mesma de quem vê "Precisa de você", inclusive a recepção). `empresa_id` só de `req.auth`.
+  - **Valores só com `painel:financeiro`:** preço atual do produto (`precoAtualCentavos`), `somaEstimadaCentavos` com `estimativa: true`, e `valor180dCentavos`/`prioridade` do cliente. Sem a permissão, o servidor nem lê a coluna de preço.
+  - **WhatsApp só com `clientes:contato`**, para a tela montar o link `wa.me`. Sem a permissão, nem a coluna é lida.
+- **Leitura:** comandas dos últimos **365 dias** (documentado em `JANELA_OPORTUNIDADES_DIAS`), itens só de produto e as colunas do cruzamento nos estornos. Compra mais antiga que a janela não entra no intervalo.
+- **Gate** `backend/tests/oportunidades-gate.test.js` (9 testes; em `test:offline` e `test:gate`), números calculados à mão no cabeçalho:
+  - cliente sem agendamento hoje, compra recente, agendamento cancelado e compra estornada não entram em (a); estorno parcial mantém a compra; estorno total tira a base do intervalo próprio;
+  - o intervalo do salão vale para quem tem 1 compra; com 2 clientes na base, não vale; sem base o produto não entra; produto inativo não entra;
+  - (b) exclui quem tem horário futuro e quem tem horário hoje; cancelado não conta como horário;
+  - sem `financeiro` não há preço, soma, valor nem prioridade; sem `contato` não há WhatsApp;
+  - rota: recepção 200 sem valores e com WhatsApp, admin e gestor com valores, sem token 401, profissional 403, `empresa_id` da query ignorado e outro salão não aparece.
+  - **Controles negativos** (cada um revertido depois): sem a exclusão de estornos, 4 testes caem (O01 a O04); sem a exclusão de quem tem horário, caem O05 e O07; sem o filtro de status do agendamento de hoje, caem O01 e O04.
+- **Limites:** não há papel que tenha `painel:operacional` e não tenha `clientes:contato` hoje (permissão individual só acrescenta); o caso "sem contato" fica provado no motor, não na rota. Produção tem 1 empresa e 8 clientes: a lista pode vir vazia, e isso é a resposta certa (D-065).
+## D-091 — Gráficos nos cards, parte 1: composição da receita e alvo do ticket
+- **Origem:** painel por intenção aprovado pelo Platform Owner em 29/11 ("Aprovado todas as recomendações"). Esta é a parte de dados da D-091; **a tela (barra segmentada e lista ticket × alvo) vem depois da D-089** (esqueleto bento). Sem migration, sem SQL, sem mudança de tela.
+- **Rota nova:** `GET /api/cockpit/composicao?mes=AAAA-MM` (`painel:financeiro`; padrão: mês atual em São Paulo; mês inválido ou futuro = 422 `INVALID_MONTH`). Só leitura. O tenant vem de `req.auth`; `empresa_id` de query é ignorado. Lê só as colunas que o motor usa, dos dois meses (o do pedido e o anterior).
+- **Motor puro:** `backend/src/engines/insights/composicaoReceita.js` (`computeComposicaoReceita`). Reaproveita `computeDesempenho` (gamificacao.js), `unidadesDeComissao` (AssinaturaComissaoEngine) e `financeiroDoIntervalo` (metricasPeriodo, D-071). Não existe segunda definição de receita.
+- **Definições (em centavos):**
+  - `assinatura`: líquido das **cobranças de assinatura pagas no mês** (`pago_em` dentro do mês), a mensalidade menos a taxa da forma de pagamento. É a unidade e o líquido da comissão de assinatura (D-044/D-045). Conta **por cobrança paga, não por competência**: um plano anual pago em março entra todo em março.
+  - `avulso`: serviços das comandas fechadas do mês menos os estornos do mês (estorno no mês DO estorno, D-013). Inclui o que foi cobrado fora da regra do plano; uso coberto sai com valor 0.
+  - `produtos`: idem, para os itens de produto.
+  - `total` = assinatura + avulso + produtos.
+- **Bate com a receita do Cockpit? Não por construção, e a diferença é explicada, não escondida.** A receita do Cockpit é só de comandas. A assinatura entra aqui pela cobrança, nunca pela comanda. Logo `total = receita do Cockpit + assinatura + diferença`, e a diferença (avulso + produtos somados dos itens contra o cabeçalho da comanda) é zero num banco íntegro. O campo `salao.conciliacaoCockpit` devolve os dois lados e a diferença. Ressalva: o líquido da assinatura desconta a taxa da forma de pagamento; avulso e produtos são o valor do item (a taxa da maquininha da comanda não é descontada, como no Cockpit). `assinaturaBrutaCentavos` e `assinaturaTaxaCentavos` mostram a conta.
+- **Por profissional:** `assinaturaAtribuida` é o líquido de cada ciclo pago no mês dividido pelos usos cobertos não estornados de cada profissional no ciclo (mesma divisão da comissão, sem sobra de centavo). Ciclo pago sem uso: ninguém recebe, e a parte fica no salão (`salao.naoAtribuidoCentavos`, que também inclui produto sem vendedor e profissional inativo). `avulso`, `produtos`, `comandas` e `ticketMedio` são os do ranking (`gamificacao.js`); o ticket **não** inclui a assinatura. `total` = assinatura atribuída + avulso + produtos. Enquanto o ciclo está aberto, a divisão do mês corrente é provisória (novos usos mudam a parte de cada um).
+- **Alvo do ticket:** média do `ticketMedio` dos 5 profissionais de maior `total` no **mês anterior**, só entre quem teve pelo menos 1 comanda. Com menos de 5, usa todos que tiveram; com menos de 2, `alvo.centavos` é `null` e `alvo.motivo` explica ("sem base suficiente", D-065). `alvo.baseMes` e `alvo.n` sempre vêm. Faixas por profissional: `abaixo` (< 85% do alvo), `perto` (85% a < 100%), `no_alvo` (>= 100%), `sem_dado` (sem comanda no mês, ou sem alvo). As comparações são em inteiros, sem arredondar antes. A lista ordenada com a linha do alvo substitui o radar polar (Red Team do plano).
+- **Limites conhecidos:** a rota lê todos os usos cobertos e as cobranças pagas da empresa (colunas mínimas), porque o uso de um ciclo anual pode ser de meses antes; com a escala de hoje (1 empresa) é barato, e a D-093 mede.
+- **Verificação:** gate `composicao-receita` (16 testes, em `test:offline` e `test:gate`), números calculados à mão no cabeçalho do arquivo. Controle negativo: com o alvo calculado sobre o mês atual, 7 testes caem (R07 a R13); com o limite de 85% deslocado, R10 cai; com o estorno de produto indo para o avulso, R01 e R02 caem.
+## D-094 — Ritmo do dia (pace), parte 1: motor e rota
+**Data:** 2026-11-29 · **Autorização:** Platform Owner ("Aprovado todas as recomendações", plano D-089 a D-095). **Sem migration, sem SQL, sem tela.** A tela (cards Dinheiro e Caixa) vem depois da D-089.
+
+- **O que entrega:** `computeRitmoDia` (`backend/src/engines/insights/ritmoDia.js`, função pura) e `GET /api/cockpit/ritmo?data=AAAA-MM-DD` (`authorize('painel:financeiro')`; padrão: hoje no fuso do salão; `data` inválida = 422 `INVALID_DATE`; tenant só de `req.auth`). Só leitura.
+- **Meta do dia derivada.** Meta do mês = soma das metas `faturamento` + `produtos` do mês, a mesma definição do Cockpit (sem segunda verdade, D-071). `metaDia = ceil(máx(0, meta − realizado até ontem) ÷ diasRestantes)`.
+- **Realizado = comandas fechadas menos estornos** (estorno no dia do estorno, D-013). Salão: `financeiroDoIntervalo` (a mesma conta do Cockpit). Profissional: itens (serviço e produto) das comandas fechadas menos os itens estornados dele; a soma dos profissionais fecha com o salão (R03). Venda sem profissional só entra no salão.
+- **Dias de trabalho restantes (hoje incluído).** Profissional: a escala dele (`periodosDoDia`: semanal, folga, ausência, fechamento da unidade). Salão: o dia em que ao menos um profissional ativo trabalha. Sem escala própria (não publicada, ou sem horário no cadastro), vale o expediente da unidade e a `nota` diz isso (`fonteDias: 'expediente'`). Hoje conta se for dia de trabalho ou se já houver venda ou agenda hoje. Sem dia restante: meta do dia 0 e nota.
+- **"Já na agenda".** Preço dos agendamentos de hoje com status agendado, confirmado, aguardando ou em atendimento, que ainda não começaram (horário ≥ agora) ou cujo cliente já está aqui (aguardando, em atendimento), e sem comanda fechada vinculada (vínculo do recibo ou id estável do checkout): o dinheiro dela já está em "feito hoje". Cancelado, falta, reagendado, concluído, fechado e horário que passou ficam de fora; comanda aberta não retira o agendamento. Preço: catálogo resolvido como no checkout (override do profissional > serviço); sem serviço, o valor gravado no agendamento. Dia passado: nada na agenda; dia futuro: tudo o que não foi cancelado.
+- **Falta** = máx(0, metaDia − feitoHoje − jaNaAgenda). **Clientes restantes** = clientes distintos dos agendamentos contados. **Falta por cliente** = ceil(falta ÷ clientes); `null` sem cliente restante. Tudo com `estimativa: true`.
+- **Sem meta:** `salao.meta: null`, `motivo: 'Cadastre a meta do mês'`, nenhum número de meta; profissional sem meta fica fora de `profissionais`. Último dia do mês e mês já batido: falta 0, sem divisão por zero.
+- **Resposta:** `{ data, mes, estimativa: true, salao: { meta: {metaMesCentavos, realizadoAteOntemCentavos, diasRestantes, metaDiaCentavos, feitoHojeCentavos, jaNaAgendaCentavos, faltaCentavos, clientesRestantesHoje, faltaPorClienteCentavos|null, estimativa} | null, motivo, nota, fonteDias }, profissionais: [{ profissionalId, nome, meta, motivo, nota, fonteDias }] }`.
+- **Leitura enxuta:** só o mês até a data (colunas pedidas), a agenda do dia, as metas do mês e, só se houver profissional com meta, os itens das comandas do mês. Métrica registrada em `docs/METRICAS_DASHBOARD.md`.
+- **Verificação:** gate `ritmo-dia` (`npm run test:ritmo-dia`, em `test:offline` e `test:gate`), 14 testes com números calculados à mão: meta e realizado, arredondamento para cima, cancelado e falta fora da agenda, comanda fechada não conta duas vezes, estorno reduz o realizado, sem meta, fim do mês, mês batido, profissional sem meta fora da lista, escala × expediente, RBAC (recepção e profissional 403, sem token 401), tenant e `data` inválida.
+  - **Controle negativo:** com cancelado e falta incluídos na agenda, R01, R02 e R04 caem; sem a exclusão por vínculo do recibo, R01, R02 e R05 caem; sem a exclusão por id estável, R05 cai; sem o estorno do profissional, R02, R03 e R06 caem; com `floor` no lugar de `ceil`, R02 cai.
+- **Fica de fora:** tela (D-089), seletor de período (D-092), meta do dia por turno, e "pedir por cliente" como meta contratada (é estimativa).
+
+## D-095 — Ganhos do profissional por linha, com variação e evolução (sem migration)
+- **Pedido (Platform Owner, 2026-11-29, "Aprovado todas as recomendações"; plano em D-089 a D-095):** a tela Ganhos mostra o total do mês e cada linha com variação contra o mês anterior, os últimos 3 meses e as etapas "Em aberto → Pago".
+- **Achados (REAL, no código):**
+  - `computeGanhos` já separava assinatura liberada e prevista, gorjeta e estorno, mas somava serviço e produto numa comissão só. A comissão de produto **é separável**: `comando_itens.tipo = 'produto'` (migration 001). `computeGanhos` ganhou `comissaoServicosCentavos` e `comissaoProdutosCentavos`; os campos antigos não mudaram.
+  - Vale e pagamento já existem em `comissao_pagamentos` (010). O saldo a pagar já existe em `computeSaldoComissao`; foi reutilizado, não duplicado.
+- **Backend (`backend/src/engines/insights/ganhosLinhas.js`, funções puras, centavos inteiros):**
+  - `GET /relatorios/meus-ganhos?mes=` (mesma rota, mesma permissão `ganhos:ver`, profissional só vê os próprios) mantém tudo o que já devolvia e acrescenta:
+    - `linhas[]` `{ codigo, rotulo, grupo, valorCentavos, anteriorCentavos, variacao }`:
+      - grupo `ganho` (somam `totalCentavos`): `servicos`, `produtos`, `assinatura` (liberada), `gorjetas`, `estornos` (negativo);
+      - grupo `recebido` (saem do que falta receber): `vales` e `pagamentos` do mês (negativos) e `estornoPagamentos`;
+      - `servicos` sempre aparece; as demais só se houver valor no mês ou no anterior;
+    - `liquidoCentavos`: total do mês − vales − pagamentos + estornos de pagamento;
+    - `aLiberar`: assinatura prevista e atendimentos aguardando pagamento. Fica à parte e **não entra em total nenhum**;
+    - `anterior`: `{ mes, temDados, totalCentavos, linhas }` do mês anterior;
+    - `variacaoTotal` e `linhas[].variacao`: `{ deltaCentavos, percentual, sentido }`, calculados sobre o valor assinado. Sem mês anterior com dados: `null` (a tela não mostra seta). Anterior zerado: `percentual: null` (só a diferença em R$);
+    - `evolucao`: total dos 3 meses fechados antes do escolhido, do mais antigo ao mais recente, cruzando a virada de ano;
+    - `saldo` `{ ganhoCentavos, recebidoCentavos, saldoCentavos }` (histórico inteiro, igual a `/comissoes/pagamentos`) e `etapas` (`aberto` = saldo a pagar, nunca negativo; `pago` = pagamentos + vales − estornos de pagamento do mês).
+  - **Consultas:** uma só por coleção (acrescentou-se `comissao_pagamentos` do profissional). O mês, o anterior e os 3 da evolução são filtrados em memória, chamando `computeGanhos` por mês.
+- **Tela (`js/ui/ganhosLinhas.js`, usada por `js/ui/ganhos.js`):**
+  - total do mês em destaque (cartão grande com a cor primária) e, ao lado, a variação em ▲/▼ com %;
+  - lista "Por linha" com valor e variação; seta sempre com texto, nunca só cor;
+  - "A liberar" em linha à parte; mini barras dos 3 meses; etapas "Em aberto → Pago";
+  - todo texto do servidor passa por `escapeHtml`; os ids `ganhosTotal` e `ganhosAtendimentos` foram mantidos.
+- **Fora do escopo (decisão do plano):** nota fiscal do parceiro e Pix (fornecedor e migration). Etapas como "Recebido" e "Nota" não existem aqui.
+- **Verificação:**
+  - Gate novo `ganhos-linhas` (11 testes, dados sintéticos com contas à mão):
+    - as linhas somam o total; vale e estorno reduzem exatamente o valor deles;
+    - variação em R$ e %, e anterior zerado só em R$;
+    - mês sem dado dá zero; sem mês anterior não há variação;
+    - evolução cruza a virada de ano (jan/2026 → out, nov, dez/2025);
+    - **controle negativo:** item, gorjeta e pagamento de outro profissional não entram; sem o filtro por profissional, 5 dos 11 testes caem (e 8 caem sem o filtro de itens);
+    - tela: seta e texto, escape de texto malicioso, barras proporcionais.
+  - `ganhos-gate` (HTTP) conferiu os campos novos na rota.
+  - E2E `ganhos` atualizado para a lista por linha (soma = total, gorjeta, 3 meses, etapas sem Nota/Pix, sem seta quando não há mês anterior). **Não executado nesta sessão** (portas fixas em uso por outro trabalho): fica para o CI.
+- **Limites (DESCONHECIDO até uso real):** o desempenho de `computeGanhos` ×5 meses com a assinatura calculada a cada chamada não foi medido com volume de produção (1 empresa e 8 clientes hoje).
+## D-089 — Painel em grade bento por intenção: cartões que abrem folhas (só tela, sem migration)
+- **Pedido (Platform Owner, 2026-11-29):** reorganizar o Painel por intenção, em cartões clicáveis no estilo Bento + Material 3 Expressive. O dono aprovou o plano D-089 a D-095 ("Aprovado todas as recomendações", 29/11). Esta é a primeira etapa: só o esqueleto da tela. Nenhum cálculo novo.
+- **Antes (REAL, no código):** o Painel era uma coluna com a faixa "Precisa de você", o atalho do Desempenho, a dobra "Análises" (agenda, dinheiro, margem, cota-parte, indicadores de clientes, pessoas), o Cockpit inteiro, a dobra "Pagamentos e repasses", as dobras do caixa e das comandas e o botão "Atualizar dashboard".
+- **Decisão (tela):**
+  - O Painel vira uma grade de 8 cartões, nesta ordem: **Precisa de você** (largura total, roxo), **Dinheiro** (herói, verde), **Caixa de hoje** (âmbar), **Agenda** (azul), **Clientes** (rosa), **Equipe**, **Comandas e estornos** e **Simulador** (borda tracejada, marcado "estimativa").
+  - Celular: 2 colunas, Precisa de você e Dinheiro na largura toda. A partir de 768 px: 4 colunas, Dinheiro ocupa 2×2.
+  - Containers tonais (fundo claro da cor e texto escuro da mesma cor; no tema escuro, o inverso), raio de 28 px e número grande.
+  - Contraste conferido nos dois temas: o texto fica entre 6,6:1 e 15,7:1 (AA pede 4,5:1).
+- **Face do cartão (só o que a tela já carregava):**
+
+| Cartão | Número | Linha | De onde vem |
+|---|---|---|---|
+| Precisa de você | itens da faixa + alertas do Cockpit | o primeiro item e quantos são urgentes | `pendencias()` do Painel e `GET /cockpit` (`alertas`) |
+| Dinheiro | faturamento do mês | % da soma das metas, com barra; ou "Sem meta cadastrada" | `GET /cockpit` (`faturamento`) |
+| Caixa de hoje | total bruto recebido hoje | comandas e situação (aberto, fechado, mudou depois) | `GET /caixa/fechamento` (o evento `caixa:status` passou a levar o `totalBrutoCentavos` que já vinha) |
+| Agenda | ocupação realizada | período e ocupação prevista; 7 barras por dia da semana só quando o Cockpit veio | `GET /insights/occupancy` e `GET /cockpit` (`ocupacao.porDia`) |
+| Clientes | clientes para chamar de volta | taxa de rebooking | `GET /insights/retention` |
+| Equipe | profissionais ativos | quantos têm meta | `GET /cockpit` (`equipe`) |
+| Comandas e estornos | comandas fechadas hoje | prazo de 30 dias do estorno | o mesmo `caixa:status` |
+| Simulador | — | o que os 3 cenários fazem | nada a mostrar sem a pessoa escolher |
+
+  - Sem dado, o cartão diz por quê ("Carregando…", "Dados de ocupação em atualização.", "Não foi possível calcular agora.", "Nada pendente agora.").
+  - Texto vindo do servidor entra só por `textContent`.
+- **Folhas:** tocar num cartão abre uma folha de baixo para cima (o mesmo `.sheet-backdrop`/`.sheet-box` das outras folhas do app). Os blocos de antes foram **movidos** para dentro, com os mesmos ids:
+
+| Folha | Blocos |
+|---|---|
+| Precisa de você | `dashboardActionStrip` e "Decidir agora" (`ckAlertas`) — a D-090 junta os dois |
+| Dinheiro | atalho `btnAbrirDesempenho`, `#cockpit` com `ckCards`, `dbMoneyWidget`, `dbMarginWidget`, `dbCotaPartePanel` com `btnExportarContador`, `dobraRepasses` (`dbPagamentos`, `dbRepasses`) |
+| Caixa de hoje | `cardCaixa` |
+| Agenda | `dbOccupancyWidget` e `ckDias` |
+| Clientes | `dbPilotoPanel` e `dbPeopleWidget` |
+| Equipe | `ckEquipe` e atalho para Metas e ganhos (`btnEquipeMetas`) |
+| Comandas e estornos | `cardComandasEstorno` |
+| Simulador | o simulador do Cockpit |
+
+  - As dobras `dobraIndicadores`, `dobraCaixa` e `dobraComandas` deixaram de existir. `dobraRepasses` ficou como seção (sem dobra) e mantém o id.
+  - As partes do Cockpit espalhadas pelas folhas levam `[data-ck-parte]` e aparecem e somem juntas com o `#cockpit`.
+  - Trocar de folha por dentro (por exemplo, "Fechar caixa" em Precisa de você) fecha a de baixo; o foco volta, no fim, ao cartão que começou.
+  - Abrir a folha Comandas consulta as comandas (antes: abrir a dobra).
+  - O atalho "Caixa" da Gestão abre o Painel já com a folha do caixa.
+  - Desempenho do salão: o atalho fica no topo da folha Dinheiro; abrir fecha a folha, e "‹ Voltar para Dinheiro" reabre a folha com o foco no atalho.
+- **Botão "Atualizar dashboard":** saiu. O Painel já atualizava ao abrir a aba (`showTab`) e depois de fechar comanda ou estornar; isso continua.
+- **Permissão (a mesma regra de antes):**
+  - Dinheiro, Equipe e Simulador só com `painel:financeiro`.
+  - Caixa só quando o bloco do caixa aparece (`caixa:conferir`).
+  - Comandas e estornos só quando o bloco do estorno aparece (admin e gestão).
+  - A recepção vê Precisa de você, Caixa de hoje, Agenda e Clientes. Cartão escondido não abre a folha nem por script.
+  - O backend continua negando (403) o que o papel não pode.
+- **Acessibilidade:**
+  - cada cartão é um `<button aria-haspopup="dialog">`;
+  - a folha é `role="dialog" aria-modal="true"`, com o título como nome; o resto do app fica `inert` enquanto ela está aberta;
+  - o foco vai para o título da folha ao abrir e volta ao cartão ao fechar; Tab e Shift+Tab ficam dentro da folha;
+  - Esc fecha (o mesmo atalho das outras folhas, só a camada de cima), assim como o ✕ de 44 px e o toque fora;
+  - a animação de subida respeita `prefers-reduced-motion`.
+- **Arquivos:** `index.html` (Painel e folhas), `js/ui/painelBento.js` (novo), `js/ui/dashboard.js`, `js/ui/cockpit.js`, `js/ui/desempenhoSalao.js`, `js/ui/caixa.js` (um campo a mais no evento), `js/app.js`, `css/app.css`, `service-worker.js` (`hope-os-shell-v1-91-painel-bento`, com o módulo novo no cache).
+- **Fica para as próximas decisões:** lista única ordenada (D-090), barras e ticket × alvo (D-091), período único no topo (D-092), carregar cada folha só ao abrir e medir (D-093), ritmo do dia (D-094), ganhos por linha (D-095).
+- **Verificação:**
+  - E2E novo `painel-bento`:
+    - o gestor vê os 8 cartões, na ordem, todos `<button aria-haspopup="dialog">`;
+    - o botão de atualizar e as dobras antigas saíram;
+    - a face do Dinheiro é o faturamento do `/cockpit`; a do Caixa, o total de hoje e "1 comanda · caixa aberto";
+    - tocar em Dinheiro abre a folha com o foco dentro, `dbMoneyWidget`, o Cockpit, a margem, os repasses e o atalho do Desempenho, e o resto do app inerte;
+    - Esc fecha e o foco volta ao cartão; Enter em Agenda abre e o ✕ fecha com o foco de volta;
+    - cada folha mostra os blocos do mapeamento; abrir Comandas consulta as comandas;
+    - a recepção não vê Dinheiro, Equipe nem Simulador, vê os outros 4, e o cartão escondido não abre por script;
+    - o atalho Metas e ganhos da folha Equipe abre a tela com o foco no título, e "Voltar" devolve o foco ao cartão Equipe;
+    - nenhum erro de página nem resposta ≥ 400, sem rolagem lateral em 390 px.
+    - **Controle negativo:** com o cartão apontando para uma folha que não existe, a mesma checagem ("a folha abriu com o foco dentro") reprova e o `dbMoneyWidget` segue escondido.
+  - E2E ajustados para abrir o cartão antes (helpers `abrirFolha` e `fecharFolhas` em `navegacao.js`), sem tirar asserção: `dashboard`, `cockpit`, `desempenho-salao`, `ocupacao-realizada`, `caixa`, `caixa-periodo`, `estorno`, `estorno-periodo`, `finops`, `ganhos`, `metas`, `onda-b`, `login` e `gestao-navegacao`.
+    - `cockpit`: a altura dos botões de "Decidir agora" passou a exigir pelo menos um botão visível (antes, lista vazia passava).
+    - `login`: a recepção não abre a folha Dinheiro; a mensagem "Disponível para administração e gestão." continua conferida no bloco, e o cartão Dinheiro tem de estar escondido.
+    - `dashboard`: o seletor de 44 px na folha vem como 43,99998 px (posição fracionária da folha); a conta arredonda em centésimos.
+  - **Resultados (29/11):** gates offline 688/688 (44 suítes, inclusive a varredura RT-13 de `innerHTML` sem `escapeHtml`); E2E da PWA 62/62 (61 de antes + `painel-bento`); os 12 roteiros do Painel rodados de novo depois do último ajuste, 12/12.
+  - Checagem de sintaxe importando cada módulo alterado: sem `SyntaxError`.
+- **Não muda:** backend, rotas, cálculos, permissões do servidor. Sem migration e sem SQL.
+- **O E2E não vê:** aparelho real, leitor de tela e o que o dono entende dos cartões.
+
+### D-091, parte 2 — tela: barra segmentada e ranking da equipe (sem migration)
+- **Origem:** plano D-089 a D-095, aprovado pelo Platform Owner em 29/11 ("Aprovado todas as recomendações"). Só tela: usa `GET /cockpit/composicao?mes=` (parte 1) sem mudar nenhum cálculo, rota ou permissão. Sem migration e sem SQL.
+- **Módulo:** `js/ui/painelComposicao.js` (novo), `css/painel-composicao.css` (novo, ligado depois de `app.css`). Mudanças fora dele: só os containers em `index.html`, 2 linhas em `app.js` (`initPainelComposicao`), `service-worker.js` (`CACHE_NAME` `hope-os-shell-v1-93-composicao` e os 2 arquivos novos) e `run-all.js`. `painelBento.js`, `dashboard.js` e `cockpit.js` não mudaram: o módulo acompanha o evento `cockpit:dados` que o Painel já emite ao atualizar o Cockpit.
+- **Permissão:** a rota exige `painel:financeiro`. O módulo só consulta quando o Cockpit chegou (o Cockpit só roda para quem tem a permissão) e confere `sessionPode('painel:financeiro')` de novo antes de chamar e ao receber a resposta. A recepção não faz a requisição (o E2E confere pelas requisições da página). O mês pedido é o do próprio Cockpit (`ocupacaoMes.ate`), para não divergir do servidor na virada do mês.
+- **Cartão Dinheiro:** barra fina de 3 partes abaixo do valor e a legenda "Assinatura · Avulso · Produtos". Total zero: "Sem receita no mês ainda." e nenhuma barra.
+- **Folha Dinheiro, "De onde veio o dinheiro":** total, barra, 3 linhas com R$ e %, a frase "A assinatura entra pela cobrança paga, já sem a taxa, e por isso não soma com a receita do Cockpit, que vem só das comandas." e, se `salao.naoAtribuidoCentavos` > 0, uma linha explicando (ciclo pago sem atendimento, produto sem vendedor ou profissional inativo). A `conciliacaoCockpit.nota` do servidor, com a receita do Cockpit, avulso + produtos e a diferença, fica em "Como a conta fecha".
+- **Folha Equipe, ranking (lista, não radar):** uma linha por profissional, ordenada por total, com nome (`escapeHtml`), total, barra segmentada na escala do maior total, ticket médio e selo de texto da faixa (`abaixo`, `perto`, `no_alvo`, `sem_dado`, cada um com símbolo e texto). Topo: "Alvo do ticket: R$ X (média dos N que mais faturaram em <mês anterior>)"; sem alvo, o `motivo` da rota. Profissional com atendimento mas sem alvo para comparar diz "sem alvo para comparar" (a rota também devolve `sem_dado` nesse caso, e "sem atendimento no mês" seria falso). Cartão Equipe: "N no alvo de M · ticket médio", só se o alvo existir (M = quem teve atendimento).
+- **Largura = valor:** cada parte usa `flex-grow` igual ao valor em centavos (a divisória é sombra interna, que não muda a largura). Parte negativa (estorno maior que a venda) não desenha barra; o valor em R$ continua na lista.
+- **Cores e contraste (AA):** os tokens `--primary`, `--accent-coral` e `--accent-teal`. Contra o fundo do cartão Dinheiro e da folha: 4,4 a 7,1 no claro e 4,8 a 12,3 no escuro (gráfico pede 3). Entre partes vizinhas o contraste de luminância é baixo (coral × teal ≈ 1,03 no claro): a distinção vem da cor, da divisória e da legenda em texto com R$ e %, nunca só da cor. Selos: par fundo/texto dos tokens semânticos, 4,8 a 11 nos dois temas.
+- **Falha da rota:** a face fica sem barra e a folha diz "Não foi possível carregar a composição da receita agora.", sem número.
+- **Verificação:** E2E novo `painel-composicao` (62 checagens, sob CSP): dados reais do dev (3 checkouts com `Bearer dev`, assinatura paga pela API e 2 comandas do mês anterior para o alvo de R$ 80,00), proporção das larguras contra a rota, ranking e faixas, e a mesma rota com números controlados para as 4 faixas, alvo sem base, total zero, nome com HTML (não executa) e rota com erro 500. Recepção: nenhuma requisição a `/cockpit/composicao`. **Controle negativo:** o conferidor de proporção reprova com valores trocados, com uma parte a mais e sem barra no seletor.
+- **O E2E não vê:** aparelho real, leitor de tela e daltonismo (cobertos só pela legenda em texto).
+## D-090, parte 2 — tela: "Precisa de você" único e Oportunidades de hoje
+- **Origem:** plano do Painel por intenção (aprovado em 29/11). Só tela, sem migration, sem SQL e sem mudança de cálculo; usa `GET /api/insights/oportunidades` (D-090, parte 1). Módulo `js/ui/painelPrecisa.js`, estilo `css/painel-precisa.css`, E2E `painel-precisa`.
+- **Lista única** na folha `#folhaPrecisa`, no container novo `#precisaLista`. Ela lê os dados dos eventos (`painel:pendencias`, do `dashboard.js`, e `cockpit:dados`, do `cockpit.js`), não o DOM. `#dashboardActionStrip` e `#ckAlertas` continuam no DOM, escondidos, como fonte.
+  - Cada item: nível (urgente, importante, para saber), impacto em R$ quando o Cockpit manda, título, motivo, clientes (alertas) e o botão da ação que já existia (`abrirFolha`/troca de aba nas ações do Painel; `executar` do Cockpit, exportado como `executarAcaoCockpit`).
+  - Ordem: nível; depois impacto (maior primeiro; sem impacto vale 0); depois a ordem de chegada (ações do Painel antes dos alertas). Níveis das ações do Painel (o `dashboard.js` não tinha): caixa e confirmação = importante; clientes para chamar = para saber.
+  - **Regra de deduplicação (um item por tema):** (1) tema da ação do Painel = o id (`caixa`, `confirmar`, `chamar`); tema do alerta do Cockpit = tabela `TEMA_DO_ALERTA` (id desconhecido vira tema próprio e nunca some; ids que começam com `caixa` ou `confirm` caem nos temas do Painel). (2) Mesmo tema nos dois lados vira um item: fica o de nível mais alto (empate: o do Painel) e herda o impacto se faltar. (3) `chamar` sai da lista quando as Oportunidades já carregaram com clientes "sem horário": os mesmos clientes aparecem lá, com WhatsApp, e a face do cartão não conta duas vezes; sem as Oportunidades (carregando ou com erro) o item fica.
+  - **REAL hoje:** o Cockpit não tem alerta de caixa nem de confirmação, então a regra (2) ainda não age sobre dado real; está provada no E2E com a função pura (`unificar`).
+  - A recepção não recebe o Cockpit (`painel:financeiro`) e continua vendo só as ações do Painel.
+- **Oportunidades de hoje** (mesma folha, `painel:operacional`; a recepção vê). Carrega quando o Painel atualiza (`atualizarDashboard` chama `atualizarOportunidades`); a D-093 mexe nisso depois.
+  - **(a) Recompra:** horário, cliente, produto, "há N dias · costuma voltar em M dias · intervalo do cliente/do salão". Preço por linha só se `precoAtualCentavos` vier; a soma só se `somaEstimadaCentavos` vier, com o selo "estimativa".
+  - **(b) Sem horário marcado:** cliente, dias desde a última visita e intervalo habitual. Botão "WhatsApp" só quando `whatsapp` vem no JSON (pelo menos 8 dígitos): `waLink` de `utils.js` (o mesmo do "Quem chamar"; `wa.me/<dígitos, com 55>?text=...`), `target="_blank"` e `rel="noopener noreferrer"`.
+  - **CSP:** `index.html` e `render.yaml` não têm `navigate-to` (e `form-action 'self'` só vale para formulários); navegar para `wa.me` é permitido. O E2E clica no botão e confere a aba e a ausência de violação.
+  - Lista vazia: "Nenhuma oportunidade hoje." (sem tom de erro). Erro da rota: a mensagem do servidor, em texto simples.
+- **Face do cartão `#bentoPrecisa`:** o número é o total da lista única; a linha resume ("1 urgente · 4 oportunidades hoje"; sem urgente, "nenhum urgente"). Sem itens: "Tudo em dia". A face passou a vir do módulo novo (`definirResumoPrecisa` em `painelBento.js`).
+- **E2E `painel-precisa`:** gestor com lista única sem tema repetido, ordenada, com motivo e botão de 44 px; estado vazio antes de plantar; recompra plantada pelo `/__db/` (Rita: pomada pelo intervalo do cliente, shampoo pelo do salão; Beto com compra vencida sem horário hoje e Dani com compra recente ficam de fora), sem horário (Marcos com WhatsApp, Nina sem), soma e preço só para o gestor; recepção sem preço, soma nem alertas de gestão. Controles negativos: Beto, Dani, Nina sem botão, detector de preço, temas diferentes não juntados, detector de repetição. Mutação: com a deduplicação desligada, 2 checagens caem. Os E2E `dashboard`, `cockpit` e `painel-bento` tiveram só o escopo dos seletores trocado de `#dashboardActionStrip`/`#ckAlertas` para `#precisaLista`; nenhuma asserção foi apagada.
+- **O E2E não vê:** aparelho real, leitor de tela, o que o dono entende dos textos e o WhatsApp de verdade (a aba de `wa.me` é interceptada).
+### D-094, parte 2 — tela: "Ritmo de hoje" nas folhas Dinheiro e Caixa (só tela, sem migration)
+- **Pedido:** a tela da D-094 (plano de 29/11, aprovado pelo Platform Owner). O servidor já calcula (`GET /api/cockpit/ritmo`); a tela só mostra.
+- **Onde:** módulo novo `js/ui/painelRitmo.js` e `css/painel-ritmo.css`. O mesmo bloco ("Ritmo de hoje", marcado "estimativa") aparece no topo da folha Dinheiro (`#ritmoDinheiro`, abaixo do atalho de Desempenho) e no topo da folha Caixa (`#ritmoCaixa`). A face do cartão Caixa ganha uma linha: "Falta R$ W para a meta de hoje" (ou "Meta de hoje alcançada"), só quando há meta.
+- **O bloco:** barra do dia com duas partes (feito cheio, na agenda listrado; legenda e rótulo acessível); linhas Meta de hoje, Feito, Já na agenda, Falta (grande) e "Por cliente que ainda vem + R$ V (estimativa)"; nota "Meta do mês R$ M − realizado até ontem R$ R, dividido por N dias de trabalho restantes" seguida da `nota` do servidor; lista recolhível "Por profissional" (nome, meta de hoje, feito + agenda, falta).
+- **Casos:** sem meta, mostra o `motivo` do servidor ("Cadastre a meta do mês") e um botão que abre Metas (o foco volta ao cartão que abriu a folha); nenhum número. Falta 0: "Meta de hoje alcançada" e a linha "por cliente" some (seria "+ R$ 0,00"). Meta do dia 0 sem dia de trabalho restante: "Sem dia de trabalho restante neste mês" (não é meta alcançada) e a face não mostra a linha.
+- **Permissão:** a rota exige `painel:financeiro`; sem a permissão ela nem é chamada (como o Cockpit) e os blocos ficam vazios e escondidos. A recepção não vê nada do ritmo. Chamada ao abrir o Painel, junto com o Cockpit.
+- **Segurança de tela:** nome de profissional, motivo e nota passam por `escapeHtml`; o scan RT-13 segue verde.
+- **Verificação:** E2E novo `painel-ritmo` (registrado no `run-all`): sem meta (motivo, nenhum R$, botão para Metas, face inalterada); com meta (números das folhas Dinheiro e Caixa e da face iguais aos da resposta da rota capturada no teste, barra com 2 partes proporcionais, estimativa marcada, por profissional com nome em HTML escrito como texto); meta batida; recepção (a rota não é chamada, nada visível); controles negativos (a conferência com um número adulterado reprova; sem o "por cliente" da rota a tela que o mostra reprova; o contador de requisições enxerga a chamada do gestor). Horário: o agendamento semeado está "aguardando" (conta a qualquer hora do dia) e os números esperados vêm da rota.
+- **Fica de fora:** seletor de período (D-092) e carregar a folha só ao abrir (D-093); a meta do dia por turno.
+
+## D-092 — Período único no topo do Painel (sem migration)
+- **Pedido:** plano do Painel por intenção (aprovado pelo Platform Owner em 29/11): um seletor de período no topo controla todos os cartões; o que só existe por mês mostra o mês do fim do período e diz isso; o que é de hoje continua de hoje.
+- **Como era (conferido no código em 29/11):** não havia um período. Cockpit, composição, cota-parte e o CSV do contador: mês atual até hoje. Ocupação (cartão Agenda) e Margem: a **semana da agenda** (`state.currentWeekStart`, domingo a sábado). Indicadores de Agenda e clientes (piloto): últimos 30 dias. Pagamentos e repasses: todo o histórico. O resto (caixa, ritmo, oportunidades, retenção, recebíveis): hoje.
+- **Padrão escolhido:** "Este mês" (1º do mês até hoje). Os números de maior peso (cartões Dinheiro e Equipe, folha Dinheiro, composição e cota-parte) ficam iguais aos de antes. **Mudam:** a ocupação do cartão Agenda e a Margem passam da semana da agenda para o mês até hoje, e o piloto passa dos últimos 30 dias para o mês até hoje. Com isso, a ocupação do cartão Agenda e a do Cockpit ("Ocupação realizada" do mês) passam a usar o mesmo período (D-071).
+- **Tela:** módulo novo `js/ui/painelPeriodo.js` e `css/painel-periodo.css`. Usa `criarSeletorPeriodo` (D-088, tipo `passado`, até 92 dias, atalhos Hoje, Ontem, Esta semana, Este mês, Mês anterior e Personalizado). Abaixo do seletor, uma nota diz o que segue o período. Cada cartão ganha um selo de escopo: "hoje" (Precisa de você, Clientes, Comandas) ou "<mês>/<ano> · mensal" (Dinheiro, Equipe). Caixa e Agenda já dizem o período no próprio texto.
+  - Trocar o período avisa `painel:periodo` e recarrega só o que depende dele, sem recarregar a página. Uma resposta de um período que já foi trocado é descartada.
+  - As contas mensais só são consultadas de novo quando o **mês do fim** muda. Por exemplo, ir de "Este mês" para "Esta semana" no mesmo mês não chama de novo o Cockpit, a composição nem a cota-parte.
+  - O período volta ao padrão quando outra pessoa entra no mesmo aparelho.
+- **Inventário (rota × período):**
+
+  | Rota | Onde aparece | Aceitava | Agora usa |
+  |---|---|---|---|
+  | `GET /insights/occupancy?from&to` | cartão Agenda, folha Agenda | início e fim | o período |
+  | `GET /insights/margin?from&to` | folha Dinheiro (Margem) | início e fim | o período (selo com as datas) |
+  | `GET /relatorios/piloto?de&ate&retornoDias` | folha Clientes | início e fim (padrão 30 dias) | o período |
+  | `GET /cockpit` | cartões Dinheiro, Equipe e Agenda (barras), folhas Dinheiro, Agenda, Equipe e Simulador, alertas | nada (mês atual) | **`?mes=` novo:** mês do fim, com aviso |
+  | `GET /cockpit/composicao?mes` | cartão Dinheiro (barra), folhas Dinheiro e Equipe | mês | mês do fim, com aviso |
+  | `GET /relatorios/cota-parte?mes` e `/relatorios/servicos-prestados?mes` (CSV) | folha Dinheiro | mês | mês do fim, com aviso |
+  | `GET /cockpit/ritmo?data` | folhas Dinheiro e Caixa, cartão Caixa | um dia | **hoje** ("Ritmo de hoje") |
+  | `GET /insights/oportunidades` | Precisa de você | nada | **hoje** |
+  | `GET /insights/retention` | cartão Clientes, Precisa, folha Clientes (Pessoas) | nada | **até hoje** (a folha diz "Não segue o período") |
+  | `GET /insights/cashflow?days` | folha Dinheiro (Recebíveis) | dias para frente | **a partir de hoje** (a folha diz) |
+  | `GET /caixa/fechamento?data` | cartões Caixa e Comandas, Precisa | um dia | **hoje** |
+  | `GET /dashboard?visao=painel` | folha Dinheiro (Pagamentos e repasses) | nada | **todo o histórico** (a folha diz; ver abaixo) |
+  | `GET /insights/attach` | nenhum bloco do Painel (cache do checkout) | nada | não se aplica |
+  | `GET /caixa/periodo`, `GET /comandas` (estorno) | folhas Caixa e Comandas | início e fim | seletor próprio (D-082/D-088), não muda |
+  | `GET /cockpit/desempenho` | Desempenho do salão | início e fim | seletor próprio (mês atual ou anterior), não muda |
+
+- **Backend: `GET /cockpit?mes=AAAA-MM`.** Mudança pequena, permitida pela tarefa: o mesmo motor `computeCockpit`, com `hoje` = último dia do mês pedido e minuto 1440 (o dia já acabou). Não há regra nova nem segunda definição de métrica (D-071). Sem `mes`, ou com o mês atual, a resposta é a de antes. Mês futuro ou inválido recebe 422 `INVALID_MONTH`. A permissão (`painel:financeiro`) e o tenant (só do token) não mudam.
+  - **Mês passado na tela:** os números do mês (faturamento, margem, ocupação do mês, recorrência, dias da semana e equipe) vêm de `?mes=`. A saúde, o "Decidir agora", o simulador e a coluna "Na espera" continuam do Cockpit de hoje: uma segunda chamada `/cockpit`, só quando o mês do fim não é o atual. A saúde aparece como "Hoje: …", e o cartão de faturamento diz "Mês encerrado: sem estimativa até o fim do mês".
+  - **Gate:** `cockpit` K12. Outubro inteiro (29.999 centavos, com a k5 de 25/10 que fica fora de "1–22") é igual ao do motor. Mês atual é igual ao padrão. Os meses `2026-12`, `2026-13`, `11-2026` e `abc` recebem 422. A recepção recebe 403. A empresa B não vê A. **Controle negativo:** com a rota ignorando `mes`, o K12 cai (24/25).
+- **Permissões:** as mesmas. A recepção vê o seletor porque o cartão Agenda dela depende do período. A nota dela fala só da Agenda. Trocar o período não chama nenhuma rota de gestão.
+- **Não mudou (documentado):**
+  - **Pagamentos e repasses** seguem com todo o histórico. Recortar por período exige filtrar pagamentos e repasses pela data da comanda dentro do read model (`FinanceReadModel`), o que não é barato. A Margem já traz o líquido por forma no período.
+  - O **Desempenho do salão** mantém o seletor próprio, porque o E2E `desempenho-salao` e a D-072 dependem dele.
+  - O **caixa** e as **comandas** mantêm os seletores próprios (ferramentas de operação; o estorno vale até 30 dias).
+- **Verificação:**
+  - E2E novo `painel-periodo` (36 checagens, sob CSP, 390px). Padrão "Este mês", com a ocupação de 1º até hoje e a face Dinheiro igual a `/cockpit`.
+  - "Mês anterior": a face Dinheiro muda e é igual a `/cockpit?mes=` consultado no teste. A face Agenda mostra o início e o fim que a API devolveu. Todas as rotas de período recebem o mesmo início e fim, e nada que é de hoje é consultado de novo (ritmo, oportunidades, retenção, recebíveis, caixa, `/dashboard`).
+  - O ritmo fica igual e com "Ritmo de hoje". O aviso de mês aparece nas folhas Dinheiro, composição e Equipe. O cartão encerrado não tem estimativa, a página não recarrega e a volta a "Este mês" devolve o número.
+  - "Esta semana" no mesmo mês não consulta as contas mensais. A recepção vê o seletor e a Agenda confere com a API. Nenhuma rota de gestão é chamada, os atalhos têm 44px e não há rolagem horizontal.
+  - **Controles negativos:** o conferidor "face = API" reprova contra a API do outro mês, e o do aviso reprova com o mês atual.
+  - E2E existentes verdes: `painel-bento`, `dashboard`, `cockpit`, `painel-composicao`, `painel-ritmo`, `painel-precisa`, `desempenho-salao`, `ocupacao-realizada` e `permissoes`.
+- **O E2E não vê:** aparelho real, leitor de tela, o que o dono entende dos selos e virada de dia com o app aberto. O "Este mês" escolhido fica com as datas do momento da escolha; o padrão, sem escolha, acompanha o dia.
+
+## D-093 — Painel: carregar sob demanda e medir (sem migration)
+- **Pedido:** plano do Painel por intenção (aprovado pelo Platform Owner em 29/11). Na abertura, o resumo; cada folha consulta ao abrir. Medir antes e depois com o mesmo método da D-071.
+- **O que mudou:**
+  - **Abertura:** busca só o que as faces dos cartões mostram:
+    - `/insights/occupancy` (Agenda);
+    - `/insights/retention` (Clientes e Precisa de você);
+    - `/insights/oportunidades` (Precisa de você);
+    - `/cockpit` (Dinheiro, Equipe, barras da Agenda e alertas);
+    - `/cockpit/composicao` (barra do Dinheiro e alvo da Equipe);
+    - `/cockpit/ritmo` (linha do Caixa);
+    - `/caixa/fechamento` (Caixa, Comandas e Precisa de você).
+  - **Saíram da abertura**, porque são detalhe de folha:
+    - folha Dinheiro: `/insights/margin`, `/insights/cashflow`, `/relatorios/cota-parte` e `/dashboard?visao=painel`;
+    - folha Clientes: `/relatorios/piloto`.
+    - `/insights/attach` também saiu. Nenhum bloco do Painel o mostra; o checkout já buscava sozinho quando faltava (`ensureAttachLoaded`).
+  - **Módulo novo `js/ui/painelSobDemanda.js`:** cada detalhe se registra com as folhas onde aparece e uma chave.
+    - Chave: período para Margem e indicadores, mês para a cota-parte, nenhuma para Recebíveis e Pagamentos, que são de hoje.
+    - Abrir a folha (evento `painel:folha`) busca o que não está guardado ou cuja chave mudou.
+    - O guardado vale até o período mudar (só o que depende dele), o Painel recarregar (abrir a aba, fechar comanda, estornar) ou outra pessoa entrar. A folha aberta durante uma recarga busca de novo na hora.
+    - Erro não fica guardado. A folha mostra "Não foi possível carregar …: <motivo>. Feche e abra a folha para tentar de novo.", e reabrir tenta outra vez.
+    - Carregando: o esqueleto de sempre, também na cota-parte, nos indicadores e em Pagamentos e repasses. Antes, a cota-parte e os indicadores ficavam escondidos até chegar a resposta e sumiam no erro; Pagamentos e repasses davam um aviso no topo.
+    - Trocar a janela de retorno (60, 90 ou 120 dias) busca os indicadores de novo.
+  - A troca de período (D-092) passa a recarregar só a ocupação, o Cockpit e a composição, que estão nas faces. O resto espera a folha abrir.
+  - **Não quebrou:**
+    - o atalho do caixa vindo da Gestão (o caixa continua na abertura, porque a face precisa dele);
+    - o Desempenho do salão (rota própria; voltar dele reabre Dinheiro sem buscar de novo);
+    - os E2E. O `ocupacao-realizada` foi ajustado: antes ele esperava `/dashboard?visao=painel` na abertura. Agora confere que a abertura não o chama (0 leituras) e que abrir a folha Dinheiro o chama uma vez. Nenhuma asserção saiu.
+- **Medição (antes = D-092; depois = D-093):** script novo `backend/scripts/medir-painel.js`. O script da D-071 não foi versionado; este segue o procedimento descrito lá.
+  - Volume e ambiente: API em memória com 5.600 agendamentos, 4.200 comandas (item e pagamento), 800 clientes e 140 dias até hoje; servidor estático com a CSP de produção; Chromium do Playwright a 390px.
+  - Por papel: 3 aquecimentos e 12 rodadas de "Agenda → Painel".
+  - Em cada rodada: requisições à API, soma dos bytes dos corpos das respostas e tempo do toque em Painel até ficar pronto (faces sem "…" e nenhuma requisição pendente). A tabela traz a mediana, com p25–p75 do tempo.
+
+  | Papel | Requisições | Bytes dos corpos | Tempo até pronto, mediana (p25–p75) |
+  |---|---|---|---|
+  | Gestor (admin), antes | 13 | 22.173 | 2.019 ms (1.973–2.072) |
+  | Gestor (admin), depois | 7 | 14.048 | 1.873 ms (1.814–1.966) |
+  | Recepção, antes | 5 | 4.551 | 1.732 ms (1.700–1.780) |
+  | Recepção, depois | 4 | 4.498 | 1.856 ms (1.731–1.941) |
+
+  - **Leitura:**
+    - Gestor: −6 requisições, −37% de bytes e −146 ms na mediana (≈ 7%).
+    - Recepção: sai só o `attach` (53 bytes). A diferença de tempo fica dentro da variação entre rodadas; não é melhora nem piora medida.
+    - O tempo é dominado por `/insights/retention` e `/insights/oportunidades` (≈ 0,6 a 0,7 s cada no banco em memória, servidas em fila por um único processo Node). As duas são necessárias às faces.
+  - **Limitações:**
+    - ambiente local, banco em memória e sem rede real: não é produção, e o custo físico do Postgres segue **DESCONHECIDO**;
+    - os bytes são menores que os da D-071 (49.563) porque o gerador de dados é outro; só a comparação antes e depois, no mesmo script e nos mesmos dados, vale;
+    - o tempo de abrir cada folha não foi medido; ele passa a ser pago na primeira abertura.
+- **Oportunidades registradas (sem rota nova agora):**
+  - a face Clientes usa só a contagem de `quemChamar` e a taxa de rebooking, mas pede `/insights/retention` inteira, a mais lenta: candidata a uma rota de resumo;
+  - a face Dinheiro usa só `faturamento` do `/cockpit`, que lê 13 tabelas de todo o histórico. Os alertas do "Precisa de você" também vêm dele, então um resumo só ajudaria junto com os alertas;
+  - Recebíveis e Pagamentos poderiam vir numa resposta só.
+- **Verificação:**
+  - E2E novo `painel-sob-demanda` (26 checagens, sob CSP). Abrir o Painel não chama as 6 rotas de detalhe, e a abertura chama as 7 rotas das faces (controle). Abrir Dinheiro mostra "carregando" com a cota-parte segurada e chama cada rota uma vez. Reabrir não chama.
+  - Clientes: chama uma vez e não repete; a janela de retorno busca de novo.
+  - Desempenho do salão e a volta funcionam. Trocar o período não busca detalhe de folha fechada; depois dele, a margem, a cota-parte e os indicadores são buscados de novo, e Recebíveis e Pagamentos não.
+  - Erro 500 simulado mostra a mensagem na folha, e reabrir tenta de novo. O atalho do caixa da Gestão funciona. A recepção não chama rota de detalhe nem de gestão.
+  - **Controle negativo:** com o Painel recarregado, o mesmo contador que provou "não chama de novo" vê as 4 rotas de Dinheiro serem buscadas de novo.
+  - O selo de período da Margem passa a mostrar o período pedido mesmo quando a resposta falha. Antes, ficava o período anterior, o que a captura de tela pegou. Há checagem no E2E.
+  - `painel-periodo` (D-092) ajustado: a troca de período confere as rotas das faces, e a margem, a cota-parte e os indicadores são conferidos ao abrir as folhas, com o mesmo início e fim. Agora são 38 checagens.
+  - **Suíte E2E inteira:** 66 de 67 na primeira rodada. Só o `painel-periodo` caiu, porque ainda esperava a margem na troca de período. Depois do ajuste, `painel-periodo` e `painel-sob-demanda` passaram, e os 8 E2E do Painel, rodados de novo, também (`painel-bento`, `dashboard`, `cockpit`, `ocupacao-realizada`, `ganhos`, `onda-b`, `desempenho-salao` e `painel-composicao`).
+  - **Offline:** 641/641 nas suítes e 130 em `node:test`.
+- **Fica de fora:** rota de resumo, cache no servidor e o tempo até a primeira pintura.
+
+## D-096 — Desempenho máximo na abertura do Painel (sem migration)
+- **Pedido:** Platform Owner, "eficiência e desempenho máximo" na abertura do Painel, partindo da medição da D-093.
+- **Causa raiz, medida antes de mudar:**
+  - **Tempo de cada rota no servidor.** O modo novo `medir-painel.js rotas` chama uma rota de cada vez, no mesmo volume da D-093, com 12 rodadas e 3 aquecimentos. Antes: `/insights/retention` 899 ms (gestor) e 773 ms (recepção); `/insights/oportunidades` 926 ms e 818 ms; `/insights/occupancy` 288 ms; `/cockpit` 42 ms; `/cockpit/composicao` 21 ms; `/cockpit/ritmo` 8 ms; `/caixa/fechamento` 4 ms.
+  - **Perfil de CPU** (`node --cpu-prof` na API, 24 cálculos da retenção):
+    - `loadRetentionInsights` somou 17,4 s, cerca de 725 ms por cálculo;
+    - **`computeRebookingRate` sozinha deu 15,6 s (90%)**;
+    - a leitura (banco em memória) deu cerca de 16 ms por cálculo. O tempo era cálculo, não leitura.
+  - **Defeito 1, algoritmo quadrático (REAL, existe em produção).** O rebooking varria todos os agendamentos para cada comanda: 4.200 × 5.600 = 23,5 milhões de comparações. Ainda calculava o instante da comanda duas vezes.
+  - **Defeito 2, formatador recriado (REAL).** `offsetMinutos` criava um `Intl.DateTimeFormat` novo a cada chamada: 13,6 s dos 15,6 s.
+    - O caminho só roda para comanda sem `created_at`. As comandas semeadas pela medição não têm a coluna; em produção ela é `not null default now()` (001).
+    - Por isso o peso deste defeito no perfil local é maior que em produção.
+    - Com `created_at` preenchido, como em produção, o laço antigo leva 101 ms e o novo 5,7 ms (micro-medição com 4.200 comandas e 5.600 agendamentos, mediana de 7).
+  - **Defeito 3, ranking RFM quadrático (REAL).** `assignScores` refiltrava e recontava a lista inteira para cada cliente, nas três notas: cerca de 24 ms por cálculo com 800 clientes, crescendo com o quadrado do número de clientes.
+  - **Defeito 4, conta repetida (REAL).** `/insights/oportunidades` chamava `loadRetentionInsights` de novo. Cada abertura calculava a retenção duas vezes e lia `clientes` e `comandos` duas vezes.
+- **O que mudou no motor (sem mudar resultado):**
+  - **Rebooking:** os instantes de criação dos agendamentos ficam por cliente, em ordem. Cada comanda procura por busca binária o primeiro instante maior ou igual ao dela. O instante da comanda é calculado uma vez.
+  - **`offsetMinutos`:** um formatador por fuso, guardado. Sem fuso informado, nada fica guardado, porque o padrão do processo pode mudar.
+  - **Ranking RFM:** os valores ficam em ordem e a contagem sai por busca binária. Um valor que não é número finito segue pela conta original.
+  - **`RetentionService`:**
+    - leitura separada do cálculo (`lerBaseRetencao` e `calcularRetencao`; `lerBaseOportunidades` e `calcularOportunidades`);
+    - `loadClientesDoPainel` lê e calcula a retenção uma vez e a reaproveita nas Oportunidades, junto com `clientes` e com as comandas da janela de 365 dias (o mesmo filtro `data >= início`);
+    - as leituras próprias das Oportunidades correm em paralelo com as da retenção.
+  - As rotas antigas continuam iguais, com os mesmos motores (regra D-071: nenhuma segunda conta para a mesma métrica).
+- **Rota nova `GET /api/painel/resumo`** (`painel:operacional`):
+  - Devolve `{ retencao, oportunidades }`. Cada parte vem como `{ ok: true, data }`, e `data` é o mesmo JSON de `/insights/retention` e de `/insights/oportunidades`, com as mesmas permissões:
+    - preço, soma, valor, prioridade e segmentos só com `painel:financeiro`;
+    - WhatsApp só com `clientes:contato`;
+    - tenant só de `req.auth`.
+  - Uma parte que falha vem como `{ ok: false, error }` e não derruba a outra. Erro 5xx sai com texto genérico e `requestId`, como nas rotas.
+  - Falha na leitura da retenção marca as duas partes, porque ela é a base das duas.
+  - **Sem parâmetro de período:** as duas partes são "de hoje" (D-092).
+  - **Ficaram fora do resumo, de propósito:**
+    - a ocupação, que depende do período e é recarregada sozinha quando ele muda, e não repete conta com a retenção;
+    - o Cockpit, a composição, o ritmo e o caixa: outra permissão, 4 a 43 ms cada, e as folhas usam o objeto inteiro. Juntar só pouparia a autenticação de cada requisição.
+- **Tela:**
+  - módulo novo `js/ui/painelResumo.js`;
+  - `dashboard.js` e `painelPrecisa.js` só recebem a fonte nova, e as funções de tela são as mesmas;
+  - quem não tem `painel:operacional` não pede o resumo;
+  - as folhas seguem sob demanda (D-093);
+  - **defeito de tela corrigido:** com a retenção em erro, a face Clientes ficava em "Carregando…", ou com o número da abertura anterior. Agora diz "Não foi possível carregar os clientes: <motivo>", no mesmo padrão da face Agenda;
+  - `CACHE_NAME` = `hope-os-shell-v1-98-resumo`.
+- **Medição antes e depois:** mesmo script, mesmo volume, mesma máquina e mesma sessão. "Antes" é o código da D-093 (commit `ecc8477`). "Só motor" é o backend novo com a tela antiga, para separar o ganho do passo 2 do ganho da rota.
+
+  | Papel | Versão | Requisições | Bytes dos corpos | Tempo até pronto, mediana (p25–p75) |
+  |---|---|---|---|---|
+  | Gestor (admin) | antes (D-093) | 7 | 14.048 | 1.954 ms (1.897–2.088) |
+  | Gestor (admin) | só motor | 7 | 14.048 | 829 ms (749–881) |
+  | Gestor (admin) | depois (D-096) | 6 | 14.097 | 560 ms (508–632) |
+  | Recepção | antes (D-093) | 4 | 4.498 | 2.119 ms (2.055–2.186) |
+  | Recepção | só motor | 4 | 4.498 | 651 ms (616–706) |
+  | Recepção | depois (D-096) | 3 | 4.547 | 531 ms (439–590) |
+
+  Tempo de cada rota no servidor, uma de cada vez (mediana de 12, gestor / recepção):
+
+  | Rota | Antes | Depois |
+  |---|---|---|
+  | `/insights/retention` | 899 / 773 ms | 77 / 82 ms |
+  | `/insights/oportunidades` | 926 / 818 ms | 81 / 86 ms |
+  | `/painel/resumo` (substitui as duas na abertura) | — | 101 / 68 ms |
+  | `/insights/occupancy` | 288 / 290 ms | 320 / 264 ms (sem mudança) |
+  | `/cockpit`, `/cockpit/composicao`, `/cockpit/ritmo`, `/caixa/fechamento` | 42, 21, 8, 4 ms | 43, 19, 6, 4 ms (sem mudança) |
+
+  - **Leitura:**
+    - Gestor: −71% (1.954 → 560 ms). Recepção: −75% (2.119 → 531 ms).
+    - O passo 2 sozinho deu −58% e −69%. O resumo tirou mais 269 ms do gestor e 120 ms da recepção. Duas razões prováveis: uma conta de retenção a menos no único processo Node e uma requisição a menos disputando as 6 conexões do navegador. A segunda não foi medida em separado.
+    - A D-093 registrou 1.873 ms para o mesmo código do gestor; hoje deu 1.954 ms. É variação entre sessões, e só vale comparar dentro da mesma sessão.
+  - **O que não melhorou, e por quê:**
+    - **Ocupação:** 264 a 320 ms, hoje a maior rota da abertura. No banco em memória, quase todo o tempo é a simulação do filtro `vinculosAgenda` (recibos fora do período) em `porLotes`. No Postgres é pior (abaixo). Não foi mexida, porque a correção pede índice ou RPC.
+    - **Bytes:** +49, do envelope `{ ok, data }` de cada parte.
+    - **Cockpit, composição, ritmo e caixa:** já estavam entre 4 e 43 ms.
+    - **Não medidos:** o tempo até a primeira pintura e o tempo de abrir cada folha.
+    - **Não é "máximo":** o próximo limite conhecido é a ocupação.
+- **Postgres local** (não produção): cluster 16 do ambiente, banco `hopeos_d096_medicao` com shim e migrations 001–028, o mesmo volume e as consultas como o repositório as faz (página de 1.000, ordem por `id`, empacotadas em JSON como no PostgREST; mediana de 7 execuções; sem rede, PostgREST nem autenticação):
+  - leituras da retenção: `clientes` 2,0 ms, `comandos` 28,3 ms (5 páginas), `comando_itens` 17,0 ms (5 páginas), `agendamentos` 20,4 ms (6 páginas). Antes da D-096, a abertura fazia essas leituras duas vezes, mais as comandas de 365 dias das Oportunidades (17,4 ms, 5 páginas). Agora faz uma vez: cerca de 86 ms a menos de banco e 23 páginas a menos por abertura do gestor;
+  - **achado CRÍTICO de desempenho em produção (não corrigido):** a ocupação procura os recibos fora do período em lotes de 40 vínculos. Com 1.200 vínculos no mês são 30 consultas em sequência, cada uma com 40 `ilike` sobre o JSON do snapshot e sem índice. Média de 114 ms por lote, **3,4 s de banco por abertura**, mais 30 idas e voltas ao PostgREST. A medição em memória não mostra esse custo;
+  - ler de uma vez as 3.000 comandas fora do período (só `id`, `data` e o `agendamentoId` do snapshot) leva 10,3 ms.
+- **Proposta (DRAFT ONLY, não implementada; precisa de migration 029 e de autorização):**
+  - **Índice de expressão** `(empresa_id, lower(btrim(snapshot->'request'->'raw'->>'agendamentoId')))` e uma RPC `comandas_por_agendamentos(empresa, ids uuid[])` que devolve os recibos numa chamada só, por igualdade.
+  - O motor já confere a identidade exata com `trim` e `lower` (`idAgendaDoRecibo`). Antes de trocar o `ilike` de substring pela igualdade, é preciso um gate de equivalência sobre recibos antigos.
+  - **Alternativa sem migration, que também pede decisão porque muda a forma de leitura de uma regra da D-071:** ler as comandas fora do período uma vez só, com essas três colunas, e casar no motor, com a mesma regra de substring e a mesma ordem de chegada dos lotes. O custo passa a crescer com o histórico transferido.
+- **Verificação:**
+  - **Gate novo `painel-desempenho`** (11 testes, `node:test`), com uma fixture determinística (`tests/painel-desempenho-fixture.js`, semente 96): 1.200 clientes, 6.000 comandas, 8.000 agendamentos, comandas sem `created_at`, `created_at` inválido, bordas de −1 ms, 0, 24 h e 24 h + 1 ms, cliente nulo e outra empresa.
+    - D01: retenção e oportunidades dão o mesmo sha256 de JSON que o código anterior à D-096 (impressões gravadas rodando `ecc8477` sobre a mesma fixture), nas 4 combinações de permissão. Na fixture, o código anterior levava de 1,3 a 1,6 s por chamada; o novo leva de 0,19 a 0,30 s.
+    - D02: controle negativo. Tirar um agendamento da janela de 24 h muda o rebooking (100 → 0), e mudar a fixture muda a impressão.
+    - D03: rebooking, versão nova contra a anterior (copiada no teste), na fixture e em 10 casos de borda.
+    - D04: o formatador guardado dá o mesmo instante que um formatador novo, em 5 fusos (horário de verão e fuso inválido incluídos) × 8 datas × 6 horas.
+    - D05: as notas R, F e M batem com o `scoreRank` anterior, com empates.
+    - R01–R06 (rota): 401 sem token; 403 para o profissional; cada parte igual à rota de detalhe para admin, gestor, recepção e recepção com financeiro extra; a recepção sem campo financeiro, com o gestor de controle; `empresa_id` da query ignorado e nada da outra empresa; `clientes` e `comandos` lidos 1 vez no resumo contra 3 nas duas rotas; parte que falha não derruba a outra, e erro interno não vaza detalhe do banco.
+  - **Gates existentes:** retenção (`retencao-painel`), oportunidades, cockpit, composição, ritmo, desempenho e os demais seguem verdes **sem nenhuma asserção alterada**.
+  - **Offline:** 641/641 em 43 suítes e 141 em `node:test` (130 de antes + 11 novos).
+  - **E2E novo `painel-resumo`** (28 checagens, sob CSP):
+    - a abertura chama `/painel/resumo` uma vez e não chama `/insights/retention` nem `/insights/oportunidades`;
+    - o resumo é igual às rotas de detalhe, para o gestor e para a recepção;
+    - os números das faces Clientes e "Precisa de você" batem com as folhas;
+    - a recepção não recebe campo financeiro, e o mesmo detector acha os 7 campos no resumo do gestor;
+    - controles negativos: o mesmo contador vê o resumo de novo quando o Painel reabre; com a parte da retenção em erro, a face e a folha dizem o motivo, as oportunidades seguem e a tela não cai para as rotas antigas.
+  - **E2E ajustados, sem tirar checagem:**
+    - `painel-sob-demanda`: a lista das rotas das faces troca as duas rotas pelo resumo;
+    - `painel-precisa`: o contador de respostas das oportunidades passa a ler a parte `oportunidades` do resumo;
+    - `painel-periodo`: o resumo entra na lista do que é de hoje e não pode ser buscado de novo ao trocar o período.
+  - **Suíte E2E inteira, com a trava:** 68/68 verdes.
+- **Limitações:** ambiente local, com banco em memória para o tempo de tela e Postgres local só para o custo das consultas. Não é produção: rede, PostgREST e tamanho do plano do Supabase seguem **DESCONHECIDOS**. Sem cache no servidor, sem migration, sem índice e sem SQL em produção.
+
+## D-097 — A ocupação lê as comandas fora do período uma vez só (sem migration)
+- **Pedido:** Platform Owner aprovou a opção A da D-096: ler as comandas fora do período uma vez só e resolver o vínculo em memória. A regra de vínculo da D-071 (recibo, PK estável, heurística) não muda. Muda só a forma de leitura.
+- **O que cada `ilike` fazia (código até 3285f06, `producaoPeriodo.js` + `SupabaseRepository.list`):**
+  - Quem chama: a ocupação (`InsightsService.loadOccupancyInsights`) e o Desempenho do salão (`GET /cockpit/desempenho`), por `carregarVinculosDeProducao`. O `/cockpit` não passa por aqui: ele lê as tabelas inteiras.
+  - Os vínculos são as agendas concluídas ou fechadas da janela, as longas da véspera e as que algum recibo da janela cita. Cada vínculo tem o id da agenda e a PK estável do checkout (`comandoIdDoAgendamento`, UUIDv8).
+  - Em lotes de 40 vínculos, em sequência, uma consulta a `comandos` com:
+    - `snapshot->request->raw->>agendamentoId ilike '%<id da agenda>%'` para cada vínculo (40 termos). É substring sem diferença de caixa, porque recibos antigos guardaram o id com espaços e maiúsculas;
+    - `OR id in (<as 40 PKs estáveis>)`;
+    - **janela:** `data < início OR data > fim` do período carregado, ou seja, **todo o histórico fora do período**, sem limite de data;
+    - ordem por `id`. Quem chama guarda a primeira cópia de cada comanda, então a ordem dos lotes decide a ordem final.
+  - Atalho: com mais de 40 vínculos, uma leitura de 50 comandas fora do período. Se vinham menos de 50, o casamento era em memória, por identidade exata (`idAgendaDoRecibo`), sem lotes.
+  - O motor (`eventosDeProducao`) confere a identidade exata depois. O `ilike` só trazia candidatas.
+  - O outro `ilike` do repositório (`temComandaDoAgendamento`, uma linha com `limit 1`, usado no checkout) não é da ocupação e não mudou.
+- **Como ficou (`recibosForaDoPeriodo`):**
+  - **Uma leitura** de `comandos` com a mesma janela (`foraPeriodo`), a mesma ordem por `id` e só duas colunas: `id` e a projeção do vínculo (`agendamento_checkout:snapshot->request->raw->agendamentoId::text`). São cerca de 110 bytes por linha.
+  - **Resolução em memória com `Map`:** o texto que o `->>` devolveria é refeito a partir da projeção. Para cada comanda, cada trecho do texto (em minúsculas) do tamanho de um id pedido é procurado num `Map` id → lotes, e a PK é procurada num `Map` PK → lotes. É a mesma substring sem caixa do `ilike`: os ids são UUID do banco, só hexadecimal e hífen, sem curinga `%` ou `_`. JSON null e campo ausente não casam, como no SQL.
+  - A comanda entra em cada lote que a teria devolvido, na ordem da leitura. Os lotes são concatenados na ordem de antes.
+  - O atalho de menos de 50 comandas com mais de 40 vínculos continua com identidade exata, como antes.
+  - As colunas completas (`CAMPOS_COMANDA_PRODUCAO`) só das comandas escolhidas, pela PK, em lotes de 40 (`ids`). Normalmente são poucas ou nenhuma.
+  - Sem vínculo nenhum, nenhuma leitura, como antes.
+  - **Teto:** 20.000 linhas, ou 20 páginas de 1.000 (cerca de 2,2 MB). Acima disso, volta para a leitura em lotes de antes, com o mesmo resultado e o custo antigo. Assim, o volume lido pela leitura única nunca passa do teto.
+  - **Pior caso:**
+    - até o teto: 20 páginas sequenciais, cerca de 2,2 MB, mais as PKs escolhidas;
+    - acima do teto: as 20 páginas descartadas **mais** os lotes antigos. Medido abaixo: +10% sobre o custo de antes. Para esses salões, a correção real continua sendo o índice de expressão da proposta DRAFT da D-096 (migration 029, não autorizada).
+  - `memoryBackend` (só dev e testes): o filtro `vinculosAgenda` passa a imitar o `ilike` de substring, em vez da igualdade exata. Fica fiel ao Postgres no caminho de reserva.
+  - Sem migration, índice, RPC, SQL em produção ou cache no servidor. `SupabaseRepository` não mudou. Nenhum arquivo da PWA mudou e o `CACHE_NAME` também não.
+- **Equivalência (gate novo `ocupacao-leitura`, 5 testes `node:test`):**
+  - **Fixture** `tests/ocupacao-leitura-fixture.js`, com sementes 97 e 98: 4.981 agendamentos e 4.165 comandas em 400 dias, mais uma "loja nova" com 33 dias. Inclui:
+    - recibo com `agendamentoId` exato, com maiúsculas e espaços, com texto em volta (`ag:<id>`, que o `ilike` traz e o motor não une), com número, com JSON null (avulsa) e sem o campo (legado, heurística);
+    - PK estável com e sem `agendamentoId`;
+    - fechamento antes e depois do período ligado a agenda dentro dele, e dois recibos para a mesma agenda;
+    - estorno total e parcial, comanda aberta ou cancelada, agendamento cancelado e no-show com recibo;
+    - atendimento longo da véspera e outra empresa com os mesmos ids no snapshot.
+  - **`list` fiel ao PostgREST** no banco em memória: ordem por `id`, `ilike` de substring, `limite` e projeção.
+  - **L01:** ocupação (5 períodos) e Desempenho do salão (3 períodos), nas duas fixtures, dão o **mesmo sha256** que o código anterior. As impressões foram gravadas rodando o commit 3285f06 sobre a mesma fixture. Vale com o teto normal e com teto 10, que força o caminho de reserva.
+  - **L02:** `carregarVinculosDeProducao` dá as mesmas agendas e comandas, **na mesma ordem**, que a versão anterior copiada no teste. São 42 comparações: 2 fixtures × 7 períodos × tetos 20.000, 200 e 0. Nada de outra empresa.
+  - **L03:** a fixture traz de fato, de fora do período, recibo exato, com caixa e espaços, com substring, PK estável sem snapshot, depois e antes do período, comanda não fechada e comanda estornada.
+  - **L04 (leituras):**
+    - antes, o mês fazia vários lotes com `ilike`; agora faz uma leitura e nenhum filtro no snapshot;
+    - com teto 10, faz os mesmos lotes de antes;
+    - a loja nova usa o atalho;
+    - um período sem atendimento concluído não lê comandas.
+  - **L05, controles negativos:**
+    - a leitura em ordem invertida dá as mesmas comandas em outra ordem, e a impressão muda;
+    - tirar da leitura um recibo de fora do período muda a ocupação de outubro;
+    - mudar esse recibo na fixture também muda.
+  - Medição de equivalência também no Postgres local: o sha256 da resposta da ocupação é igual antes e depois nas três empresas medidas.
+- **Medição antes e depois.** "Antes" é o commit 3285f06 (D-096); "depois" é este código. Mesma máquina e mesma sessão.
+  - **Postgres local** (`hopeos_d096_medicao`, cluster 16, migrations 001–028; não é produção):
+    - O código real da rota (`loadOccupancyInsights`, mês de 01/11 a 29/11) roda com um cliente falso do supabase-js que traduz as chamadas do PostgREST para SQL (`pg`, pool de 12 conexões).
+    - "Banco" é a soma do tempo de cada consulta; "total" é o tempo da rota.
+    - Sem rede, PostgREST nem autenticação.
+    - Além do volume da D-096, duas empresas novas de medição, com 40 atendimentos por dia em 520 e em 700 dias.
+
+    | Empresa (comandas fora do período) | Versão | Consultas (com `ilike`) | Fora do período: consultas / ms / bytes | Banco | Total da rota | Mediana de |
+    |---|---|---|---|---|---|---|
+    | D-096 (3.000) | antes | 52 (30) | 31 / 3.025 ms / 12,8 KB | 3.085 ms | 3.093 ms | 7 |
+    | D-096 (3.000) | depois | 25 (0) | 4 / 14,1 ms / 333 KB | 75 ms | 83 ms | 7 |
+    | D-097 nº 1 (19.600) | antes | 52 (30) | 31 / 10.510 ms / 12,8 KB | 10.823 ms | 10.815 ms | 3 |
+    | D-097 nº 1 (19.600) | depois | 41 (0) | 20 / 323 ms / 2,18 MB | 685 ms | 682 ms | 3 |
+    | D-097 nº 2 (26.800, acima do teto) | antes | 52 (30) | 31 / 13.119 ms / 12,8 KB | 13.471 ms | 13.455 ms | 3 |
+    | D-097 nº 2 (26.800, acima do teto) | depois | 72 (30) | 51 / 14.455 ms / 2,22 MB | 14.821 ms | 14.791 ms | 3 |
+
+    - **Leitura:**
+      - no volume da D-096, o banco da ocupação cai de 3,1 s para 75 ms (−98%), e as consultas de 52 para 25;
+      - com 19.600 comandas fora do período, cai de 10,8 s para 0,69 s;
+      - acima do teto, fica 10% pior, pelas 20 páginas lidas e descartadas.
+    - **Custo novo:** bytes. A leitura traz cerca de 110 bytes por comanda fora do período, contra quase nada antes. No volume da D-096 são +320 KB por abertura, entre o banco e a API, e não para o navegador.
+  - **Em memória** (`backend/scripts/medir-painel.js`, volume da D-071, 12 rodadas e 3 aquecimentos):
+    - modo `rotas`, `/insights/occupancy`, mediana (p25–p75): admin de 227 ms (196–244) para **31 ms** (27–33); recepção de 214 ms (209–223) para **25 ms** (24–26). A resposta tem os mesmos 3.114 bytes;
+    - as outras rotas ficaram iguais, dentro da variação;
+    - modo navegador, tempo do toque em "Painel" até ficar pronto, mediana (p25–p75): gestor (admin) de 412 ms (365–443) para **191 ms** (180–203); recepção de 366 ms (341–414) para **135 ms** (124–158). As requisições (6 e 3) e os bytes (13.639 e 4.251) são os mesmos;
+    - a ocupação era a maior rota da abertura (D-096). Agora a maior é `/painel/resumo`, com cerca de 63 ms.
+- **Testes:**
+  - **Offline:** 734/734 em 46 suítes e 146 em `node:test`: os 141 de antes, mais os 5 novos, com 1 ignorado como antes. Nenhuma asserção existente foi alterada. Também seguem verdes `eventos-producao`, `ocupacao-realizada`, `cockpit` e `painel-desempenho`.
+  - **E2E inteiro, com a trava:** 68/68 verdes, depois do merge do ajuste do E2E `dashboard` da base.
+  - **Gate SQL:** não rodado. Nada de SQL, migration ou RPC foi tocado.
+- **Riscos e limites:**
+  - Produção não medida: rede, PostgREST e plano do Supabase seguem **DESCONHECIDOS**. As 20 páginas sequenciais custam 20 idas e voltas ao PostgREST, que o Postgres local não mostra.
+  - O volume transferido entre o banco e a API cresce com o histórico fora do período até o teto: cerca de 2,2 MB no limite. Acima dele, o custo é o de antes mais as páginas descartadas.
+  - A equivalência supõe ids de agenda em UUID canônico (coluna `uuid`). Um id com `%` ou `_` seria curinga no `ilike` e texto comum aqui. Isso não ocorre no banco.
+  - **Achado (PARCIAL, já existia e foi mantido de propósito):** o atalho de menos de 50 comandas fora do período usa identidade exata, e os lotes usam substring. Só muda a busca de candidatas, porque o motor confere a identidade exata depois. Não foi uniformizado aqui, para não mudar resultado.
+
+## D-098 — A regra de comissão e a taxa da assinatura ficam gravadas na cobrança paga (migration 029)
+- **Autorização:** Platform Owner, 2026-11-29: "Migração aprovada" (migration 029). **Regra de negócio do dono:** "alterar comissões ou preços não altera o passado, só o futuro".
+- **Problema (E06 da P0, REAL):** a comanda já grava preço, comissão e taxa no item. A assinatura não: `AssinaturaComissaoEngine` relia `comissao_regra`, `comissao_percentual` e `comissao_fixa_centavos` do plano atual, e a composição relia `taxa_pct`/`taxa_fixa_centavos` da forma atual. Editar o cadastro reescrevia ciclos passados, inclusive os liberados, e subia o saldo a pagar (F21, F21b; Red Team R-03).
+- **Migration 029 (`029_assinatura_cobranca_regra.sql`):**
+  - colunas nulas em `assinatura_cobrancas`: `comissao_regra`, `comissao_percentual`, `comissao_fixa_centavos` (tipos e checks do plano, 021), `taxa_pct`, `taxa_fixa_centavos` (tipos da forma, 001), `regra_gravada_em timestamptz`, `regra_origem` (`pagamento` | `migracao_029`); check `assinatura_cobrancas_regra` para a coerência (regra só em cobrança paga, combinação igual à do plano);
+  - **onde a regra é gravada:** o pagamento não tem RPC; o backend insere a cobrança já "paga" (`routes/assinantes.js`, `registrarPagamento`). O gatilho `trg_assinatura_cobranca_regra` (before insert or update) grava a regra do plano e a taxa da forma lidas **no banco, na mesma transação**, quando a cobrança vira paga, e ignora o que vier nesses campos. O backend também manda os mesmos campos (para o banco em memória do dev, que espelha o gatilho);
+  - **imutável:** depois de paga, regra, taxa, origem, `estado` e `forma` não mudam (erro `55000`, como o ledger da 009). Observação continua editável;
+  - **backfill:** as cobranças já pagas recebem o cadastro **atual**, com `regra_origem = 'migracao_029'`. Forma que não está mais cadastrada: regra gravada, taxa nula.
+- **Motores:** `unidadesDeComissao` usa a regra e a taxa da cobrança. Sem regra gravada (ciclo ainda não pago) ou sem taxa gravada (forma sem cadastro no pagamento), usa o cadastro atual e marca a unidade `regraProvisoria: true`; `relatorioPorPlano` conta `ciclosRegraProvisoria` e a composição devolve `cobrancasRegraProvisoria` e `regraProvisoria`. Ganhos, saldo e composição herdam isso (todos passam por `unidadesDeComissao`). `GET /cockpit/composicao` passa a ler as colunas novas.
+- **Testes:** `gate_029.sql` (8 blocos: grava no pagamento e ignora o cliente; editar plano e forma depois não muda a paga; a paga depois usa o novo; imutável; pendente sem regra e pendente → paga grava; forma sem cadastro; check; controle negativo sem o gatilho; acesso). `backfill_029.sh` aplica 001–028, grava cobranças como a 022 e depois a 029. F21 e F21b invertidos (sem `[INCONSISTENTE]`, com controle negativo das cobranças sem regra), F21c novo (paga antes da edição: 40%; depois: 50%). A03b no gate de assinantes.
+- **Limitações (PARCIAL):**
+  - o backfill usa o cadastro do dia da migração: se o plano ou a forma foram editados antes da 029, o valor original se perdeu e não há como reconstruí-lo;
+  - `dias_recebimento` (data de liberação) ainda vem da forma atual: editar o prazo da forma muda a data de liberação de ciclo pago ainda não liberado;
+  - a tela ainda não mostra o aviso de `regraProvisoria` (o dado está nas respostas).
+- **Rollback:** `supabase/rollback/029_down.sql` tira o gatilho, a função, o check e as colunas; os valores gravados se perdem e os motores voltam a ler o cadastro atual (tudo `regraProvisoria: true`). Testado no ciclo do `run.sh` e à mão (029 → rollback → 029).
+- **Produção:** a 029 só é aplicada no merge na `main` (D-010). Nada foi aplicado em produção.
+
+## D-099 — Contagem cega do caixa para a recepção (sem migration)
+- **Autorização:** Platform Owner, 2026-11-29 (aprovou a contagem cega do caixa para a recepção). Substitui, para o esperado antes do fechamento e para o caixa por período, a exceção do E10 registrada no mesmo dia (P0_INVENTARIO, decisão 4: "a recepção vê os valores do caixa").
+- **Prática de mercado (blind close):** contar primeiro e ver a diferença depois. É opção de fechamento de caixa em POS de varejo e restaurante (Shopify POS, Lightspeed, Toast, RMH POS) e aplica a segregação de funções: quem conta o dinheiro não é quem vê o esperado nem quem confere a diferença. A redação exata de cada fornecedor não foi conferida nesta sessão (DESCONHECIDO); a decisão do dono não depende dela.
+- **Regra de permissão:** a gestão do caixa é **`painel:financeiro`** (admin e gestor; atribuível individualmente pelo proprietário, como hoje). Não foi criada permissão nova: quem tem `painel:financeiro` já vê a receita do dia por forma (`/insights/cashflow`, `/financeiro/resumo`, Cockpit), de onde o esperado se deduz; uma permissão separada daria uma granularidade falsa. Também não muda o catálogo, a tela de permissões nem o `PERMISSOES.md`. O `/caixa/periodo` mostra o saldo de cada dia, inclusive o de hoje, por isso segue a mesma permissão.
+- **Servidor (fonte de verdade):**
+  - `GET /caixa/fechamento` sem `painel:financeiro` responde `contagemCega: true` com só `data`, `fechado`/`persistido`, `fundoTrocoCentavos` (o que a pessoa digitou), `ajustes.itens` lançados pela própria pessoa, `quantidadeComandas`, `quantidadeFechamentos` e `ultimoFechamento`. O `contadoDinheiroCentavos` da consulta é ignorado. Antes de fechar, `ultimoFechamento` é `null`: sem esperado, diferença, totais por forma, líquido, taxa, gorjeta, estorno nem saldo. Depois de fechar, `ultimoFechamento` traz o **resultado gravado** (esperado, contado, diferença, justificativa, `desatualizado`), nunca o esperado de agora.
+  - `POST /caixa/fechamentos` sem `painel:financeiro` responde o fechamento sem `totalBrutoCentavos` (esperado, contado e diferença, sim).
+  - `GET /caixa/periodo` passa a exigir `painel:financeiro` (403 para a recepção).
+  - Com diferença ≠ 0, `observacao` (já existente em `caixa_fechamentos`, até 500 caracteres pela 010) é obrigatória, com 5 caracteres no mínimo: senão 422 `JUSTIFICATIVA_OBRIGATORIA`, sem o valor. Vale para todos os papéis. Sem diferença, é dispensada.
+  - Para a recusa não servir de teste para achar o esperado, depois de 3 recusas da mesma pessoa no mesmo dia a justificativa passa a ser exigida sempre (PARCIAL: contagem em memória, zera no restart e não é compartilhada entre instâncias).
+  - Gestor e admin continuam vendo tudo, sempre. Token legado e integração seguem a ação ampla (`relatorios:full`).
+- **Precisa de você:** o Cockpit (`painel:financeiro`) ganha o alerta `diferenca_caixa:<data>` para o fechamento mais recente de cada um dos últimos 7 dias com diferença ≠ 0: quem fechou (nome em `app_users`), o valor, o contado, o esperado e a justificativa. Fechar de novo o dia sem diferença tira o alerta. A recepção não recebe o Cockpit.
+- **Tela:** a recepção não vê o seletor de período; conta, digita e fecha; depois vê "Conferido: diferença R$ X". Campo "Justificativa" no formulário (vai para `observacao`). O cartão Caixa mostra "Aberto"/"Fechado" sem valor. `CACHE_NAME` `hope-os-shell-v1-99-caixa-cego`.
+- **Testes:** `caixa-cego-gate.test.js` (9, com mutação: liberar o esperado e tirar a justificativa derruba 6), M10 do `p0-acesso-matriz` reescrito (sem `[INCONSISTENTE]`, com controle negativo por `recepcaoFin` e gestor), H03, K03, K06, CX06 e U11 ajustados; E2E `caixa-cego` novo; `caixa`, `caixa-periodo` e `finops` passam a usar o admin.
+- **Fora (exige migration ou decisão):** tolerância de diferença por salão (sem coluna para guardar o limite); registro durável das tentativas recusadas; impedir que a recepção feche de novo um dia já fechado (hoje fecha, e o novo vale; o alerta mostra o último).
+
+## D-100 — P0.1: correções pequenas e seguras (sem migration)
+- **Autorização:** Platform Owner aprovou o roadmap da P0 (P0_INVENTARIO §4, ordem 1). Esta entrega é só a parte que não exige decisão nova nem migration. A trava do percentual do plano com ciclo pago (R-03) foi resolvida pela D-098.
+- **PII no log do erro 500 (M13, U17; MÉDIO → resolvido):**
+  - `errors.js` ganha `resumoErroParaLog(err)`: devolve só `code=… name=… stack=<frames>`. A mensagem, `detail`, `details`, `hint` e a primeira linha da pilha (que é "Nome: mensagem") ficam de fora; `code` e `name` só passam se forem curtos e sem espaço.
+  - `app.js` (handler de erro) e `routes/index.js` (parte do `/painel/resumo` que falha) logam `[status] req=<id> <método> <rota> code=… name=… stack=…`. Nenhum `console.error` recebe mais o objeto de erro inteiro nesses dois pontos.
+  - `23505` e `23514` sem tratamento da rota (erro sem status de aplicação) deixam de ser 500: viram **409 `REGISTRO_DUPLICADO`** e **422 `DADO_INVALIDO`**, com texto genérico e `details: null`; a resposta nunca leva o texto do banco. O aviso do 4xx ganha o código do Postgres (`(pg 23505)`) para diagnóstico. As rotas que já tratam o caso (`createAppError`, p. ex. `PLANO_NOME_DUPLICADO`) não mudam. Outros códigos (23503, 22P02 …) continuam 500 genérico.
+  - Mudança de contrato visível: um erro de unicidade que antes aparecia como 500 `INTERNAL_ERROR` agora é 409. O RT-10 do agendamento público não muda (a rota tem tratamento próprio).
+- **Limite de 92 dias em `/insights/occupancy` e `/insights/margin`:** eram 366. Mesma regra e mesmo erro das Comandas e do caixa por período: **422 `RANGE_TOO_LONG`** (`details.maxDias: 92`). Antes era 400 `INVALID_DATES`; datas inválidas ou invertidas continuam 400 `INVALID_DATES`. Consumidores conferidos: a PWA (`dashboard.js`, seletor de período limitado a 92), `medir-painel.js` (mês até hoje), os E2E (período do Painel) e os testes (no máximo 31 dias). Nenhum pede mais de 92 dias. `/insights/cashflow` (`days`, máx. 90) e as demais rotas `/insights/*` não aceitam período. O motor `occupancy.datasDoPeriodo` mantém o teto próprio de 366 (chamada interna).
+- **RT-13 (U16):** `CAMPO_LIVRE` do `redteam-gate` agora reconhece `titulo`, `porque`, `botao`, `quem`, `rotulo`, `detalhe` e `erro` (com limite de palavra, para não acusar `var(--md-error)`). A varredura ampliada achou 17 interpolações e **nenhuma sem escape**: todas são constante, número, literal ou valor já passado por `escapeHtml` na linha de origem. Cada uma entrou em `EXCECOES` com a justificativa. Nenhum template foi alterado.
+- **Doc de contrato (C07):** `METRICAS_DASHBOARD.md` explica os três significados de `ocupacaoPct` (realizado, grade com reservas, média do salão), por objeto, e qual campo usar em cada uso. Valores e nomes da API não mudaram; a renomeação fica para a P4.
+- **Testes:** M13 reescrito (sem `[INCONSISTENTE]`: WhatsApp, `detail`, `hint` e mensagem do banco ausentes do log; linha com req id, método, rota, `code` e `name`; 23505 → 409; controle negativo com o formato antigo), U16 e U17 ajustados, teste 19 do `cadastros-reais-gate` (23505/23514 → 409/422, 23503 e erro de aplicação intactos), J07b do `correcoes-gate` (92 aceito, 93 e 366 → 422, mesmo erro das Comandas), controle negativo do RT-13.
+- **Fora:** `API_ACCESS_TOKEN` (M12), ordem de "quem chamar" por papel e `aria-live` (BAIXO, P5/P6) e a renomeação de `ocupacaoPct` (P4).
+## D-101 — Meta única do salão e parte do salão pelos itens (sem migration)
+- **Autorização:** Platform Owner, 2026-11-29 (P0_INVENTARIO §3, decisões 1 e 3, com as ressalvas R-07, R-08 e N-02 do Red Team).
+- **Decisão 1, meta do salão única:**
+  - **função única:** `metaDoSalao` em `backend/src/engines/insights/metricasPeriodo.js`. Meta = soma das metas `faturamento` + `produtos` de **todos** os profissionais do mês, inativos incluídos (como o Cockpit já fazia). Realizado = receita do mês (serviços + produtos) até hoje, por `financeiroDoIntervalo` (D-071). Percentual com uma casa; sem bater a meta, no máximo 99,9;
+  - **quem usa:** `/gamificacao/meta-salao` (`computeMetaSalao` passou a delegar), `/cockpit` (`faturamento.metaCentavos` e `metaPct`) e `/cockpit/ritmo` (`salao.meta.metaMesCentavos` e o campo novo `salao.percentualMes`);
+  - **metas individuais não mudam (N-02):** `faturamento` mede serviços e `produtos` mede produtos (`computeMetas`, ranking, equipe do Cockpit). O produto não conta duas vezes;
+  - **fixture P0 (G01):** antes 30% (meta-salao), 56,3% (Cockpit) e "90.000 de 160.000" no ritmo; agora 56,3% nas três rotas (meta 160.000, realizado 90.000);
+  - **ressalva R-07:** o percentual exibido de **meses passados muda**: o realizado passa a somar produtos e a venda de quem não tem meta, e a meta passa a somar produtos e a meta de inativos. É informação gerencial, não ledger. A tela de metas (gestão e profissional) mostra a nota "Desde a D-101 (29/11) entram os produtos: o percentual de meses passados pode ter mudado" e passa a dizer "em serviços e produtos".
+- **Decisão 3, parte do salão única:**
+  - **função única:** `parteSalaoEstornadaDosItens` (mesmo arquivo): o estorno sai da parte do salão pela receita dos **itens estornados** ("valor − comissão"). Usada por `financeiroDoIntervalo.receitaEmpresa` (Desempenho e margem do Cockpit), `FinanceReadModel` (resumo do Painel) e `cotaParte` (contador). Do lado da venda, o cabeçalho da comanda é a soma dos itens por construção (`FinanceEngine`);
+  - sem `estornoItens` na entrada, `receitaEmpresa` é null (D-065), nunca a conta antiga do cabeçalho;
+  - **fixture P0 (F09):** antes Painel 4.241 e contador 4.256; agora 4.256 nos dois (e na margem do Cockpit). O resumo histórico (`FinanceReadModel`) passa de 9.041 para 9.056;
+  - **ressalva R-08:** os 15 da taxa da gorjeta devolvida continuam na ponte (`taxaGorjetaEstornadaCentavos`), como linha explicada **fora** da parte do salão: não são descontados nem somados à diferença. Com o ledger íntegro, a ponte fecha em zero (`diferencaConciliacaoCentavos` = `outraDiferencaCentavos`). Na tela do Desempenho, a linha vem depois de "Parte do salão", com "(fora da parte do salão)"; o gráfico de composição não a desenha.
+- **Testes trocados no mesmo PR:** G01, G02 e H01 (sem `[INCONSISTENTE]`; as três rotas dão o mesmo percentual; controles negativos: a conta antiga dá 30% e tirar a meta do inativo move as três rotas juntas para 75%) e F09 (sem `[INCONSISTENTE]`; Painel, Cockpit e contador dão 4.256 e a ponte mostra os 15; controles negativos: a conta pelo cabeçalho dá 4.241 e, sem itens estornados, o motor devolve null).
+- **Efeitos legítimos em outros testes (investigados e documentados):**
+  - F02, F04, F05, F11, F18 (P0 financeira) e H06 (rotas): os números da parte do salão, da margem e da ponte são a consequência direta da decisão 3 (4.241 → 4.256; diferença 15 → 0; dedução dupla −2.503 → −2.488);
+  - Cockpit D05 e D05b: a ponte não usa mais o cabeçalho do estorno. D05 vira parte −300, diferença 0 e taxa da gorjeta 50 à parte; D05b passa a provar que estorno sem itens gravados aparece como diferença sem causa (−6.000), nunca como taxa de gorjeta;
+  - Cockpit K02: a fixture tinha o item estornado sem `receita_empresa_centavos` (a 009 exige o campo). O item ganhou os 1.200 do cabeçalho; a asserção não mudou;
+  - `ocupacao-leitura-gate` L01: as três impressões do Desempenho por fixture foram regravadas. A fixture grava o item estornado sem `comando_id` (a 009 exige), a rota não o carrega e a falta aparece como diferença sem causa. Conferido que repor só `parteSalao`, `diferencaConciliacao` e `outraDiferenca` pela conta antiga devolve o sha256 anterior;
+  - gamificação R01: reescrito para a definição nova (entrada por comandas e estornos, produtos e inativo somam, teto 99,9);
+  - gráfico de composição (`dashboard-composicao-gate`): a taxa da gorjeta deixou de ser parcela da ponte; quatro casos ajustados ao contrato novo;
+  - E2E `metas`: a meta do salão agora soma toda a venda do salão; o roteiro dá ao colega uma meta de produtos temporária para provar "ainda não batida" e a retira antes de provar "batida". As asserções não mudaram.
+- **Não verificável daqui:** `test:finance` e `test:product` (exigem `data/*.json`, PII não versionado) e o gate integrado: DESCONHECIDO.
+- `CACHE_NAME` `hope-os-shell-v1-101-meta-parte-salao`.
+
+## D-102 — P1 Dinheiro: realizado acumulado × meta acumulada pela escala (sem migration)
+- **Autorização:** Platform Owner, 2026-11-30 ("Ok" para iniciar a P1, item 2 do roadmap da P0, P0_INVENTARIO §4).
+- **Rota nova:** `GET /api/cockpit/dinheiro?mes=AAAA-MM` (`painel:financeiro`). Mesmo seletor de mês do Cockpit (D-092): mês corrente até hoje; mês passado até o último dia; mês futuro ou inválido, 422 `INVALID_MONTH`. Tenant só do token. Devolve `geradoEm` (hora da leitura, §29).
+- **Motor puro:** `backend/src/engines/insights/dinheiroMes.js` (`computeDinheiroMes`).
+  - **Série diária:** um ponto por dia do mês com `realizadoDiaCentavos`, `realizadoAcumCentavos` (null depois de hoje) e `metaAcumCentavos`. O realizado é a base única de `financeiroDoIntervalo` (D-071, D-101): itens líquidos das comandas fechadas menos os itens dos estornos, venda no dia da comanda e estorno no dia do estorno (D-013). O acumulado cai no dia de um estorno. O último ponto é igual à receita do mês (o gate prova).
+  - **Meta acumulada ponderada pela escala (E04):** meta do mês = `metaDoSalao` (D-101). Distribuída pelos **minutos** de trabalho de cada dia: soma, entre os profissionais ativos, dos minutos da escala dele (`periodosDoDia`); sem escala própria, os minutos de expediente da unidade. Sem profissional ativo, o expediente da unidade uma vez. Sem nenhum minuto no mês, dias corridos (a `nota` diz). `metaAcum(d) = round(meta × pesoAté(d) ÷ pesoTotal)`; o último dia fecha exatamente na meta.
+  - **Limite declarado (I-10):** a linha usa a escala e as metas cadastradas hoje; num mês passado, mudar a escala muda a linha. A `nota` diz. Sempre `estimativa: true`. Inativo não pesa nos minutos, mas a meta dele continua somando (D-101).
+  - **Categorias que somam o realizado:** serviços (avulso), produtos e estornos (negativo), pelos itens. `conciliacao.diferencaCentavos` mostra quando os itens não fecham com o cabeçalho das comandas (num banco íntegro, zero).
+  - **Ao lado, não somam:** assinatura recebida (cobranças pagas no mês, líquidas da taxa, `assinaturaDoMes` da D-091); MRR como fotografia de hoje, só no mês corrente (mês passado: null com motivo); pacotes e taxa cobrada do cliente: `indisponível` com motivo (sem fonte no schema 001–029, X10/X11).
+- **Tela:** bloco "Realizado × meta acumulada" na folha Dinheiro (`js/ui/painelDinheiro.js`). Número grande do realizado; "de R$ X esperado até hoje · %"; diferença acima/abaixo; gráfico SVG de duas linhas (realizado cheia, meta tracejada: a forma do traço separa, não só a cor), com `aria-label`; categorias; "Ao lado (não somam)"; "Ver dia a dia" em tabela; "Atualizado às HH:MM". Carrega **só quando a folha abre** (D-093), guardado por mês. A recepção não chama a rota.
+- **Testes:** `dinheiro-mes-gate` D01–D13 (números à mão; controles negativos: mudar a escala muda a meta até hoje, cabeçalho torto aparece na conciliação; RBAC 403/401; isolamento de tenant; mês inválido, futuro e passado). E2E `painel-dinheiro` (dados reais do dev, rota controlada para sem meta, conciliação torta e HTML escapado, controle negativo do conferidor, recepção). `painel-sob-demanda`: `/cockpit/dinheiro` entrou na lista de rotas que não podem sair na abertura do Painel.
+- **Fora:** projeção do fim do mês (segue a do Cockpit, I-11), meta acumulada por profissional, snapshot da escala histórica (exige migration). `CACHE_NAME` `hope-os-shell-v1-102-dinheiro-mes`.
+
+## D-103 — Meta de mês fechado não muda (sem migration)
+- **Autorização:** Platform Owner, 2026-11-30 ("Etapa 1 aprovada"), depois da análise de boas práticas do histórico de metas.
+- **Regra:** mês fechado = todo mês anterior ao mês atual no fuso do salão (`APP_TIMEZONE`). `PUT /api/metas` recusa criar, alterar ou remover meta de mês fechado com 422 `MES_FECHADO`, sem gravar nada. Mês atual e futuros continuam editáveis. Sem prazo de tolerância depois da virada do mês.
+- **Tela:** `GET /api/metas` devolve `mesFechado`; a tela de metas mostra "Mês fechado: as metas deste mês não podem mais ser alteradas." e desliga os campos, "Sugerir" e "Salvar". O servidor é quem garante.
+- **Testes:** gamificação M09b (criar, alterar, remover e ano anterior recusados; controle negativo: mês atual e futuro aceitam; 23:59 de 30/06 em São Paulo ainda é junho). Caracterização P0 H02 trocada no mesmo PR (antes: "mês passado é editável, sem trava"). E2E `metas`: mês fechado só leitura e recusa do servidor; mês atual volta a editar. M05–M09 e M14 fixam o relógio em junho, o mês da fixture.
+- **Limite:** dentro do mês, a alteração ainda sobrescreve sem histórico; o histórico, a meta original e o motivo vêm na D-104 (migration 030).
+- `CACHE_NAME` `hope-os-shell-v1-103-metas-mes-fechado`.
+
+## D-104 — Histórico das metas, motivo depois do dia de corte e meta original (migration 030)
+- **Autorização:** Platform Owner, 2026-11-30 ("etapa 2 migração aprovada; dia do corte aprovado (configurável)"). Etapa 2 da análise de boas práticas do histórico de metas; a etapa 1 é a D-103.
+- **Migration 030** (`supabase/migrations/030_metas_historico.sql`, rollback `supabase/rollback/030_down.sql`):
+  - `metas_historico`: um registro por mudança (`criacao`, `alteracao`, `remocao`, `migracao_030`), com valor anterior e novo, motivo (até 500), `actor_id`, `pelo_app` e `created_at` (`clock_timestamp()`). **Só inclusão:** update, delete e truncate falham (mesmo padrão do ledger da 009); o `service_role` só tem select e insert. RLS ligada, sem acesso de `anon` e `authenticated`.
+  - **Gatilho `trg_metas_historico` em `metas`:** registra toda mudança, venha do app ou de SQL direto. Mudança para o mesmo valor não gera registro. Por SQL direto, o registro fica com `actor_id` null e `pelo_app` false.
+  - **RPC `meta_definir`** (security definer, só `service_role`): confere o vínculo ativo do autor com a empresa e o profissional da empresa, trava a chave (advisory lock) e grava a meta com o motivo e o autor numa transação só (passados ao gatilho por `set_config` local, limpos no fim).
+  - `empresas.metas_dia_corte` (1–28, padrão 10).
+  - **Backfill:** cada meta existente ganha um registro `migracao_030` com o valor de hoje. As alterações anteriores à 030 não foram registradas e não podem ser reconstruídas.
+- **Regras do backend:**
+  - meta original de (profissional, mês, tipo) = o valor do primeiro registro; retirar e recriar no mesmo mês não muda a original. `GET /api/metas` devolve `alvoOriginal`, `revisada`, `diaCorte` e `exigeMotivo`;
+  - depois do dia de corte (no fuso do salão), mudar a meta do **mês atual** exige motivo: 422 `MOTIVO_OBRIGATORIO`, sem gravar. Mês futuro não exige. Pedido que não muda nada (mesmo valor, remover o que não existe) não grava nem pede motivo;
+  - `GET /api/metas/historico?mes=&profissionalId=` (`metas:ver`): linha do tempo com autor (nome, sem e-mail), motivo e `reducaoTardia` (redução ou remoção dentro do mês depois do corte cadastrado hoje). O profissional vê só o dele;
+  - `PATCH /api/empresa` aceita `metasDiaCorte` (1–28; `empresa:configurar`).
+- **Tela:** campo "Motivo da mudança (obrigatório depois do dia X)" quando o servidor exige; "Meta revisada no mês · original R$ X"; "Histórico das alterações" (carrega ao abrir); "Dia de corte" para quem configura a empresa.
+- **Testes:** `gate_030.sql` (7 blocos: corte 1–28; criar/alterar/mesmo valor/remover pela RPC com autor e motivo; SQL direto registrado sem autor e sem vazar o motivo; imutável; RPC recusa autor de outra empresa, profissional de outra empresa e motivo longo; permissões; controle negativo com o gatilho desligado). `backfill_030.sh` (base `migracao_030`, sem duplicar ao reaplicar, alteração seguinte a partir da base). `metas-historico-gate` H01–H11 (motivo antes e depois do corte, mês futuro, remover e recriar, linha do tempo, permissões e tenant, tamanho do motivo, corte configurável com controle negativo, mês fechado). E2E `metas`: corte em 1 pela tela, recusa sem motivo, revisada com a original, histórico com autor, motivo e redução tardia. Testes e E2E que gravam meta do mês atual passaram a mandar motivo (o E2E roda na data real).
+- **Limites:** a marcação de redução tardia usa o corte cadastrado hoje; durante o deploy (migration e API sobem juntas), a leitura do histórico tolera a tabela ausente e devolve vazio.
+- `CACHE_NAME` `hope-os-shell-v1-104-metas-historico`. CLAUDE.md e AGENTS.md: 001–030, 031+ não autorizada.
+
+## D-105 — P2 Saúde financeira: do faturamento à contribuição antes de despesas (sem migration)
+- **Autorização:** Platform Owner, 2026-11-30 ("Continuar", depois do merge da P1 e das D-103/D-104; item 3 do roadmap da P0, P0_INVENTARIO §4). Regras da P0: financeiro §7 item 5 e decisões 3 e 6 do dono.
+- **Fonte única:** `cascataFinanceira` (`metricasPeriodo.js`) passa a ser a conta do faturamento à parte do salão; `computeDesempenhoSalao.resultadoFinanceiro` delega a ela (saída idêntica: os sha256 do `ocupacao-leitura` não mudaram).
+- **Rota nova:** `GET /api/cockpit/saude?mes=AAAA-MM` (`painel:financeiro`; mesmo seletor de mês do Cockpit; tenant do token). Motor `saudeFinanceira.js`:
+  - cascata: faturamento → comissões → taxas das maquininhas pagas pelo salão → custo dos produtos → (diferença a conferir, só se houver) → **parte do salão** → assinaturas recebidas (cobrança paga no mês, líquida da taxa) → comissão das assinaturas → **contribuição antes de despesas**;
+  - **sem dedução dupla (E05):** a parte do salão já é líquida de comissão, taxa e custo; nada é deduzido de novo. O gate prova que a parte do salão é a mesma do Desempenho;
+  - assinatura com taxa e comissão próprias (`unidadesDeComissao`, regra gravada da D-098); a regra "tabela" lê o % do item do uso; rateio sem atendimento fica com o salão; ciclo aberto = `provisorio`; cobrança sem regra gravada = `regraProvisoria`;
+  - despesas, tributos e resultado (lucro): `indisponivel` com motivo (sem cadastro de despesas; tributos dependem do contador, decisão 6);
+  - taxas por pagador: salão (itens + assinaturas) × profissional (gorjetas); taxa da gorjeta devolvida à parte (R-08);
+  - recebido nas comandas à parte, com "Não é lucro".
+- **Tela:** bloco "Saúde financeira do mês" na folha Dinheiro (`js/ui/painelSaude.js`), carregado só ao abrir a folha (D-093). Recepção não chama.
+- **Testes:** `saude-financeira-gate` S01–S11 sobre a fixture da P0 (ledger dos motores reais; números à mão; controles negativos: dedução dupla daria outro número, sem o item do uso a comissão "tabela" some, cabeçalho torto vira "Diferença a conferir", ciclo encerrado deixa de ser provisório; RBAC, tenant, mês). E2E `painel-saude`; `painel-sob-demanda` vigia `/cockpit/saude`.
+- **Limites:** custo de produto devolvido ao estoque continua deduzido (F07, nota na linha); a assinatura usa a base de caixa (cobrança paga), não competência. `CACHE_NAME` `hope-os-shell-v1-105-saude-financeira`.
+
+## D-106 — P3 Extratos unificados: analítico = sintético, mês de referência e id do profissional (sem migration)
+- **Autorização:** Platform Owner, 2026-11-30 ("Implementar o próximo item"; item 4 do roadmap da P0, P0_INVENTARIO §4: E06 e X02, X03, X05).
+- **Extrato analítico do profissional** (`extratoDoProfissional`, `ganhos.js`): uma linha por lançamento que compõe o ganho do mês, com `profissionalId`: comissão de cada item vendido (+) e estornado (−), gorjeta líquida de cada comanda (+) e estornada (−), comissão de assinatura liberada no mês por ciclo (+). A soma é o total de `computeGanhos`; `/relatorios/meus-ganhos` devolve `extrato` com `confereComTotal`. Tela de Ganhos: "Ver extrato do mês".
+- **Estorno separado (X02):** a linha `estornos` dos ganhos passa a ser só a comissão estornada; a gorjeta estornada vai para a linha nova `estornosGorjeta` ("Gorjetas estornadas"). O total não muda.
+- **Mês de referência (X05):** vales, pagamentos e estornos de pagamento entram no mês do `referencia_mes` gravado (010); sem ele, no mês da data. O estorno de pagamento segue o mês do pagamento que desfaz. O saldo histórico (`computeSaldoComissao`) não muda. Rótulos: "Pagamentos deste mês" e "pagos e vales deste mês (pelo mês de referência)".
+- **Id do profissional (X03):** o analítico do contador (`listServicosPrestados`) traz `profissionalId` em cada linha; o CSV ganhou a coluna "ID do profissional" (no fim, sem mudar a ordem das demais).
+- **Testes trocados no mesmo PR:** P0 X02, X03, X04 e X05 (sem `[INCONSISTENTE]`; controles negativos: sem a gorjeta estornada os dois lados mudam juntos; pelo nome os homônimos continuam fundidos; sem `referencia_mes` o pagamento volta ao mês da data); X02b novo (assinatura liberada no analítico = total). Ganhos G05: estorno separado e extrato com o mesmo total e o id. E2E `ganhos`: extrato soma o total e traz a gorjeta.
+- **Fora:** vínculo do pagamento a um extrato específico (exige migration); gorjeta e assinatura no arquivo do contador (o relatório é de serviços prestados/cota-parte). `CACHE_NAME` `hope-os-shell-v1-106-extratos`.
+
+## D-107 — P4 Capacidade: escala da época pela trilha e contribuição por hora disponível (sem migration)
+- **Autorização:** Platform Owner, 2026-11-30 ("Iniciar P4"; item 5 do roadmap da P0, P0_INVENTARIO §4; capacidade I-04, I-06, C08).
+- **Escala histórica** (`backend/src/engines/escalaHistorica.js`): a escala semanal de uma data passada é reconstruída a partir da de hoje, desfazendo, do mais novo para o mais antigo, cada `semanal_definir` da trilha imutável `disponibilidade_eventos` (013/023) feito depois da data (dia local; a troca vale a partir do dia em que foi feita). Vale para profissional e unidade. Exceções (folga, bloqueio, ausência, horário do dia) continuam as gravadas hoje.
+  - Usada por `/insights/occupancy` (só quando o período inclui dias passados; a previsão segue a escala de hoje), `/cockpit` e `/cockpit/desempenho` (`SupabaseRepository.anexarEscalaHistorica`).
+  - **Cobertura:** cada profissional×dia traz `fonteEscala` (`reconstruida` quando a data é igual ou posterior ao evento mais antigo da trilha; senão `estimada`, com a escala mais antiga conhecida). A soma traz `coberturaEscala` (dias com capacidade, reconstruídos, estimados) e `capacidadeHistoricaEstimada` passa a ser verdadeiro só quando algum dia com capacidade foi estimado (era sempre `true`). Texto da tela: "Parte das datas é anterior ao histórico de escalas: usamos a escala mais antiga conhecida."
+- **Contribuição por hora disponível** (experimental, `contribuicaoPorHoraDisponivel` no Desempenho): parte do salão (serviços e produtos, pelos itens com estornos) só de quem teve capacidade no período ÷ horas disponíveis; a parte de quem não tinha escala aparece à parte (`parteSalaoForaDoEscopoCentavos`) — mesmo escopo nos dois lados (I-06). Sem horas: `null` com motivo. A tela mostra a linha como "Experimental".
+- **Testes:** `escala-historica-gate` H01–H08 (dia antes e depois da troca; controle negativo sem a trilha; duas trocas em cadeia; dia local do evento; cobertura antes e depois do início da trilha; unidade; contribuição por hora com escopo e controle negativo; HTTP `/insights/occupancy`). Caracterizações P0 trocadas: C03c (cobertura real), C05 (com a trilha, a escala da época), C08 (o indicador existe). `ocupacao-leitura` L01: as 16 impressões foram regravadas; conferido que, tirando só `coberturaEscala`, `fonteEscala` e `contribuicaoPorHoraDisponivel`, todas voltam às anteriores (nenhum número mudou). E2E `ocupacao-realizada`: texto novo do aviso.
+- **Fica para depois:** renomear `ocupacaoPct` por objeto (I-03, documentado na D-100), recortar o dia corrente pelo relógio (I-05), simulador por hora disponível (I-07), vigência de exceções. `CACHE_NAME` `hope-os-shell-v1-107-escala-historica`.
+
+## D-108 — P5 Contrato único de insight no servidor (sem migration)
+- **Autorização:** Platform Owner, 2026-12-01 ("Iniciar P5"; item 6 do roadmap da P0, P0_INVENTARIO §4; acesso-ux-insights §2, E08).
+- **Adaptador comum** (`backend/src/engines/insights/contratoInsight.js`) sobre os motores que já existem — nenhum motor novo, nenhuma conta nova. Cada insight tem os 11 campos da P0, em chaves estruturadas:
+  - `id` da ocorrência (`tipo:o-que-identifica@dia`); `evidencia` [{ rotulo, numero, unidade }] (`numero`, não `valor`: a matriz M07/M08 trata "valor" como dinheiro); `recorte` { de, ate, escopo };
+  - `impacto` { centavos, base, estimativa } ou { centavos: null, motivo }; **sem `painel:financeiro`, nenhuma chave de valor** (só o motivo);
+  - `urgencia` { nivel, ordem }; `confianca` { nivel, motivo } declarada pela regra de cada motor (ex.: intervalo do próprio cliente = alta, do salão = baixa);
+  - `acao` { rotulo, tipo: navegar | contato, destino }; `autorizacao` { permissao, executaSozinho: false, exigeConfirmacao: true };
+  - `validade` { ate } (o dia; diferença de caixa vale 7 dias); `deduplicacao` { tema, chave }; `metricaSucesso` { descricao, indicador }.
+- **Onde:** `GET /api/cockpit` devolve `insights` (alertas, deduplicados) e cada alerta ganha `tema`, `evidencia` e `impactoBase`; as Oportunidades (`/insights/oportunidades` e `/painel/resumo`) devolvem `insights` (recompra e sem horário). Os campos antigos continuam (tela e E2E os leem).
+- **Deduplicação no servidor** (`deduplicar`): mesmo tema vira um; fica a maior urgência (empate: o primeiro) e herda o impacto; ordem por urgência, impacto e chegada. O mapa de temas passou para o servidor; a tela usa `a.tema` e mantém o mapa local só de reserva.
+- **Testes:** `contrato-insight-gate` C01–C05 (11 campos, nada executa sozinho, id por ocorrência, deduplicação com controle negativo, sem valor sem financeiro, confiança). Caracterizações P0 trocadas: U10, U12, U13. Matriz M08: os três caminhos de impacto entram na lista do financeiro. `painel-desempenho` D01: a impressão das Oportunidades é conferida sem `insights` (o resto segue idêntico ao código anterior à D-096). Oportunidades O06/O07.
+- **Fica de fora:** registro de execução e medição real da métrica de sucesso (exigem tabela, 031+ não autorizada); as pendências do Painel (caixa, confirmar, chamar) continuam montadas no cliente a partir de dados que ele já tem. `CACHE_NAME` `hope-os-shell-v1-108-contrato-insight`.
+
+## D-109 — P6 Preferências do Painel por intenção, no aparelho (sem migration)
+- **Autorização:** Platform Owner, 2026-12-01 ("Iniciar P6 opção A"): preferência guardada no aparelho (`localStorage`), sem migration. A opção B (no servidor, migration 031) fica para quando houver demanda de levar a preferência entre aparelhos.
+- **O que faz** (`js/ui/painelPreferencias.js`, chamado por `painelBento.atualizarCartoes`): "Personalizar o Painel" abaixo da grade, com "Mostrar" e "Fixar no topo" por cartão e "Voltar ao padrão".
+  - Chave `hopeos.painel.preferencias.v1:<empresa>:<usuário>`: outra pessoa no mesmo aparelho começa do padrão; trocar de salão também.
+  - "Precisa de você" é sempre o primeiro e não pode ser escondido (os alertas urgentes moram nele). Fixados vêm logo depois, na ordem padrão; o resto segue a ordem padrão.
+  - A preferência só esconde a mais: um cartão que o papel não vê continua escondido pela regra de acesso, e a lista de ajuste só mostra os cartões que o papel vê. Esconder não tira acesso: atalhos continuam abrindo a folha.
+  - Sem armazenamento (navegação privada, cota): vale só na tela aberta, sem erro.
+- **Testes:** E2E `painel-preferencias` (Precisa de você travado, esconder e fixar, chave por pessoa, atalho para folha escondida, persistência ao recarregar, outra pessoa no mesmo aparelho não herda, "Voltar ao padrão" devolve a ordem — controle negativo do conferidor de ordem —, 390 px, 44 px). Caracterização P0 U08 trocada (era `[AUSENTE]`). E2E `painel-bento`, `painel-sob-demanda`, `dashboard` verdes.
+- **Roadmap da P0:** com a D-109, os itens 0 a 7 do P0_INVENTARIO §4 estão entregues (D-100 a D-109). `CACHE_NAME` `hope-os-shell-v1-109-preferencias-painel`.

@@ -5,6 +5,7 @@
 import { api } from '../api.js';
 import { abrirBloqueio, avisarAfetadosDepois } from './agendaBloqueio.js';
 import { montarCalendario } from './calendarioMes.js';
+import { criarSeletorPeriodo } from './periodo.js';
 import { state, sessionPode, loadWeekAgenda } from '../state.js';
 import { escapeHtml, showBanner, openModal, closeModal, showModalError, clearModalError, todayStr, baixarArquivo } from '../utils.js';
 
@@ -285,6 +286,12 @@ function atualizarPeriodosExc() {
   if (!semHora && !el('escExcPeriodos').children.length && tipo !== 'fechamento') el('escExcPeriodos').innerHTML = linhaPeriodo(0);
 }
 
+// Período (D-088, parte 3): o seletor para frente (de hoje a +92 dias) preenche os campos ocultos De/Até,
+// que o envio já usa. Quem vem de um dia tocado no mês abre já naquele dia.
+let seletorExc = null;
+let seletorLote = null;
+const preencher = (de, ate) => p => { el(de).value = p.inicio; el(ate).value = p.fim; };
+
 function abrirExcecao(data = null) {
   pendente = null;
   clearModalError('escExcErro');
@@ -296,6 +303,8 @@ function abrirExcecao(data = null) {
     .forEach(p => alvos.push([p.id, p.nome]));
   el('escExcAlvo').innerHTML = alvos.map(([v, t]) => `<option value="${escapeHtml(v)}">${escapeHtml(t)}</option>`).join('');
   const hoje = data || todayStr();
+  if (!seletorExc) seletorExc = criarSeletorPeriodo(el('escExcPeriodo'), { tipo: 'futuro', hoje: todayStr, aoMudar: preencher('escExcDe', 'escExcAte'), rotulo: 'Período da data especial' });
+  seletorExc.definirPeriodo({ inicio: hoje, fim: hoje });
   el('escExcDe').value = hoje;
   el('escExcAte').value = hoje;
   el('escExcMotivo').value = '';
@@ -421,6 +430,10 @@ function abrirLote(datas = null) {
   el('escLoteAcao').innerHTML = ACOES_LOTE.filter(([v]) => (!v.startsWith('modelo') || modelos.length) && (!loteDatas || !['semanal', 'modelo_semanal', 'modelo_periodo'].includes(v))).map(([v, t]) => `<option value="${v}">${escapeHtml(t)}</option>`).join('');
   el('escLoteModelo').innerHTML = modelos.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.nome)}</option>`).join('');
   const hoje = todayStr();
+  // Mudar o período invalida a prévia, como mudar qualquer outro campo do lote.
+  if (!seletorLote) seletorLote = criarSeletorPeriodo(el('escLotePeriodo'), { tipo: 'futuro', hoje: todayStr, rotulo: 'Período da escala em lote',
+    aoMudar: p => { preencher('escLoteDe', 'escLoteAte')(p); loteOk = null; el('btnEscLoteAplicar').disabled = true; el('escLotePrevia').innerHTML = ''; } });
+  seletorLote.voltarAoInicio();
   el('escLoteDe').value = hoje; el('escLoteAte').value = hoje; el('escLoteMotivo').value = '';
   el('escLotePeriodos').innerHTML = '';
   preencherSemana([], 'escLoteSemana');

@@ -1,15 +1,19 @@
 import {
   api,
   StaleContextError,
-  getInsightsAttach,
   getInsightsCashflow,
   getInsightsMargin,
   getInsightsOccupancy,
   getInsightsRetention
 } from '../api.js';
 import { state, findProfissionalNome, stateBus, sessionRoleIn, sessionPode } from '../state.js';
-import { addDays, baixarArquivo, centsToBRL, centsToDecimal, escapeHtml, formatDDMM, showBanner, startOfWeek, todayStr, toCsv, waLink } from '../utils.js';
+import { baixarArquivo, centsToBRL, centsToDecimal, escapeHtml, formatDDMM, todayStr, toCsv, waLink } from '../utils.js';
 import { atualizandoOcupacao, detalheOcupacao, minutosTxt, ocupacaoPctTxt, resumoOcupacao } from './ocupacao.js';
+import { abrirFolha, atualizarCartoes, renderFaces } from './painelBento.js';
+import { atualizarOportunidades } from './painelPrecisa.js';
+import { mesDoPainel, periodoPainel, pintarEscopos } from './painelPeriodo.js';
+import { painelRecarregou, recarregarDetalhe, registrarDetalhe } from './painelSobDemanda.js';
+import { pedirResumoDoPainel } from './painelResumo.js';
 
 const SEGMENT_COLORS = ['#7c6af7', '#14b8a6', '#3b82f6', '#f59e0b', '#ff7a68', '#b794f6', '#22c55e', '#9490a3'];
 
@@ -43,11 +47,13 @@ function periodoCurto() {
   return dm(from) + ' a ' + dm(to);
 }
 
+// D-092: o período único do topo do Painel (antes: a semana da agenda).
 function insightRange() {
-  const from = state.currentWeekStart || startOfWeek(todayStr());
-  const to = addDays(from, 6);
-  return { from, to };
+  const { inicio, fim } = periodoPainel();
+  return { from: inicio, to: fim };
 }
+// A resposta só vale se o período não mudou enquanto ela vinha.
+const mesmoPeriodo = (from, to) => { const r = insightRange(); return r.from === from && r.to === to; };
 
 function renderPagamentosERepasses(dash) {
   const porForma = dash.paymentsByMethod || [];
@@ -83,7 +89,7 @@ function pendencias() {
       titulo: caixaHoje.fechado ? 'O caixa mudou depois do fechamento' : 'O caixa de hoje ainda não foi fechado',
       meta: `${caixaHoje.comandas} comanda(s) fechada(s) hoje.`,
       botao: 'Fechar caixa',
-      abrir: 'dobraCaixa'
+      folha: 'folhaCaixa'
     });
   }
   const agora = new Date();
@@ -95,7 +101,7 @@ function pendencias() {
   }
   const chamar = safeArray(state.insights.retention && state.insights.retention.quemChamar).length;
   if (chamar) {
-    itens.push({ id: 'chamar', titulo: `${chamar} cliente(s) para chamar de volta`, meta: 'Passaram do intervalo normal de retorno.', botao: 'Ver quem', abrir: 'dobraIndicadores', foco: 'dbPeopleWidget' });
+    itens.push({ id: 'chamar', titulo: `${chamar} cliente(s) para chamar de volta`, meta: 'Passaram do intervalo normal de retorno.', botao: 'Ver quem', folha: 'folhaClientes', foco: 'dbPeopleWidget' });
   }
   return itens;
 }
@@ -104,11 +110,12 @@ function renderActionStrip() {
   const actions = el('dashboardActionStrip');
   if (!actions) return;
   const itens = pendencias();
+  stateBus.dispatchEvent(new CustomEvent('painel:pendencias', { detail: itens }));
   actions.innerHTML = itens.length
     ? itens.map(i => `
       <div class="action-card" data-pendencia="${i.id}">
         <div><div class="action-card-title">${escapeHtml(i.titulo)}</div><div class="action-card-meta">${escapeHtml(i.meta)}</div></div>
-        <button type="button" ${i.tab ? `data-dashboard-tab="${i.tab}"` : `data-dashboard-abrir="${i.abrir}" data-dashboard-foco="${i.foco || i.abrir}"`}>${escapeHtml(i.botao)}</button>
+        <button type="button" ${i.tab ? `data-dashboard-tab="${i.tab}"` : `data-dashboard-folha="${i.folha}"${i.foco ? ` data-dashboard-foco="${i.foco}"` : ''}`}>${escapeHtml(i.botao)}</button>
       </div>`).join('')
     : '<p class="empty-state" id="dashNadaPendente">Nada pendente agora.</p>';
 }
@@ -267,6 +274,7 @@ function renderMargin() {
     return `<div class="row" data-forma-taxa="${escapeHtml(f.formaCode)}"><span>${escapeHtml(formaLabel(f.formaCode))} (taxa ${pct}%)</span><b>${centsToBRL(bruto - taxa)}</b></div>`;
   }, 'Sem pagamentos no período.');
 
+  setText('dbMarginRange', periodoCurto());
   node.innerHTML = `
     <div class="row"><span>Ticket médio (${escapeHtml(periodoCurto())})</span><b>${Number.isFinite(margin.ticketMedioCentavos) ? centsToBRL(margin.ticketMedioCentavos) : 'Sem comandas válidas'}</b></div>
     <h4 class="insight-subtitle">Top serviços</h4>
@@ -320,23 +328,34 @@ async function loadOccupancy(from, to) {
   const node = el('dbOccupancyWidget');
   if (node) node.innerHTML = loadingState();
   try {
-    state.insights.occupancy = await getInsightsOccupancy(from, to);
+    const occ = await getInsightsOccupancy(from, to);
+    if (!mesmoPeriodo(from, to)) return;
+    state.insights.occupancy = occ; state.insights.occupancyErro = null;
     renderOccupancy();
     renderActionStrip();
   } catch(err) {
+    if (!mesmoPeriodo(from, to)) return;
+    state.insights.occupancyErro = err.message;
+    renderFaces();
     setWidgetError('dbOccupancyWidget', 'Erro Occupancy: ' + err.message);
   }
 }
 
+// Detalhe da folha Dinheiro (D-093: só ao abrir). Devolve false no erro: a próxima abertura tenta de novo.
 async function loadMargin(from, to) {
   const node = el('dbMarginWidget');
   if (node) node.innerHTML = loadingState();
+  setText('dbMarginRange', periodoCurto()); // o período pedido, mesmo se a resposta falhar
   try {
-    state.insights.margin = await getInsightsMargin(from, to);
+    const margin = await getInsightsMargin(from, to);
+    if (!mesmoPeriodo(from, to)) return true;
+    state.insights.margin = margin;
     renderMargin();
-    renderMoney();
+    return true;
   } catch(err) {
-    setWidgetError('dbMarginWidget', 'Erro Margin: ' + err.message);
+    if (!mesmoPeriodo(from, to)) return true;
+    setWidgetError('dbMarginWidget', 'Não foi possível carregar a margem: ' + err.message + '. Feche e abra a folha para tentar de novo.');
+    return false;
   }
 }
 
@@ -346,39 +365,44 @@ async function loadCashflow() {
   try {
     state.insights.cashflow = await getInsightsCashflow(30);
     renderMoney();
-    renderActionStrip();
+    return true;
   } catch(err) {
-    setWidgetError('dbMoneyWidget', 'Erro Cashflow: ' + err.message);
+    setWidgetError('dbMoneyWidget', 'Não foi possível carregar os recebíveis: ' + err.message + '. Feche e abra a folha para tentar de novo.');
+    return false;
   }
 }
 
-async function loadRetentionAndAttach() {
+// D-093: o "attach" (cesta de produtos) saiu da abertura do Painel: nenhum bloco do Painel o mostra; o
+// checkout busca quando precisa (checkout.js).
+// `fonte` (D-096): a parte da retenção do resumo do Painel; sem ela, a rota própria.
+async function loadRetention(fonte = null) {
   const node = el('dbPeopleWidget');
   if (node) node.innerHTML = loadingState();
-  
-  getInsightsAttach().then(att => {
-    state.insights.attach = att;
-    renderActionStrip();
-  }).catch(err => console.error('Attach error:', err));
 
   try {
-    state.insights.retention = await getInsightsRetention();
+    state.insights.retention = await (fonte || getInsightsRetention());
+    state.insights.retentionErro = null;
     renderPeople();
     renderActionStrip();
   } catch(err) {
+    // D-096: a face Clientes diz o motivo em vez de ficar em "Carregando…" ou com o número da abertura anterior.
+    state.insights.retention = null; state.insights.retentionErro = err.message;
+    renderFaces();
     setWidgetError('dbPeopleWidget', 'Erro Retention: ' + err.message);
   }
 }
 
-// Cota-parte do mês corrente (Lei do Salão-Parceiro): só gestão.
+// Cota-parte do mês do Painel (Lei do Salão-Parceiro): só gestão.
 async function loadCotaParte() {
   const panel = el('dbCotaPartePanel');
   const node = el('dbCotaParteWidget');
   if (!panel || !node) return;
-  const mes = todayStr().slice(0, 7);
+  const mes = mesDoPainel(); // conta mensal: o mês do fim do período (D-092)
+  panel.classList.remove('hidden');
+  node.innerHTML = loadingState();
   try {
     const r = await api(`/relatorios/cota-parte?mes=${mes}`);
-    panel.classList.remove('hidden');
+    if (mes !== mesDoPainel()) return true;
     const linha = (rotulo, v) => `<div class="cota-linha"><span>${escapeHtml(rotulo)}</span><b>${centsToBRL(v)}</b></div>`;
     node.innerHTML = `
       ${r.salaoParceiro ? '' : '<p class="body-sm text-tertiary">Regime de salão-parceiro desligado no cadastro da empresa.</p>'}
@@ -386,15 +410,18 @@ async function loadCotaParte() {
       ${linha('Cota-parte dos profissionais', r.cotaParteProfissionaisCentavos)}
       ${r.profissionais.map(p => linha(`· ${p.nome}`, p.cotaParteCentavos)).join('')}
       <p class="body-sm text-tertiary">${r.comandas} comanda(s) em ${escapeHtml(mes)}. Confirme o enquadramento com seu contador.</p>`;
+    return true;
   } catch (err) {
-    panel.classList.add('hidden');
+    if (mes !== mesDoPainel()) return true;
+    setWidgetError('dbCotaParteWidget', 'Não foi possível carregar a cota-parte: ' + err.message + '. Feche e abra a folha para tentar de novo.');
+    return false;
   }
 }
 
 // Linhas do mês para o contador (apoio à NFS-e; o sistema não emite nota).
 async function exportarParaContador() {
   const msg = el('exportarContadorMsg');
-  const mes = todayStr().slice(0, 7);
+  const mes = mesDoPainel(); // o mesmo mês da cota-parte na tela
   const botao = el('btnExportarContador');
   msg.textContent = 'Gerando arquivo…';
   botao.disabled = true;
@@ -402,8 +429,8 @@ async function exportarParaContador() {
     const r = await api(`/relatorios/servicos-prestados?mes=${mes}`);
     if (!r.linhas.length) { msg.textContent = 'Nenhuma comanda fechada neste mês.'; return; }
     const csv = toCsv(
-      ['Data', 'Lançamento', 'Comanda', 'Tipo', 'Descrição', 'Profissional', 'Quantidade', 'Valor (R$)', 'Cota-parte profissional (R$)', 'Cota-parte salão (R$)'],
-      r.linhas.map(l => [l.data, l.lancamento, l.comandaId, l.tipo, l.descricao, l.profissional, l.quantidade, centsToDecimal(l.valorCentavos), centsToDecimal(l.cotaParteProfissionalCentavos), centsToDecimal(l.cotaParteSalaoCentavos)])
+      ['Data', 'Lançamento', 'Comanda', 'Tipo', 'Descrição', 'Profissional', 'Quantidade', 'Valor (R$)', 'Cota-parte profissional (R$)', 'Cota-parte salão (R$)', 'ID do profissional'],
+      r.linhas.map(l => [l.data, l.lancamento, l.comandaId, l.tipo, l.descricao, l.profissional, l.quantidade, centsToDecimal(l.valorCentavos), centsToDecimal(l.cotaParteProfissionalCentavos), centsToDecimal(l.cotaParteSalaoCentavos), l.profissionalId || ''])
     );
     baixarArquivo(`servicos-prestados-${mes}.csv`, csv);
     msg.textContent = `${r.linhas.length} linha(s) exportada(s). Total ${centsToBRL(r.totais.valorCentavos)}.`;
@@ -443,9 +470,14 @@ async function loadPiloto() {
   const panel = el('dbPilotoPanel');
   const node = el('dbPilotoWidget');
   if (!panel || !node) return;
+  const { from, to } = insightRange();
+  const janela = janelaRetorno();
+  const vale = () => mesmoPeriodo(from, to) && janela === janelaRetorno();
+  panel.classList.remove('hidden');
+  node.innerHTML = loadingState();
   try {
-    const r = await api(`/relatorios/piloto?retornoDias=${janelaRetorno()}`);
-    panel.classList.remove('hidden');
+    const r = await api(`/relatorios/piloto?de=${from}&ate=${to}&retornoDias=${janela}`);
+    if (!vale()) return true;
     node.innerHTML = PILOTO_KPIS.map(([chave, rotulo]) => {
       const k = r[chave];
       const valor = k.taxa == null ? 'sem dados suficientes' : `${String(k.taxa).replace('.', ',')}%`;
@@ -459,12 +491,15 @@ async function loadPiloto() {
       return `<div class="cota-linha" data-kpi="${chave}"><span>${escapeHtml(nome)}</span><b>${escapeHtml(valor)}</b></div>
         <p class="body-sm text-tertiary">${k.numerador}/${k.denominador}${escapeHtml(extra)} · ${escapeHtml(faixaPiloto(k.referencia))}</p>${categorias}`;
     }).join('') + `<p class="body-sm text-tertiary">Período ${escapeHtml(formatDDMM(r.periodo.de))} a ${escapeHtml(formatDDMM(r.periodo.ate))}.</p>`;
+    return true;
   } catch (err) {
-    panel.classList.add('hidden');
+    if (!vale()) return true;
+    setWidgetError('dbPilotoWidget', 'Não foi possível carregar os indicadores: ' + err.message + '. Feche e abra a folha para tentar de novo.');
+    return false;
   }
 }
 
-async function atualizarInsights(atual) {
+async function atualizarInsights(atual, resumo = null) {
   state.insights.loading = true;
   state.insights.error = null;
   
@@ -484,18 +519,18 @@ async function atualizarInsights(atual) {
       if (node) node.innerHTML = '<div class="widget-restrito">Disponível para administração e gestão.</div>';
     }
   }
-  if (financeiro) { loadCotaParte(); loadPiloto(); }
+  // D-093: na abertura, só o que as faces mostram (Agenda e Clientes/Precisa de você). Margem, recebíveis,
+  // cota-parte, indicadores de clientes e pagamentos são detalhe de folha (painelSobDemanda.js).
   await Promise.allSettled([
     loadOccupancy(from, to),
-    financeiro ? loadMargin(from, to) : Promise.resolve(),
-    financeiro ? loadCashflow() : Promise.resolve(),
-    loadRetentionAndAttach()
+    loadRetention(resumo && resumo.retencao)
   ]);
 
   if (!atual()) return;
   state.insights.loading = false;
   state.insights.updatedAt = new Date().toLocaleTimeString('pt-BR');
   setText('dashUpdatedAt', state.insights.updatedAt);
+  renderFaces();
 
   if (status) {
     status.innerHTML = '';
@@ -505,12 +540,31 @@ async function atualizarInsights(atual) {
 
 let atualizacaoPainel = 0;
 
-async function atualizarPagamentosERepasses(atual) {
+// D-092: trocar o período no topo recarrega só o que depende dele. A face da Agenda (ocupação) aqui; o
+// Cockpit e a composição em cockpit.js. Retenção, recebíveis, oportunidades, pagamentos, ritmo e caixa são de hoje.
+async function atualizarPeloPeriodo() {
+  if (!state.session || state.activeTab !== 'dashboard' || !sessionPode('painel:operacional')) return;
+  const { from, to } = insightRange();
+  // D-093: margem, cota-parte e indicadores de clientes ficam para quando a folha abrir (a chave mudou).
+  state.insights.occupancy = null; state.insights.occupancyErro = null;
+  renderFaces();
+  await loadOccupancy(from, to);
+  if (mesmoPeriodo(from, to)) renderFaces();
+}
+
+// Detalhe da folha Dinheiro (D-093: só ao abrir). Carregando e erro aparecem dentro da folha.
+async function atualizarPagamentosERepasses() {
+  const sessao = state.session;
+  const atual = () => state.session === sessao && sessionPode('painel:financeiro');
+  for (const id of ['dbPagamentos', 'dbRepasses']) { const n = el(id); if (n) n.innerHTML = loadingState(); }
   try {
     const dash = await api('/dashboard?visao=painel');
-    if (atual() && sessionPode('painel:financeiro')) renderPagamentosERepasses(dash);
+    if (atual()) renderPagamentosERepasses(dash);
+    return true;
   } catch (err) {
-    if (atual() && !(err instanceof StaleContextError)) showBanner('Pagamentos e repasses: ' + err.message, 'error');
+    if (!atual() || err instanceof StaleContextError) return true;
+    for (const id of ['dbPagamentos', 'dbRepasses']) setWidgetError(id, 'Não foi possível carregar pagamentos e repasses: ' + err.message + '. Feche e abra a folha para tentar de novo.');
+    return false;
   }
 }
 
@@ -519,36 +573,51 @@ export async function atualizarDashboard() {
   const sessao = state.session;
   const atual = () => atualizacao === atualizacaoPainel && state.session === sessao && state.activeTab === 'dashboard';
   const financeiro = sessionPode('painel:financeiro');
+  pintarEscopos();
+  atualizarCartoes();
   const dobraRepasses = el('dobraRepasses');
   if (dobraRepasses) dobraRepasses.hidden = !financeiro;
+  // Blocos de gestão que a folha mostra ao carregar (D-093): sem a permissão, ficam escondidos.
+  if (!financeiro) for (const id of ['dbCotaPartePanel', 'dbPilotoPanel']) el(id)?.classList.add('hidden');
+  painelRecarregou(); // D-093: o detalhe guardado das folhas vale até aqui
+  // D-096: Clientes e "Precisa de você" abrem com o resumo (a retenção calculada uma vez no servidor).
+  const resumo = sessionPode('painel:operacional') ? pedirResumoDoPainel() : null;
   await Promise.all([
-    atualizarInsights(atual),
-    financeiro ? atualizarPagamentosERepasses(atual) : Promise.resolve()
+    atualizarInsights(atual, resumo),
+    atualizarOportunidades(atual, resumo && resumo.oportunidades)
   ]);
 }
 
+// D-093: o que cada folha busca ao abrir. A chave diz quando o guardado deixa de valer (período, mês).
+// Quem não tem painel:financeiro não chama nada disso (os blocos são de gestão).
+function registrarDetalhesDoPainel() {
+  const gestao = fn => () => (sessionPode('painel:financeiro') ? fn() : true);
+  const periodo = () => { const { from, to } = insightRange(); return from + '|' + to; };
+  registrarDetalhe('margem', { folhas: ['folhaDinheiro'], chave: periodo, carregar: gestao(() => { const { from, to } = insightRange(); return loadMargin(from, to); }) });
+  registrarDetalhe('recebiveis', { folhas: ['folhaDinheiro'], carregar: gestao(loadCashflow) });
+  registrarDetalhe('cotaParte', { folhas: ['folhaDinheiro'], chave: mesDoPainel, carregar: gestao(loadCotaParte) });
+  registrarDetalhe('repasses', { folhas: ['folhaDinheiro'], carregar: gestao(atualizarPagamentosERepasses) });
+  registrarDetalhe('piloto', { folhas: ['folhaClientes'], chave: () => periodo() + '|' + janelaRetorno(), carregar: gestao(loadPiloto) });
+}
+
+// O Painel atualiza ao abrir a aba (app.js → showTab) e depois de fechar comanda ou estornar (D-089: sem botão).
 export function initDashboard() {
-  const refreshBtn = el('btnAtualizarDashboard');
-  if (refreshBtn) refreshBtn.addEventListener('click', atualizarDashboard);
   el('btnExportarContador')?.addEventListener('click', exportarParaContador);
   const janela = el('dbRetornoDias');
   if (janela) {
     try { const salvo = localStorage.getItem('hopeos.retornoDias'); if (JANELAS_RETORNO.includes(salvo)) janela.value = salvo; } catch (_) { /* sem armazenamento: fica 60 */ }
     janela.addEventListener('change', () => {
       try { localStorage.setItem('hopeos.retornoDias', janela.value); } catch (_) { /* segue sem lembrar */ }
-      loadPiloto();
+      recarregarDetalhe('piloto');
     });
   }
 
   const actions = el('dashboardActionStrip');
   if (actions) {
     actions.addEventListener('click', (ev) => {
-      const abrir = ev.target.closest('[data-dashboard-abrir]');
+      const abrir = ev.target.closest('[data-dashboard-folha]');
       if (abrir) {
-        const dobra = el(abrir.dataset.dashboardAbrir);
-        if (dobra) dobra.open = true;
-        const reduzir = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-        el(abrir.dataset.dashboardFoco)?.scrollIntoView({ behavior: reduzir ? 'auto' : 'smooth', block: 'start' });
+        abrirFolha(abrir.dataset.dashboardFolha, { foco: abrir.dataset.dashboardFoco });
         return;
       }
       const btn = ev.target.closest('[data-dashboard-tab]');
@@ -558,6 +627,8 @@ export function initDashboard() {
   }
 
   stateBus.addEventListener('caixa:status', (ev) => { caixaHoje = ev.detail; renderActionStrip(); });
+  stateBus.addEventListener('painel:periodo', atualizarPeloPeriodo);
+  registrarDetalhesDoPainel();
   stateBus.addEventListener('agenda:updated', renderActionStrip);
 
   stateBus.addEventListener('checkout:closed', () => {

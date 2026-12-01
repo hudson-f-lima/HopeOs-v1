@@ -1,5 +1,207 @@
 # Changelog
 
+## Painel do seu jeito (D-109)
+- "Personalizar o Painel", abaixo dos cartões: esconder cartões, fixar no topo e voltar ao padrão.
+- Fica guardado neste aparelho, para cada pessoa e salão. Trocar de celular ou limpar os dados do navegador volta ao padrão. Nada vai ao servidor.
+- "Precisa de você" (onde ficam os alertas urgentes) é sempre o primeiro e não pode ser escondido.
+- Esconder um cartão não tira acesso: os atalhos continuam abrindo o detalhe dele.
+- Sem migration.
+## Alertas num formato único (D-108)
+- Os alertas do Cockpit e as oportunidades de hoje passam a sair do servidor num formato único: o que foi visto (números), o período, o impacto em R$ (só para a gestão), a urgência, a confiança, a ação, quem pode agir, até quando vale, o tema que junta repetidos e como saber se deu certo.
+- A junção de alertas repetidos passa a ser feita no servidor; a tela usa o tema que vem de lá.
+- Nada é executado sozinho: toda ação só leva a pessoa para a tela certa ou abre o WhatsApp pelo clique.
+- A tela não muda. Sem migration.
+## Ocupação de meses passados com a escala da época (D-107)
+- A ocupação de datas passadas (Painel, Cockpit, Desempenho do salão) passa a usar a escala que valia naquela data, reconstruída pelo histórico de trocas de escala que o sistema já grava. Antes, a escala de hoje era aplicada ao passado: trocar a escala mudava a ocupação de meses já fechados.
+- O aviso "a escala atual foi aplicada às datas passadas" só aparece quando alguma data é anterior ao histórico de escalas.
+- Desempenho do salão: linha experimental com a parte do salão (serviços e produtos) por hora disponível, contando só quem tinha escala; a venda de quem não tinha escala aparece à parte.
+- Sem migration.
+## Extratos unificados (D-106)
+- Na tela de Ganhos, "Ver extrato do mês" lista cada lançamento (comissão de cada serviço e produto, gorjeta de cada comanda, estornos e assinatura liberada). A soma do extrato é o total do mês, e o servidor confere.
+- O estorno aparece separado: "Estornos de comandas (comissão)" e "Gorjetas estornadas" (antes vinham somados).
+- O pagamento de comissão passa a contar no mês de referência dele: um pagamento de outubro feito em novembro aparece em outubro. Sem referência (como o vale), vale o mês da data. O saldo a pagar não muda.
+- O arquivo do contador ganhou a coluna "ID do profissional": dois profissionais com o mesmo nome não se misturam mais.
+- Sem migration.
+## Saúde financeira do mês (D-105)
+- Na folha Dinheiro do Painel, um bloco novo mostra o caminho do faturamento até a contribuição antes de despesas: faturamento das comandas, comissões, taxas pagas pelo salão, custo dos produtos, parte do salão, assinaturas recebidas e comissão das assinaturas.
+- A parte do salão é a mesma do Desempenho do salão: nada é descontado duas vezes.
+- A assinatura entra pela cobrança paga no mês, com a taxa e a comissão dela. Enquanto o ciclo está aberto, a comissão aparece como "provisório".
+- Despesas, tributos e resultado (lucro) aparecem como "indisponível", com o motivo: o sistema não tem cadastro de despesas, e tributos dependem do contador.
+- As taxas aparecem separadas por quem paga (salão ou profissional). O dinheiro recebido aparece à parte, com o aviso de que não é lucro.
+- Só para a gestão. Carrega quando a folha abre. Sem migration.
+## Histórico das metas e dia de corte (D-104, migration 030)
+- Toda mudança de meta fica registrada: quem mudou, quando, de quanto para quanto e por quê. O registro não pode ser editado nem apagado.
+- Depois do dia de corte (padrão dia 10, configurável pela gestão de 1 a 28), mudar a meta do mês atual exige um motivo.
+- A meta revisada mostra a original ("Meta revisada no mês · original R$ X"). Retirar e recolocar a meta não muda a original.
+- Na tela de metas, "Histórico das alterações" lista as mudanças do mês e marca a redução feita depois do dia de corte. O profissional vê só o histórico dele.
+- As metas que já existiam ganham um registro de base com o valor de hoje. Mudanças anteriores a esta versão não foram registradas e não podem ser recuperadas.
+- Só entra em produção no merge.
+## Meta de mês fechado não muda mais (D-103)
+- Virado o mês, a meta dele fica fixa: o servidor recusa alterar ou remover, e a tela de metas mostra o mês só para leitura, com o aviso "Mês fechado".
+- O mês atual e os próximos continuam editáveis.
+- Sem migration.
+## Dinheiro do mês: realizado contra a meta acumulada (D-102)
+- Na folha Dinheiro do Painel, um bloco novo mostra quanto o salão faturou no mês contra quanto já devia ter faturado para bater a meta, com um gráfico de duas linhas: o realizado (linha cheia) e a meta acumulada (tracejada).
+- A meta acumulada anda pelos minutos de trabalho de cada dia, pela escala: um dia com mais gente trabalhando pesa mais; domingo fechado não anda.
+- Abaixo: o que soma o faturamento (serviços, produtos e estornos) e o que fica ao lado sem somar (assinaturas recebidas, assinaturas ativas, pacotes e taxa do cliente, estes dois "indisponível" com o motivo).
+- "Ver dia a dia" abre a tabela de cada dia. "Atualizado às HH:MM" diz a hora da leitura.
+- Só para a gestão. Carrega quando a folha abre. Sem migration.
+## Uma meta do salão e uma parte do salão (D-101)
+- A meta do salão é uma só nas metas, no Cockpit e no ritmo do dia: soma das metas de faturamento e de produtos de toda a equipe, contra tudo o que o salão vendeu (serviços e produtos). Na fixture da P0, as três telas mostram 56,3% (antes 30%, 56,3% e 90.000 de 160.000).
+- As metas de cada profissional não mudam: faturamento mede serviços e produtos mede produtos.
+- O percentual da meta do salão em meses passados pode ter mudado. A tela de metas avisa.
+- A parte do salão do Painel e do Cockpit passa a usar a mesma base da cota-parte do contador (os itens estornados). Na fixture, os dois mostram 4.256 (antes 4.241 no Painel).
+- A taxa da gorjeta devolvida em estornos continua visível na conciliação do Desempenho, como linha à parte.
+## Correções pequenas da P0 (D-100)
+- O log de erro do servidor deixa de gravar o erro inteiro: sem o WhatsApp ou outro valor que o banco repete na mensagem. Fica só o pedido (id, método, rota, status), o código e o nome do erro.
+- Cadastro duplicado ou dado fora da regra que o servidor não tratava (erros `23505` e `23514` do banco) agora responde 409 ou 422 com mensagem genérica, em vez de erro interno.
+- Ocupação e margem do Painel aceitam até 92 dias, como Comandas e Caixa. Acima disso, o servidor responde 422 "Escolha um período de até 92 dias" (o seletor da tela já limitava a 92).
+- O teste de segurança dos textos da tela passou a olhar também título, motivo, botão, quem, rótulo, detalhe e erro. Nenhum texto sem proteção foi encontrado.
+- Documento de métricas explica o que cada "ocupação" mede e qual campo usar. Nenhum número mudou.
+
+## Caixa: a recepção conta às cegas (D-099)
+- A recepção abre o caixa, conta o dinheiro, digita o valor e fecha sem ver o esperado. Depois de fechar, vê "Conferido: diferença R$ X", com o esperado e o contado gravados.
+- O servidor garante isso: sem a gestão do caixa (`painel:financeiro`), a conferência não traz esperado, diferença, totais por forma nem líquido enquanto o dia não foi fechado.
+- O caixa por período passa a ser só da gestão. A recepção vê só o caixa de hoje.
+- Fechar com diferença exige justificativa (até 500 caracteres), gravada no fechamento.
+- A diferença aparece para o gestor em "Precisa de você", com quem fechou, o valor e a justificativa.
+## Assinatura: mudar o plano ou a taxa não muda o passado (D-098, migration 029)
+- Ao registrar o pagamento de um ciclo, a cobrança guarda a regra de comissão do plano (percentual ou valor fixo) e a taxa da forma de pagamento daquele momento. Editar o plano ou a forma depois só vale para os próximos pagamentos.
+- Um ciclo já pago ou já liberado não muda mais de valor, e o saldo a pagar do profissional não sobe por edição do cadastro (E06 da P0, testes F21, F21b e F21c).
+- As cobranças pagas antes da 029 recebem o cadastro atual no momento da migração (marcadas `migracao_029`); o valor anterior a uma edição feita antes dela não pode ser recuperado.
+- Sem regra gravada, a conta usa o cadastro atual e vem marcada como provisória (`regraProvisoria`), para a tela poder avisar.
+- Só entra em produção no merge.
+## Ocupação do Painel mais rápida (D-097)
+- A ocupação busca as comandas de fora do período numa leitura só, em vez de 30 buscas em sequência. Os números não mudam.
+- No Postgres local, o tempo de banco da ocupação do mês caiu de 3,1 s para 75 ms. No banco em memória, a rota caiu de 227 ms para 31 ms.
+## Painel abre mais rápido (D-096)
+- Na medição local, o Painel ficou pronto em 560 ms para o gestor (antes 1.954 ms) e em 531 ms para a recepção (antes 2.119 ms).
+- A conta de "clientes para chamar de volta" e do rebooking ficou muito mais rápida, com o mesmo resultado. Os números da tela não mudam.
+- Os cartões Clientes e Precisa de você chegam numa consulta só.
+- Se os clientes não carregarem, o cartão Clientes diz o motivo em vez de ficar em "Carregando…".
+## Painel mais leve ao abrir (D-093)
+- Ao abrir o Painel, só os números dos cartões são buscados. O detalhe de cada folha (margem, recebíveis, cota-parte, pagamentos e repasses, indicadores de clientes) é buscado quando a folha abre. Ele fica guardado até o período mudar ou o Painel recarregar.
+- Enquanto carrega, a folha mostra o carregando. Se der erro, a folha diz o motivo e tenta de novo ao reabrir.
+- Na medição local, o gestor passou de 13 para 7 consultas ao abrir o Painel, com 37% menos dados.
+## Painel: um período para todos os cartões (D-092)
+- No topo do Painel há um seletor de período: Hoje, Ontem, Esta semana, Este mês (o padrão), Mês anterior e Personalizado. Os cartões e as folhas passam a seguir esse período, sem recarregar a página.
+- As contas que só existem por mês (Cockpit, composição da receita e cota-parte) usam o mês do fim do período e avisam: "Mostrando outubro de 2026 (esta conta é mensal)".
+- O que é de hoje continua de hoje e diz isso: Precisa de você, Caixa de hoje, Ritmo de hoje, Oportunidades e quem chamar de volta.
+- A ocupação do cartão Agenda e a Margem passam da semana da agenda para o período escolhido (padrão: o mês até hoje), como o Cockpit.
+## Painel: ritmo de hoje nas folhas Dinheiro e Caixa (D-094, parte 2)
+- Com a meta do mês cadastrada, as folhas Dinheiro e Caixa mostram o "Ritmo de hoje": a meta de hoje, o que já foi feito, o que já está na agenda e quanto falta, numa barra com as duas partes. Por cliente que ainda vem, o valor aparece como estimativa. Há também a lista "Por profissional".
+- O cartão Caixa de hoje ganha a linha "Falta R$ ... para a meta de hoje".
+- Sem meta, a tela diz "Cadastre a meta do mês" e leva para Metas. A recepção não vê o ritmo.
+## Precisa de você numa lista só e Oportunidades de hoje (D-090, parte 2)
+- Em Precisa de você, as ações do Painel e o "Decidir agora" viram uma lista única, com o urgente primeiro, o motivo e o botão de cada item. A recepção continua vendo só as ações do Painel.
+- Nova seção "Oportunidades de hoje": clientes que vêm hoje com a recompra de um produto vencida e clientes sem horário marcado, com o botão WhatsApp quando há número. O preço e a soma estimada aparecem só para gestão e administração.
+- O cartão Precisa de você mostra o total da lista e um resumo ("2 urgentes · 3 oportunidades hoje").
+## Painel: de onde veio o dinheiro e ranking da equipe (D-091, parte 2)
+- No cartão Dinheiro, uma barra mostra quanto do mês veio de assinatura, serviços avulsos e produtos. Ao abrir, "De onde veio o dinheiro" traz os valores e a porcentagem de cada parte e explica por que a assinatura não soma com a receita do Cockpit.
+- Em Equipe, o ranking mostra quanto cada profissional trouxe, com a mesma barra, o ticket médio e se está abaixo, perto ou no alvo (a média dos que mais faturaram no mês anterior). Sem base para o alvo, a tela diz por quê.
+- Só gestão e administração veem. A recepção não vê e não consulta.
+
+## Painel em cartões (D-089)
+- O Painel virou uma grade de cartões: Precisa de você, Dinheiro, Caixa de hoje, Agenda, Clientes, Equipe, Comandas e estornos e Simulador. Cada cartão mostra o número principal que o Painel já tinha.
+- Toque num cartão para abrir o detalhe numa folha que sobe de baixo. Esc, o ✕ ou um toque fora fecham, e você volta ao cartão.
+- O botão "Atualizar dashboard" saiu: o Painel se atualiza sozinho ao abrir a aba.
+- A recepção vê Precisa de você, Caixa de hoje, Agenda e Clientes.
+## Ganhos: total em destaque e uma linha por tipo de ganho (D-095)
+- Em Meu mês / Ganhos e comissões: o total do mês aparece grande, com a variação contra o mês anterior (▲/▼ e %).
+- A lista "Por linha" mostra serviços, produtos, assinaturas liberadas, gorjetas, estornos, vales e pagamentos, cada uma com a variação. A comissão de assinatura ainda não liberada aparece à parte, em "A liberar".
+- Barras dos 3 meses anteriores e as etapas "Em aberto → Pago".
+## Ritmo do dia: meta do dia, já na agenda e quanto falta (D-094, parte 1)
+- Novo cálculo no servidor, ainda sem tela: com a meta do mês cadastrada, mostra a meta do dia, o que já foi feito, o que já está na agenda e quanto falta (e quanto por cliente que ainda vem). Vale para o salão e para cada profissional com meta. É uma estimativa e só aparece para quem vê o financeiro. Sem meta, diz "Cadastre a meta do mês".
+## Painel: composição da receita e ticket contra o alvo, parte de dados (D-091)
+- Nova consulta `GET /api/cockpit/composicao?mes=AAAA-MM` (gestão e admin): receita do mês dividida em assinatura, serviços avulsos e produtos, no salão e por profissional, e o ticket médio de cada um contra o alvo (média dos 5 que mais faturaram no mês anterior). Sem base suficiente, o alvo diz por quê. A tela vem depois da reorganização do Painel (D-089).
+## Oportunidades de hoje: o servidor já calcula (D-090, parte 1)
+- Novo `GET /api/insights/oportunidades`: clientes que vêm hoje e estão com a recompra de um produto vencida (pelo intervalo do próprio cliente ou, na falta, do salão) e clientes atrasados no retorno sem horário marcado, com o WhatsApp para quem pode ver contato. Preço e soma estimada só para quem vê o financeiro. A tela vem depois do novo Painel (D-089).
+
+## Ganhos e Assinantes: escolha de mês com atalhos (D-088)
+- Em Metas e ganhos e no Resumo do mês dos Assinantes, escolha "Este mês", "Mês anterior" ou toque em "Escolher mês" e no mês da grade.
+
+## Escala, folga e lembretes com o mesmo seletor de datas (D-088)
+- Data especial (folga, férias, bloqueio) e escala em lote: escolha Hoje, Amanhã, Esta semana, Próxima semana, Resto do mês, Próximo mês ou toque no primeiro e no último dia. Dias passados ficam desligados.
+- Lembretes: Hoje, Amanhã ou um toque no dia.
+
+## Painel: caixa por período (D-088)
+- No Fechamento de caixa, escolha o período como na aba Comandas.
+- Com um dia, tudo continua igual: confira a gaveta e feche o caixa.
+- Com mais de um dia, a tela vira consulta: totais, formas de pagamento e cada dia com a situação do fechamento (fechado, com diferença, mudou depois ou sem fechar). Para fechar, escolha um dia.
+
+## Painel: comandas e estorno por período (D-088)
+- Em "Comandas e estorno", escolha o período como na aba Comandas: Hoje, Ontem, Esta semana, Este mês, Mês anterior ou Personalizado (toque no primeiro e no último dia).
+- Com mais de um dia, cada comanda mostra a data.
+
+## Agenda: pergunta antes de recusar (D-087)
+- Soltar um card num horário ocupado agora pergunta "Encaixar mesmo assim?". Os dois ficam lado a lado e o encaixe fica no histórico. Antes, só avisava que nada tinha mudado.
+- Também pergunta quando outro aparelho ocupou o horário antes e quando a duração passa do horário de trabalho.
+- Quem não tem a permissão "Encaixar" vê o motivo, sem botão que daria erro.
+
+## Agenda: segure no espaço vazio e arraste para escolher o horário (D-086)
+- Segure um horário livre e arraste para cima ou para baixo: a etiqueta mostra "início–fim (duração)". O trecho para no próximo cliente ou bloqueio.
+- Ao soltar, escolha Agendar ou Bloquear. Em Agendar, o horário e a duração já vêm escolhidos. Se quiser, use a duração do serviço.
+- O toque curto continua igual.
+
+## Agenda: atendimentos ao mesmo tempo lado a lado (D-085)
+- Dois atendimentos no mesmo horário do mesmo profissional agora dividem a largura, em vez de um cobrir o outro.
+- Com três ou mais ao mesmo tempo, cada card mostra o horário e as iniciais. Toque para ver tudo.
+
+## "Cliente chegou" pode ser desligado no salão (D-084)
+- Em Gestão › Regras da agenda, escolha se a recepção marca a chegada do cliente.
+- Desligado, o card e a tela Agora oferecem "Iniciar atendimento" direto, e o aviso de atraso não aparece.
+- Corrigido: a recepção e o profissional agora recebem as regras do salão (tolerância de atraso e prazo de cancelamento). Antes, a tela usava sempre o padrão.
+
+## Gestão organizada pelo que você quer fazer (D-083)
+- A aba Gestão agora tem 8 grupos: Como o salão funciona, Como a agenda aparece, Clientes que agendam sozinhos, Equipe, O que o salão vende, Clientes, Dinheiro e Primeiros passos.
+- A busca continua achando pelos nomes antigos, como "financeiro" e "pessoas e acessos".
+- Novo: zoom da grade (compacto, normal, largo) neste aparelho. O passo do arraste mudou para o mesmo lugar: Gestão › Como a agenda aparece. O (i) da agenda tem um atalho para lá.
+
+## Comandas: histórico por período (D-082)
+- No histórico de comandas, escolha o período com um toque: Hoje, Ontem, Esta semana, Este mês ou Mês anterior.
+- Em "Personalizado", toque no primeiro dia e no último, como no extrato do banco.
+- O topo mostra quantas comandas, o total recebido e, se houver, o estornado. A lista vem separada por dia.
+
+## Agenda: alças de cima e de baixo e passo de 10 minutos (D-081)
+- Segure a faixa de cima do card para mudar o início (o fim fica onde está); a de baixo muda o fim; o meio arrasta.
+- Enquanto arrasta ou estica, uma etiqueta mostra "início–fim (duração)". Esc cancela.
+- O passo agora é de 10 minutos. Para trocar neste aparelho: Agenda › (i) › Passo do arraste.
+
+## Agenda: legenda dos ícones e 2 profissionais por vez no celular (D-080)
+- Ao tocar no card, o campo "Ícones deste card" explica cada ícone. "Ver todos os ícones" mostra a legenda completa.
+- Assinante em dia aparece com estrela amarela. Atendimento pago no caixa mostra um "$" verde no lugar do texto "PAGO".
+- No celular, a agenda mostra 2 profissionais por vez, com mais espaço para ler. Deslize para o lado para ver os outros.
+
+## Agenda: horários livres pela duração do serviço também no app (D-079)
+- No novo agendamento, a lista de horários livres agora parte de cada espaço livre e anda pela duração do serviço, como no link do cliente. Não aparecem mais horários colados uns nos outros, como 14:20 e 14:30 para um serviço de 30 min.
+- Um horário fora da lista ainda pode ser digitado à mão; o sistema confere conflito e escala ao gravar.
+- O aviso de faltas diz "1 falta seguida" em vez de "1 faltas seguidas".
+## Agenda: arrastar e soltar mais seguro (D-078)
+- Dá para arrastar pelo card inteiro. No celular, segure o card por um instante; deslizar continua rolando a agenda.
+- Antes de soltar, aparece o horário de início e fim e o profissional. Se o horário estiver ocupado, a tela diz por quem e nada muda.
+- Depois de soltar, um aviso traz "Desfazer" por 8 segundos.
+- Pelo teclado: Tab até o card, setas para cima e para baixo mudam o horário, para os lados mudam o profissional.
+- Segurar o card perto da borda de cima ou de baixo rola a agenda.
+
+## Agenda: card novo com ícones do cliente (D-077)
+- O card mostra, sem abrir, se o cliente é assinante (ou está com a assinatura em atraso), se é a primeira visita, se o horário é recorrente, se veio pelo link ou da lista de espera e se tem histórico de faltas.
+- A situação (agendado, confirmado, chegou, em atendimento, concluído, faltou) aparece num ícone no canto; a cor do card continua sendo a do serviço, agora em tom suave.
+- O atendimento concluído e pago fica acinzentado, com o canto recortado e a marca "PAGO".
+
+## Cockpit: alertas não contam trabalho fora da escala (teste)
+- Um teste novo (K07b) garante que atendimentos fora da escala não geram o alerta "profissional saturado" nem escondem horas livres no alerta de gargalo. O comportamento já estava certo; agora ele é verificado. Nada mudou na tela.
+
+## Recorrência: encaixe fora da escala (D-076)
+- A série recorrente agora oferece encaixe para as datas fora da escala, como o agendamento avulso, para quem tem a permissão de encaixe.
+- Horário já ocupado continua fora da série.
+
+## Cockpit: preenchimento da grade no cartão de ocupação (D-075)
+- O cartão "Ocupação realizada" mostra o preenchimento da grade na mesma tela, sem precisar abrir o detalhe.
+
+## Agenda: nada fica fora da grade (D-074)
+- A grade do dia cresce até o primeiro e o último atendimento. Um encaixe às 7h ou às 20h30 agora aparece e pode ser tocado.
+- Um selo pequeno ao lado do total do dia mostra quantos atendimentos estão fora da escala; tocar leva ao primeiro.
+
 ## Painel: um número por indicador (D-071)
 - O Painel distingue **ocupação realizada** (minutos de serviços concluídos por minuto de escala) de **preenchimento da grade** (quanto tempo da escala teve atendimento). A produção pode ultrapassar 100%. O detalhe informa minutos sobrepostos, fora da escala e sem horário conhecido.
 - O gráfico, a equipe e os horários livres indicam a janela usada. A previsão considera os compromissos futuros. O ticket exibe “Sem comandas válidas” quando falta a base, e uma cortesia válida pode resultar em R$ 0,00.

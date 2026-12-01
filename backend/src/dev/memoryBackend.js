@@ -33,13 +33,16 @@ function installMemoryBackend(seed = {}) {
       return Object.hasOwn(r, c) ? [[c, r[c]]] : [];
     }));
   };
-  P.list = async function (t, f = {}, { campos, inicio, fim, comandoIds, ids, vinculosAgenda, foraPeriodo, duracaoMaiorQue, limite } = {}) {
+  // `raw->>agendamentoId ilike '*id*'` do SupabaseRepository (D-097): substring sem diferença de caixa sobre o
+  // texto do `->>`; JSON null e campo ausente não casam.
+  const textoIlike = (v, agendaId) => v != null && (typeof v === 'string' ? v : JSON.stringify(v)).toLowerCase().includes(String(agendaId).toLowerCase());
+  P.list = async function (t, f = {}, { campos, inicio, fim, comandoIds, ids, clienteIds, agendamentoIds, vinculosAgenda, foraPeriodo, duracaoMaiorQue, limite } = {}) {
     return rows(t).filter(r => match(r, f) && (!inicio || r.data >= inicio) && (!fim || r.data <= fim)
       && (!comandoIds || comandoIds.includes(r.comando_id)) && (!ids || ids.includes(r.id))
+      && (!clienteIds || clienteIds.includes(r.cliente_id)) && (!agendamentoIds || agendamentoIds.includes(r.agendamento_id))
       && (duracaoMaiorQue === undefined || r.duracao_min > duracaoMaiorQue)
       && (!foraPeriodo || r.data < foraPeriodo.inicio || r.data > foraPeriodo.fim)
-      && (!vinculosAgenda || vinculosAgenda.some(v => v.comandaId === r.id
-        || String(r.snapshot?.request?.raw?.agendamentoId || '').trim().toLowerCase() === v.agendaId))).slice(0, limite).map(projetar(campos));
+      && (!vinculosAgenda || vinculosAgenda.some(v => v.comandaId === r.id || textoIlike(r.snapshot?.request?.raw?.agendamentoId, v.agendaId)))).slice(0, limite).map(projetar(campos));
   };
   P.contarDesde = async function (t, f = {}, coluna, desde) {
     const limite = new Date(desde).getTime();
@@ -54,6 +57,26 @@ function installMemoryBackend(seed = {}) {
     return rows(t).filter(r => r.empresa_id === this.empresaId && set.has(r.comando_id)).map(projetar(campos));
   };
   P.getByIdScoped =async function (t, id) { return rows(t).find(r => r.id === id && r.empresa_id === this.empresaId) || null; };
+  // Espelho do gatilho trg_assinatura_cobranca_regra (029, D-098): ao virar "paga", a cobrança grava a
+  // regra do plano e a taxa da forma vigentes; depois de paga, esses campos (e estado e forma) não mudam.
+  const REGRA_029 = ['comissao_regra', 'comissao_percentual', 'comissao_fixa_centavos', 'taxa_pct', 'taxa_fixa_centavos', 'regra_gravada_em', 'regra_origem'];
+  function regra029(novo, anterior) {
+    if (anterior && anterior.estado === 'paga') {
+      if ([...REGRA_029, 'estado', 'forma'].some(c => (novo[c] ?? null) !== (anterior[c] ?? null))) {
+        const err = new Error('assinatura_cobrancas: a regra gravada de uma cobrança paga não muda (D-098)'); err.code = '55000'; throw err;
+      }
+      return novo;
+    }
+    if (novo.estado !== 'paga') { for (const c of REGRA_029) novo[c] = null; return novo; }
+    const a = rows('assinaturas').find(x => x.id === novo.assinatura_id) || {};
+    const plano = rows('assinatura_planos').find(x => x.id === a.plano_id) || {};
+    const forma = rows('formas_pagamento').find(x => x.empresa_id === novo.empresa_id && x.code === novo.forma);
+    return Object.assign(novo, {
+      comissao_regra: plano.comissao_regra ?? null, comissao_percentual: plano.comissao_percentual ?? null, comissao_fixa_centavos: plano.comissao_fixa_centavos ?? null,
+      taxa_pct: forma ? forma.taxa_pct : null, taxa_fixa_centavos: forma ? forma.taxa_fixa_centavos : null,
+      regra_gravada_em: new Date().toISOString(), regra_origem: 'pagamento'
+    });
+  }
   function insert(t, p) {
     if (!this.empresaId) throw createAppError('TENANT_CONTEXT_MISSING', 'Contexto de tenant ausente.', 500);
     const { empresa_id, empresaId, ...rest } = p;
@@ -63,6 +86,7 @@ function installMemoryBackend(seed = {}) {
     if (UNICAS[t] && rows(t).some(r => UNICAS[t].every(c => r[c] === row[c]))) {
       const err = new Error(`duplicate key value violates unique constraint on ${t}`); err.code = '23505'; throw err;
     }
+    if (t === 'assinatura_cobrancas') regra029(row, null);
     rows(t).push(row);
     return row;
   }
@@ -75,6 +99,7 @@ function installMemoryBackend(seed = {}) {
   P.updateScoped = async function (t, id, p) {
     const row = rows(t).find(r => r.id === id && r.empresa_id === this.empresaId);
     if (!row) { const err = new Error('0 rows'); err.code = 'PGRST116'; throw err; }
+    if (t === 'assinatura_cobrancas') return Object.assign(row, regra029({ ...row, ...p }, row));
     return Object.assign(row, p);
   };
   P.update = P.updateScoped;
@@ -471,6 +496,40 @@ function installMemoryBackend(seed = {}) {
     }
     return resumoEstorno(evento, false);
   }); // fim da trava do estorno
+  };
+
+  // ---------- Metas (D-104): espelho da RPC meta_definir e do gatilho da migration 030 ----------
+  // O vínculo do autor com a empresa é conferido pela RPC real; aqui o backend já autorizou.
+  P.definirMeta = async function ({ profissionalId, mes, tipo, valorAlvo, motivo = null, actorId }) {
+    if (!rows('profissionais').some(p => p.id === profissionalId && p.empresa_id === this.empresaId)) {
+      const err = new Error('meta: profissional não pertence à empresa'); err.code = 'P0002'; throw err;
+    }
+    const m = (motivo === null || motivo === undefined) ? null : (String(motivo).trim() || null);
+    if (m && m.length > 500) { const err = new Error('meta: motivo com mais de 500 caracteres'); err.code = '22023'; throw err; }
+    const metas = rows('metas');
+    const atual = metas.find(x => x.empresa_id === this.empresaId && x.profissional_id === profissionalId && x.mes === mes && x.tipo === tipo);
+    const registrar = (acao, anterior, novo, metaId) => rows('metas_historico').push({
+      id: randomUUID(), empresa_id: this.empresaId, meta_id: metaId, profissional_id: profissionalId, mes, tipo, acao,
+      valor_anterior: anterior, valor_novo: novo, motivo: m, actor_id: actorId || null, pelo_app: Boolean(actorId), created_at: clock.agora().toISOString()
+    });
+    if (!valorAlvo) {
+      if (!atual) return { id: null, alvo: null, acao: 'nenhuma' };
+      metas.splice(metas.indexOf(atual), 1);
+      registrar('remocao', atual.valor_alvo, null, atual.id);
+      return { id: null, alvo: null, acao: 'remocao' };
+    }
+    if (atual) {
+      if (atual.valor_alvo === valorAlvo) return { id: atual.id, alvo: atual.valor_alvo, acao: 'nenhuma' };
+      const anterior = atual.valor_alvo;
+      Object.assign(atual, { valor_alvo: valorAlvo, updated_by: actorId, updated_at: clock.agora().toISOString() });
+      registrar('alteracao', anterior, valorAlvo, atual.id);
+      return { id: atual.id, alvo: valorAlvo, acao: 'alteracao' };
+    }
+    const nova = { id: randomUUID(), empresa_id: this.empresaId, profissional_id: profissionalId, mes, tipo, valor_alvo: valorAlvo,
+      created_by: actorId, updated_by: actorId, created_at: clock.agora().toISOString(), updated_at: clock.agora().toISOString() };
+    metas.push(nova);
+    registrar('criacao', null, valorAlvo, nova.id);
+    return { id: nova.id, alvo: valorAlvo, acao: 'criacao' };
   };
 
   // ---------- Disponibilidade (D-033): espelho da migration 013 ----------

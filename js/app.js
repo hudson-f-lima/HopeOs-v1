@@ -27,6 +27,15 @@ import { initCheckout, onServicoSelected, onCheckoutFieldChanged } from './ui/ch
 import { initComandas, abrirComandas } from './ui/comandas.js';
 import { initDashboard, atualizarDashboard } from './ui/dashboard.js';
 import { initCockpit, atualizarCockpit } from './ui/cockpit.js';
+import { initPainelComposicao } from './ui/painelComposicao.js';
+import { initPainelDinheiro } from './ui/painelDinheiro.js';
+import { initPainelSaude } from './ui/painelSaude.js';
+import { initPainelPreferencias } from './ui/painelPreferencias.js';
+import { initPainelPrecisa } from './ui/painelPrecisa.js';
+import { initPainelPeriodo } from './ui/painelPeriodo.js';
+import { initPainelSobDemanda } from './ui/painelSobDemanda.js';
+import { atualizarRitmo } from './ui/painelRitmo.js';
+import { initPainelBento, abrirFolha, fecharFolhas, folhaAberta, atualizarCartoes } from './ui/painelBento.js';
 import { initDesempenho, atualizarAcessoDesempenho, fecharDesempenho } from './ui/desempenhoSalao.js';
 import {
   initCadastros,
@@ -57,7 +66,7 @@ export function showTab(name, { abrirLista = true } = {}) {
   const target = document.getElementById('tab-' + name);
   if (!target) return;
   const anterior = state.activeTab;
-  if (anterior === 'dashboard' && name !== 'dashboard') fecharDesempenho();
+  if (anterior === 'dashboard' && name !== 'dashboard') { fecharDesempenho(); fecharFolhas({ devolverFoco: false }); }
   if (anterior !== name) tabScroll.set(anterior, window.scrollY);
   state.activeTab = name;
   document.querySelectorAll('.tab-content').forEach(el => el.classList.toggle('hidden', el !== target));
@@ -68,8 +77,9 @@ export function showTab(name, { abrirLista = true } = {}) {
     atualizarAcessoDesempenho();
     atualizarDashboard();
     atualizarCockpit();
+    atualizarRitmo();
     if (sessionPode('caixa:conferir')) atualizarCaixa();
-    if (document.getElementById('dobraComandas').open && podeEstornar()) atualizarComandasEstorno();
+    if (folhaAberta('folhaComandas') && podeEstornar()) atualizarComandasEstorno();
   }
   if (name === 'checkout' && anterior !== 'checkout' && abrirLista) abrirComandas();
   document.querySelectorAll('.nav-btn[data-tab]').forEach(btn => {
@@ -145,9 +155,21 @@ function initNavegacao() {
   caixa.addEventListener('click', () => {
     showTab('dashboard');
     show('btnVoltarGestao');
-    const dobra = document.getElementById('dobraCaixa');
-    dobra.open = true;
-    dobra.querySelector('summary').focus();
+    abrirFolha('folhaCaixa');
+  });
+  // Folha Equipe do Painel (D-089): atalho para Metas e ganhos; "Voltar" devolve ao cartão Equipe.
+  const metasDoPainel = atalho => {
+    fecharFolhas({ devolverFoco: false });
+    retornoMetas = { tab: 'dashboard', atalho };
+    voltarMetas.classList.remove('hidden');
+    showTab('metas');
+    document.getElementById('metasTitulo').focus();
+  };
+  document.getElementById('btnEquipeMetas').addEventListener('click', () => metasDoPainel(document.getElementById('bentoEquipe')));
+  // "Cadastrar a meta do mês" do Ritmo de hoje (D-094): o mesmo caminho, voltando ao cartão que abriu a folha.
+  document.addEventListener('click', ev => {
+    const botao = ev.target.closest('[data-ritmo-metas]');
+    if (botao) metasDoPainel(document.getElementById(botao.dataset.ritmoMetas));
   });
   document.getElementById('btnVoltarGestao').addEventListener('click', () => {
     showTab('gestao');
@@ -511,6 +533,7 @@ function aplicarSessaoNaUI() {
     const rotuloAgenda = document.getElementById('navAgendaLabel');
     if (rotuloAgenda) rotuloAgenda.textContent = 'Hoje';
   }
+  document.getElementById('btnEquipeMetas').classList.toggle('hidden', !podeVerMetasGanhos());
   if (podeVerMetasGanhos() && !podeVerMetasGanhos(true)) {
     document.getElementById('contaAcoes').before(document.getElementById('navMetas'));
   }
@@ -585,8 +608,9 @@ async function init() {
   initNavegacao();
   initTema();
   document.getElementById('btnAbrirListaEspera')?.addEventListener('click', openListaEsperaModal);
-  document.getElementById('dobraComandas').addEventListener('toggle', ev => {
-    if (ev.target.open && state.activeTab === 'dashboard' && podeEstornar()) atualizarComandasEstorno();
+  // Abrir a folha Comandas consulta as comandas (antes: abrir a dobra).
+  stateBus.addEventListener('painel:folha', ev => {
+    if (ev.detail === 'folhaComandas' && state.activeTab === 'dashboard' && podeEstornar()) atualizarComandasEstorno();
   });
   
   // FAB (New Appointment)
@@ -619,6 +643,14 @@ async function init() {
   initComandas(() => showTab('checkout', { abrirLista: false }));
   initDashboard();
   initCockpit();
+  initPainelBento();
+  initPainelComposicao();
+  initPainelDinheiro();
+  initPainelSaude();
+  initPainelPreferencias();
+  initPainelPrecisa();
+  initPainelPeriodo();
+  initPainelSobDemanda();
   initDesempenho();
   initCadastros();
 
@@ -773,6 +805,7 @@ async function init() {
     initAgora();
     initCaixa();
     initEstorno();
+    atualizarCartoes();
     if (sessionPode('empresa:configurar')) {
       const btnAssistente = document.getElementById('btnAbrirAssistente');
       btnAssistente.classList.remove('hidden');
@@ -849,7 +882,7 @@ window.addEventListener('hashchange', () => {
 stateBus.addEventListener('checkout:closed', () => {
   if (state.activeTab !== 'dashboard') return;
   if (sessionPode('caixa:conferir')) atualizarCaixa();
-  if (document.getElementById('dobraComandas').open && podeEstornar()) atualizarComandasEstorno();
+  if (folhaAberta('folhaComandas') && podeEstornar()) atualizarComandasEstorno();
 });
 // Estorno feito: caixa do dia e dashboard mudam (linha negativa, relatórios).
 stateBus.addEventListener('estorno:feito', () => {

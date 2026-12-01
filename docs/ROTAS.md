@@ -9,7 +9,7 @@ Este índice lista **todas** as rotas registradas no Express, com a permissão q
 - Rotas depois do `requireAuth` exigem JWT de usuário, credencial de integração ou o token legado (desligado em produção).
 - Permissão com `:` e rótulo (ex.: `agenda:status`) é uma ação RBAC; a permissão efetiva por papel está na matriz.
 
-Total: **165 rotas**.
+Total: **170 rotas**.
 
 ## admin
 
@@ -91,8 +91,9 @@ Total: **165 rotas**.
 | Método | Caminho | Permissão (RBAC) | Perímetro |
 |---|---|---|---|
 | POST | `/api/caixa/ajustes` | `caixa:movimentar` | autenticado |
-| GET | `/api/caixa/fechamento` | `caixa:conferir` | autenticado |
+| GET | `/api/caixa/fechamento` | `caixa:conferir` (sem `painel:financeiro`: contagem cega, D-099) | autenticado |
 | POST | `/api/caixa/fechamentos` | `caixa:fechar` | autenticado |
+| GET | `/api/caixa/periodo` | `painel:financeiro` (D-099) | autenticado |
 
 ## cargos
 
@@ -138,7 +139,9 @@ Total: **165 rotas**.
 | Método | Caminho | Permissão (RBAC) | Perímetro |
 |---|---|---|---|
 | GET | `/api/cockpit` | `painel:financeiro` | autenticado |
+| GET | `/api/cockpit/composicao` | `painel:financeiro` | autenticado |
 | GET | `/api/cockpit/desempenho` | `painel:financeiro` | autenticado |
+| GET | `/api/cockpit/ritmo` | `painel:financeiro` | autenticado |
 
 ## comandas
 
@@ -252,6 +255,7 @@ Total: **165 rotas**.
 | GET | `/api/insights/clients/:id/reliability` | `painel:operacional` | autenticado |
 | GET | `/api/insights/margin` | `painel:financeiro` | autenticado |
 | GET | `/api/insights/occupancy` | `painel:operacional` | autenticado |
+| GET | `/api/insights/oportunidades` | `painel:operacional` | autenticado |
 | GET | `/api/insights/rebooking/:clienteId` | `painel:operacional` | autenticado |
 | GET | `/api/insights/retention` | `painel:operacional` | autenticado |
 
@@ -287,6 +291,12 @@ Total: **165 rotas**.
 | GET | `/api/onboarding/presets` | `empresa:configurar` | autenticado |
 | POST | `/api/onboarding/servicos` | `empresa:configurar` | autenticado |
 | GET | `/api/onboarding/status` | `empresa:configurar` | autenticado |
+
+## painel
+
+| Método | Caminho | Permissão (RBAC) | Perímetro |
+|---|---|---|---|
+| GET | `/api/painel/resumo` | `painel:operacional` | autenticado |
 
 ## produtos
 

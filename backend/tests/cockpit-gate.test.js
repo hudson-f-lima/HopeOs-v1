@@ -51,7 +51,8 @@ const ITENS = [
   { id: 'i3', empresa_id: E, comando_id: 'k3', tipo: 'servico', profissional_id: P1, valor_liquido_centavos: 8000 }
 ];
 const ESTORNOS = [{ id: 'e1', empresa_id: E, comando_id: 'k3', data: '2026-11-21', itens_centavos: 2000, receita_empresa_centavos: 1200, reembolso_centavos: 2000 }];
-const ESTORNO_ITENS = [{ id: 'x1', empresa_id: E, estorno_id: 'e1', comando_item_id: 'i3', valor_liquido_centavos: 2000 }];
+// D-101: a parte do salão tira o estorno pelos itens; o item estornado grava a receita do salão (1200), como o RPC 009.
+const ESTORNO_ITENS = [{ id: 'x1', empresa_id: E, estorno_id: 'e1', comando_item_id: 'i3', valor_liquido_centavos: 2000, receita_empresa_centavos: 1200 }];
 const METAS = [
   { empresa_id: E, profissional_id: P1, mes: '2026-11', tipo: 'faturamento', valor_alvo: 15000 },
   { empresa_id: E, profissional_id: P1, mes: '2026-11', tipo: 'produtos', valor_alvo: 5000 },
@@ -159,6 +160,23 @@ test('K07 profissional saturado: 90%+ e alguém esperando por ele → alerta par
   assert.ok(!semEspera.alertas.some(x => x.id.startsWith('profissional_saturado')), 'sem espera não há alerta');
 });
 
+test('K07b trabalho fora da escala não satura nem esconde ociosidade: alertas usam só a grade', () => {
+  // P2 trabalha 08h–13h nas 4 terças (5 × 60 min), antes da escala de 13h–18h, com alguém na espera.
+  //   Realizada de P2: 1200 ÷ 1200 = 100%. Preenchimento da grade: 0 ÷ 1200 = 0% → sem "saturado".
+  //   Terça (dia da semana): a grade continua 240 ÷ 2400 = 10% → o gargalo segue igual ao da base (K-série).
+  const cedo = ['2026-10-27', '2026-11-03', '2026-11-10', '2026-11-17'].flatMap((d, i) => ['08', '09', '10', '11', '12'].map(h => ag(`c2${i}${h}`, P2, d, `${h}:00:00`, 'concluido')));
+  const base = computeCockpit(dados);
+  const r = computeCockpit({ ...dados, agendamentos: AGENDA.concat(cedo), listaEspera: [{ id: 'w1', empresa_id: E, profissional_id: P2, status: 'aguardando' }] });
+  const bia = r.equipe.find(e => e.profissionalId === P2);
+  assert.deepStrictEqual([bia.ocupacaoRealizadaPct, bia.ocupacaoPct], [100, 0]);
+  assert.ok(!r.alertas.some(x => x.id.startsWith('profissional_saturado')), 'fora da escala não pode gerar alerta de saturado');
+  const terca = l => l.ocupacao.porDia.find(d => d.dow === 2);
+  assert.strictEqual(terca(r).ocupacaoPct, terca(base).ocupacaoPct);
+  const gargalo = l => l.alertas.find(x => x.id === 'gargalo_ocupacao');
+  assert.ok(gargalo(r) && gargalo(base), 'gargalo deve continuar');
+  assert.strictEqual(gargalo(r).titulo, gargalo(base).titulo);
+});
+
 test('K08 sem dados: nada inventado — sem alertas, sem meta, ocupação e churn nulos, saúde "ok"', () => {
   const r = computeCockpit({ hoje: HOJE });
   assert.deepStrictEqual(r.alertas, []);
@@ -223,6 +241,28 @@ test('K11 RBAC: recepção e profissional 403; sem token 401', async () => {
   assert.strictEqual((await request('/api/cockpit', 'h.recep.s')).status, 403);
   assert.strictEqual((await request('/api/cockpit', 'h.prof.s')).status, 403);
   assert.strictEqual((await request('/api/cockpit', null)).status, 401);
+});
+
+// D-092: o Painel pede o Cockpit do mês do fim do período. Mês passado = o mesmo motor no último dia dele.
+// Outubro: k4 20000 + k5 9999 = 29999 (k5 é de 25/10: fora de "1–22", dentro do mês inteiro); meta de outubro 99999 → 30,0%.
+test('K12 HTTP ?mes=: mês passado inteiro pelo mesmo motor; mês atual = padrão; futuro e inválido 422', async () => {
+  const out = await request('/api/cockpit?mes=2026-10');
+  assert.strictEqual(out.status, 200);
+  const motor = computeCockpit({ ...dados, hoje: '2026-10-31', minutoAtual: 1440 });
+  assert.deepStrictEqual([out.data.data.hoje, out.data.data.faturamento.realizadoCentavos, out.data.data.faturamento.metaCentavos, out.data.data.faturamento.metaPct],
+    ['2026-10-31', 29999, 99999, 30], 'outubro inteiro, com a meta de outubro');
+  assert.strictEqual(JSON.stringify(out.data.data.faturamento), JSON.stringify(motor.faturamento), 'nenhuma regra nova: é o motor com outro "hoje"');
+  assert.deepStrictEqual([out.data.data.ocupacaoMes.de, out.data.data.ocupacaoMes.ate], ['2026-10-01', '2026-10-31']);
+  const atual = await request('/api/cockpit?mes=2026-11');
+  const padrao = await request('/api/cockpit');
+  assert.strictEqual(JSON.stringify(atual.data.data), JSON.stringify(padrao.data.data), 'mês atual = sem parâmetro');
+  for (const q of ['mes=2026-12', 'mes=2026-13', 'mes=11-2026', 'mes=abc']) {
+    const r = await request('/api/cockpit?' + q);
+    assert.strictEqual(r.status, 422, q);
+  }
+  assert.strictEqual((await request('/api/cockpit?mes=2026-10', 'h.recep.s')).status, 403, 'a permissão não muda');
+  const b = await request('/api/cockpit?mes=2026-10&empresa_id=' + E, 'h.adminb.s');
+  assert.strictEqual(b.data.data.faturamento.realizadoCentavos, 0, 'empresa B: outubro sem comandas; tenant do token');
 });
 
 const pathDesempenho = '/api/cockpit/desempenho';
@@ -333,7 +373,7 @@ test('D04 fonte única (D-071): Cockpit e Desempenho mostram o mesmo faturamento
   assert.deepStrictEqual([de.comandas, de.ticketMedioCentavos, de.estornosVendasAnterioresCentavos], [3, 7000, 0]);
 });
 
-test('D05 conciliação discrimina a taxa da gorjeta devolvida (009: receita do estorno = valor − comissão + taxa da gorjeta)', async () => {
+test('D05 conciliação: parte do salão pelos itens (D-101); a taxa da gorjeta devolvida aparece à parte, fora da parte do salão', async () => {
   const d = '2026-11-17';
   installMemoryBackend({
     empresas: [EMPRESA], profissionais: PROFS, agendamentos: [],
@@ -346,25 +386,26 @@ test('D05 conciliação discrimina a taxa da gorjeta devolvida (009: receita do 
     comanda_estorno_itens: [{ id: 'gx', empresa_id: E, estorno_id: 'ge', comando_id: 'g', comando_item_id: 'gi', quantidade: 1, receita_empresa_centavos: 6000 }]
   });
   const r = (await request(pathDesempenho + '?inicio=' + d + '&fim=' + d)).data.data.resultadoFinanceiro;
-  // Faturamento 0; parte do salão 5700 − 6050 = −350 (a taxa de 300 e a da gorjeta, 50, não voltam); comissão 0; taxas 300.
-  // Diferença = 0 − (−350) − 0 − 300 − 0 = 50, toda ela da taxa da gorjeta devolvida.
+  // D-101: parte do salão pelos itens = 5700 − 6000 = −300 (a taxa de 300 não volta); comissão 0; taxas 300.
+  // Diferença = 0 − (−300) − 0 − 300 − 0 = 0. A taxa da gorjeta devolvida (50) é linha explicada, fora da ponte (R-08).
   assert.deepStrictEqual([r.faturamentoCentavos, r.parteSalaoCentavos, r.comissoesCentavos, r.taxasItensCentavos],
-    [0, -350, 0, 300]);
-  assert.deepStrictEqual([r.diferencaConciliacaoCentavos, r.taxaGorjetaEstornadaCentavos, r.outraDiferencaCentavos], [50, 50, 0]);
+    [0, -300, 0, 300]);
+  assert.deepStrictEqual([r.diferencaConciliacaoCentavos, r.taxaGorjetaEstornadaCentavos, r.outraDiferencaCentavos], [0, 50, 0]);
 });
 
-test('D05b conciliação: se o estorno registrou uma taxa de gorjeta que não bate com os totais, o resto vira divergência', async () => {
+test('D05b conciliação: estorno sem itens gravados não fecha a ponte; a falta vira divergência, nunca taxa de gorjeta (D-101)', async () => {
   const d = '2026-11-17';
   installMemoryBackend({
     empresas: [EMPRESA], profissionais: PROFS, agendamentos: [], comando_itens: [], comanda_estorno_itens: [],
     comandos: [{ id: 'h', empresa_id: E, cliente_id: C(1), data: d, status: 'fechado', itens_liquidos_centavos: 10000,
       total_comissao_centavos: 4000, taxa_servico_centavos: 300, total_custo_produtos_centavos: 0, receita_empresa_centavos: 5700 }],
-    // Receita do estorno 6080 implica taxa de gorjeta 80, mas o estorno registrou 50 (1000 − 950): sobram 30 sem causa.
+    // O cabeçalho do estorno diz 6080, mas nenhum item estornado foi gravado: pelos itens o salão não perdeu nada,
+    // parte 5700, e a ponte fica 0 − 5700 − 0 − 300 − 0 = −6000 sem causa. A taxa da gorjeta (50) não cobre a falta.
     comanda_estornos: [{ id: 'he', empresa_id: E, comando_id: 'h', tipo: 'total', data: d, itens_centavos: 10000, comissao_centavos: 4000, receita_empresa_centavos: 6080,
       gorjeta_bruta_centavos: 1000, gorjeta_liquida_centavos: 950 }]
   });
   const r = (await request(pathDesempenho + '?inicio=' + d + '&fim=' + d)).data.data.resultadoFinanceiro;
-  assert.deepStrictEqual([r.diferencaConciliacaoCentavos, r.taxaGorjetaEstornadaCentavos, r.outraDiferencaCentavos], [80, 50, 30]);
+  assert.deepStrictEqual([r.diferencaConciliacaoCentavos, r.taxaGorjetaEstornadaCentavos, r.outraDiferencaCentavos], [-6000, 50, -6000]);
 });
 
 test('D06 atendimento em domingo fechado entra na produção e deixa a grade de segunda livre', async () => {

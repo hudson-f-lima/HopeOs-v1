@@ -8,6 +8,7 @@ process.env.SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || 'gate';
 const assert = require('assert');
 const http = require('http');
 const { env } = require('../src/config/env');
+const clock = require('../src/config/clock');
 const { setAuthProvider } = require('../src/auth/provider');
 const { setIdentityStore, createMemoryIdentityStore } = require('../src/auth/identityStore');
 const { installMemoryBackend } = require('../src/dev/memoryBackend');
@@ -135,6 +136,7 @@ const metas = async (opts) => (await request('GET', `/api/metas?mes=${MES}`, opt
 const ranking = opts => request('GET', `/api/gamificacao/ranking?mes=${MES}`, opts);
 
 test('M05 gestão cria, altera e remove meta; autor fica gravado', async () => {
+  clock.definirRelogio(() => new Date('2026-06-05T15:00:00Z')); // M05–M09: junho é o mês atual (D-103), antes do dia de corte (D-104)
   const criar = await meta({ profissionalId: P1, mes: MES, tipo: 'faturamento', valorAlvo: 20000 });
   assert.strictEqual(criar.status, 201, JSON.stringify(criar.data));
   assert.deepStrictEqual([banco.metas[0].empresa_id, banco.metas[0].created_by, banco.metas[0].valor_alvo], [E, U.admin, 20000]);
@@ -186,6 +188,37 @@ test('M09 validação: mês, tipo, alvo e campo desconhecido → 422 sem gravar'
   assert.strictEqual((await request('GET', '/api/gamificacao/ranking?mes=abc')).status, 422);
 });
 
+test('M09b mês fechado (D-103): virado o mês, junho não aceita criar, alterar nem remover; julho e o futuro aceitam', async () => {
+  clock.definirRelogio(() => new Date('2026-07-01T03:30:00Z')); // 00:30 de 01/07 em São Paulo
+  try {
+    const antes = JSON.stringify(banco.metas);
+    const lista = await request('GET', `/api/metas?mes=${MES}`);
+    assert.deepStrictEqual([lista.status, lista.data.data.mesFechado], [200, true]);
+    for (const corpo of [
+      { profissionalId: P3, mes: MES, tipo: 'faturamento', valorAlvo: 100 },   // criar
+      { profissionalId: P1, mes: MES, tipo: 'faturamento', valorAlvo: 1 },     // alterar
+      { profissionalId: P1, mes: MES, tipo: 'faturamento', valorAlvo: null },  // remover
+      { profissionalId: P1, mes: '2025-12', tipo: 'produtos', valorAlvo: 5 }   // ano anterior
+    ]) {
+      const r = await meta(corpo);
+      assert.deepStrictEqual([r.status, code(r)], [422, 'MES_FECHADO'], JSON.stringify(corpo));
+    }
+    assert.strictEqual(JSON.stringify(banco.metas), antes, 'nada gravado');
+    // Controle negativo: o mesmo pedido no mês atual e no futuro passa.
+    const atual = await meta({ profissionalId: P3, mes: '2026-07', tipo: 'faturamento', valorAlvo: 100 });
+    const futuro = await meta({ profissionalId: P3, mes: '2026-08', tipo: 'faturamento', valorAlvo: 100 });
+    assert.deepStrictEqual([atual.status, futuro.status], [201, 201]);
+    assert.strictEqual((await request('GET', '/api/metas?mes=2026-07')).data.data.mesFechado, false);
+    // 30/06 às 23:59 em São Paulo (02:59Z de 01/07): ainda é junho, ainda aceita.
+    clock.definirRelogio(() => new Date('2026-07-01T02:59:00Z'));
+    assert.strictEqual((await request('GET', `/api/metas?mes=${MES}`)).data.data.mesFechado, false, 'o fuso do salão decide');
+    // Limpa as metas de julho/agosto para os testes seguintes.
+    for (const mes of ['2026-07', '2026-08']) await meta({ profissionalId: P3, mes, tipo: 'faturamento', valorAlvo: null });
+  } finally {
+    clock.definirRelogio();
+  }
+});
+
 test('M10 ranking: gestão sempre vê, com valores; equipe recebe lista vazia enquanto o salão não liga', async () => {
   const g = await ranking();
   assert.strictEqual(g.status, 200);
@@ -208,29 +241,38 @@ test('M11 salão liga a visibilidade: equipe vê posição e proporção, só o 
 });
 
 test('M14 HTTP: meta de produtos e ranking por critério; critério inválido → 422', async () => {
-  const r = await meta({ profissionalId: P1, mes: MES, tipo: 'produtos', valorAlvo: 6000 });
-  assert.strictEqual(r.status, 201, JSON.stringify(r.data));
-  assert.deepStrictEqual((await metas()).filter(m => m.tipo === 'produtos').map(m => [m.nome, m.alvo, m.realizado, m.percentual]), [['Ana', 6000, 3000, 50]]);
-  const prod = await request('GET', `/api/gamificacao/ranking?mes=${MES}&criterio=produtos`);
-  assert.deepStrictEqual([prod.data.data.criterio, prod.data.data.ranking.map(x => [x.nome, x.valorCentavos, x.ticketMedioCentavos])], ['produtos', [['Ana', 3000, 6500], ['Bia', 0, 10000], ['Caio', 0, 0]]]);
-  const total = await request('GET', `/api/gamificacao/ranking?mes=${MES}&criterio=total`);
-  assert.deepStrictEqual(total.data.data.ranking.map(x => [x.nome, x.valorCentavos]), [['Bia', 20000], ['Ana', 13000], ['Caio', 0]]);
-  const ruim = await request('GET', `/api/gamificacao/ranking?mes=${MES}&criterio=comissao`);
-  assert.deepStrictEqual([ruim.status, code(ruim)], [422, 'INVALID_FIELD']);
+  clock.definirRelogio(() => new Date('2026-06-05T15:00:00Z')); // junho é o mês atual (D-103), antes do corte (D-104)
+  try {
+    const r = await meta({ profissionalId: P1, mes: MES, tipo: 'produtos', valorAlvo: 6000 });
+    assert.strictEqual(r.status, 201, JSON.stringify(r.data));
+    assert.deepStrictEqual((await metas()).filter(m => m.tipo === 'produtos').map(m => [m.nome, m.alvo, m.realizado, m.percentual]), [['Ana', 6000, 3000, 50]]);
+    const prod = await request('GET', `/api/gamificacao/ranking?mes=${MES}&criterio=produtos`);
+    assert.deepStrictEqual([prod.data.data.criterio, prod.data.data.ranking.map(x => [x.nome, x.valorCentavos, x.ticketMedioCentavos])], ['produtos', [['Ana', 3000, 6500], ['Bia', 0, 10000], ['Caio', 0, 0]]]);
+    const total = await request('GET', `/api/gamificacao/ranking?mes=${MES}&criterio=total`);
+    assert.deepStrictEqual(total.data.data.ranking.map(x => [x.nome, x.valorCentavos]), [['Bia', 20000], ['Ana', 13000], ['Caio', 0]]);
+    const ruim = await request('GET', `/api/gamificacao/ranking?mes=${MES}&criterio=comissao`);
+    assert.deepStrictEqual([ruim.status, code(ruim)], [422, 'INVALID_FIELD']);
+  } finally { clock.definirRelogio(); }
 });
 
 // ---------- Sugestão de meta e taxa efetiva (Onda 1 da análise de desempenho e margem) ----------
 const dm = (id, nome, atendimentos, fat, prod = 0) => ({ profissionalId: id, nome, atendimentos, faturamentoCentavos: fat, produtosCentavos: prod, totalCentavos: fat + prod });
 
-test('R01 meta do salão: soma das metas de faturamento; quem não tem meta fica fora; reconhece só ao chegar', () => {
-  const metas = [{ profissional_id: 'a', mes: MES, tipo: 'faturamento', valor_alvo: 20000 }, { profissional_id: 'b', mes: MES, tipo: 'faturamento', valor_alvo: 30000 },
+test('R01 meta do salão (D-101): soma das metas de faturamento e produtos, inclusive de inativo, contra a receita do mês; reconhece só ao chegar', () => {
+  const metas = [{ profissional_id: 'a', mes: MES, tipo: 'faturamento', valor_alvo: 20000 }, { profissional_id: 'b', mes: MES, tipo: 'produtos', valor_alvo: 30000 },
     { profissional_id: 'c', mes: MES, tipo: 'atendimentos', valor_alvo: 5 }, { profissional_id: 'd', mes: MES, tipo: 'faturamento', valor_alvo: 0 }];
-  const des = [{ profissionalId: 'a', faturamentoCentavos: 10000 }, { profissionalId: 'b', faturamentoCentavos: 20000 }, { profissionalId: 'c', faturamentoCentavos: 99999 }, { profissionalId: 'd', faturamentoCentavos: 99999 }];
-  const r = computeMetaSalao({ desempenho: des, metas, mes: MES });
+  const cmd = (id, data, v) => ({ id, data, status: 'fechado', itens_liquidos_centavos: v });
+  const comandos = [cmd('x1', `${MES}-03`, 20000), cmd('x2', `${MES}-04`, 10000)];
+  const r = computeMetaSalao({ metas, comandos, estornos: [], mes: MES });
   assert.deepStrictEqual([r.metaCentavos, r.realizadoCentavos, r.percentual, r.reconhecida, r.profissionaisComMeta], [50000, 30000, 60, false, 2]);
-  const bateu = computeMetaSalao({ desempenho: [{ profissionalId: 'a', faturamentoCentavos: 20000 }, { profissionalId: 'b', faturamentoCentavos: 30000 }], metas, mes: MES });
+  // Estorno no mês do estorno (D-013) e teto de 99,9% enquanto a meta não é batida.
+  const quase = computeMetaSalao({ metas, comandos: comandos.concat(cmd('x3', `${MES}-05`, 19990)), estornos: [], mes: MES });
+  assert.deepStrictEqual([quase.percentual, quase.reconhecida], [99.9, false]);
+  const bateu = computeMetaSalao({ metas, comandos: comandos.concat(cmd('x3', `${MES}-05`, 20000)), estornos: [], mes: MES });
   assert.deepStrictEqual([bateu.percentual, bateu.reconhecida], [100, true]);
-  assert.deepStrictEqual(computeMetaSalao({ desempenho: des, metas: [], mes: MES }), { mes: MES, temMetas: false, metaCentavos: 0, realizadoCentavos: 0, percentual: null, reconhecida: false, profissionaisComMeta: 0 });
+  const estornada = computeMetaSalao({ metas, comandos: comandos.concat(cmd('x3', `${MES}-05`, 20000)), estornos: [{ id: 'e', data: `${MES}-06`, itens_centavos: 5000 }], mes: MES });
+  assert.deepStrictEqual([estornada.realizadoCentavos, estornada.reconhecida], [45000, false]);
+  assert.deepStrictEqual(computeMetaSalao({ metas: [], comandos, mes: MES }), { mes: MES, temMetas: false, metaCentavos: 0, realizadoCentavos: 30000, percentual: null, reconhecida: false, profissionaisComMeta: 0 });
   assert.ok(Object.keys(r).every(k => !/nome|profissional_?id|profissionalId/i.test(k) || k === 'profissionaisComMeta'), 'sem dados por pessoa');
 });
 

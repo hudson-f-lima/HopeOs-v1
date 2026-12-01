@@ -56,6 +56,14 @@ PRODUCT_BELOW_COST
 PAYMENT_TOTAL_MISMATCH
 ```
 
+## Agenda — leitura do dia com ícones do card (D-077)
+
+`GET /api/agenda?data=YYYY-MM-DD[&marcadores=1]` (`agenda:ver`; profissional vê só os próprios). Com `marcadores=1` e `data`, cada agendamento traz:
+- `marcadores`: lista, na ordem do card, entre `assinatura`, `assinatura_atraso`, `primeira_visita`, `recorrente`, `link`, `espera` e `faltas`. Os de assinatura só vêm para quem tem `assinatura:ver`.
+- `pago`: `true` só para `fechado` ou `concluido` pelo checkout.
+
+Sem `marcadores=1`, a resposta é a de sempre.
+
 ## Agenda — sugestão de horários
 
 `GET /api/agenda/slots?data=YYYY-MM-DD&profissionalId=uuid&servicoId=uuid[&duracaoMin=5..480]` — somente leitura; tenant vem de `req.auth` (nunca da query).
@@ -142,6 +150,8 @@ Campos de autoria (`created_by`, `updated_by`, `cancelled_by`, `actor_id`, `inte
 | `POST/PATCH /api/profissionais` | `catalogo:editar` | aceita `cargoId` (da mesma empresa, senão 422 `CARGO_NOT_FOUND`) |
 | `POST/PATCH /api/servicos` | `catalogo:editar` | aceita `categoriaId` e `modeloHeranca: FIXED_SERVICE|BY_CATEGORY|BY_ROLE` |
 | `PATCH /api/empresa` | `empresa:configurar` | também `cnpj` (dígitos verificadores; máscara aceita; `null` limpa), `razaoSocial`, `salaoParceiro`, `bufferMin` (0/5/10/15), `reguaAlertaFaltas` < `reguaSinalFaltas` |
+| `GET /api/caixa/periodo?inicio=&fim=` (D-088) | `painel:financeiro` (D-099) | Só leitura, até 92 dias (`INVALID_DATE`, `INVALID_RANGE`, `RANGE_TOO_LONG` → 422). `{ inicio, fim, totais: { quantidadeComandas, totalBrutoCentavos, taxaTotalCentavos, liquidoEsperadoCentavos, gorjetaBrutaCentavos, estornosCentavos, saldoCentavos, sangriasCentavos, suprimentosCentavos, porForma[], diasComVenda, diasComVendaSemFechar, diasFechadosDesatualizados, ledgerConsistente }, dias: [{ data, quantidadeComandas, totalBrutoCentavos, liquidoEsperadoCentavos, estornosCentavos, saldoDoDiaCentavos, sangriasCentavos, suprimentosCentavos, ledgerConsistente, fechamento: { diferencaCentavos, desatualizado } \| null }] }`. Dias sem movimento não aparecem. Fechar continua em `POST /api/caixa/fechamentos` (um dia) |
+| `PATCH /api/empresa` (D-084, migration 028) | `empresa:configurar` | `agendaUsaChegada`: só `true` ou `false` (outro valor → 422 `INVALID_FIELD`). `GET /api/empresa` devolve `agenda_usa_chegada` (padrão `true`); a tela decide entre "Cliente chegou" e "Iniciar atendimento". O servidor continua aceitando os dois caminhos de status |
 | `POST /api/onboarding/cargos` | `empresa:configurar` | `{ itens: [{ nome, comissaoPct, modeloComissao }] }`, idempotente |
 | `GET /api/relatorios/cota-parte?mes=YYYY-MM` | `painel:financeiro` | `{ comandas, valorItensCentavos, cotaParteSalaoCentavos, cotaParteProfissionaisCentavos, profissionais[{ nome, itens, valorCentavos, cotaParteCentavos }], salaoParceiro, cnpj, razaoSocial }` |
 | `GET /api/insights/clients/:id/reliability` | `painel:operacional` | inclui `regua: { faltasSeguidas, nivel: ok|tolerada|alerta|exigir_sinal, mensagem, limites }` — só alerta, sem cobrança |
@@ -163,6 +173,12 @@ Campos de autoria (`created_by`, `updated_by`, `cancelled_by`, `actor_id`, `inte
 `PATCH /api/agenda/:id/status`: agendamento `concluido`, `fechado` ou `reagendado` não muda mais de status → 409 `INVALID_STATUS_TRANSITION` (`details: { de, para }`).
 
 Remarcação (`status: 'reagendado'` com `reagendamento`, e `POST /api/public/meu-agendamento/remarcar`), D-063/027: o novo horário e o original `reagendado` são gravados numa transação. Se o original mudou de status depois de lido → 409 `AGENDAMENTO_MUDOU`, sem nada gravado. Escala mudada durante a gravação → 409 `ESCALA_MUDOU` (antes da D-063, 500 no banco real).
+
+Na remarcação pela equipe, `novaDuracaoMin` (opcional, inteiro de 10 a 480; fora disso, 422 `INVALID_DURATION`) grava o novo horário com outra duração na mesma operação. Conflito e escala são conferidos com a duração nova (D-081). Sem o campo, a duração é mantida.
+
+## Comandas por período (D-082)
+
+`GET /api/comandas?data=AAAA-MM-DD` (um dia, como antes) ou `?inicio=&fim=` (até 92 dias, inclusive), com permissão `comanda:historico`. Devolve `{data, inicio, fim, hoje, prazoDias, comandas, resumo:{comandas, recebidoCentavos, estornadoCentavos}}`, com as mais recentes primeiro. Erros 422: `INVALID_RANGE` (fim antes do início), `RANGE_TOO_LONG` e `INVALID_DATE`.
 
 ## D-013 — estorno de comanda (migration 009)
 - `POST /api/comandas/:id/estorno` (`checkout:estornar`: admin/gestor, só usuário)
@@ -190,7 +206,7 @@ Remarcação (`status: 'reagendado'` com `reagendamento`, e `POST /api/public/me
   - Respostas com `Cache-Control: no-store` e erros sem `details`.
   - `GET /api/public/agendar/:slug` devolve catálogo, serviços com preço e o primeiro nome dos profissionais, e as regras de antecedência e janela.
   - `GET /api/public/agendar/:slug/slots?servicoId&profissionalId&data` devolve `{data, duracaoMin, slots, ofertas}`; cada oferta (D-068) tem `{horario, fim, profissional, duracaoMin, precoCentavos|null, cancelamentoPrazoMin, versaoOferta}`.
-    - grade (D-069): em cada janela livre do profissional, do início da janela em passos da duração efetiva do serviço; o encaixe no fim só entra se cair na grade. Vale também para `POST /api/public/meu-agendamento/horarios` e `/remarcar`. `GET /api/agenda/slots` (recepção) não muda.
+    - grade (D-069): em cada janela livre do profissional, do início da janela em passos da duração efetiva do serviço; o encaixe no fim só entra se cair na grade. Vale também para `POST /api/public/meu-agendamento/horarios` e `/remarcar`. Desde a D-079, `GET /api/agenda/slots` (recepção e profissional) usa a mesma grade.
   - `POST /api/public/agendar/:slug`:
     - corpo `{servicoId, profissionalId, data, horario, nome, whatsapp, consentimento:true, website:"", versaoOferta?}`, com até 10 KB e só esses campos; `versaoOferta` (opcional, hex de 64) é a da oferta revisada;
     - sucesso: 201 `{cancelamentoPrazoMin, data, horario, servico, profissional, link, calendario}`;
@@ -213,6 +229,7 @@ Remarcação (`status: 'reagendado'` com `reagendamento`, e `POST /api/public/me
   - desconto > total dos itens → 422 `INVALID_DISCOUNT`;
   - `/checkout/close` ignora `data`/`hora` do cliente: usa agora no `APP_TIMEZONE`.
 - **`GET /api/caixa/fechamento[?data=YYYY-MM-DD][&contadoDinheiroCentavos=N][&fundoTrocoCentavos=N]`**
+  - **Contagem cega (D-099):** sem `painel:financeiro`, a resposta é `{ data, contagemCega: true, fechado, persistido, quantidadeComandas, fundoTrocoCentavos, ajustes: { itens (só os da própria pessoa) }, ultimoFechamento: { id, data, fundoTrocoCentavos, esperadoDinheiroCentavos, contadoDinheiroCentavos, diferencaCentavos, observacao, fechadoEm, desatualizado } | null, quantidadeFechamentos }`; o `contadoDinheiroCentavos` da consulta é ignorado. Com a permissão, a resposta completa ganha `contagemCega: false` e `fechado`. `POST /api/caixa/fechamentos`: com diferença ≠ 0, `observacao` (5 a 500 caracteres) é obrigatória → senão 422 `JUSTIFICATIVA_OBRIGATORIA`; sem `painel:financeiro` a resposta não traz `totalBrutoCentavos`.
   - RBAC `caixa:conferir`. Só leitura: calcula o dia na hora. Traz também `persistido` (há fechamento salvo), `ultimoFechamento` (com `desatualizado` se houve movimento depois dele) e `quantidadeFechamentos`. Salvar o fechamento é `POST /api/caixa/fechamentos` (`caixa:fechar`); sangria, suprimento e ajustes são `POST /api/caixa/ajustes` (`caixa:movimentar`) — migration 010 (D-017).
   - Devolve:
     - `quantidadeComandas`, `totalBrutoCentavos` (inclui gorjeta), `taxaTotalCentavos`, `liquidoEsperadoCentavos`;
@@ -242,6 +259,7 @@ Remarcação (`status: 'reagendado'` com `reagendamento`, e `POST /api/public/me
   - RBAC `ganhos:ver`: admin, gestor e profissional. Profissional: escopo próprio, `profissionalId` da query é ignorado. Gestão: `profissionalId` obrigatório (422 `PROFESSIONAL_REQUIRED`); de outra empresa ou inexistente → 404 `PROFESSIONAL_NOT_FOUND`.
   - Devolve `{mes, profissionalId, nome, atendimentos, valorServicosCentavos, comissaoCentavos, gorjetaLiquidaCentavos, estornos:{quantidade, comissaoCentavos, gorjetaCentavos}, totalCentavos, porDia:[{data, atendimentos, comissaoCentavos, gorjetaCentavos}]}`.
   - Estorno entra no mês do estorno. Só leitura: não há registro de pagamento de comissão.
+  - **D-095:** a mesma resposta traz também `linhas[]` (`servicos`, `produtos`, `assinatura`, `gorjetas`, `estornos`; e `vales`, `pagamentos`, `estornoPagamentos` como valores negativos/positivos do mês), `liquidoCentavos`, `aLiberar` (assinatura prevista, fora do total), `anterior` (mês anterior com as mesmas linhas), `variacaoTotal`, `evolucao` (3 meses fechados antes do escolhido), `saldo` e `etapas` (`aberto`, `pago`). Sem mês anterior com dados, `variacao` é `null`. Detalhe na D-095.
 - **`GET /api/relatorios/servicos-prestados?mes=YYYY-MM`** (D-016)
   - RBAC `painel:financeiro`. Devolve `{mes, linhas:[{data, lancamento:'venda'|'estorno', comandaId, tipo, descricao, profissional, quantidade, valorCentavos, cotaParteProfissionalCentavos, cotaParteSalaoCentavos}], totais}`. Estornos são linhas negativas. Sem dado de cliente.
 - **`X-Request-Id`** (D-016): cabeçalho em toda resposta; em erro 5xx também em `error.requestId`.
@@ -256,13 +274,18 @@ Remarcação (`status: 'reagendado'` com `reagendamento`, e `POST /api/public/me
   - Sem bônus.
 
 ## Cockpit do gestor (D-064)
-`GET /api/cockpit` (`painel:financeiro`): `{ mes, hoje, saude: 'ok'|'ok_com_pontos'|'atencao', faturamento{realizadoCentavos, metaCentavos|null, metaPct|null, projecaoCentavos|null, projecaoNota, mesmoPeriodoAnteriorCentavos, variacaoPct|null, comandas}, margem{margemCentavos, margemPct|null, taxasCentavos, taxasPctDoRecebido|null, taxasPctAnterior|null}, ocupacao{janela, ocupacaoPct|null, minutosVendidos, minutosDisponiveis, minutosOciosos, porDia[{dow, nome, aberto, ocupacaoPct|null, tardePct|null, minutosOciosos}]}, ocupacaoMes{de, ate, ...indicadores de ocupação realizada} (D-071, campos abaixo), recorrencia{ativos, mrrCentavos, atrasados, valorEmAbertoCentavos, canceladasNoMes, churnPct|null, pctDaReceita|null}, alertas[{id, nivel:'alta'|'media'|'info', titulo, porque, impactoCentavos|null, acao{rotulo, destino:'agenda'|'assinaturas'|'escalas'|'regras'|'financeiro', dow?, profissionalId?}, clientes?}], equipe[{profissionalId, nome, ocupacaoRealizadaPct|null, minutosRealizados, minutosDisponiveis, ocupacaoPct|null, metaPct|null, naEspera}], simulador{avulsosFrequentes, planoMaisBaratoMensalCentavos|null, minutosOciosos28d, minutosFalta30d, receitaPorMinutoCentavos|null} }`. Só leitura; nada é gravado.
+`GET /api/cockpit` (`painel:financeiro`): `{ mes, hoje, saude: 'ok'|'ok_com_pontos'|'atencao', faturamento{realizadoCentavos, metaCentavos|null, metaPct|null, projecaoCentavos|null, projecaoNota, mesmoPeriodoAnteriorCentavos, variacaoPct|null, comandas}, margem{margemCentavos, margemPct|null, taxasCentavos, taxasPctDoRecebido|null, taxasPctAnterior|null}, ocupacao{janela, ocupacaoPct|null, minutosVendidos, minutosDisponiveis, minutosOciosos, porDia[{dow, nome, aberto, ocupacaoPct|null, tardePct|null, minutosOciosos}]}, ocupacaoMes{de, ate, ...indicadores de ocupação realizada} (D-071, campos abaixo), recorrencia{ativos, mrrCentavos, atrasados, valorEmAbertoCentavos, canceladasNoMes, churnPct|null, pctDaReceita|null}, alertas[{id, nivel:'alta'|'media'|'info', titulo, porque, impactoCentavos|null, acao{rotulo, destino:'agenda'|'assinaturas'|'escalas'|'regras'|'financeiro', dow?, profissionalId?}, clientes?}], equipe[{profissionalId, nome, ocupacaoRealizadaPct|null, minutosRealizados, minutosDisponiveis, ocupacaoPct|null, metaPct|null, naEspera}], simulador{avulsosFrequentes, planoMaisBaratoMensalCentavos|null, minutosOciosos28d, minutosFalta30d, receitaPorMinutoCentavos|null} }`. Só leitura; nada é gravado. `?mes=AAAA-MM` (D-092): sem `mes` ou com o mês atual, a conta de sempre (até hoje e agora); mês passado, o mesmo motor com `hoje` = último dia daquele mês e minuto 1440 (mês inteiro; alertas, saúde e simulador ficam "naquele dia" e a PWA usa os de hoje); mês inválido ou depois do atual recebe 422 `INVALID_MONTH`.
 
 Com `GET /api/dashboard?visao=painel`, a gestão recebe apenas `paymentsByMethod` e `finance.repassesPorProfissional`. Os dois agregados incluem os ajustes de estornos e gorjetas do modelo financeiro. A chamada sem o parâmetro continua disponível para clientes anteriores. O formato operacional da recepção segue `{kpis:{realizadosPct}}` nos dois casos.
+
+## Ritmo do dia (D-094)
+`GET /api/cockpit/ritmo?data=YYYY-MM-DD` exige `painel:financeiro` (recepção e profissional recebem 403). Padrão: hoje no fuso do salão; `data` inválida recebe 422 `INVALID_DATE`. Só leitura, estimativa. `data` é `{ data, mes, estimativa: true, salao, profissionais[] }`. `salao` e cada item de `profissionais` (só quem tem meta de faturamento ou produtos no mês) trazem `meta`, `motivo`, `nota` e `fonteDias` (`'escala'` ou `'expediente'`). `meta` é `{ metaMesCentavos, realizadoAteOntemCentavos, diasRestantes, metaDiaCentavos, feitoHojeCentavos, jaNaAgendaCentavos, faltaCentavos, clientesRestantesHoje, faltaPorClienteCentavos|null, estimativa: true }`, ou `null` sem meta, com `motivo: 'Cadastre a meta do mês'`. Regras em `DECISIONS.md` (D-094).
 
 ## Desempenho do salão (D-070)
 
 `GET /api/cockpit/desempenho?inicio=YYYY-MM-DD&fim=YYYY-MM-DD` exige `painel:financeiro`. As duas datas são inclusivas. Por padrão, o fim é hoje no fuso configurado do salão, e o início é o primeiro dia do mês do fim. Intervalos invertidos, futuros ou acima de 366 dias recebem 422.
+
+`GET /api/cockpit/composicao?mes=AAAA-MM` (D-091) exige `painel:financeiro`; só leitura. Sem `mes`, usa o mês atual no fuso do salão; mês inválido ou depois do atual recebe 422 `INVALID_MONTH`. Resposta: `{ mes, mesAnterior, salao{assinaturaCentavos, avulsoCentavos, produtosCentavos, totalCentavos, assinaturaBrutaCentavos, assinaturaTaxaCentavos, cobrancasPagas, cobrancasFormaDesconhecida, naoAtribuidoCentavos, conciliacaoCockpit{receitaCockpitCentavos, avulsoMaisProdutosCentavos, diferencaCentavos, nota}}, profissionais[{profissionalId, nome, assinaturaAtribuidaCentavos, avulsoCentavos, produtosCentavos, totalCentavos, comandas, ticketMedioCentavos, faixa:'abaixo'|'perto'|'no_alvo'|'sem_dado', percentualDoAlvo|null}], alvo{centavos|null, baseMes, n, motivo|null} }`. Definições em `METRICAS_DASHBOARD.md` (`financeiro.composicao_receita`, `comercial.ticket_alvo`).
 
 O objeto `data` contém `inicio`, `fim`, `faturamentoCentavos`, `comandas`, `ticketMedioCentavos`, `visitasIdentificadas`, `atendimentosSemCliente`, `produtosUnidades`, `minutosOcupados`, `minutosDisponiveis`, os indicadores de ocupação realizada descritos abaixo, `estornosVendasAnterioresCentavos` (D-071: estornos de vendas de outros períodos, fora do ticket), `clientesIdentificados`, `clientesFieis`, `parteSalaoServicosCentavos`, `parteSalaoServicosPorHoraCentavos` e `resultadoFinanceiro`. O ticket e a parte por hora retornam `null` quando o denominador é zero. A capacidade usa a escala disponível para consulta e os status do motor de ocupação. Não há fotografia imutável da escala histórica.
 
@@ -271,6 +294,10 @@ No Desempenho (D-072), `mes=atual` cobre o dia 1 até hoje, e `mes=anterior` cob
 No Cockpit, cada linha de `ocupacao.porDia` expõe também `preenchimentoGradePct` realizado e os minutos de diagnóstico do período. A chave anterior `ocupacaoPct` continua representando o preenchimento da grade de compromissos.
 
 Em `GET /api/insights/retention`, `painel:operacional` dá acesso aos dados operacionais. Segmentação, candidatos de assinatura e prioridade econômica exigem `painel:financeiro`. A projeção de WhatsApp exige a permissão específica de contato. O backend deriva o escopo da sessão.
+
+`GET /api/insights/oportunidades` (D-090): `painel:operacional`; devolve `{ hoje, recompra, semHorario }`. `recompra[]`: `clienteId`, `clienteNome`, `horario`, `profissionalId`, `profissionalNome`, `produtoId`, `produtoNome`, `diasDesdeUltimaCompra`, `intervaloDias`, `origemIntervalo` (`cliente` ou `salao`). `semHorario[]`: `clienteId`, `nome`, `diasDesdeUltima`, `intervaloMedianoDias`, `risco`. Com `painel:financeiro` acrescenta `precoAtualCentavos` em cada recompra, `somaEstimadaCentavos` com `estimativa: true` na raiz e `valor180dCentavos`/`prioridade` em `semHorario`. `whatsapp` em `semHorario` só com `clientes:contato`. Histórico de compras de 365 dias; `empresa_id` só da sessão.
+
+`GET /api/painel/resumo` (D-096): `painel:operacional`; sem parâmetro (as duas partes são de hoje). Devolve `{ retencao, oportunidades }`. Cada parte vem como `{ ok: true, data }`, e `data` é exatamente o JSON de `GET /api/insights/retention` e de `GET /api/insights/oportunidades` para a mesma sessão, com as mesmas permissões (`painel:financeiro`, `clientes:contato`). A retenção é lida e calculada uma vez. Uma parte que falha vem como `{ ok: false, error: { code, message, details[, requestId] } }`, e a outra segue. Erro 5xx inesperado sai com texto genérico. Falha na leitura da retenção marca as duas partes. A resposta HTTP só não é 200 em 401 ou 403. `empresa_id` só da sessão.
 
 ### Indicadores de ocupação (D-071)
 
@@ -286,6 +313,8 @@ O Cockpit (`ocupacaoMes`) e o Desempenho retornam os mesmos indicadores para as 
 | `servicosSemDuracao`, `pendenciasVinculo`, `coberturaParcial`, `capacidadeHistoricaEstimada` | Contagens de registros incompletos e indicadores de qualidade. A escala passada é reconstruída com os dados cadastrais consultáveis. |
 
 Os dois percentuais retornam `null` com capacidade zero. Com escala e nenhuma execução retornam zero. Os campos legados `minutosOcupados` e `ocupacaoPct` nesses dois objetos representam os minutos preenchidos e o percentual preenchido. O gráfico de quatro semanas e a equipe acrescentam `ocupacaoRealizadaPct` ao percentual legado da grade de compromissos. O intervalo de quatro semanas termina na véspera.
+
+`GET /api/insights/occupancy` e `GET /api/insights/margin` aceitam `from`/`to` de até 92 dias (D-100); acima disso, 422 `RANGE_TOO_LONG` com `details.maxDias: 92`, como Comandas e caixa por período. Datas inválidas ou invertidas: 400 `INVALID_DATES`. Erros `23505`/`23514` do banco sem tratamento da rota respondem 409 `REGISTRO_DUPLICADO` / 422 `DADO_INVALIDO`, com mensagem genérica (D-100).
 
 Em `GET /api/insights/occupancy` (`painel:operacional`), `realizada` contém a parte do período até hoje; `rangePrevisto`, `minutosPrevistos`, `minutosDisponiveisPrevistos` e `ocupacaoPrevistaPct` descrevem a parte futura. No dia atual, a previsão usa o horário local da consulta. `loadFactorPct` continua disponível para a PWA anterior. A rota devolve agregados de agenda e produção sem valores financeiros, dados de cliente ou recibos.
 

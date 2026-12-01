@@ -3,7 +3,7 @@
 // Requer: node backend/scripts/dev-memory-api.js (seed padrão) + PWA em :5599.
 // Uso: NODE_PATH=$(npm root -g) node backend/tests/e2e/onda-b.e2e.js
 const { chromium } = require('playwright');
-const { irParaGestao } = require('./navegacao');
+const { irParaGestao, abrirFolha } = require('./navegacao');
 const BASE = 'http://127.0.0.1:5599/index.html?apiBase=http://127.0.0.1:3399/api';
 const API = 'http://127.0.0.1:3399';
 const db = async t => (await fetch(`${API}/__db/${t}`)).json();
@@ -51,7 +51,7 @@ const legado = (path, body) => fetch(`${API}/api${path}`, { method: body ? 'POST
   await p.click('#btnCancelarNovoAgendamento'); await p.waitForTimeout(300);
 
   // Cota-parte no Dashboard (gestão)
-  await p.click('#navDashboard'); await p.click('#dobraIndicadores > summary'); await p.waitForTimeout(1500);
+  await p.click('#navDashboard'); await abrirFolha(p, 'dinheiro'); await p.waitForTimeout(1500);
   console.log('COTA-PARTE:', await p.isVisible('#dbCotaPartePanel'), '|', (await p.textContent('#dbCotaParteWidget')).replace(/\s+/g, ' ').trim().slice(0, 140));
   console.log('ERROS:', JSON.stringify(errs)); if (errs.length) process.exitCode = 1; // erro de console/página reprova o E2E (CI)
 
@@ -60,7 +60,8 @@ const legado = (path, body) => fetch(`${API}/api${path}`, { method: body ? 'POST
   await r.goto(BASE); await r.waitForSelector('#loginScreen:not(.hidden)');
   await r.fill('#loginEmail', 'recepcao@dev.local'); await r.fill('#loginSenha', 'dev12345'); await r.click('#btnLogin');
   await r.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 }); await r.waitForTimeout(800);
-  await r.click('#navDashboard'); await r.click('#dobraIndicadores > summary'); await r.waitForTimeout(1200);
+  await r.click('#navDashboard'); await r.waitForTimeout(1200);
+  console.log('RECEPÇÃO: cartão Dinheiro visível', await r.isVisible('#bentoDinheiro'));
   console.log('RECEPÇÃO: aba Comissões', await r.locator('#subtabBtnComissoes').isVisible(), '| cota-parte', await r.isVisible('#dbCotaPartePanel'));
   await b.close();
 })().catch(e => { console.error('E2E FALHOU', e.message); process.exit(1); });

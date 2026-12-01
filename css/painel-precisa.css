@@ -1,0 +1,36 @@
+/* D-090, parte 2: lista única "Precisa de você" e "Oportunidades de hoje" (js/ui/painelPrecisa.js).
+   Containers tonais como o resto da grade bento; alvos de toque >= 44px; contraste AA pelos tokens --bento-*. */
+.precisa-fonte[hidden]{display:none;}
+.precisa-lista{display:grid;gap:10px;margin:0 0 16px;}
+.precisa-aviso{margin:0;padding:10px 12px;border-radius:12px;background:var(--surface-variant);color:var(--text-primary);font-size:13px;}
+.precisa-item{display:flex;flex-direction:column;gap:6px;padding:14px;border:1px solid var(--border);border-left:6px solid var(--info);border-radius:20px;background:var(--bg-surface);}
+.precisa-nivel-alta{border-left-color:var(--error);}
+.precisa-nivel-media{border-left-color:var(--warning);}
+.precisa-topo{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;font-weight:700;}
+.precisa-nivel{color:var(--text-secondary);text-transform:uppercase;letter-spacing:.04em;}
+.precisa-impacto{font-variant-numeric:tabular-nums;color:var(--text-primary);}
+.precisa-item h4{margin:0;font-size:15px;line-height:1.3;color:var(--text-primary);}
+.precisa-item p{margin:0;font-size:13px;line-height:1.45;color:var(--text-secondary);}
+.precisa-item .precisa-quem{font-style:italic;}
+.precisa-item button{align-self:flex-start;min-height:44px;margin-top:2px;}
+
+.precisa-oport{--o-bg:var(--bento-roxo-bg);--o-fg:var(--bento-roxo-fg);--o-fg2:var(--bento-roxo-fg2);
+  margin:0 0 8px;padding:16px;border-radius:28px;background:var(--o-bg);color:var(--o-fg);}
+.precisa-oport.hidden{display:none;}
+.precisa-oport h3{margin:0 0 8px;font-size:17px;font-weight:800;color:var(--o-fg);}
+.oport-grupo+.oport-grupo{margin-top:14px;}
+.oport-grupo h4{margin:0;font-size:14px;font-weight:800;color:var(--o-fg);}
+.oport-nota{margin:2px 0 8px;font-size:12.5px;line-height:1.4;color:var(--o-fg2);}
+.oport-vazio{margin:0;font-size:14px;color:var(--o-fg2);}
+.oport-lista{list-style:none;margin:0;padding:0;display:grid;gap:8px;}
+.oport-linha{display:flex;align-items:center;gap:10px;min-height:44px;padding:10px 12px;border-radius:18px;background:color-mix(in srgb,var(--o-fg) 10%,transparent);}
+.oport-hora{flex:none;padding:4px 10px;border:1px solid currentColor;border-radius:999px;font-size:13px;font-weight:800;font-variant-numeric:tabular-nums;}
+.oport-quem{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1;overflow-wrap:anywhere;}
+.oport-quem b{font-size:14px;}
+.oport-quem span{font-size:13px;}
+.oport-quem small{font-size:12px;line-height:1.35;color:var(--o-fg2);}
+.oport-preco{flex:none;font-size:14px;font-weight:800;font-variant-numeric:tabular-nums;}
+.oport-soma{margin:10px 0 0;font-size:14px;display:flex;flex-wrap:wrap;align-items:center;gap:6px;}
+.oport-soma b{font-size:17px;font-variant-numeric:tabular-nums;}
+.oport-wa{flex:none;display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;padding:0 16px;border-radius:999px;background:var(--o-fg);color:var(--o-bg);font-size:13px;font-weight:800;text-decoration:none;}
+.oport-wa:focus-visible{outline:3px solid var(--primary);outline-offset:2px;}

@@ -20,11 +20,15 @@ function contadores() {
   };
 }
 
+// P4 (D-107): com `empresa.disponibilidade.historico` (criarEscalaHistorica), a escala semanal é a que valia
+// na data, reconstruída pela trilha; sem ele, a de hoje (como antes), marcada como estimada.
 function escala(profissional, empresa, data) {
   if (!profissional) return { jornada: [], disponiveis: [] };
   if (empresa.disponibilidade) {
-    const dia = disponibilidadeDoDia({ ...empresa.disponibilidade, profissional, data, incluirJornada: true });
-    return { jornada: dia.jornada || [], disponiveis: dia.periodos };
+    const h = empresa.disponibilidade.historico;
+    const semanal = h ? h.semanalNaData(data) : empresa.disponibilidade.semanal;
+    const dia = disponibilidadeDoDia({ ...empresa.disponibilidade, semanal, profissional, data, incluirJornada: true });
+    return { jornada: dia.jornada || [], disponiveis: dia.periodos, fonteEscala: h ? h.cobertura(data) : 'estimada' };
   }
   const dia = periodosDoDia({ profissional, empresa, data });
   return { jornada: dia.periodos, disponiveis: subtrair(dia.periodos, dia.bloqueios) };
@@ -50,7 +54,8 @@ function minutosSimultaneos(intervalos) {
 }
 
 function medirDia(linha, profissional, empresa) {
-  const { jornada, disponiveis } = escala(profissional, empresa, linha.data);
+  const { jornada, disponiveis, fonteEscala } = escala(profissional, empresa, linha.data);
+  linha.fonteEscala = fonteEscala || 'estimada';
   const executados = normalizar(linha.intervalosExecutados);
   linha.minutosSobrepostos = minutosSimultaneos(linha.intervalosExecutados);
   linha.intervalosExecutados = executados;
@@ -139,13 +144,20 @@ function somarOcupacao(linhas) {
   const total = contadores();
   const campos = Object.keys(total);
   for (const linha of linhas) for (const campo of campos) total[campo] += linha[campo];
+  const comCapacidade = linhas.filter(l => l.minutosDisponiveis > 0);
   const preenchimentoGradePct = percentual(total.minutosPreenchidos, total.minutosDisponiveis);
   return {
     ...total,
     ocupacaoRealizadaPct: percentual(total.minutosRealizados, total.minutosDisponiveis),
     preenchimentoGradePct,
     coberturaParcial: total.minutosSemHorario > 0 || total.servicosSemDuracao > 0 || total.pendenciasVinculo > 0,
-    capacidadeHistoricaEstimada: true,
+    // D-107: estimada só quando algum dia com capacidade usou escala sem prova da trilha.
+    capacidadeHistoricaEstimada: comCapacidade.some(l => l.fonteEscala !== 'reconstruida'),
+    coberturaEscala: {
+      diasComCapacidade: comCapacidade.length,
+      reconstruidos: comCapacidade.filter(l => l.fonteEscala === 'reconstruida').length,
+      estimados: comCapacidade.filter(l => l.fonteEscala !== 'reconstruida').length
+    },
     // PWA anterior: o cartão mostra minutos ocupados DENTRO da escala, limitados à grade.
     minutosOcupados: total.minutosPreenchidos,
     ocupacaoPct: preenchimentoGradePct

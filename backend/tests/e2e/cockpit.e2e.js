@@ -4,6 +4,7 @@
 const { chromium } = require('playwright');
 const { randomUUID } = require('node:crypto');
 const { DIAS_SEMANA } = require('../../src/engines/insights/cockpit');
+const { abrirFolha } = require('./navegacao');
 const BASE = process.env.E2E_BASE || 'http://127.0.0.1:5599/index.html?apiBase=http://127.0.0.1:3399/api';
 let falhas = 0;
 const confere = (nome, ok, extra = '') => { console.log(`${ok ? 'ok ' : 'FALHOU'} ${nome}${extra ? ' — ' + extra : ''}`); if (!ok) falhas++; };
@@ -66,6 +67,7 @@ async function semearCapacidade(ana, bruno, servico, cliente) {
 }
 
 async function conferirCapacidade(pagina) {
+  await abrirFolha(pagina, 'agenda');
   const grafico = pagina.locator('#ckDias');
   const linha = n => grafico.locator('details').filter({ has: pagina.locator('summary[aria-label^="' + nomeDia(n) + '."]') });
   const alto = linha(-1);
@@ -105,6 +107,7 @@ async function conferirCapacidade(pagina) {
   await pagina.waitForSelector('#dayPills [data-day="' + dia(5) + '"][aria-pressed="true"]');
   confere('atalho abre a data confirmada pelo servidor', true);
   await pagina.click('#navDashboard');
+  await abrirFolha(pagina, 'agenda');
   await pagina.waitForSelector('#ckDias .ck-dia');
 }
 
@@ -126,15 +129,21 @@ async function conferirCapacidade(pagina) {
   const b = await chromium.launch();
   const a = await entrar(b, 'admin@dev.local');
   await a.click('#navDashboard');
+  await abrirFolha(a, 'dinheiro');
   await a.waitForSelector('#cockpit:not(.hidden) .ck-card', { timeout: 10000 });
   await a.waitForFunction(() => !/Calculando/.test(document.getElementById('ckStatus').textContent));
   confere('admin: cockpit visível com 4 indicadores', (await a.locator('#ckCards .ck-card').count()) === 4);
+  // D-075: o preenchimento da grade aparece no próprio cartão de ocupação realizada.
+  const cartaoOcupacao = (await a.locator('#ckCards .ck-card').filter({ hasText: 'Ocupação realizada' }).innerText()).replace(/\s+/g, ' ');
+  confere('cartão mensal mostra o preenchimento da grade', /Preenchimento da grade: \d+(,\d)?%/.test(cartaoOcupacao), cartaoOcupacao.slice(0, 140));
   confere('status de saúde preenchido', /Operação|Decisões/.test(await a.textContent('#ckStatus')), await a.textContent('#ckStatus'));
-  const alertas = await a.locator('#ckAlertas .ck-alerta').count();
-  const vazio = await a.locator('#ckAlertas .empty-state').count();
+  const alertas = await a.locator('#precisaLista [data-origem="cockpit"]').count();
+  // D-090: a lista é única; sem alerta do Cockpit ela traz as ações do Painel ou o aviso de nada pendente.
+  const vazio = await a.locator('#precisaLista .empty-state, #precisaLista [data-origem="painel"]').count() >= 1 ? 1 : 0;
   confere('"Decidir agora": alertas ou o aviso de nada pendente (nunca enchimento)', alertas > 0 || vazio === 1, `${alertas} alerta(s)`);
   confere('ocupação: 7 dias da semana', (await a.locator('#ckDias .ck-dia').count()) === 7);
   confere('equipe: tabela ou estado vazio', (await a.locator('#ckEquipe table, #ckEquipe .empty-state').count()) === 1);
+  await abrirFolha(a, 'simulador');
   confere('simulador mostra a receita recorrente bruta do cenário e evita total agregado',
     /Receita recorrente bruta estimada de R\$/.test(await a.textContent('#ckSimConverterRes'))
     && await a.getByText('Cenários independentes. Capacidade e receita podem se sobrepor.').isVisible()
@@ -146,12 +155,14 @@ async function conferirCapacidade(pagina) {
   } else {
     confere('sem base de faltas: controle desligado e motivo escrito', /sem faltas/.test(await a.textContent('#ckSimFaltasRes')));
   }
-  const alturas = await a.locator('#ckAlertas button:visible').evaluateAll(botoes => botoes.map(b => b.getBoundingClientRect().height));
-  confere('alvo de toque das ações ≥ 44px', alturas.every(h => h >= 44), alturas.join(', '));
+  await abrirFolha(a, 'precisa');
+  const alturas = await a.locator('#precisaLista button:visible').evaluateAll(botoes => botoes.map(b => b.getBoundingClientRect().height));
+  confere('alvo de toque das ações ≥ 44px', alturas.length > 0 && alturas.every(h => h >= 44), alturas.join(', '));
   await conferirCapacidade(a);
   await a.waitForLoadState('networkidle');
-  const avulso = a.locator('#ckAlertas .ck-alerta').filter({ hasText: 'avulso' });
-  confere('alerta de avulsos frequentes com o cliente e o valor', (await avulso.count()) === 1 && (await avulso.textContent()).includes(cliente.nome) && /94,90/.test(await avulso.textContent()), (await a.textContent('#ckAlertas')).replace(/\s+/g, ' ').slice(0, 300));
+  await abrirFolha(a, 'precisa');
+  const avulso = a.locator('#precisaLista .precisa-item').filter({ hasText: 'avulso' });
+  confere('alerta de avulsos frequentes com o cliente e o valor', (await avulso.count()) === 1 && (await avulso.textContent()).includes(cliente.nome) && /94,90/.test(await avulso.textContent()), (await a.textContent('#precisaLista')).replace(/\s+/g, ' ').slice(0, 300));
   if (await avulso.count()) {
     await avulso.locator('button').click();
     await a.waitForSelector('#tab-gestao:not(.hidden)', { timeout: 5000 }).catch(() => {});
@@ -172,7 +183,7 @@ async function conferirCapacidade(pagina) {
     await d.goto(BASE); await d.waitForSelector('#loginScreen:not(.hidden)');
     await d.fill('#loginEmail', 'admin@dev.local'); await d.fill('#loginSenha', 'dev12345'); await d.click('#btnLogin');
     await d.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 });
-    await d.click('#navDashboard'); await d.waitForSelector('#cockpit:not(.hidden) .ck-card');
+    await d.click('#navDashboard'); await abrirFolha(d, 'dinheiro'); await d.waitForSelector('#cockpit:not(.hidden) .ck-card');
     await d.waitForFunction(() => !/Calculando/.test(document.getElementById('ckStatus').textContent));
     await d.locator('#cockpit').screenshot({ path: process.env.E2E_SHOT });
   }

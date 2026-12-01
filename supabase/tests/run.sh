@@ -15,6 +15,8 @@ TEST_DB=$DB supabase/tests/concurrency_estorno.sh
 TEST_DB=$DB supabase/tests/concurrency_atendimento.sh
 TEST_DB=$DB supabase/tests/concurrency_publico.sh
 TEST_DB=$DB supabase/tests/controle_negativo_009.sh
+TEST_DB=$DB supabase/tests/backfill_029.sh
+TEST_DB=$DB supabase/tests/backfill_030.sh
 TEST_DB=$DB supabase/tests/backup_restore.sh
 if [ "${WITH_ROLLBACK:-1}" = 1 ] && ls supabase/rollback/*.sql >/dev/null 2>&1; then
   for f in $(ls -r supabase/rollback/*_down.sql); do run "$f"; done

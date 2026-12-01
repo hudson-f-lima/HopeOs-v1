@@ -2,6 +2,7 @@ import { api, StaleContextError } from '../api.js';
 import { state, sessionPode } from '../state.js';
 import { centsToBRL } from '../utils.js';
 import { detalheOcupacao, resumoOcupacao } from './ocupacao.js';
+import { abrirFolha, fecharFolhas } from './painelBento.js';
 
 const el = id => document.getElementById(id);
 const setText = (id, texto) => { el(id).textContent = texto; };
@@ -60,10 +61,6 @@ function renderResultado(resultado) {
     ['Taxas sobre vendas', resultado.taxasItensCentavos],
     ['Custo dos produtos vendidos', resultado.custoProdutosVendidosCentavos]
   ];
-  // D-071: a diferença aparece separada pela causa conhecida (taxa da gorjeta devolvida em estorno).
-  if (resultado.taxaGorjetaEstornadaCentavos) {
-    linhas.push(['Taxa de gorjetas devolvidas em estornos', resultado.taxaGorjetaEstornadaCentavos]);
-  }
   if (resultado.taxaGorjetaEstornadaCentavos === undefined && resultado.outraDiferencaCentavos === undefined
       && resultado.diferencaConciliacaoCentavos) {
     linhas.push(['Diferença de conciliação', resultado.diferencaConciliacaoCentavos]);
@@ -72,6 +69,11 @@ function renderResultado(resultado) {
     linhas.push(['Diferença sem causa identificada (conferir)', resultado.outraDiferencaCentavos]);
   }
   linhas.push(['Parte do salão', resultado.parteSalaoCentavos]);
+  // D-101 (R-08): a parte do salão segue a base dos itens, como a cota-parte do contador. A taxa da
+  // gorjeta devolvida em estorno continua visível, como linha explicada fora da parte do salão.
+  if (resultado.taxaGorjetaEstornadaCentavos) {
+    linhas.push(['Taxa de gorjetas devolvidas em estornos (fora da parte do salão)', resultado.taxaGorjetaEstornadaCentavos]);
+  }
   for (const [rotulo, valor] of linhas) {
     const linha = document.createElement('div');
     const label = document.createElement('dt');
@@ -82,7 +84,8 @@ function renderResultado(resultado) {
     composicao.append(linha);
   }
   setText('desempenhoComposicaoNota', 'A parte do salão é o faturamento menos comissões, taxas, custos e diferenças registradas. Uma parcela negativa eleva o saldo. O resultado é anterior às despesas fixas. As taxas sobre vendas excluem gorjetas.'
-    + ' Num estorno, a taxa e o custo da venda devolvida não voltam: saem da parte do salão.');
+    + ' Num estorno, a taxa e o custo da venda devolvida não voltam: saem da parte do salão.'
+    + ' Desde a D-101 a parte do salão segue os itens estornados, a mesma base da cota-parte do contador; a taxa da gorjeta devolvida aparece à parte.');
 }
 
 function render(dados) {
@@ -95,6 +98,13 @@ function render(dados) {
   setText('desempenhoParteHoraBase', disponivel
     ? dinheiro(dados.parteSalaoServicosCentavos) + ' em serviços ÷ ' + horas(dados.minutosDisponiveis) + ' disponíveis'
     : 'Sem tempo disponível registrado no período.');
+  // D-107 (experimental): parte do salão em serviços e produtos por hora disponível, só de quem teve escala.
+  const y = dados.contribuicaoPorHoraDisponivel;
+  setText('desempenhoContribHora', y && Number.isFinite(y.centavosPorHora)
+    ? 'Experimental: ' + dinheiro(y.centavosPorHora) + ' de parte do salão (serviços e produtos) por hora disponível, em ' + y.horasDisponiveis.toString().replace('.', ',') + ' h de ' + y.profissionaisNoEscopo + ' profissional(is) com escala'
+      + (y.parteSalaoForaDoEscopoCentavos ? '. Fora da conta: ' + dinheiro(y.parteSalaoForaDoEscopoCentavos) + ' de quem não tinha escala' : '')
+      + (y.escalaEstimada ? '. Parte das datas usou a escala mais antiga conhecida' : '') + '.'
+    : '');
 
   setText('desempenhoFaturamento', dinheiro(dados.faturamentoCentavos));
   setText('desempenhoTicket', Number.isFinite(dados.ticketMedioCentavos) ? dinheiro(dados.ticketMedioCentavos) : 'Sem comandas válidas');
@@ -174,13 +184,15 @@ export function fecharDesempenho(restaurarFoco = false) {
   el('painelDesempenho').classList.add('hidden');
   el('dashboardResumo').classList.remove('hidden');
   window.scrollTo(0, posicao);
-  if (restaurarFoco) el('btnAbrirDesempenho').focus({ preventScroll: true });
+  // D-089: o atalho mora na folha Dinheiro; voltar reabre a folha com o foco no atalho.
+  if (restaurarFoco && abrirFolha('folhaDinheiro')) el('btnAbrirDesempenho').focus({ preventScroll: true });
 }
 
 export function initDesempenho() {
   const painel = el('painelDesempenho');
   el('btnAbrirDesempenho').addEventListener('click', () => {
     if (!podeVer() || state.activeTab !== 'dashboard') return;
+    fecharFolhas({ devolverFoco: false });
     posicao = window.scrollY;
     el('dashboardResumo').classList.add('hidden');
     painel.classList.remove('hidden');

@@ -2,15 +2,27 @@
 // ocupação por dia, equipe e simulador. Tudo vem calculado do servidor (GET /cockpit); a tela só
 // mostra. Sem número inventado: o que o servidor manda como null aparece como "—" com o motivo.
 // Só para quem tem painel:financeiro (receita, margem e assinaturas são dado gerencial).
+// D-089: os blocos ficam nas folhas do Painel (indicadores em Dinheiro, "Decidir agora" em Precisa de você,
+// dias em Agenda, equipe em Equipe e o simulador no Simulador); cada parte leva [data-ck-parte].
 import { api } from '../api.js';
 import { state, stateBus, sessionPode, loadWeekAgenda } from '../state.js';
 import { escapeHtml, centsToBRL, startOfWeek, todayStr, addDays, showBanner } from '../utils.js';
 import {
   atualizandoOcupacao, detalheOcupacao, minutosTxt, notaEscalaHistorica, ocupacaoPctTxt, resumoOcupacao, temOcupacaoRealizada
 } from './ocupacao.js';
+import { abrirFolha } from './painelBento.js';
+import { mesAtual, mesDoPainel } from './painelPeriodo.js';
 
 const el = id => document.getElementById(id);
 let dados = null;
+let pedido = 0; // descarta a resposta de um período que já foi trocado
+let mesPedido = null; // o Cockpit é mensal: trocar o período dentro do mesmo mês não consulta de novo
+
+// O #cockpit (indicadores do mês) e as outras partes espalhadas pelas folhas aparecem juntos.
+function mostrarPartes(mostrar) {
+  for (const parte of [el('cockpit'), ...document.querySelectorAll('[data-ck-parte]')]) parte?.classList.toggle('hidden', !mostrar);
+}
+const avisarPainel = detalhe => stateBus.dispatchEvent(new CustomEvent('cockpit:dados', { detail: detalhe }));
 
 const num = v => String(v).replace('.', ',');
 const pctTxt = v => (v === null || v === undefined ? '—' : num(v) + '%');
@@ -38,7 +50,8 @@ function renderCards(d) {
     card('Faturamento do mês', centsToBRL(f.realizadoCentavos), [
       periodoTxt(om.de, om.ate),
       f.metaCentavos ? pctTxt(f.metaPct) + ' da soma das metas cadastradas de faturamento e produtos (' + centsToBRL(f.metaCentavos) + ')' : 'Sem meta cadastrada para o mês',
-      f.projecaoCentavos !== null
+      d.mesEncerrado ? 'Mês encerrado: sem estimativa até o fim do mês.'
+      : f.projecaoCentavos !== null
         ? 'Estimativa linear: ' + centsToBRL(f.projecaoCentavos) + ' até o fim do mês. Sem intervalo de confiança calculado.'
         : 'Estimativa linear indisponível. ' + f.projecaoNota,
       f.variacaoPct !== null ? (f.variacaoPct >= 0 ? '+' : '') + pctTxt(f.variacaoPct) + ' vs. o mesmo período do mês passado' : 'Sem base no mês passado'
@@ -48,9 +61,11 @@ function renderCards(d) {
       m.taxasPctDoRecebido !== null ? 'Taxas: ' + pctTxt(m.taxasPctDoRecebido) + ' do recebido' + (m.taxasPctAnterior !== null ? ' (mês passado ' + pctTxt(m.taxasPctAnterior) + ')' : '') : null
     ]),
     // Mesmo período e mesma regra do Desempenho do salão (D-071).
+    // D-075: o preenchimento da grade aparece no próprio cartão, ao lado da ocupação realizada.
     card('Ocupação realizada', ocupacao.valor, [
       periodoTxt(om.de, om.ate),
-      ocupacao.base
+      ocupacao.base,
+      om.preenchimentoGradePct != null ? 'Preenchimento da grade: ' + ocupacaoPctTxt(om.preenchimentoGradePct) : null
     ], detalheOcupacao(om)),
     card('Recorrência', r.ativos + ' assinante(s) ativo(s)', [
       centsToBRL(r.mrrCentavos) + ' de receita recorrente nominal por mês',
@@ -180,33 +195,58 @@ async function executar(acao) {
   if (acao.destino === 'assinaturas') return irParaGestao('subtabBtnAssinantes');
   if (acao.destino === 'escalas') return irParaGestao('subtabBtnEscalas');
   if (acao.destino === 'regras') return irParaGestao('subtabBtnRegras');
-  if (acao.destino === 'financeiro') {
-    const alvo = el('dbMarginWidget');
-    const dobra = alvo && alvo.closest('details');
-    if (dobra) dobra.open = true;
-    alvo?.scrollIntoView({ block: 'start' });
-  }
+  if (acao.destino === 'financeiro') abrirFolha('folhaDinheiro', { foco: 'dbMarginWidget' });
+  if (acao.destino === 'caixa') abrirFolha('folhaCaixa');
+}
+
+// D-090: a lista única de "Precisa de você" (painelPrecisa.js) reaproveita a ação de cada alerta.
+export { executar as executarAcaoCockpit };
+
+// Sem ocupação atualizada, os alertas que dependem dela não aparecem.
+const semAlertaDeOcupacao = r => (temOcupacaoRealizada(r.ocupacao) ? r : {
+  ...r, alertas: r.alertas.filter(a => a.id !== 'gargalo_ocupacao' && !a.id.startsWith('profissional_saturado:'))
+});
+
+// D-092: mês passado no topo do Painel. Os números do mês (faturamento, margem, ocupação, recorrência, dias,
+// equipe) vêm de /cockpit?mes=; o que é de hoje (saúde, "Decidir agora", simulador e quem está na espera)
+// continua vindo do Cockpit de hoje.
+function juntarHoje(doMes, deHoje) {
+  const espera = new Map(deHoje.equipe.map(e => [e.profissionalId, e.naEspera]));
+  return {
+    ...doMes, saude: deHoje.saude, alertas: deHoje.alertas, simulador: deHoje.simulador,
+    equipe: doMes.equipe.map(e => ({ ...e, naEspera: espera.get(e.profissionalId) ?? 0 })),
+    hojeOcupacao: deHoje.ocupacao, mesEncerrado: true
+  };
 }
 
 export async function atualizarCockpit() {
   const sec = el('cockpit');
   if (!sec) return;
-  if (!state.session || !sessionPode('painel:financeiro')) { sec.classList.add('hidden'); return; }
-  sec.classList.remove('hidden');
+  const meu = ++pedido;
+  if (!state.session || !sessionPode('painel:financeiro')) { mostrarPartes(false); return; }
+  mostrarPartes(true);
   el('ckStatus').textContent = 'Calculando…';
+  const mes = mesDoPainel();
+  mesPedido = mes;
+  const doMesAtual = mes === mesAtual();
   try {
-    const resposta = await api('/cockpit');
-    if (!state.session || !sessionPode('painel:financeiro')) return;
-    const atualizada = temOcupacaoRealizada(resposta.ocupacao);
-    dados = atualizada ? resposta : {
-      ...resposta,
-      alertas: resposta.alertas.filter(a => a.id !== 'gargalo_ocupacao' && !a.id.startsWith('profissional_saturado:'))
-    };
+    const [doMes, deHoje] = await Promise.all([
+      api(doMesAtual ? '/cockpit' : '/cockpit?mes=' + encodeURIComponent(mes)),
+      doMesAtual ? null : api('/cockpit')
+    ]);
+    if (meu !== pedido || !state.session || !sessionPode('painel:financeiro')) return;
+    const resposta = doMesAtual ? doMes : juntarHoje(doMes, deHoje);
+    const atualizada = temOcupacaoRealizada(resposta.hojeOcupacao || resposta.ocupacao);
+    dados = doMesAtual ? semAlertaDeOcupacao(resposta) : { ...resposta, alertas: semAlertaDeOcupacao(deHoje).alertas };
     const [rotulo, classe] = SAUDE[dados.saude] || SAUDE.ok;
-    el('ckStatus').textContent = atualizada ? rotulo : atualizandoOcupacao;
+    // Mês passado: a saúde e os alertas são de hoje; o texto diz isso (D-092).
+    el('ckStatus').textContent = (doMesAtual ? '' : 'Hoje: ') + (atualizada ? rotulo : atualizandoOcupacao);
     el('ckStatus').className = 'ck-saude' + (atualizada ? ' ' + classe : '');
     renderCards(dados); renderAlertas(dados.alertas); renderDias(dados); renderEquipe(dados); simular();
+    avisarPainel({ dados });
   } catch (err) {
+    if (meu !== pedido) return;
+    avisarPainel({ erro: true });
     el('ckStatus').textContent = 'Não foi possível calcular agora';
     el('ckStatus').className = 'ck-saude ck-saude-atencao';
     el('ckAlertas').innerHTML = '<p class="empty-state">' + escapeHtml(err.message) + '</p>';
@@ -215,6 +255,7 @@ export async function atualizarCockpit() {
 
 export function initCockpit() {
   if (!el('cockpit')) return;
+  stateBus.addEventListener('painel:periodo', () => { if (state.activeTab === 'dashboard' && mesDoPainel() !== mesPedido) atualizarCockpit(); });
   el('ckAlertas').addEventListener('click', ev => {
     const b = ev.target.closest('[data-ck-acao]');
     if (b && dados) executar(dados.alertas[Number(b.dataset.ckAcao)].acao);
