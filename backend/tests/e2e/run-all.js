@@ -78,6 +78,7 @@ const CASOS = [
   { nome: 'painel-composicao' },
   { nome: 'painel-dinheiro' },
   { nome: 'painel-saude' },
+  { nome: 'painel-preferencias' },
   { nome: 'painel-precisa' },
   { nome: 'painel-ritmo' },
   { nome: 'painel-periodo' },

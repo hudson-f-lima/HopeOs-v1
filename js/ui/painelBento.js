@@ -6,6 +6,7 @@ import { state, stateBus, sessionPode } from '../state.js';
 import { centsToBRL, overlayDoTopo } from '../utils.js';
 import { textoDaFace } from './painelRitmo.js';
 import { atualizandoOcupacao, ocupacaoPctTxt, resumoOcupacao, temOcupacaoRealizada } from './ocupacao.js';
+import { aplicarPreferencias } from './painelPreferencias.js';
 
 const el = id => document.getElementById(id);
 
@@ -79,6 +80,7 @@ export function atualizarCartoes() {
     const folha = FOLHAS.find(f => CARTAO_DA_FOLHA[f] === id);
     if (!pode && folhaAberta(folha)) fecharFolhas();
   }
+  aplicarPreferencias(); // P6 (D-109): ordem e cartões escondidos desta pessoa neste aparelho
   renderFaces();
 }
 

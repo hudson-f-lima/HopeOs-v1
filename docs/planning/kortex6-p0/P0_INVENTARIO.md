@@ -99,7 +99,7 @@ Referências do CHANGELOG não contam como baseline: só valem os números acima
 | 4 | P3 extratos unificados (feito: D-106) (gorjeta e assinatura no analítico; `referencia_mes`; id em vez de nome) | Sim | — |
 | 5 | P4 capacidade (feito: D-107) (escala histórica pela trilha, Yield experimental) | Sim | P2 (contribuição) |
 | 6 | P5 contrato de insight no servidor (feito: D-108) | Sim | — |
-| 7 | P6 preferências por intenção | Sim (localStorage) ou migration (servidor) | decisão |
+| 7 | P6 preferências por intenção (feito: D-109, opção A) | Sim (localStorage) ou migration (servidor) | decisão |
 
 ## 5. Arquivos desta entrega e rollback (E12)
 - **Novos:**

@@ -1,5 +1,11 @@
 # Changelog
 
+## Painel do seu jeito (D-109)
+- "Personalizar o Painel", abaixo dos cartões: esconder cartões, fixar no topo e voltar ao padrão.
+- Fica guardado neste aparelho, para cada pessoa e salão. Trocar de celular ou limpar os dados do navegador volta ao padrão. Nada vai ao servidor.
+- "Precisa de você" (onde ficam os alertas urgentes) é sempre o primeiro e não pode ser escondido.
+- Esconder um cartão não tira acesso: os atalhos continuam abrindo o detalhe dele.
+- Sem migration.
 ## Alertas num formato único (D-108)
 - Os alertas do Cockpit e as oportunidades de hoje passam a sair do servidor num formato único: o que foi visto (números), o período, o impacto em R$ (só para a gestão), a urgência, a confiança, a ação, quem pode agir, até quando vale, o tema que junta repetidos e como saber se deu certo.
 - A junção de alertas repetidos passa a ser feita no servidor; a tela usa o tema que vem de lá.

@@ -180,7 +180,7 @@ test('U07 acessibilidade e redução de movimento: animações das folhas e cart
   for (const arq of ARQUIVOS_PAINEL) assert.ok(!/behavior:\s*'smooth'/.test(ler(arq)), arq);
 });
 
-test('U08 [AUSENTE] preferência persistida de intenção, fixar e resetar cartões: não existe; o localStorage guarda só 7 chaves de conveniência, nenhuma do Painel além da janela de retorno (isso é P6)', () => {
+test('U08 preferência do Painel (D-109, opção A): fixar, esconder e voltar ao padrão, guardadas no aparelho por pessoa e salão; "Precisa de você" nunca some', () => {
   const chaves = new Set();
   const varrer = dir => {
     for (const f of fs.readdirSync(path.join(RAIZ, dir), { withFileTypes: true })) {
@@ -193,15 +193,14 @@ test('U08 [AUSENTE] preferência persistida de intenção, fixar e resetar cart�
   };
   varrer('js');
   const arquivos = [...chaves].map(c => c.split(' ')[0]).filter((v, i, a) => a.indexOf(v) === i).sort();
-  assert.deepStrictEqual(arquivos, ['js/push-cliente.js', 'js/tema-inicial.js', 'js/ui/agenda.js', 'js/ui/dashboard.js', 'js/ui/desempenho.js', 'js/ui/onlineNovos.js', 'js/ui/tema.js']);
-  assert.ok([...chaves].some(c => c.includes("'hopeos.retornoDias'")), 'a única chave do Painel é a janela de retorno do piloto');
-  // Nenhum símbolo de intenção, fixar ou resetar nos arquivos do Painel.
-  for (const arq of ARQUIVOS_PAINEL) {
-    const texto = ler(arq).replace(/^\/\/.*$/gm, ''); // comentários não contam
-    assert.ok(!/\b(fixar|fixado|resetar|intencao|intenção|preferencia|preferência|pinned)\b/i.test(texto) && !/\b(reset[A-Z]\w*|pin[A-Z]\w*)\b/.test(texto), `${arq}: símbolo de preferência/intenção`);
-  }
-  // Controle negativo: o detector acha uma chave que existe (tema) e uma preferência que existe fora do Painel (zoom da agenda).
-  assert.ok([...chaves].some(c => c.startsWith('js/ui/tema.js')) && [...chaves].some(c => c.includes("'hopeos.agenda.zoom'")));
+  // D-109: entrou js/ui/painelPreferencias.js; nada vai ao servidor (opção A do dono).
+  assert.deepStrictEqual(arquivos, ['js/push-cliente.js', 'js/tema-inicial.js', 'js/ui/agenda.js', 'js/ui/dashboard.js', 'js/ui/desempenho.js', 'js/ui/onlineNovos.js', 'js/ui/painelPreferencias.js', 'js/ui/tema.js']);
+  const pref = ler('js/ui/painelPreferencias.js');
+  assert.ok(/hopeos\.painel\.preferencias\.v1:\$\{s\.empresa_id \|\| ''\}:\$\{s\.user_id\}/.test(pref), 'chave por salão e pessoa');
+  assert.ok(/const SEMPRE = 'bentoPrecisa'/.test(pref) && /ocultos\.filter\(id => id !== SEMPRE\)/.test(pref), '"Precisa de você" nunca entra nos escondidos');
+  assert.ok(!/\bapi\(/.test(pref), 'nenhuma chamada ao servidor');
+  // Controle negativo: a ordem com preferências põe o Precisa primeiro mesmo se alguém tentar fixar outro antes.
+  assert.ok(/return \[SEMPRE\]\.filter/.test(pref));
 });
 
 test('U09 [INCONSISTENTE] "última sincronização": só existe um selo com a hora do último carregamento da ocupação e da retenção; sem rótulo, sem estado offline, sem cobrir Cockpit, caixa e ritmo; o service worker nunca guarda /api', () => {
