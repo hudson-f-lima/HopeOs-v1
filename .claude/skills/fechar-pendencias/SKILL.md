@@ -39,7 +39,7 @@ Uma prioridade por vez. Se duas são LIVRES e independentes, podem ir em PRs sep
 ## 5. Pontos de conflito entre PRs paralelos (já pagos)
 | Arquivo | Como evitar |
 |---|---|
-| `service-worker.js` `CACHE_NAME` | Cada PR põe um nome próprio. No conflito, fica o do PR que entra por último, com o número maior |
+| `apps/business/service-worker.js` `CACHE_NAME` | Cada PR põe um nome próprio. No conflito, fica o do PR que entra por último, com o número maior; regenerar a projeção com `npm run compat:sync` |
 | `docs/DECISIONS.md` | Acrescentar a decisão no fim. No conflito, mantenha as duas |
 | `CHANGELOG.md`, `docs/PROJECT_STATE.md` | Linha própria por PR. No conflito, mantenha as duas |
 | `backend/tests/e2e/run-all.js` `CASOS` | Um caso por linha. No conflito, mantenha os dois roteiros (lição dos PRs #60/#61) |
@@ -49,11 +49,10 @@ Resolva com merge da main no ramo, nunca com rebase ou force-push em ramo de out
 
 ## 6. Gates antes de cada push
 ```
-cd backend && API_ACCESS_TOKEN=ci-dummy-token SUPABASE_URL=https://example.invalid SUPABASE_SECRET_KEY=ci-dummy-key npm run -s test:offline
-cd .. && bash supabase/tests/check_migrations.sh
-pkill -f static-server.py; pkill -f dev-memory-api.js; NODE_PATH=$(npm root -g) node backend/tests/e2e/run-all.js
+npm test
+npm run test:e2e
 ```
-`API_ACCESS_TOKEN=x` quebra o RT-10. Use os valores do CI.
+O gate raiz isola o ambiente e inclui a trava de migrations. Use `TESTING.md` para os gates SQL e tenant; nunca apontar integração para produção. Pare apenas servidores desta tarefa pelo PID; não use `pkill -f` global.
 
 ## 7. Nunca sem ordem explícita
 - Merge na `main`. Ele publica Render, Pages e migrations em produção (D-010).

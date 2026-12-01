@@ -8,6 +8,7 @@ description: Como trabalhar no HOPE OS / KortexOS sem violar as regras do projet
 ## 1. Antes de mexer
 1. Ler `AGENTS.md` → `CLAUDE.md` → `docs/INDEX.md` → `docs/PROJECT_STATE.md`. Estado e handoff vivem **só** no `PROJECT_STATE.md`.
 2. Conferir em `docs/DECISIONS.md` se a mudança já tem decisão (D-00x). Feature nova sem decisão registrada = parar e registrar a autorização do Platform Owner primeiro (ver D-006).
+3. Fontes autorais da PWA: `apps/business/`, `apps/client/` e `packages/shared/` (D-112). A raiz pública é projeção gerada: editar a fonte, atualizar `scripts/public-assets.json` se houver novo asset e executar `npm run compat:sync`. Não editar a projeção diretamente. Consulte `ARCHITECTURE.md` e `TESTING.md`.
 
 ## 2. Bloqueios que nenhuma autonomia genérica libera
 Exigem autorização **explícita e específica** do Platform Owner:
@@ -23,32 +24,33 @@ Rota nova de negócio: `authorize('<ação>')` de `src/auth/rbac.js` (o identity
 ## 3. Gates
 | Gate | Comando | Precisa |
 |---|---|---|
-| Offline (CI) | em `backend/`: `API_ACCESS_TOKEN=x SUPABASE_URL=https://example.invalid SUPABASE_SECRET_KEY=x npm run test:offline` | nada |
+| Gate local (CI) | na raiz: `npm test` | `npm run setup`; Node da `.node-version`; sem credenciais reais |
 | Trava de migrations (CI) | `supabase/tests/check_migrations.sh` | nenhum |
 | Migrations + SQL (CI) | `PGHOST=... PGPORT=... PGUSER=postgres supabase/tests/run.sh` (shim Supabase, 001–030, `gate_*.sql`, concorrência da agenda, do estorno, do atendimento e do link público, controles negativos da 009, rollback) | Postgres 16 limpo |
-| Integrado | em `backend/`: `npm run test:gate` | `.env` com Supabase real (com 007) + `data/*.json` (PII, não versionado) |
-| Uma suíte | `node tests/<nome>.test.js` | ver acima |
+| Integração tenant | na raiz: `npm run test:integration` | Supabase local descartável e autorização de escrita; variáveis e guard em `TESTING.md`; nunca produção |
+| Uma suíte | em `backend/`: `node tests/<nome>.test.js` | ambiente da suíte; ver `TESTING.md` |
 
 - O CI (`.github/workflows/ci.yml`) roda três jobs: gates offline, E2E da PWA e migrations + gates SQL. Nunca declarar "gate verde" citando o integrado sem tê-lo rodado; registrar como DESCONHECIDO.
 - Teste novo puro → entra em `test:offline` **e** em `test:gate`. Teste de banco → `supabase/tests/gate_*.sql` (transação com rollback no fim).
+- Os dois scripts acima são de `backend/package.json`; `npm run test:inventory` na raiz detecta órfãos. O antigo `backend test:gate` é agregado histórico, inclui integração externa e não é o comando local padrão. Finance/Product usam catálogo sintético versionado.
 - Datas em teste: nunca depender de `new Date()` contra fixture com data fixa (o insights-gate quebrou assim). Injetar "agora".
 - Postgres local na sessão: `initdb`/`pg_ctl` de `/usr/lib/postgresql/16/bin` como usuário `postgres` em `/var/tmp/...` (o scratchpad não é acessível a esse usuário).
 - Prove que o teste pega a regressão: mutação (remover a regra) ou controle negativo (ex.: concorrência sem o lock grava 2).
 
 ## 4. E2E da PWA sem Supabase
 ```bash
-node backend/scripts/dev-memory-api.js &               # API real + banco e Supabase Auth em memória
-python3 -m http.server 5599 --bind 127.0.0.1 &          # na raiz do repo
+npm run dev:api                                       # terminal 1: API real + banco e Supabase Auth em memória
+npm run dev:web                                       # terminal 2: build e servidor com CSP sobre dist/legacy
 # abrir: http://127.0.0.1:5599/index.html?apiBase=http://127.0.0.1:3399/api
 # logins (senha dev12345): admin@dev.local, recepcao@dev.local, profissional@dev.local, novo@dev.local (sem vínculo)
 # modo legado: acrescentar &apiToken=dev
 ```
-- **Jeito oficial:** `NODE_PATH=$(npm root -g) node backend/tests/e2e/run-all.js [nomes...]` sobe um servidor estático com a CSP de produção e uma API de memória nova por roteiro (42 roteiros; sem nomes roda todos; as portas 5599 e 3399 precisam estar livres: `pkill -f static-server.py; pkill -f dev-memory-api.js`). Para ir a Gestão ou à Conta num teste novo, use `backend/tests/e2e/navegacao.js` (D-061).
+- **Jeito oficial:** `npm run test:e2e -- [nomes...]` constrói os artefatos e sobe servidor com CSP e API de memória nova por roteiro; sem nomes roda todos. Lista em `CASOS` de `backend/tests/e2e/run-all.js`. Portas 5599/3399 livres; o smoke monorepo usa também 5601/5602. Não matar processos de outra tarefa. Para ir a Gestão ou à Conta num teste novo, use `backend/tests/e2e/navegacao.js` (D-061).
 - Roteiro isolado, com a API recém-iniciada: `NODE_PATH=$(npm root -g) node backend/tests/e2e/<nome>.e2e.js`.
 - Links de convite/recuperação do dev aparecem no console da API e em `GET /__links`; estado em `GET /__db/<tabela>`.
-- Playwright: Chromium em `/opt/pw-browsers`; não rodar `playwright install`.
+- Playwright/Chromium: usar instalação disponível e configuração descrita em `TESTING.md`; os caminhos dependem do executor.
 - Autocomplete (`FuzzyField`): `page.locator('#<input> ~ div [data-value]').first().click()` — teclado não seleciona. Avisos de sucesso são toast (ler `body`, não `#banner`).
-- Mudou JS/CSS da PWA → subir `CACHE_NAME` em `service-worker.js` (e listar arquivo novo em `SHELL_ASSETS`).
+- Mudou JS/CSS da PWA → subir `CACHE_NAME` em `apps/business/service-worker.js` (e listar arquivo novo em `SHELL_ASSETS`), depois `npm run compat:sync`. Preservar o filtro de caches próprios e o escopo existente.
 - Parar servidores pelo PID lendo `/proc/*/cmdline` num script; `pkill -f`/`pgrep -f` com padrão presente na própria linha de comando mata o shell.
 
 ## 5. Classificação e entrega

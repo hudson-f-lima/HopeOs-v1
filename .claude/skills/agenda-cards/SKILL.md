@@ -1,6 +1,6 @@
 ---
 name: agenda-cards
-description: Regras aprovadas pelo Platform Owner para a grade do dia, os cards e o arrastar e soltar da agenda do HOPE OS (projeto dos cards, etapas 1–3) — o que o card mostra por altura, ícones permitidos e de onde vêm os dados, cor do serviço, situação no canto, concluído e pago, arraste com prévia, conflito, desfazer e teclado. Use ao mexer em js/ui/agenda.js, nos estilos .ag-block/.agx-*, no E2E da agenda ou quando o usuário falar em "cards", "card da agenda", "arrastar", "grade" ou "selo fora".
+description: Regras aprovadas pelo Platform Owner para a grade do dia, os cards e o arrastar e soltar da agenda do HOPE OS (projeto dos cards, etapas 1–3) — o que o card mostra por altura, ícones permitidos e de onde vêm os dados, cor do serviço, situação no canto, concluído e pago, arraste com prévia, conflito, desfazer e teclado. Use ao mexer em apps/business/js/ui/agenda.js, nos estilos .ag-block/.agx-*, no E2E da agenda ou quando o usuário falar em "cards", "card da agenda", "arrastar", "grade" ou "selo fora".
 ---
 
 # Cards da agenda — HOPE OS
@@ -78,7 +78,7 @@ Regras:
 - Todo texto do servidor passa por `escapeHtml`.
 
 ## Cor
-- Hoje a cor é adivinhada pelo nome (`SERVICE_COLORS` em `js/ui/agenda.js`). A etapa 2 pode trocar só a **forma**: suave = fundo claro, texto escuro, borda esquerda forte. Isso vale no claro e no escuro.
+- Hoje a cor é adivinhada pelo nome (`SERVICE_COLORS` em `apps/business/js/ui/agenda.js`). A etapa 2 pode trocar só a **forma**: suave = fundo claro, texto escuro, borda esquerda forte. Isso vale no claro e no escuro.
 - Serviço sem palavra conhecida deve receber uma cor distinta e estável (hash do id). Isso não precisa de migration.
 - Contraste mínimo AA do texto no fundo, nos dois temas. Meça; não estime.
 

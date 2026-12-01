@@ -5,6 +5,7 @@
 - As fontes da PWA do salão e do app Cliente passam para `apps/business/` e `apps/client/`. Os módulos públicos compartilhados ficam em `packages/shared/`.
 - O build gera `dist/business`, `dist/client` e `dist/legacy`. A raiz recebe uma projeção gerada para preservar os caminhos do Pages legado. O Blueprint do Render prepara a publicação de `dist/legacy`.
 - A raiz do repo ganha instalação reproduzível e gate local com inventário de testes, conferência da projeção e catálogo sintético para finance e product. O smoke `monorepo` cobre a publicação em origens distintas.
+- Guias e skills ativas apontam para as fontes canônicas e os novos comandos; handoff e backlog permanecem centralizados em `docs/PROJECT_STATE.md`.
 - A alteração é de repositório, sem migration, alteração nos 52 arquivos de engines ou publicação realizada nesta entrega. [Decisão D-112](docs/DECISIONS.md#d-112--m26-fundação-reproduzível-e-transição-modular-dos-apps-sem-migration) · [Handoff](HANDOFF.md)
 
 ## Painel do seu jeito (D-109)
