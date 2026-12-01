@@ -148,7 +148,7 @@ test('O05 sem horário: exclui quem tem horário de hoje em diante (cancelado n�
 });
 
 test('O06 entradas vazias: duas listas vazias, sem estourar', () => {
-  assert.deepEqual(computeOportunidadesHoje({ hoje: HOJE }), { hoje: HOJE, recompra: [], semHorario: [] });
+  assert.deepEqual(computeOportunidadesHoje({ hoje: HOJE }), { hoje: HOJE, recompra: [], semHorario: [], insights: [] });
 });
 
 // ---------------------------------------------------------------- rota (RBAC, tenant, valores, contato)
@@ -234,7 +234,14 @@ test('O07 rota: recepção vê o operacional e o WhatsApp, sem preço nem soma; 
   semearRota();
   const r = await consultar('recepcao', `?empresa_id=${outraEmpresa}&financeiro=true`);
   assert.equal(r.status, 200);
-  assert.deepEqual(r.data, {
+  // P5 (D-108): o contrato único vem ao lado; para a recepção, sem chave de valor nenhuma.
+  const { insights, ...semInsights } = r.data;
+  assert.deepEqual(insights.map(i => [i.id, i.tipo, i.acao.tipo, i.urgencia.nivel, i.confianca.nivel]), [
+    ['chamar:r-carla@' + HOJE, 'chamar', 'contato', 'media', 'media'],
+    ['recompra:r-ana:r-shampoo@' + HOJE, 'recompra', 'navegar', 'info', 'alta']
+  ]);
+  assert.ok(!/centavos|preco|valor180/i.test(JSON.stringify(insights)), 'sem valor para a recepção');
+  assert.deepEqual(semInsights, {
     hoje: HOJE,
     recompra: [{
       clienteId: 'r-ana', clienteNome: 'Ana', horario: '09:00', profissionalId: 'r-paula', profissionalNome: 'Paula',

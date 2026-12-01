@@ -420,7 +420,9 @@ test('M08 campos financeiros (lista e controle negativo): gestor, admin e recep�
   const retencaoExtra = ['.assinaturaCandidatos', '.assinaturaCandidatos[].clienteId', '.assinaturaCandidatos[].gastoMensalMedioCentavos', '.assinaturaCandidatos[].nome', '.assinaturaCandidatos[].visitas180d',
     '.quemChamar[].prioridade', '.quemChamar[].valor180dCentavos',
     '.segmentos', '.segmentos[].label', '.segmentos[].n', '.segmentos[].nome', '.segmentos[].valor180dCentavos'];
-  const oportunidadesExtra = ['.estimativa', '.recompra[].precoAtualCentavos', '.semHorario[].prioridade', '.semHorario[].valor180dCentavos', '.somaEstimadaCentavos'];
+  // D-108: o contrato único traz o impacto em R$ (centavos, base e se é estimativa) só com painel:financeiro.
+  const oportunidadesExtra = ['.estimativa', '.insights[].impacto.base', '.insights[].impacto.centavos', '.insights[].impacto.estimativa',
+    '.recompra[].precoAtualCentavos', '.semHorario[].prioridade', '.semHorario[].valor180dCentavos', '.somaEstimadaCentavos'];
   for (const papel of ['gestor', 'admin', 'recepcaoFin']) {
     assert.deepStrictEqual(await so('/insights/retention', papel), retencaoExtra, `retention ${papel}`);
     assert.deepStrictEqual(await so('/insights/oportunidades', papel), oportunidadesExtra, `oportunidades ${papel}`);

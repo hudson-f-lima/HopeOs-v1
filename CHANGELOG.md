@@ -1,5 +1,10 @@
 # Changelog
 
+## Alertas num formato único (D-108)
+- Os alertas do Cockpit e as oportunidades de hoje passam a sair do servidor num formato único: o que foi visto (números), o período, o impacto em R$ (só para a gestão), a urgência, a confiança, a ação, quem pode agir, até quando vale, o tema que junta repetidos e como saber se deu certo.
+- A junção de alertas repetidos passa a ser feita no servidor; a tela usa o tema que vem de lá.
+- Nada é executado sozinho: toda ação só leva a pessoa para a tela certa ou abre o WhatsApp pelo clique.
+- A tela não muda. Sem migration.
 ## Ocupação de meses passados com a escala da época (D-107)
 - A ocupação de datas passadas (Painel, Cockpit, Desempenho do salão) passa a usar a escala que valia naquela data, reconstruída pelo histórico de trocas de escala que o sistema já grava. Antes, a escala de hoje era aplicada ao passado: trocar a escala mudava a ocupação de meses já fechados.
 - O aviso "a escala atual foi aplicada às datas passadas" só aparece quando alguma data é anterior ao histórico de escalas.

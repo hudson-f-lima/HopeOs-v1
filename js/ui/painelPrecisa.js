@@ -94,7 +94,7 @@ function itemDoPainel(p, ordem) {
 
 function itemDoCockpit(a, ordem) {
   return {
-    origem: 'cockpit', ordem, tema: temaDoAlerta(a.id), id: a.id,
+    origem: 'cockpit', ordem, tema: a.tema || temaDoAlerta(a.id), id: a.id, // D-108: tema do servidor; o mapa local é reserva
     nivel: NIVEIS.includes(a.nivel) ? a.nivel : 'info',
     impactoCentavos: ehNumero(a.impactoCentavos) && a.impactoCentavos > 0 ? a.impactoCentavos : null,
     titulo: a.titulo, porque: a.porque,
