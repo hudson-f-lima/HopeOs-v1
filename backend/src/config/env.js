@@ -72,7 +72,7 @@ const env = {
   LEMBRETES_INTERVALO_MS: process.env.LEMBRETES_INTERVALO_MS ? Number(process.env.LEMBRETES_INTERVALO_MS) : 60000,
   WHATSAPP_ENABLED: process.env.WHATSAPP_ENABLED || '',
   SMS_ENABLED: process.env.SMS_ENABLED || '',
-  PUBLIC_BOOKING_AVISO_VERSAO: process.env.PUBLIC_BOOKING_AVISO_VERSAO || 'modelo-2026-11',
+  PUBLIC_BOOKING_AVISO_VERSAO: process.env.PUBLIC_BOOKING_AVISO_VERSAO || '2026-12-01',
   CORS_ORIGIN: splitCsv(process.env.CORS_ORIGIN || 'null,http://localhost:5173,http://127.0.0.1:5500')
 };
 

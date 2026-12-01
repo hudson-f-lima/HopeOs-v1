@@ -1,7 +1,7 @@
 # PROJECT STATE — KortexOS / HOPE OS
 
-**Atualizado:** 2026-12-01 · implementação M26 (D-112), branch `feat/monorepo-waves-00-01`, base `51e6804` após merge do PR #67. Produção permanece identificada separadamente abaixo. **Fonte canônica do estado operacional.**
-Este arquivo guarda o estado, as pendências e o handoff do ciclo atual. A cronologia das decisões (D-001 a D-112) está em [`DECISIONS.md`](DECISIONS.md); o histórico de entregas, em [`../CHANGELOG.md`](../CHANGELOG.md).
+**Atualizado:** 2026-12-01 · base `9b8993a` (PR #116 mesclado, D-112) + D-113 (branch `feat/d113-privacidade-integracoes`). Produção permanece identificada separadamente abaixo. **Fonte canônica do estado operacional.**
+Este arquivo guarda o estado, as pendências e o handoff do ciclo atual. A cronologia das decisões (D-001 a D-113) está em [`DECISIONS.md`](DECISIONS.md); o histórico de entregas, em [`../CHANGELOG.md`](../CHANGELOG.md).
 
 ## 1. Identificação e produção (conferido em 2026-11-23, só leitura)
 
@@ -18,7 +18,7 @@ Este arquivo guarda o estado, as pendências e o handoff do ciclo atual. A crono
 - **Fundação física:** `supabase/migrations/001–030`, todas aplicadas em produção (rollbacks 007–030). **031+ não autorizada.** Merge na `main` aplica migrations em produção (D-010); toda migration exige linha em `supabase/migrations.lock` e decisão em `DECISIONS.md`. A lista de qual decisão autorizou cada migration está em [`../CLAUDE.md`](../CLAUDE.md).
 - **Não misturar:** o projeto `kortex-os-v2-staging` (`hyzoocmmtmjlgdyifwhu`) é de OUTRO projeto. Nunca aplicar migrations, SQL ou configuração do HOPE OS nele (Platform Owner, 2026-10-16).
 - **V1.5 e escala global:** BLOQUEADAS. Não avançar com P0 aberto.
-- **Agendamento pelo link público:** vem **desligado** (`PUBLIC_BOOKING_LINKS` ausente no `render.yaml`). Ligar exige aviso de privacidade do cliente aprovado, dados do salão no aviso e Red Team com o link ligado (D-014, D-037).
+- **Agendamento pelo link público:** vem **desligado** (`online_ativo = false`, `PUBLIC_BOOKING_LINKS` ausente no `render.yaml`). Aviso de privacidade operacional aprovado pelo Platform Owner na versão `2026-12-01` (D-113, risco aceito sem parecer jurídico no piloto); ligar em produção continua exigindo dados reais do salão na tela *Gestão → Link online* e Red Team com o link ligado (D-014, D-037, `RED_TEAM_2026-11-16_PRODUCAO_C1.md` §4).
 
 ## 2. Estado confirmado
 
@@ -54,6 +54,8 @@ Este arquivo guarda o estado, as pendências e o handoff do ciclo atual. A crono
 | Backup automático em produção | **AUSENTE**: ferramentas e teste de restauração existem (D-021); a rotina diária foi adiada pelo dono | `RUNBOOK_BACKUP.md` |
 
 ## 3. Entregas recentes (detalhe em `DECISIONS.md`)
+- **D-113 (01/12, branch `feat/d113-privacidade-integracoes`, sem migration):** aviso de privacidade do agendamento online aprovado como modelo operacional de piloto (`2026-12-01` em `PUBLIC_BOOKING_AVISO_VERSAO`, 24 meses sem movimento, resposta em até 15 dias, nuvem Supabase/Render e Web Push opcional da D-041; dados do controlador vêm só do banco `016`); `docs/planning/INTEGRACOES_FUTURAS.md` atualizado com arquitetura desacoplada por Portas & Adaptadores (Asaas como 1º gateway B2C + notas oficiais v3, WhatsApp/SMS sobre `canais.js`, NFS-e, e-mail/OTP, SaaS B2B, outbox e calendário/ERP). Link público segue bloqueado em produção até Red Team "Link Ligado".
+- **D-112 (01/12, PR #116 mesclado em `9b8993a`, sem migration):** Ondas 00 e 01 do monorepo modular (`apps/business`, `apps/client`, `packages/shared`, ponte legada checada por bytes/conjunto e 73/73 E2E verdes no CI pós-merge). Validação em aparelho instalado e produção segue pendente.
 - **D-109 (01/12, PR #114, sem migration):** P6 preferências por intenção, opção A do dono (no aparelho). `js/ui/painelPreferencias.js`: esconder, fixar no topo e voltar ao padrão; `localStorage` por salão e pessoa; "Precisa de você" sempre primeiro e nunca escondido; esconder não tira acesso. E2E `painel-preferencias`. **Com a D-109, o roadmap da P0 (itens 0 a 7) está entregue**; o que ficou de fora de cada item está na decisão dele (D-102 a D-109).
 - **D-108 (01/12, PR #113, sem migration):** P5 contrato único de insight. `contratoInsight.js` (adaptador sobre os motores existentes): `/cockpit.insights` e `oportunidades.insights` (em `/insights/oportunidades` e `/painel/resumo`) com os 11 campos (id por ocorrência, evidência estruturada, recorte, impacto, urgência, confiança declarada, ação só de navegação/contato, autorização, validade, deduplicação, métrica de sucesso); deduplicação no servidor; tema do alerta vindo do servidor. **E08 da P0: resolvido pela D-108**, exceto o registro de execução e a medição de sucesso (exigem tabela) e as pendências do Painel (caixa, confirmar, chamar), que seguem montadas no cliente.
 - **D-107 (30/11, PR #112, sem migration):** P4 capacidade. Escala histórica pela trilha `disponibilidade_eventos` (`escalaHistorica.js`: desfaz os `semanal_definir` posteriores à data) na ocupação de `/insights/occupancy`, `/cockpit` e `/cockpit/desempenho`; `capacidadeHistoricaEstimada` vira cobertura real (`coberturaEscala`); `contribuicaoPorHoraDisponivel` experimental no Desempenho, com o mesmo escopo nos dois lados. **I-04 (escala histórica), I-06 (escopo) e C08 (Capacity Yield) da P0: resolvidos pela D-107.** Fica: renomear `ocupacaoPct` (I-03), dia corrente inteiro (I-05), simulador por minuto realizado (I-07).
