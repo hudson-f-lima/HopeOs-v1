@@ -3,7 +3,7 @@
 Para quem escreve código neste repositório (Claude Code, Codex/GPT, Cursor, Copilot). Leia **antes**, nesta ordem: `AGENTS.md`, `CLAUDE.md`, `docs/INDEX.md`, `docs/PROJECT_STATE.md`. Este guia não guarda estado; o estado vive só no `PROJECT_STATE.md`. Atualizado em 2026-11-23.
 
 ## Stack e estrutura
-- **Backend:** Node 22 + Express (`backend/src/`). **Banco:** Supabase Postgres (`supabase/migrations/001–027`). **App:** PWA em JavaScript puro (`index.html`, `js/`, `css/`, `service-worker.js` na raiz). Sem framework, sem build.
+- **Backend:** Node 22 + Express (`backend/src/`). **Banco:** Supabase Postgres (`supabase/migrations/001–030`). **App:** PWA em JavaScript puro (`index.html`, `js/`, `css/`, `service-worker.js` na raiz). Sem framework, sem build.
 - **Regra-mãe:** o backend é a fonte de verdade para dinheiro, comissão, estoque, agenda e ledger. O frontend nunca calcula taxa, comissão, gorjeta ou líquido: pede prévia ao backend.
 - **Produção:** API no Render, PWA no GitHub Pages, banco `hopeos-v1`. **Merge na `main` aplica `supabase/migrations` em produção** (D-010) e publica a API.
 
@@ -19,7 +19,7 @@ API_ACCESS_TOKEN=x SUPABASE_URL=https://example.invalid SUPABASE_SECRET_KEY=x np
 pkill -f static-server.py; pkill -f dev-memory-api.js
 NODE_PATH=$(npm root -g) node backend/tests/e2e/run-all.js [nomes...]   # sem nomes = todos
 
-# 3. Migrations + gates SQL (Postgres 16 limpo; roda 001–027, gates, concorrência e rollback):
+# 3. Migrations + gates SQL (Postgres 16 limpo; roda 001–030, gates, concorrência e rollback):
 su postgres -c "cd <repo> && WITH_ROLLBACK=1 supabase/tests/run.sh"
 bash supabase/tests/check_migrations.sh     # trava: lock confere, nada editado ou não autorizado
 ```
@@ -44,8 +44,8 @@ bash supabase/tests/check_migrations.sh     # trava: lock confere, nada editado 
 ## Onde NÃO mexer
 | Área | Motivo |
 |---|---|
-| `supabase/migrations/001–027` | Aplicadas em produção. O CI reprova arquivo editado ou apagado |
-| Migration **028+** | Só com autorização do Platform Owner registrada em `docs/DECISIONS.md`, linha em `supabase/migrations.lock` e decisão própria |
+| `supabase/migrations/001–030` | Aplicadas em produção. O CI reprova arquivo editado ou apagado |
+| Migration **031+** | Só com autorização do Platform Owner registrada em `docs/DECISIONS.md`, linha em `supabase/migrations.lock` e decisão própria |
 | Cálculo financeiro no frontend | Regra-mãe: backend é a verdade |
 | `service_role` / `SUPABASE_SECRET_KEY` no frontend | Nunca |
 | `empresa_id` vindo de body ou query | O tenant vem só de `req.auth.empresa_id` |
@@ -75,4 +75,4 @@ bash supabase/tests/check_migrations.sh     # trava: lock confere, nada editado 
 `PORT` (padrão 3333), `NODE_ENV`, `APP_TIMEZONE`, `APP_PUBLIC_URL`, `CORS_ORIGIN`, `SUPABASE_URL`, `SUPABASE_SECRET_KEY` (ou `SUPABASE_SERVICE_ROLE_KEY`), `SUPABASE_PUBLISHABLE_KEY`, `DEFAULT_EMPRESA_ID`, `API_ACCESS_TOKEN` e `LEGACY_TOKEN_AUTH_ENABLED` (legado, **desligado em produção**), `AUTH_*_ENABLED` (login social, link e código: desligados até prova externa), `PUBLIC_BOOKING_*` (agendamento pelo link: ausente = desligado), `VAPID_*` (lembrete por push), `WHATSAPP_ENABLED`, `SMS_ENABLED`. A lista completa e os padrões estão em `backend/src/config/env.js`.
 
 ## O que está bloqueado hoje (ver `PROJECT_STATE.md` §1 e §6)
-V1.5 e escala global; migration 028+ sem autorização; multi-tenant declarado seguro sem Red Team em produção; WhatsApp/SMS automáticos, Pix, cashback e NFS-e (dependem de fornecedor, contador e jurídico); comandas abertas persistentes (D-057); rede de unidades com CNPJ por unidade (D-073; desde já, tabela nova de operação prevê `unidade_id`); ligar o agendamento pelo link público sem aviso de privacidade aprovado e Red Team.
+V1.5 e escala global; migration 031+ sem autorização; multi-tenant declarado seguro sem Red Team em produção; WhatsApp/SMS automáticos, Pix, cashback e NFS-e (dependem de fornecedor, contador e jurídico); comandas abertas persistentes (D-057); rede de unidades com CNPJ por unidade (D-073; desde já, tabela nova de operação prevê `unidade_id`); ligar o agendamento pelo link público sem aviso de privacidade aprovado e Red Team.
