@@ -35,6 +35,7 @@ SQL dentro destes documentos é **DRAFT ONLY**: o schema real está em `supabase
 
 | Documento | Situação em 2026-12-01 |
 |---|---|
+| [`planning/APP_CLIENTE_ARQUITETURA.md`](planning/APP_CLIENTE_ARQUITETURA.md) | Proposta de produto de 25/11, revisada em 01/12 (D-111): organograma, contratos e protótipo simulado; integrações futuras não implementadas nem habilitadas por este documento |
 | [`planning/kortex6-p0/P0_INVENTARIO.md`](planning/kortex6-p0/P0_INVENTARIO.md) | KortexOS 6.0, fase P0 (29/11): baseline, inventário com evidência, 119 testes de caracterização, decisões bloqueantes do dono e roadmap reavaliado. **Roadmap itens 0 a 7 entregues (D-100 a D-109, 01/12)**; o inventário guarda o que cada decisão deixou de fora |
 | [`planning/PAINEL_RADAR_PACE_ANALISE.md`](planning/PAINEL_RADAR_PACE_ANALISE.md) | Painel por intenção e referências "Radar & Pace" (29/11): situação real, Red Team e especificação aprovada das D-089 a D-095 (implementadas) |
 | [`planning/AGENDA_CARDS_ETAPA4.md`](planning/AGENDA_CARDS_ETAPA4.md) | Cards etapa 4 (26/11): legenda, estrelas, "$" do pago, alças de cima e de baixo, passo do arraste; ideias de baixo esforço cognitivo; decisões do dono pendentes |
