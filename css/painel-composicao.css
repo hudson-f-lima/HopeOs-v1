@@ -85,3 +85,15 @@
 .saude-cascata .saude-deducao b{color:var(--text-secondary);}
 .saude-indisp{font-style:italic;font-weight:600;color:var(--text-secondary);}
 .saude-prov{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;font-size:11px;font-weight:700;color:var(--text-secondary);border:1px solid var(--border);vertical-align:middle;}
+
+/* P6 (D-109): preferências do Painel. Escondido pela preferência ≠ escondido pela permissão (.hidden). */
+.bento-card.bento-oculto{display:none!important;}
+.personalizar{margin:12px 0 4px;}
+.personalizar #btnPersonalizarPainel{min-height:44px;}
+.personalizar-painel{margin-top:8px;padding:12px;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--bg-surface);}
+.personalizar-painel h3{margin:0 0 4px;font-size:15px;}
+.personalizar-lista{list-style:none;margin:8px 0 12px;padding:0;}
+.personalizar-linha{display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;min-height:44px;padding:6px 0;border-top:1px solid var(--border-light);}
+.personalizar-linha:first-child{border-top:0;}
+.personalizar-nome{flex:1 1 100%;font-weight:600;}
+.personalizar-linha label{display:inline-flex;align-items:center;gap:6px;min-height:44px;font-size:14px;}

@@ -425,6 +425,17 @@
           <span class="bento-linha">Converter avulsos, preencher horas livres e reduzir faltas.</span>
         </button>
       </div>
+      <!-- P6 (D-109): preferências do Painel guardadas neste aparelho (fixar, esconder, voltar ao padrão). -->
+      <div class="personalizar">
+        <button type="button" class="btn-link" id="btnPersonalizarPainel" aria-expanded="false" aria-controls="painelPersonalizar">Personalizar o Painel</button>
+        <section class="personalizar-painel hidden" id="painelPersonalizar" aria-labelledby="personalizarTitulo">
+          <h3 id="personalizarTitulo">Seus cartões</h3>
+          <p class="body-sm text-tertiary">Fica guardado neste aparelho. "Precisa de você" e os alertas urgentes sempre aparecem.</p>
+          <ul class="personalizar-lista" id="personalizarLista"></ul>
+          <button type="button" class="btn btn-secondary" id="btnRestaurarPainel">Voltar ao padrão</button>
+          <p class="body-sm" id="personalizarMsg" role="status"></p>
+        </section>
+      </div>
 
       <div class="dashboard-status" id="dashboardInsightsStatus"></div>
       </div>
