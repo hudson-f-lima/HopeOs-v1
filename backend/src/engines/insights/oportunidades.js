@@ -155,15 +155,23 @@ function computeOportunidadesHoje({
       ...(financeiro ? { valor180dCentavos: q.valor180dCentavos ?? null, prioridade: q.prioridade ?? null } : {})
     }));
 
+  // P5 (D-108): as mesmas oportunidades no contrato único de insight, deduplicadas no servidor.
+  const insights = deduplicar([
+    ...recompra.map(r => daRecompra(r, { hoje, financeiro })),
+    ...semHorario.map(c => doSemHorario(c, { hoje, financeiro, contato }))
+  ]);
   return {
     hoje,
     recompra,
     semHorario,
+    insights,
     ...(financeiro ? {
       somaEstimadaCentavos: recompra.reduce((s, r) => s + (r.precoAtualCentavos || 0), 0),
       estimativa: true
     } : {})
   };
 }
+
+const { daRecompra, doSemHorario, deduplicar } = require('./contratoInsight');
 
 module.exports = { computeOportunidadesHoje, comprasPorClienteProduto, intervaloDoSalaoPorProduto, MIN_CLIENTES_SALAO };

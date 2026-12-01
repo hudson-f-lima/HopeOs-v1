@@ -6,6 +6,7 @@
 //   - alerta só aparece quando a regra dispara (nada de "operação estável" para completar a lista);
 //   - "impacto" é sempre uma estimativa rotulada, com a conta explicada em `porque`.
 const occupancy = require('./occupancy');
+const { doAlerta, deduplicar, temaDoAlerta } = require('./contratoInsight');
 const { financeiroDoIntervalo, metaDoSalao, ocupacaoPorProfissionalDia, somarOcupacao } = require('./metricasPeriodo');
 const { intersecao } = require('../DisponibilidadeEngine');
 const { situacao } = require('../AssinaturaCicloEngine');
@@ -176,7 +177,9 @@ function computeCockpit(input) {
       porque: (pior.tarde ? `Média das últimas 4 semanas entre ${TARDE.de}h e ${TARDE.ate}h.` : 'Média das últimas 4 semanas, o dia inteiro.') +
         ` Foram cerca de ${num(Math.round(ocioSemana / 60 * 10) / 10)} h livres por semana nessa faixa` +
         (impacto !== null ? ` — ${brl(impacto)} por semana pela receita média do período por minuto realizado (${brl(rpm * 60)} por hora).` : '.'),
-      impactoCentavos: impacto, acao: { rotulo: 'Ver horários livres', destino: 'agenda', dow: pior.dow, data: pior.proximaDataLivre }
+      impactoCentavos: impacto, impactoBase: impacto !== null ? 'horas livres × receita média por minuto realizado' : null,
+      acao: { rotulo: 'Ver horários livres', destino: 'agenda', dow: pior.dow, data: pior.proximaDataLivre },
+      evidencia: [{ rotulo: 'Ocupação da faixa', numero: pior.valor, unidade: '%' }, { rotulo: 'Horas livres por semana', numero: Math.round(ocioSemana / 60 * 10) / 10, unidade: 'h' }]
     });
   }
 
@@ -194,8 +197,9 @@ function computeCockpit(input) {
       id: 'avulsos_frequentes', nivel: 'media',
       titulo: `${avulsos.length} cliente(s) avulso(s) vieram 2+ vezes em 30 dias`,
       porque: `Sem assinatura vigente. Se todos assinassem o plano mais barato à venda (${maisBarato.nome}, ${brl(mensalDoPlano(maisBarato))}/mês), seriam ${brl(potencial)} por mês de receita recorrente.`,
-      impactoCentavos: potencial, acao: { rotulo: 'Ver planos e assinantes', destino: 'assinaturas' },
-      clientes: avulsos.sort((a, b) => b.visitas - a.visitas).slice(0, 10)
+      impactoCentavos: potencial, impactoBase: 'clientes × mensalidade do plano mais barato', acao: { rotulo: 'Ver planos e assinantes', destino: 'assinaturas' },
+      clientes: avulsos.sort((a, b) => b.visitas - a.visitas).slice(0, 10),
+      evidencia: [{ rotulo: 'Clientes avulsos frequentes', numero: avulsos.length, unidade: 'clientes' }, { rotulo: 'Mensalidade do plano mais barato', numero: mensalDoPlano(maisBarato), unidade: 'centavos' }]
     });
   }
 
@@ -205,7 +209,8 @@ function computeCockpit(input) {
       id: 'assinantes_atrasados', nivel: rec._atrasados.some(a => a.estado === 'suspensa') ? 'alta' : 'media',
       titulo: `${rec.atrasados} assinante(s) com pagamento atrasado`,
       porque: `${brl(rec.valorEmAbertoCentavos)} em aberto. Passada a tolerância do plano, a assinatura é suspensa e o cliente deixa de usar.`,
-      impactoCentavos: rec.valorEmAbertoCentavos, acao: { rotulo: 'Cobrar assinantes', destino: 'assinaturas' },
+      impactoCentavos: rec.valorEmAbertoCentavos, impactoBase: 'valor em aberto das cobranças', acao: { rotulo: 'Cobrar assinantes', destino: 'assinaturas' },
+      evidencia: [{ rotulo: 'Assinantes atrasados', numero: rec.atrasados, unidade: 'assinantes' }, { rotulo: 'Valor em aberto', numero: rec.valorEmAbertoCentavos, unidade: 'centavos' }],
       clientes: rec._atrasados.map(a => ({ clienteId: a.clienteId, nome: nomeCli.get(a.clienteId) || 'Cliente', dias: a.dias }))
     });
   }
@@ -246,7 +251,8 @@ function computeCockpit(input) {
       id: 'profissional_saturado:' + e.profissionalId, nivel: 'media',
       titulo: `${e.nome}: ${e.ocupacaoPct}% ocupado e ${e.naEspera} na espera`,
       porque: 'Reservas e atendimentos preencheram pelo menos 90% da grade nas últimas quatro semanas. Há clientes na lista de espera desse profissional.',
-      impactoCentavos: null, acao: { rotulo: 'Ajustar escala', destino: 'escalas', profissionalId: e.profissionalId }
+      impactoCentavos: null, acao: { rotulo: 'Ajustar escala', destino: 'escalas', profissionalId: e.profissionalId },
+      evidencia: [{ rotulo: 'Grade preenchida', numero: e.ocupacaoPct, unidade: '%' }, { rotulo: 'Na lista de espera', numero: e.naEspera, unidade: 'clientes' }]
     });
   });
 
@@ -256,7 +262,8 @@ function computeCockpit(input) {
       id: 'taxas_subiram', nivel: 'media',
       titulo: `Taxas de pagamento: ${String(mar.taxasPctDoRecebido).replace('.', ',')}% do recebido`,
       porque: `No mesmo período do mês passado eram ${String(mar.taxasPctAnterior).replace('.', ',')}%. Mais cartão (crédito/parcelado) no lugar de Pix ou dinheiro.`,
-      impactoCentavos: null, acao: { rotulo: 'Ver formas de pagamento', destino: 'financeiro' }
+      impactoCentavos: null, acao: { rotulo: 'Ver formas de pagamento', destino: 'financeiro' },
+      evidencia: [{ rotulo: 'Taxas do recebido agora', numero: mar.taxasPctDoRecebido, unidade: '%' }, { rotulo: 'No mesmo período do mês anterior', numero: mar.taxasPctAnterior, unidade: '%' }]
     });
   }
 
@@ -269,7 +276,9 @@ function computeCockpit(input) {
       id: 'faltas', nivel: faltas.length >= 5 ? 'alta' : 'info',
       titulo: `${faltas.length} falta(s) nos últimos 30 dias`,
       porque: `${Math.round(minFalta / 60 * 10) / 10} h livres na grade coincidiram com faltas` + (impacto !== null ? `, cerca de ${brl(impacto)} pela receita média do período por minuto realizado.` : '.') + ' A régua de faltas e os lembretes reduzem isso.',
-      impactoCentavos: impacto, acao: { rotulo: 'Regras da agenda', destino: 'regras' }
+      impactoCentavos: impacto, impactoBase: impacto !== null ? 'horas de falta × receita média por minuto realizado' : null,
+      acao: { rotulo: 'Regras da agenda', destino: 'regras' },
+      evidencia: [{ rotulo: 'Faltas em 30 dias', numero: faltas.length, unidade: 'faltas' }, { rotulo: 'Horas livres por falta', numero: Math.round(minFalta / 60 * 10) / 10, unidade: 'h' }]
     });
   }
 
@@ -292,12 +301,16 @@ function computeCockpit(input) {
       titulo: `Caixa de ${dd}/${m} fechou com ${dif > 0 ? 'sobra' : 'falta'} de ${brl(Math.abs(dif))}`,
       porque: `Fechado por ${autor}: contou ${brl(f.contado_dinheiro_centavos)} e o esperado era ${brl(f.esperado_dinheiro_centavos)}. Justificativa: ${f.observacao ? '“' + f.observacao + '”' : 'sem justificativa (fechamento anterior à D-099)'}.`,
       impactoCentavos: Math.abs(dif), acao: { rotulo: 'Ver o caixa', destino: 'caixa', data: dia(f.data) },
-      caixa: { data: dia(f.data), diferencaCentavos: dif, fechadoPor: autor, justificativa: f.observacao || null }
+      caixa: { data: dia(f.data), diferencaCentavos: dif, fechadoPor: autor, justificativa: f.observacao || null },
+      evidencia: [{ rotulo: 'Contado', numero: Number(f.contado_dinheiro_centavos) || 0, unidade: 'centavos' }, { rotulo: 'Esperado', numero: Number(f.esperado_dinheiro_centavos) || 0, unidade: 'centavos' }]
     });
   });
 
   const ordem = { alta: 0, media: 1, info: 2 };
   alertas.sort((a, b) => ordem[a.nivel] - ordem[b.nivel] || (b.impactoCentavos || 0) - (a.impactoCentavos || 0));
+  // P5 (D-108): tema de deduplicação no servidor e o contrato único de insight (11 campos).
+  for (const a of alertas) a.tema = temaDoAlerta(a.id);
+  const insights = deduplicar(alertas.map(a => doAlerta(a, { hoje, de: somaDias(hoje, -27) })));
 
   // Saúde: só com base no que disparou (sem nota inventada).
   const saude = alertas.some(a => a.nivel === 'alta') ? 'atencao' : alertas.length ? 'ok_com_pontos' : 'ok';
@@ -312,6 +325,7 @@ function computeCockpit(input) {
     recorrencia: { ativos: rec.ativos, mrrCentavos: rec.mrrCentavos, atrasados: rec.atrasados, valorEmAbertoCentavos: rec.valorEmAbertoCentavos, canceladasNoMes: rec.canceladasNoMes, churnPct: rec.churnPct,
       pctDaReceita: fat.realizadoCentavos ? pct(rec.mrrCentavos, fat.realizadoCentavos) : null },
     alertas,
+    insights,
     equipe,
     simulador: {
       avulsosFrequentes: avulsos.length,

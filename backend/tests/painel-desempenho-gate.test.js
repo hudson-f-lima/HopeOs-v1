@@ -105,7 +105,11 @@ test('D01 retenção e oportunidades: o mesmo JSON do código anterior (impress�
     const ret = await svc.loadRetentionInsights({ financeiro, contato, hoje: HOJE });
     const op = await svc.loadOportunidadesHoje({ financeiro, contato, hoje: HOJE });
     assert.equal(sha(ret), REFERENCIA[chave].retencao, `retenção ${chave}`);
-    assert.equal(sha(op), REFERENCIA[chave].oportunidades, `oportunidades ${chave}`);
+    // D-108: as oportunidades ganharam `insights` (o contrato único, ao lado). O resto do JSON segue idêntico ao anterior.
+    const { insights, ...opAnterior } = op;
+    assert.equal(sha(opAnterior), REFERENCIA[chave].oportunidades, `oportunidades ${chave}`);
+    assert.equal(insights.length, op.recompra.length + op.semHorario.length, `um insight por oportunidade ${chave}`);
+    if (!financeiro) assert.ok(!/centavos/i.test(JSON.stringify(insights)), `sem valor no contrato ${chave}`);
   }
   // A fixture não é trivial: há quem chamar, rebooking, recompra e sem horário.
   const ret = await svc.loadRetentionInsights({ financeiro: true, hoje: HOJE });

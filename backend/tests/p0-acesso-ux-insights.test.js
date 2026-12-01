@@ -248,13 +248,13 @@ const CONTRATO = {
   id: ['id'],
   evidencia: ['evidencia'],
   recorte: ['recorte', 'janela', 'periodo'],
-  impacto: ['impactoCentavos', 'precoAtualCentavos', 'valor180dCentavos', 'somaEstimadaCentavos'],
-  urgencia: ['nivel', 'risco', 'prioridade'],
+  impacto: ['impacto', 'impactoCentavos', 'precoAtualCentavos', 'valor180dCentavos', 'somaEstimadaCentavos'],
+  urgencia: ['urgencia', 'nivel', 'risco', 'prioridade'],
   confianca: ['confianca', 'confidence', 'origemIntervalo', 'base'],
   acao: ['acao', 'botao'],
   autorizacao: ['autorizacao', 'permissao'],
   validade: ['validade', 'validoAte', 'expiraEm'],
-  deduplicacao: ['tema', 'dedupKey', 'chaveDedup'],
+  deduplicacao: ['deduplicacao', 'tema', 'dedupKey', 'chaveDedup'],
   metricaSucesso: ['metricaSucesso', 'sucesso']
 };
 const cobertura = chaves => Object.fromEntries(Object.entries(CONTRATO).map(([campo, cands]) => [campo, cands.filter(c => chaves.includes(c))]));
@@ -263,23 +263,23 @@ const presentes = chaves => Object.entries(cobertura(chaves)).filter(([, v]) => 
 const cockpit = computeCockpit(ENTRADA_COCKPIT());
 const alerta = id => cockpit.alertas.find(a => a.id === id);
 
-test('U10 Cockpit: os alertas disparam pela regra (fixture à mão) e cada um traz id, nível, título, porque, impacto estimado e ação; nenhum traz os outros 7 campos do contrato', () => {
+test('U10 Cockpit: alertas pela regra (fixture à mão) e, desde a D-108, o contrato único com os 11 campos em chaves estruturadas', () => {
   // 2 faltas em 30 dias → "faltas" (info, impacto null por falta de receita/min); 2 avulsos → 18000; gargalo da tarde de segunda sem agenda.
   assert.deepStrictEqual(cockpit.alertas.map(a => [a.id, a.nivel]), [['gargalo_ocupacao', 'alta'], ['avulsos_frequentes', 'media'], ['faltas', 'info']]);
   assert.strictEqual(alerta('avulsos_frequentes').impactoCentavos, 18000);
   assert.strictEqual(alerta('faltas').impactoCentavos, null, 'sem base de receita por minuto o impacto é nulo, nunca inventado');
-  for (const a of cockpit.alertas) {
-    const extra = a.id === 'avulsos_frequentes' ? ['clientes'] : [];
-    assert.deepStrictEqual(Object.keys(a).sort(), ['acao', 'id', 'impactoCentavos', 'nivel', 'porque', 'titulo', ...extra].sort(), a.id);
-    // Contrato campo a campo: existem id, impacto, urgência e ação; faltam os outros 7.
-    assert.deepStrictEqual(presentes(Object.keys(a)), ['id', 'impacto', 'urgencia', 'acao']);
+  // Os alertas antigos continuam (a tela e os E2E os leem) e ganharam tema e evidência estruturada.
+  assert.ok(cockpit.alertas.every(a => a.tema && Array.isArray(a.evidencia) && a.evidencia.every(e => typeof e.numero === 'number')));
+  // Contrato (D-108): um insight por alerta, todos os 11 campos presentes.
+  assert.strictEqual(cockpit.insights.length, cockpit.alertas.length);
+  for (const i of cockpit.insights) {
+    assert.deepStrictEqual(presentes(Object.keys(i)), Object.keys(CONTRATO), i.id);
+    assert.ok(/@\d{4}-\d{2}-\d{2}$/.test(i.id), 'id da ocorrência carrega o dia');
+    assert.deepStrictEqual([i.autorizacao.executaSozinho, i.autorizacao.exigeConfirmacao], [false, true]);
+    assert.ok(i.recorte.de && i.recorte.ate && i.validade.ate && i.metricaSucesso.descricao && ['alta', 'media', 'baixa'].includes(i.confianca.nivel));
   }
-  // A "evidência" é texto livre (porque), sem número estruturado; o recorte (28 dias, 30 dias) mora dentro do texto.
-  assert.ok(/últimas 4 semanas/.test(alerta('gargalo_ocupacao').porque) && /30 dias/.test(alerta('faltas').titulo));
-  // O id é do TIPO de alerta (ou tipo:profissional), não de uma ocorrência: não há id estável por instância.
-  assert.ok(cockpit.alertas.every(a => !/\d{4}-\d{2}-\d{2}/.test(a.id)), 'id não carrega a data: dois dias seguidos geram o mesmo id');
-  // Controle negativo: um campo que o contrato exige e o motor não emite continua ausente em TODAS as saídas.
-  for (const a of cockpit.alertas) for (const campo of ['evidencia', 'recorte', 'confianca', 'autorizacao', 'validade', 'deduplicacao', 'metricaSucesso']) assert.ok(!(campo in a), `${a.id}.${campo}`);
+  const faltas = cockpit.insights.find(i => i.tipo === 'faltas');
+  assert.deepStrictEqual([faltas.impacto.centavos, Boolean(faltas.impacto.motivo)], [null, true], 'sem base: impacto nulo com motivo');
 });
 
 test('U11 Cockpit: a ação do alerta é só navegação (destino + parâmetros de tela); nenhuma ação sensível nasce de um alerta', () => {
@@ -320,7 +320,7 @@ async function retencaoEOportunidades() {
   };
 }
 
-test('U12 Oportunidades e quem chamar: chaves reais campo a campo contra o contrato (sem id, ação, autorização, validade, deduplicação, confiança nem métrica de sucesso); o impacto só com financeiro', async () => {
+test('U12 Oportunidades: os itens antigos ficam iguais e, desde a D-108, vêm também no contrato único (11 campos); o valor só com financeiro', async () => {
   const { retencao, oport, oportOperacional } = await retencaoEOportunidades();
   const recompra = oport.recompra[0];
   const sem = oport.semHorario[0];
@@ -344,11 +344,16 @@ test('U12 Oportunidades e quem chamar: chaves reais campo a campo contra o contr
   // Avisos honestos do que já existe: soma estimada rotulada como estimativa, só com financeiro.
   assert.deepStrictEqual([oport.somaEstimadaCentavos, oport.estimativa], [8000, true]);
   assert.ok(!('somaEstimadaCentavos' in oportOperacional) && !('estimativa' in oportOperacional));
+  // Contrato (D-108): um insight por oportunidade, com os 11 campos; sem financeiro, nenhuma chave de valor.
+  for (const i of oport.insights) assert.deepStrictEqual(presentes(Object.keys(i)), Object.keys(CONTRATO), i.id);
+  assert.deepStrictEqual(oport.insights.find(i => i.tipo === 'recompra').impacto.centavos, 8000);
+  assert.ok(!/centavos/i.test(JSON.stringify(oportOperacional.insights)), 'sem financeiro, sem valor no contrato');
+  assert.deepStrictEqual(oport.insights.find(i => i.tipo === 'recompra').confianca.nivel, 'alta', 'intervalo do próprio cliente');
   // Controle negativo: o motor puro, sem dados, não inventa item nem número.
-  assert.deepStrictEqual(computeOportunidadesHoje({ hoje: HOJE, financeiro: true }), { hoje: HOJE, recompra: [], semHorario: [], somaEstimadaCentavos: 0, estimativa: true });
+  assert.deepStrictEqual(computeOportunidadesHoje({ hoje: HOJE, financeiro: true }), { hoje: HOJE, recompra: [], semHorario: [], insights: [], somaEstimadaCentavos: 0, estimativa: true });
 });
 
-test('U13 "Precisa de você": itens do Painel (caixa, confirmar, chamar) têm id, título, meta e botão; a lista única deduplica por TEMA e ordena por nível e impacto no cliente, e a deduplicação não existe no servidor', () => {
+test('U13 "Precisa de você": itens do Painel têm id, título, meta e botão; o tema dos alertas vem do servidor (D-108) e a lista com os itens do Painel ainda é unida no cliente', () => {
   const itens = [...DASHBOARD.matchAll(/itens\.push\(\{([\s\S]*?)\}\);/g)].map(m => [...m[1].matchAll(/(\w+):/g)].map(k => k[1]));
   assert.deepStrictEqual(itens.map(k => k.filter(x => ['id', 'titulo', 'meta', 'botao', 'tab', 'folha', 'foco'].includes(x))), [
     ['id', 'titulo', 'meta', 'botao', 'folha'], ['id', 'titulo', 'meta', 'botao', 'tab'], ['id', 'titulo', 'meta', 'botao', 'folha', 'foco']
@@ -365,6 +370,8 @@ test('U13 "Precisa de você": itens do Painel (caixa, confirmar, chamar) têm id
   assert.ok(/itens = itens\.filter\(i => i\.tema !== 'chamar'\)/.test(PRECISA));
   // Alertas críticos (nível alta) não dependem de intenção: não há intenção no código (ver U08); a ordem é nível > impacto > chegada.
   assert.ok(/const NIVEIS = \['alta', 'media', 'info'\]/.test(PRECISA));
+  // D-108: o tema do alerta vem do servidor (a.tema); o mapa do cliente fica só de reserva para servidor antigo.
+  assert.ok(/tema: a\.tema \|\| temaDoAlerta\(a\.id\)/.test(PRECISA));
   // O nível de um alerta desconhecido cai em "info" (nunca vira classe CSS arbitrária).
   assert.ok(/nivel: NIVEIS\.includes\(a\.nivel\) \? a\.nivel : 'info'/.test(PRECISA));
 });
