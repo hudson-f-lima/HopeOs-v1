@@ -17,6 +17,9 @@ const db = async t => (await fetch(`${API}/__db/${t}`)).json();
   const depois = fuso(new Date(Date.now() + 2 * 864e5));
   const b = await chromium.launch();
   const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, acceptDownloads: true });
+  // Valida a URL realmente aberta pela UI sem depender de redirects/rede do
+  // WhatsApp. Nenhuma mensagem sai do ambiente de teste.
+  await ctx.route('https://wa.me/**', route => route.fulfill({ status: 200, contentType: 'text/html', body: '<title>Destino sintético do lembrete</title>' }));
   await ctx.addInitScript(() => {
     window.__csp = [];
     document.addEventListener('securitypolicyviolation', e => window.__csp.push(`${e.violatedDirective} ${e.blockedURI || '(inline)'}`));

@@ -1,0 +1,25 @@
+{
+  "name": "kortexos-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "22.x" },
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "setup": "npm ci && npm --prefix backend ci",
+    "build": "node scripts/build-apps.mjs all",
+    "build:business": "node scripts/build-apps.mjs business",
+    "build:client": "node scripts/build-apps.mjs client",
+    "build:legacy": "node scripts/build-apps.mjs legacy",
+    "compat:sync": "node scripts/build-apps.mjs all --compat-sync",
+    "compat:check": "node scripts/build-apps.mjs all --compat-check",
+    "test": "npm run test:gate",
+    "test:gate": "npm run test:architecture && node scripts/run-offline-gate.mjs",
+    "test:architecture": "node --test tests/*.test.mjs && npm run test:inventory && npm run compat:check && bash supabase/tests/check_migrations.sh",
+    "test:inventory": "node scripts/check-test-inventory.mjs",
+    "test:integration": "node scripts/run-integration-gate.mjs",
+    "test:e2e": "node backend/tests/e2e/run-all.js",
+    "dev:api": "node backend/scripts/dev-memory-api.js",
+    "dev:web": "npm run build && python3 backend/tests/e2e/static-server.py --root dist/legacy --render ../../render.yaml --connect-extra http://127.0.0.1:3399"
+  }
+}

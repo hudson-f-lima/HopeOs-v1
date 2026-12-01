@@ -1,25 +1,17 @@
 const assert = require('assert');
-const path = require('path');
 const { validateCheckoutPayload } = require('../src/validators/checkout.validator');
 const { resolveCheckoutInput } = require('../src/engines/CheckoutInputResolver');
 const { previewCheckout } = require('../src/engines/FinanceEngine');
 
-const servicos = require(path.join(__dirname, '../../data/servicos.json'));
-const produtos = require(path.join(__dirname, '../../data/produtos.json'));
-const profissionais = require(path.join(__dirname, '../../data/profissionais.json'));
-const profissionalServicos = require(path.join(__dirname, '../../data/profissional_servicos.json'));
-const formasPagamento = require(path.join(__dirname, '../../data/formas_pagamento.json'));
-
-const S = {
-  corte: '22222222-2222-2222-2222-222222222221',
-  barba: '22222222-2222-2222-2222-222222222222',
-  manicure: '22222222-2222-2222-2222-222222222223'
-};
-const P = {
-  eduardo: '33333333-3333-3333-3333-333333333331',
-  robson: '33333333-3333-3333-3333-333333333332',
-  andressa: '33333333-3333-3333-3333-333333333333'
-};
+const {
+  servicos,
+  produtos,
+  profissionais,
+  profissionalServicos,
+  formasPagamento,
+  servicoIds,
+  profissionalId
+} = require('./fixtures/finance-catalog');
 
 function errCode(fn) {
   try { fn(); }
@@ -45,7 +37,7 @@ function test(name, fn) { tests.push({ name, fn }); }
 
 test('01 bloqueia valor financeiro enviado pelo frontend no item', () => {
   const code = errCode(() => validateCheckoutPayload({
-    itens: [{ tipo: 'servico', servicoId: S.corte, profissionalId: P.eduardo, valorCentavos: 1 }],
+    itens: [{ tipo: 'servico', servicoId: servicoIds.corte, profissionalId, valorCentavos: 1 }],
     payments: [{ formaCode: 'dinheiro', valorCentavos: 5000 }]
   }));
   assert.strictEqual(code, 'FRONTEND_FINANCIAL_INPUT_FORBIDDEN');
@@ -53,7 +45,7 @@ test('01 bloqueia valor financeiro enviado pelo frontend no item', () => {
 
 test('02 bloqueia formasPagamento enviada pelo frontend no payload', () => {
   const code = errCode(() => validateCheckoutPayload({
-    itens: [{ tipo: 'servico', servicoId: S.corte, profissionalId: P.eduardo }],
+    itens: [{ tipo: 'servico', servicoId: servicoIds.corte, profissionalId }],
     payments: [{ formaCode: 'credito', valorCentavos: 5000 }],
     formasPagamento: [{ code: 'credito', taxa_pct: 0, taxa_fixa_centavos: 0 }]
   }));
@@ -62,7 +54,7 @@ test('02 bloqueia formasPagamento enviada pelo frontend no payload', () => {
 
 test('03 resolve preço, comissão e modelo pelo catálogo server-side', () => {
   const out = runPreview({
-    itens: [{ tipo: 'servico', servicoId: S.corte, profissionalId: P.eduardo }],
+    itens: [{ tipo: 'servico', servicoId: servicoIds.corte, profissionalId }],
     payments: [{ formaCode: 'credito', valorCentavos: 5000 }]
   });
   assert.strictEqual(out.totals.subtotalServicosCentavos, 5000);
@@ -76,11 +68,11 @@ test('03 resolve preço, comissão e modelo pelo catálogo server-side', () => {
   assert.strictEqual(out.totals.receitaEmpresaCentavos, 2695);
 });
 
-test('04 pagamento misto usa taxas reais das formas do banco', () => {
+test('04 pagamento misto usa taxas das formas do catálogo', () => {
   const out = runPreview({
     itens: [
-      { tipo: 'servico', servicoId: S.corte, profissionalId: P.eduardo },
-      { tipo: 'servico', servicoId: S.barba, profissionalId: P.eduardo }
+      { tipo: 'servico', servicoId: servicoIds.corte, profissionalId },
+      { tipo: 'servico', servicoId: servicoIds.barba, profissionalId }
     ],
     payments: [
       { formaCode: 'credito', valorCentavos: 5000 },
@@ -95,7 +87,7 @@ test('04 pagamento misto usa taxas reais das formas do banco', () => {
 
 test('05 bloqueia total recebido diferente do esperado', () => {
   const code = errCode(() => runPreview({
-    itens: [{ tipo: 'servico', servicoId: S.corte, profissionalId: P.eduardo }],
+    itens: [{ tipo: 'servico', servicoId: servicoIds.corte, profissionalId }],
     payments: [{ formaCode: 'dinheiro', valorCentavos: 4900 }]
   }));
   assert.strictEqual(code, 'PAYMENT_TOTAL_MISMATCH');
@@ -124,12 +116,12 @@ test('06 divide gorjeta híbrida 70 valor / 30 tempo sem validação manual', ()
 
 test('07 gorjeta de um único profissional fica 100% com ele', () => {
   const out = runPreview({
-    itens: [{ tipo: 'servico', servicoId: S.corte, profissionalId: P.eduardo }],
+    itens: [{ tipo: 'servico', servicoId: servicoIds.corte, profissionalId }],
     payments: [{ formaCode: 'dinheiro', valorCentavos: 6000 }],
     gorjetaCentavos: 1000
   });
   assert.strictEqual(out.gorjetas.length, 1);
-  assert.strictEqual(out.gorjetas[0].profissionalId, P.eduardo);
+  assert.strictEqual(out.gorjetas[0].profissionalId, profissionalId);
   assert.strictEqual(out.gorjetas[0].gorjetaBrutaCentavos, 1000);
   assert.strictEqual(out.gorjetas[0].regra, 'single_professional');
 });
@@ -150,7 +142,7 @@ test('08 bloqueia comissão negativa', () => {
 
 test('09 bloqueia serviço não vinculado ao profissional quando há matriz de vínculo', () => {
   const code = errCode(() => runPreview({
-    itens: [{ tipo: 'servico', servicoId: S.manicure, profissionalId: P.eduardo }],
+    itens: [{ tipo: 'servico', servicoId: servicoIds.manicure, profissionalId }],
     payments: [{ formaCode: 'dinheiro', valorCentavos: 4000 }]
   }));
   assert.strictEqual(code, 'SERVICE_NOT_ALLOWED_FOR_PROFESSIONAL');
@@ -158,7 +150,7 @@ test('09 bloqueia serviço não vinculado ao profissional quando há matriz de v
 
 test('10 bloqueia forma de pagamento inexistente antes do cálculo', () => {
   const code = errCode(() => runPreview({
-    itens: [{ tipo: 'servico', servicoId: S.corte, profissionalId: P.eduardo }],
+    itens: [{ tipo: 'servico', servicoId: servicoIds.corte, profissionalId }],
     payments: [{ formaCode: 'cripto', valorCentavos: 5000 }]
   }));
   assert.strictEqual(code, 'PAYMENT_METHOD_NOT_FOUND');
@@ -166,7 +158,7 @@ test('10 bloqueia forma de pagamento inexistente antes do cálculo', () => {
 
 test('11 split com 3 formas fecha com soma exata e taxa correta por pagamento (F4.1)', () => {
   const out = runPreview({
-    itens: [{ tipo: 'servico', servicoId: S.corte, profissionalId: P.eduardo }],
+    itens: [{ tipo: 'servico', servicoId: servicoIds.corte, profissionalId }],
     payments: [
       { formaCode: 'dinheiro', valorCentavos: 2000 },
       { formaCode: 'credito', valorCentavos: 1500 },
@@ -186,7 +178,7 @@ test('11 split com 3 formas fecha com soma exata e taxa correta por pagamento (F
 
 test('12 split com soma divergente do total do preview é bloqueado (F4.1)', () => {
   const code = errCode(() => runPreview({
-    itens: [{ tipo: 'servico', servicoId: S.corte, profissionalId: P.eduardo }],
+    itens: [{ tipo: 'servico', servicoId: servicoIds.corte, profissionalId }],
     payments: [
       { formaCode: 'dinheiro', valorCentavos: 2000 },
       { formaCode: 'credito', valorCentavos: 1500 }

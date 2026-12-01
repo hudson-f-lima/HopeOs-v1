@@ -5,6 +5,7 @@
 import { api } from '../api.js';
 import { sessionPode } from '../state.js';
 import { escapeHtml, showBanner } from '../utils.js';
+import { urlCliente } from '../client-links.js';
 
 const el = id => document.getElementById(id);
 let atual = null;
@@ -15,7 +16,7 @@ const opcoes = (valores, sel, fmt) => valores.map(v => `<option value="${v}"${v 
 const comAtual = (lista, v) => (lista.includes(v) ? lista : [...lista, v].sort((a, b) => a - b));
 
 function linkPublico(slug) {
-  return slug ? new URL(`agendar.html?s=${encodeURIComponent(slug)}`, location.href).toString() : '';
+  return slug ? urlCliente('agendar.html', { slug }) : '';
 }
 
 function render() {

@@ -14,7 +14,7 @@ Decisão: `docs/DECISIONS.md` D-040. Análise: `docs/planning/AGENDAMENTO_INTELI
 | Espaços livres do dia (fonte única da disponibilidade) | `livresDoProfissional` → `SlotEngine.periodosDoDia` → `DisponibilidadeEngine` |
 | Consulta, gravação, etapas e cancelamento | `backend/src/routes/atendimento.js` |
 | Reserva atômica | `supabase/migrations/019_atendimento_multiservico.sql` (`atendimento_criar`) e espelho em `dev/memoryBackend.js` |
-| Tela | `js/ui/atendimento.js`, modal do novo agendamento e card em `js/ui/agenda.js` |
+| Tela | `apps/business/js/ui/atendimento.js`, modal do novo agendamento e card em `apps/business/js/ui/agenda.js`; raiz é projeção gerada por `npm run compat:sync` |
 | Testes | `backend/tests/atendimento-gate.test.js`, `supabase/tests/gate_019.sql`, `concurrency_atendimento.sh`, E2E `atendimento` |
 
 ## Regras que não se quebram

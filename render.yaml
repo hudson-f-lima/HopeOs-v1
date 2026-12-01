@@ -9,6 +9,8 @@ services:
     plan: free
     # Conferir com `node backend/scripts/ops/doctor.js` (skill deploy-producao).
     envVars:
+      - key: NODE_VERSION
+        value: 22.22.0
       - key: NODE_ENV
         value: production
       - key: PORT
@@ -51,8 +53,11 @@ services:
   - type: web
     name: hopeos-v1-frontend
     runtime: static
-    buildCommand: ""
-    staticPublishPath: .
+    buildCommand: npm ci && npm run build:legacy
+    staticPublishPath: dist/legacy
+    envVars:
+      - key: NODE_VERSION
+        value: 22.22.0
     pullRequestPreviewsEnabled: false
     headers:
       - path: /service-worker.js

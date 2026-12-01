@@ -7,7 +7,8 @@ Este arquivo é só índice. O estado operacional está em [`PROJECT_STATE.md`](
 2. [`../CLAUDE.md`](../CLAUDE.md): contexto permanente e limites operacionais (regras invioláveis, autorização de cada migration).
 3. [`../CODEX.md`](../CODEX.md): guia para agentes de código (como rodar, testar, entregar; armadilhas já pagas; trabalho em paralelo).
 4. [`PROJECT_STATE.md`](PROJECT_STATE.md): **estado atual**, pendências, bloqueadores e handoff. Única fonte de estado.
-5. [`../README.md`](../README.md): apresentação, instalação e estrutura do repositório.
+5. [`../README.md`](../README.md) para instalação e estrutura do repositório.
+6. [`../HANDOFF.md`](../HANDOFF.md) e [`../TASKS.md`](../TASKS.md) levam ao handoff e ao backlog M26 no estado canônico.
 
 ## 2. Decisões e histórico de entregas
 - [`DECISIONS.md`](DECISIONS.md): decisões D-001 em diante (a mais recente no fim do arquivo), cada uma com autorização, escopo e evidência.
@@ -15,6 +16,8 @@ Este arquivo é só índice. O estado operacional está em [`PROJECT_STATE.md`](
 - [`adr/ADR-005-identity-tenant-rbac-actor.md`](adr/ADR-005-identity-tenant-rbac-actor.md): identidade, tenant, RBAC e autoria (aprovada e implementada).
 
 ## 3. Contratos e referência técnica
+- [`../ARCHITECTURE.md`](../ARCHITECTURE.md) documenta fronteiras, fluxos e domínios do monorepo.
+- [`../TESTING.md`](../TESTING.md) detalha o gate local, E2E, integração tenant e SQL.
 - [`ROTAS.md`](ROTAS.md): **todas as rotas da API com a permissão de cada uma** (gerado do código; regenerar ao mudar rotas).
 - [`API_CONTRACT.md`](API_CONTRACT.md): formato das respostas, validações e erros por área.
 - [`METRICAS_DASHBOARD.md`](METRICAS_DASHBOARD.md): definições, origem, acesso e testes dos indicadores.
@@ -23,18 +26,21 @@ Este arquivo é só índice. O estado operacional está em [`PROJECT_STATE.md`](
 - [`SECURITY_PII_POLICY.md`](SECURITY_PII_POLICY.md): nenhum dado pessoal no Git; histórico da limpeza de julho.
 - [`../supabase/README.md`](../supabase/README.md): migrations, rollbacks, gates SQL e o que fazer se a integração falhar no merge.
 - [`README.md`](README.md): estrutura da pasta `docs/` e fatos de fundação.
-- [`../frontend/README_FRONTEND_PATCH.md`](../frontend/README_FRONTEND_PATCH.md): a pasta `frontend/` é histórico (o app real é a PWA da raiz).
+- [`../frontend/README_FRONTEND_PATCH.md`](../frontend/README_FRONTEND_PATCH.md): a pasta `frontend/` guarda protótipos históricos. As fontes vigentes estão em `apps/`.
 
 ## 4. Runbooks
+- [`../RUNBOOK.md`](../RUNBOOK.md) cobre preparação, publicação e reversão dos artefatos da PWA.
 - [`RUNBOOK_MIGRATION_007.md`](RUNBOOK_MIGRATION_007.md): 007 já aplicada; mantém a verificação (§4) e a limpeza de dados (§4.1).
 - [`RUNBOOK_BACKUP.md`](RUNBOOK_BACKUP.md): backup e teste de restauração; a rotina diária está adiada pelo dono.
 - Skills em [`../.claude/skills/`](../.claude/skills/): `steward` (como trabalhar), `completar-lacuna`, `red-team`, `deploy-producao`, `auditoria-estado`, `avaliar-proposta`, `integracao-futura`, `usabilidade-pwa`, `agendamento-inteligente`, `agenda-cards` (grade, cards e arraste da agenda), `fechar-pendencias` (triar e ordenar o que está em aberto).
 
-## 5. Planejamento e análises (novembro de 2026)
+## 5. Planejamento e análises
 SQL dentro destes documentos é **DRAFT ONLY**: o schema real está em `supabase/migrations/`. O status de cada um está no cabeçalho do próprio documento.
 
 | Documento | Situação em 2026-12-01 |
 |---|---|
+| [`planning/M26_BASELINE.md`](planning/M26_BASELINE.md) | Inventário de origem, mapa dos 52 engines por domínio, migrations e riscos da M26. |
+| [`planning/M26_MONOREPO_ONDAS_00_01.md`](planning/M26_MONOREPO_ONDAS_00_01.md) | Plano de implementação e critérios de aceite da fundação reproduzível e da transição modular dos apps (D-112). |
 | [`planning/APP_CLIENTE_ARQUITETURA.md`](planning/APP_CLIENTE_ARQUITETURA.md) | Proposta de produto de 25/11, revisada em 01/12 (D-111): organograma, contratos e protótipo simulado; integrações futuras não implementadas nem habilitadas por este documento |
 | [`planning/kortex6-p0/P0_INVENTARIO.md`](planning/kortex6-p0/P0_INVENTARIO.md) | KortexOS 6.0, fase P0 (29/11): baseline, inventário com evidência, 119 testes de caracterização, decisões bloqueantes do dono e roadmap reavaliado. **Roadmap itens 0 a 7 entregues (D-100 a D-109, 01/12)**; o inventário guarda o que cada decisão deixou de fora |
 | [`planning/PAINEL_RADAR_PACE_ANALISE.md`](planning/PAINEL_RADAR_PACE_ANALISE.md) | Painel por intenção e referências "Radar & Pace" (29/11): situação real, Red Team e especificação aprovada das D-089 a D-095 (implementadas) |

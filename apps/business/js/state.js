@@ -1,0 +1,163 @@
+import { api } from './api.js';
+import { startOfWeek, todayStr, weekDates } from './utils.js';
+
+export const stateBus = new EventTarget();
+
+// Legado/integração não têm papel: a UI mostra tudo, como antes do login.
+export function sessionRoleIn(...roles) {
+  const s = state && state.session;
+  return !s || s.principal !== 'user' || roles.includes(s.role);
+}
+
+// Permissões efetivas (D-032): o servidor manda em /api/me o que a pessoa pode, já somando
+// papel e permissões individuais. A tela só mostra o que o servidor permite.
+// Sem a lista (API ainda sem a 012), cai no padrão de cada papel para os códigos usados aqui.
+const PADRAO_SEM_LISTA = {
+  'agenda:ver': ['admin', 'gestor', 'recepcao', 'profissional'],
+  'comanda:fechar': ['admin', 'gestor', 'recepcao', 'profissional'],
+  'caixa:conferir': ['admin', 'gestor', 'recepcao'], 'painel:operacional': ['admin', 'gestor', 'recepcao'],
+  'espera:ver': ['admin', 'gestor', 'recepcao'], 'painel:financeiro': ['admin', 'gestor'], 'metas:definir': ['admin', 'gestor'],
+  'metas:ver': ['admin', 'gestor', 'profissional'], 'ganhos:ver': ['admin', 'gestor', 'profissional'], 'comissoes:pagar': ['admin', 'gestor'],
+  'ranking:ver': ['admin', 'gestor', 'profissional'], 'desempenho:ver': ['admin', 'gestor', 'profissional'],
+  'empresa:configurar': ['admin', 'gestor'], 'catalogo:editar': ['admin', 'gestor'], 'comanda:estornar': ['admin', 'gestor'],
+  'comanda:historico': ['admin', 'gestor'], 'equipe:permissoes': [],
+  'agenda:lembretes': ['admin', 'gestor', 'recepcao'], 'clientes:contato': ['admin', 'gestor', 'recepcao'],
+  'clientes:criar': ['admin', 'gestor', 'recepcao']
+};
+export function alcanceDaPermissao(s, codigo) {
+  if (!s) return null;
+  if (s.principal !== 'user') return 'total';
+  if (s.permissoes) return s.permissoes[codigo] || null;
+  if (!PADRAO_SEM_LISTA[codigo]?.includes(s.role)) return null;
+  return s.role === 'profissional' ? 'proprio' : 'total';
+}
+
+export function sessionPode(codigo, precisaTotal = false) {
+  if (!state.session) return true;
+  const alcance = alcanceDaPermissao(state.session, codigo);
+  return precisaTotal ? alcance === 'total' : Boolean(alcance);
+}
+
+export function podeFecharAtendimento(sessao, item) {
+  const alcance = alcanceDaPermissao(sessao, 'comanda:fechar');
+  return alcance === 'total' || (alcance === 'proprio' && Boolean(item?.profissional_id) &&
+    item.profissional_id === sessao.profissional_id);
+}
+
+export const state = {
+  catalog: { clientes: [], servicos: [], produtos: [], profissionais: [], formas_pagamento: [] },
+  currentWeekStart: startOfWeek(todayStr()),
+  weekAgenda: {},
+  currentPayload: null,
+  currentPreview: null,
+  agendamentoIdParaCheckout: null,
+  reagendarAlvoId: null,
+  agSlotsInfo: null,
+  // Sessão atual: { principal: 'user'|'legacy', nome, role, empresa_id }. Só dica de UI;
+  // quem decide acesso é o backend (RBAC).
+  session: null,
+  activeTab: 'agenda',
+  dragging: null,
+  resizing: null,
+  selectedDay: todayStr(),
+  insights: {
+    occupancy: null,
+    margin: null,
+    cashflow: null,
+    retention: null,
+    attach: null,
+    loading: false,
+    error: null,
+    updatedAt: null
+  },
+
+  // V1.3 Checkout Premium
+  checkoutTab: 'servicos', // ou 'produtos'
+  tip: 0, // em centavos
+  splitEnabled: false,
+  splits: [{ id: 's1', method: '', amount: '' }],
+  cart: {
+    servicos: [], // [{ servicoId, profissionalId, ... }]
+    produtos: [], // [{ produtoId, quantidade, ... }]
+  },
+};
+
+export const PROF_COLORS = ['#16a34a', '#f59e0b', '#dc2626', '#2563eb', '#7c3aed', '#0891b2', '#db2777'];
+
+export function activeProfissionais() {
+  return (state.catalog.profissionais || []).filter(p => p.ativo !== false);
+}
+
+export function profColor(profId) {
+  const idx = activeProfissionais().findIndex(p => p.id === profId);
+  return idx === -1 ? 'var(--md-outline)' : PROF_COLORS[idx % PROF_COLORS.length];
+}
+
+export function findClienteNome(id) {
+  const c = state.catalog.clientes.find(x => x.id === id);
+  return c ? c.nome : 'Sem cliente';
+}
+
+export function findServicoNome(id) {
+  const s = state.catalog.servicos.find(x => x.id === id);
+  return s ? s.nome : '—';
+}
+
+export function findProfissionalNome(id) {
+  const p = state.catalog.profissionais.find(x => x.id === id);
+  return p ? p.nome : '—';
+}
+
+export function findAgendaItemById(id) {
+  for (const dateStr of Object.keys(state.weekAgenda)) {
+    const found = (state.weekAgenda[dateStr] || []).find(i => i.id === id);
+    if (found) return found;
+  }
+  return null;
+}
+
+export function computeEndTime(item) {
+  const [h, m] = String(item.horario).slice(0, 5).split(':').map(Number);
+  const duracao = item.duracao_min || 30;
+  const totalMin = h * 60 + m + duracao;
+  return String(Math.floor(totalMin / 60) % 24).padStart(2, '0') + ':' + String(totalMin % 60).padStart(2, '0');
+}
+
+export async function loadCatalog() {
+  state.catalog = await api('/catalog');
+  stateBus.dispatchEvent(new CustomEvent('catalog:updated', { detail: state.catalog }));
+}
+
+// Semana da agenda (D-055): só a resposta do pedido mais recente vale. Navegar rápido dispara
+// vários pedidos; um mais antigo que chegue depois é descartado (não pinta outra semana na tela).
+// `semanaCarregada` diz de que semana são os dados em weekAgenda; a tela compara com a pedida.
+let seqSemana = 0;
+export function semanaPronta() { return state.semanaCarregada === state.currentWeekStart; }
+export async function loadWeekAgenda() {
+  const meu = ++seqSemana;
+  const inicio = state.currentWeekStart;
+  const dates = weekDates(inicio);
+  state.agendaCarregando = true;
+  stateBus.dispatchEvent(new CustomEvent('agenda:carregando'));
+  const falhasDias = [];
+  // Bloqueios e ausências da semana (D-046): a grade mostra e não oferece o horário bloqueado.
+  const excecoes = sessionPode('escala:ver')
+    ? api('/disponibilidade?de=' + encodeURIComponent(dates[0])).then(d => (d && d.excecoes) || []).catch(() => null)
+    : Promise.resolve([]);
+  const results = await Promise.all(dates.map(d => api('/agenda?data=' + encodeURIComponent(d) + '&marcadores=1').catch(() => { falhasDias.push(d); return []; })));
+  const exc = await excecoes;
+  if (meu !== seqSemana) return false; // resposta antiga: outra semana já foi pedida
+  state.agendaCarregando = false;
+  state.weekExcecoes = exc || [];
+  state.excecoesFalharam = exc === null; // sem os bloqueios, a grade não pode afirmar que está livre
+  state.gradeDia = {}; // horário de trabalho do dia: recarrega junto com a agenda
+  state.gradeFalha = {};
+  state.weekAgenda = {};
+  state.agendaFalhas = falhasDias.length; // a tela avisa: dia vazio por falha não é dia sem horários
+  state.agendaFalhasDias = new Set(falhasDias);
+  dates.forEach((d, i) => { state.weekAgenda[d] = results[i]; });
+  state.semanaCarregada = inicio;
+  if (falhasDias.length < dates.length) state.agendaAtualizadaEm = new Date();
+  stateBus.dispatchEvent(new CustomEvent('agenda:updated', { detail: state.weekAgenda }));
+  return true;
+}

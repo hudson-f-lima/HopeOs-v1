@@ -15,8 +15,8 @@ Modelos prontos: `docs/audit/AUDITORIA_E_BENCHMARK_2026-11.md` e `AUDITORIA_E_BE
 | Backend no ar | `curl -s -o /dev/null -w '%{http_code}' https://hopeos-v1.onrender.com/api/health` |
 | Superfície da API | `grep -rhoE "\.(get\|post\|patch\|put\|delete)\('[^']+'" backend/src/routes` |
 | Dependências | `cd backend && npm audit --omit=dev --json`. Veja `fixAvailable` e se o pacote é usado em `src/` ou só em `scripts/` |
-| Gates | `API_ACCESS_TOKEN=ci-dummy-token SUPABASE_URL=https://example.invalid SUPABASE_SECRET_KEY=ci-dummy-key npm --prefix backend run test:offline` (sem essas variáveis o Auth Gate dá 8/9 falso), `supabase/tests/check_migrations.sh`, `supabase/tests/run.sh` |
-| Lacunas de produto | `grep -rli` por termos de mercado (estorno, lembrete, booking público, sinal, assinatura, fechamento de caixa, NFS-e) em `backend/src js index.html` |
+| Gates | `npm test` na raiz (ambiente fictício isolado, arquitetura, inventário e migrations); SQL e tenant apenas em ambiente descartável conforme `TESTING.md` |
+| Lacunas de produto | `rg -il` por termos de mercado (estorno, lembrete, booking público, sinal, assinatura, fechamento de caixa, NFS-e) em `backend/src apps packages/shared` |
 
 Pontos que já renderam achado real e merecem olhar toda vez:
 - transições de estado aceitas sem checar o estado atual;

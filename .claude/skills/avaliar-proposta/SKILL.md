@@ -9,7 +9,7 @@ Propostas externas chegam escritas para um sistema que não é este (outra stack
 
 ## 1. Ler antes de opinar
 1. `docs/PROJECT_STATE.md` (está no ar? há P0? o que está bloqueado?), `docs/DECISIONS.md`, ADRs citadas.
-2. Para cada afirmação da proposta, procure no código (`grep` em `backend/src`, `supabase/migrations`, `js/`). Nunca classifique sem olhar.
+2. Para cada afirmação da proposta, procure no código (`rg` em `backend/src`, `supabase/migrations`, `apps/`, `packages/shared/`). Nunca classifique sem olhar. A raiz pública é projeção gerada, não fonte autoral (D-112).
 
 ## 2. Dicionário proposta → HOPE OS
 | Termo comum nas propostas | Aqui |

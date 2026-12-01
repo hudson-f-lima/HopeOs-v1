@@ -1,0 +1,42 @@
+// O gate reproduzível sempre usa valores fictícios. Não herda banco/segredos locais.
+import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+export function offlineEnv(input) {
+  // dotenv não sobrescreve variáveis presentes, mesmo vazias. Assim toda chave
+  // declarada pelo backend fica independente do .env e da máquina do operador.
+  const config = readFileSync(new URL('../backend/src/config/env.js', import.meta.url), 'utf8');
+  const empty = Object.fromEntries([...config.matchAll(/process\.env\.([A-Z][A-Z0-9_]*)/g)].map(match => [match[1], '']));
+  return {
+    ...input,
+    ...empty,
+    DOTENV_KEY: '',
+    TZ: 'UTC',
+    APP_TIMEZONE: 'America/Sao_Paulo',
+    NODE_ENV: 'test',
+    API_ACCESS_TOKEN: 'ci-dummy-token',
+    LEGACY_TOKEN_AUTH_ENABLED: 'true',
+    DEFAULT_EMPRESA_ID: '00000000-0000-0000-0000-000000000001',
+    SUPABASE_URL: 'https://example.invalid',
+    SUPABASE_SECRET_KEY: 'ci-dummy-key',
+    SUPABASE_SERVICE_ROLE_KEY: 'ci-dummy-key',
+    SUPABASE_PUBLISHABLE_KEY: '',
+    SUPABASE_ANON_KEY: '',
+    AUTH_GOOGLE_ENABLED: 'false',
+    AUTH_APPLE_ENABLED: 'false',
+    AUTH_MAGIC_LINK_ENABLED: 'false',
+    AUTH_OTP_ENABLED: 'false',
+    AUTH_LINK_IDENTITY_ENABLED: 'false'
+  };
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  for (const name of ['test:offline', 'test:finance', 'test:product']) {
+    const result = spawnSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['--prefix', 'backend', 'run', name], {
+      cwd: root, env: offlineEnv(process.env), stdio: 'inherit'
+    });
+    if (result.error) throw result.error;
+    if (result.status !== 0) process.exit(result.status || 1);
+  }
+}

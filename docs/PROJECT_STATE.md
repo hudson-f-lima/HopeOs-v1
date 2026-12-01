@@ -1,7 +1,7 @@
 # PROJECT STATE — KortexOS / HOPE OS
 
-**Atualizado:** 2026-12-01 · base de integração `af01c52` (`main` após PR #115, D-110); revisão documental do PR #67 (D-111). **Fonte canônica do estado operacional.**
-Este arquivo guarda o estado, as pendências e o handoff do ciclo atual. A cronologia das decisões (D-001 a D-111) está em [`DECISIONS.md`](DECISIONS.md); o histórico de entregas, em [`../CHANGELOG.md`](../CHANGELOG.md).
+**Atualizado:** 2026-12-01 · implementação M26 (D-112), branch `feat/monorepo-waves-00-01`, base `51e6804` após merge do PR #67. Produção permanece identificada separadamente abaixo. **Fonte canônica do estado operacional.**
+Este arquivo guarda o estado, as pendências e o handoff do ciclo atual. A cronologia das decisões (D-001 a D-112) está em [`DECISIONS.md`](DECISIONS.md); o histórico de entregas, em [`../CHANGELOG.md`](../CHANGELOG.md).
 
 ## 1. Identificação e produção (conferido em 2026-11-23, só leitura)
 
@@ -50,7 +50,7 @@ Este arquivo guarda o estado, as pendências e o handoff do ciclo atual. A crono
 | Cobrança de sinal, Pix, cashback, NFS-e | **AUSENTE**: exigem gateway, contador e parecer jurídico | `planning/INTEGRACOES_FUTURAS.md` |
 | `DEFAULT_EMPRESA_ID` | HARDCODED: usado só pelo principal legado | `middleware/auth.js` |
 | `doctor.js` (ferramenta de ops) | PARCIAL: verifica só as tabelas das migrations 001–009; não conhece 010–030. Use `list_migrations` | `backend/scripts/ops/doctor.js` |
-| `test:gate` integrado (Supabase real) | DESCONHECIDO: não roda no CI; último resultado registrado é de 2026-07-12, anterior à 007 | — |
+| `backend test:gate` histórico (Supabase real) | DESCONHECIDO: não roda no CI; o novo gate raiz é local, e o tenant é explícito em `npm run test:integration` | D-112, [TESTING](../TESTING.md) |
 | Backup automático em produção | **AUSENTE**: ferramentas e teste de restauração existem (D-021); a rotina diária foi adiada pelo dono | `RUNBOOK_BACKUP.md` |
 
 ## 3. Entregas recentes (detalhe em `DECISIONS.md`)
@@ -132,7 +132,7 @@ Este arquivo guarda o estado, as pendências e o handoff do ciclo atual. A crono
 - **PWA no GitHub Pages:** CSP no `<meta>` desde D-052, mas sem cabeçalhos HTTP de segurança; o Pages publica o repositório inteiro. Aceito no piloto. Migrar para o site estático do Render (CSP do `render.yaml`) **antes de clientes pagantes**: muda URL do app, CORS e Redirect URL do Supabase.
 - **Infra gratuita:** Supabase Free pausa após ~7 dias sem atividade e não tem backup baixável; Render Free dorme quando ocioso. Resolver antes do primeiro cliente pagante.
 - **Risco trabalhista** de metas, ranking e indicadores por colaborador aceito pelo dono sem parecer jurídico (D-019, D-029). Prêmio em dinheiro, ligas e distribuição de clientes por desempenho seguem fora.
-- **Node:** `engines.node = 22.x` (igual ao CI). Confirmar no log do próximo deploy que o Render usa Node 22.
+- **Node:** `.node-version` fixa 22.22.0 para CI e `NODE_VERSION` no Blueprint (D-112); backend exige 22.x. Runtime efetivo de produção ainda precisa de conferência no próximo deploy.
 
 ## 6. Bloqueadores e pendências
 - **P0:** nenhum conhecido no código. O roadmap da P0 do KortexOS 6.0 (itens 0 a 7) está entregue (D-102 a D-109); o que ficou de fora de cada item está na decisão dele.
@@ -146,20 +146,99 @@ Este arquivo guarda o estado, as pendências e o handoff do ciclo atual. A crono
 - **BLOQUEADO — rede de unidades (D-073).** Direção aprovada: uma empresa (rede) com várias unidades, cada uma podendo ter CNPJ próprio, e assinatura "multi" válida em qualquer unidade. Fica para a V1.5. Antes: regra de repasse entre CNPJs com o contador e validação jurídica do aviso de privacidade por unidade. Desde já, tabela nova de operação prevê `unidade_id`.
 - **BLOQUEADO — comandas abertas e venda interna persistentes (D-057).** Contrato proposto para revisão: criação retorna ID, versão, empresa, unidade, autor e tipo de comprador (cliente ou profissional). Listagem autorizada inclui abertas de dias anteriores; detalhe carrega os itens e a revisão. Edição envia a revisão que o operador viu, conflito preserva as duas intenções para conferência. Fechamento transacional consome uma única revisão, usa chave por operação e grava o vínculo com a venda. Comprador, profissional executor, vendedor e operador têm identidades separadas. Regras de acesso, cancelamento, preços e eventual liquidação interna exigem decisão do proprietário. Persistência depende de autorização específica para a migration. A UI atual oferece somente fluxo de cliente e dados já registrados. Rascunho do editor vive na aba e o journal persiste tentativas de fechamento incertas.
 - **Decisões abertas (dono):** fornecedor de pagamento da assinatura (GalaxPay ou outro); fornecedor de WhatsApp; migration 031 (campo "não quero receber mensagens" e aniversário; a 028 virou "Cliente chegou", D-084, a 029 a regra gravada da assinatura, D-098, e a 030 o histórico das metas, D-104); ficha do cliente; leitura dos cadastros do AppBarber (capturas de tela); parecer jurídico para dado de saúde antes de guardar alergia ou anamnese; infra paga antes do primeiro cliente.
-- **Encaminhamento dos PRs (2026-12-01, D-111):** #53 **fechado**, substituído por #60 (D-068) e #61 (D-069); branch `fix/grade-reserva-cliente` preservada. #115 **mesclado** em `af01c52`, após CI verde em `064db7e`. #67 integra essa `main` por merge, sem reescrita de histórico, e mantém a [arquitetura do App Cliente](planning/APP_CLIENTE_ARQUITETURA.md) como proposta; seu merge depende do CI da integração. O #59 foi mesclado. O #15 foi fechado em 2026-11-23 (D-067), com a branch preservada.
+- **Encaminhamento dos PRs (2026-12-01, D-111):** #53 **fechado**, substituído por #60 (D-068) e #61 (D-069); branch `fix/grade-reserva-cliente` preservada. #115 **mesclado** em `af01c52`, após CI verde em `064db7e`. #67 integra essa `main` por merge, sem reescrita de histórico, e mantém a [arquitetura do App Cliente](planning/APP_CLIENTE_ARQUITETURA.md) como proposta; foi mesclado em `51e6804`, base desta implementação. O #59 foi mesclado. O #15 foi fechado em 2026-11-23 (D-067), com a branch preservada.
 - NFS-e é obrigatória para ME/EPP do Simples desde 2026-11-01: o salão piloto precisa do contador emitindo (o CSV do Painel é o apoio).
 
 ## 7. Gates (como verificar; os números vêm do CI do último commit)
 | Gate | Comando | Observação |
 |---|---|---|
-| Suíte offline | `cd backend && API_ACCESS_TOKEN=x SUPABASE_URL=https://example.invalid SUPABASE_SECRET_KEY=x npm run test:offline` | Sem Supabase. Os três valores fictícios são exigidos (sem eles, o auth-gate dá 503). CI: "Gates offline" |
-| E2E da PWA | `NODE_PATH=$(npm root -g) node backend/tests/e2e/run-all.js` | 72 roteiros sob a CSP de produção, zero erro de console. CI: "E2E da PWA" |
+| Gate local reproduzível | `npm test` na raiz | Arquitetura, inventário, projeção, lock, offline + financeiro/produto com fixtures. Ambiente fictício controlado. CI: "Gates offline" |
+| E2E da PWA | `NODE_PATH=<playwright>/node_modules npm run test:e2e` | 73 roteiros, incluindo fronteiras M26. Runner gera os artefatos antes de servir. CI: "E2E da PWA" |
 | Migrations + gates SQL | `su postgres -c "cd <repo> && WITH_ROLLBACK=1 supabase/tests/run.sh"` | Postgres 16 limpo: 001–030, gates `gate_007..030`, concorrência (agenda, estorno, atendimento, link público), controles negativos, ciclo de rollback. CI: "Migrations + gates SQL" |
 | Trava de migrations | `bash supabase/tests/check_migrations.sh` | Lock confere 001–030; reprova migration editada, apagada ou não autorizada |
-| `npm audit --omit=dev` | `cd backend && npm audit --omit=dev` | 0 vulnerabilidades em 2026-11-08 (D-011). `xlsx` com HIGH sem correção, só em scripts locais |
+| Dependências de produção | `npm --prefix backend audit --omit=dev --audit-level=high` | 0 vulnerabilidades em 2026-12-01. `xlsx` permanece ferramenta local fora do deploy |
 
 ## 8. Handoff (ciclo de 2026-11-29 a 2026-12-01)
 - **Concluído:** KortexOS 6.0, fase P0 (PR #102) e roadmap da P0 itens 0 a 7: D-098 a D-101 (regra gravada da assinatura, caixa cego, segurança, meta e parte do salão únicas), D-102 a D-109 (Dinheiro, metas com histórico e dia de corte, Saúde financeira, extratos, capacidade com escala histórica, contrato de insight, preferências do Painel). Migrations 029 e 030.
 - **Para o próximo agente:** leia `AGENTS.md`, `CLAUDE.md`, `docs/INDEX.md` e este arquivo. Para código, leia também `CODEX.md`. Uma prioridade por vez. Antes de uma feature nova, o teste em celular real das telas D-102 a D-109 é a validação que falta.
 - **Não fazer:** migration 031+ sem autorização registrada; tocar 001–030; executar SQL em produção; declarar produção aprovada sem Red Team; apagar auditorias, prompts históricos ou evidências do dono (regra do `AGENTS.md`); colocar segredos, credenciais do AppBarber ou dado pessoal em arquivo, commit ou PR.
 - **Próximas decisões (dono):** a próxima implementação de produto após o roadmap da P0 não está definida; D-110 e D-111 são documentação. Candidatos já registrados: chaves VAPID e lembrete por push, consentimento de mensagens e aniversário (migration 031), WhatsApp automático (fornecedor), cobrança recorrente da assinatura (fornecedor + Red Team), infra paga antes do primeiro cliente. A proposta do App Cliente não remove esses bloqueios.
+
+
+<a id="m26-handoff"></a>
+## 9. Handoff M26 — 2026-12-01
+
+**Escopo autorizado:** implementar as Ondas 00/01 do diagnóstico M26, com orquestração, revisão crítica, validação e documentação de continuidade. [Plano e critérios](planning/M26_MONOREPO_ONDAS_00_01.md) · [Baseline certificada](planning/M26_BASELINE.md) · [Arquitetura](../ARCHITECTURE.md).
+
+**Situação:** Ondas 00 e 01 implementadas e verificadas localmente, com revisões críticas encerradas. O resultado remoto é publicado pelos três checks do [CI desta branch](https://github.com/hudson-f-lima/HopeOs-v1/actions?query=branch%3Afeat%2Fmonorepo-waves-00-01). Publicação em produção e mudança de configuração externa não executadas. Branch `feat/monorepo-waves-00-01`, base `51e6804199210da85f53d19ac97e022598a30d76`.
+
+### Agentes, modelos e responsabilidades
+
+| Agente | Modelo / esforço | Escopo executado |
+|---|---|---|
+| Orquestrador Codex | GPT-6, sessão principal | Escopo, integração, ambiente Node 22, CI/Render, links, SW, E2E, decisões, revisão e evidências finais |
+| architecture_review | GPT-6.2 Astra / xhigh | Arquitetura inicial e revisões críticas de Onda 00, Onda 01 e correções; leitura, sem alterações |
+| wave00_tests | GPT-6.2 Sol / high | Catálogo financeiro sintético, inventário recursivo e controles negativos |
+| wave01_build | GPT-6.2 Sol / high | Fontes canônicas, build allowlist, projeção e testes negativos |
+| continuity_docs | GPT-6.2 Sol / medium | Guias de setup, arquitetura, testes, operação e pontos de entrada para continuidade |
+| final_review | GPT-6.2 Astra / xhigh | Revisão independente da implementação; sessão e checkout no smoke, preservação de SDK e limites do sync |
+
+### O que foi feito e arquivos alterados
+
+- **Onda 00 / REAL:** Node 22.22.0, workspace npm de apps/shared e locks separados; raiz `package.json`, `package-lock.json`, `.node-version`; runners locais e de integração em `scripts/`; testes em `tests/`; fixtures e imports nos gates financeiro/produto de `backend/tests/`. O backend continua CommonJS e conserva instalação/deploy próprios. Inventário distingue 78 arquivos locais e um de integração, com zero órfãos na baseline e trava para órfãos futuros.
+- **Onda 01 / REAL:** `apps/business/` e `apps/client/` são fontes autorais; `packages/shared/` guarda utilitários públicos e config/ícone. `scripts/public-assets.json` lista cada recurso permitido; `scripts/build-apps.mjs` produz artefatos separados e união legada. A raiz mantém projeção gerada necessária ao Pages `legacy` confirmado em `main:/`, sem mudar seus endereços. Alterações na projeção vêm de `npm run compat:sync` e são conferidas no CI.
+- **Integração / REAL:** adaptadores públicos de link Business e `packages/shared/src/public-links.js`; URL Cliente configurável somente no build Business; token pessoal apenas no fragmento. Service worker Business gerencia somente caches próprios. `backend/tests/service-worker-gate.test.js`, novo `backend/tests/e2e/monorepo.e2e.js` e runner existente cobrem compatibilidade, duas origens e preservação de storage. `.github/workflows/ci.yml` usa o novo gate; `render.yaml` prepara publicação de `dist/legacy` e Node fixo.
+- **Documentação:** `README.md`, `ARCHITECTURE.md`, `TESTING.md`, `RUNBOOK.md`, `TASKS.md`, `HANDOFF.md`, `CHANGELOG.md`, `CODEX.md`, `CLAUDE.md`, `docs/INDEX.md`, `docs/DECISIONS.md`, este arquivo e os dois documentos M26 em `docs/planning/`. HANDOFF/TASKS apontam para as seções deste estado, evitando diários concorrentes. O orquestrador alinhou oito skills ativas em `.claude/skills/` às fontes `apps/`, à projeção gerada e aos comandos seguros de teste; auditorias e instruções históricas não foram reescritas.
+- **Preservação / REAL:** `git diff 51e6804 -- backend/src supabase/migrations supabase/migrations.lock` vazio. Todos os 52 engines, rotas, fórmulas, schema PT-BR, migrations 001–030 e lock permanecem intactos.
+
+### Decisões tomadas
+
+D-112 registra fonte canônica, ponte gerada, builds isolados, instalação independente do backend e separação de gates. Escolhas de engenharia são reversíveis e não acrescentam regra financeira. A publicação independente real depende de escolha de hospedagem/origens e validação operacional. Orquestrador de pagamentos/adapters, webhooks, outbox, CPF/E.164 e contratos monetários adicionais permanecem evolução posterior com escopo próprio; nenhum recurso fictício foi conectado ao checkout.
+
+### Validações realizadas
+
+| Verificação | Resultado e limite |
+|---|---|
+| Baseline offline Node 22 | Exit 0 antes da separação; usa apenas API/repositório em memória |
+| Finance / Product | 12/12 e 8/8; antes falhavam por `data/*.json` ausente. Asserções financeiras preservadas |
+| Inventário | 8/8 controles; 76 offline, 78 gate local, 1 integração, 0 órfãos. Inclui órfão aninhado e rejeição de `||` |
+| Build e projeção | 9/9 controles; separação, colisões, bytes/conjunto, travessia e symlinks, configuração de URL e preservação de arquivo fora do contrato |
+| Links shared | 4/4; prefixo, duas origens, fragmento, override local e recusa de URLs inválidas |
+| Ambiente / integração | 2/2; `.env` e configuração do operador não contaminam o gate local; integração recusa produção |
+| Service worker | 10/10; rede/cache, callback excluído, cache vizinho preservado e fallback restrito ao cache Business |
+| SQL | Exit 0, `postgres:16` descartável, 001–030, gates, quatro testes de concorrência, controles negativos, backfill, backup/restauração e rollback/reaplicação. Sem Supabase de produção |
+| Smoke E2E M26 | Verde na reexecução focada: duas origens e prefixo `/HopeOs-v1/`, links emitidos pela UI, Cliente sem ERP. Login antes da atualização de predecessor SW sintético; após reload sem novo login, mesmo usuário/empresa e pendência lida pelo journal real de checkout |
+| Dependências | Audit de produção do backend em 01/12: 0 vulnerabilidades |
+| Gate local agregado | `npm test` exit 0 em Node 22.22.0: arquitetura, 78 arquivos backend locais, projeção e lock verdes |
+| E2E local | Primeira rodada 67/73 a partir de dist ausente; cinco falhas por CA/proxy de fontes externas e uma por redirect externo do WhatsApp. Reexecução dos seis casos + smoke M26 revisado: **7/7, exit 0**. TLS mantido; nenhuma asserção do produto removida |
+| CI remoto | Executa gate raiz, SQL e os **73 E2E juntos** em runners limpos. Evidência por revisão nos [checks da branch](https://github.com/hudson-f-lima/HopeOs-v1/actions?query=branch%3Afeat%2Fmonorepo-waves-00-01), que devem estar verdes para integração |
+| Continuidade documental | Links dos guias e índice conferidos; skills ativas revisadas contra `package.json`, `TESTING.md` e fontes canônicas. Não usar o antigo agregado de integração como gate local nem editar a projeção manualmente |
+| Revisão crítica | Astra xhigh encerrou quatro achados Onda 00 e três Onda 01. Revisão final independente exigiu sessão/checkout reais no smoke, atributo do SDK copiado e documentação das sobras gerenciadas; atendidos e smoke verde. Parecer favorável condicionado ao CI; não é aprovação de produção |
+
+As falhas intermediárias foram registradas e corrigidas: dados locais ausentes, cache vizinho apagado/lido pelo SW, inventário ignorando subpastas/`||`, ambiente contaminando o gate, sync capaz de remover arquivo fora do contrato, construção incompleta dos artefatos no runner e servidor de smoke não registrado para encerramento. O primeiro smoke novo falhou somente na extração do link no teste (query codificada continha `http`), corrigida por captura da URL completa. Uma execução manual com token fictício de um caractere acionou o detector de segredo por coincidência textual; o runner fixa `ci-dummy-token`.
+
+### Riscos, pendências e próxima ação
+
+**PARCIAL:** a projeção duplicada é gerada, mas aumenta o diff até a retirada da ponte; Pages ainda publica a árvore do repositório. A allowlist protege os novos artefatos. Nenhum corte de hospedagem foi feito.
+
+**DESCONHECIDO:** gate tenant contra Supabase local completo (Auth/PostgREST + dados), celulares já instalados reais e fluxo financeiro em produção. SQL local e E2E em memória não substituem essas provas. As limitações de telefone familiar, Maps locais, unidade, RLS/service_role e fornecedores estão na baseline e no backlog abaixo.
+
+**Próxima ação recomendada:** conferir os três checks do PR da branch `feat/monorepo-waves-00-01` antes de integrar. O repositório está preparado para revisão e integração Git. Após integração autorizada, conferir o serviço realmente publicado e um aparelho instalado, preservando origem, escopo e dados locais. Separação de domínios públicos e remoção da ponte exigem rollout próprio.
+
+<a id="m26-backlog"></a>
+## 10. Backlog M26
+
+| Status | Tarefa | Aceite / dependência |
+|---|---|---|
+| REAL | Fundação, fixtures, inventário e ambiente de testes | Revisão crítica e gate agregado locais verdes |
+| REAL | Fontes separadas, shared mínimo, três artefatos e projeção | Build, smoke e todos os roteiros locais aprovados nas rodadas registradas; CI verifica execução conjunta |
+| REAL | Documentação e fonte única de continuidade | Guias ligados a este estado e D-112 |
+| DESCONHECIDO | Integração tenant em Supabase descartável | Ambiente local completo, fixture de tenants e confirmação de escrita; nunca produção |
+| PARCIAL | Publicação independente e retirada da ponte | Definir origens; Pages workflow/artefato confirmado; links/CORS/CSP/auth e PWA instalada validados |
+| PARCIAL | Identidade B2C para telefones familiares | Decisão de domínio antes de carteira/histórico B2C e eventual SQL autorizado |
+| PARCIAL | Rate-limit distribuído e políticas transacionais completas | Necessário antes de múltiplas instâncias; medir e aprovar persistência/infra |
+| BLOQUEADO | Isolamento completo por unidade / rede V1.5 | D-073 e validações operacionais/jurídicas; migration específica autorizada |
+| BLOQUEADO | Pagamentos, billing/orchestrator, adapters, webhooks e outbox | Fornecedor, contratos/idempotência/conciliação, autorização e Red Team próprios |
+| BLOQUEADO | Conta Cliente, cashback, auth e recursos futuros do protótipo | Continuam proposta; D-111 e arquitetura do App Cliente |
+
+**Ambiente de teste desta sessão:** Node 22.22.0 e Playwright 1.56.1 em diretório temporário. Para fontes HTTPS, o navegador precisou de acesso ao banco NSS e à CA do executor; o Playwright precisou usar o proxy fornecido respeitando NO_PROXY no loopback. Uma primeira adaptação forçou loopback via proxy e falhou; a verificação isolada posterior confirmou HTTP local/worker e fonte HTTPS 200 com TLS ativo. A adaptação ficou fora do repositório; o CI usa sua rede padrão. O destino `wa.me` é interceptado só no roteiro de teste, mantendo a URL produzida pela UI e todas as asserções do link.

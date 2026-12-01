@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover"/>
+<meta name="theme-color" content="#7c6af7"/>
+<!-- Link de agendamento é compartilhado pelo salão; não precisa aparecer em buscadores. -->
+<meta name="robots" content="noindex"/>
+<!-- CSP própria (Red Team 2026-11, RT-11): vale também onde não há o header do
+     render.yaml (ex.: GitHub Pages). connect-src só a API de produção e a API local
+     do E2E/dev (http:// é bloqueado como conteúdo misto numa página https://). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://hopeos-v1.onrender.com http://127.0.0.1:* http://localhost:*; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'"/>
+<link rel="icon" href="icon.svg"/>
+<title>Agendar horário</title>
+<!-- Sem Google Fonts de propósito: a página pública não faz requisição a terceiros (LGPD). -->
+<link rel="stylesheet" href="css/agendar.css"/>
+</head>
+<body>
+<main class="pg">
+  <header class="pg-topo">
+    <p class="pg-marca">Agendamento online</p>
+    <h1 id="nomeSalao" class="pg-titulo">Carregando…</h1>
+  </header>
+
+  <p id="carregando" class="pg-info">Carregando horários…</p>
+
+  <section id="indisponivel" class="cartao" hidden>
+    <h2>Agendamento online indisponível</h2>
+    <p>Este link não está ativo. Fale com o salão para marcar seu horário.</p>
+  </section>
+
+  <div id="aviso" class="aviso" role="alert" hidden></div>
+
+  <div id="fluxo" hidden>
+    <section id="secServico" class="cartao">
+      <h2><span class="passo">1</span> Serviço</h2>
+      <div id="listaServicos" class="opcoes"></div>
+    </section>
+
+    <section id="secProfissional" class="cartao" hidden>
+      <h2><span class="passo">2</span> Profissional</h2>
+      <div id="listaProfissionais" class="opcoes"></div>
+    </section>
+
+    <section id="secDia" class="cartao" hidden>
+      <h2><span class="passo">3</span> Dia</h2>
+      <div id="listaDias" class="dias" role="list"></div>
+    </section>
+
+    <section id="secHorario" class="cartao" hidden>
+      <h2><span class="passo">4</span> Horário</h2>
+      <p id="horariosCarregando" class="pg-info" hidden>Buscando horários livres…</p>
+      <p id="horariosVazio" class="pg-info" hidden>Nenhum horário livre neste dia. Escolha outro dia.</p>
+      <div id="listaHorarios" class="horarios"></div>
+    </section>
+
+    <section id="secDados" class="cartao" hidden>
+      <h2><span class="passo">5</span> Seus dados</h2>
+      <p id="resumoEscolha" class="resumo"></p>
+      <form id="formDados" novalidate>
+        <div class="campo">
+          <label for="nome">Nome</label>
+          <input id="nome" name="nome" type="text" autocomplete="name" maxlength="80" required/>
+        </div>
+        <div class="campo">
+          <label for="whatsapp">WhatsApp com DDD</label>
+          <input id="whatsapp" name="whatsapp" type="tel" inputmode="tel" autocomplete="tel" maxlength="20" placeholder="(11) 98888-7777" required/>
+        </div>
+        <!-- Campo isca para robôs: invisível para pessoas, deve chegar vazio. -->
+        <div class="isca" aria-hidden="true">
+          <label for="website">Não preencha este campo</label>
+          <input id="website" name="website" type="text" tabindex="-1" autocomplete="off"/>
+        </div>
+        <details class="privacidade">
+          <summary>Aviso de privacidade</summary>
+          <p><strong>Quem decide sobre seus dados (controlador):</strong> <strong id="avisoSalao">o salão</strong><span id="avisoCnpj"></span>. O sistema HOPE OS só os guarda e processa em nome dele (operador).</p>
+          <p><strong>Quais dados e para quê (finalidade):</strong> nome, WhatsApp, serviço, profissional, dia e horário, para registrar este agendamento e falar com você sobre ele (confirmação, lembrete, remarcação ou cancelamento). Para evitar abuso, guardamos também a data do aceite deste aviso e parte do endereço de internet (sem o número completo). Não usamos para propaganda. Não escreva informações de saúde aqui.</p>
+          <p><strong>Base legal:</strong> execução de procedimentos preliminares ao serviço que você pediu (LGPD, art. 7º, V).</p>
+          <p><strong>Por quanto tempo:</strong> os dados ficam guardados enquanto você for cliente do salão ou até você pedir a exclusão, respeitado o prazo que a lei exigir do salão.</p>
+          <p><strong>Seus direitos:</strong> confirmar se tratamos seus dados, acessar, corrigir, pedir exclusão ou anonimização e tirar dúvidas. <span id="avisoContato">Fale com o salão pelo WhatsApp dele.</span></p>
+          <p class="versao">Versão do aviso: <span id="avisoVersao">—</span></p>
+        </details>
+        <label class="consentimento">
+          <input id="consentimento" type="checkbox"/>
+          <span>Li e entendi o aviso de privacidade.</span>
+        </label>
+        <button id="btnAgendar" class="btn-principal" type="submit">Agendar</button>
+      </form>
+    </section>
+  </div>
+
+  <section id="secConfirmacao" class="cartao confirmacao" hidden>
+    <h2>Horário agendado</h2>
+    <p id="confirmacaoTexto"></p>
+    <p class="pg-info">O salão pode entrar em contato pelo WhatsApp para confirmar.</p>
+    <p id="confirmacaoPrazo" class="pg-info" hidden></p>
+    <div id="confirmacaoLink" class="link-pessoal" hidden>
+      <p><strong>Guarde seu link.</strong> Por ele você confirma, cancela ou remarca este horário.</p>
+      <a id="linkPessoal" class="btn-principal" href="#">Abrir meu horário</a>
+      <button id="btnCopiarLink" class="btn-secundario" type="button">Copiar link</button>
+      <p class="pg-info">Lembrete na sua agenda do celular:</p>
+      <button id="btnIcs" class="btn-secundario" type="button">Adicionar à agenda (iPhone, Outlook)</button>
+      <a id="linkGoogle" class="btn-secundario" href="#" target="_blank" rel="noopener noreferrer">Adicionar ao Google Agenda</a>
+    </div>
+    <button id="btnNovo" class="btn-secundario" type="button">Agendar outro horário</button>
+  </section>
+</main>
+<script type="module" src="js/agendar.js"></script>
+</body>
+</html>

@@ -20,7 +20,7 @@ function criarAmbiente({ rede }) {
   const caches = {
     async open(nome) {
       const l = guardar(nome);
-      return { async addAll(urls) { for (const u of urls) l.set(String(u), { corpo: `precache:${u}` }); }, async put(req, res) { l.set(req.url, res); } };
+      return { async addAll(urls) { for (const u of urls) l.set(String(u), { corpo: `precache:${u}` }); }, async put(req, res) { l.set(req.url, res); }, async match(req) { return l.get(req.url); } };
     },
     async match(req) { for (const l of lojas.values()) if (l.has(req.url)) return l.get(req.url); return undefined; },
     async keys() { return [...lojas.keys()]; },
@@ -78,8 +78,8 @@ test('SW3 página HTML: rede primeiro; sem rede, a cópia do cache', async () =>
 
 test('SW4 ícone e manifesto: cache primeiro (não escondem regra); o resto da lista não é interceptado', async () => {
   const amb = criarAmbiente({ rede: async () => resposta('icone-novo') });
-  const nome = 'hope-os-shell-antigo';
-  await amb.caches.open(nome);
+  let instalado; amb.handlers.install({ waitUntil: p => { instalado = p; } }); await instalado;
+  const nome = cacheAtual(amb);
   amb.lojas.get(nome).set('https://app.test/repo/icon.svg', { corpo: 'icone-velho' });
   assert.strictEqual((await pedir(amb, req('icon.svg', { destination: 'image' }))).res.corpo, 'icone-velho');
   for (const caminho of ['api/health', 'agendar.html', 'js/agendar.js', 'meu-horario.html', 'js/meu-horario.js', 'sw-cliente.js', 'manifest-cliente.json']) {
@@ -109,6 +109,29 @@ test('SW6 primeira instalação (sem cache anterior): ninguém é avisado de "no
   await amb.handlers.install({ waitUntil: async p => { await p; } });
   let fim; await amb.handlers.activate({ waitUntil: p => { fim = p; } }); await fim;
   assert.strictEqual(amb.mensagens.length, 0);
+});
+
+test('SW8 ativação preserva caches de outro aplicativo na mesma origem', async () => {
+  const amb = criarAmbiente({ rede: async () => resposta('x') });
+  await amb.caches.open('outro-app-v1');
+  let instalado; amb.handlers.install({ waitUntil: p => { instalado = p; } }); await instalado;
+  let ativado; amb.handlers.activate({ waitUntil: p => { ativado = p; } }); await ativado;
+  assert.ok(amb.lojas.has('outro-app-v1'));
+  assert.equal(amb.mensagens.length, 0, 'cache vizinho não significa atualização do ERP');
+});
+
+test('SW9 fallback offline nunca retorna documento de cache vizinho', async () => {
+  const amb = criarAmbiente({ rede: async () => { throw new Error('offline'); } });
+  const r = req('index.html', { mode: 'navigate' });
+  await amb.caches.open('outro-app-v1');
+  amb.lojas.get('outro-app-v1').set(r.url, { corpo: 'documento-vizinho' });
+  assert.equal((await pedir(amb, r)).res, undefined);
+});
+
+test('SW10 callback de autenticação nunca lê nem grava o cache', async () => {
+  const amb = criarAmbiente({ rede: async () => resposta('callback') });
+  assert.equal((await pedir(amb, req('index.html?code=sintetico', { mode: 'navigate' }))).res.corpo, 'callback');
+  assert.equal(amb.lojas.size, 0);
 });
 
 test('SW7 a página pergunta a versão e recebe a do cache ativo', async () => {

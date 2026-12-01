@@ -7,7 +7,7 @@
 //   Playwright vem de NODE_PATH (CI: diretório temporário; local: `npm root -g`).
 //   E2E_API_SCRIPT troca o script da API (ex.: wrapper de medição).
 // Servidores são parados pelo PID do processo filho (nada de pkill -f).
-const { spawn, execSync } = require('child_process');
+const { spawn, execSync, execFileSync } = require('child_process');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '../..', '..');
@@ -34,6 +34,7 @@ const API_ENV = {
 };
 
 const CASOS = [
+  { nome: 'monorepo', env: { DEV_PUBLIC_SLUG: 'salao-dev', CORS_ORIGIN: 'http://127.0.0.1:5599,http://127.0.0.1:5601,http://127.0.0.1:5602' } },
   { nome: 'csp' },
   { nome: 'seguranca-pwa' },
   { nome: 'login', env: { LEGACY_TOKEN_AUTH_ENABLED: 'false' } },
@@ -158,7 +159,8 @@ async function portaLivre(porta) {
   const desconhecidos = filtro.filter(nome => !CASOS.some(caso => caso.nome === nome));
   if (desconhecidos.length) throw new Error(`E2E desconhecidos: ${desconhecidos.join(', ')}`);
   const casos = filtro.length ? CASOS.filter(c => filtro.includes(c.nome)) : CASOS;
-  const estatico = rodar('python3', ['-I', 'backend/tests/e2e/static-server.py', '--port', '5599', '--connect-extra', 'http://127.0.0.1:3399'], {}, '[static]');
+  execFileSync(process.execPath, ['scripts/build-apps.mjs', casos.some(caso => caso.nome === 'monorepo') ? 'all' : 'legacy'], { cwd: ROOT, stdio: 'inherit' });
+  const estatico = rodar('python3', ['-I', 'backend/tests/e2e/static-server.py', '--root', path.join(ROOT, 'dist/legacy'), '--render', path.join(ROOT, 'render.yaml'), '--port', '5599', '--connect-extra', 'http://127.0.0.1:3399'], {}, '[static]');
   const resultados = [];
   try {
     await esperar('http://127.0.0.1:5599/index.html');
