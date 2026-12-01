@@ -170,7 +170,7 @@ Este arquivo guarda o estado, as pendências e o handoff do ciclo atual. A crono
 
 **Escopo autorizado:** implementar as Ondas 00/01 do diagnóstico M26, com orquestração, revisão crítica, validação e documentação de continuidade. [Plano e critérios](planning/M26_MONOREPO_ONDAS_00_01.md) · [Baseline certificada](planning/M26_BASELINE.md) · [Arquitetura](../ARCHITECTURE.md).
 
-**Situação:** Ondas 00 e 01 implementadas e verificadas localmente, com revisões críticas encerradas. O resultado remoto é publicado pelos três checks do [CI desta branch](https://github.com/hudson-f-lima/HopeOs-v1/actions?query=branch%3Afeat%2Fmonorepo-waves-00-01). Publicação em produção e mudança de configuração externa não executadas. Branch `feat/monorepo-waves-00-01`, base `51e6804199210da85f53d19ac97e022598a30d76`.
+**Situação atualizada em 2026-12-01:** Ondas 00 e 01 integradas pelo PR #116 em `9b8993aa07a7b410d08431041b8c75acdd0152f6`, após ordem explícita de merge do Owner. CI do PR e [CI pós-merge](https://github.com/hudson-f-lima/HopeOs-v1/actions/runs/46759132748) concluídos com os três jobs verdes. Pages confirmou publicação desse SHA; HTML público, SW e módulos de links conferidos com os bytes revisados. Verificação de leitura percorreu catálogo, profissional, dia, horário e resumo públicos sem criar reserva. Runtime efetivo do backend e aparelho já instalado não foram certificados. Branch original `feat/monorepo-waves-00-01`, base `51e6804199210da85f53d19ac97e022598a30d76`.
 
 ### Agentes, modelos e responsabilidades
 
@@ -223,7 +223,20 @@ As falhas intermediárias foram registradas e corrigidas: dados locais ausentes,
 
 **DESCONHECIDO:** gate tenant contra Supabase local completo (Auth/PostgREST + dados), celulares já instalados reais e fluxo financeiro em produção. SQL local e E2E em memória não substituem essas provas. As limitações de telefone familiar, Maps locais, unidade, RLS/service_role e fornecedores estão na baseline e no backlog abaixo.
 
-**Próxima ação recomendada:** conferir os três checks do PR da branch `feat/monorepo-waves-00-01` antes de integrar. O repositório está preparado para revisão e integração Git. Após integração autorizada, conferir o serviço realmente publicado e um aparelho instalado, preservando origem, escopo e dados locais. Separação de domínios públicos e remoção da ponte exigem rollout próprio.
+**Próxima ação recomendada:** integração Git e publicação Pages concluídas. Conferir o runtime efetivo da API e um aparelho instalado, preservando origem, escopo e dados locais. Separação de domínios públicos e remoção da ponte exigem rollout próprio. O novo pedido de redesign tem handoff específico abaixo.
+
+<a id="cliente-redesign-handoff"></a>
+### Handoff — início do redesign Cliente, 2026-12-01
+
+- **Agente/modelo:** Codex / GPT-6, orquestrador; revisão de contratos concluída por `architecture_review`, GPT-6.2 Astra / xhigh, somente leitura. Recorte considerado viável com os dados atuais; sem aprovação visual ou de produção.
+- **Autorização e escopo:** Owner pediu iniciar o redesign do App Cliente. Recorte proposto: agendamento público e link pessoal com linguagem Premium/Bento, preservando as funções reais. [Preparação e critérios](planning/APP_CLIENTE_REDESIGN_ETAPA1.md).
+- **Base e isolamento:** `main` em `9b8993a`, nenhum PR aberto na consulta; branch `feat/client-redesign`, worktree `/workspace/HopeOs-client-redesign`. Checkout anterior preservado.
+- **Arquivos alterados nesta preparação:** documento de preparação acima, `docs/INDEX.md`, este estado, `HANDOFF.md` e `TASKS.md`. Nenhum código de produto, engine ou migration alterado.
+- **Decisões:** preservar stack ESM/CSS/HTML, contratos públicos e fontes em `apps/client/`. Referência visual ainda não escolhida: proposta própria baseada na arquitetura versus telas atuais do Figma.
+- **Validação realizada:** leitura das duas páginas, CSS, módulos e testes de reserva/oferta/link pessoal; CI pós-merge da base confirmado verde. Revisão identificou semântica dos botões de dia a corrigir e preservações de preço oculto, permissões e assets, incorporadas aos critérios. Doze links locais dos documentos de entrada/preparação, referências do índice/estado e `git diff --check` aprovados; diff de apps/backend/schema vazio. Esta etapa ainda não tem novo build ou prova visual.
+- **BLOQUEADO:** o Figma retornou limite de chamadas do plano Starter após listar a página do arquivo. Não foi possível obter contexto visual ou conferir alterações recentes. A escolha de referência foi perguntada ao Owner e permanece pendente; não inferir aceite por silêncio.
+- **Riscos e pendências:** escopo futuro de carteira, conta, pagamentos e múltiplos serviços não é autorizado como consequência do redesign; notificações reais e aparelho instalado ainda sem prova.
+- **Próxima ação:** receber a escolha da referência, fechar o desenho concreto, registrar a decisão de implementação e seguir o plano com testes de interação e revisão visual. Não tratar esta preparação como redesign concluído.
 
 <a id="m26-backlog"></a>
 ## 10. Backlog M26
