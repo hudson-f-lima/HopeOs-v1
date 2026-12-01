@@ -9,7 +9,7 @@ Este índice lista **todas** as rotas registradas no Express, com a permissão q
 - Rotas depois do `requireAuth` exigem JWT de usuário, credencial de integração ou o token legado (desligado em produção).
 - Permissão com `:` e rótulo (ex.: `agenda:status`) é uma ação RBAC; a permissão efetiva por papel está na matriz.
 
-Total: **170 rotas**.
+Total: **173 rotas**.
 
 ## admin
 
@@ -141,7 +141,9 @@ Total: **170 rotas**.
 | GET | `/api/cockpit` | `painel:financeiro` | autenticado |
 | GET | `/api/cockpit/composicao` | `painel:financeiro` | autenticado |
 | GET | `/api/cockpit/desempenho` | `painel:financeiro` | autenticado |
+| GET | `/api/cockpit/dinheiro` | `painel:financeiro` | autenticado |
 | GET | `/api/cockpit/ritmo` | `painel:financeiro` | autenticado |
+| GET | `/api/cockpit/saude` | `painel:financeiro` | autenticado |
 
 ## comandas
 
@@ -280,6 +282,7 @@ Total: **170 rotas**.
 |---|---|---|---|
 | GET | `/api/metas` | `metas:ver` | autenticado |
 | PUT | `/api/metas` | `metas:definir` | autenticado |
+| GET | `/api/metas/historico` | `metas:ver` | autenticado |
 | GET | `/api/metas/sugestao` | `metas:definir` | autenticado |
 
 ## onboarding
