@@ -39,6 +39,7 @@
     "js/ui/equipe.js",
     "js/ui/escalas.js",
     "js/ui/estorno.js",
+    "js/ui/fichas.js",
     "js/ui/ganhos.js",
     "js/ui/ganhosLinhas.js",
     "js/ui/graficoComposicao.js",

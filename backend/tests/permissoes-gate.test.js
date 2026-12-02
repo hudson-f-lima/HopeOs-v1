@@ -407,6 +407,34 @@ test('G22 ninguém mexe no próprio dinheiro: gerente que atende não paga a si,
   } finally { g.profissional_id = undefined; }
 });
 
+test('G23 ficha do cliente (/clientes/:id/ficha): RBAC Q5 (admin vê financeiro, recepção só contato/operacional, profissional só próprios atendimentos sem contato) e isolamento cross-tenant', async () => {
+  const adm = await request('GET', `/api/clientes/${C1}/ficha`, { token: 'h.admin.s' });
+  assert.strictEqual(adm.status, 200);
+  assert.strictEqual(adm.data.data.cliente.whatsapp, '11999990001');
+  assert.strictEqual(adm.data.data.cliente.observacoes, 'alergia');
+  assert.ok(adm.data.data.financeiro !== null, 'admin vê bloco financeiro');
+
+  const rec = await request('GET', `/api/clientes/${C1}/ficha`, { token: 'h.recep.s' });
+  assert.strictEqual(rec.status, 200);
+  assert.strictEqual(rec.data.data.cliente.whatsapp, '11999990001');
+  assert.strictEqual(rec.data.data.financeiro, null, 'recepção não recebe financeiro');
+
+  const profC1 = await request('GET', `/api/clientes/${C1}/ficha`, { token: 'h.prof.s' });
+  assert.strictEqual(profC1.status, 200);
+  assert.strictEqual(profC1.data.data.escopo, 'proprio');
+  assert.strictEqual('whatsapp' in profC1.data.data.cliente, false);
+  assert.strictEqual('observacoes' in profC1.data.data.cliente, false);
+  assert.strictEqual(profC1.data.data.financeiro, null);
+  assert.strictEqual(profC1.data.data.ultimasVisitas.length, 1);
+
+  const profC2 = await request('GET', `/api/clientes/${C2}/ficha`, { token: 'h.prof.s' });
+  assert.strictEqual(profC2.status, 200);
+  assert.strictEqual(profC2.data.data.ultimasVisitas.length, 0, 'atendimento de colega não vaza para o profissional');
+
+  const outroTenant = await request('GET', `/api/clientes/${C1}/ficha`, { token: 'h.adminB.s' });
+  assert.strictEqual(outroTenant.status, 404, 'cliente de outra empresa retorna 404');
+});
+
 (async () => {
   const server = http.createServer(app);
   await new Promise(r => server.listen(0, '127.0.0.1', r));

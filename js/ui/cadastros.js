@@ -1,5 +1,6 @@
 import { api, getListaEspera, createListaEspera, updateListaEspera } from '../api.js';
 import { state, stateBus, sessionRoleIn, sessionPode } from '../state.js';
+import { initFichas, openFichaCliente, openFichaProfissional } from './fichas.js';
 import {
   centsToBRL,
   brlToCents,
@@ -23,14 +24,15 @@ const MODELO_COMISSAO_LABEL = { bruto_salao: 'Bruto salão', dividido: 'Dividido
 
 /* ---------- Clientes ---------- */
 function renderClienteRow(c) {
+  const podeEditar = sessionPode('clientes:editar');
   return `<div class="cadastro-row${c.ativo === false ? ' inactive' : ''}" data-id="${c.id}">
-    <div class="info">
+    <div class="info cadastro-info-clicavel" data-action="ficha-cliente">
       <div class="nome">${escapeHtml(c.nome)}</div>
       <div class="meta">${escapeHtml(c.whatsapp || '')}${c.faltas ? ' · ' + c.faltas + ' falta(s)' : ''}</div>
     </div>
     <div class="actions">
-      <button data-action="editar-cliente">Editar</button>
-      <button data-action="toggle-cliente" class="${c.ativo === false ? '' : 'danger'}">${c.ativo === false ? 'Reativar' : 'Desativar'}</button>
+      <button data-action="ficha-cliente">Ficha</button>
+      ${podeEditar ? `<button data-action="editar-cliente">Editar</button><button data-action="toggle-cliente" class="${c.ativo === false ? '' : 'danger'}">${c.ativo === false ? 'Reativar' : 'Desativar'}</button>` : ''}
     </div>
   </div>`;
 }
@@ -160,15 +162,17 @@ async function submitServicoForm() {
 
 /* ---------- Profissionais ---------- */
 function renderProfissionalRow(p) {
+  const podeEditar = sessionPode('catalogo:editar');
+  const servCount = (state.catalog.profissional_servicos || []).filter(l => l.profissional_id === p.id).length;
+  const metaParts = [p.whatsapp || '', podeEditar ? (MODELO_COMISSAO_LABEL[p.modelo_comissao] || p.modelo_comissao) : '', servCount ? `${servCount} serviço(s)` : ''].filter(Boolean);
   return `<div class="cadastro-row${p.ativo === false ? ' inactive' : ''}" data-id="${p.id}">
-    <div class="info">
+    <div class="info cadastro-info-clicavel" data-action="ficha-profissional">
       <div class="nome">${escapeHtml(p.nome)}</div>
-      <div class="meta">${escapeHtml(p.whatsapp || '')} · ${MODELO_COMISSAO_LABEL[p.modelo_comissao] || p.modelo_comissao}</div>
+      <div class="meta">${escapeHtml(metaParts.join(' · '))}</div>
     </div>
     <div class="actions">
-      <button data-action="editar-profissional">Editar</button>
-      <button data-action="vinculos-profissional">Serviços</button>
-      <button data-action="toggle-profissional" class="${p.ativo === false ? '' : 'danger'}">${p.ativo === false ? 'Reativar' : 'Desativar'}</button>
+      <button data-action="ficha-profissional">Ficha</button>
+      ${podeEditar ? `<button data-action="editar-profissional">Editar</button><button data-action="vinculos-profissional">Serviços</button><button data-action="toggle-profissional" class="${p.ativo === false ? '' : 'danger'}">${p.ativo === false ? 'Reativar' : 'Desativar'}</button>` : ''}
     </div>
   </div>`;
 }
@@ -657,12 +661,14 @@ export function initCadastros() {
   document.getElementById('btnCancelarCliente').addEventListener('click', () => closeModal('modalCliente'));
   document.getElementById('btnSalvarCliente').addEventListener('click', submitClienteForm);
   document.getElementById('listClientes').addEventListener('click', (ev) => {
-    const btn = ev.target.closest('button[data-action]');
-    if (!btn) return;
-    const cliente = (state.catalog.clientes || []).find(c => c.id === btn.closest('[data-id]').dataset.id);
+    const alvo = ev.target.closest('[data-action]');
+    if (!alvo) return;
+    const row = alvo.closest('[data-id]');
+    const cliente = row && (state.catalog.clientes || []).find(c => c.id === row.dataset.id);
     if (!cliente) return;
-    if (btn.dataset.action === 'editar-cliente') openClienteModal(cliente);
-    if (btn.dataset.action === 'toggle-cliente') toggleAtivo('/clientes', cliente.id, cliente.ativo !== false, renderClientesList);
+    if (alvo.dataset.action === 'ficha-cliente') openFichaCliente(cliente.id);
+    if (alvo.dataset.action === 'editar-cliente') openClienteModal(cliente);
+    if (alvo.dataset.action === 'toggle-cliente') toggleAtivo('/clientes', cliente.id, cliente.ativo !== false, renderClientesList);
   });
 
   /* Serviços */
@@ -685,13 +691,21 @@ export function initCadastros() {
   document.getElementById('btnCancelarProfissional').addEventListener('click', () => closeModal('modalProfissional'));
   document.getElementById('btnSalvarProfissional').addEventListener('click', submitProfissionalForm);
   document.getElementById('listProfissionais').addEventListener('click', (ev) => {
-    const btn = ev.target.closest('button[data-action]');
-    if (!btn) return;
-    const profissional = state.catalog.profissionais.find(p => p.id === btn.closest('[data-id]').dataset.id);
+    const alvo = ev.target.closest('[data-action]');
+    if (!alvo) return;
+    const row = alvo.closest('[data-id]');
+    const profissional = row && state.catalog.profissionais.find(p => p.id === row.dataset.id);
     if (!profissional) return;
-    if (btn.dataset.action === 'editar-profissional') openProfissionalModal(profissional);
-    if (btn.dataset.action === 'vinculos-profissional') openVinculosModal(profissional);
-    if (btn.dataset.action === 'toggle-profissional') toggleAtivo('/profissionais', profissional.id, profissional.ativo !== false, renderProfissionaisList);
+    if (alvo.dataset.action === 'ficha-profissional') openFichaProfissional(profissional.id);
+    if (alvo.dataset.action === 'editar-profissional') openProfissionalModal(profissional);
+    if (alvo.dataset.action === 'vinculos-profissional') openVinculosModal(profissional);
+    if (alvo.dataset.action === 'toggle-profissional') toggleAtivo('/profissionais', profissional.id, profissional.ativo !== false, renderProfissionaisList);
+  });
+
+  initFichas({
+    editarCliente: openClienteModal,
+    editarVinculos: openVinculosModal,
+    atualizarProfissionais: renderProfissionaisList
   });
 
   /* Vínculos & Overrides */

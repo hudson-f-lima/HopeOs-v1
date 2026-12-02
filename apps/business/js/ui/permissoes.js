@@ -4,7 +4,7 @@
 // Ao profissional só se concede o que não mexe em dinheiro (decisão de 2026-11-15): agenda
 // de todos (as ações da agenda acompanham) e fechar comanda de qualquer profissional.
 import { api } from '../api.js';
-import { state, sessionPode } from '../state.js';
+import { state, stateBus, sessionPode } from '../state.js';
 import { escapeHtml, showBanner, openModal, closeModal, showModalError, clearModalError } from '../utils.js';
 
 const el = id => document.getElementById(id);
@@ -34,9 +34,16 @@ export async function carregarPermissoes() {
   try {
     dados = await api('/equipe/permissoes');
     renderLista();
+    stateBus.dispatchEvent(new Event('permissoes:updated'));
   } catch (err) {
     el('listPermissoes').innerHTML = `<p class="body-sm" role="alert" style="color:var(--md-error)">${escapeHtml(err.message)}</p>`;
   }
+}
+
+export async function abrirPermissoesDaPessoa(membershipId) {
+  if (!sessionPode('equipe:permissoes') || !membershipId) return;
+  if (!dados) await carregarPermissoes();
+  if (dados) abrir(membershipId);
 }
 
 const marcadasNaTela = () => [...el('permGrupos').querySelectorAll('input[data-perm]:checked')].map(i => i.dataset.perm);

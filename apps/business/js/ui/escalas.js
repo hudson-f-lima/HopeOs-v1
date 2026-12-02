@@ -6,7 +6,7 @@ import { api } from '../api.js';
 import { abrirBloqueio, avisarAfetadosDepois } from './agendaBloqueio.js';
 import { montarCalendario } from './calendarioMes.js';
 import { criarSeletorPeriodo } from './periodo.js';
-import { state, sessionPode, loadWeekAgenda } from '../state.js';
+import { state, stateBus, sessionPode, loadWeekAgenda } from '../state.js';
 import { escapeHtml, showBanner, openModal, closeModal, showModalError, clearModalError, todayStr, baixarArquivo } from '../utils.js';
 
 const el = id => document.getElementById(id);
@@ -153,9 +153,16 @@ export async function carregarEscalas() {
       sessionPode('escala:modelos') ? api('/disponibilidade/modelos').catch(() => []) : Promise.resolve([])
     ]);
     render();
+    stateBus.dispatchEvent(new Event('escalas:updated'));
   } catch (err) {
     el('escConteudo').innerHTML = `<p class="body-sm" role="alert" style="color:var(--md-error)">${escapeHtml(err.message)}</p>`;
   }
+}
+
+export async function abrirEscalaDoProfissional(profissionalId) {
+  if (!sessionPode('escala:editar')) return;
+  if (!dados) await carregarEscalas();
+  if (dados) abrirSemanal(profissionalId);
 }
 
 // ---------- Conflitos ----------
