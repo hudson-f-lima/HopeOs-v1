@@ -29,12 +29,14 @@ function mesAniversarioDe(c) {
   return null;
 }
 
+// Ficha e edição unificadas: a linha tem uma única entrada (nome ou "Abrir"), que leva à ficha.
+// Editar, ativar e desativar ficam na aba Cadastro da própria ficha (clientes:editar).
 function renderClienteRow(c) {
-  const podeEditar = sessionPode('clientes:editar');
   const metaPartes = [
     c.apelido ? `"${c.apelido}"` : '',
     c.whatsapp || '',
     c.faltas ? `${c.faltas} falta(s)` : '',
+    c.ativo === false ? 'inativo' : '',
     c.opt_out_em ? 'sem avisos' : ''
   ].filter(Boolean);
   return `<div class="cadastro-row${c.ativo === false ? ' inactive' : ''}" data-id="${c.id}">
@@ -43,8 +45,7 @@ function renderClienteRow(c) {
       <div class="meta">${escapeHtml(metaPartes.join(' · '))}</div>
     </div>
     <div class="actions">
-      <button data-action="ficha-cliente">Ficha</button>
-      ${podeEditar ? `<button data-action="editar-cliente">Editar</button><button data-action="toggle-cliente" class="${c.ativo === false ? '' : 'danger'}">${c.ativo === false ? 'Reativar' : 'Desativar'}</button>` : ''}
+      <button data-action="ficha-cliente" aria-label="Abrir ficha de ${escapeHtml(c.nome)}">Abrir</button>
     </div>
   </div>`;
 }
@@ -202,18 +203,19 @@ async function submitServicoForm() {
 }
 
 /* ---------- Profissionais ---------- */
+// Ficha e edição unificadas: uma única entrada por colaborador. Perfil (edição, ativo, foto),
+// Serviços (vínculos e comissões), Escala e Acesso ficam nas abas da própria ficha.
 function renderProfissionalRow(p) {
   const podeEditar = sessionPode('catalogo:editar');
   const servCount = (state.catalog.profissional_servicos || []).filter(l => l.profissional_id === p.id).length;
-  const metaParts = [p.whatsapp || '', podeEditar ? (MODELO_COMISSAO_LABEL[p.modelo_comissao] || p.modelo_comissao) : '', servCount ? `${servCount} serviço(s)` : ''].filter(Boolean);
+  const metaParts = [p.whatsapp || '', podeEditar ? (MODELO_COMISSAO_LABEL[p.modelo_comissao] || p.modelo_comissao) : '', servCount ? `${servCount} serviço(s)` : '', p.ativo === false ? 'inativo' : ''].filter(Boolean);
   return `<div class="cadastro-row${p.ativo === false ? ' inactive' : ''}" data-id="${p.id}">
     <div class="info cadastro-info-clicavel" data-action="ficha-profissional">
       <div class="nome">${escapeHtml(p.nome)}</div>
       <div class="meta">${escapeHtml(metaParts.join(' · '))}</div>
     </div>
     <div class="actions">
-      <button data-action="ficha-profissional">Ficha</button>
-      ${podeEditar ? `<button data-action="editar-profissional">Editar</button><button data-action="vinculos-profissional">Serviços</button><button data-action="toggle-profissional" class="${p.ativo === false ? '' : 'danger'}">${p.ativo === false ? 'Reativar' : 'Desativar'}</button>` : ''}
+      <button data-action="ficha-profissional" aria-label="Abrir ficha de ${escapeHtml(p.nome)}">Abrir</button>
     </div>
   </div>`;
 }
@@ -255,6 +257,8 @@ async function submitProfissionalForm() {
     'pfError'
   );
   if (data) closeModal('modalProfissional');
+  // Cadastro novo continua na ficha unificada: sem serviço vinculado o colaborador não aparece na agenda.
+  if (data && !id && data.id) openFichaProfissional(data.id, 'servicos');
 }
 
 /* ---------- Vínculos & Overrides ---------- */
@@ -714,8 +718,6 @@ export function initCadastros() {
     const cliente = row && (state.catalog.clientes || []).find(c => c.id === row.dataset.id);
     if (!cliente) return;
     if (alvo.dataset.action === 'ficha-cliente') openFichaCliente(cliente.id);
-    if (alvo.dataset.action === 'editar-cliente') openClienteModal(cliente);
-    if (alvo.dataset.action === 'toggle-cliente') toggleAtivo('/clientes', cliente.id, cliente.ativo !== false, renderClientesList);
   });
 
   /* Serviços */
@@ -744,13 +746,10 @@ export function initCadastros() {
     const profissional = row && state.catalog.profissionais.find(p => p.id === row.dataset.id);
     if (!profissional) return;
     if (alvo.dataset.action === 'ficha-profissional') openFichaProfissional(profissional.id);
-    if (alvo.dataset.action === 'editar-profissional') openProfissionalModal(profissional);
-    if (alvo.dataset.action === 'vinculos-profissional') openVinculosModal(profissional);
-    if (alvo.dataset.action === 'toggle-profissional') toggleAtivo('/profissionais', profissional.id, profissional.ativo !== false, renderProfissionaisList);
   });
 
   initFichas({
-    editarCliente: openClienteModal,
+    atualizarClientes: renderClientesList,
     editarVinculos: openVinculosModal,
     atualizarProfissionais: renderProfissionaisList
   });
