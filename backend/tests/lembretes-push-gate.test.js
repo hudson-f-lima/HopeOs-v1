@@ -237,7 +237,10 @@ test('L11 WhatsApp e SMS: pré-configurados e DESLIGADOS; mesmo com provedor e E
   try {
     const c2 = canais();
     assert.strictEqual(c2.whatsapp.ativo(), true, 'provedor + ENABLED abrem a 1ª trava');
-    assert.strictEqual(c2.whatsapp.podeContatar({ whatsapp: '5511977776666' }), false, 'a 2ª trava (opt-out do cliente) continua fechada');
+    assert.strictEqual(c2.whatsapp.podeContatar({ whatsapp: '5511977776666' }), false, 'a 2ª trava (padrão fechado sem opt-in) continua fechada');
+    assert.strictEqual(c2.whatsapp.podeContatar({ whatsapp: '5511977776666', ativo: true, aceita_mensagens: true, opt_out_em: null }), true, 'opt-in explícito e ativo abre a 2ª trava (032)');
+    assert.strictEqual(c2.whatsapp.podeContatar({ whatsapp: '5511977776666', ativo: true, aceita_mensagens: true, opt_out_em: '2026-11-10T10:00:00Z' }), false, 'opt-out registrado fecha a 2ª trava mesmo se flag estiver true');
+    assert.strictEqual(c2.whatsapp.podeContatar({ whatsapp: '5511977776666', ativo: false, aceita_mensagens: true, opt_out_em: null }), false, 'cliente inativo nunca recebe');
     // O serviço de lembretes só usa o push: o provedor nunca é chamado.
     const { acesso } = await horario();
     await assinar(acesso);

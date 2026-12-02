@@ -9,6 +9,7 @@ const { getIdentityStore } = require('../auth/identityStore');
 const clock = require('../config/clock');
 const { calcularEstorno } = require('../engines/EstornoEngine');
 const { chaveNumeroBr } = require('../engines/ReminderEngine');
+const { setMemoryFotoStore } = require('../services/ProfissionalFotoStorage');
 
 // JSON com chaves ordenadas: o "hash" do pedido não depende da ordem das chaves (como o jsonb).
 const canonico = v => Array.isArray(v) ? `[${v.map(canonico).join(',')}]`
@@ -17,6 +18,7 @@ const canonico = v => Array.isArray(v) ? `[${v.map(canonico).join(',')}]`
 
 function installMemoryBackend(seed = {}) {
   const db = { autoria_eventos: [], ...seed };
+  setMemoryFotoStore(new Map());
   const rows = t => (db[t] = db[t] || []);
   const match = (row, filters) => Object.entries(filters).every(([k, v]) => v === undefined || v === null || v === '' || String(row[k]) === String(v));
   const P = SupabaseRepository.prototype;

@@ -44,6 +44,9 @@ function projetarCliente(cliente, verContato) {
     aniversario: aniversarioIso,
     email: cliente.email || null,
     cpf: cliente.cpf || null,
+    aceitaMensagens: cliente.aceita_mensagens === true,
+    optOutEm: cliente.opt_out_em || null,
+    optOutOrigem: cliente.opt_out_origem || null,
     faltas: Number(cliente.faltas || 0)
   };
 }

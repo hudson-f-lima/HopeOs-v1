@@ -130,24 +130,146 @@ function rejectOverridesField(payload) {
   }
 }
 
+const TIPOS_VINCULO = new Set(['clt', 'parceiro', 'autonomo', 'socio']);
+const COR_HEX_RE = /^#[0-9a-fA-F]{6}$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const DATA_ISO_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function cpfValido(digitos) {
+  if (!/^\d{11}$/.test(digitos) || /^(\d)\1{10}$/.test(digitos)) return false;
+  let soma = 0;
+  for (let i = 0; i < 9; i++) soma += Number(digitos[i]) * (10 - i);
+  let d1 = (soma * 10) % 11; if (d1 === 10) d1 = 0;
+  if (d1 !== Number(digitos[9])) return false;
+  soma = 0;
+  for (let i = 0; i < 10; i++) soma += Number(digitos[i]) * (11 - i);
+  let d2 = (soma * 10) % 11; if (d2 === 10) d2 = 0;
+  return d2 === Number(digitos[10]);
+}
+
+function cnpjValido(digitos) {
+  if (!/^\d{14}$/.test(digitos) || /^(\d)\1{13}$/.test(digitos)) return false;
+  const calc = (base, pesos) => {
+    const r = base.reduce((s, n, i) => s + n * pesos[i], 0) % 11;
+    return r < 2 ? 0 : 11 - r;
+  };
+  const nums = digitos.split('').map(Number);
+  const d1 = calc(nums.slice(0, 12), [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
+  if (d1 !== nums[12]) return false;
+  const d2 = calc(nums.slice(0, 13), [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
+  return d2 === nums[13];
+}
+
+function optionalTrimmed(payload, keys, outputKey, out, { max = 200, field = keys[0] } = {}) {
+  const key = keys.find(k => hasOwn(payload, k));
+  if (!key) return;
+  const raw = payload[key];
+  if (raw === null || raw === '') { out[outputKey] = null; return; }
+  const val = String(raw).trim();
+  if (!val) { out[outputKey] = null; return; }
+  if (val.length > max) {
+    throw createAppError('INVALID_FIELD', `${field} deve ter no maximo ${max} caracteres.`, 422, { field });
+  }
+  out[outputKey] = val;
+}
+
+function optionalEmail(payload, keys, outputKey, out, field = 'email') {
+  const key = keys.find(k => hasOwn(payload, k));
+  if (!key) return;
+  const raw = payload[key];
+  if (raw === null || raw === '') { out[outputKey] = null; return; }
+  const val = String(raw).trim().toLowerCase();
+  if (!val) { out[outputKey] = null; return; }
+  if (val.length > 160 || !EMAIL_RE.test(val)) {
+    throw createAppError('INVALID_FIELD', `${field} invalido.`, 422, { field });
+  }
+  out[outputKey] = val;
+}
+
+function optionalCpf(payload, keys, outputKey, out, { aceitarCnpj = false, field = 'cpf' } = {}) {
+  const key = keys.find(k => hasOwn(payload, k));
+  if (!key) return;
+  const raw = payload[key];
+  if (raw === null || raw === '') { out[outputKey] = null; return; }
+  const digitos = String(raw).replace(/\D/g, '');
+  if (!digitos) { out[outputKey] = null; return; }
+  const ok = digitos.length === 11 ? cpfValido(digitos) : (aceitarCnpj && digitos.length === 14 && cnpjValido(digitos));
+  if (!ok) {
+    throw createAppError('INVALID_FIELD', aceitarCnpj ? 'CPF ou CNPJ invalido.' : 'CPF invalido.', 422, { field });
+  }
+  out[outputKey] = digitos;
+}
+
+function optionalDateField(payload, keys, outputKey, out, { min = '1900-01-01', max = '2100-01-01', noFuture = false, field = keys[0] } = {}) {
+  const key = keys.find(k => hasOwn(payload, k));
+  if (!key) return;
+  const raw = payload[key];
+  if (raw === null || raw === '') { out[outputKey] = null; return; }
+  const val = String(raw).trim();
+  if (!DATA_ISO_RE.test(val) || new Date(`${val}T00:00:00Z`).toISOString().slice(0, 10) !== val) {
+    throw createAppError('INVALID_FIELD', `${field} deve estar no formato AAAA-MM-DD.`, 422, { field });
+  }
+  const limiteMax = noFuture ? new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }) : max;
+  if (val < min || val > limiteMax) {
+    throw createAppError('INVALID_FIELD', `${field} fora da faixa permitida.`, 422, { field });
+  }
+  out[outputKey] = val;
+}
+
+function optionalCorHex(payload, keys, outputKey, out) {
+  const key = keys.find(k => hasOwn(payload, k));
+  if (!key) return;
+  const raw = payload[key];
+  if (raw === null || raw === '') { out[outputKey] = null; return; }
+  const val = String(raw).trim();
+  if (!COR_HEX_RE.test(val)) {
+    throw createAppError('INVALID_FIELD', 'corAgenda deve ser um codigo hexadecimal (#RRGGBB).', 422, { field: 'corAgenda' });
+  }
+  out[outputKey] = val.toLowerCase();
+}
+
+function optionalTipoVinculo(payload, out) {
+  const key = ['tipoVinculo', 'tipo_vinculo'].find(k => hasOwn(payload, k));
+  if (!key) return;
+  const raw = payload[key];
+  if (raw === null || raw === '') { out.tipo_vinculo = null; return; }
+  const val = String(raw).trim().toLowerCase();
+  if (!TIPOS_VINCULO.has(val)) {
+    throw createAppError('INVALID_FIELD', 'tipoVinculo deve ser clt, parceiro, autonomo ou socio.', 422, { field: 'tipoVinculo' });
+  }
+  out.tipo_vinculo = val;
+}
+
 function validateCreateClientePayload(payload = {}) {
-  rejectDangerousFields(payload, ['id', 'empresa_id', 'empresaId', 'unit_id', 'unitId']);
+  rejectDangerousFields(payload, ['id', 'empresa_id', 'empresaId', 'unit_id', 'unitId', 'opt_out_em', 'optOutEm', 'opt_out_origem', 'optOutOrigem']);
+  const aceitaKey = ['aceitaMensagens', 'aceita_mensagens'].find(k => hasOwn(payload, k));
   const out = {
     nome: nonEmptyString(payload.nome, 'nome'),
     faltas: intField(payload.faltas ?? 0, 'faltas', { min: 0 }),
-    ativo: payload.ativo === undefined ? true : boolField(payload.ativo, 'ativo')
+    ativo: payload.ativo === undefined ? true : boolField(payload.ativo, 'ativo'),
+    aceita_mensagens: aceitaKey ? boolField(payload[aceitaKey], 'aceitaMensagens') : false
   };
   optionalString(payload, 'whatsapp', 'whatsapp', out);
   optionalString(payload, 'observacoes', 'observacoes', out);
+  optionalTrimmed(payload, ['apelido'], 'apelido', out, { max: 60, field: 'apelido' });
+  optionalEmail(payload, ['email'], 'email', out, 'email');
+  optionalCpf(payload, ['cpf'], 'cpf', out, { aceitarCnpj: false, field: 'cpf' });
+  optionalDateField(payload, ['aniversario'], 'aniversario', out, { min: '1900-01-01', noFuture: true, field: 'aniversario' });
   return withUpdatedAt(out);
 }
 
 function validateUpdateClientePayload(payload = {}) {
-  rejectDangerousFields(payload, ['id', 'empresa_id', 'empresaId', 'unit_id', 'unitId']);
+  rejectDangerousFields(payload, ['id', 'empresa_id', 'empresaId', 'unit_id', 'unitId', 'opt_out_em', 'optOutEm', 'opt_out_origem', 'optOutOrigem']);
   const out = {};
   if (hasOwn(payload, 'nome')) out.nome = nonEmptyString(payload.nome, 'nome');
   optionalString(payload, 'whatsapp', 'whatsapp', out);
   optionalString(payload, 'observacoes', 'observacoes', out);
+  optionalTrimmed(payload, ['apelido'], 'apelido', out, { max: 60, field: 'apelido' });
+  optionalEmail(payload, ['email'], 'email', out, 'email');
+  optionalCpf(payload, ['cpf'], 'cpf', out, { aceitarCnpj: false, field: 'cpf' });
+  optionalDateField(payload, ['aniversario'], 'aniversario', out, { min: '1900-01-01', noFuture: true, field: 'aniversario' });
+  const aceitaKey = ['aceitaMensagens', 'aceita_mensagens'].find(k => hasOwn(payload, k));
+  if (aceitaKey) out.aceita_mensagens = boolField(payload[aceitaKey], 'aceitaMensagens');
   if (hasOwn(payload, 'faltas')) out.faltas = intField(payload.faltas, 'faltas', { min: 0 });
   if (hasOwn(payload, 'ativo')) out.ativo = boolField(payload.ativo, 'ativo');
   if (!Object.keys(out).length) throw createAppError('EMPTY_UPDATE', 'Nenhum campo valido para atualizar.', 422);
@@ -197,23 +319,45 @@ function validateUpdateServicoPayload(payload = {}) {
   return withUpdatedAt(out);
 }
 
+function camposProfissional032(payload, out) {
+  optionalTrimmed(payload, ['apelido'], 'apelido', out, { max: 40, field: 'apelido' });
+  optionalCorHex(payload, ['corAgenda', 'cor_agenda'], 'cor_agenda', out);
+  optionalTrimmed(payload, ['bio'], 'bio', out, { max: 280, field: 'bio' });
+  if (hasOwn(payload, 'ordemAgenda') || hasOwn(payload, 'ordem_agenda')) {
+    out.ordem_agenda = intField(payload.ordemAgenda ?? payload.ordem_agenda, 'ordemAgenda', { min: 0, max: 9999 });
+  }
+  if (hasOwn(payload, 'aceitaOnline') || hasOwn(payload, 'aceita_online')) {
+    out.aceita_online = boolField(payload.aceitaOnline ?? payload.aceita_online, 'aceitaOnline');
+  }
+  optionalEmail(payload, ['email'], 'email', out, 'email');
+  optionalCpf(payload, ['cpfCnpj', 'cpf_cnpj'], 'cpf_cnpj', out, { aceitarCnpj: true, field: 'cpfCnpj' });
+  optionalTrimmed(payload, ['chavePix', 'chave_pix'], 'chave_pix', out, { max: 140, field: 'chavePix' });
+  optionalTipoVinculo(payload, out);
+  optionalDateField(payload, ['dataNascimento', 'data_nascimento'], 'data_nascimento', out, { min: '1900-01-01', noFuture: true, field: 'dataNascimento' });
+  optionalDateField(payload, ['dataAdmissao', 'data_admissao'], 'data_admissao', out, { min: '1950-01-01', max: '2100-01-01', field: 'dataAdmissao' });
+  optionalTrimmed(payload, ['observacoes'], 'observacoes', out, { max: 2000, field: 'observacoes' });
+}
+
 function validateCreateProfissionalPayload(payload = {}) {
-  rejectDangerousFields(payload, ['id', 'empresa_id', 'empresaId', 'unit_id', 'unitId']);
+  rejectDangerousFields(payload, ['id', 'empresa_id', 'empresaId', 'unit_id', 'unitId', 'foto_path', 'fotoPath']);
   rejectOverridesField(payload);
   const out = {
     nome: nonEmptyString(payload.nome, 'nome'),
     modelo_comissao: modeloComissao(payload.modeloComissao ?? payload.modelo_comissao ?? 'bruto_salao'),
     horario: jsonObjectField(payload.horario ?? {}, 'horario') || {},
     overrides: {},
-    ativo: payload.ativo === undefined ? true : boolField(payload.ativo, 'ativo')
+    ativo: payload.ativo === undefined ? true : boolField(payload.ativo, 'ativo'),
+    ordem_agenda: 100,
+    aceita_online: true
   };
   optionalString(payload, 'whatsapp', 'whatsapp', out);
   optionalRef(payload, ['cargoId', 'cargo_id'], 'cargoId', 'cargo_id', out);
+  camposProfissional032(payload, out);
   return withUpdatedAt(out);
 }
 
 function validateUpdateProfissionalPayload(payload = {}) {
-  rejectDangerousFields(payload, ['id', 'empresa_id', 'empresaId', 'unit_id', 'unitId']);
+  rejectDangerousFields(payload, ['id', 'empresa_id', 'empresaId', 'unit_id', 'unitId', 'foto_path', 'fotoPath']);
   rejectOverridesField(payload);
   const out = {};
   if (hasOwn(payload, 'nome')) out.nome = nonEmptyString(payload.nome, 'nome');
@@ -222,6 +366,7 @@ function validateUpdateProfissionalPayload(payload = {}) {
   if (hasOwn(payload, 'horario')) out.horario = jsonObjectField(payload.horario, 'horario');
   if (hasOwn(payload, 'ativo')) out.ativo = boolField(payload.ativo, 'ativo');
   optionalRef(payload, ['cargoId', 'cargo_id'], 'cargoId', 'cargo_id', out);
+  camposProfissional032(payload, out);
   if (!Object.keys(out).length) throw createAppError('EMPTY_UPDATE', 'Nenhum campo valido para atualizar.', 422);
   return withUpdatedAt(out);
 }

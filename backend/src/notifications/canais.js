@@ -44,8 +44,10 @@ function criarCanalProvedor(nome, { env }) {
   return {
     nome,
     ativo() { return env[`${NOME}_ENABLED`] === 'true' && PROVEDORES.has(nome); },
-    // Trava do cliente: ainda não existe o campo de "não quero receber". Fechada de propósito.
-    podeContatar() { return false; },
+    // Trava LGPD fail-closed (D-116, migration 032): só contata com opt-in explícito e sem opt-out.
+    podeContatar(cliente) {
+      return Boolean(cliente && cliente.ativo !== false && cliente.aceita_mensagens === true && !cliente.opt_out_em);
+    },
     async enviar({ telefone, mensagem }) {
       const p = PROVEDORES.get(nome);
       if (!this.ativo() || !p) return { ok: false, motivo: 'desligado' };

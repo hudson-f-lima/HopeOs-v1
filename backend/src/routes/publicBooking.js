@@ -23,6 +23,7 @@ const { normalizarWhatsapp } = require('../engines/ReminderEngine');
 const { prazoCancelamentoMin, antecedenciaOnlineMin, violaIntervaloOnline } = require('../engines/AgendaPoliticaEngine');
 const { computeReguaFaltas } = require('../engines/NoShowLadder');
 const { timeToMinutes, minutesToTime } = require('../engines/ScheduleEngine');
+const { lerFoto } = require('../services/ProfissionalFotoStorage');
 const { criarLimitador, chaveIpPublico } = require('../security/rateLimit');
 const crypto = require('crypto');
 const { TOKEN_RE, gerarToken, hashToken, instanteLocal, criarAcesso, moverAcessos } = require('../services/AcessoAgendamento');
@@ -297,13 +298,14 @@ async function carregarCatalogo(repo) {
   ]);
   if (!empresa) throw naoEncontrado();
   const servicosAtivos = servicos.filter(s => s.ativo !== false);
-  const profAtivos = new Map(profissionais.filter(p => p.ativo !== false).map(p => [p.id, p]));
+  const profAtivos = new Map(profissionais.filter(p => p.ativo !== false && p.aceita_online !== false).map(p => [p.id, p]));
   const porNome = (a, b) => String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR');
+  const porOrdemProf = (a, b) => (Number(a.ordem_agenda ?? 100) - Number(b.ordem_agenda ?? 100)) || porNome(a, b);
   const ofertas = servicosAtivos.map(servico => {
     const ids = [...new Set(vinculos.filter(v => v.servico_id === servico.id).map(v => v.profissional_id))];
-    return { servico, profissionais: ids.filter(id => profAtivos.has(id)).map(id => profAtivos.get(id)).sort(porNome) };
+    return { servico, profissionais: ids.filter(id => profAtivos.has(id)).map(id => profAtivos.get(id)).sort(porOrdemProf) };
   }).filter(o => o.profissionais.length).sort((a, b) => porNome(a.servico, b.servico));
-  const profissionaisAtivos = [...profAtivos.values()].sort(porNome);
+  const profissionaisAtivos = [...profAtivos.values()].sort(porOrdemProf);
   return { empresa, servicosAtivos, profissionaisAtivos, vinculos, ofertas, cfg: configOnline(empresa), aviso: avisoDoSalao(empresa), dispVersao };
 }
 
@@ -784,7 +786,13 @@ router.get('/agendar/:slug', limitarPorIp('get'), async (req, res, next) => {
         servicos: cat.ofertas.map(({ servico, profissionais }) => {
           // Preço e duração de cada profissional (override); no serviço, a faixa entre eles.
           const profs = profissionais.map(p => ({
-            id: p.id, nome: primeiroNome(p.nome), duracaoMin: resolveDuracaoMin({ servico, profissional: p }), precoCentavos: precoDe(servico, p)
+            id: p.id,
+            nome: p.apelido || primeiroNome(p.nome),
+            ...(p.bio ? { bio: p.bio } : {}),
+            ...(p.cor_agenda ? { corAgenda: p.cor_agenda } : {}),
+            ...(p.foto_path ? { temFoto: true } : {}),
+            duracaoMin: resolveDuracaoMin({ servico, profissional: p }),
+            precoCentavos: precoDe(servico, p)
           }));
           const precos = profs.map(p => p.precoCentavos);
           const duracoes = profs.map(p => p.duracaoMin);
@@ -811,6 +819,23 @@ router.get('/agendar/:slug', limitarPorIp('get'), async (req, res, next) => {
         aviso: { versao: cat.aviso.versao, controlador: cat.aviso.controlador }
       }
     });
+  } catch (err) { next(err); }
+});
+
+router.get('/agendar/:slug/profissionais/:id/foto', limitarPorIp('get'), async (req, res, next) => {
+  try {
+    const repo = await resolverSalao(req);
+    const id = String(req.params.id || '').trim().toLowerCase();
+    if (!UUID_RE.test(id)) throw naoEncontrado();
+    const prof = await repo.getByIdScoped('profissionais', id);
+    if (!prof || prof.ativo === false || prof.aceita_online === false || !prof.foto_path) throw naoEncontrado();
+    const foto = await lerFoto(prof.foto_path);
+    if (!foto) throw naoEncontrado();
+    res.setHeader('Content-Type', foto.mime);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('Cache-Control', 'public, max-age=600');
+    res.send(foto.buffer);
   } catch (err) { next(err); }
 });
 

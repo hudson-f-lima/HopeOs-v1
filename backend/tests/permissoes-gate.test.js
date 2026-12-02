@@ -435,6 +435,95 @@ test('G23 ficha do cliente (/clientes/:id/ficha): RBAC Q5 (admin vê financeiro,
   assert.strictEqual(outroTenant.status, 404, 'cliente de outra empresa retorna 404');
 });
 
+test('G24 cadastros profundos 032 (Q7 + foto binária + LGPD): admin edita gestão/foto, recepção não vê campos sensíveis, profissional só vê própria chave Pix, opt-out gerido pelo servidor', async () => {
+  // Admin preenche dados de gestão/Salão-Parceiro em Ana (P1) e Bruno (P2).
+  const patchP1 = await request('PATCH', `/api/profissionais/${P1}`, {
+    token: 'h.admin.s',
+    body: { apelido: 'Aninha', corAgenda: '#174536', bio: 'Corte e cor', cpfCnpj: '52998224725', chavePix: 'ana@pix.test', tipoVinculo: 'parceiro', observacoes: 'Contrato A' }
+  });
+  assert.strictEqual(patchP1.status, 200, JSON.stringify(patchP1.data));
+  const patchP2 = await request('PATCH', `/api/profissionais/${P2}`, {
+    token: 'h.admin.s',
+    body: { cpfCnpj: '11222333000181', chavePix: 'bruno@pix.test', tipoVinculo: 'clt', observacoes: 'Contrato B' }
+  });
+  assert.strictEqual(patchP2.status, 200, JSON.stringify(patchP2.data));
+
+  // Admin vê tudo em /profissionais e /catalog.
+  const admProfs = (await request('GET', '/api/profissionais', { token: 'h.admin.s' })).data.data;
+  const admP1 = admProfs.find(p => p.id === P1);
+  assert.strictEqual(admP1.cpf_cnpj, '52998224725');
+  assert.strictEqual(admP1.chave_pix, 'ana@pix.test');
+  assert.strictEqual(admP1.observacoes, 'Contrato A');
+
+  // Recepção vê operacionais (apelido, bio, cor_agenda), mas NUNCA gestão/Salão-Parceiro (Q7).
+  for (const rota of ['/api/profissionais', '/api/catalog']) {
+    const r = await request('GET', rota, { token: 'h.recep.s' });
+    assert.strictEqual(r.status, 200);
+    const lista = rota === '/api/catalog' ? r.data.data.profissionais : r.data.data;
+    const p1 = lista.find(p => p.id === P1);
+    assert.strictEqual(p1.apelido, 'Aninha');
+    for (const segredo of ['email', 'cpf_cnpj', 'chave_pix', 'tipo_vinculo', 'data_nascimento', 'data_admissao', 'observacoes']) {
+      assert.strictEqual(segredo in p1, false, `${rota} vazou ${segredo} para recepção`);
+    }
+  }
+
+  // Profissional (Ana = P1): vê a própria chave_pix em leitura, mas nunca CPF/obs nem chave_pix de colega (Bruno = P2).
+  const profLista = (await request('GET', '/api/profissionais', { token: 'h.prof.s' })).data.data;
+  const selfP1 = profLista.find(p => p.id === P1);
+  const colP2 = profLista.find(p => p.id === P2);
+  assert.strictEqual(selfP1.chave_pix, 'ana@pix.test', 'profissional vê própria chave Pix');
+  assert.strictEqual('cpf_cnpj' in selfP1, false);
+  assert.strictEqual('observacoes' in selfP1, false);
+  assert.strictEqual('chave_pix' in colP2, false, 'chave Pix de colega nunca vaza');
+
+  // Upload/leitura/remoção de foto binária (magic bytes + CORS/CORP + RBAC + cross-tenant).
+  const rawReq = (method, p, { token = 'h.admin.s', contentType, buf } = {}) => new Promise((resolve, reject) => {
+    const headers = token ? { authorization: `Bearer ${token}` } : {};
+    if (contentType) headers['content-type'] = contentType;
+    if (buf) headers['content-length'] = buf.length;
+    const req = http.request(base + p, { method, headers }, res => {
+      const chunks = [];
+      res.on('data', c => chunks.push(c));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+    });
+    req.on('error', reject);
+    if (buf) req.write(buf);
+    req.end();
+  });
+  const png1x1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
+
+  // Recepção não pode subir foto (403); admin com SVG fingindo PNG é barrado por magic bytes (422).
+  assert.strictEqual((await rawReq('POST', `/api/profissionais/${P1}/foto`, { token: 'h.recep.s', contentType: 'image/png', buf: png1x1 })).status, 403);
+  assert.strictEqual((await rawReq('POST', `/api/profissionais/${P1}/foto`, { contentType: 'image/png', buf: Buffer.from('<svg></svg>') })).status, 422);
+
+  // Upload real PNG funciona, leitura devolve bytes + nosniff + CORP cross-origin, outro tenant recebe 404.
+  const up = await rawReq('POST', `/api/profissionais/${P1}/foto`, { contentType: 'image/png', buf: png1x1 });
+  assert.strictEqual(up.status, 200, up.body.toString('utf8'));
+  const getFoto = await rawReq('GET', `/api/profissionais/${P1}/foto`, { token: 'h.recep.s' });
+  assert.strictEqual(getFoto.status, 200);
+  assert.strictEqual(getFoto.headers['content-type'], 'image/png');
+  assert.strictEqual(getFoto.headers['x-content-type-options'], 'nosniff');
+  assert.strictEqual(getFoto.headers['cross-origin-resource-policy'], 'cross-origin');
+  assert.deepStrictEqual(getFoto.body, png1x1);
+  assert.strictEqual((await rawReq('GET', `/api/profissionais/${P1}/foto`, { token: 'h.adminB.s' })).status, 404);
+
+  // Remoção limpa foto e leitura seguinte devolve 404.
+  assert.strictEqual((await request('DELETE', `/api/profissionais/${P1}/foto`, { token: 'h.admin.s' })).status, 200);
+  assert.strictEqual((await rawReq('GET', `/api/profissionais/${P1}/foto`, { token: 'h.admin.s' })).status, 404);
+
+  // LGPD opt-out gerido pelo servidor em PATCH /clientes/:id (tentativa de forjar opt_out_em = 422).
+  assert.strictEqual((await request('PATCH', `/api/clientes/${C1}`, { token: 'h.admin.s', body: { opt_out_em: '2026-01-01T00:00:00Z' } })).status, 422);
+  const optIn = await request('PATCH', `/api/clientes/${C1}`, { token: 'h.admin.s', body: { aceitaMensagens: true } });
+  assert.strictEqual(optIn.status, 200);
+  assert.strictEqual(optIn.data.data.aceita_mensagens, true);
+  assert.strictEqual(optIn.data.data.opt_out_em, null);
+  const optOut = await request('PATCH', `/api/clientes/${C1}`, { token: 'h.recep.s', body: { aceitaMensagens: false } });
+  assert.strictEqual(optOut.status, 200);
+  assert.strictEqual(optOut.data.data.aceita_mensagens, false);
+  assert.ok(optOut.data.data.opt_out_em, 'servidor carimba opt_out_em');
+  assert.strictEqual(optOut.data.data.opt_out_origem, 'recepcao');
+});
+
 (async () => {
   const server = http.createServer(app);
   await new Promise(r => server.listen(0, '127.0.0.1', r));

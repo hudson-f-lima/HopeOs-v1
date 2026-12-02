@@ -77,6 +77,7 @@ const clock = require('../config/clock');
 const { avisosRecepcao } = require('../engines/AgendaPoliticaEngine');
 const { criarAcesso, moverAcessos } = require('../services/AcessoAgendamento');
 const { buildFichaCliente } = require('../engines/insights/fichaCliente');
+const { salvarFoto, lerFoto, removerFoto } = require('../services/ProfissionalFotoStorage');
 
 const router = express.Router();
 
@@ -179,10 +180,48 @@ router.get('/financeiro/resumo', authorize('painel:financeiro'), async (req, res
   catch (err) { next(err); }
 });
 
-// Contato e observações do cliente são dado pessoal (D-032, decisão de 2026-11-15): quem não
-// tem clientes:contato (o profissional) recebe só o nome, para agendar e fechar comanda.
-const semContato = c => ({ id: c.id, nome: c.nome, ativo: c.ativo });
+// Contato e observações do cliente são dado pessoal (D-032 / Q5 / D-116): quem não
+// tem clientes:contato (o profissional) recebe só nome, apelido e aniversário DD/MM (sem ano).
+function diaMesAniversario(iso) {
+  const s = iso ? String(iso).slice(0, 10) : '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  const [, mm, dd] = s.split('-');
+  return `${dd}/${mm}`;
+}
+const semContato = c => ({
+  id: c.id,
+  nome: c.nome,
+  ativo: c.ativo,
+  ...(c.apelido ? { apelido: c.apelido } : {}),
+  ...(c.aniversario ? { aniversario_dia_mes: diaMesAniversario(c.aniversario) } : {})
+});
 const clientesVisiveis = (req, lista) => (pode(req.auth, 'clientes:contato') ? lista : lista.map(semContato));
+
+// Q7 (D-116): dados fiscais/Pix/contrato/notas internas do colaborador são restritos à gestão
+// (catalogo:editar). Recepção vê perfil operacional; profissional vê operacional + própria chave_pix.
+const PROF_CAMPOS_SENSIVEIS = ['email', 'cpf_cnpj', 'chave_pix', 'tipo_vinculo', 'data_nascimento', 'data_admissao', 'observacoes'];
+function projetarProfissional(req, p) {
+  const base = { ...p, tem_foto: Boolean(p.foto_path) };
+  if (pode(req.auth, 'catalogo:editar')) return base;
+  for (const campo of PROF_CAMPOS_SENSIVEIS) delete base[campo];
+  if (req.auth && req.auth.principal_type === 'user' && req.auth.profissional_id && p.id === req.auth.profissional_id) {
+    base.chave_pix = p.chave_pix || null;
+  }
+  return base;
+}
+function profissionaisVisiveis(req, lista) {
+  return (lista || [])
+    .slice()
+    .sort((a, b) => (Number(a.ordem_agenda ?? 100) - Number(b.ordem_agenda ?? 100)) || String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR'))
+    .map(p => projetarProfissional(req, p));
+}
+
+function origemOptOut(auth) {
+  if (!auth || auth.principal_type !== 'user') return 'sistema';
+  if (auth.role === 'recepcao') return 'recepcao';
+  if (auth.role === 'admin' || auth.role === 'gestor') return 'gestao';
+  return 'sistema';
+}
 
 router.get('/clientes', authorize('clientes:ver'), async (req, res, next) => {
   try { res.json({ ok: true, data: clientesVisiveis(req, await new SupabaseRepository(req.auth.empresa_id).list('clientes', { empresa_id: req.auth.empresa_id })) }); }
@@ -268,7 +307,7 @@ router.post('/clientes', authorize('clientes:criar'), async (req, res, next) => 
           throw createAppError('CLIENT_EXISTS', 'Já existe cliente com este WhatsApp. Procure pelo nome ao agendar.', 409);
         }
       }
-      payload = { nome: payload.nome, ...(payload.whatsapp ? { whatsapp: payload.whatsapp } : {}), faltas: 0, ativo: true, ...(payload.updated_at ? { updated_at: payload.updated_at } : {}) };
+      payload = { nome: payload.nome, ...(payload.whatsapp ? { whatsapp: payload.whatsapp } : {}), faltas: 0, ativo: true, aceita_mensagens: false, ...(payload.updated_at ? { updated_at: payload.updated_at } : {}) };
     }
     const { actorId } = autoriaDe(req.auth);
     const criado = await repo.insertScoped('clientes', { ...payload, created_by: actorId });
@@ -280,8 +319,15 @@ router.patch('/clientes/:id', authorize('clientes:editar'), async (req, res, nex
   try {
     const repo = new SupabaseRepository(req.auth.empresa_id);
     const id = validateUUID(req.params.id, 'id');
-    await requireScopedEntity(repo, 'clientes', id, 'Cliente', 'CLIENT_NOT_FOUND');
+    const atual = await requireScopedEntity(repo, 'clientes', id, 'Cliente', 'CLIENT_NOT_FOUND');
     const payload = validateUpdateClientePayload(req.body);
+    if (payload.aceita_mensagens === true) {
+      payload.opt_out_em = null;
+      payload.opt_out_origem = null;
+    } else if (payload.aceita_mensagens === false && (atual.aceita_mensagens === true || !atual.opt_out_em)) {
+      payload.opt_out_em = new Date().toISOString();
+      payload.opt_out_origem = origemOptOut(req.auth);
+    }
     const { actorId } = autoriaDe(req.auth);
     res.json({ ok: true, data: await repo.updateScoped('clientes', id, { ...payload, updated_by: actorId }) });
   } catch (err) { next(err); }
@@ -318,7 +364,7 @@ router.patch('/servicos/:id', authorize('catalogo:editar'), async (req, res, nex
 router.get('/profissionais', authorize('cadastros:ver'), async (req, res, next) => {
   try {
     const repo = new SupabaseRepository(req.auth.empresa_id);
-    res.json({ ok: true, data: await repo.list('profissionais', { empresa_id: repo.empresaId }) });
+    res.json({ ok: true, data: profissionaisVisiveis(req, await repo.list('profissionais', { empresa_id: repo.empresaId })) });
   }
   catch (err) { next(err); }
 });
@@ -328,7 +374,8 @@ router.post('/profissionais', authorize('catalogo:editar'), async (req, res, nex
     const repo = new SupabaseRepository(req.auth.empresa_id);
     const payload = validateCreateProfissionalPayload(req.body);
     await assertRefsDaEmpresa(repo, payload);
-    res.status(201).json({ ok: true, data: await repo.insertScoped('profissionais', payload) });
+    const criado = await repo.insertScoped('profissionais', payload);
+    res.status(201).json({ ok: true, data: projetarProfissional(req, criado) });
   } catch (err) { next(err); }
 });
 
@@ -340,7 +387,48 @@ router.patch('/profissionais/:id', authorize('catalogo:editar'), async (req, res
     assertNaoProprioDinheiro(req, [id]);
     const payload = validateUpdateProfissionalPayload(req.body);
     await assertRefsDaEmpresa(repo, payload);
-    res.json({ ok: true, data: await repo.updateScoped('profissionais', id, payload) });
+    const atualizado = await repo.updateScoped('profissionais', id, payload);
+    res.json({ ok: true, data: projetarProfissional(req, atualizado) });
+  } catch (err) { next(err); }
+});
+
+const lerImagemBinaria = express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '2mb' });
+
+router.post('/profissionais/:id/foto', authorize('catalogo:editar'), lerImagemBinaria, async (req, res, next) => {
+  try {
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    const id = validateUUID(req.params.id, 'id');
+    const prof = await requireScopedEntity(repo, 'profissionais', id, 'Profissional', 'PROFESSIONAL_NOT_FOUND');
+    const saved = await salvarFoto(repo.empresaId, id, req.body, prof.foto_path || null);
+    await repo.updateScoped('profissionais', id, { foto_path: saved.path, updated_at: new Date().toISOString() });
+    res.json({ ok: true, data: { id, tem_foto: true } });
+  } catch (err) { next(err); }
+});
+
+router.delete('/profissionais/:id/foto', authorize('catalogo:editar'), async (req, res, next) => {
+  try {
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    const id = validateUUID(req.params.id, 'id');
+    const prof = await requireScopedEntity(repo, 'profissionais', id, 'Profissional', 'PROFESSIONAL_NOT_FOUND');
+    if (prof.foto_path) await removerFoto(prof.foto_path);
+    await repo.updateScoped('profissionais', id, { foto_path: null, updated_at: new Date().toISOString() });
+    res.json({ ok: true, data: { id, tem_foto: false } });
+  } catch (err) { next(err); }
+});
+
+router.get('/profissionais/:id/foto', authorize('cadastros:ver'), async (req, res, next) => {
+  try {
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    const id = validateUUID(req.params.id, 'id');
+    const prof = await requireScopedEntity(repo, 'profissionais', id, 'Profissional', 'PROFESSIONAL_NOT_FOUND');
+    if (!prof.foto_path) throw createAppError('PHOTO_NOT_FOUND', 'Foto não encontrada.', 404);
+    const foto = await lerFoto(prof.foto_path);
+    if (!foto) throw createAppError('PHOTO_NOT_FOUND', 'Foto não encontrada.', 404);
+    res.setHeader('Content-Type', foto.mime);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.send(foto.buffer);
   } catch (err) { next(err); }
 });
 
@@ -1010,7 +1098,7 @@ router.get('/catalog', authorize('clientes:ver'), authorize('cadastros:ver'), as
       repo.list('formas_pagamento', { empresa_id: repo.empresaId }),
       repo.list('profissional_servicos', { empresa_id: repo.empresaId })
     ]);
-    res.json({ ok: true, data: { clientes: clientesVisiveis(req, clientes), servicos, produtos, profissionais, formas_pagamento, profissional_servicos } });
+    res.json({ ok: true, data: { clientes: clientesVisiveis(req, clientes), servicos, produtos, profissionais: profissionaisVisiveis(req, profissionais), formas_pagamento, profissional_servicos } });
   } catch (err) { next(err); }
 });
 

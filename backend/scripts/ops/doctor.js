@@ -48,10 +48,23 @@ const TABLES = {
   '008': ['cargos', 'servico_categorias'],
   '009': ['comanda_estornos', 'comanda_estorno_itens', 'comanda_estorno_pagamentos', 'comanda_estorno_gorjetas'],
   '010': ['comissao_pagamentos', 'caixa_ajustes', 'caixa_fechamentos'],
-  '011': ['metas']
+  '011–015': ['metas', 'permissao_eventos', 'disponibilidade_semanal', 'disponibilidade_excecoes', 'disponibilidade_eventos', 'disponibilidade_modelos'],
+  '016–023': ['agendamento_acessos', 'agendamento_series', 'agendamento_lembretes', 'agendamento_push', 'assinatura_planos', 'assinaturas', 'assinatura_cobrancas', 'assinatura_usos'],
+  '030–032': ['metas_historico']
 };
 const COUNT_TABLES = ['empresas', 'unidades', 'app_users', 'empresa_memberships'];
-const RPCS = ['checkout_close', 'agendamento_criar', 'checkout_close_autoria', 'comanda_estornar'];
+const RPCS = [
+  'checkout_close',
+  'agendamento_criar',
+  'checkout_close_autoria',
+  'comanda_estornar',
+  'agendamento_publico_criar',
+  'agendamento_publico_remarcar',
+  'agendamento_publico_atendimento_criar',
+  'agendamento_grupo_atualizar_status',
+  'agendamento_grupo_remarcar',
+  'meta_definir'
+];
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,58}[a-z0-9]$/;
 const REPO_ROOT = path.resolve(__dirname, '../../..');
 
@@ -241,5 +254,5 @@ async function main(argv, processEnv) {
   return { code, stdout: `HOPE OS doctor (read-only)\n\n${report.render({ strict: opts.strict })}` };
 }
 
-module.exports = { main, runDoctor, TABLES };
+module.exports = { main, runDoctor, TABLES, RPCS };
 if (require.main === module) runCli(main, envSecrets);

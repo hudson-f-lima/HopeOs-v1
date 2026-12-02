@@ -1044,8 +1044,16 @@
     <p class="modal-error hidden" id="clError"></p>
     <input type="hidden" id="clId"/>
     <div class="field"><label for="clNome">Nome</label><input id="clNome" type="text"/></div>
+    <div class="field"><label for="clApelido">Apelido (opcional)</label><input id="clApelido" type="text" maxlength="60" placeholder="Como prefere ser chamado"/></div>
     <div class="field"><label for="clWhatsapp">WhatsApp (opcional)</label><input id="clWhatsapp" type="text"/></div>
+    <div class="field"><label for="clAniversario">Aniversário (opcional)</label><input id="clAniversario" type="date"/></div>
+    <div class="field"><label for="clEmail">E-mail (opcional)</label><input id="clEmail" type="email" maxlength="160"/></div>
+    <div class="field"><label for="clCpf">CPF (opcional, para futura NFS-e)</label><input id="clCpf" type="text" inputmode="numeric" maxlength="14" placeholder="Somente números"/></div>
     <div class="field"><label for="clObservacoes">Observações (opcional)</label><input id="clObservacoes" type="text"/></div>
+    <div class="field">
+      <label class="filter-inline"><input type="checkbox" id="clAceitaMensagens"/> Aceita receber lembretes e avisos por mensagem</label>
+      <p class="list-count-hint hidden" id="clOptOutInfo"></p>
+    </div>
     <div class="field hidden" id="clAtivoField">
       <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="clAtivo" style="width:auto;"/> Ativo</label>
     </div>
@@ -1109,6 +1117,7 @@
     <p class="modal-error hidden" id="pfError"></p>
     <input type="hidden" id="pfId"/>
     <div class="field"><label for="pfNome">Nome</label><input id="pfNome" type="text"/></div>
+    <div class="field"><label for="pfApelido">Nome curto / apelido (opcional)</label><input id="pfApelido" type="text" maxlength="40"/></div>
     <div class="field"><label for="pfWhatsapp">WhatsApp (opcional)</label><input id="pfWhatsapp" type="text"/></div>
     <div class="field">
       <label for="pfModeloComissao">Modelo de comissão</label>
@@ -1118,6 +1127,7 @@
         <option value="bruto_staff">Bruto staff</option>
       </select>
     </div>
+    <div class="field"><label class="filter-inline"><input type="checkbox" id="pfAceitaOnline" checked/> Disponível no agendamento online</label></div>
     <div class="field hidden" id="pfAtivoField">
       <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="pfAtivo" style="width:auto;"/> Ativo</label>
     </div>
@@ -1282,8 +1292,9 @@
           <button class="btn btn-secondary" style="width:auto;padding:6px 12px;" id="btnNovoCliente">+ Novo</button>
         </div>
         <div class="list-toolbar">
-          <input id="buscaClientes" type="search" placeholder="Buscar cliente por nome ou WhatsApp" autocomplete="off"/>
+          <input id="buscaClientes" type="search" placeholder="Buscar cliente por nome, apelido ou WhatsApp" autocomplete="off"/>
           <label class="filter-inline"><input type="checkbox" id="chkClientesInativos"/> Mostrar inativos</label>
+          <label class="filter-inline"><input type="checkbox" id="chkClientesAniversarioMes"/> Aniversariantes do mês</label>
           <div class="list-count-hint" id="clientesListHint"></div>
         </div>
         <div id="listClientes"></div>

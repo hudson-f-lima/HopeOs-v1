@@ -82,13 +82,19 @@ async function entrar(browser, email) {
     assert.match(textoFichaAdmin, /60,00/);
     assert.equal(await admin.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true);
 
-    // Editar cliente a partir da ficha atualiza a ficha ao vivo.
+    // Editar cliente a partir da ficha (campos 032: apelido, aniversário, opt-in LGPD) atualiza a ficha ao vivo.
     await admin.click('#fichaClienteCorpo [data-ficha-cl="editar"]');
     await admin.waitForSelector('#modalCliente:not(.hidden)');
     await admin.fill('#clWhatsapp', '11 98888-7777');
+    await admin.fill('#clApelido', 'Clie');
+    await admin.fill('#clAniversario', '1991-06-20');
+    await admin.check('#clAceitaMensagens');
     await admin.click('#btnSalvarCliente');
     await admin.waitForSelector('#modalCliente.hidden', { state: 'attached' });
-    await admin.waitForFunction(() => /11 98888-7777/.test(document.getElementById('fichaClienteCorpo').textContent));
+    await admin.waitForFunction(() => {
+      const txt = document.getElementById('fichaClienteCorpo').textContent || '';
+      return /11 98888-7777/.test(txt) && /Clie/.test(txt) && /Aceita mensagens/.test(txt);
+    });
     await admin.click('#modalFichaCliente .modal-fechar');
     await admin.click('#btnFecharGestao');
 
@@ -99,10 +105,24 @@ async function entrar(browser, email) {
     assert.equal(await admin.isVisible('#fichaProfTabs [data-ficha-tab="acesso"]'), true);
     assert.equal(await admin.isVisible('#fichaProfPerfilForm'), true);
 
-    // Aba Perfil: edição inline
+    // Aba Perfil: edição inline (campos 032 operacionais + gestão/Salão-Parceiro)
     await admin.fill('#fpWhatsapp', '11 97777-1111');
+    await admin.fill('#fpApelido', 'Aninha');
+    await admin.fill('#fpBio', 'Especialista em corte e coloração');
+    await admin.fill('#fpChavePix', 'ana@pix.dev.local');
+    await admin.selectOption('#fpTipoVinculo', 'parceiro');
     await admin.click('#btnFichaProfSalvar');
-    await admin.waitForFunction(() => /11 97777-1111/.test(document.getElementById('fichaProfHeader').textContent));
+    await admin.waitForFunction(() => {
+      const txt = document.getElementById('fichaProfHeader').textContent || '';
+      return /11 97777-1111/.test(txt) && /Aninha/.test(txt);
+    });
+
+    // Upload e remoção de foto (PNG 1x1 válido) sob CSP de produção (blob: + img-src)
+    const png1x1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
+    await admin.setInputFiles('#fpFotoInput', { name: 'avatar.png', mimeType: 'image/png', buffer: png1x1 });
+    await admin.waitForSelector('#fichaProfAvatar img.ficha-avatar-img');
+    await admin.click('#fichaProfPainel [data-ficha-pf="remover-foto"]');
+    await admin.waitForFunction(() => !document.querySelector('#fichaProfAvatar img.ficha-avatar-img'));
 
     // Aba Serviços: lista + abrir modal de vínculos
     await admin.click('#fichaProfTabs [data-ficha-tab="servicos"]');
@@ -133,7 +153,7 @@ async function entrar(browser, email) {
     assert.deepEqual(cspAdmin, []);
     assert.deepEqual(admin.erros, []);
 
-    // ---- 2) Recepção: Q5 (sem financeiro na ficha do cliente) e Q7 (sem aba Acesso nem edição de colaborador) ----
+    // ---- 2) Recepção: Q5 (sem financeiro na ficha do cliente) e Q7 (sem aba Acesso, sem edição nem chave Pix) ----
     const recep = await entrar(browser, 'recepcao@dev.local');
     await recep.click('#navGestao');
     await recep.click('[data-subtab="clientes"]');
@@ -152,6 +172,9 @@ async function entrar(browser, email) {
     await recep.waitForSelector('#modalFichaProfissional:not(.hidden)');
     assert.equal(await recep.isVisible('#fichaProfTabs [data-ficha-tab="acesso"]'), false, 'recepção não vê aba Acesso (Q7)');
     assert.equal(await recep.locator('#fichaProfPerfilForm').count(), 0, 'perfil de colaborador é somente leitura para recepção');
+    const textoPerfilRecep = await recep.locator('#fichaProfPainel').innerText();
+    assert.match(textoPerfilRecep, /Especialista em corte/);
+    assert.doesNotMatch(textoPerfilRecep, /ana@pix\.dev\.local/, 'chave Pix não pode vazar para recepção (Q7)');
 
     await recep.click('#fichaProfTabs [data-ficha-tab="servicos"]');
     const textoServRecep = await recep.locator('#fichaProfPainel').innerText();
@@ -165,7 +188,7 @@ async function entrar(browser, email) {
     const cspRecep = await recep.evaluate(() => window.__csp);
     assert.deepEqual(cspRecep, []);
     assert.deepEqual(recep.erros, []);
-    console.log('OK fichas-cadastros: Ficha do Cliente (Q5) + Ficha Unificada do Colaborador 4 abas (Q6/Q7), zero CSP/overflow');
+    console.log('OK fichas-cadastros: Ficha do Cliente (Q5 + 032) + Ficha Colaborador 4 abas (Q6/Q7 + foto + 032), zero CSP/overflow');
   } finally {
     await browser.close();
   }

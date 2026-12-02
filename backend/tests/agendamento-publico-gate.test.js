@@ -491,6 +491,53 @@ test('P17 contexto público não vira autenticação: rotas de negócio continua
   assert.ok(appSrc.indexOf("app.use('/api/public'") < appSrc.indexOf('app.use(express.json('), 'antes do parser global de 100 kB');
 });
 
+test('P18 perfil público do colaborador (032): apelido, bio, corAgenda, ordem_agenda, aceita_online=false e proxy de foto', async () => {
+  const { salvarFoto } = require('../src/services/ProfissionalFotoStorage');
+  const png1x1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
+  const ana = db.profissionais.find(p => p.id === ANA);
+  const beto = db.profissionais.find(p => p.id === BETO);
+  const backupAna = { ...ana };
+  const backupBeto = { ...beto };
+  try {
+    const salvo = await salvarFoto(A, ANA, png1x1);
+    Object.assign(ana, { apelido: 'Aninha', bio: 'Especialista em corte', cor_agenda: '#174536', ordem_agenda: 20, foto_path: salvo.path, cpf_cnpj: '52998224725', chave_pix: 'segredo@pix' });
+    Object.assign(beto, { ordem_agenda: 10, aceita_online: true });
+
+    const r = await request('GET', '/api/public/agendar/salao-alfa');
+    assert.strictEqual(r.status, 200);
+    const profs = r.data.data.servicos[0].profissionais;
+    assert.deepStrictEqual(profs.map(p => p.id), [BETO, ANA], 'respeita ordem_agenda (Beto 10 antes de Ana 20)');
+    const anaPub = profs.find(p => p.id === ANA);
+    assert.strictEqual(anaPub.nome, 'Aninha');
+    assert.strictEqual(anaPub.bio, 'Especialista em corte');
+    assert.strictEqual(anaPub.corAgenda, '#174536');
+    assert.strictEqual(anaPub.temFoto, true);
+    assert.ok(!r.raw.includes('52998224725') && !r.raw.includes('segredo@pix'), 'campos de gestão nunca vazam no público');
+
+    const fotoRes = await new Promise((resolve, reject) => {
+      http.get(`${base}/api/public/agendar/salao-alfa/profissionais/${ANA}/foto`, res => {
+        const chunks = [];
+        res.on('data', c => chunks.push(c));
+        res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
+      }).on('error', reject);
+    });
+    assert.strictEqual(fotoRes.status, 200);
+    assert.strictEqual(fotoRes.headers['content-type'], 'image/png');
+    assert.strictEqual(fotoRes.headers['cross-origin-resource-policy'], 'cross-origin');
+    assert.strictEqual(fotoRes.headers['x-content-type-options'], 'nosniff');
+    assert.deepStrictEqual(fotoRes.body, png1x1);
+
+    // aceita_online=false esconde Ana do catálogo e devolve 404 na foto pública.
+    ana.aceita_online = false;
+    const r2 = await request('GET', '/api/public/agendar/salao-alfa');
+    assert.deepStrictEqual(r2.data.data.servicos[0].profissionais.map(p => p.id), [BETO]);
+    assert.strictEqual((await request('GET', `/api/public/agendar/salao-alfa/profissionais/${ANA}/foto`)).status, 404);
+  } finally {
+    Object.keys(ana).forEach(k => delete ana[k]); Object.assign(ana, backupAna);
+    Object.keys(beto).forEach(k => delete beto[k]); Object.assign(beto, backupBeto);
+  }
+});
+
 // --- Controles negativos ------------------------------------------------------
 // Compila uma cópia do router com a proteção removida (mesmo caminho de arquivo,
 // para os require relativos resolverem) e monta num app mínimo.

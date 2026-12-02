@@ -9,7 +9,7 @@ Este índice lista **todas** as rotas registradas no Express, com a permissão q
 - Rotas depois do `requireAuth` exigem JWT de usuário, credencial de integração ou o token legado (desligado em produção).
 - Permissão com `:` e rótulo (ex.: `agenda:status`) é uma ação RBAC; a permissão efetiva por papel está na matriz.
 
-Total: **174 rotas**.
+Total: **178 rotas**.
 
 ## admin
 
@@ -318,6 +318,9 @@ Total: **174 rotas**.
 | GET | `/api/profissionais` | `cadastros:ver` | autenticado |
 | POST | `/api/profissionais` | `catalogo:editar` | autenticado |
 | PATCH | `/api/profissionais/:id` | `catalogo:editar` | autenticado |
+| GET | `/api/profissionais/:id/foto` | `cadastros:ver` | autenticado |
+| POST | `/api/profissionais/:id/foto` | `catalogo:editar` | autenticado |
+| DELETE | `/api/profissionais/:id/foto` | `catalogo:editar` | autenticado |
 | GET | `/api/profissionais/:id/servicos` | `cadastros:ver` | autenticado |
 | PUT | `/api/profissionais/:id/servicos` | `catalogo:editar` | autenticado |
 | PATCH | `/api/profissionais/:id/servicos/:servicoId/override` | `catalogo:editar` | autenticado |
@@ -329,6 +332,7 @@ Total: **174 rotas**.
 | GET | `/api/public/agendar/:slug` | — | público |
 | POST | `/api/public/agendar/:slug` | — | público |
 | POST | `/api/public/agendar/:slug/opcoes` | — | público |
+| GET | `/api/public/agendar/:slug/profissionais/:id/foto` | — | público |
 | GET | `/api/public/agendar/:slug/slots` | — | público |
 
 ## public/meu-agendamento
