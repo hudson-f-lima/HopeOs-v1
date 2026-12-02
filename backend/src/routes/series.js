@@ -24,6 +24,7 @@ const { findScheduleConflicts, timeToMinutes } = require('../engines/ScheduleEng
 const { disponibilidadeDoDia, cabe } = require('../engines/DisponibilidadeEngine');
 const { registrarEventoAgenda } = require('../services/AgendaEventosService');
 const { moverAcessos } = require('../services/AcessoAgendamento');
+const { sincronizarVinculoAposRemarcacao } = require('./publicBooking');
 
 const router = express.Router();
 const HORA_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -435,6 +436,7 @@ router.post('/agenda/series/:id/alterar', authorize('agenda:editar'), async (req
       }
       await repo.updateScoped('agendamentos', novo.id, { serie_id: serie.id, serie_seq: a.serie_seq });
       try { await moverAcessos(repo, a.id, novo, { timeZone: env.APP_TIMEZONE }); } catch (_) { /* sem a 017: o cliente só perde o link */ }
+      try { await sincronizarVinculoAposRemarcacao(repo, a.id, [novo]); } catch (_) { /* best-effort */ }
       await registrarEventoAgenda(repo, req.auth, { agendamentoId: a.id, tipo: 'reagendado', de: a.status, para: 'reagendado', extra: { reagendado_para: novo.id, serie_id: serie.id, escopo: body.escopo } });
       await registrarEventoAgenda(repo, req.auth, { agendamentoId: novo.id, tipo: 'reagendado', de: null, para: 'agendado', origem: 'reagendamento', extra: { reagendado_de: a.id, serie_id: serie.id, escopo: body.escopo } });
       alterados.push({ agendamentoId: novo.id, data: String(a.data), horario: h, seq: a.serie_seq });

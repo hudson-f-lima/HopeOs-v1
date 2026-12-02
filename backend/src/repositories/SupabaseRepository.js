@@ -741,6 +741,104 @@ class SupabaseRepository {
     }
     return Array.isArray(data) ? data : [];
   }
+
+  // 034 (D-118): conta do cliente final e vínculos verificados de reservas (isolados de B2B).
+  async getClienteConta(userId) {
+    if (!userId) return null;
+    const { data, error } = await this.supabase.from('cliente_contas').select('*').eq('user_id', userId).limit(1);
+    if (error) throw error;
+    return (data && data[0]) || null;
+  }
+
+  async upsertClienteConta({ userId, email = null, nome, whatsapp = undefined, lembretesAtivos = undefined, privacidadeVersao = undefined, privacidadeAceitoEm = undefined }) {
+    const existente = await this.getClienteConta(userId);
+    const agora = new Date().toISOString();
+    if (existente) {
+      const patch = { updated_at: agora };
+      if (email !== null && email !== undefined) patch.email = email;
+      if (nome !== undefined && String(nome).trim()) patch.nome = String(nome).trim().slice(0, 120);
+      if (whatsapp !== undefined) patch.whatsapp = whatsapp ? String(whatsapp).trim().slice(0, 30) : null;
+      if (lembretesAtivos !== undefined) patch.lembretes_ativos = Boolean(lembretesAtivos);
+      if (privacidadeVersao !== undefined) patch.privacidade_versao = privacidadeVersao;
+      if (privacidadeAceitoEm !== undefined) patch.privacidade_aceito_em = privacidadeAceitoEm;
+      const { data, error } = await this.supabase.from('cliente_contas').update(patch).eq('user_id', userId).select('*').single();
+      if (error) throw error;
+      return data;
+    }
+    const nomeFinal = String(nome || (email ? email.split('@')[0] : 'Cliente')).trim().slice(0, 120) || 'Cliente';
+    const row = {
+      user_id: userId,
+      email: email || null,
+      nome: nomeFinal,
+      whatsapp: whatsapp ? String(whatsapp).trim().slice(0, 30) : null,
+      lembretes_ativos: lembretesAtivos !== undefined ? Boolean(lembretesAtivos) : true,
+      privacidade_versao: privacidadeVersao || null,
+      privacidade_aceito_em: privacidadeAceitoEm || null,
+      ativo: true,
+      created_at: agora,
+      updated_at: agora
+    };
+    const { data, error } = await this.supabase.from('cliente_contas').upsert(row, { onConflict: 'user_id' }).select('*').single();
+    if (error) throw error;
+    return data;
+  }
+
+  async listVinculosCliente(userId, empresaId = null) {
+    if (!userId) return [];
+    let query = this.supabase.from('cliente_reservas_vinculos')
+      .select('*')
+      .eq('user_id', userId)
+      .order('vinculado_em', { ascending: false })
+      .order('id', { ascending: true });
+    if (empresaId) query = query.eq('empresa_id', empresaId);
+    const { data, error } = await query;
+    if (error) throw error;
+    return data || [];
+  }
+
+  async vincularReservaCliente({ userId, clienteId, agendamentoId, grupoId = null, origem = 'sessao_autenticada' }) {
+    if (!this.empresaId) throw createAppError('TENANT_CONTEXT_MISSING', 'Contexto de tenant ausente.', 500);
+    const { data: exist, error: errE } = await this.supabase
+      .from('cliente_reservas_vinculos').select('*').eq('agendamento_id', agendamentoId).limit(1);
+    if (errE) throw errE;
+    if (exist && exist[0]) {
+      if (exist[0].user_id === userId) return { vinculado: false, jaVinculado: true, row: exist[0] };
+      throw createAppError('TOKEN_JA_VINCULADO', 'Esta reserva já está vinculada a outra conta.', 409);
+    }
+    const { data, error } = await this.supabase.from('cliente_reservas_vinculos').insert({
+      empresa_id: this.empresaId,
+      unidade_id: null,
+      user_id: userId,
+      cliente_id: clienteId,
+      agendamento_id: agendamentoId,
+      grupo_id: grupoId || null,
+      origem
+    }).select('*').single();
+    if (error) {
+      if (error.code === '23505') throw createAppError('TOKEN_JA_VINCULADO', 'Esta reserva já está vinculada a outra conta.', 409);
+      throw error;
+    }
+    return { vinculado: true, jaVinculado: false, row: data };
+  }
+
+  async vincularAcessoPorToken(userId, tokenHash) {
+    if (!userId || typeof tokenHash !== 'string' || !/^[0-9a-f]{64}$/.test(tokenHash)) {
+      return { encontrado: false, vinculados: 0, ja_vinculados: 0 };
+    }
+    const { data, error } = await this.supabase.rpc('cliente_vincular_acesso_por_token', {
+      p_user_id: userId,
+      p_token_hash: tokenHash
+    });
+    if (error) {
+      if (RPC_AUSENTE.includes(error.code)) {
+        throw createAppError('CLIENT_AUTH_MIGRATION_REQUIRED', 'Recurso de conta cliente indisponível: aplique a migration 034.', 503);
+      }
+      if (error.code === 'HS409') throw createAppError('TOKEN_JA_VINCULADO', 'Esta reserva já está vinculada a outra conta.', 409);
+      if (error.code === 'HS403') throw createAppError('CONTA_CLIENTE_INATIVA', 'Conta de cliente inativa.', 403);
+      throw error;
+    }
+    return data || { encontrado: false, vinculados: 0, ja_vinculados: 0 };
+  }
 }
 
 // Função que ainda não existe no banco (migration não aplicada): PostgREST ou Postgres.

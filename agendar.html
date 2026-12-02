@@ -6,21 +6,49 @@
 <meta name="theme-color" content="#174536"/>
 <!-- Link de agendamento é compartilhado pelo salão; não precisa aparecer em buscadores. -->
 <meta name="robots" content="noindex"/>
+<meta name="referrer" content="no-referrer"/>
 <!-- CSP própria (Red Team 2026-11, RT-11): vale também onde não há o header do
      render.yaml (ex.: GitHub Pages). connect-src só a API de produção e a API local
      do E2E/dev (http:// é bloqueado como conteúdo misto numa página https://). -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https://hopeos-v1.onrender.com http://127.0.0.1:* http://localhost:*; connect-src 'self' https://hopeos-v1.onrender.com http://127.0.0.1:* http://localhost:*; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'"/>
 <link rel="icon" href="icon.svg"/>
+<link rel="manifest" href="manifest-cliente.json"/>
 <title>Agendar horário</title>
 <!-- Sem Google Fonts de propósito: a página pública não faz requisição a terceiros (LGPD). -->
 <link rel="stylesheet" href="css/agendar.css"/>
 </head>
 <body>
-<main class="pg">
+<main id="appMain" class="pg" tabindex="-1">
   <header class="pg-topo">
     <p class="pg-marca">Agendamento online</p>
     <h1 id="nomeSalao" class="pg-titulo">Carregando…</h1>
   </header>
+
+  <div id="offlineBar" class="offline-bar" role="status" hidden>Você está sem internet. Suas escolhas continuam na tela até a conexão voltar.</div>
+
+  <section id="bentoInicio" class="bento-inicio" aria-label="Atalhos rápidos" hidden>
+    <div class="hero-bento">
+      <p id="bentoEyebrow" class="eyebrow">SEU TEMPO, SEU ESTILO</p>
+      <h2 id="bentoSaudacao">Seu próximo cuidado começa aqui.</h2>
+      <p id="bentoSubtitulo">Agende livremente sem senha ou entre para recuperar seus horários em qualquer aparelho.</p>
+      <div class="hero-bento-acoes">
+        <button id="btnBentoAgendar" class="btn-hero" type="button">Escolher serviços</button>
+        <button id="btnBentoConta" class="btn-hero-sec" type="button">Entrar sem senha</button>
+      </div>
+    </div>
+    <div class="bento-grid">
+      <button id="tileMeusHorarios" class="bento-tile" type="button">
+        <span class="bento-tile-tag">Agenda</span>
+        <strong id="tileHorariosTitulo">Meus horários</strong>
+        <small id="tileHorariosMeta">Consultar reservas</small>
+      </button>
+      <button id="tileRepetir" class="bento-tile" type="button">
+        <span class="bento-tile-tag">Rápido</span>
+        <strong id="tileRepetirTitulo">Ver serviços</strong>
+        <small id="tileRepetirMeta">1 a 4 serviços por visita</small>
+      </button>
+    </div>
+  </section>
 
   <p id="carregando" class="pg-info">Carregando horários…</p>
 
@@ -118,6 +146,10 @@
         </p>
       </div>
     </div>
+    <div id="blocoSalvarConta" class="banner-conta" hidden>
+      <p>Quer ver e gerenciar todos os seus horários em qualquer celular?</p>
+      <button id="btnSalvarNaConta" class="btn-secundario" type="button">Salvar na minha conta sem senha</button>
+    </div>
     <button id="btnNovo" class="btn-secundario" type="button">Agendar outro horário</button>
   </section>
 </main>
@@ -140,13 +172,20 @@
         <circle cx="12" cy="12" r="9"/>
         <polyline points="12 7 12 12 15 14"/>
       </svg>
-      <span>Meu horário</span>
+      <span>Horários</span>
     </button>
     <button id="navSalao" class="nav-rodape-item" type="button">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>
       </svg>
       <span>Salão</span>
+    </button>
+    <button id="navConta" class="nav-rodape-item" type="button">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="8" r="4"/>
+        <path d="M4 20c1.6-3.8 5-5.5 8-5.5s6.4 1.7 8 5.5"/>
+      </svg>
+      <span>Conta</span>
     </button>
   </div>
 </nav>
@@ -159,6 +198,70 @@
     <button id="dlgSalaoFechar" class="btn-secundario" type="button">Fechar</button>
   </div>
 </dialog>
+
+<dialog id="dlgConta" class="sheet-salao" aria-labelledby="dlgContaTitulo">
+  <h2 id="dlgContaTitulo">Minha conta</h2>
+  <div id="contaErro" class="aviso" role="alert" hidden></div>
+  <div id="contaStatus" class="conta-ok" role="status" hidden></div>
+
+  <section id="contaSecLogin">
+    <p class="conta-sub">Sem senha. Agende livremente como visitante e entre para recuperar todos os seus horários em qualquer aparelho.</p>
+    <div class="sheet-salao-acoes">
+      <button id="btnLoginGoogle" class="btn-principal" type="button" hidden>Continuar com Google</button>
+      <button id="btnLoginApple" class="btn-secundario" type="button" hidden>Continuar com Apple</button>
+    </div>
+    <form id="formLoginEmail" class="conta-form" novalidate hidden>
+      <p class="conta-separador">Acesso por e-mail</p>
+      <div class="campo">
+        <label for="contaEmailInput">Seu e-mail</label>
+        <input id="contaEmailInput" type="email" autocomplete="email" inputmode="email" maxlength="254" placeholder="voce@exemplo.com" required/>
+      </div>
+      <button id="btnEnviarLink" class="btn-principal" type="submit">Receber link e código</button>
+    </form>
+    <p id="contaIndisponivel" class="pg-info" hidden>O acesso por conta ainda não foi ativado pelo salão. Seus horários continuam salvos neste aparelho e nos seus links pessoais.</p>
+  </section>
+
+  <section id="contaSecOtp" hidden>
+    <p id="contaOtpDestino" class="conta-sub"></p>
+    <form id="formLoginOtp" class="conta-form" novalidate>
+      <div class="campo">
+        <label for="contaOtpInput">Código de verificação</label>
+        <input id="contaOtpInput" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="000000" required/>
+      </div>
+      <button id="btnConfirmarOtp" class="btn-principal" type="submit">Entrar</button>
+      <button id="btnVoltarLogin" class="btn-secundario" type="button">Usar outro e-mail</button>
+    </form>
+  </section>
+
+  <section id="contaSecPerfil" hidden>
+    <span id="contaEmailLogado" class="conta-email-tag"></span>
+    <form id="formPerfilCliente" class="conta-form" novalidate>
+      <div class="campo">
+        <label for="contaNomeInput">Nome</label>
+        <input id="contaNomeInput" type="text" autocomplete="name" maxlength="120" required/>
+      </div>
+      <div class="campo">
+        <label for="contaWhatsappInput">WhatsApp (opcional)</label>
+        <input id="contaWhatsappInput" type="tel" inputmode="tel" autocomplete="tel" maxlength="25" placeholder="(11) 98888-7777"/>
+      </div>
+      <label class="consentimento">
+        <input id="contaLembretesCheck" type="checkbox"/>
+        <span>Quero receber lembretes dos meus atendimentos</span>
+      </label>
+      <button id="btnSalvarPerfilCliente" class="btn-principal" type="submit">Salvar perfil</button>
+    </form>
+    <p id="contaPrivacidadeTexto" class="pg-info"></p>
+    <div class="sheet-salao-acoes">
+      <button id="btnSairConta" class="btn-secundario btn-perigo" type="button">Sair da conta</button>
+    </div>
+  </section>
+
+  <div class="sheet-salao-acoes">
+    <button id="btnFecharConta" class="btn-secundario" type="button">Fechar</button>
+  </div>
+</dialog>
+
+<div id="toastCliente" class="toast-cliente" role="status" aria-live="polite" hidden></div>
 
 <script type="module" src="js/agendar.js"></script>
 </body>

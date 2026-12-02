@@ -57,6 +57,8 @@ test('a CLI cria três artefatos e mantém o app cliente livre de módulos Busin
     'js/agendar.js',
     'js/api-base.js',
     'js/calendario-cliente.js',
+    'js/cliente-auth.js',
+    'js/cliente-carteira.js',
     'js/meu-horario.js',
     'js/public-links.js',
     'js/push-cliente.js',

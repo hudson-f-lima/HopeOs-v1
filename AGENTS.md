@@ -15,7 +15,7 @@ O estado atual e o handoff vivem exclusivamente em `docs/PROJECT_STATE.md`. Este
 ## Bloqueios permanentes
 
 - Não avançar para V1.5.
-- Não criar migrations 034+ nem tocar 001–033 sem autorização do Platform Owner registrada em `docs/DECISIONS.md`. A lista completa de qual migration foi autorizada em qual decisão está em `CLAUDE.md` (regras invioláveis); vale a de lá.
+- Não criar migrations 035+ nem tocar 001–034 sem autorização do Platform Owner registrada em `docs/DECISIONS.md`. A lista completa de qual migration foi autorizada em qual decisão está em `CLAUDE.md` (regras invioláveis); vale a de lá.
 - Não implementar escala global, novas features ou regras de negócio sem autorização do Platform Owner registrada em `docs/DECISIONS.md` (ex.: D-016, D-017).
 - Não tratar `API_ACCESS_TOKEN` como autenticação final.
 - Não declarar multi-tenant seguro.
@@ -36,9 +36,9 @@ Todo achado deve ser classificado como `REAL`, `PARCIAL`, `MOCKADO`, `HARDCODED`
 
 ## Migrações e documentação
 
-- Fundação física: `supabase/migrations/001–033` (rollbacks da 007 à 033 em `supabase/rollback/`). Desde a 009 o ledger financeiro é imutável por trigger: limpeza de dados ou exclusão de empresa com histórico exige SQL autorizado (RUNBOOK §4.1). O histórico das metas (030, D-104) também é só inclusão. A 031 (D-115) adiciona 3 RPCs sem tabelas novas; a 032 (D-116) aprofunda `clientes`/`profissionais` e corrige o trigger `auth.users → app_users`; a 033 (D-117) adiciona 20 índices (D-096 + 18 FKs quentes) e a RPC `comandas_por_agendamentos`.
+- Fundação física: `supabase/migrations/001–034` (rollbacks da 007 à 034 em `supabase/rollback/`). Desde a 009 o ledger financeiro é imutável por trigger: limpeza de dados ou exclusão de empresa com histórico exige SQL autorizado (RUNBOOK §4.1). O histórico das metas (030, D-104) também é só inclusão. A 031 (D-115) adiciona 3 RPCs sem tabelas novas; a 032 (D-116) aprofunda `clientes`/`profissionais` e corrige o trigger `auth.users → app_users`; a 033 (D-117) adiciona 20 índices (D-096 + 18 FKs quentes) e a RPC `comandas_por_agendamentos`; a 034 (D-118) adiciona identidade passwordless do cliente (`cliente_contas`, `cliente_reservas_vinculos`, trigger `auth.users` e RPC `cliente_vincular_acesso_por_token`).
 - Merge na `main` aplica migrations em produção (D-010): migration nova só com linha em `supabase/migrations.lock` e decisão em `docs/DECISIONS.md`.
-- Faixa 034+ só com autorização registrada; 046–060 é obsoleta.
+- Faixa 035+ só com autorização registrada; 046–060 é obsoleta.
 - Correções documentais são in-place e entram no índice.
 - SQL draft só em Markdown com `DRAFT ONLY`.
 

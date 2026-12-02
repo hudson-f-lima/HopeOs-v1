@@ -119,7 +119,7 @@ self.addEventListener('fetch', (event) => {
   // Agendar exige o backend no ar (sem valor offline) e não deve ficar presa a uma
   // versão antiga no aparelho de quem também usa o app interno.
   // O mesmo vale para o link pessoal do cliente (meu-horario.html, C2).
-  if (/\/(agendar\.html|js\/agendar\.js|css\/agendar\.css|meu-horario\.html|js\/meu-horario\.js|js\/calendario-cliente\.js|js\/push-cliente\.js|sw-cliente\.js|manifest-cliente\.json)$/.test(url.pathname)) return;
+  if (/\/(agendar\.html|js\/agendar\.js|css\/agendar\.css|meu-horario\.html|js\/meu-horario\.js|js\/calendario-cliente\.js|js\/cliente-auth\.js|js\/cliente-carteira\.js|js\/push-cliente\.js|sw-cliente\.js|manifest-cliente\.json)$/.test(url.pathname)) return;
 
   // Navegação/HTML e módulos JS/CSS do app: rede primeiro, cache só como fallback offline.
   // Servir o shell via cache primeiro escondia atualizações reais: depois de um deploy, a

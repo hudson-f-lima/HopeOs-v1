@@ -4,6 +4,10 @@ import { readFileSync } from 'node:fs';
 import {
   adicionarNaAgenda, prefereGoogleAgenda, urlAgendar, whatsappDeContato
 } from '../apps/client/js/calendario-cliente.js';
+import {
+  limparCarteiraLocal, listarTokensLocais, registrarReservaLocal,
+  removerTokenLocal, urlMeusHorarios, urlReagendar
+} from '../apps/client/js/cliente-carteira.js';
 
 const loc = href => { const u = new URL(href); return { href: u.href, search: u.search, hostname: u.hostname }; };
 
@@ -54,18 +58,56 @@ test('whatsappDeContato normaliza telefones brasileiros e recusa e-mail/texto in
   assert.equal(whatsappDeContato('12345'), null);
 });
 
-test('páginas do App Cliente têm agenda unificada, menu de rodapé real e zero style inline (CSP)', () => {
+test('carteira local preserva múltiplas reservas e remove seletivamente apenas token inválido', () => {
+  const mem = new Map();
+  const sMem = new Map();
+  globalThis.localStorage = {
+    getItem: k => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+    removeItem: k => mem.delete(k)
+  };
+  globalThis.sessionStorage = {
+    getItem: k => (sMem.has(k) ? sMem.get(k) : null),
+    setItem: (k, v) => sMem.set(k, String(v)),
+    removeItem: k => sMem.delete(k)
+  };
+  try {
+    limparCarteiraLocal();
+    const t1 = 'A'.repeat(43);
+    const t2 = 'B'.repeat(43);
+    registrarReservaLocal({ token: t1, slug: 'salao-dev', data: '2026-12-10', horario: '09:00', servico: 'Corte + Barba' });
+    registrarReservaLocal({ token: t2, slug: 'salao-dev', data: '2026-12-12', horario: '14:00', servico: 'Corte' });
+    const todos = listarTokensLocais();
+    assert.deepEqual(todos, [t2, t1]);
+    removerTokenLocal(t1);
+    assert.deepEqual(listarTokensLocais(), [t2]);
+    const uRebook = new URL(urlReagendar('salao-dev', ['11111111-1111-4111-8111-111111111111', 'invalido'], loc('https://hudson-f-lima.github.io/HopeOs-v1/meu-horario.html')));
+    assert.equal(uRebook.searchParams.get('rebook'), '11111111-1111-4111-8111-111111111111');
+    const uHorarios = new URL(urlMeusHorarios('salao-dev', loc('http://127.0.0.1:5599/agendar.html?apiBase=http://127.0.0.1:3399/api&s=salao-dev')));
+    assert.equal(uHorarios.pathname, '/meu-horario.html');
+    assert.equal(uHorarios.searchParams.get('s'), 'salao-dev');
+    assert.equal(uHorarios.searchParams.get('apiBase'), 'http://127.0.0.1:3399/api');
+  } finally {
+    delete globalThis.localStorage;
+    delete globalThis.sessionStorage;
+  }
+});
+
+test('páginas do App Cliente têm agenda unificada, menu de rodapé 4 abas, Conta e zero style inline (CSP)', () => {
   for (const rel of ['apps/client/agendar.html', 'apps/client/meu-horario.html']) {
     const html = readFileSync(rel, 'utf8');
     assert.ok(html.includes('id="navRodape"'), `${rel} sem #navRodape`);
     assert.ok(html.includes('id="navAgendar"'), `${rel} sem #navAgendar`);
     assert.ok(html.includes('id="navMeuHorario"'), `${rel} sem #navMeuHorario`);
     assert.ok(html.includes('id="navSalao"'), `${rel} sem #navSalao`);
+    assert.ok(html.includes('id="navConta"'), `${rel} sem #navConta`);
     assert.ok(html.includes('id="dlgSalao"'), `${rel} sem #dlgSalao`);
+    assert.ok(html.includes('id="dlgConta"'), `${rel} sem #dlgConta`);
     assert.ok(html.includes('>Adicionar à agenda</button>'), `${rel} sem botão unificado Adicionar à agenda`);
     assert.ok(html.includes('id="linkGoogle"'), `${rel} sem #linkGoogle`);
     assert.ok(html.includes('id="btnIcsAlt"'), `${rel} sem #btnIcsAlt`);
     assert.ok(!/\sstyle=/.test(html), `${rel} não pode ter style= inline (CSP)`);
+    assert.ok(!/\sonclick=/.test(html), `${rel} não pode ter onclick= inline (CSP)`);
   }
   const agendar = readFileSync('apps/client/agendar.html', 'utf8');
   assert.equal(agendar.indexOf('<details'), agendar.indexOf('<details class="privacidade">'), 'privacidade deve ser o primeiro <details> (RT-11)');

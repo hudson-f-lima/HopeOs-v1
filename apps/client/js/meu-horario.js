@@ -1,18 +1,49 @@
-// Página do link pessoal do agendamento (meu-horario.html#t=<código>), sem login (C2, D-038).
-// O código fica no fragmento da URL (não vai ao servidor nem no Referer) e é enviado no CORPO
-// dos POSTs para /api/public/meu-agendamento*. Toda regra (prazo, status, horários livres,
-// limite de remarcações) é do servidor: aqui só se mostra o que ele permite. Nada de innerHTML
-// com dado da API: tudo entra por textContent.
+// Página de gestão de horários do cliente (meu-horario.html — D-038, D-115, D-118).
+// Suporta 3 modos coesos com backend como fonte única da verdade:
+//   1. Conta autenticada sem senha (/api/cliente/reservas): recupera integralmente reservas múltiplas,
+//      multi-serviço, recorrências e histórico em qualquer aparelho.
+//   2. Visitante com carteira local (/api/public/meu-agendamento/lote): preserva múltiplas reservas
+//      independentes criadas no mesmo aparelho sem exigir login.
+//   3. Link pessoal legado (#t=<código>): compatibilidade 100% preservada.
+// Nada de innerHTML com dado da API: tudo entra por textContent.
 import { apiBaseDaUrl } from './api-base.js';
 import {
   adicionarNaAgenda, baixarIcs, contatoSalaoGuardado, googleAgendaUrl,
   guardarContatoSalao, guardarSlugSalao, guardarUltimoLink, limparUltimoLink,
-  prefereGoogleAgenda, slugSalaoGuardado, urlAgendar
+  prefereGoogleAgenda, slugSalaoGuardado, urlAgendar, urlDoLinkPessoal
 } from './calendario-cliente.js';
+import {
+  listarTokensLocais, registrarReservaLocal, removerTokenLocal, removerTokensLocais,
+  urlMeusHorarios, urlReagendar
+} from './cliente-carteira.js';
+import {
+  apiCliente, carregarConfigAuth, concluirCallbackAuth, iniciarDialogoConta,
+  sessaoCliente, vincularCarteiraLocal
+} from './cliente-auth.js';
 import * as Push from './push-cliente.js';
 
 const $ = id => document.getElementById(id);
-const estado = { api: null, token: null, dados: null, dataEscolhida: null, horarioEscolhido: null, opcaoEscolhida: null, seq: 0, ocupado: false };
+const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
+const estado = {
+  api: null,
+  slugParam: '',
+  modo: 'token', // 'token' | 'conta'
+  token: null,
+  reservaId: null,
+  dados: null,
+  proximos: [],
+  historico: [],
+  abaLista: 'proximos',
+  authConfig: null,
+  contaDlg: null,
+  dataEscolhida: null,
+  horarioEscolhido: null,
+  opcaoEscolhida: null,
+  seq: 0,
+  ocupado: false,
+  toastTimer: null
+};
+
 const precoFmt = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const diaLongo = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
 const diaSemanaCurto = new Intl.DateTimeFormat('pt-BR', { weekday: 'short', timeZone: 'UTC' });
@@ -22,11 +53,12 @@ const STATUS = {
   agendado: 'Agendado', confirmado: 'Confirmado', cancelado: 'Cancelado', remarcado: 'Remarcado',
   em_atendimento: 'Em atendimento', concluido: 'Concluído', falta: 'Não compareceu', outro: '—'
 };
+const FREQ_LABEL = { semanal: 'semanal', quinzenal: 'quinzenal', mensal: 'mensal' };
 
 function utc(data) { const [y, m, d] = data.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)); }
 function somarDias(data, n) { const t = utc(data); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); }
 function ddmm(data) { const [, m, d] = data.split('-'); return `${d}/${m}`; }
-function mostrar(id, sim = true) { $(id).hidden = !sim; }
+function mostrar(id, sim = true) { const n = $(id); if (n) n.hidden = !sim; }
 function limpar(no) { while (no.firstChild) no.removeChild(no.firstChild); }
 function aviso(texto, tipo = 'erro') {
   const a = $('aviso');
@@ -34,6 +66,22 @@ function aviso(texto, tipo = 'erro') {
   a.textContent = texto || '';
   a.hidden = !texto;
   if (texto) a.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+function toast(texto) {
+  const t = $('toastCliente');
+  if (!t || !texto) return;
+  t.textContent = texto;
+  t.hidden = false;
+  clearTimeout(estado.toastTimer);
+  estado.toastTimer = setTimeout(() => { t.hidden = true; }, 3200);
+}
+function focarPrincipal() {
+  const m = $('appMain');
+  if (m && typeof m.focus === 'function') m.focus({ preventScroll: true });
+}
+function temAuthHabilitada() {
+  const p = estado.authConfig && estado.authConfig.providers;
+  return Boolean(p && (p.google || p.apple || p.magicLink || p.otp));
 }
 
 async function resolverApi() {
@@ -45,37 +93,172 @@ async function resolverApi() {
   return String(cfg.apiBase).replace(/\/+$/, '');
 }
 
-async function chamar(acao, extra = {}) {
+async function chamarPublico(acao, body) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 20000);
   try {
     const res = await fetch(`${estado.api}/public/meu-agendamento${acao}`, {
       method: 'POST', credentials: 'omit', cache: 'no-store', signal: ctrl.signal,
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ token: estado.token, ...extra })
+      body: JSON.stringify(body)
     });
     let corpo = null;
     try { corpo = await res.json(); } catch { /* sem corpo JSON */ }
     return { status: res.status, corpo };
   } catch { return null; } finally { clearTimeout(timer); }
 }
+
+async function chamarAcaoReserva(acao, extra = {}) {
+  if (estado.modo === 'conta' && estado.reservaId) {
+    return apiCliente(estado.api, `/reservas/${encodeURIComponent(estado.reservaId)}${acao}`, {
+      method: 'POST',
+      body: extra
+    });
+  }
+  return chamarPublico(acao, { token: estado.token, ...extra });
+}
+
 const mensagemDe = r => (r && r.corpo && r.corpo.error && r.corpo.error.message) || 'Não foi possível concluir agora. Tente de novo.';
 
-function linkInvalido() {
-  Push.esquecerToken();
+function slugAtual() {
+  return (estado.dados && estado.dados.salao && estado.dados.salao.slug) ||
+    estado.slugParam || slugSalaoGuardado() || '';
+}
+
+function linkInvalido(tokenFalhou = estado.token) {
+  if (tokenFalhou) {
+    removerTokenLocal(tokenFalhou);
+    if (Push.tokenGuardado() === tokenFalhou) Push.esquecerToken();
+  } else {
+    Push.esquecerToken();
+  }
   limparUltimoLink();
   mostrar('carregando', false);
+  mostrar('secListaReservas', false);
   mostrar('secHorario', false);
   mostrar('secRemarcar', false);
-  $('nomeSalao').textContent = 'Meu horário';
+  $('nomeSalao').textContent = 'Meus horários';
+  const slug = slugAtual();
+  mostrar('btnAgendarDeInvalido', Boolean(slug));
+  mostrar('btnRecuperarConta', !sessaoCliente() && temAuthHabilitada());
   mostrar('invalido');
 }
 
-function render(d) {
+function totalLista() {
+  return estado.proximos.length + estado.historico.length;
+}
+
+function renderListaReservas() {
+  mostrar('carregando', false);
+  mostrar('invalido', false);
+  mostrar('secHorario', false);
+  mostrar('secRemarcar', false);
+
+  const s = sessaoCliente();
+  mostrar('bannerEntrarLista', !s && temAuthHabilitada());
+
+  const nomePrimeiro = (estado.proximos[0] || estado.historico[0])?.salao?.nome || contatoSalaoGuardado().nome;
+  $('nomeSalao').textContent = nomePrimeiro || 'Meus horários';
+  document.title = `Meus horários${nomePrimeiro ? ` — ${nomePrimeiro}` : ''}`;
+
+  const tabP = $('tabProximos');
+  const tabH = $('tabHistorico');
+  tabP.textContent = `Próximos (${estado.proximos.length})`;
+  tabH.textContent = `Histórico (${estado.historico.length})`;
+  tabP.setAttribute('aria-pressed', String(estado.abaLista === 'proximos'));
+  tabH.setAttribute('aria-pressed', String(estado.abaLista === 'historico'));
+
+  const itens = estado.abaLista === 'proximos' ? estado.proximos : estado.historico;
+  const cont = $('listaReservas');
+  limpar(cont);
+  mostrar('listaReservasVazia', itens.length === 0);
+
+  itens.forEach((item, idx) => {
+    const a = item.agendamento;
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = `reserva-card${estado.abaLista === 'proximos' && idx === 0 ? ' destaque' : ''}`;
+    card.dataset.reservaKey = item.id || item.token || String(idx);
+
+    const topo = document.createElement('div');
+    topo.className = 'reserva-card-topo';
+    const eyebrow = document.createElement('span');
+    eyebrow.className = 'reserva-eyebrow';
+    eyebrow.textContent = estado.abaLista === 'proximos' && idx === 0 ? 'Próximo atendimento' : (item.salao?.nome || 'Atendimento');
+    const st = document.createElement('span');
+    st.className = 'status';
+    st.dataset.status = a.status;
+    st.textContent = STATUS[a.status] || STATUS.outro;
+    topo.append(eyebrow, st);
+
+    const titulo = document.createElement('p');
+    titulo.className = 'reserva-card-titulo';
+    titulo.textContent = a.servico;
+
+    const meta = document.createElement('p');
+    meta.className = 'reserva-card-meta';
+    meta.textContent = `${diaLongo.format(utc(a.data))}, às ${a.horario} (${a.duracaoMin} min)${a.profissional ? ` · ${a.profissional}` : ''}`;
+
+    const chips = document.createElement('div');
+    chips.className = 'reserva-chips';
+    if (Array.isArray(item.etapas) && item.etapas.length > 1) {
+      const c = document.createElement('span');
+      c.className = 'reserva-chip';
+      c.textContent = `${item.etapas.length} serviços`;
+      chips.append(c);
+    }
+    if (item.serie) {
+      const c = document.createElement('span');
+      c.className = 'reserva-chip';
+      c.textContent = item.serie.total ? `Recorrência ${item.serie.sequencia}/${item.serie.total}` : `Recorrência #${item.serie.sequencia}`;
+      chips.append(c);
+    }
+    if (a.precoCentavos !== null && a.precoCentavos !== undefined) {
+      const c = document.createElement('span');
+      c.className = 'reserva-chip';
+      c.textContent = precoFmt.format(a.precoCentavos / 100);
+      chips.append(c);
+    }
+
+    card.append(topo, titulo, meta);
+    if (chips.childNodes.length) card.append(chips);
+    card.addEventListener('click', () => {
+      aviso('');
+      if (item.id && sessaoCliente()) {
+        estado.modo = 'conta';
+        estado.reservaId = item.id;
+        estado.token = item.token || null;
+      } else if (item.token) {
+        estado.modo = 'token';
+        estado.token = item.token;
+        estado.reservaId = null;
+      }
+      renderDetalhe(item);
+    });
+    cont.append(card);
+  });
+
+  mostrar('btnNovoDaLista', Boolean(slugAtual()));
+  mostrar('secListaReservas', true);
+  focarPrincipal();
+}
+
+function renderDetalhe(d) {
   estado.dados = d;
   if (d.salao && d.salao.slug) guardarSlugSalao(d.salao.slug);
   if (d.salao) guardarContatoSalao({ nome: d.salao.nome || '', whatsapp: d.salao.whatsapp || '' });
-  if (estado.token) guardarUltimoLink(estado.token);
+  if (estado.token && TOKEN_RE.test(estado.token)) {
+    guardarUltimoLink(estado.token);
+    registrarReservaLocal({
+      token: estado.token,
+      slug: d.salao?.slug || estado.slugParam || '',
+      salaoNome: d.salao?.nome || '',
+      data: d.agendamento?.data || '',
+      horario: d.agendamento?.horario || '',
+      servico: d.agendamento?.servico || ''
+    });
+  }
+
   const a = d.agendamento;
   $('nomeSalao').textContent = d.salao.nome || 'Meu horário';
   document.title = `Meu horário — ${d.salao.nome || 'salão'}`;
@@ -85,6 +268,17 @@ function render(d) {
   $('oque').textContent = `${a.servico}${a.profissional ? ` com ${a.profissional}` : ''}`;
   mostrar('preco', a.precoCentavos !== null && a.precoCentavos !== undefined);
   if (a.precoCentavos !== null && a.precoCentavos !== undefined) $('preco').textContent = precoFmt.format(a.precoCentavos / 100);
+
+  if (d.serie) {
+    const freq = FREQ_LABEL[d.serie.frequencia] ? ` · ${FREQ_LABEL[d.serie.frequencia]}` : '';
+    $('serieInfo').textContent = d.serie.total
+      ? `Atendimento recorrente (${d.serie.sequencia} de ${d.serie.total}${freq})`
+      : `Atendimento recorrente (#${d.serie.sequencia}${freq})`;
+    mostrar('serieInfo', true);
+  } else {
+    mostrar('serieInfo', false);
+  }
+
   const etapasEl = $('etapasLista');
   limpar(etapasEl);
   if (Array.isArray(d.etapas) && d.etapas.length > 1) {
@@ -98,6 +292,7 @@ function render(d) {
   } else {
     mostrar('etapasLista', false);
   }
+
   const ativo = ['agendado', 'confirmado'].includes(a.status);
   $('prazo').textContent = !ativo ? ''
     : d.pode.cancelar || d.pode.remarcar
@@ -106,18 +301,86 @@ function render(d) {
   mostrar('btnConfirmar', d.pode.confirmar);
   mostrar('btnCancelar', d.pode.cancelar);
   mostrar('btnRemarcar', d.pode.remarcar);
+
   const ehAndroid = prefereGoogleAgenda();
+  const linkCal = estado.token ? urlDoLinkPessoal(estado.token) : location.href;
   mostrar('blocoAgenda', ativo);
   mostrar('btnIcs', ativo);
   mostrar('btnIcsAlt', ativo && ehAndroid);
   mostrar('linkGoogle', ativo && !ehAndroid);
-  if (ativo) $('linkGoogle').href = googleAgendaUrl(d.calendario, location.href);
+  if (ativo) $('linkGoogle').href = googleAgendaUrl(d.calendario, linkCal);
   atualizarPush(d, ativo);
   mostrar('linkSalao', !!d.salao.whatsapp);
   if (d.salao.whatsapp) $('linkSalao').href = `https://wa.me/${encodeURIComponent(d.salao.whatsapp)}`;
+
+  // Rebooking (fora de #secHorario .acoes para manter #secHorario .acoes button:not([hidden]) === 0 quando cancelado)
+  const rebookUrl = !ativo && d.rebooking?.disponivel
+    ? urlReagendar(d.rebooking.slug, d.rebooking.servicoIds)
+    : (!ativo && slugAtual() ? urlAgendar(slugAtual()) : '');
+  if (rebookUrl) {
+    $('linkReagendar').href = rebookUrl;
+    mostrar('blocoPosAtendimento', true);
+  } else {
+    mostrar('blocoPosAtendimento', false);
+  }
+
+  const mostrarVoltarLista = Boolean(sessaoCliente() || totalLista() > 1);
+  if (mostrarVoltarLista) {
+    $('btnVoltarLista').textContent = totalLista() > 1 ? `← Ver todos os meus horários (${totalLista()})` : '← Ver meus horários';
+  }
+  mostrar('btnVoltarLista', mostrarVoltarLista);
+
   mostrar('carregando', false);
+  mostrar('invalido', false);
+  mostrar('secListaReservas', false);
   mostrar('secRemarcar', false);
-  mostrar('secHorario');
+  mostrar('secHorario', true);
+  focarPrincipal();
+}
+
+async function carregarReservasDaConta(silencioso = false) {
+  if (!sessaoCliente()) return false;
+  const r = await apiCliente(estado.api, '/reservas');
+  if (!r || r.status !== 200 || !r.corpo?.ok) {
+    if (!silencioso && !r) aviso(MSG_CONEXAO);
+    return false;
+  }
+  estado.proximos = r.corpo.data.proximos || [];
+  estado.historico = r.corpo.data.historico || [];
+  return true;
+}
+
+async function carregarCarteiraVisitante(extras = []) {
+  const tokens = listarTokensLocais(extras);
+  if (!tokens.length) {
+    estado.proximos = [];
+    estado.historico = [];
+    return false;
+  }
+  const r = await chamarPublico('/lote', { tokens });
+  if (!r || r.status !== 200 || !r.corpo?.ok) return false;
+  const invalidos = r.corpo.data.invalidos || [];
+  if (invalidos.length) removerTokensLocais(invalidos);
+  const itens = r.corpo.data.itens || [];
+  const agoraMs = Date.now();
+  estado.proximos = [];
+  estado.historico = [];
+  for (const item of itens) {
+    const ativo = ['agendado', 'confirmado', 'em_atendimento'].includes(item.agendamento.status) && Date.parse(item.calendario.fimIso) > agoraMs;
+    if (ativo) estado.proximos.push(item);
+    else estado.historico.push(item);
+  }
+  estado.historico.sort((a, b) => `${b.agendamento.data} ${b.agendamento.horario}`.localeCompare(`${a.agendamento.data} ${a.agendamento.horario}`));
+  return itens.length > 0;
+}
+
+async function sincronizarListaEmSegundoPlano() {
+  if (sessaoCliente()) await carregarReservasDaConta(true);
+  else await carregarCarteiraVisitante(estado.token ? [estado.token] : []);
+  if (!$('secHorario').hidden && (sessaoCliente() || totalLista() > 1)) {
+    $('btnVoltarLista').textContent = totalLista() > 1 ? `← Ver todos os meus horários (${totalLista()})` : '← Ver meus horários';
+    mostrar('btnVoltarLista', true);
+  }
 }
 
 async function acao(nome, botao, confirmarTexto) {
@@ -126,25 +389,38 @@ async function acao(nome, botao, confirmarTexto) {
   estado.ocupado = true;
   botao.disabled = true;
   aviso('');
-  const r = await chamar(nome);
+  const r = await chamarAcaoReserva(nome);
   estado.ocupado = false;
   botao.disabled = false;
   if (!r) return aviso(MSG_CONEXAO);
-  if (r.status === 404) return linkInvalido();
+  if (r.status === 404 && estado.modo === 'token') return linkInvalido();
+  if (r.status === 401 && estado.modo === 'conta') {
+    aviso('Sua sessão expirou. Entre novamente para continuar.');
+    return estado.contaDlg?.abrir();
+  }
   if (r.status !== 200) {
     aviso(mensagemDe(r));
-    return recarregar();
+    return recarregarAtual();
   }
-  render(r.corpo.data);
+  renderDetalhe(r.corpo.data);
+  await sincronizarListaEmSegundoPlano();
   aviso(nome === '/cancelar' ? 'Horário cancelado.' : nome === '/confirmar' ? 'Presença confirmada. Até lá!' : '', 'ok');
 }
 
-async function recarregar() {
-  const r = await chamar('');
+async function recarregarAtual() {
+  if (estado.modo === 'conta') {
+    const ok = await carregarReservasDaConta();
+    if (!ok) return;
+    const alvo = [...estado.proximos, ...estado.historico].find(x => x.id === estado.reservaId);
+    if (alvo) renderDetalhe(alvo);
+    else renderListaReservas();
+    return;
+  }
+  const r = await chamarPublico('', { token: estado.token });
   if (!r) return aviso(MSG_CONEXAO);
   if (r.status === 404) return linkInvalido();
   if (r.status !== 200) return aviso(mensagemDe(r));
-  render(r.corpo.data);
+  renderDetalhe(r.corpo.data);
 }
 
 // --- Remarcar ----------------------------------------------------------------
@@ -188,12 +464,12 @@ async function carregarHorarios(data, desenharDias = false) {
   limpar($('listaHorarios'));
   mostrar('horariosVazio', false);
   mostrar('horariosCarregando');
-  const r = await chamar('/horarios', { data });
+  const r = await chamarAcaoReserva('/horarios', { data });
   if (seq !== estado.seq) return;
   mostrar('horariosCarregando', false);
   if (!r) return aviso(MSG_CONEXAO);
-  if (r.status === 404) return linkInvalido();
-  if (r.status !== 200) { aviso(mensagemDe(r)); return recarregar(); }
+  if (r.status === 404 && estado.modo === 'token') return linkInvalido();
+  if (r.status !== 200) { aviso(mensagemDe(r)); return recarregarAtual(); }
   const d = r.corpo.data;
   if (desenharDias) renderDias(d.primeiroDia, d.ultimoDia);
   if (!d.slots.length) { mostrar('horariosVazio'); return; }
@@ -227,16 +503,18 @@ async function confirmarRemarcacao() {
   if (estado.opcaoEscolhida && estado.opcaoEscolhida.versaoOferta) {
     extra.versaoOferta = estado.opcaoEscolhida.versaoOferta;
   }
-  const r = await chamar('/remarcar', extra);
+  const r = await chamarAcaoReserva('/remarcar', extra);
   estado.ocupado = false;
   if (!r) { $('btnConfirmarRemarcacao').disabled = false; return aviso(MSG_CONEXAO); }
-  if (r.status === 404) return linkInvalido();
+  if (r.status === 404 && estado.modo === 'token') return linkInvalido();
   if (r.status !== 200) {
     aviso(mensagemDe(r));
     if (r.status === 409 || (r.corpo && r.corpo.error && r.corpo.error.code === 'HORARIO_INDISPONIVEL')) return carregarHorarios(estado.dataEscolhida);
-    return recarregar();
+    return recarregarAtual();
   }
-  render(r.corpo.data);
+  if (r.corpo.data && r.corpo.data.id) estado.reservaId = r.corpo.data.id;
+  renderDetalhe(r.corpo.data);
+  await sincronizarListaEmSegundoPlano();
   aviso('Horário remarcado. Se você adicionou à agenda do celular, adicione de novo.', 'ok');
 }
 
@@ -268,14 +546,14 @@ async function alternarPush() {
   try {
     if (botao.dataset.ligado === '1') {
       const endpoint = await Push.desativar();
-      if (endpoint) await chamar('/push', { acao: 'cancelar', endpoint });
+      if (endpoint) await chamarAcaoReserva('/push', { acao: 'cancelar', endpoint });
       Push.esquecerToken();
       aviso('Lembretes por notificação desativados.', 'ok');
     } else {
       const assinatura = await Push.ativar(estado.dados.push.chavePublica);
-      const r = await chamar('/push', { acao: 'assinar', assinatura });
+      const r = await chamarAcaoReserva('/push', { acao: 'assinar', assinatura });
       if (!r || r.status !== 200) throw new Error(mensagemDe(r));
-      Push.guardarToken(estado.token);
+      if (estado.token) Push.guardarToken(estado.token);
       aviso('Pronto! Você recebe um aviso 1 dia antes e 2 horas antes do horário.', 'ok');
     }
   } catch (err) {
@@ -290,7 +568,7 @@ async function alternarPush() {
 function abrirFolhaSalao() {
   const dlg = $('dlgSalao');
   if (!dlg) return;
-  const salao = (estado.dados && estado.dados.salao) || {};
+  const salao = (estado.dados && estado.dados.salao) || (estado.proximos[0] && estado.proximos[0].salao) || {};
   const salvo = contatoSalaoGuardado();
   const nome = salao.nome || salvo.nome || 'Salão';
   const zap = salao.whatsapp || salvo.whatsapp || '';
@@ -324,37 +602,141 @@ function fecharFolhaSalao() {
 }
 
 function irParaAgendar() {
-  const slug = (estado.dados && estado.dados.salao && estado.dados.salao.slug) || slugSalaoGuardado();
-  const destino = urlAgendar(slug);
+  const destino = urlAgendar(slugAtual());
   if (destino) { location.href = destino; return; }
   aviso('Para marcar um novo horário, peça o link de agendamento ou fale com o salão.');
 }
 
+async function recarregarVisaoCompleta(tokenHash = '') {
+  if (sessaoCliente()) {
+    await vincularCarteiraLocal(estado.api, TOKEN_RE.test(tokenHash) ? [tokenHash] : []);
+    const ok = await carregarReservasDaConta();
+    if (ok) {
+      if (TOKEN_RE.test(tokenHash)) {
+        const rTok = await chamarPublico('', { token: tokenHash });
+        if (rTok && rTok.status === 200 && rTok.corpo?.ok) {
+          const itemConta = [...estado.proximos, ...estado.historico].find(x =>
+            x.agendamento.data === rTok.corpo.data.agendamento.data &&
+            x.agendamento.horario === rTok.corpo.data.agendamento.horario &&
+            x.agendamento.servico === rTok.corpo.data.agendamento.servico
+          );
+          if (itemConta) {
+            estado.modo = 'conta';
+            estado.reservaId = itemConta.id;
+            estado.token = tokenHash;
+            return renderDetalhe(itemConta);
+          }
+        }
+      }
+      if (!estado.proximos.length && estado.historico.length) estado.abaLista = 'historico';
+      else estado.abaLista = 'proximos';
+      return renderListaReservas();
+    }
+  }
+
+  // Sem sessão autenticada: se veio #t= explícito e inválido, mostra #invalido (compatibilidade E2E)
+  const hashRaw = new URLSearchParams(location.hash.slice(1)).get('t');
+  if (hashRaw !== null && !TOKEN_RE.test(hashRaw)) return linkInvalido('');
+
+  const tokenDireto = (TOKEN_RE.test(tokenHash) ? tokenHash : '') || Push.tokenGuardado();
+  if (TOKEN_RE.test(tokenDireto)) {
+    estado.modo = 'token';
+    estado.token = tokenDireto;
+    estado.reservaId = null;
+    const r = await chamarPublico('', { token: tokenDireto });
+    if (!r) { mostrar('carregando', false); return aviso(MSG_CONEXAO); }
+    if (r.status === 404) {
+      // Se era um link explícito expirado, mostra #invalido; se veio só de push/storage, tenta a carteira local.
+      removerTokenLocal(tokenDireto);
+      if (Push.tokenGuardado() === tokenDireto) Push.esquecerToken();
+      if (hashRaw !== null) return linkInvalido(tokenDireto);
+    } else if (r.status !== 200) {
+      mostrar('carregando', false);
+      return aviso(mensagemDe(r));
+    } else {
+      renderDetalhe(r.corpo.data);
+      sincronizarListaEmSegundoPlano();
+      return;
+    }
+  }
+
+  // Tenta recuperar múltiplas reservas da carteira local do aparelho (guest-first)
+  const temCarteira = await carregarCarteiraVisitante();
+  if (temCarteira) {
+    if (!estado.proximos.length && estado.historico.length) estado.abaLista = 'historico';
+    else estado.abaLista = 'proximos';
+    return renderListaReservas();
+  }
+
+  linkInvalido('');
+}
+
+function atualizarConexao() {
+  mostrar('offlineBar', navigator.onLine === false);
+}
+
 async function iniciar() {
-  // Outro link colado na mesma aba (só o #t= muda): o navegador não recarrega sozinho.
+  window.addEventListener('online', atualizarConexao);
+  window.addEventListener('offline', atualizarConexao);
+  atualizarConexao();
   window.addEventListener('hashchange', () => location.reload());
-  // O código vem do link (#t=). Quem abre pelo toque na notificação não tem o #t: usa o que este
-  // aparelho guardou ao ligar os lembretes.
-  estado.token = new URLSearchParams(location.hash.slice(1)).get('t') || Push.tokenGuardado();
+
+  const params = new URLSearchParams(location.search);
+  estado.slugParam = (params.get('s') || '').trim().toLowerCase();
+  if (/^[a-z0-9-]{3,60}$/.test(estado.slugParam)) guardarSlugSalao(estado.slugParam);
+
   $('btnConfirmar').addEventListener('click', ev => acao('/confirmar', ev.currentTarget));
   $('btnCancelar').addEventListener('click', ev => acao('/cancelar', ev.currentTarget, 'Cancelar este horário? Para marcar de novo, use o link do salão.'));
   $('btnRemarcar').addEventListener('click', abrirRemarcar);
   $('btnVoltar').addEventListener('click', () => { mostrar('secRemarcar', false); mostrar('secHorario'); aviso(''); });
   $('btnConfirmarRemarcacao').addEventListener('click', confirmarRemarcacao);
   $('btnPush').addEventListener('click', alternarPush);
-  $('btnIcs').addEventListener('click', () => { if (estado.dados) adicionarNaAgenda(estado.dados.calendario, location.href); });
-  $('btnIcsAlt').addEventListener('click', () => { if (estado.dados) baixarIcs(estado.dados.calendario, location.href); });
+  $('btnIcs').addEventListener('click', () => { if (estado.dados) adicionarNaAgenda(estado.dados.calendario, estado.token ? urlDoLinkPessoal(estado.token) : location.href); });
+  $('btnIcsAlt').addEventListener('click', () => { if (estado.dados) baixarIcs(estado.dados.calendario, estado.token ? urlDoLinkPessoal(estado.token) : location.href); });
+
+  $('btnVoltarLista')?.addEventListener('click', () => { aviso(''); renderListaReservas(); });
+  $('tabProximos')?.addEventListener('click', () => { estado.abaLista = 'proximos'; renderListaReservas(); });
+  $('tabHistorico')?.addEventListener('click', () => { estado.abaLista = 'historico'; renderListaReservas(); });
+  $('btnNovoDaLista')?.addEventListener('click', irParaAgendar);
+  $('btnAgendarDeInvalido')?.addEventListener('click', irParaAgendar);
+
   $('navAgendar').addEventListener('click', irParaAgendar);
   $('navMeuHorario').addEventListener('click', () => {
     if (!$('secRemarcar').hidden) { mostrar('secRemarcar', false); mostrar('secHorario'); aviso(''); }
+    else if (sessaoCliente() || totalLista() > 1) { aviso(''); renderListaReservas(); }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   });
   $('navSalao').addEventListener('click', abrirFolhaSalao);
   $('dlgSalaoFechar').addEventListener('click', fecharFolhaSalao);
   $('dlgSalao').addEventListener('click', ev => { if (ev.target === ev.currentTarget) fecharFolhaSalao(); });
-  if (!/^[A-Za-z0-9_-]{43}$/.test(estado.token)) return linkInvalido();
+
   try { estado.api = await resolverApi(); } catch { mostrar('carregando', false); return aviso(MSG_CONEXAO); }
-  await recarregar();
+
+  const tokenHash = new URLSearchParams(location.hash.slice(1)).get('t') || '';
+  estado.contaDlg = iniciarDialogoConta({
+    dlg: $('dlgConta'),
+    getApi: () => estado.api,
+    getRedirectTo: () => urlMeusHorarios(slugAtual()),
+    getTokensExtras: () => (TOKEN_RE.test(tokenHash) ? [tokenHash] : (estado.token ? [estado.token] : [])),
+    onAuthChange: async () => {
+      aviso('');
+      await recarregarVisaoCompleta(tokenHash);
+    },
+    onToast: toast
+  });
+  $('navConta')?.addEventListener('click', () => estado.contaDlg.abrir());
+  $('btnEntrarBanner')?.addEventListener('click', () => estado.contaDlg.abrir());
+  $('btnRecuperarConta')?.addEventListener('click', () => estado.contaDlg.abrir());
+
+  const [cb, cfg] = await Promise.all([
+    concluirCallbackAuth(estado.api, TOKEN_RE.test(tokenHash) ? [tokenHash] : []),
+    carregarConfigAuth(estado.api)
+  ]);
+  estado.authConfig = cfg;
+  if (cb && cb.concluido) toast('Conta conectada! Seus horários foram recuperados.');
+  else if (cb && cb.erro) aviso(cb.erro);
+
+  await recarregarVisaoCompleta(tokenHash);
 }
 
 iniciar();

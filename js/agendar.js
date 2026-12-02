@@ -6,15 +6,22 @@ import { apiBaseDaUrl } from './api-base.js';
 import {
   adicionarNaAgenda, baixarIcs, contatoSalaoGuardado, googleAgendaUrl,
   guardarContatoSalao, guardarSlugSalao, guardarUltimoLink, prefereGoogleAgenda,
-  ultimoTokenSessao, urlDoLinkPessoal, whatsappDeContato
+  urlDoLinkPessoal, whatsappDeContato
 } from './calendario-cliente.js';
-import { tokenGuardado } from './push-cliente.js';
+import {
+  listarTokensLocais, registrarReservaLocal, urlMeusHorarios
+} from './cliente-carteira.js';
+import {
+  apiCliente, carregarConfigAuth, concluirCallbackAuth, iniciarDialogoConta,
+  sessaoCliente, tokenValidoCliente
+} from './cliente-auth.js';
 
 const estado = {
   api: null, slug: null, catalogo: null,
   servicos: [], profissional: null, data: null, horario: null,
   oferta: null, opcao: null,
-  slotsSeq: 0, enviando: false
+  slotsSeq: 0, enviando: false,
+  authConfig: null, contaDlg: null, ultimaReservaRebook: null, toastTimer: null
 };
 const $ = id => document.getElementById(id);
 const precoFmt = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -34,12 +41,20 @@ function el(tag, props = {}, ...filhos) {
   return e;
 }
 function limpar(no) { while (no.firstChild) no.removeChild(no.firstChild); }
-function mostrar(id, sim = true) { $(id).hidden = !sim; }
+function mostrar(id, sim = true) { const n = $(id); if (n) n.hidden = !sim; }
 function aviso(texto) {
   const a = $('aviso');
   a.textContent = texto || '';
   a.hidden = !texto;
   if (texto) a.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+function toast(texto) {
+  const t = $('toastCliente');
+  if (!t || !texto) return;
+  t.textContent = texto;
+  t.hidden = false;
+  clearTimeout(estado.toastTimer);
+  estado.toastTimer = setTimeout(() => { t.hidden = true; }, 3200);
 }
 
 function utc(data) { const [y, m, d] = data.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)); }
@@ -63,12 +78,18 @@ async function chamar(sufixo, opcoes = {}) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 20000);
   try {
+    const headers = {};
+    if (opcoes.body) headers['content-type'] = 'application/json';
+    if (opcoes.comAuth && estado.api) {
+      const jwt = await tokenValidoCliente(estado.api);
+      if (jwt) headers.authorization = `Bearer ${jwt}`;
+    }
     const res = await fetch(`${estado.api}/public/agendar/${encodeURIComponent(estado.slug)}${sufixo}`, {
       method: opcoes.method || 'GET',
       credentials: 'omit',
       cache: 'no-store',
       signal: ctrl.signal,
-      headers: opcoes.body ? { 'content-type': 'application/json' } : undefined,
+      headers: Object.keys(headers).length ? headers : undefined,
       body: opcoes.body ? JSON.stringify(opcoes.body) : undefined
     });
     let corpo = null;
@@ -171,17 +192,37 @@ function iniciaisProf(nome) {
   return (partes[0][0] + partes[partes.length - 1][0]).toUpperCase();
 }
 
+function avatarSvgIniciais(texto, corFundo) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 40 40');
+  svg.setAttribute('class', 'prof-avatar-svg');
+  svg.setAttribute('aria-hidden', 'true');
+  const rect = document.createElementNS(ns, 'rect');
+  rect.setAttribute('width', '40');
+  rect.setAttribute('height', '40');
+  rect.setAttribute('fill', corFundo);
+  const txt = document.createElementNS(ns, 'text');
+  txt.setAttribute('x', '20');
+  txt.setAttribute('y', '25');
+  txt.setAttribute('text-anchor', 'middle');
+  txt.setAttribute('fill', '#ffffff');
+  txt.setAttribute('font-size', '14');
+  txt.setAttribute('font-weight', '700');
+  txt.textContent = texto;
+  svg.append(rect, txt);
+  return svg;
+}
+
 function avatarProf(p) {
   if (p.id === SEM_PREFERENCIA) return null;
   const wrap = el('span', { class: 'prof-avatar', 'aria-hidden': 'true' });
   const corValida = typeof p.corAgenda === 'string' && /^#[0-9a-f]{6}$/i.test(p.corAgenda);
   const mostrarIniciais = () => {
     limpar(wrap);
-    wrap.textContent = iniciaisProf(p.nome);
-    if (corValida) {
-      wrap.style.backgroundColor = p.corAgenda;
-      wrap.style.color = '#ffffff';
-    }
+    const iniciais = iniciaisProf(p.nome);
+    if (corValida) wrap.append(avatarSvgIniciais(iniciais, p.corAgenda));
+    else wrap.textContent = iniciais;
   };
   if (p.temFoto && estado.api && estado.slug) {
     const img = el('img', {
@@ -193,7 +234,6 @@ function avatarProf(p) {
     });
     img.addEventListener('error', mostrarIniciais, { once: true });
     wrap.append(img);
-    if (corValida) wrap.style.backgroundColor = p.corAgenda;
   } else {
     mostrarIniciais();
   }
@@ -432,7 +472,7 @@ async function enviar(ev) {
       nome, whatsapp, consentimento: true, website: $('website').value
     };
   let r;
-  try { r = await chamar('', { method: 'POST', body: payload }); } catch { r = null; }
+  try { r = await chamar('', { method: 'POST', body: payload, comAuth: true }); } catch { r = null; }
   estado.enviando = false;
   $('fluxo').inert = false;
   $('btnAgendar').disabled = false;
@@ -454,6 +494,11 @@ function textoPrazo(prazo) {
   return prazo % 60 === 0 ? `${prazo / 60} h antes` : `${prazo} min antes`;
 }
 
+function temAuthHabilitada() {
+  const p = estado.authConfig && estado.authConfig.providers;
+  return Boolean(p && (p.google || p.apple || p.magicLink || p.otp));
+}
+
 function confirmar(d) {
   $('confirmacaoTexto').textContent = `${d.servico} com ${d.profissional}, ${diaLongo.format(utc(d.data))}, às ${d.horario}.`;
   renderListaEtapas($('confirmacaoEtapas'), d.etapas);
@@ -467,22 +512,33 @@ function confirmar(d) {
       : `Precisa cancelar ou remarcar? Avise o salão ${quando}.`;
     mostrar('confirmacaoPrazo');
   }
-  // Link pessoal (C2) e lembrete unificado na agenda do celular.
+  // Link pessoal (C2) + carteira local persistente (D-118) e lembrete unificado na agenda.
   mostrar('confirmacaoLink', !!(d.link && d.calendario));
   if (d.link && d.calendario) {
     const url = urlDoLinkPessoal(d.link);
     estado.linkPessoal = url;
+    estado.ultimoTokenCriado = d.link;
     estado.calendario = d.calendario;
     guardarUltimoLink(d.link);
+    registrarReservaLocal({
+      token: d.link,
+      slug: estado.slug,
+      salaoNome: estado.catalogo?.salao?.nome || '',
+      data: d.data,
+      horario: d.horario,
+      servico: d.servico
+    });
     $('linkPessoal').href = url;
     $('linkGoogle').href = googleAgendaUrl(d.calendario, url);
     const ehAndroid = prefereGoogleAgenda();
     mostrar('linkGoogle', !ehAndroid);
     mostrar('btnIcsAlt', ehAndroid);
   }
+  mostrar('blocoSalvarConta', !sessaoCliente() && temAuthHabilitada());
   mostrar('fluxo', false);
   mostrar('secConfirmacao');
   aviso('');
+  atualizarBentoInicio();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
@@ -521,10 +577,78 @@ function fecharFolhaSalao() {
 }
 
 function irParaMeuHorario() {
+  const tokens = listarTokensLocais(estado.ultimoTokenCriado ? [estado.ultimoTokenCriado] : []);
+  if (sessaoCliente() || tokens.length > 1) {
+    location.href = urlMeusHorarios(estado.slug);
+    return;
+  }
   if (estado.linkPessoal) { location.href = estado.linkPessoal; return; }
-  const token = ultimoTokenSessao() || tokenGuardado();
-  if (token) { location.href = urlDoLinkPessoal(token); return; }
-  aviso('Assim que você confirmar um horário, seu link pessoal aparece aqui para confirmar, remarcar ou cancelar.');
+  if (tokens.length === 1) { location.href = urlDoLinkPessoal(tokens[0]); return; }
+  location.href = urlMeusHorarios(estado.slug);
+}
+
+function aplicarRebook(servicoIds) {
+  if (!estado.catalogo || !Array.isArray(servicoIds) || !servicoIds.length) return;
+  const max = maxServicos();
+  const validos = servicoIds
+    .map(id => estado.catalogo.servicos.find(s => s.id === id))
+    .filter(Boolean)
+    .slice(0, max);
+  if (!validos.length) return;
+  estado.servicos = validos;
+  marcarServicos();
+  atualizarCarrinho();
+  resetarDepoisDe('servico');
+  renderProfissionais();
+  mostrar('secProfissional');
+  $('secProfissional').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+async function atualizarBentoInicio() {
+  if (!estado.catalogo) return;
+  const s = sessaoCliente();
+  const tokens = listarTokensLocais(estado.ultimoTokenCriado ? [estado.ultimoTokenCriado] : []);
+  const nome = s?.perfil?.nome || (s?.user?.email ? s.user.email.split('@')[0] : '');
+  if (s && nome) {
+    $('bentoEyebrow').textContent = `OLÁ, ${nome.toUpperCase()}`;
+    $('bentoSaudacao').textContent = 'Pronto para o próximo cuidado?';
+    $('bentoSubtitulo').textContent = 'Sua conta está conectada: suas reservas ficam sincronizadas em qualquer aparelho.';
+    $('btnBentoConta').textContent = 'Minha conta';
+    if ($('nome') && !$('nome').value.trim()) $('nome').value = nome;
+    if ($('whatsapp') && !$('whatsapp').value.trim() && s.perfil?.whatsapp) $('whatsapp').value = s.perfil.whatsapp;
+  } else {
+    $('bentoEyebrow').textContent = 'SEU TEMPO, SEU ESTILO';
+    $('bentoSaudacao').textContent = 'Seu próximo cuidado começa aqui.';
+    $('bentoSubtitulo').textContent = 'Agende livremente sem senha ou entre para recuperar seus horários em qualquer aparelho.';
+    $('btnBentoConta').textContent = 'Entrar sem senha';
+  }
+  mostrar('btnBentoConta', Boolean(s || temAuthHabilitada()));
+
+  estado.ultimaReservaRebook = null;
+  if (s && estado.api) {
+    const r = await apiCliente(estado.api, `/reservas?slug=${encodeURIComponent(estado.slug)}`);
+    if (r && r.status === 200 && r.corpo?.ok) {
+      const prox = r.corpo.data.proximos || [];
+      const hist = r.corpo.data.historico || [];
+      $('tileHorariosTitulo').textContent = prox.length ? `${prox.length} próximo(s)` : 'Meus horários';
+      $('tileHorariosMeta').textContent = prox[0]
+        ? `${ddmm(prox[0].agendamento.data)} às ${prox[0].agendamento.horario}`
+        : (hist.length ? `${hist.length} no histórico` : 'Nenhum horário futuro');
+      const ref = prox[0] || hist[0];
+      if (ref && ref.rebooking?.disponivel) {
+        estado.ultimaReservaRebook = ref.rebooking.servicoIds;
+        $('tileRepetirTitulo').textContent = 'Repetir visita';
+        $('tileRepetirMeta').textContent = ref.agendamento.servico;
+      }
+    }
+  } else {
+    $('tileHorariosTitulo').textContent = tokens.length ? `${tokens.length} horário(s)` : 'Meus horários';
+    $('tileHorariosMeta').textContent = tokens.length ? 'Salvo neste aparelho' : 'Consultar ou recuperar';
+    $('tileRepetirTitulo').textContent = 'Ver serviços';
+    $('tileRepetirMeta').textContent = `1 a ${maxServicos()} serviços por visita`;
+  }
+  mostrar('bentoInicio', true);
+  mostrar('blocoSalvarConta', !$('secConfirmacao').hidden && !sessaoCliente() && temAuthHabilitada());
 }
 
 function recomecar() {
@@ -545,7 +669,14 @@ function indisponivel() {
   mostrar('indisponivel');
 }
 
+function atualizarConexao() {
+  mostrar('offlineBar', navigator.onLine === false);
+}
+
 async function iniciar() {
+  window.addEventListener('online', atualizarConexao);
+  window.addEventListener('offline', atualizarConexao);
+  atualizarConexao();
   $('formDados').addEventListener('submit', enviar);
   $('btnNovo').addEventListener('click', recomecar);
   $('btnLimparCarrinho').addEventListener('click', limparCarrinho);
@@ -563,12 +694,44 @@ async function iniciar() {
   $('navSalao').addEventListener('click', abrirFolhaSalao);
   $('dlgSalaoFechar').addEventListener('click', fecharFolhaSalao);
   $('dlgSalao').addEventListener('click', ev => { if (ev.target === ev.currentTarget) fecharFolhaSalao(); });
-  estado.slug = (new URLSearchParams(location.search).get('s') || '').trim().toLowerCase();
+  $('btnBentoAgendar')?.addEventListener('click', () => {
+    if (!$('secConfirmacao').hidden) recomecar();
+    $('secServico')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  $('tileMeusHorarios')?.addEventListener('click', irParaMeuHorario);
+  $('tileRepetir')?.addEventListener('click', () => {
+    if (!$('secConfirmacao').hidden) recomecar();
+    if (estado.ultimaReservaRebook) aplicarRebook(estado.ultimaReservaRebook);
+    else $('secServico')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+
+  const params = new URLSearchParams(location.search);
+  estado.slug = (params.get('s') || '').trim().toLowerCase();
   if (!/^[a-z0-9-]{3,60}$/.test(estado.slug)) return indisponivel();
   let r;
   try {
     estado.api = await resolverApi();
-    r = await chamar('');
+    estado.contaDlg = iniciarDialogoConta({
+      dlg: $('dlgConta'),
+      getApi: () => estado.api,
+      getRedirectTo: () => urlMeusHorarios(estado.slug),
+      getTokensExtras: () => (estado.ultimoTokenCriado ? [estado.ultimoTokenCriado] : []),
+      onAuthChange: () => atualizarBentoInicio(),
+      onToast: toast
+    });
+    $('navConta')?.addEventListener('click', () => estado.contaDlg.abrir());
+    $('btnBentoConta')?.addEventListener('click', () => estado.contaDlg.abrir());
+    $('btnSalvarNaConta')?.addEventListener('click', () => estado.contaDlg.abrir());
+
+    const [cb, cfg, resCat] = await Promise.all([
+      concluirCallbackAuth(estado.api),
+      carregarConfigAuth(estado.api),
+      chamar('')
+    ]);
+    estado.authConfig = cfg;
+    if (cb && cb.concluido) toast('Conta conectada! Seus horários foram sincronizados.');
+    else if (cb && cb.erro) aviso(cb.erro);
+    r = resCat;
   } catch { r = null; }
   if (!r) { mostrar('carregando', false); return aviso(MSG_CONEXAO); }
   if (r.status !== 200) return r.status === 404 ? indisponivel() : (mostrar('carregando', false), aviso(mensagemDe(r)));
@@ -586,6 +749,9 @@ async function iniciar() {
   renderServicos();
   mostrar('carregando', false);
   mostrar('fluxo');
+  await atualizarBentoInicio();
+  const rebookParam = (params.get('rebook') || '').trim();
+  if (rebookParam) aplicarRebook(rebookParam.split(',').map(x => x.trim()).filter(Boolean));
 }
 
 iniciar();

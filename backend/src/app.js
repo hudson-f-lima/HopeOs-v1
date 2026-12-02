@@ -23,6 +23,7 @@ const { assinaturasRouter } = require('./routes/assinaturas');
 const { assinantesRouter } = require('./routes/assinantes');
 const { randomUUID } = require('crypto');
 const { publicBookingRouter } = require('./routes/publicBooking');
+const { clientePortalRouter } = require('./routes/clientePortal');
 const { requireAuth } = require('./middleware/auth');
 const { securityHeaders } = require('./middleware/securityHeaders');
 const { mapErrorForResponse, resumoErroParaLog } = require('./errors');
@@ -71,6 +72,8 @@ app.use(morgan(':method :url :status :response-time ms - :res[content-length]'))
 // 10 kB) e do requireAuth. Tenant só pelo mapa slug → empresa do servidor; sem o
 // mapa (PUBLIC_BOOKING_LINKS) responde 404 em tudo. Nunca cria req.auth.
 app.use('/api/public', publicBookingRouter);
+// Portal autenticado do Cliente (D-118): isolado de B2B (usa cliente_contas, nunca req.auth).
+app.use('/api/cliente', clientePortalRouter);
 app.use(express.json({ limit: JSON_BODY_LIMIT }));
 
 app.get('/', (req, res) => {

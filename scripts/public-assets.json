@@ -77,6 +77,8 @@
     "css/agendar.css",
     "js/agendar.js",
     "js/calendario-cliente.js",
+    "js/cliente-auth.js",
+    "js/cliente-carteira.js",
     "js/meu-horario.js",
     "js/push-cliente.js",
     "manifest-cliente.json",
