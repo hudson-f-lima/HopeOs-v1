@@ -51,6 +51,7 @@ export const state = {
   currentPayload: null,
   currentPreview: null,
   agendamentoIdParaCheckout: null,
+  agendamentoIdsParaCheckout: [],
   reagendarAlvoId: null,
   agSlotsInfo: null,
   // Sessão atual: { principal: 'user'|'legacy', nome, role, empresa_id }. Só dica de UI;

@@ -66,8 +66,18 @@ let revisaoRascunho = 0;
 let pedidoDeSimulacao = 0;
 let clienteDoRascunho = null;
 let agendamentoDoRascunho = null;
+let agendamentosGrupoDisponiveis = [];
 let rascunhoInicial = null;
 state.comandaItens = state.comandaItens || [];
+state.agendamentoIdsParaCheckout = state.agendamentoIdsParaCheckout || [];
+
+const STATUS_AGRUPAVEIS = ['agendado', 'confirmado', 'aguardando', 'em_atendimento'];
+function agendamentosAbertosDoClienteNoDia(clienteId, dia) {
+  if (!clienteId || !dia) return [];
+  const lista = (state.weekAgenda && Array.isArray(state.weekAgenda[dia]) ? state.weekAgenda[dia] : [])
+    .filter(a => a && a.id && a.cliente_id === clienteId && STATUS_AGRUPAVEIS.includes(a.status) && podeFecharAtendimento(state.session, a));
+  return lista.slice().sort((a, b) => String(a.horario || '').localeCompare(String(b.horario || '')) || String(a.id).localeCompare(String(b.id)));
+}
 
 function selecaoDeItem() {
   return [
@@ -78,7 +88,9 @@ function selecaoDeItem() {
 
 function chaveDoTotal() {
   return JSON.stringify([
-    state.agendamentoIdParaCheckout || null, state.fuzzyCliente?.getValue(),
+    state.agendamentoIdParaCheckout || null,
+    (state.agendamentoIdsParaCheckout || []).length > 1 ? state.agendamentoIdsParaCheckout : null,
+    state.fuzzyCliente?.getValue(),
     state.comandaItens.map(i => [i.tipo, i.servicoId, i.produtoId, i.quantidade, i.profissionalId, i.semPlano, i.assinaturaId]),
     selecaoDeItem(), state.tip || 0
   ]);
@@ -259,7 +271,13 @@ function usarAtalho(tipo, id) {
 }
 
 function removerItem(indice) {
-  state.comandaItens.splice(indice, 1);
+  const [removido] = state.comandaItens.splice(indice, 1);
+  if (removido && removido._agendamentoId && agendamentosGrupoDisponiveis.length > 1) {
+    state.agendamentoIdsParaCheckout = (state.agendamentoIdsParaCheckout || []).filter(id => id !== removido._agendamentoId);
+    state.agendamentoIdParaCheckout = state.agendamentoIdsParaCheckout[0] || null;
+    renderVinculo();
+    renderGrupoAgendamentos();
+  }
   renderComandaItens();
   invalidatePreview();
 }
@@ -331,13 +349,15 @@ function semCobranca(totalCentavos, itens) {
 
 function buildPayload() {
   const itens = state.comandaItens;
+  const ids = Array.isArray(state.agendamentoIdsParaCheckout) ? state.agendamentoIdsParaCheckout.filter(Boolean) : [];
   return dadosDoFechamento({
     clienteId: state.fuzzyCliente.getValue() || null,
     idempotencyKey: genIdempotencyKey(),
     itens,
     payments: pagamentosDoRascunho(totalParaDividir(), itens),
     gorjetaCentavos: state.tip || 0,
-    agendamentoId: state.agendamentoIdParaCheckout || undefined
+    agendamentoId: state.agendamentoIdParaCheckout || undefined,
+    ...(ids.length > 1 ? { agendamentoIds: ids } : {})
   });
 }
 
@@ -533,9 +553,12 @@ const VINCULO_INVALIDO = ['INVALID_STATUS_TRANSITION', 'AGENDAMENTO_NOT_FOUND'];
 function desvincularSeAgendaInvalida(err) {
   if (!state.agendamentoIdParaCheckout || !VINCULO_INVALIDO.includes(err && err.code)) return err.message;
   state.agendamentoIdParaCheckout = null;
+  state.agendamentoIdsParaCheckout = [];
   agendamentoDoRascunho = null;
+  agendamentosGrupoDisponiveis = [];
   state.comandaItens.forEach(limparCobertura);
   renderVinculo();
+  renderGrupoAgendamentos();
   renderComandaItens();
   invalidatePreview();
   return `${err.message} O vínculo com a agenda foi removido: clique em "Simular comanda" para fechar sem ele.`;
@@ -750,8 +773,10 @@ async function confirmRebooking() {
 function limparRascunho() {
   clienteDoRascunho = null;
   agendamentoDoRascunho = null;
+  agendamentosGrupoDisponiveis = [];
   rascunhoInicial = null;
   state.agendamentoIdParaCheckout = null;
+  state.agendamentoIdsParaCheckout = [];
   state.fuzzyCliente?.setValue(null);
   state.fuzzyForma?.setValue(null);
   state.comandaItens = [];
@@ -761,6 +786,7 @@ function limparRascunho() {
   limparCamposDeItem();
   invalidatePreview();
   renderVinculo();
+  renderGrupoAgendamentos();
   renderComandaItens();
   hideAttachSuggestion();
   document.getElementById('coAtalhosMsg').textContent = '';
@@ -772,12 +798,83 @@ function limparRascunho() {
 
 function renderVinculo() {
   const el = document.getElementById('coVinculo');
-  const id = state.agendamentoIdParaCheckout;
+  const ids = Array.isArray(state.agendamentoIdsParaCheckout) ? state.agendamentoIdsParaCheckout.filter(Boolean) : [];
+  const id = state.agendamentoIdParaCheckout || ids[0] || null;
   const ag = id ? findAgendaItemById(id) || agendamentoDoRascunho : null;
   el.classList.toggle('hidden', !id);
-  el.textContent = !id ? '' : ag?.data && ag?.horario
+  if (!id) { el.textContent = ''; return; }
+  if (ids.length > 1) {
+    const dia = ag?.data ? ` de ${formatDDMM(String(ag.data).slice(0, 10))}` : '';
+    el.textContent = `${ids.length} horários${dia} agrupados na mesma comanda`;
+    return;
+  }
+  el.textContent = ag?.data && ag?.horario
     ? `Agendamento de ${formatDDMM(String(ag.data).slice(0, 10))} às ${String(ag.horario).slice(0, 5)}`
     : 'Vinculada ao agendamento';
+}
+
+function alternarAgendamentoNoGrupo(agendamentoId, marcado) {
+  const ag = agendamentosGrupoDisponiveis.find(a => a.id === agendamentoId);
+  if (!ag) return;
+  const ativos = new Set(state.agendamentoIdsParaCheckout || []);
+  if (marcado) ativos.add(agendamentoId);
+  else ativos.delete(agendamentoId);
+  state.agendamentoIdsParaCheckout = agendamentosGrupoDisponiveis.filter(a => ativos.has(a.id)).map(a => a.id);
+  state.agendamentoIdParaCheckout = state.agendamentoIdsParaCheckout[0] || null;
+  agendamentoDoRascunho = agendamentosGrupoDisponiveis.find(a => a.id === state.agendamentoIdParaCheckout) || null;
+  if (marcado) {
+    const jaExiste = state.comandaItens.some(i => i._agendamentoId === ag.id);
+    if (!jaExiste && ag.servico_id && ag.profissional_id && state.comandaItens.length < MAX_ITENS) {
+      state.comandaItens.push({ tipo: 'servico', servicoId: ag.servico_id, profissionalId: ag.profissional_id, _agendamentoId: ag.id });
+    }
+  } else {
+    state.comandaItens = state.comandaItens.filter(i => i._agendamentoId !== ag.id);
+  }
+  renderVinculo();
+  renderGrupoAgendamentos();
+  renderComandaItens();
+  invalidatePreview();
+}
+
+function renderGrupoAgendamentos() {
+  const box = document.getElementById('coGrupoAgendamentos');
+  if (!box) return;
+  if (agendamentosGrupoDisponiveis.length < 2) {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    return;
+  }
+  const ativos = new Set(state.agendamentoIdsParaCheckout || []);
+  const linhas = agendamentosGrupoDisponiveis.map(a => {
+    const hora = a.horario ? String(a.horario).slice(0, 5) : '--:--';
+    const serv = escapeHtml((state.catalog.servicos || []).find(s => s.id === a.servico_id)?.nome || 'Serviço');
+    const prof = escapeHtml((state.catalog.profissionais || []).find(p => p.id === a.profissional_id)?.nome || 'Profissional');
+    const checked = ativos.has(a.id) ? ' checked' : '';
+    return `<label class="co-grupo-item"><input type="checkbox" data-co-ag="${escapeHtml(a.id)}"${checked}/><span><b>${escapeHtml(hora)}</b> · ${serv} (${prof})</span></label>`;
+  });
+  const titulo = ativos.size
+    ? 'Horários deste cliente no dia (desmarque se não for cobrar agora):'
+    : 'Horários abertos deste cliente hoje (marque para incluir na comanda):';
+  box.innerHTML = `<p class="co-grupo-titulo">${escapeHtml(titulo)}</p>${linhas.join('')}`;
+  box.classList.remove('hidden');
+}
+
+function aplicarGrupoDoDia(doDia, principal) {
+  agendamentosGrupoDisponiveis = doDia;
+  state.agendamentoIdsParaCheckout = doDia.map(a => a.id);
+  state.agendamentoIdParaCheckout = (principal && principal.id) || doDia[0].id;
+  agendamentoDoRascunho = principal || doDia[0];
+  state.comandaItens = [];
+  for (const a of doDia) {
+    if (a.servico_id && a.profissional_id && state.comandaItens.length < MAX_ITENS) {
+      state.comandaItens.push({ tipo: 'servico', servicoId: a.servico_id, profissionalId: a.profissional_id, _agendamentoId: a.id });
+    }
+  }
+  state.fuzzyServico?.setValue(null);
+  state.fuzzyProfissional?.setValue(principal?.profissional_id || doDia[0].profissional_id || null);
+  renderVinculo();
+  renderGrupoAgendamentos();
+  renderComandaItens();
 }
 
 async function atualizarPendenciaAoAbrir() {
@@ -800,18 +897,31 @@ function abrirRascunho(item) {
 
 export function prefillCheckoutFromAgendamento(item) {
   if (!item?.id || !state.fuzzyCliente || !podeFecharAtendimento(state.session, item)) return;
-  if (state.agendamentoIdParaCheckout === item.id) return abrirRascunho(item);
+  if (state.agendamentoIdParaCheckout === item.id || (state.agendamentoIdsParaCheckout || []).includes(item.id)) return abrirRascunho(item);
   if (temDadosDoRascunho() && chaveDoRascunho() !== rascunhoInicial &&
     !window.confirm('Trocar de atendimento e descartar os dados da comanda atual?')) return;
   limparRascunho();
-  agendamentoDoRascunho = item;
-  state.agendamentoIdParaCheckout = item.id;
   state.fuzzyCliente.setValue(item.cliente_id || null);
   clienteDoRascunho = state.fuzzyCliente.getValue();
-  state.fuzzyServico.setValue(item.servico_id || null);
-  state.fuzzyProfissional.setValue(item.profissional_id || null);
+  const dia = item.data ? String(item.data).slice(0, 10) : '';
+  const doDia = item.cliente_id && dia ? agendamentosAbertosDoClienteNoDia(item.cliente_id, dia) : [];
+  if (doDia.length && !doDia.some(a => a.id === item.id)) {
+    doDia.push(item);
+    doDia.sort((a, b) => String(a.horario || '').localeCompare(String(b.horario || '')) || String(a.id).localeCompare(String(b.id)));
+  }
+  if (doDia.length > 1) {
+    aplicarGrupoDoDia(doDia, item);
+  } else {
+    agendamentoDoRascunho = item;
+    agendamentosGrupoDisponiveis = [];
+    state.agendamentoIdParaCheckout = item.id;
+    state.agendamentoIdsParaCheckout = [item.id];
+    state.fuzzyServico.setValue(item.servico_id || null);
+    state.fuzzyProfissional.setValue(item.profissional_id || null);
+    renderVinculo();
+    renderGrupoAgendamentos();
+  }
   rascunhoInicial = chaveDoRascunho();
-  renderVinculo();
   return abrirRascunho(item);
 }
 
@@ -832,6 +942,15 @@ export function onCheckoutFieldChanged(campo) {
         state.fuzzyCliente.setValue(cliente);
       }
       clienteDoRascunho = cliente;
+      if (cliente && !state.agendamentoIdParaCheckout && !state.comandaItens.length) {
+        const hoje = new Date().toLocaleDateString('en-CA');
+        const doDia = agendamentosAbertosDoClienteNoDia(cliente, hoje);
+        agendamentosGrupoDisponiveis = doDia.length > 1 ? doDia : [];
+        renderGrupoAgendamentos();
+      } else if (!cliente) {
+        agendamentosGrupoDisponiveis = [];
+        renderGrupoAgendamentos();
+      }
       state.comandaItens.forEach(limparCobertura);
       renderComandaItens();
     }
@@ -1099,6 +1218,8 @@ export function initCheckout() {
     resumoExibido = null;
     clienteDoRascunho = null;
     agendamentoDoRascunho = null;
+    agendamentosGrupoDisponiveis = [];
+    state.agendamentoIdsParaCheckout = [];
     esconderPendencia();
   });
   document.getElementById('btnRepararVinculo').addEventListener('click', repararVinculo);
@@ -1178,6 +1299,12 @@ export function initCheckout() {
   document.getElementById('btnRebookingConfirm')?.addEventListener('click', confirmRebooking);
   document.getElementById('btnRebookingDismiss')?.addEventListener('click', () => {
     document.getElementById('rebookingCard').classList.add('hidden');
+  });
+
+  document.getElementById('coGrupoAgendamentos')?.addEventListener('change', (ev) => {
+    const chk = ev.target && ev.target.closest ? ev.target.closest('input[data-co-ag]') : null;
+    if (!chk) return;
+    alternarAgendamentoNoGrupo(chk.dataset.coAg, Boolean(chk.checked));
   });
 
   document.getElementById('btnAttachSuggestionAdd')?.addEventListener('click', addAttachSuggestion);

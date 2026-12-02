@@ -1842,3 +1842,9 @@ body{font-variant-numeric:tabular-nums;}
 .gl-etapa-nome{font-size:12px;font-weight:700;color:var(--text-secondary);}
 .gl-etapa b{font-size:16px;font-variant-numeric:tabular-nums;}
 .gl-etapa small{font-size:11px;color:var(--text-secondary);}
+.co-grupo{margin-top:8px;padding:10px 12px;border-radius:14px;border:1px solid var(--border);background:var(--bg-glass-light);display:grid;gap:6px;}
+.co-grupo-titulo{margin:0;font-size:12px;font-weight:700;color:var(--text-secondary);}
+.co-grupo-item{display:flex;align-items:center;gap:10px;min-height:44px;padding:6px 10px;border-radius:10px;background:var(--bg-surface);border:1px solid var(--border);cursor:pointer;font-size:13px;}
+.co-grupo-item input{width:18px;height:18px;margin:0;flex:0 0 auto;accent-color:var(--primary);}
+.co-grupo-item span{min-width:0;line-height:1.35;}
+
