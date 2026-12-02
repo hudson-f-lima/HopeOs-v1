@@ -3,7 +3,12 @@
 // (horários livres, combinações, antecedência, limites, cliente) é do backend; aqui só se
 // mostra e se envia. Nada de innerHTML com dado da API: tudo entra por textContent.
 import { apiBaseDaUrl } from './api-base.js';
-import { baixarIcs, googleAgendaUrl, urlDoLinkPessoal } from './calendario-cliente.js';
+import {
+  adicionarNaAgenda, baixarIcs, contatoSalaoGuardado, googleAgendaUrl,
+  guardarContatoSalao, guardarSlugSalao, guardarUltimoLink, prefereGoogleAgenda,
+  ultimoTokenSessao, urlDoLinkPessoal, whatsappDeContato
+} from './calendario-cliente.js';
+import { tokenGuardado } from './push-cliente.js';
 
 const estado = {
   api: null, slug: null, catalogo: null,
@@ -418,19 +423,64 @@ function confirmar(d) {
       : `Precisa cancelar ou remarcar? Avise o salão ${quando}.`;
     mostrar('confirmacaoPrazo');
   }
-  // Link pessoal (C2) e lembrete na agenda do celular.
+  // Link pessoal (C2) e lembrete unificado na agenda do celular.
   mostrar('confirmacaoLink', !!(d.link && d.calendario));
   if (d.link && d.calendario) {
     const url = urlDoLinkPessoal(d.link);
     estado.linkPessoal = url;
     estado.calendario = d.calendario;
+    guardarUltimoLink(d.link);
     $('linkPessoal').href = url;
     $('linkGoogle').href = googleAgendaUrl(d.calendario, url);
+    const ehAndroid = prefereGoogleAgenda();
+    mostrar('linkGoogle', !ehAndroid);
+    mostrar('btnIcsAlt', ehAndroid);
   }
   mostrar('fluxo', false);
   mostrar('secConfirmacao');
   aviso('');
   window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function abrirFolhaSalao() {
+  const dlg = $('dlgSalao');
+  if (!dlg) return;
+  const salao = (estado.catalogo && estado.catalogo.salao) || {};
+  const ctrl = (estado.catalogo && estado.catalogo.aviso && estado.catalogo.aviso.controlador) || {};
+  const salvo = contatoSalaoGuardado();
+  $('dlgSalaoTitulo').textContent = salao.nome || salvo.nome || 'Salão';
+  const lista = $('dlgSalaoLista');
+  limpar(lista);
+  const itens = [];
+  if (ctrl.nome && ctrl.nome !== salao.nome) itens.push(`Responsável: ${ctrl.nome}${ctrl.cnpj ? ` · CNPJ ${ctrl.cnpj}` : ''}`);
+  else if (ctrl.cnpj) itens.push(`CNPJ: ${ctrl.cnpj}`);
+  const prazo = Number(estado.catalogo && estado.catalogo.regras && estado.catalogo.regras.cancelamentoPrazoMin);
+  if (Number.isFinite(prazo)) itens.push(`Cancelamento ou remarcação pelo link: até ${textoPrazo(prazo)}.`);
+  if (ctrl.contato) itens.push(`Contato: ${ctrl.contato}`);
+  if (!itens.length) itens.push('Fale com o salão pelo canal em que recebeu este link.');
+  for (const texto of itens) lista.append(el('li', { text: texto }));
+
+  const linkZap = (salvo.whatsapp ? `https://wa.me/${encodeURIComponent(salvo.whatsapp)}` : null) || whatsappDeContato(ctrl.contato);
+  const btnZap = $('dlgSalaoWhatsapp');
+  if (linkZap) { btnZap.href = linkZap; mostrar('dlgSalaoWhatsapp', true); }
+  else { btnZap.removeAttribute('href'); mostrar('dlgSalaoWhatsapp', false); }
+
+  if (typeof dlg.showModal === 'function') dlg.showModal();
+  else dlg.setAttribute('open', '');
+}
+
+function fecharFolhaSalao() {
+  const dlg = $('dlgSalao');
+  if (!dlg) return;
+  if (typeof dlg.close === 'function' && dlg.open) dlg.close();
+  else dlg.removeAttribute('open');
+}
+
+function irParaMeuHorario() {
+  if (estado.linkPessoal) { location.href = estado.linkPessoal; return; }
+  const token = ultimoTokenSessao() || tokenGuardado();
+  if (token) { location.href = urlDoLinkPessoal(token); return; }
+  aviso('Assim que você confirmar um horário, seu link pessoal aparece aqui para confirmar, remarcar ou cancelar.');
 }
 
 function recomecar() {
@@ -455,11 +505,20 @@ async function iniciar() {
   $('formDados').addEventListener('submit', enviar);
   $('btnNovo').addEventListener('click', recomecar);
   $('btnLimparCarrinho').addEventListener('click', limparCarrinho);
-  $('btnIcs').addEventListener('click', () => { if (estado.calendario) baixarIcs(estado.calendario, estado.linkPessoal); });
+  $('btnIcs').addEventListener('click', () => { if (estado.calendario) adicionarNaAgenda(estado.calendario, estado.linkPessoal); });
+  $('btnIcsAlt').addEventListener('click', () => { if (estado.calendario) baixarIcs(estado.calendario, estado.linkPessoal); });
   $('btnCopiarLink').addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(estado.linkPessoal); $('btnCopiarLink').textContent = 'Link copiado'; }
     catch { aviso('Não deu para copiar. Toque em "Abrir meu horário" e salve a página nos favoritos.'); }
   });
+  $('navAgendar').addEventListener('click', () => {
+    if (!$('secConfirmacao').hidden) recomecar();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+  $('navMeuHorario').addEventListener('click', irParaMeuHorario);
+  $('navSalao').addEventListener('click', abrirFolhaSalao);
+  $('dlgSalaoFechar').addEventListener('click', fecharFolhaSalao);
+  $('dlgSalao').addEventListener('click', ev => { if (ev.target === ev.currentTarget) fecharFolhaSalao(); });
   estado.slug = (new URLSearchParams(location.search).get('s') || '').trim().toLowerCase();
   if (!/^[a-z0-9-]{3,60}$/.test(estado.slug)) return indisponivel();
   let r;
@@ -470,6 +529,8 @@ async function iniciar() {
   if (!r) { mostrar('carregando', false); return aviso(MSG_CONEXAO); }
   if (r.status !== 200) return r.status === 404 ? indisponivel() : (mostrar('carregando', false), aviso(mensagemDe(r)));
   estado.catalogo = r.corpo.data;
+  guardarSlugSalao(estado.slug);
+  guardarContatoSalao({ nome: estado.catalogo.salao.nome || '' });
   $('nomeSalao').textContent = estado.catalogo.salao.nome || 'Agendar horário';
   // Controlador dos dados: razão social e CNPJ do salão, quando cadastrados (D-037).
   const ctrl = (estado.catalogo.aviso && estado.catalogo.aviso.controlador) || {};

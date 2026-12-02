@@ -64,7 +64,7 @@ body {
 .pg {
   max-width: 520px;
   margin: 0 auto;
-  padding: 20px 16px calc(40px + env(safe-area-inset-bottom));
+  padding: 20px 16px calc(98px + env(safe-area-inset-bottom));
 }
 .pg-topo { padding: 6px 2px 14px; }
 .pg-marca {
@@ -504,7 +504,134 @@ a:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .opcao, .dia, .horario, .btn-principal, .btn-secundario { transition: none; }
+/* Agenda unificada: 1 botão inteligente + opção discreta para outro app */
+.agenda-salvar {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
+.agenda-alt {
+  margin: 0;
+  text-align: center;
+}
+.agenda-alt-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--texto-2);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.agenda-alt-link:hover { color: var(--texto); }
+
+/* Menu de navegação fixo no rodapé do App Cliente */
+.nav-rodape {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  background: var(--cartao);
+  border-top: 1px solid var(--borda);
+  padding: 6px 12px calc(6px + env(safe-area-inset-bottom));
+  box-shadow: 0 -2px 12px rgba(22, 33, 28, .06);
+}
+.nav-rodape-inner {
+  max-width: 520px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.nav-rodape-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 52px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--texto-2);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color .15s ease, color .15s ease;
+}
+.nav-rodape-item svg {
+  width: 21px;
+  height: 21px;
+  flex: 0 0 auto;
+}
+.nav-rodape-item:hover { color: var(--texto); background: var(--superficie); }
+.nav-rodape-item[aria-current="page"] {
+  background: var(--selecao);
+  color: var(--ok);
+}
+
+/* Sheet nativo do Salão (WhatsApp, contato, regras reais) */
+.sheet-salao {
+  width: min(480px, calc(100% - 24px));
+  max-width: 480px;
+  padding: 22px 20px calc(20px + env(safe-area-inset-bottom));
+  border: 1px solid var(--borda);
+  border-radius: var(--raio);
+  background: var(--cartao);
+  color: var(--texto);
+  box-shadow: 0 14px 40px rgba(22, 33, 28, .18);
+}
+.sheet-salao::backdrop {
+  background: rgba(17, 24, 21, .5);
+}
+.sheet-salao h2 {
+  margin: 0 0 8px;
+  font-family: var(--fonte-titulo);
+  font-size: 24px;
+  font-weight: 500;
+  line-height: 1.2;
+}
+.sheet-salao-lista {
+  margin: 12px 0 16px;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+.sheet-salao-lista li {
+  padding: 10px 12px;
+  background: var(--superficie);
+  border: 1px solid var(--borda);
+  border-radius: 12px;
+  font-size: 14px;
+  color: var(--texto);
+}
+.sheet-salao-acoes {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.sheet-salao-acoes a {
+  text-decoration: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .opcao, .dia, .horario, .btn-principal, .btn-secundario, .nav-rodape-item { transition: none; }
+}
+
 

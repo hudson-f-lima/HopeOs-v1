@@ -1041,6 +1041,19 @@ const canalPush = () => criarCanalPush({ env, webpush: null });
 const MAX_PUSH_POR_LINK = 5;
 const hashEndpoint = endpoint => crypto.createHash('sha256').update(String(endpoint)).digest('hex');
 
+function slugPublicoDaEmpresa(empresa) {
+  if (!empresa || empresa.online_ativo === false) return null;
+  const slugBanco = String(empresa.online_slug || '').trim().toLowerCase();
+  if (empresa.online_ativo === true && SLUG_RE.test(slugBanco)) return slugBanco;
+  const id = String(empresa.id || '').toLowerCase();
+  if (id) {
+    for (const [slug, empId] of linksPublicos().entries()) {
+      if (empId === id) return slug;
+    }
+  }
+  return null;
+}
+
 function visao(c) {
   const servicoNome = c.ehGrupo
     ? c.etapasDetalhes.map(d => (d.servico && d.servico.nome) || 'Serviço').join(' + ')
@@ -1058,7 +1071,7 @@ function visao(c) {
     ? 'em_atendimento'
     : (ROTULO_STATUS[c.ag.status] || 'outro');
   const out = {
-    salao: { nome: c.empresa.nome || '', whatsapp: normalizarWhatsapp(c.empresa.whatsapp) || null },
+    salao: { nome: c.empresa.nome || '', whatsapp: normalizarWhatsapp(c.empresa.whatsapp) || null, slug: slugPublicoDaEmpresa(c.empresa) },
     agendamento: {
       data: String(c.ag.data), horario: hhmm(c.ag.horario), duracaoMin, servico: servicoNome,
       profissional: profNome, status: statusAg, precoCentavos
