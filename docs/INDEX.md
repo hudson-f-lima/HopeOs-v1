@@ -39,7 +39,7 @@ SQL dentro destes documentos é **DRAFT ONLY**: o schema real está em `supabase
 
 | Documento | Situação em 2026-12-02 |
 |---|---|
-| [`planning/GRUPO_A_ONDAS_2_E_3_DRAFT.md`](planning/GRUPO_A_ONDAS_2_E_3_DRAFT.md) | **`DRAFT ONLY` (`BLOQUEADO`)** — Desenho técnico das Ondas 2 (`032`: clientes LGPD + `aniversario date` + fix trigger `auth.users` + `doctor.js`) e 3 (`033`: D-096 ocupação + 18 índices de FKs quentes P2). Sem SQL executável; aguarda autorização formal. |
+| [`planning/GRUPO_A_ONDAS_2_E_3_DRAFT.md`](planning/GRUPO_A_ONDAS_2_E_3_DRAFT.md) | **`DRAFT ONLY` (`BLOQUEADO`)** — Desenho técnico das Ondas 2 (`032`: profundidade de clientes Q4/Q5 + colaboradores Q6/Q7 + proxy de foto via Storage + fix trigger `auth.users` + `doctor.js`) e 3 (`033`: D-096 ocupação + 18 índices de FKs quentes P2). Sem SQL executável; aguarda autorização formal. |
 | [`planning/M26_BASELINE.md`](planning/M26_BASELINE.md) | Inventário de origem, mapa dos 52 engines por domínio, migrations e riscos da M26. |
 | [`planning/M26_MONOREPO_ONDAS_00_01.md`](planning/M26_MONOREPO_ONDAS_00_01.md) | Plano de implementação e critérios de aceite da fundação reproduzível e da transição modular dos apps (D-112). |
 | [`planning/APP_CLIENTE_ARQUITETURA.md`](planning/APP_CLIENTE_ARQUITETURA.md) | Proposta de produto de 25/11, revisada em 01/12 (D-111): organograma, contratos e protótipo simulado; integrações futuras não implementadas nem habilitadas por este documento |
