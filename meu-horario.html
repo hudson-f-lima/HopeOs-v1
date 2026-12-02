@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover"/>
-<meta name="theme-color" content="#7c6af7"/>
+<meta name="theme-color" content="#174536"/>
 <!-- Link pessoal do cliente (C2, D-038): nunca indexar; o código fica no fragmento (#t=), que não vai ao servidor nem no Referer. -->
 <meta name="robots" content="noindex"/>
 <meta name="referrer" content="no-referrer"/>
@@ -34,7 +34,10 @@
   <div id="aviso" class="aviso" role="alert" hidden></div>
 
   <section id="secHorario" class="cartao" hidden>
-    <h2>Seu horário <span id="status" class="status"></span></h2>
+    <div class="cartao-topo">
+      <h2>Seu horário</h2>
+      <span id="status" class="status"></span>
+    </div>
     <ul class="detalhes">
       <li id="quando"></li>
       <li id="oque"></li>
@@ -44,7 +47,7 @@
     <div class="acoes">
       <button id="btnConfirmar" class="btn-principal" type="button" hidden>Confirmar presença</button>
       <button id="btnRemarcar" class="btn-secundario" type="button" hidden>Remarcar</button>
-      <button id="btnCancelar" class="btn-secundario" type="button" hidden>Cancelar horário</button>
+      <button id="btnCancelar" class="btn-secundario btn-perigo" type="button" hidden>Cancelar horário</button>
       <button id="btnIcs" class="btn-secundario" type="button" hidden>Adicionar à agenda (iPhone, Outlook)</button>
       <a id="linkGoogle" class="btn-secundario" href="#" target="_blank" rel="noopener noreferrer" hidden>Adicionar ao Google Agenda</a>
       <button id="btnPush" class="btn-secundario" type="button" hidden>Receber lembrete por notificação</button>
