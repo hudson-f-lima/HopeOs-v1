@@ -723,6 +723,24 @@ class SupabaseRepository {
       originais: data.originais || []
     };
   }
+
+  // 033 (D-096 / D-117): busca indexada de comandas fora da janela vinculadas a agendamentos
+  // (por agendamentoId normalizado, agendamentoIds[] agrupado ou PK estável). null = banco sem a 033.
+  async comandasPorAgendamentos({ agendamentoIds = [], comandaIds = [], inicio = null, fim = null }) {
+    if (!this.supabase || typeof this.supabase.rpc !== 'function') return null;
+    const { data, error } = await this.supabase.rpc('comandas_por_agendamentos', {
+      p_empresa_id: this.empresaId,
+      p_agendamento_ids: agendamentoIds,
+      p_comanda_ids: comandaIds,
+      p_inicio: inicio,
+      p_fim: fim
+    });
+    if (error) {
+      if (RPC_AUSENTE.includes(error.code)) return null;
+      throw error;
+    }
+    return Array.isArray(data) ? data : [];
+  }
 }
 
 // Função que ainda não existe no banco (migration não aplicada): PostgREST ou Postgres.

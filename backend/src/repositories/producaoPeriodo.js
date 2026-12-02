@@ -84,8 +84,20 @@ async function recibosForaDoPeriodo(repo, vinculos, foraPeriodo) {
   const lidas = await repo.list('comandos', { empresa_id: repo.empresaId }, {
     campos: CAMPOS_VARREDURA, foraPeriodo, limite: LIMITES.teto + 1, ordem: 'id'
   });
-  // Histórico maior que o teto: a leitura em lotes de antes, com o mesmo resultado e o custo antigo.
-  if (lidas.length > LIMITES.teto) return porLotesDeVinculo(repo, vinculos, foraPeriodo);
+  // Histórico maior que o teto: usa a RPC indexada da 033 (D-096/D-117) sem ilike;
+  // se a 033 ainda não estiver no banco (retorna null), cai na leitura em lotes de antes.
+  if (lidas.length > LIMITES.teto) {
+    if (typeof repo.comandasPorAgendamentos === 'function') {
+      const viaRpc = await repo.comandasPorAgendamentos({
+        agendamentoIds: vinculos.map(v => v.agendaId),
+        comandaIds: vinculos.map(v => v.comandaId),
+        inicio: foraPeriodo?.inicio || null,
+        fim: foraPeriodo?.fim || null
+      });
+      if (Array.isArray(viaRpc)) return viaRpc;
+    }
+    return porLotesDeVinculo(repo, vinculos, foraPeriodo);
+  }
 
   let escolhidas;
   if (vinculos.length > LOTE_VINCULOS && lidas.length < 50) {

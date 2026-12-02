@@ -50,7 +50,7 @@ const TABLES = {
   '010': ['comissao_pagamentos', 'caixa_ajustes', 'caixa_fechamentos'],
   '011–015': ['metas', 'permissao_eventos', 'disponibilidade_semanal', 'disponibilidade_excecoes', 'disponibilidade_eventos', 'disponibilidade_modelos'],
   '016–023': ['agendamento_acessos', 'agendamento_series', 'agendamento_lembretes', 'agendamento_push', 'assinatura_planos', 'assinaturas', 'assinatura_cobrancas', 'assinatura_usos'],
-  '030–032': ['metas_historico']
+  '030–033': ['metas_historico']
 };
 const COUNT_TABLES = ['empresas', 'unidades', 'app_users', 'empresa_memberships'];
 const RPCS = [
@@ -63,7 +63,8 @@ const RPCS = [
   'agendamento_publico_atendimento_criar',
   'agendamento_grupo_atualizar_status',
   'agendamento_grupo_remarcar',
-  'meta_definir'
+  'meta_definir',
+  'comandas_por_agendamentos'
 ];
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,58}[a-z0-9]$/;
 const REPO_ROOT = path.resolve(__dirname, '../../..');

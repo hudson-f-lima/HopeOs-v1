@@ -235,3 +235,75 @@ test('L05 controles negativos: ordem trocada, recibo a menos e fixture mudada mu
   mudada.comandos.find(c => c.id === alvo).snapshot.request.raw.agendamentoId = null;
   assert.notEqual((await calcularImpressoes(mudada))[chave], ref[chave]);
 });
+
+test('L06 migration 033 (D-096/D-117): acima do teto, RPC comandas_por_agendamentos devolve o MESMO sha256 sem ilike e cobre recibo agrupado (agendamentoIds[])', async () => {
+  const instalarRpc033 = (tabelas, chamadasRpc) => S => {
+    const P = S.prototype;
+    P.comandasPorAgendamentos = async function ({ agendamentoIds = [], comandaIds = [], inicio = null, fim = null }) {
+      chamadasRpc.push({ empresaId: this.empresaId, agendamentoIds: agendamentoIds.length, comandaIds: comandaIds.length });
+      const agSet = new Set(agendamentoIds.map(id => String(id).trim().toLowerCase()).filter(Boolean));
+      const cmdSet = new Set(comandaIds);
+      return tabelas.comandos
+        .filter(c => {
+          if (c.empresa_id !== this.empresaId) return false;
+          if (inicio && fim && c.data >= inicio && c.data <= fim) return false;
+          const raw = c.snapshot?.request?.raw;
+          const unico = typeof raw?.agendamentoId === 'string' ? raw.agendamentoId.trim().toLowerCase() : null;
+          const grupo = Array.isArray(raw?.agendamentoIds) ? raw.agendamentoIds.map(x => String(x).trim().toLowerCase()) : [];
+          return cmdSet.has(c.id) || (unico != null && agSet.has(unico)) || grupo.some(x => agSet.has(x));
+        })
+        .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+        .map(c => ({
+          id: c.id,
+          empresa_id: c.empresa_id,
+          data: c.data,
+          status: c.status,
+          cliente_id: c.cliente_id ?? null,
+          agendamento_checkout: JSON.stringify(c.snapshot?.request?.raw?.agendamentoId) ?? null,
+          agendamentos_checkout: c.snapshot?.request?.raw?.agendamentoIds ? JSON.stringify(c.snapshot.request.raw.agendamentoIds) : null
+        }));
+    };
+  };
+
+  producao.LIMITES.teto = 10;
+  const orig = SupabaseRepository.prototype.comandasPorAgendamentos;
+  try {
+    // 1) Mesmo sha256 nas 16 impressões (principal + lojaNova) usando o caminho da RPC 033.
+    for (const [nome, fx] of Object.entries(FIXTURES)) {
+      const chamadasRpc = [];
+      const res = await calcularImpressoes(fx.tabelas, { antes: instalarRpc033(fx.tabelas, chamadasRpc) });
+      assert.deepEqual(res, REFERENCIA[nome], `${nome} via RPC 033`);
+      assert.ok(chamadasRpc.length > 0, `${nome} acionou RPC 033`);
+    }
+
+    // 2) Acima do teto, nenhuma chamada com vinculosAgenda (ilike) é emitida quando a RPC 033 responde.
+    const chamadasList = [];
+    const chamadasRpc = [];
+    await fontesDoPeriodo(
+      FIXTURES.principal.tabelas, '2026-11-01', '2026-11-29',
+      producao.carregarVinculosDeProducao, chamadasList,
+      instalarRpc033(FIXTURES.principal.tabelas, chamadasRpc)
+    );
+    assert.equal(chamadasRpc.length, 1, '1 chamada RPC 033 substitui todos os lotes ilike');
+    assert.equal(chamadasList.filter(c => c.opcoes.includes('vinculosAgenda')).length, 0, 'zero chamadas ilike');
+
+    // 3) Recibo agrupado (Etapa 1A: agendamentoIds[]) fora da janela é encontrado pela RPC 033.
+    const fxGrupo = structuredClone(FIXTURES.principal.tabelas);
+    const agAlvo = fxGrupo.agendamentos.find(a => a.empresa_id === EMPRESA && a.data >= '2026-11-01' && a.data <= '2026-11-29' && a.status === 'concluido');
+    const cmdGrupoId = '99999999-9999-4999-8999-999999999033';
+    fxGrupo.comandos.push({
+      id: cmdGrupoId, empresa_id: EMPRESA, data: '2026-12-05', status: 'fechado', cliente_id: agAlvo.cliente_id,
+      snapshot: { request: { raw: { agendamentoId: '00000000-0000-4000-8000-000000000099', agendamentoIds: ['00000000-0000-4000-8000-000000000099', agAlvo.id.toUpperCase()] } } }
+    });
+    const rGrupo = await fontesDoPeriodo(
+      fxGrupo, '2026-11-01', '2026-11-29',
+      producao.carregarVinculosDeProducao, [],
+      instalarRpc033(fxGrupo, [])
+    );
+    assert.ok(rGrupo.comandos.some(c => c.id === cmdGrupoId), 'recibo agrupado fora da janela encontrado via RPC 033');
+  } finally {
+    SupabaseRepository.prototype.comandasPorAgendamentos = orig;
+    producao.LIMITES.teto = TETO_PADRAO;
+  }
+});
+
