@@ -200,7 +200,8 @@ function registrarErros(page) {
     // Navegar para agendar.html JÁ AUTENTICADO testa GET /api/cliente/reservas?slug= e pré-preenchimento
     await p2.goto(URL_AGENDAR);
     await p2.waitForSelector('#fluxo:not([hidden])');
-    await p2.waitForFunction(() => document.getElementById('bentoProxima')?.hidden === false);
+    await p2.waitForFunction(() => (document.getElementById('tileHorariosTitulo')?.textContent || '').includes('1 próximo'));
+    assert.match((await p2.textContent('#bentoEyebrow')) || '', /CARLA ATUALIZADA/i);
     assert.equal(await p2.inputValue('#nome'), 'Carla Atualizada', 'nome do perfil pré-preenchido em agendar.html');
 
     assert.equal(await p2.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true, 'sem overflow em 390px no dispositivo 2');

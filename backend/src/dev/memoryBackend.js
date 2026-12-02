@@ -488,7 +488,7 @@ function installMemoryBackend(seed = {}) {
     if (!conta || conta.ativo === false) {
       throw createAppError('CONTA_CLIENTE_INATIVA', 'Conta de cliente inativa.', 403);
     }
-    const agoraMs = Date.now();
+    const agoraMs = clock.agora().getTime();
     const acesso = rows('agendamento_acessos').find(a => a.token_hash === tokenHash && !a.revogado_em && Date.parse(a.expira_em) > agoraMs);
     if (!acesso) return { encontrado: false, vinculados: 0, ja_vinculados: 0 };
     const ag = rows('agendamentos').find(a => a.id === acesso.agendamento_id && a.empresa_id === acesso.empresa_id);

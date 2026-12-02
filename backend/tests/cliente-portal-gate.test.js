@@ -128,7 +128,7 @@ const db = installMemoryBackend({
   ]
 });
 
-clock.setClockParaTestes(() => new Date(AGORA));
+clock.definirRelogio(() => new Date(AGORA));
 publico.setRelogioParaTestes(() => new Date(AGORA));
 
 let server;
