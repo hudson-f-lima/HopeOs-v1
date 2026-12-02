@@ -62,12 +62,14 @@ const TIPO_EXCECAO = {
 };
 
 let callbacks = {
-  editarCliente: null,
+  atualizarClientes: null,
   editarVinculos: null,
   atualizarProfissionais: null
 };
 
 let fichaClienteAtualId = null;
+let fichaClienteAba = 'resumo';
+let fichaClienteDados = null;
 let fichaClienteSeq = 0;
 
 let fichaProfAtualId = null;
@@ -141,6 +143,7 @@ function renderFichaClienteConteudo(ficha) {
 
   const acoes = [];
   if (podeEditar) {
+    // Ficha e edição unificadas: o botão leva à aba Cadastro desta mesma ficha (sem modal por cima).
     acoes.push('<button type="button" class="btn btn-secondary ficha-acao-btn" data-ficha-cl="editar">Editar cadastro</button>');
   }
   if (c.whatsapp) {
@@ -246,26 +249,145 @@ function renderFichaClienteConteudo(ficha) {
   `;
 }
 
-export async function openFichaCliente(clienteId) {
-  if (!clienteId) return;
-  fichaClienteAtualId = clienteId;
-  const seq = ++fichaClienteSeq;
+function clienteDoCatalogo(id) {
+  return (state.catalog.clientes || []).find(c => c.id === id) || null;
+}
+
+function podeEditarCliente() {
+  return Boolean(sessionPode('clientes:editar'));
+}
+
+// Aba Cadastro: o mesmo formulário que antes abria em modal separado, agora dentro da ficha.
+// Contato (WhatsApp, e-mail, CPF, observações) só aparece e só é enviado com clientes:contato (Q5):
+// quem não vê o dado não pode apagá-lo sem querer ao salvar.
+function renderFichaClienteCadastro(c) {
+  const verContato = sessionPode('clientes:contato');
+  const aniversario = c.aniversario ? String(c.aniversario).slice(0, 10) : '';
+  const optOut = c.opt_out_em
+    ? `<p class="list-count-hint">Recusa de mensagens registrada em ${escapeHtml(dataBR(c.opt_out_em))}${c.opt_out_origem ? ' (' + escapeHtml(c.opt_out_origem) + ')' : ''}.</p>`
+    : '';
+  return `
+    <form id="fichaClienteForm" class="ficha-form" novalidate>
+      <div class="field"><label for="fcNome">Nome</label><input id="fcNome" type="text" value="${escapeHtml(c.nome || '')}"/></div>
+      <div class="field"><label for="fcApelido">Apelido (opcional)</label><input id="fcApelido" type="text" maxlength="60" placeholder="Como prefere ser chamado" value="${escapeHtml(c.apelido || '')}"/></div>
+      ${verContato ? `<div class="field"><label for="fcWhatsapp">WhatsApp (opcional)</label><input id="fcWhatsapp" type="text" inputmode="tel" value="${escapeHtml(c.whatsapp || '')}"/></div>` : ''}
+      <div class="field"><label for="fcAniversario">Aniversário (opcional)</label><input id="fcAniversario" type="date" value="${escapeHtml(aniversario)}"/></div>
+      ${verContato ? `
+      <div class="field"><label for="fcEmail">E-mail (opcional)</label><input id="fcEmail" type="email" maxlength="160" value="${escapeHtml(c.email || '')}"/></div>
+      <div class="field"><label for="fcCpf">CPF (opcional, para futura NFS-e)</label><input id="fcCpf" type="text" inputmode="numeric" maxlength="14" placeholder="Somente números" value="${escapeHtml(c.cpf || '')}"/></div>
+      <div class="field"><label for="fcObservacoes">Observações (opcional)</label><textarea id="fcObservacoes" rows="2" maxlength="2000">${escapeHtml(c.observacoes || '')}</textarea></div>` : ''}
+      <div class="field">
+        <label class="filter-inline"><input type="checkbox" id="fcAceitaMensagens"${c.aceita_mensagens === true ? ' checked' : ''}/> Aceita receber lembretes e avisos por mensagem</label>
+        ${optOut}
+      </div>
+      <label class="filter-inline"><input type="checkbox" id="fcAtivo"${c.ativo !== false ? ' checked' : ''}/> Cliente ativo</label>
+      <div class="ficha-acoes">
+        <button type="submit" class="btn btn-primary ficha-acao-btn" id="btnFichaClienteSalvar">Salvar cadastro</button>
+      </div>
+    </form>`;
+}
+
+function renderFichaClienteTabs() {
+  const tabs = document.getElementById('fichaClienteTabs');
+  if (!tabs) return;
+  const mostrar = podeEditarCliente();
+  tabs.classList.toggle('hidden', !mostrar);
+  if (!mostrar) fichaClienteAba = 'resumo';
+  tabs.querySelectorAll('[data-ficha-cl-tab]').forEach(btn => {
+    const ativo = btn.dataset.fichaClTab === fichaClienteAba;
+    btn.classList.toggle('active', ativo);
+    btn.setAttribute('aria-selected', ativo ? 'true' : 'false');
+  });
+}
+
+function renderFichaClienteAba() {
   const corpo = document.getElementById('fichaClienteCorpo');
+  renderFichaClienteTabs();
+  if (!corpo) return;
+  if (fichaClienteAba === 'cadastro') {
+    const cliente = clienteDoCatalogo(fichaClienteAtualId);
+    corpo.innerHTML = cliente
+      ? renderFichaClienteCadastro(cliente)
+      : '<p class="body-sm text-tertiary">Cliente não encontrado na lista atual.</p>';
+    return;
+  }
+  corpo.innerHTML = fichaClienteDados
+    ? renderFichaClienteConteudo(fichaClienteDados)
+    : '<p class="body-sm text-tertiary">Carregando ficha do cliente…</p>';
+}
+
+async function carregarFichaClienteResumo() {
+  const clienteId = fichaClienteAtualId;
+  const seq = ++fichaClienteSeq;
   const tituloEl = document.getElementById('modalFichaClienteTitulo');
-  const cached = (state.catalog.clientes || []).find(c => c.id === clienteId);
-  if (tituloEl) tituloEl.textContent = cached ? cached.nome : 'Ficha do cliente';
-  clearModalError('fichaClienteErro');
-  if (corpo) corpo.innerHTML = '<p class="body-sm text-tertiary">Carregando ficha do cliente…</p>';
-  openModal('modalFichaCliente');
   try {
     const ficha = await api(`/clientes/${encodeURIComponent(clienteId)}/ficha`);
-    if (seq !== fichaClienteSeq) return;
+    if (seq !== fichaClienteSeq || clienteId !== fichaClienteAtualId) return;
+    fichaClienteDados = ficha;
     if (tituloEl && ficha.cliente?.nome) tituloEl.textContent = ficha.cliente.nome;
-    if (corpo) corpo.innerHTML = renderFichaClienteConteudo(ficha);
+    if (fichaClienteAba === 'resumo') renderFichaClienteAba();
   } catch (err) {
-    if (seq !== fichaClienteSeq) return;
+    if (seq !== fichaClienteSeq || clienteId !== fichaClienteAtualId) return;
     showModalError('fichaClienteErro', err.message || 'Não foi possível carregar a ficha do cliente.');
-    if (corpo) corpo.innerHTML = '';
+    const corpo = document.getElementById('fichaClienteCorpo');
+    if (corpo && fichaClienteAba === 'resumo') corpo.innerHTML = '';
+  }
+}
+
+export async function openFichaCliente(clienteId, abaInicial = 'resumo') {
+  if (!clienteId) return;
+  fichaClienteAtualId = clienteId;
+  fichaClienteDados = null;
+  fichaClienteAba = abaInicial === 'cadastro' && podeEditarCliente() ? 'cadastro' : 'resumo';
+  const tituloEl = document.getElementById('modalFichaClienteTitulo');
+  const cached = clienteDoCatalogo(clienteId);
+  if (tituloEl) tituloEl.textContent = cached ? cached.nome : 'Ficha do cliente';
+  clearModalError('fichaClienteErro');
+  renderFichaClienteAba();
+  openModal('modalFichaCliente');
+  await carregarFichaClienteResumo();
+}
+
+async function salvarCadastroNaFicha(ev) {
+  ev.preventDefault();
+  const id = fichaClienteAtualId;
+  if (!id || !podeEditarCliente()) return;
+  const campo = el => document.getElementById(el);
+  const texto = el => (campo(el) ? campo(el).value.trim() : '');
+  const body = {
+    nome: texto('fcNome'),
+    apelido: texto('fcApelido') || null,
+    aniversario: texto('fcAniversario') || null,
+    aceitaMensagens: Boolean(campo('fcAceitaMensagens')?.checked),
+    ativo: Boolean(campo('fcAtivo')?.checked)
+  };
+  if (campo('fcWhatsapp')) {
+    body.whatsapp = texto('fcWhatsapp') || null;
+    body.email = texto('fcEmail') || null;
+    body.cpf = texto('fcCpf') || null;
+    body.observacoes = texto('fcObservacoes') || null;
+  }
+  const btn = campo('btnFichaClienteSalvar');
+  if (btn) btn.disabled = true;
+  try {
+    await submitCadastro(
+      () => api(`/clientes/${encodeURIComponent(id)}`, { method: 'PATCH', body }),
+      'Cliente atualizado.',
+      () => {
+        if (callbacks.atualizarClientes) callbacks.atualizarClientes();
+        if (id !== fichaClienteAtualId) return;
+        const atualizado = clienteDoCatalogo(id);
+        const tituloEl = document.getElementById('modalFichaClienteTitulo');
+        if (tituloEl && atualizado?.nome) tituloEl.textContent = atualizado.nome;
+        fichaClienteDados = null;
+        fichaClienteAba = 'resumo';
+        renderFichaClienteAba();
+        carregarFichaClienteResumo();
+      },
+      'fichaClienteErro'
+    );
+  } finally {
+    if (btn && btn.isConnected) btn.disabled = false;
   }
 }
 
@@ -705,10 +827,25 @@ export function initFichas(opts = {}) {
   document.getElementById('fichaClienteCorpo')?.addEventListener('click', (ev) => {
     const btn = ev.target.closest('[data-ficha-cl]');
     if (!btn || !fichaClienteAtualId) return;
-    if (btn.dataset.fichaCl === 'editar') {
-      const cliente = (state.catalog.clientes || []).find(c => c.id === fichaClienteAtualId);
-      if (cliente && callbacks.editarCliente) callbacks.editarCliente(cliente);
+    if (btn.dataset.fichaCl === 'editar' && podeEditarCliente()) {
+      clearModalError('fichaClienteErro');
+      fichaClienteAba = 'cadastro';
+      renderFichaClienteAba();
+      document.getElementById('fcNome')?.focus();
     }
+  });
+
+  document.getElementById('fichaClienteCorpo')?.addEventListener('submit', (ev) => {
+    if (ev.target && ev.target.id === 'fichaClienteForm') salvarCadastroNaFicha(ev);
+  });
+
+  document.getElementById('fichaClienteTabs')?.addEventListener('click', (ev) => {
+    const btn = ev.target.closest('[data-ficha-cl-tab]');
+    if (!btn || !fichaClienteAtualId) return;
+    clearModalError('fichaClienteErro');
+    fichaClienteAba = btn.dataset.fichaClTab === 'cadastro' && podeEditarCliente() ? 'cadastro' : 'resumo';
+    renderFichaClienteAba();
+    if (fichaClienteAba === 'resumo' && !fichaClienteDados) carregarFichaClienteResumo();
   });
 
   document.getElementById('fichaProfTabs')?.addEventListener('click', (ev) => {
@@ -752,8 +889,8 @@ export function initFichas(opts = {}) {
 
   stateBus.addEventListener('catalog:updated', () => {
     const modalCl = document.getElementById('modalFichaCliente');
-    if (fichaClienteAtualId && modalCl && !modalCl.classList.contains('hidden')) {
-      openFichaCliente(fichaClienteAtualId);
+    if (fichaClienteAtualId && modalCl && !modalCl.classList.contains('hidden') && fichaClienteAba === 'resumo') {
+      carregarFichaClienteResumo();
     }
     const modalPf = document.getElementById('modalFichaProfissional');
     if (fichaProfAtualId && modalPf && !modalPf.classList.contains('hidden') && (fichaProfAba === 'perfil' || fichaProfAba === 'servicos')) {

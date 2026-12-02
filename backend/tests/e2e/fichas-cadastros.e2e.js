@@ -82,24 +82,37 @@ async function entrar(browser, email) {
     assert.match(textoFichaAdmin, /60,00/);
     assert.equal(await admin.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true);
 
-    // Editar cliente a partir da ficha (campos 032: apelido, aniversário, opt-in LGPD) atualiza a ficha ao vivo.
+    // Ficha e edição unificadas: a linha tem uma só entrada e a edição acontece na aba Cadastro
+    // da própria ficha (campos 032: apelido, aniversário, opt-in LGPD), sem modal por cima.
+    const linhaCliente = admin.locator(`#listClientes [data-id="${cliente.id}"]`);
+    assert.equal(await linhaCliente.locator('button').count(), 1, 'linha do cliente tem uma única ação (Abrir)');
+    assert.equal(await admin.isVisible('#fichaClienteTabs [data-ficha-cl-tab="cadastro"]'), true);
     await admin.click('#fichaClienteCorpo [data-ficha-cl="editar"]');
-    await admin.waitForSelector('#modalCliente:not(.hidden)');
-    await admin.fill('#clWhatsapp', '11 98888-7777');
-    await admin.fill('#clApelido', 'Clie');
-    await admin.fill('#clAniversario', '1991-06-20');
-    await admin.check('#clAceitaMensagens');
-    await admin.click('#btnSalvarCliente');
-    await admin.waitForSelector('#modalCliente.hidden', { state: 'attached' });
+    await admin.waitForSelector('#fichaClienteForm');
+    assert.equal(await admin.isVisible('#modalCliente'), false, 'editar não abre outro modal');
+    assert.equal(await admin.getAttribute('#fichaClienteTabs [data-ficha-cl-tab="cadastro"]', 'aria-selected'), 'true');
+    await admin.fill('#fcWhatsapp', '11 98888-7777');
+    await admin.fill('#fcApelido', 'Clie');
+    await admin.fill('#fcAniversario', '1991-06-20');
+    await admin.check('#fcAceitaMensagens');
+    await admin.click('#btnFichaClienteSalvar');
+    await admin.waitForSelector('#fichaClienteCorpo .ficha-kpis');
     await admin.waitForFunction(() => {
       const txt = document.getElementById('fichaClienteCorpo').textContent || '';
       return /11 98888-7777/.test(txt) && /Clie/.test(txt) && /Aceita avisos/.test(txt);
     });
+    assert.equal(await admin.getAttribute('#fichaClienteTabs [data-ficha-cl-tab="resumo"]', 'aria-selected'), 'true');
+    // A aba Cadastro reabre com os dados salvos.
+    await admin.click('#fichaClienteTabs [data-ficha-cl-tab="cadastro"]');
+    assert.equal(await admin.inputValue('#fcApelido'), 'Clie');
+    await admin.click('#fichaClienteTabs [data-ficha-cl-tab="resumo"]');
+    await admin.waitForSelector('#fichaClienteCorpo .ficha-kpis');
     await admin.click('#modalFichaCliente .modal-fechar');
     await admin.click('#btnFecharGestao');
 
     // Ficha Unificada do Colaborador (Ana)
     await admin.click('[data-subtab="profissionais"]');
+    assert.equal(await admin.locator(`#listProfissionais [data-id="${ana.id}"] button`).count(), 1, 'linha do colaborador tem uma única ação (Abrir)');
     await admin.locator(`#listProfissionais [data-id="${ana.id}"] button[data-action="ficha-profissional"]`).click();
     await admin.waitForSelector('#modalFichaProfissional:not(.hidden)');
     assert.equal(await admin.isVisible('#fichaProfTabs [data-ficha-tab="acesso"]'), true);

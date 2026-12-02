@@ -255,7 +255,7 @@ router.get('/clientes/:id/ficha', authorize('clientes:ver'), async (req, res, ne
     const comandoIds = comandos.map(c => c.id);
     const [comandoItens, estornos, assinaturaDados] = await Promise.all([
       comandoIds.length ? repo.listDasComandas('comando_itens', comandoIds) : Promise.resolve([]),
-      comandoIds.length ? repo.listDasComandas('comando_estornos', comandoIds) : Promise.resolve([]),
+      comandoIds.length ? repo.listDasComandas('comanda_estornos', comandoIds) : Promise.resolve([]),
       assinaturas.length
         ? Promise.all([
           repo.list('assinatura_planos', { empresa_id: repo.empresaId }),
