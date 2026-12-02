@@ -43,8 +43,7 @@ const db = installMemoryBackend({
       regua_alerta_faltas: 2, regua_sinal_faltas: 3,
       online_slug: 'salao-alfa', online_ativo: true, online_antecedencia_min: 120, online_janela_dias: 30,
       online_cancelamento_prazo_min: 120, online_max_futuros: 2, online_mostrar_preco: true,
-      lembretes_push_ativo: true,
-      agenda_regras: { porServico: { [BARBA]: { intervaloMinDias: 5 } } }
+      lembretes_push_ativo: true
     },
     { id: B, nome: 'Salão Beta', horario_por_dia: semana, slot_padrao: 30, buffer_min: 0, online_slug: 'salao-beta', online_ativo: true }
   ],
@@ -284,22 +283,27 @@ test('M06 maxFuturos conta visitas distintas (grupo_id): visita de 3 serviços c
 });
 
 test('M07 violaIntervaloOnline conferido em cada serviço da visita (2º serviço viola intervalo → recusa neutra)', async () => {
-  // Marina Multi (11 98888-1001) agendou Barba (intervaloMinDias=5) em AMANHA (M04).
-  // Tentar agendar Corte + Barba em DEPOIS (1 dia depois) deve falhar neutramente sem vazar data.
-  const op = (await request('POST', '/api/public/agendar/salao-alfa/opcoes', {
-    body: { data: DEPOIS, itens: [{ servicoId: CORTE }, { servicoId: BARBA }] }
-  })).data.data.opcoes[0];
-  const r = await request('POST', '/api/public/agendar/salao-alfa', {
-    body: {
-      data: DEPOIS,
-      etapas: op.etapas.map(e => ({ servicoId: e.servicoId, profissionalId: e.profissionalId, horario: e.horario })),
-      versaoOferta: op.versaoOferta,
-      nome: 'Marina Multi', whatsapp: '(11) 98888-1001', consentimento: true, website: ''
-    }
-  });
-  assert.strictEqual(r.status, 422);
-  assert.strictEqual(r.data.error.code, 'AGENDAMENTO_ONLINE_INDISPONIVEL');
-  assert.ok(!r.raw.includes(AMANHA), 'não vaza data de agendamento existente');
+  // Marina Multi (11 98888-1001) agendou Corte + Barba em AMANHA (M04).
+  // Com agenda_intervalo_min_dias = 5, tentar agendar Sobrancelha (novo) + Barba (2º serviço) em DEPOIS falha neutramente sem vazar data.
+  db.empresas[0].agenda_intervalo_min_dias = 5;
+  try {
+    const op = (await request('POST', '/api/public/agendar/salao-alfa/opcoes', {
+      body: { data: DEPOIS, itens: [{ servicoId: SOBR }, { servicoId: BARBA }] }
+    })).data.data.opcoes[0];
+    const r = await request('POST', '/api/public/agendar/salao-alfa', {
+      body: {
+        data: DEPOIS,
+        etapas: op.etapas.map(e => ({ servicoId: e.servicoId, profissionalId: e.profissionalId, horario: e.horario })),
+        versaoOferta: op.versaoOferta,
+        nome: 'Marina Multi', whatsapp: '(11) 98888-1001', consentimento: true, website: ''
+      }
+    });
+    assert.strictEqual(r.status, 422, r.raw);
+    assert.strictEqual(r.data.error.code, 'AGENDAMENTO_ONLINE_INDISPONIVEL');
+    assert.ok(!r.raw.includes(AMANHA), 'não vaza data de agendamento existente');
+  } finally {
+    delete db.empresas[0].agenda_intervalo_min_dias;
+  }
 });
 
 test('M08 Link pessoal: ver, confirmar, remarcar grupo inteiro, bloquear cancelamento parcial e cancelar grupo', async () => {
@@ -390,10 +394,10 @@ test('M09 Web Push dispara 1 único lembrete por visita multisserviço com "Cort
       async enviar({ mensagem }) { enviadas.push(mensagem); return { ok: true }; }
     }
   };
-  // ~2h antes do horário da etapa 1
+  // 1h antes do início da etapa 1 (meio da janela H-2: entre 2h e 30min)
   const [hh, mm] = String(prim.horario).slice(0, 5).split(':').map(Number);
-  const agora2h = new Date(Date.UTC(2026, 10, 11, hh + 3 - 2, mm, 0));
-  const res = await executarLembretes({ canais, env, agora: agora2h });
+  const agora1h = new Date(Date.UTC(2026, 10, 11, hh + 3 - 1, mm, 0));
+  const res = await executarLembretes({ canais, env, agora: agora1h });
   assert.strictEqual(res.enviados, 1, 'exatamente 1 notificação para toda a visita');
   assert.ok(enviadas[0].corpo.includes('Corte + Barba'), `corpo deveria mencionar Corte + Barba: ${enviadas[0].corpo}`);
 });
