@@ -76,6 +76,7 @@ const { saldoDaComanda, diasEntre, PRAZO_DIAS } = require('../engines/EstornoEng
 const clock = require('../config/clock');
 const { avisosRecepcao } = require('../engines/AgendaPoliticaEngine');
 const { criarAcesso, moverAcessos } = require('../services/AcessoAgendamento');
+const { buildFichaCliente } = require('../engines/insights/fichaCliente');
 
 const router = express.Router();
 
@@ -186,6 +187,68 @@ const clientesVisiveis = (req, lista) => (pode(req.auth, 'clientes:contato') ? l
 router.get('/clientes', authorize('clientes:ver'), async (req, res, next) => {
   try { res.json({ ok: true, data: clientesVisiveis(req, await new SupabaseRepository(req.auth.empresa_id).list('clientes', { empresa_id: req.auth.empresa_id })) }); }
   catch (err) { next(err); }
+});
+
+router.get('/clientes/:id/ficha', authorize('clientes:ver'), async (req, res, next) => {
+  try {
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    const id = validateUUID(req.params.id, 'id');
+    const cliente = await requireScopedEntity(repo, 'clientes', id, 'Cliente', 'CLIENT_NOT_FOUND');
+
+    const verContato = pode(req.auth, 'clientes:contato');
+    const verFinanceiro = pode(req.auth, 'painel:financeiro');
+    const verAssinaturas = pode(req.auth, 'assinatura:ver');
+    const verEspera = pode(req.auth, 'espera:ver');
+    const agendaTotal = pode(req.auth, 'agenda:ver');
+    const restringeAoProprio = !agendaTotal && req.auth.principal_type === 'user';
+    const ownProfissionalId = restringeAoProprio ? (req.auth.profissional_id || '__sem_profissional__') : null;
+
+    const hoje = agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data;
+    const [agendamentos, servicos, profissionais, comandos, assinaturas, listaEspera] = await Promise.all([
+      repo.list('agendamentos', { empresa_id: repo.empresaId, cliente_id: id }),
+      repo.list('servicos', { empresa_id: repo.empresaId }),
+      repo.list('profissionais', { empresa_id: repo.empresaId }),
+      verFinanceiro && !ownProfissionalId ? repo.list('comandos', { empresa_id: repo.empresaId, cliente_id: id }) : Promise.resolve([]),
+      verAssinaturas ? repo.list('assinaturas', { empresa_id: repo.empresaId, cliente_id: id }) : Promise.resolve([]),
+      verEspera ? repo.list('lista_espera', { empresa_id: repo.empresaId, cliente_id: id }) : Promise.resolve([])
+    ]);
+
+    const comandoIds = comandos.map(c => c.id);
+    const [comandoItens, estornos, assinaturaDados] = await Promise.all([
+      comandoIds.length ? repo.listDasComandas('comando_itens', comandoIds) : Promise.resolve([]),
+      comandoIds.length ? repo.listDasComandas('comando_estornos', comandoIds) : Promise.resolve([]),
+      assinaturas.length
+        ? Promise.all([
+          repo.list('assinatura_planos', { empresa_id: repo.empresaId }),
+          repo.list('assinatura_plano_itens', { empresa_id: repo.empresaId }),
+          repo.list('assinatura_cobrancas', { empresa_id: repo.empresaId }),
+          repo.list('assinatura_usos', { empresa_id: repo.empresaId }),
+          repo.list('assinatura_usos_estornos', { empresa_id: repo.empresaId })
+        ])
+        : Promise.resolve([[], [], [], [], []])
+    ]);
+
+    const [assinaturaPlanos, assinaturaPlanoItens, assinaturaCobrancas, assinaturaUsos, assinaturaUsosEstornos] = assinaturaDados;
+    const data = buildFichaCliente({
+      cliente,
+      agendamentos,
+      comandos,
+      comandoItens,
+      estornos,
+      servicos,
+      profissionais,
+      assinaturas,
+      assinaturaPlanos,
+      assinaturaPlanoItens,
+      assinaturaCobrancas,
+      assinaturaUsos,
+      assinaturaUsosEstornos,
+      listaEspera,
+      hoje,
+      permissoes: { verContato, verFinanceiro, verAssinaturas, verEspera, ownProfissionalId }
+    });
+    res.json({ ok: true, data });
+  } catch (err) { next(err); }
 });
 
 // Cadastro de cliente novo (inclusive o rápido, do novo agendamento). Editar um cliente que

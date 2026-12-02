@@ -1128,6 +1128,29 @@
   </div>
 </div>
 
+<div class="modal-backdrop hidden" id="modalFichaCliente">
+  <div class="modal-box ficha-box">
+    <h2 id="modalFichaClienteTitulo">Ficha do cliente</h2>
+    <p class="modal-error hidden" id="fichaClienteErro" role="alert"></p>
+    <div id="fichaClienteCorpo" class="ficha-corpo"></div>
+  </div>
+</div>
+
+<div class="modal-backdrop hidden" id="modalFichaProfissional">
+  <div class="modal-box ficha-box">
+    <h2 id="modalFichaProfTitulo">Ficha do colaborador</h2>
+    <div id="fichaProfHeader" class="ficha-cabecalho"></div>
+    <div id="fichaProfTabs" class="ficha-tabs" role="tablist" aria-label="Seções do colaborador">
+      <button type="button" role="tab" aria-selected="true" class="ficha-tab active" data-ficha-tab="perfil">Perfil</button>
+      <button type="button" role="tab" aria-selected="false" class="ficha-tab" data-ficha-tab="servicos">Serviços</button>
+      <button type="button" role="tab" aria-selected="false" class="ficha-tab" data-ficha-tab="escala">Escala</button>
+      <button type="button" role="tab" aria-selected="false" class="ficha-tab" data-ficha-tab="acesso">Acesso</button>
+    </div>
+    <p class="modal-error hidden" id="fichaProfErro" role="alert"></p>
+    <div id="fichaProfPainel" class="ficha-corpo" role="tabpanel"></div>
+  </div>
+</div>
+
 <dialog id="sheetConta" class="conta-dialog" aria-labelledby="contaTitulo">
     <div class="gestao-header">
       <h2 id="contaTitulo">Minha conta</h2>
