@@ -164,12 +164,51 @@ function resetarDepoisDe(passo) {
   aviso('');
 }
 
+function iniciaisProf(nome) {
+  const partes = String(nome || '').trim().split(/\s+/).filter(Boolean);
+  if (!partes.length) return '?';
+  if (partes.length === 1) return partes[0].slice(0, 2).toUpperCase();
+  return (partes[0][0] + partes[partes.length - 1][0]).toUpperCase();
+}
+
+function avatarProf(p) {
+  if (p.id === SEM_PREFERENCIA) return null;
+  const wrap = el('span', { class: 'prof-avatar', 'aria-hidden': 'true' });
+  const corValida = typeof p.corAgenda === 'string' && /^#[0-9a-f]{6}$/i.test(p.corAgenda);
+  const mostrarIniciais = () => {
+    limpar(wrap);
+    wrap.textContent = iniciaisProf(p.nome);
+    if (corValida) {
+      wrap.style.backgroundColor = p.corAgenda;
+      wrap.style.color = '#ffffff';
+    }
+  };
+  if (p.temFoto && estado.api && estado.slug) {
+    const img = el('img', {
+      class: 'prof-avatar-img',
+      alt: '',
+      loading: 'lazy',
+      decoding: 'async',
+      src: `${estado.api}/public/agendar/${encodeURIComponent(estado.slug)}/profissionais/${encodeURIComponent(p.id)}/foto`
+    });
+    img.addEventListener('error', mostrarIniciais, { once: true });
+    wrap.append(img);
+    if (corValida) wrap.style.backgroundColor = p.corAgenda;
+  } else {
+    mostrarIniciais();
+  }
+  return wrap;
+}
+
 function profissionaisEmComum(servicos) {
   if (!servicos.length) return [];
   const porId = new Map();
-  for (const p of servicos[0].profissionais) {
-    porId.set(p.id, { id: p.id, nome: p.nome, duracaoMin: p.duracaoMin, precoCentavos: p.precoCentavos });
-  }
+  servicos[0].profissionais.forEach((p, idx) => {
+    porId.set(p.id, {
+      id: p.id, nome: p.nome, bio: p.bio || null, corAgenda: p.corAgenda || null, temFoto: Boolean(p.temFoto),
+      ordem: idx, duracaoMin: p.duracaoMin, precoCentavos: p.precoCentavos
+    });
+  });
   for (const s of servicos.slice(1)) {
     const mapa = new Map(s.profissionais.map(p => [p.id, p]));
     for (const [id, acc] of [...porId.entries()]) {
@@ -179,7 +218,7 @@ function profissionaisEmComum(servicos) {
       acc.precoCentavos = (acc.precoCentavos !== null && p.precoCentavos !== null) ? acc.precoCentavos + p.precoCentavos : null;
     }
   }
-  return [...porId.values()].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  return [...porId.values()].sort((a, b) => (a.ordem - b.ordem) || a.nome.localeCompare(b.nome, 'pt-BR'));
 }
 
 function renderProfissionais() {
@@ -210,8 +249,13 @@ function renderProfissionais() {
   for (const p of opcoes) {
     const preco = p.id === SEM_PREFERENCIA ? null : faixaPreco(p.precoCentavos);
     const detalhe = p.detalhe || (p.duracaoMin ? `${p.duracaoMin} min` : '');
-    const b = el('button', { type: 'button', class: 'opcao', 'aria-pressed': 'false', 'data-profissional': p.id },
-      el('span', {}, el('span', { text: p.nome }), detalhe ? el('small', { text: detalhe }) : null),
+    const avatar = avatarProf(p);
+    const texto = el('span', { class: 'prof-info' },
+      el('span', { text: p.nome }),
+      p.bio ? el('small', { class: 'prof-bio', text: p.bio }) : null,
+      detalhe ? el('small', { text: detalhe }) : null);
+    const b = el('button', { type: 'button', class: avatar ? 'opcao opcao-prof' : 'opcao', 'aria-pressed': 'false', 'data-profissional': p.id },
+      avatar ? el('span', { class: 'prof-cabeca' }, avatar, texto) : texto,
       preco ? el('span', { class: 'preco', text: preco }) : null);
     b.addEventListener('click', () => escolherProfissional(p, b));
     lista.append(b);

@@ -1,6 +1,6 @@
 // Ficha Inteligente do Cliente + Ficha Unificada do Colaborador (Etapa 1B, zero migration).
 // Tudo vem das rotas reais já protegidas no servidor; nenhuma aba mockada, nenhum style inline (CSP).
-import { api } from '../api.js';
+import { api, uploadProfissionalFoto, deleteProfissionalFoto, fetchProfissionalFotoBlob } from '../api.js';
 import { state, stateBus, sessionPode, sessionRoleIn } from '../state.js';
 import {
   centsToBRL,
@@ -19,6 +19,13 @@ const MODELO_COMISSAO_LABEL = {
   bruto_salao: 'Bruto salão',
   dividido: 'Dividido',
   bruto_staff: 'Bruto staff'
+};
+
+const VINCULO_LABEL = {
+  clt: 'CLT',
+  parceiro: 'Salão-Parceiro',
+  autonomo: 'Autônomo / MEI',
+  socio: 'Sócio(a)'
 };
 
 const STATUS_AG_LABEL = {
@@ -66,6 +73,14 @@ let fichaClienteSeq = 0;
 let fichaProfAtualId = null;
 let fichaProfAba = 'perfil';
 let fichaProfSeq = 0;
+let fotoBlobUrlAtiva = null;
+
+function formatarCpfCnpj(doc) {
+  const d = String(doc || '').replace(/\D/g, '');
+  if (d.length === 11) return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9)}`;
+  if (d.length === 14) return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}`;
+  return doc || '';
+}
 
 function iniciaisDe(nome) {
   const partes = String(nome || '?').trim().split(/\s+/).filter(Boolean);
@@ -117,6 +132,11 @@ function renderFichaClienteConteudo(ficha) {
   badges.push(`<span class="ficha-badge ficha-badge-conf-${escapeHtml(conf.faixa || 'normal')}">${escapeHtml(confTxt)} · ${Number(conf.score ?? 100)}</span>`);
   if (c.aniversario) badges.push(`<span class="ficha-badge">Aniversário ${escapeHtml(dataBR(c.aniversario))}</span>`);
   else if (c.aniversarioDiaMes) badges.push(`<span class="ficha-badge">Aniversário ${escapeHtml(c.aniversarioDiaMes)}</span>`);
+  if (Object.hasOwn(c, 'aceitaMensagens')) {
+    if (c.aceitaMensagens) badges.push('<span class="ficha-badge ficha-badge-ok">Aceita avisos</span>');
+    else if (c.optOutEm) badges.push(`<span class="ficha-badge ficha-badge-muted">Recusou avisos em ${escapeHtml(dataBR(c.optOutEm))}</span>`);
+    else badges.push('<span class="ficha-badge ficha-badge-muted">Sem aceite de avisos</span>');
+  }
   if (ficha.escopo === 'proprio') badges.push('<span class="ficha-badge ficha-badge-muted">Seus atendimentos</span>');
 
   const acoes = [];
@@ -207,6 +227,8 @@ function renderFichaClienteConteudo(ficha) {
       <div class="ficha-cabecalho-info">
         <div class="ficha-nome">${escapeHtml(c.nome || 'Cliente')}${c.apelido ? ` <span class="ficha-apelido">(${escapeHtml(c.apelido)})</span>` : ''}</div>
         ${c.whatsapp ? `<div class="body-sm text-tertiary">${escapeHtml(c.whatsapp)}</div>` : ''}
+        ${c.email ? `<div class="body-sm text-tertiary">${escapeHtml(c.email)}</div>` : ''}
+        ${c.cpf ? `<div class="body-sm text-tertiary">CPF: ${escapeHtml(formatarCpfCnpj(c.cpf))}</div>` : ''}
         <div class="ficha-badges">${badges.join('')}</div>
       </div>
     </div>
@@ -257,29 +279,64 @@ function ehProprioProfissional(profId) {
   return Boolean(state.session && state.session.profissional_id && state.session.profissional_id === profId);
 }
 
-function renderFichaProfHeader(prof) {
+function limparFotoBlobUrl() {
+  if (fotoBlobUrlAtiva) {
+    URL.revokeObjectURL(fotoBlobUrlAtiva);
+    fotoBlobUrlAtiva = null;
+  }
+}
+
+async function carregarFotoAvatar(profId, seq) {
+  const avatar = document.getElementById('fichaProfAvatar');
+  if (!avatar) return;
+  try {
+    const blob = await fetchProfissionalFotoBlob(profId);
+    if (!blob || seq !== fichaProfSeq || fichaProfAtualId !== profId) return;
+    limparFotoBlobUrl();
+    fotoBlobUrlAtiva = URL.createObjectURL(blob);
+    const img = document.createElement('img');
+    img.className = 'ficha-avatar-img';
+    img.alt = '';
+    img.src = fotoBlobUrlAtiva;
+    avatar.textContent = '';
+    avatar.appendChild(img);
+  } catch (_) { /* mantém iniciais + cor */ }
+}
+
+function renderFichaProfHeader(prof, seq) {
   const podeComissao = sessionPode('catalogo:editar') || sessionPode('ganhos:ver', true) || ehProprioProfissional(prof.id);
   const modelo = MODELO_COMISSAO_LABEL[prof.modelo_comissao] || prof.modelo_comissao || '';
   const badges = [
-    `<span class="ficha-badge ${prof.ativo === false ? 'ficha-badge-muted' : 'ficha-badge-ok'}">${prof.ativo === false ? 'Inativo' : 'Ativo'}</span>`
+    `<span class="ficha-badge ${prof.ativo === false ? 'ficha-badge-muted' : 'ficha-badge-ok'}">${prof.ativo === false ? 'Inativo' : 'Ativo'}</span>`,
+    `<span class="ficha-badge ${prof.aceita_online === false ? 'ficha-badge-muted' : 'ficha-badge-ok'}">${prof.aceita_online === false ? 'Oculto no link online' : 'Online ativo'}</span>`
   ];
   if (podeComissao && modelo) {
     badges.push(`<span class="ficha-badge">${escapeHtml(modelo)}</span>`);
   }
   const header = document.getElementById('fichaProfHeader');
   if (!header) return;
+  limparFotoBlobUrl();
   header.innerHTML = `
-    <div class="ficha-avatar" aria-hidden="true">${escapeHtml(iniciaisDe(prof.nome))}</div>
+    <div class="ficha-avatar" id="fichaProfAvatar" aria-hidden="true">${escapeHtml(iniciaisDe(prof.apelido || prof.nome))}</div>
     <div class="ficha-cabecalho-info">
-      <div class="ficha-nome">${escapeHtml(prof.nome)}</div>
+      <div class="ficha-nome">${escapeHtml(prof.nome)}${prof.apelido ? ` <span class="ficha-apelido">(${escapeHtml(prof.apelido)})</span>` : ''}</div>
       ${prof.whatsapp ? `<div class="body-sm text-tertiary">${escapeHtml(prof.whatsapp)}</div>` : ''}
       <div class="ficha-badges">${badges.join('')}</div>
     </div>`;
+  const avatar = document.getElementById('fichaProfAvatar');
+  if (avatar && prof.cor_agenda && /^#[0-9a-f]{6}$/i.test(prof.cor_agenda)) {
+    avatar.style.backgroundColor = prof.cor_agenda;
+    avatar.style.color = '#ffffff';
+  }
+  if (prof.tem_foto || prof.foto_path) {
+    carregarFotoAvatar(prof.id, seq);
+  }
 }
 
 function renderFichaProfPerfil(prof) {
   const podeEditar = sessionPode('catalogo:editar');
-  const podeComissao = podeEditar || ehProprioProfissional(prof.id);
+  const proprio = ehProprioProfissional(prof.id);
+  const podeComissao = podeEditar || proprio;
   const waBtn = prof.whatsapp
     ? `<a class="btn btn-secondary ficha-acao-btn" href="${escapeHtml(waLink(prof.whatsapp, `Olá ${prof.nome}!`))}" target="_blank" rel="noopener">Abrir WhatsApp</a>`
     : '';
@@ -290,21 +347,48 @@ function renderFichaProfPerfil(prof) {
       <section class="ficha-secao">
         <div class="ficha-item-card">
           <span class="ficha-mini-rotulo">Nome</span>
-          <b>${escapeHtml(prof.nome)}</b>
+          <b>${escapeHtml(prof.nome)}${prof.apelido ? ` (${escapeHtml(prof.apelido)})` : ''}</b>
         </div>
         <div class="ficha-item-card">
           <span class="ficha-mini-rotulo">WhatsApp</span>
           <b>${escapeHtml(prof.whatsapp || 'Não informado')}</b>
         </div>
+        ${prof.bio ? `<div class="ficha-item-card"><span class="ficha-mini-rotulo">Apresentação</span><span>${escapeHtml(prof.bio)}</span></div>` : ''}
         ${podeComissao ? `<div class="ficha-item-card"><span class="ficha-mini-rotulo">Modelo de comissão</span><b>${escapeHtml(modelo)}</b></div>` : ''}
+        ${proprio && prof.chave_pix ? `<div class="ficha-item-card"><span class="ficha-mini-rotulo">Sua chave Pix (somente leitura)</span><b>${escapeHtml(prof.chave_pix)}</b></div>` : ''}
         ${waBtn ? `<div class="ficha-acoes">${waBtn}</div>` : ''}
       </section>`;
   }
 
+  const temFoto = Boolean(prof.tem_foto || prof.foto_path);
+  const corValor = prof.cor_agenda && /^#[0-9a-f]{6}$/i.test(prof.cor_agenda) ? prof.cor_agenda : '#174536';
+  const vinculoSel = String(prof.tipo_vinculo || '');
+
   return `
     <form id="fichaProfPerfilForm" class="ficha-form" novalidate>
-      <div class="field"><label for="fpNome">Nome</label><input id="fpNome" type="text" value="${escapeHtml(prof.nome)}"/></div>
+      <div class="ficha-item-card">
+        <span class="ficha-mini-rotulo">Foto do colaborador</span>
+        <span class="body-sm text-tertiary">JPEG, PNG ou WebP até 2 MB. Sem foto, exibe iniciais e cor.</span>
+        <input type="file" id="fpFotoInput" accept="image/jpeg,image/png,image/webp" class="hidden"/>
+        <div class="ficha-acoes">
+          <button type="button" class="btn btn-secondary ficha-acao-btn" data-ficha-pf="escolher-foto">${temFoto ? 'Trocar foto' : 'Enviar foto'}</button>
+          ${temFoto ? '<button type="button" class="btn btn-secondary ficha-acao-btn" data-ficha-pf="remover-foto">Remover foto</button>' : ''}
+        </div>
+      </div>
+
+      <h3 class="ficha-grupo-titulo">Perfil na agenda e link online</h3>
+      <div class="field"><label for="fpNome">Nome completo</label><input id="fpNome" type="text" value="${escapeHtml(prof.nome)}"/></div>
+      <div class="field"><label for="fpApelido">Nome curto / apelido (opcional)</label><input id="fpApelido" type="text" maxlength="40" value="${escapeHtml(prof.apelido || '')}"/></div>
       <div class="field"><label for="fpWhatsapp">WhatsApp (opcional)</label><input id="fpWhatsapp" type="text" value="${escapeHtml(prof.whatsapp || '')}"/></div>
+      <div class="field"><label for="fpBio">Apresentação curta no app do cliente (opcional)</label><textarea id="fpBio" rows="2" maxlength="280" placeholder="Ex.: Especialista em degradê e barba">${escapeHtml(prof.bio || '')}</textarea></div>
+      <div class="ficha-kpis">
+        <div class="field"><label for="fpCorAgenda">Cor na agenda</label><input id="fpCorAgenda" type="color" class="ficha-cor-input" value="${escapeHtml(corValor)}"/></div>
+        <div class="field"><label for="fpOrdemAgenda">Ordem na agenda</label><input id="fpOrdemAgenda" type="number" min="0" max="9999" value="${Number(prof.ordem_agenda ?? 100)}"/></div>
+      </div>
+      <label class="filter-inline"><input type="checkbox" id="fpAceitaOnline"${prof.aceita_online !== false ? ' checked' : ''}/> Disponível no agendamento online</label>
+      <label class="filter-inline"><input type="checkbox" id="fpAtivo"${prof.ativo !== false ? ' checked' : ''}/> Colaborador ativo</label>
+
+      <h3 class="ficha-grupo-titulo">Gestão e Salão-Parceiro (somente gestão)</h3>
       <div class="field">
         <label for="fpModeloComissao">Modelo de comissão</label>
         <select id="fpModeloComissao">
@@ -313,7 +397,25 @@ function renderFichaProfPerfil(prof) {
           <option value="bruto_staff"${prof.modelo_comissao === 'bruto_staff' ? ' selected' : ''}>Bruto staff</option>
         </select>
       </div>
-      <label class="filter-inline"><input type="checkbox" id="fpAtivo"${prof.ativo !== false ? ' checked' : ''}/> Colaborador ativo</label>
+      <div class="field">
+        <label for="fpTipoVinculo">Tipo de vínculo</label>
+        <select id="fpTipoVinculo">
+          <option value=""${vinculoSel === '' ? ' selected' : ''}>Não informado</option>
+          <option value="parceiro"${vinculoSel === 'parceiro' ? ' selected' : ''}>${escapeHtml(VINCULO_LABEL.parceiro)}</option>
+          <option value="clt"${vinculoSel === 'clt' ? ' selected' : ''}>${escapeHtml(VINCULO_LABEL.clt)}</option>
+          <option value="autonomo"${vinculoSel === 'autonomo' ? ' selected' : ''}>${escapeHtml(VINCULO_LABEL.autonomo)}</option>
+          <option value="socio"${vinculoSel === 'socio' ? ' selected' : ''}>${escapeHtml(VINCULO_LABEL.socio)}</option>
+        </select>
+      </div>
+      <div class="field"><label for="fpEmail">E-mail (opcional)</label><input id="fpEmail" type="email" maxlength="160" value="${escapeHtml(prof.email || '')}"/></div>
+      <div class="field"><label for="fpCpfCnpj">CPF ou CNPJ (opcional)</label><input id="fpCpfCnpj" type="text" inputmode="numeric" maxlength="18" value="${escapeHtml(prof.cpf_cnpj ? formatarCpfCnpj(prof.cpf_cnpj) : '')}"/></div>
+      <div class="field"><label for="fpChavePix">Chave Pix para repasse (opcional)</label><input id="fpChavePix" type="text" maxlength="140" value="${escapeHtml(prof.chave_pix || '')}"/></div>
+      <div class="ficha-kpis">
+        <div class="field"><label for="fpDataNascimento">Nascimento</label><input id="fpDataNascimento" type="date" value="${escapeHtml(prof.data_nascimento ? String(prof.data_nascimento).slice(0, 10) : '')}"/></div>
+        <div class="field"><label for="fpDataAdmissao">Admissão</label><input id="fpDataAdmissao" type="date" value="${escapeHtml(prof.data_admissao ? String(prof.data_admissao).slice(0, 10) : '')}"/></div>
+      </div>
+      <div class="field"><label for="fpObservacoes">Observações internas (opcional)</label><textarea id="fpObservacoes" rows="2" maxlength="2000">${escapeHtml(prof.observacoes || '')}</textarea></div>
+
       <div class="ficha-acoes">
         <button type="submit" class="btn btn-primary ficha-acao-btn" id="btnFichaProfSalvar">Salvar perfil</button>
         ${waBtn}
@@ -478,7 +580,7 @@ function renderFichaProfAba() {
   if (!prof) return;
   const seq = ++fichaProfSeq;
   clearModalError('fichaProfErro');
-  renderFichaProfHeader(prof);
+  renderFichaProfHeader(prof, seq);
 
   const tabAcesso = document.querySelector('#fichaProfTabs [data-ficha-tab="acesso"]');
   const mostrarAcesso = podeVerAbaAcesso();
@@ -518,10 +620,24 @@ export function openFichaProfissional(profissionalId, abaInicial = 'perfil') {
 async function salvarPerfilNaFicha(ev) {
   ev.preventDefault();
   if (!fichaProfAtualId) return;
+  const val = id => document.getElementById(id)?.value.trim() || null;
+  const ordemRaw = document.getElementById('fpOrdemAgenda')?.value;
   const body = {
     nome: document.getElementById('fpNome').value.trim(),
+    apelido: val('fpApelido'),
     whatsapp: document.getElementById('fpWhatsapp').value.trim() || undefined,
+    bio: val('fpBio'),
+    corAgenda: val('fpCorAgenda'),
+    ordemAgenda: ordemRaw !== '' && ordemRaw != null ? Number(ordemRaw) : 100,
+    aceitaOnline: Boolean(document.getElementById('fpAceitaOnline')?.checked),
     modeloComissao: document.getElementById('fpModeloComissao').value,
+    tipoVinculo: val('fpTipoVinculo'),
+    email: val('fpEmail'),
+    cpfCnpj: val('fpCpfCnpj'),
+    chavePix: val('fpChavePix'),
+    dataNascimento: val('fpDataNascimento'),
+    dataAdmissao: val('fpDataAdmissao'),
+    observacoes: val('fpObservacoes'),
     ativo: document.getElementById('fpAtivo').checked
   };
   const data = await submitCadastro(
@@ -537,6 +653,36 @@ async function salvarPerfilNaFicha(ev) {
     'fichaProfErro'
   );
   return data;
+}
+
+async function enviarFotoNaFicha(file) {
+  if (!fichaProfAtualId || !file) return;
+  if (file.size > 2 * 1024 * 1024) {
+    showModalError('fichaProfErro', 'A imagem deve ter no máximo 2 MB.');
+    return;
+  }
+  await submitCadastro(
+    () => uploadProfissionalFoto(fichaProfAtualId, file),
+    'Foto atualizada.',
+    () => {
+      if (callbacks.atualizarProfissionais) callbacks.atualizarProfissionais();
+      renderFichaProfAba();
+    },
+    'fichaProfErro'
+  );
+}
+
+async function removerFotoNaFicha() {
+  if (!fichaProfAtualId) return;
+  await submitCadastro(
+    () => deleteProfissionalFoto(fichaProfAtualId),
+    'Foto removida.',
+    () => {
+      if (callbacks.atualizarProfissionais) callbacks.atualizarProfissionais();
+      renderFichaProfAba();
+    },
+    'fichaProfErro'
+  );
 }
 
 function irParaConviteEquipe(profId) {
@@ -576,11 +722,23 @@ export function initFichas(opts = {}) {
     if (ev.target && ev.target.id === 'fichaProfPerfilForm') salvarPerfilNaFicha(ev);
   });
 
+  document.getElementById('fichaProfPainel')?.addEventListener('change', (ev) => {
+    if (ev.target && ev.target.id === 'fpFotoInput') {
+      const file = ev.target.files && ev.target.files[0];
+      ev.target.value = '';
+      if (file) enviarFotoNaFicha(file);
+    }
+  });
+
   document.getElementById('fichaProfPainel')?.addEventListener('click', (ev) => {
     const btn = ev.target.closest('[data-ficha-pf]');
     if (!btn || !fichaProfAtualId) return;
     const acao = btn.dataset.fichaPf;
-    if (acao === 'editar-servicos') {
+    if (acao === 'escolher-foto') {
+      document.getElementById('fpFotoInput')?.click();
+    } else if (acao === 'remover-foto') {
+      removerFotoNaFicha();
+    } else if (acao === 'editar-servicos') {
       const prof = (state.catalog.profissionais || []).find(p => p.id === fichaProfAtualId);
       if (prof && callbacks.editarVinculos) callbacks.editarVinculos(prof);
     } else if (acao === 'editar-escala') {

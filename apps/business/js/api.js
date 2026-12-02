@@ -543,3 +543,41 @@ export function createListaEspera(body) {
 export function updateListaEspera(id, body) {
   return api(`/lista-espera/${id}`, { method: 'PATCH', body });
 }
+
+export async function uploadProfissionalFoto(id, file) {
+  const session = getSession();
+  if (!session?.access_token) throw new AuthError();
+  const headers = {
+    Authorization: `Bearer ${session.access_token}`,
+    'Content-Type': file.type || 'application/octet-stream'
+  };
+  if (session.empresa_id) headers['X-Empresa-Id'] = session.empresa_id;
+  const res = await fetch(`${API_BASE}/profissionais/${encodeURIComponent(id)}/foto`, {
+    method: 'POST',
+    headers,
+    body: file
+  });
+  let json = {};
+  try { json = await res.json(); } catch (_) {}
+  if (!res.ok || json.ok === false) throw responseError(res, json);
+  return json.data;
+}
+
+export function deleteProfissionalFoto(id) {
+  return api(`/profissionais/${encodeURIComponent(id)}/foto`, { method: 'DELETE' });
+}
+
+export async function fetchProfissionalFotoBlob(id) {
+  const session = getSession();
+  if (!session?.access_token) return null;
+  const headers = { Authorization: `Bearer ${session.access_token}` };
+  if (session.empresa_id) headers['X-Empresa-Id'] = session.empresa_id;
+  const res = await fetch(`${API_BASE}/profissionais/${encodeURIComponent(id)}/foto`, {
+    method: 'GET',
+    headers,
+    cache: 'no-store'
+  });
+  if (!res.ok) return null;
+  return res.blob();
+}
+

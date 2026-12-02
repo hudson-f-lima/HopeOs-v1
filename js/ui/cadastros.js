@@ -23,12 +23,24 @@ import {
 const MODELO_COMISSAO_LABEL = { bruto_salao: 'Bruto salão', dividido: 'Dividido', bruto_staff: 'Bruto staff' };
 
 /* ---------- Clientes ---------- */
+function mesAniversarioDe(c) {
+  if (c.aniversario && /^\d{4}-\d{2}-\d{2}/.test(String(c.aniversario))) return Number(String(c.aniversario).slice(5, 7));
+  if (c.aniversario_dia_mes && /^\d{2}\/\d{2}$/.test(String(c.aniversario_dia_mes))) return Number(String(c.aniversario_dia_mes).slice(3, 5));
+  return null;
+}
+
 function renderClienteRow(c) {
   const podeEditar = sessionPode('clientes:editar');
+  const metaPartes = [
+    c.apelido ? `"${c.apelido}"` : '',
+    c.whatsapp || '',
+    c.faltas ? `${c.faltas} falta(s)` : '',
+    c.opt_out_em ? 'sem avisos' : ''
+  ].filter(Boolean);
   return `<div class="cadastro-row${c.ativo === false ? ' inactive' : ''}" data-id="${c.id}">
     <div class="info cadastro-info-clicavel" data-action="ficha-cliente">
       <div class="nome">${escapeHtml(c.nome)}</div>
-      <div class="meta">${escapeHtml(c.whatsapp || '')}${c.faltas ? ' · ' + c.faltas + ' falta(s)' : ''}</div>
+      <div class="meta">${escapeHtml(metaPartes.join(' · '))}</div>
     </div>
     <div class="actions">
       <button data-action="ficha-cliente">Ficha</button>
@@ -39,16 +51,20 @@ function renderClienteRow(c) {
 
 export function renderClientesList() {
   const mostrarInativos = document.getElementById('chkClientesInativos').checked;
+  const soAniversarioMes = Boolean(document.getElementById('chkClientesAniversarioMes')?.checked);
+  const mesAtual = new Date().getMonth() + 1;
   const query = normalizeSearchText(document.getElementById('buscaClientes').value.trim());
-  const base = (state.catalog.clientes || []).filter(c => mostrarInativos || c.ativo !== false);
+  const base = (state.catalog.clientes || [])
+    .filter(c => mostrarInativos || c.ativo !== false)
+    .filter(c => !soAniversarioMes || mesAniversarioDe(c) === mesAtual);
   const filtered = query
-    ? base.filter(c => normalizeSearchText(`${c.nome || ''} ${c.whatsapp || ''}`).includes(query))
+    ? base.filter(c => normalizeSearchText(`${c.nome || ''} ${c.apelido || ''} ${c.whatsapp || ''}`).includes(query))
     : base;
-  const limit = query ? 50 : 20;
+  const limit = query || soAniversarioMes ? 50 : 20;
   const visible = filtered.slice(0, limit);
   const hint = document.getElementById('clientesListHint');
   if (hint) {
-    if (!base.length) hint.textContent = 'Nenhum cliente cadastrado.';
+    if (!base.length) hint.textContent = soAniversarioMes ? 'Nenhum aniversariante cadastrado neste mês.' : 'Nenhum cliente cadastrado.';
     else if (query) hint.textContent = `${visible.length} de ${filtered.length} resultado(s) para a busca.`;
     else hint.textContent = `Mostrando ${visible.length} de ${filtered.length} cliente(s). Use a busca para encontrar rapidamente.`;
   }
@@ -59,8 +75,24 @@ function openClienteModal(cliente) {
   document.getElementById('modalClienteTitulo').textContent = cliente ? 'Editar cliente' : 'Novo cliente';
   document.getElementById('clId').value = cliente ? cliente.id : '';
   document.getElementById('clNome').value = cliente ? cliente.nome : '';
+  document.getElementById('clApelido').value = cliente ? (cliente.apelido || '') : '';
   document.getElementById('clWhatsapp').value = cliente ? (cliente.whatsapp || '') : '';
+  document.getElementById('clAniversario').value = cliente && cliente.aniversario ? String(cliente.aniversario).slice(0, 10) : '';
+  document.getElementById('clEmail').value = cliente ? (cliente.email || '') : '';
+  document.getElementById('clCpf').value = cliente ? (cliente.cpf || '') : '';
   document.getElementById('clObservacoes').value = cliente ? (cliente.observacoes || '') : '';
+  document.getElementById('clAceitaMensagens').checked = cliente ? cliente.aceita_mensagens === true : false;
+  const optInfo = document.getElementById('clOptOutInfo');
+  if (optInfo) {
+    if (cliente && cliente.opt_out_em) {
+      const dataOpt = String(cliente.opt_out_em).slice(0, 10).split('-').reverse().join('/');
+      optInfo.textContent = `Recusa de mensagens registrada em ${dataOpt}${cliente.opt_out_origem ? ' (' + cliente.opt_out_origem + ')' : ''}.`;
+      optInfo.classList.remove('hidden');
+    } else {
+      optInfo.textContent = '';
+      optInfo.classList.add('hidden');
+    }
+  }
   document.getElementById('clAtivoField').classList.toggle('hidden', !cliente);
   document.getElementById('clAtivo').checked = cliente ? cliente.ativo !== false : true;
   clearModalError('clError');
@@ -69,10 +101,19 @@ function openClienteModal(cliente) {
 
 async function submitClienteForm() {
   const id = document.getElementById('clId').value;
+  const apelido = document.getElementById('clApelido').value.trim();
+  const aniversario = document.getElementById('clAniversario').value.trim();
+  const email = document.getElementById('clEmail').value.trim();
+  const cpf = document.getElementById('clCpf').value.trim();
   const body = {
     nome: document.getElementById('clNome').value.trim(),
     whatsapp: document.getElementById('clWhatsapp').value.trim() || undefined,
-    observacoes: document.getElementById('clObservacoes').value.trim() || undefined
+    observacoes: document.getElementById('clObservacoes').value.trim() || undefined,
+    apelido: apelido || (id ? null : undefined),
+    aniversario: aniversario || (id ? null : undefined),
+    email: email || (id ? null : undefined),
+    cpf: cpf || (id ? null : undefined),
+    aceitaMensagens: document.getElementById('clAceitaMensagens').checked
   };
   if (id) body.ativo = document.getElementById('clAtivo').checked;
   // Cadastro novo com nome parecido (D-062): avisa antes de duplicar.
@@ -186,8 +227,10 @@ function openProfissionalModal(prof) {
   document.getElementById('modalProfissionalTitulo').textContent = prof ? 'Editar profissional' : 'Novo profissional';
   document.getElementById('pfId').value = prof ? prof.id : '';
   document.getElementById('pfNome').value = prof ? prof.nome : '';
+  document.getElementById('pfApelido').value = prof ? (prof.apelido || '') : '';
   document.getElementById('pfWhatsapp').value = prof ? (prof.whatsapp || '') : '';
   document.getElementById('pfModeloComissao').value = prof ? prof.modelo_comissao : 'bruto_salao';
+  document.getElementById('pfAceitaOnline').checked = prof ? prof.aceita_online !== false : true;
   document.getElementById('pfAtivoField').classList.toggle('hidden', !prof);
   document.getElementById('pfAtivo').checked = prof ? prof.ativo !== false : true;
   clearModalError('pfError');
@@ -196,10 +239,13 @@ function openProfissionalModal(prof) {
 
 async function submitProfissionalForm() {
   const id = document.getElementById('pfId').value;
+  const apelido = document.getElementById('pfApelido').value.trim();
   const body = {
     nome: document.getElementById('pfNome').value.trim(),
+    apelido: apelido || (id ? null : undefined),
     whatsapp: document.getElementById('pfWhatsapp').value.trim() || undefined,
-    modeloComissao: document.getElementById('pfModeloComissao').value
+    modeloComissao: document.getElementById('pfModeloComissao').value,
+    aceitaOnline: document.getElementById('pfAceitaOnline').checked
   };
   if (id) body.ativo = document.getElementById('pfAtivo').checked;
   const data = await submitCadastro(
@@ -656,6 +702,7 @@ async function updateListaEsperaStatus(id, status) {
 export function initCadastros() {
   /* Clientes */
   document.getElementById('chkClientesInativos').addEventListener('change', renderClientesList);
+  document.getElementById('chkClientesAniversarioMes')?.addEventListener('change', renderClientesList);
   document.getElementById('buscaClientes').addEventListener('input', renderClientesList);
   document.getElementById('btnNovoCliente').addEventListener('click', () => openClienteModal(null));
   document.getElementById('btnCancelarCliente').addEventListener('click', () => closeModal('modalCliente'));

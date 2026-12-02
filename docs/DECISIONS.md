@@ -2353,4 +2353,21 @@ Pedido do Platform Owner na missão Kortex Intelligence Dashboard. Implementaç�
   - gestão atômica do grupo inteiro em `meu-horario.html` (`/confirmar`, `/cancelar`, `/horarios`, `/remarcar`).
 - **Explicitamente fora:** serviços em paralelo, pagamento online/sinal (Onda Asaas), fracionado com espera, cancelamento parcial de 1 etapa pelo cliente, conta B2C e migrations `032+` (seguem bloqueadas sem autorização).
 
+## D-116 — Migration 032: Cadastros Profundos (Clientes LGPD + Colaboradores), Foto via Storage e Fix Trigger `auth.users` (Onda 2 do Grupo A)
+
+- **Autorização:** Platform Owner, 2026-12-02 ("Aprovado executar a etapa 3 + migrações", sobre o desenho técnico [`docs/planning/GRUPO_A_ONDAS_2_E_3_DRAFT.md`](planning/GRUPO_A_ONDAS_2_E_3_DRAFT.md) consolidando as decisões Q4–Q7 do `/grill-me`).
+- **Escopo autorizado da migration `032_cadastros_profundos_lgpd_auth_trigger.sql`:**
+  - **`public.clientes` (Q4/Q5):** colunas `aceita_mensagens boolean not null default false` (fail-closed LGPD), `opt_out_em timestamptz null`, `opt_out_origem text null` (`cliente|recepcao|gestao|sistema`, gerenciados exclusivamente pelo servidor), `aniversario date null`, `apelido text null`, `email text null`, `cpf text null` (`^[0-9]{11}$`, opcional para futura NFS-e), mais índices `ix_clientes_empresa_aniversario` e `ix_clientes_empresa_cpf`. Excluídos explicitamente: `como_conheceu`, `alerta_equipe`, `endereco`; saúde/alergias permanecem **`BLOQUEADO`** (LGPD art. 11).
+  - **`public.profissionais` (Q6 #2/#3/#4, Q7):** perfil operacional/online (`apelido`, `cor_agenda` `#RRGGBB`, `bio`, `ordem_agenda` default `100`, `aceita_online` default `true`, `foto_path`) e dados gerenciais Salão-Parceiro (`email`, `cpf_cnpj` 11/14 dígitos, `chave_pix`, `tipo_vinculo` `clt|parceiro|autonomo|socio`, `data_nascimento`, `data_admissao`, `observacoes`).
+  - **Fix Trigger `auth.users → app_users`:** `public.app_users_on_auth_delete()` (`SECURITY DEFINER`, `service_role`-only) + `trg_app_users_on_auth_delete after delete on auth.users` marcando `app_users.ativo = false, email = null` (preserva histórico em ledgers imutáveis da `009`/`030` e libera o índice parcial `ux_app_users_email` da `007` sem alterar `007`).
+  - **Rollback obrigatório** em `supabase/rollback/032_down.sql`, gate SQL `supabase/tests/gate_032.sql` e linha em `supabase/migrations.lock`.
+- **Escopo de backend, Storage, CSP, UI e ops:**
+  - RBAC Q5 em clientes (`admin`/`gestor`: completo + financeiro; `recepcao`: contato sem financeiro; `profissional`: sem contato/e-mail/CPF/ano/financeiro, mantendo `aniversarioDiaMes` `DD/MM`);
+  - RBAC Q7 em colaboradores (`admin`/`gestor`: todos os campos; `recepcao`: apenas perfil operacional; `profissional`: operacional + própria `chave_pix` somente leitura; App Cliente: apenas `aceita_online = true` ordenado por `ordem_agenda` com `apelido/nome`, `bio`, `cor_agenda`, `temFoto`);
+  - Proxy seguro de foto em bucket privado `profissionais-fotos` (`POST/DELETE/GET /api/profissionais/:id/foto` + `GET /api/public/saloes/:slug/profissionais/:id/foto`), validação por magic bytes (JPEG/PNG/WebP ≤ 2 MB, recusando SVG/HTML), `Cross-Origin-Resource-Policy: cross-origin` apenas nas fotos e `img-src` em `render.yaml` restrito a `'self' https://hopeos-v1.onrender.com blob:`;
+  - `backend/src/notifications/canais.js`: `podeContatar(cliente)` verifica `ativo !== false && aceita_mensagens === true && !opt_out_em` (mantendo WhatsApp/SMS desligados até contratação de provedor);
+  - `backend/scripts/ops/doctor.js`: atualizado para cobrir tabelas e RPCs de `001–032`.
+- **Próximo passo autorizado:** Migration `033` (D-117 — D-096 + 18 índices de FKs operacionais quentes) em PR sequencial separado.
+
+
 

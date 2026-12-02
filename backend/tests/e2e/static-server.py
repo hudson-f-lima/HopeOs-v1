@@ -65,7 +65,7 @@ def com_connect_extra(csp, extra):
         return csp
     partes = [p.strip() for p in csp.split(';')]
     for i, p in enumerate(partes):
-        if p.startswith('connect-src '):
+        if p.startswith('connect-src ') or p.startswith('img-src '):
             partes[i] = p + ' ' + ' '.join(extra)
     return '; '.join(partes)
 

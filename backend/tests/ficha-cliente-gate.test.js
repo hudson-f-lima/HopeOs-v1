@@ -171,4 +171,83 @@ test('profissional (Q5 controle negativo): sem contato/email/CPF/ano/financeiro,
   assert.equal(f.resumo.cicloMedioDias, 30);
   assert.equal(f.confiabilidade.noShows365d, 0);
   assert.ok(f.ultimasVisitas.every(v => v.profissionalNome === 'Ana'));
+  assert.equal('aceitaMensagens' in f.cliente, false);
+  assert.equal('optOutEm' in f.cliente, false);
 });
+
+test('032 LGPD na ficha do cliente: aceitaMensagens e optOutEm só aparecem quando verContato=true', () => {
+  const base = fixtureBase();
+  base.cliente.aceita_mensagens = false;
+  base.cliente.opt_out_em = '2026-11-28T15:00:00Z';
+  base.cliente.opt_out_origem = 'recepcao';
+  const f = buildFichaCliente({
+    ...base,
+    permissoes: { verContato: true, verFinanceiro: false, verAssinaturas: false, verEspera: false, ownProfissionalId: null }
+  });
+  assert.equal(f.cliente.aceitaMensagens, false);
+  assert.equal(f.cliente.optOutEm, '2026-11-28T15:00:00Z');
+  assert.equal(f.cliente.optOutOrigem, 'recepcao');
+});
+
+test('032 validators: CPF/CNPJ com dígito verificador, datas, cor_agenda e rejeição de campos protegidos forjados', () => {
+  const { validateCreateClientePayload, validateCreateProfissionalPayload } = require('../src/validators/cadastros.validator');
+  const cliOk = validateCreateClientePayload({
+    nome: 'Maria Clara',
+    apelido: 'Mari',
+    email: 'Mari@Exemplo.COM ',
+    cpf: '529.982.247-25',
+    aniversario: '1992-05-10',
+    aceitaMensagens: true
+  });
+  assert.equal(cliOk.email, 'mari@exemplo.com');
+  assert.equal(cliOk.cpf, '52998224725');
+  assert.equal(cliOk.aceita_mensagens, true);
+
+  assert.throws(() => validateCreateClientePayload({ nome: 'Maria', cpf: '111.111.111-11' }), { statusCode: 422 });
+  assert.throws(() => validateCreateClientePayload({ nome: 'Maria', cpf: '52998224726' }), { statusCode: 422 });
+  assert.throws(() => validateCreateClientePayload({ nome: 'Maria', aniversario: '2099-01-01' }), { statusCode: 422 });
+  assert.throws(() => validateCreateClientePayload({ nome: 'Maria', opt_out_em: '2026-01-01T00:00:00Z' }), { statusCode: 422 });
+  assert.throws(() => validateCreateClientePayload({ nome: 'Maria', optOutOrigem: 'forjado' }), { statusCode: 422 });
+
+  const profOk = validateCreateProfissionalPayload({
+    nome: 'Carlos Silva',
+    apelido: 'Carlinhos',
+    corAgenda: '#2a9d8f',
+    bio: 'Especialista em degradê e barba.',
+    ordemAgenda: 10,
+    aceitaOnline: false,
+    email: 'CARLOS@salao.com',
+    cpfCnpj: '11.222.333/0001-81',
+    chavePix: 'carlos@salao.com',
+    tipoVinculo: 'parceiro',
+    dataNascimento: '1988-03-20',
+    dataAdmissao: '2024-01-15',
+    observacoes: 'Contrato Salão-Parceiro nº 12'
+  });
+  assert.equal(profOk.cor_agenda, '#2a9d8f');
+  assert.equal(profOk.cpf_cnpj, '11222333000181');
+  assert.equal(profOk.tipo_vinculo, 'parceiro');
+  assert.equal(profOk.aceita_online, false);
+
+  assert.throws(() => validateCreateProfissionalPayload({ nome: 'Carlos', corAgenda: 'red' }), { statusCode: 422 });
+  assert.throws(() => validateCreateProfissionalPayload({ nome: 'Carlos', cpfCnpj: '11222333000180' }), { statusCode: 422 });
+  assert.throws(() => validateCreateProfissionalPayload({ nome: 'Carlos', tipoVinculo: 'estagiario' }), { statusCode: 422 });
+  assert.throws(() => validateCreateProfissionalPayload({ nome: 'Carlos', fotoPath: 'hack/evil.png' }), { statusCode: 422 });
+});
+
+test('032 ProfissionalFotoStorage: valida magic bytes (PNG/JPEG/WebP) e bloqueia SVG, HTML e > 2 MB', () => {
+  const { detectarFormatoFoto, MAX_FOTO_BYTES } = require('../src/services/ProfissionalFotoStorage');
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
+  const jpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
+  const webp = Buffer.from([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38]);
+
+  assert.deepEqual(detectarFormatoFoto(png), { mime: 'image/png', ext: 'png' });
+  assert.deepEqual(detectarFormatoFoto(jpg), { mime: 'image/jpeg', ext: 'jpg' });
+  assert.deepEqual(detectarFormatoFoto(webp), { mime: 'image/webp', ext: 'webp' });
+
+  assert.throws(() => detectarFormatoFoto(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')), { statusCode: 422 });
+  assert.throws(() => detectarFormatoFoto(Buffer.from('<html><body>x</body></html>')), { statusCode: 422 });
+  assert.throws(() => detectarFormatoFoto(Buffer.alloc(0)), { statusCode: 422 });
+  assert.throws(() => detectarFormatoFoto(Buffer.alloc(MAX_FOTO_BYTES + 1)), { statusCode: 413 });
+});
+

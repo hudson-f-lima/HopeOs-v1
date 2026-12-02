@@ -68,7 +68,7 @@ function fakeSupabase({ key = KEY, missing = [], bookingCompanies = [] } = {}) {
     if (u.pathname === '/auth/v1/settings') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end('{"disable_signup":true,"mailer_autoconfirm":false}'); }
     if (u.pathname === '/rest/v1/') {
       res.writeHead(200, { 'content-type': 'application/openapi+json' });
-      return res.end(JSON.stringify({ paths: Object.fromEntries(['checkout_close', 'agendamento_criar', 'checkout_close_autoria', 'comanda_estornar'].map(r => [`/rpc/${r}`, {}])) }));
+      return res.end(JSON.stringify({ paths: Object.fromEntries(doctor.RPCS.map(r => [`/rpc/${r}`, {}])) }));
     }
     const t = u.pathname.replace('/rest/v1/', '');
     if (!tables.includes(t)) { res.writeHead(404); return res.end(); }
