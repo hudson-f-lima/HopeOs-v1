@@ -2,12 +2,21 @@
 // independentes no modo visitante (guest-first) sem depender de login obrigatório.
 // Mantém compatibilidade integral com `hopeos.cliente.ultimoToken` e `hopeos.meuHorario.token`.
 import { apiBaseDaUrl } from './api-base.js';
-import { guardarSlugSalao, guardarUltimoLink, ultimoTokenSessao } from './calendario-cliente.js';
+import { guardarSlugSalao, guardarUltimoLink, limparUltimoLink, ultimoTokenSessao } from './calendario-cliente.js';
 import { tokenGuardado } from './push-cliente.js';
 
 const CHAVE_CARTEIRA = 'hopeos.cliente.reservas.v1';
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 const MAX_ITENS = 30;
+
+function localStorageDisponivel() {
+  try {
+    localStorage.getItem(CHAVE_CARTEIRA);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function lerBruto() {
   try {
@@ -55,6 +64,7 @@ export function removerTokenLocal(token) {
   const atuais = lerBruto();
   const prox = atuais.filter(x => x.token !== limpo);
   if (prox.length !== atuais.length) gravarBruto(prox);
+  if (ultimoTokenSessao() === limpo) limparUltimoLink();
 }
 
 export function removerTokensLocais(tokens = []) {
@@ -63,6 +73,7 @@ export function removerTokensLocais(tokens = []) {
   const atuais = lerBruto();
   const prox = atuais.filter(x => !apagar.has(x.token));
   if (prox.length !== atuais.length) gravarBruto(prox);
+  if (apagar.has(ultimoTokenSessao())) limparUltimoLink();
 }
 
 export function listarTokensLocais(extras = []) {
@@ -71,9 +82,10 @@ export function listarTokensLocais(extras = []) {
   const candidatos = [
     ...(Array.isArray(extras) ? extras : []),
     ...lerBruto().map(x => x.token),
-    ultimoTokenSessao(),
     tokenGuardado()
   ];
+  // Se localStorage funciona normalmente e foi limpo pelo usuário, não ressuscita token pelo sessionStorage.
+  if (!localStorageDisponivel()) candidatos.push(ultimoTokenSessao());
   for (const t of candidatos) {
     const s = String(t || '').trim();
     if (TOKEN_RE.test(s) && !vistos.has(s)) {
@@ -86,6 +98,7 @@ export function listarTokensLocais(extras = []) {
 
 export function limparCarteiraLocal() {
   try { localStorage.removeItem(CHAVE_CARTEIRA); } catch { /* sem storage */ }
+  limparUltimoLink();
 }
 
 export function urlMeusHorarios(slug = '', loc = location) {

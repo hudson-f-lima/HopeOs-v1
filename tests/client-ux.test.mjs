@@ -81,6 +81,9 @@ test('carteira local preserva múltiplas reservas e remove seletivamente apenas 
     assert.deepEqual(todos, [t2, t1]);
     removerTokenLocal(t1);
     assert.deepEqual(listarTokensLocais(), [t2]);
+    // Limpar localStorage (como no reset de push/dispositivo) não ressuscita token pelo sessionStorage.
+    mem.clear();
+    assert.deepEqual(listarTokensLocais(), []);
     const uRebook = new URL(urlReagendar('salao-dev', ['11111111-1111-4111-8111-111111111111', 'invalido'], loc('https://hudson-f-lima.github.io/HopeOs-v1/meu-horario.html')));
     assert.equal(uRebook.searchParams.get('rebook'), '11111111-1111-4111-8111-111111111111');
     const uHorarios = new URL(urlMeusHorarios('salao-dev', loc('http://127.0.0.1:5599/agendar.html?apiBase=http://127.0.0.1:3399/api&s=salao-dev')));
