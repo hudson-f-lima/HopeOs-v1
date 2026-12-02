@@ -852,7 +852,10 @@ function renderGrupoAgendamentos() {
     const checked = ativos.has(a.id) ? ' checked' : '';
     return `<label class="co-grupo-item"><input type="checkbox" data-co-ag="${escapeHtml(a.id)}"${checked}/><span><b>${escapeHtml(hora)}</b> · ${serv} (${prof})</span></label>`;
   });
-  box.innerHTML = `<p class="co-grupo-titulo">Horários deste cliente no dia (desmarque se não for cobrar agora):</p>${linhas.join('')}`;
+  const titulo = ativos.size
+    ? 'Horários deste cliente no dia (desmarque se não for cobrar agora):'
+    : 'Horários abertos deste cliente hoje (marque para incluir na comanda):';
+  box.innerHTML = `<p class="co-grupo-titulo">${titulo}</p>${linhas.join('')}`;
   box.classList.remove('hidden');
 }
 
@@ -939,10 +942,14 @@ export function onCheckoutFieldChanged(campo) {
         state.fuzzyCliente.setValue(cliente);
       }
       clienteDoRascunho = cliente;
-      if (cliente && !state.comandaItens.length) {
+      if (cliente && !state.agendamentoIdParaCheckout && !state.comandaItens.length) {
         const hoje = new Date().toLocaleDateString('en-CA');
         const doDia = agendamentosAbertosDoClienteNoDia(cliente, hoje);
-        if (doDia.length > 1) aplicarGrupoDoDia(doDia, doDia[0]);
+        agendamentosGrupoDisponiveis = doDia.length > 1 ? doDia : [];
+        renderGrupoAgendamentos();
+      } else if (!cliente) {
+        agendamentosGrupoDisponiveis = [];
+        renderGrupoAgendamentos();
       }
       state.comandaItens.forEach(limparCobertura);
       renderComandaItens();
@@ -1211,6 +1218,8 @@ export function initCheckout() {
     resumoExibido = null;
     clienteDoRascunho = null;
     agendamentoDoRascunho = null;
+    agendamentosGrupoDisponiveis = [];
+    state.agendamentoIdsParaCheckout = [];
     esconderPendencia();
   });
   document.getElementById('btnRepararVinculo').addEventListener('click', repararVinculo);
