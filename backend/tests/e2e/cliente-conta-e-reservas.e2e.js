@@ -14,13 +14,20 @@ const URL_AGENDAR = `${WEB}/agendar.html?s=${SLUG}&apiBase=${API}/api`;
 const URL_HORARIOS = `${WEB}/meu-horario.html?s=${SLUG}&apiBase=${API}/api`;
 const EMAIL = 'cliente.e2e@dev.local';
 
-function registrarErros(page) {
+async function prepararPagina(ctx) {
+  await ctx.addInitScript(() => {
+    window.__csp = [];
+    document.addEventListener('securitypolicyviolation', e => window.__csp.push(`${e.violatedDirective} ${e.blockedURI || '(inline)'}`));
+  });
+  const page = await ctx.newPage();
   const erros = [];
-  const csp = [];
+  const cspConsole = [];
   page.on('pageerror', e => erros.push(`pageerror: ${e.message}`));
-  page.on('console', m => { if (m.type() === 'error') erros.push(`console: ${m.text()}`); });
-  page.on('securitypolicyviolation', v => csp.push(v.violatedDirective));
-  return { erros, csp };
+  page.on('console', m => {
+    if (/Content Security Policy/i.test(m.text())) cspConsole.push(m.text());
+    else if (m.type() === 'error') erros.push(`console: ${m.text()}`);
+  });
+  return { page, erros, cspConsole };
 }
 
 (async () => {
@@ -40,14 +47,16 @@ function registrarErros(page) {
       body: JSON.stringify({ servicoIds: [...servs.map(s => s.id), barba.id] })
     });
   }
-  await fetch(`${API}/api/profissionais/${profs[0].id}`, {
+  const rCor = await fetch(`${API}/api/profissionais/${profs[0].id}`, {
     method: 'PATCH', headers: h,
     body: JSON.stringify({ corAgenda: '#7c3aed' })
   });
-  await fetch(`${API}/api/empresa/agendamento-online`, {
+  assert.equal(rCor.status, 200, 'PATCH profissional corAgenda');
+  const rOn = await fetch(`${API}/api/empresa/agendamento-online`, {
     method: 'PATCH', headers: h,
     body: JSON.stringify({ ativo: true, slug: SLUG, maxFuturos: 6, mostrarPreco: true, antecedenciaMin: 30, cancelamentoPrazoMin: 60 })
   });
+  assert.equal(rOn.status, 200, 'PATCH empresa agendamento-online');
 
   const browser = await chromium.launch();
   try {
@@ -56,8 +65,7 @@ function registrarErros(page) {
     // =========================================================================
     const ctx1 = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
     ctx1.setDefaultTimeout(15000);
-    const p1 = await ctx1.newPage();
-    const log1 = registrarErros(p1);
+    const { page: p1, erros: erros1, cspConsole: cspConsole1 } = await prepararPagina(ctx1);
 
     await p1.goto(URL_AGENDAR);
     await p1.waitForSelector('#fluxo:not([hidden])');
@@ -98,6 +106,7 @@ function registrarErros(page) {
     await p1.waitForSelector('#secConfirmacao:not([hidden])');
 
     // 3) P0 no mesmo aparelho: tocar em Horários mostra AMBAS as reservas ainda como visitante!
+    const csp1Agendar = await p1.evaluate(() => window.__csp);
     await p1.click('#navMeuHorario');
     await p1.waitForSelector('#secListaReservas:not([hidden])');
     const cardsVisitante = await p1.locator('#listaReservas .reserva-card').count();
@@ -148,8 +157,9 @@ function registrarErros(page) {
     const hrefRebook = await p1.getAttribute('#linkReagendar', 'href');
     assert.ok(hrefRebook && hrefRebook.includes('rebook='), `rebooking deve levar servicoIds: ${hrefRebook}`);
 
-    assert.deepEqual(log1.csp, [], 'zero violações CSP no dispositivo 1 (incluindo avatar com cor_agenda)');
-    assert.deepEqual(log1.erros, [], 'zero erros de console no dispositivo 1');
+    const csp1 = [...csp1Agendar, ...(await p1.evaluate(() => window.__csp)), ...cspConsole1];
+    assert.deepEqual(csp1, [], 'zero violações CSP no dispositivo 1 (incluindo avatar com cor_agenda)');
+    assert.deepEqual(erros1, [], 'zero erros de console no dispositivo 1');
     await ctx1.close();
 
     // =========================================================================
@@ -157,8 +167,7 @@ function registrarErros(page) {
     // =========================================================================
     const ctx2 = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
     ctx2.setDefaultTimeout(15000);
-    const p2 = await ctx2.newPage();
-    const log2 = registrarErros(p2);
+    const { page: p2, erros: erros2, cspConsole: cspConsole2 } = await prepararPagina(ctx2);
 
     // Controle negativo Login CSRF: #access_token= não solicitado NÃO cria sessão
     await p2.goto(`${URL_HORARIOS}#access_token=fake.csrf.token`);
@@ -198,6 +207,7 @@ function registrarErros(page) {
     await p2.click('#btnFecharConta');
 
     // Navegar para agendar.html JÁ AUTENTICADO testa GET /api/cliente/reservas?slug= e pré-preenchimento
+    const csp2Horarios = await p2.evaluate(() => window.__csp);
     await p2.goto(URL_AGENDAR);
     await p2.waitForSelector('#fluxo:not([hidden])');
     await p2.waitForFunction(() => (document.getElementById('tileHorariosTitulo')?.textContent || '').includes('1 próximo'));
@@ -205,8 +215,9 @@ function registrarErros(page) {
     assert.equal(await p2.inputValue('#nome'), 'Carla Atualizada', 'nome do perfil pré-preenchido em agendar.html');
 
     assert.equal(await p2.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true, 'sem overflow em 390px no dispositivo 2');
-    assert.deepEqual(log2.csp, [], 'zero violações CSP no dispositivo 2');
-    assert.deepEqual(log2.erros, [], 'zero erros de console no dispositivo 2');
+    const csp2 = [...csp2Horarios, ...(await p2.evaluate(() => window.__csp)), ...cspConsole2];
+    assert.deepEqual(csp2, [], 'zero violações CSP no dispositivo 2');
+    assert.deepEqual(erros2, [], 'zero erros de console no dispositivo 2');
     await ctx2.close();
 
     console.log('OK cliente-conta-e-reservas: visitante → multi-serviço + 2ª reserva → login sem senha → gestão → novo dispositivo + agendar autenticado + anti-CSRF, zero CSP/overflow');

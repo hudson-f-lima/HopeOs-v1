@@ -31,15 +31,30 @@ const { registrarEventoAgenda } = require('../services/AgendaEventosService');
 const { validarAssinatura } = require('../notifications/lembretes');
 const { criarCanalPush } = require('../notifications/canais');
 const { getAuthProvider } = require('../auth/provider');
-const { extractBearer, looksLikeJwt, safeEquals } = require('../middleware/auth');
 
 const router = express.Router();
+
+function extrairBearerOpcional(req) {
+  const h = String((req && req.headers && req.headers.authorization) || '').trim();
+  const m = /^Bearer\s+(\S+)$/i.exec(h);
+  return m ? m[1] : null;
+}
+
+function pareceJwt(token) {
+  return typeof token === 'string' && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token);
+}
+
+function igualSeguro(a, b) {
+  const ba = Buffer.from(String(a || ''));
+  const bb = Buffer.from(String(b || ''));
+  return ba.length === bb.length && ba.length > 0 && crypto.timingSafeEqual(ba, bb);
+}
 
 // Identidade opcional do cliente autenticado durante o POST /api/public/agendar/:slug (D-118).
 // Visitante sem token (ou token inválido) continua agendando normalmente como guest-first.
 async function resolverClienteAutenticadoOpcional(req) {
-  const token = extractBearer(req);
-  if (!token || !looksLikeJwt(token) || (env.API_ACCESS_TOKEN && safeEquals(token, env.API_ACCESS_TOKEN))) return null;
+  const token = extrairBearerOpcional(req);
+  if (!token || !pareceJwt(token) || (env.API_ACCESS_TOKEN && igualSeguro(token, env.API_ACCESS_TOKEN))) return null;
   try {
     const user = await getAuthProvider().getUser(token);
     if (!user || !user.id) return null;

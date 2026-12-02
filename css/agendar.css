@@ -50,6 +50,7 @@
 }
 
 * { box-sizing: border-box; }
+html { scroll-padding-bottom: 160px; }
 html, body { margin: 0; }
 body {
   font-family: var(--fonte-ui);
@@ -64,7 +65,7 @@ body {
 .pg {
   max-width: 520px;
   margin: 0 auto;
-  padding: 20px 16px calc(98px + env(safe-area-inset-bottom));
+  padding: 20px 16px calc(116px + env(safe-area-inset-bottom));
 }
 .pg-topo { padding: 6px 2px 14px; }
 .pg-marca {
