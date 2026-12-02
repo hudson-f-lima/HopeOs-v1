@@ -70,3 +70,86 @@ export function urlDoLinkPessoal(token, loc = location) {
   u.hash = `t=${token}`;
   return u.toString();
 }
+
+export function urlAgendar(slug, loc = location) {
+  const limpo = String(slug || '').trim().toLowerCase();
+  if (!/^[a-z0-9-]{3,60}$/.test(limpo)) return '';
+  const u = new URL('agendar.html', loc.href);
+  const apiBase = apiBaseDaUrl(loc);
+  if (apiBase) u.searchParams.set('apiBase', apiBase);
+  u.searchParams.set('s', limpo);
+  return u.toString();
+}
+
+// Android abre Google Agenda direto em 1 toque (Chrome muitas vezes só salva .ics em Downloads);
+// iPhone, iPad, Mac, Outlook e demais abrem a folha nativa de calendário via .ics.
+export function prefereGoogleAgenda(ua = (typeof navigator !== 'undefined' ? navigator.userAgent : '')) {
+  return /Android/i.test(String(ua || ''));
+}
+
+export function adicionarNaAgenda(cal, linkPessoal, {
+  ua = (typeof navigator !== 'undefined' ? navigator.userAgent : ''),
+  abrir = url => window.open(url, '_blank', 'noopener,noreferrer')
+} = {}) {
+  if (!cal) return null;
+  if (prefereGoogleAgenda(ua)) {
+    const url = googleAgendaUrl(cal, linkPessoal);
+    abrir(url);
+    return 'google';
+  }
+  baixarIcs(cal, linkPessoal);
+  return 'ics';
+}
+
+export function whatsappDeContato(texto) {
+  const dig = String(texto || '').replace(/\D/g, '');
+  if (dig.length < 10 || dig.length > 13) return null;
+  const num = dig.length <= 11 ? `55${dig}` : dig;
+  return `https://wa.me/${encodeURIComponent(num)}`;
+}
+
+// Contexto leve de navegação entre Agendar e Meu horário no mesmo aparelho.
+// NÃO toca na chave hopeos.meuHorario.token (que pertence exclusivamente ao Push, C5).
+const CHAVE_SLUG = 'hopeos.cliente.slug';
+const CHAVE_ULTIMO_TOKEN = 'hopeos.cliente.ultimoToken';
+const CHAVE_SALAO = 'hopeos.cliente.salao';
+
+export function guardarSlugSalao(slug) {
+  const limpo = String(slug || '').trim().toLowerCase();
+  if (!/^[a-z0-9-]{3,60}$/.test(limpo)) return;
+  try { sessionStorage.setItem(CHAVE_SLUG, limpo); } catch { /* sem storage */ }
+}
+export function slugSalaoGuardado() {
+  try {
+    const v = String(sessionStorage.getItem(CHAVE_SLUG) || '').trim().toLowerCase();
+    return /^[a-z0-9-]{3,60}$/.test(v) ? v : '';
+  } catch { return ''; }
+}
+export function guardarUltimoLink(token) {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(String(token || ''))) return;
+  try { sessionStorage.setItem(CHAVE_ULTIMO_TOKEN, token); } catch { /* sem storage */ }
+}
+export function ultimoTokenSessao() {
+  try {
+    const v = String(sessionStorage.getItem(CHAVE_ULTIMO_TOKEN) || '');
+    return /^[A-Za-z0-9_-]{43}$/.test(v) ? v : '';
+  } catch { return ''; }
+}
+export function limparUltimoLink() {
+  try { sessionStorage.removeItem(CHAVE_ULTIMO_TOKEN); } catch { /* sem storage */ }
+}
+export function guardarContatoSalao({ nome, whatsapp } = {}) {
+  try {
+    const atual = contatoSalaoGuardado();
+    const prox = { nome: nome || atual.nome || '', whatsapp: whatsapp || atual.whatsapp || '' };
+    sessionStorage.setItem(CHAVE_SALAO, JSON.stringify(prox));
+  } catch { /* sem storage */ }
+}
+export function contatoSalaoGuardado() {
+  try {
+    const raw = sessionStorage.getItem(CHAVE_SALAO);
+    const obj = raw ? JSON.parse(raw) : null;
+    return obj && typeof obj === 'object' ? { nome: String(obj.nome || ''), whatsapp: String(obj.whatsapp || '') } : { nome: '', whatsapp: '' };
+  } catch { return { nome: '', whatsapp: '' }; }
+}
+

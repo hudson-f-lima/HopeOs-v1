@@ -4,7 +4,11 @@
 // limite de remarcações) é do servidor: aqui só se mostra o que ele permite. Nada de innerHTML
 // com dado da API: tudo entra por textContent.
 import { apiBaseDaUrl } from './api-base.js';
-import { baixarIcs, googleAgendaUrl } from './calendario-cliente.js';
+import {
+  adicionarNaAgenda, baixarIcs, contatoSalaoGuardado, googleAgendaUrl,
+  guardarContatoSalao, guardarSlugSalao, guardarUltimoLink, limparUltimoLink,
+  prefereGoogleAgenda, slugSalaoGuardado, urlAgendar
+} from './calendario-cliente.js';
 import * as Push from './push-cliente.js';
 
 const $ = id => document.getElementById(id);
@@ -59,6 +63,7 @@ const mensagemDe = r => (r && r.corpo && r.corpo.error && r.corpo.error.message)
 
 function linkInvalido() {
   Push.esquecerToken();
+  limparUltimoLink();
   mostrar('carregando', false);
   mostrar('secHorario', false);
   mostrar('secRemarcar', false);
@@ -68,6 +73,9 @@ function linkInvalido() {
 
 function render(d) {
   estado.dados = d;
+  if (d.salao && d.salao.slug) guardarSlugSalao(d.salao.slug);
+  if (d.salao) guardarContatoSalao({ nome: d.salao.nome || '', whatsapp: d.salao.whatsapp || '' });
+  if (estado.token) guardarUltimoLink(estado.token);
   const a = d.agendamento;
   $('nomeSalao').textContent = d.salao.nome || 'Meu horário';
   document.title = `Meu horário — ${d.salao.nome || 'salão'}`;
@@ -98,8 +106,11 @@ function render(d) {
   mostrar('btnConfirmar', d.pode.confirmar);
   mostrar('btnCancelar', d.pode.cancelar);
   mostrar('btnRemarcar', d.pode.remarcar);
+  const ehAndroid = prefereGoogleAgenda();
+  mostrar('blocoAgenda', ativo);
   mostrar('btnIcs', ativo);
-  mostrar('linkGoogle', ativo);
+  mostrar('btnIcsAlt', ativo && ehAndroid);
+  mostrar('linkGoogle', ativo && !ehAndroid);
   if (ativo) $('linkGoogle').href = googleAgendaUrl(d.calendario, location.href);
   atualizarPush(d, ativo);
   mostrar('linkSalao', !!d.salao.whatsapp);
@@ -276,6 +287,49 @@ async function alternarPush() {
   }
 }
 
+function abrirFolhaSalao() {
+  const dlg = $('dlgSalao');
+  if (!dlg) return;
+  const salao = (estado.dados && estado.dados.salao) || {};
+  const salvo = contatoSalaoGuardado();
+  const nome = salao.nome || salvo.nome || 'Salão';
+  const zap = salao.whatsapp || salvo.whatsapp || '';
+  $('dlgSalaoTitulo').textContent = nome;
+  const lista = $('dlgSalaoLista');
+  limpar(lista);
+  const itens = [];
+  if (estado.dados && estado.dados.calendario && estado.dados.calendario.local) {
+    itens.push(`Endereço: ${estado.dados.calendario.local}`);
+  }
+  const prazoTxt = ($('prazo') && $('prazo').textContent || '').trim();
+  if (prazoTxt) itens.push(prazoTxt);
+  if (!itens.length) itens.push(zap ? 'Use o botão abaixo para falar direto com o salão.' : 'Fale com o salão pelo canal em que recebeu este link.');
+  for (const texto of itens) {
+    const li = document.createElement('li');
+    li.textContent = texto;
+    lista.append(li);
+  }
+  const btnZap = $('dlgSalaoWhatsapp');
+  if (zap) { btnZap.href = `https://wa.me/${encodeURIComponent(zap)}`; mostrar('dlgSalaoWhatsapp', true); }
+  else { btnZap.removeAttribute('href'); mostrar('dlgSalaoWhatsapp', false); }
+  if (typeof dlg.showModal === 'function') dlg.showModal();
+  else dlg.setAttribute('open', '');
+}
+
+function fecharFolhaSalao() {
+  const dlg = $('dlgSalao');
+  if (!dlg) return;
+  if (typeof dlg.close === 'function' && dlg.open) dlg.close();
+  else dlg.removeAttribute('open');
+}
+
+function irParaAgendar() {
+  const slug = (estado.dados && estado.dados.salao && estado.dados.salao.slug) || slugSalaoGuardado();
+  const destino = urlAgendar(slug);
+  if (destino) { location.href = destino; return; }
+  aviso('Para marcar um novo horário, peça o link de agendamento ou fale com o salão.');
+}
+
 async function iniciar() {
   // Outro link colado na mesma aba (só o #t= muda): o navegador não recarrega sozinho.
   window.addEventListener('hashchange', () => location.reload());
@@ -288,7 +342,16 @@ async function iniciar() {
   $('btnVoltar').addEventListener('click', () => { mostrar('secRemarcar', false); mostrar('secHorario'); aviso(''); });
   $('btnConfirmarRemarcacao').addEventListener('click', confirmarRemarcacao);
   $('btnPush').addEventListener('click', alternarPush);
-  $('btnIcs').addEventListener('click', () => { if (estado.dados) baixarIcs(estado.dados.calendario, location.href); });
+  $('btnIcs').addEventListener('click', () => { if (estado.dados) adicionarNaAgenda(estado.dados.calendario, location.href); });
+  $('btnIcsAlt').addEventListener('click', () => { if (estado.dados) baixarIcs(estado.dados.calendario, location.href); });
+  $('navAgendar').addEventListener('click', irParaAgendar);
+  $('navMeuHorario').addEventListener('click', () => {
+    if (!$('secRemarcar').hidden) { mostrar('secRemarcar', false); mostrar('secHorario'); aviso(''); }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+  $('navSalao').addEventListener('click', abrirFolhaSalao);
+  $('dlgSalaoFechar').addEventListener('click', fecharFolhaSalao);
+  $('dlgSalao').addEventListener('click', ev => { if (ev.target === ev.currentTarget) fecharFolhaSalao(); });
   if (!/^[A-Za-z0-9_-]{43}$/.test(estado.token)) return linkInvalido();
   try { estado.api = await resolverApi(); } catch { mostrar('carregando', false); return aviso(MSG_CONEXAO); }
   await recarregar();
