@@ -2367,7 +2367,23 @@ Pedido do Platform Owner na missão Kortex Intelligence Dashboard. Implementaç�
   - Proxy seguro de foto em bucket privado `profissionais-fotos` (`POST/DELETE/GET /api/profissionais/:id/foto` + `GET /api/public/saloes/:slug/profissionais/:id/foto`), validação por magic bytes (JPEG/PNG/WebP ≤ 2 MB, recusando SVG/HTML), `Cross-Origin-Resource-Policy: cross-origin` apenas nas fotos e `img-src` em `render.yaml` restrito a `'self' https://hopeos-v1.onrender.com blob:`;
   - `backend/src/notifications/canais.js`: `podeContatar(cliente)` verifica `ativo !== false && aceita_mensagens === true && !opt_out_em` (mantendo WhatsApp/SMS desligados até contratação de provedor);
   - `backend/scripts/ops/doctor.js`: atualizado para cobrir tabelas e RPCs de `001–032`.
-- **Próximo passo autorizado:** Migration `033` (D-117 — D-096 + 18 índices de FKs operacionais quentes) em PR sequencial separado.
+- **Próximo passo autorizado:** Migration `033` (D-117 — D-096 + índices de FKs operacionais quentes) em PR sequencial separado.
+
+## D-117 — Migration 033: Desempenho da Ocupação (D-096) e 18 Índices Seletivos de FKs Operacionais Quentes (Onda 3 do Grupo A)
+
+- **Autorização:** Platform Owner, 2026-12-02 ("Aprovado executar a etapa 3 + migrações", sobre o desenho técnico [`docs/planning/GRUPO_A_ONDAS_2_E_3_DRAFT.md`](planning/GRUPO_A_ONDAS_2_E_3_DRAFT.md) §4).
+- **Escopo autorizado da migration `033_desempenho_ocupacao_indices_fk.sql` (zero tabelas ou colunas novas):**
+  - **D-096 — Vínculo `comandos ↔ agendamentos` sem `ilike`:**
+    1. `ix_comandos_empresa_agendamento_checkout` em `public.comandos (empresa_id, lower(btrim(snapshot->'request'->'raw'->>'agendamentoId'))) where snapshot->'request'->'raw'->>'agendamentoId' is not null`;
+    2. `ix_comandos_empresa_agendamentos_grupo` parcial em `public.comandos (empresa_id) where jsonb_typeof(snapshot->'request'->'raw'->'agendamentoIds') = 'array'` (cobre fechamento agrupado da Etapa 1A sem varrer comandas legadas);
+    3. RPC read-only `public.comandas_por_agendamentos(p_empresa_id uuid, p_agendamento_ids text[], p_comanda_ids uuid[], p_inicio date, p_fim date)` (`SECURITY DEFINER`, `set search_path = pg_catalog, public`, `grant execute` restrito a `service_role`).
+  - **18 índices seletivos de FKs operacionais quentes** (verificados contra `001–032` para zero redundância com `UNIQUE`/PK existentes — `agendamento_lembretes`, `assinatura_cobrancas` e `assinatura_usos.comando_item_id` já eram cobertos por índices únicos, sendo substituídos por índices faltantes quentes em `agendamentos(empresa_id, profissional_id, data)`, `assinatura_usos(empresa_id, servico_id)` e `profissional_servicos(empresa_id, servico_id)`).
+  - **Rollback obrigatório** em `supabase/rollback/033_down.sql`, gate SQL `supabase/tests/gate_033.sql` (20 índices, permissões `service_role`-only, equivalência funcional + isolamento cross-tenant + `EXPLAIN`) e linha em `supabase/migrations.lock`.
+- **Integração no backend (`SupabaseRepository.js`, `producaoPeriodo.js`, `doctor.js`):**
+  - Acima do teto de varredura única da D-097 (`LIMITES.teto = 20000`), `recibosForaDoPeriodo` consulta a RPC `comandas_por_agendamentos` (indexada) com fallback automático para `porLotesDeVinculo` caso a `033` ainda não esteja aplicada no banco.
+  - Gate `ocupacao-leitura-gate` (`L06`) prova o **mesmo sha256** das 16 impressões (`ocupacao` e `desempenho`) via RPC `033` com zero chamadas `ilike` (`vinculosAgenda`), além de validar recibos agrupados (`agendamentoIds[]`).
+  - `doctor.js` (`RPCS`) atualizado para exigir `comandas_por_agendamentos` (`001–033`).
+
 
 
 

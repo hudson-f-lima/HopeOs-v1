@@ -410,6 +410,10 @@ function installMemoryBackend(seed = {}) {
     ));
   };
 
+  // 033 (D-096/D-117): no banco em memória padrão devolve null para preservar o fallback
+  // de lotes da D-097 nos testes legados (L01-L05); L06 injeta o espelho completo da RPC 033.
+  P.comandasPorAgendamentos = async function () { return null; };
+
   function checkoutExistente(payload, empresaId) {
     const chave = payload.idempotencyKey || payload.idempotency_key || null;
     const comandos = rows('comandos').filter(c => c.empresa_id === empresaId);
