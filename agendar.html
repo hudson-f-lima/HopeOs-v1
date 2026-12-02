@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1.0,viewport-fit=cover"/>
-<meta name="theme-color" content="#7c6af7"/>
+<meta name="theme-color" content="#174536"/>
 <!-- Link de agendamento é compartilhado pelo salão; não precisa aparecer em buscadores. -->
 <meta name="robots" content="noindex"/>
 <!-- CSP própria (Red Team 2026-11, RT-11): vale também onde não há o header do
@@ -57,6 +57,7 @@
     <section id="secDados" class="cartao" hidden>
       <h2><span class="passo">5</span> Seus dados</h2>
       <p id="resumoEscolha" class="resumo"></p>
+      <p class="nota-revalidacao">O horário e as condições serão revalidados na confirmação.</p>
       <form id="formDados" novalidate>
         <div class="campo">
           <label for="nome">Nome</label>
@@ -90,8 +91,11 @@
   </div>
 
   <section id="secConfirmacao" class="cartao confirmacao" hidden>
+    <div class="confirmacao-selo" aria-hidden="true">✓</div>
     <h2>Horário agendado</h2>
-    <p id="confirmacaoTexto"></p>
+    <div class="confirmacao-resumo">
+      <p id="confirmacaoTexto"></p>
+    </div>
     <p class="pg-info">O salão pode entrar em contato pelo WhatsApp para confirmar.</p>
     <p id="confirmacaoPrazo" class="pg-info" hidden></p>
     <div id="confirmacaoLink" class="link-pessoal" hidden>
