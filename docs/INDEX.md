@@ -32,7 +32,7 @@ Este arquivo é só índice. O estado operacional está em [`PROJECT_STATE.md`](
 - [`../RUNBOOK.md`](../RUNBOOK.md) cobre preparação, publicação e reversão dos artefatos da PWA.
 - [`RUNBOOK_MIGRATION_007.md`](RUNBOOK_MIGRATION_007.md): 007 já aplicada; mantém a verificação (§4) e a limpeza de dados (§4.1).
 - [`RUNBOOK_BACKUP.md`](RUNBOOK_BACKUP.md): backup e teste de restauração; a rotina diária está adiada pelo dono.
-- Skills em [`../.claude/skills/`](../.claude/skills/): `steward` (como trabalhar), `completar-lacuna`, `red-team`, `deploy-producao`, `auditoria-estado`, `avaliar-proposta`, `integracao-futura`, `usabilidade-pwa`, `agendamento-inteligente`, `agenda-cards` (grade, cards e arraste da agenda), `fechar-pendencias` (triar e ordenar o que está em aberto).
+- Skills em [`../.claude/skills/`](../.claude/skills/): `steward` (como trabalhar), `completar-lacuna`, `red-team`, `deploy-producao`, `auditoria-estado`, `avaliar-proposta`, `integracao-futura`, `usabilidade-pwa`, `agendamento-inteligente`, `agenda-cards` (grade, cards e arraste da agenda), `fechar-pendencias` (triar e ordenar o que está em aberto), `orquestracao-multiagente` (motor DAG/tiers/privacidade/consolidação), `migration-segura` (ciclo completo de migrations `031+`) e `app-cliente-multiservico` (evolução pública de `apps/client/` + `publicBooking.js`).
 
 ## 5. Planejamento e análises
 SQL dentro destes documentos é **DRAFT ONLY**: o schema real está em `supabase/migrations/`. O status de cada um está no cabeçalho do próprio documento.
@@ -42,6 +42,7 @@ SQL dentro destes documentos é **DRAFT ONLY**: o schema real está em `supabase
 | [`planning/M26_BASELINE.md`](planning/M26_BASELINE.md) | Inventário de origem, mapa dos 52 engines por domínio, migrations e riscos da M26. |
 | [`planning/M26_MONOREPO_ONDAS_00_01.md`](planning/M26_MONOREPO_ONDAS_00_01.md) | Plano de implementação e critérios de aceite da fundação reproduzível e da transição modular dos apps (D-112). |
 | [`planning/APP_CLIENTE_ARQUITETURA.md`](planning/APP_CLIENTE_ARQUITETURA.md) | Proposta de produto de 25/11, revisada em 01/12 (D-111): organograma, contratos e protótipo simulado; integrações futuras não implementadas nem habilitadas por este documento |
+| [`planning/APP_CLIENTE_MULTISERVICO_DRAFT.md`](planning/APP_CLIENTE_MULTISERVICO_DRAFT.md) | Desenho técnico aprovado na **D-115** (01/12): múltiplos serviços no App Cliente reusando `AtendimentoEngine` + `grupo_id` (`019`), zero tabela nova, 3 RPCs na migration **`031`** |
 | [`planning/kortex6-p0/P0_INVENTARIO.md`](planning/kortex6-p0/P0_INVENTARIO.md) | KortexOS 6.0, fase P0 (29/11): baseline, inventário com evidência, 119 testes de caracterização, decisões bloqueantes do dono e roadmap reavaliado. **Roadmap itens 0 a 7 entregues (D-100 a D-109, 01/12)**; o inventário guarda o que cada decisão deixou de fora |
 | [`planning/PAINEL_RADAR_PACE_ANALISE.md`](planning/PAINEL_RADAR_PACE_ANALISE.md) | Painel por intenção e referências "Radar & Pace" (29/11): situação real, Red Team e especificação aprovada das D-089 a D-095 (implementadas) |
 | [`planning/AGENDA_CARDS_ETAPA4.md`](planning/AGENDA_CARDS_ETAPA4.md) | Cards etapa 4 (26/11): legenda, estrelas, "$" do pago, alças de cima e de baixo, passo do arraste; ideias de baixo esforço cognitivo; decisões do dono pendentes |

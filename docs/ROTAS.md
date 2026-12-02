@@ -327,6 +327,7 @@ Total: **173 rotas**.
 |---|---|---|---|
 | GET | `/api/public/agendar/:slug` | — | público |
 | POST | `/api/public/agendar/:slug` | — | público |
+| POST | `/api/public/agendar/:slug/opcoes` | — | público |
 | GET | `/api/public/agendar/:slug/slots` | — | público |
 
 ## public/meu-agendamento

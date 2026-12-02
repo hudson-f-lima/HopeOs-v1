@@ -33,12 +33,18 @@
 
   <div id="fluxo" hidden>
     <section id="secServico" class="cartao">
-      <h2><span class="passo">1</span> Serviço</h2>
+      <h2><span class="passo">1</span> Serviços</h2>
+      <p id="servicosDica" class="pg-info">Escolha 1 ou até 4 serviços para a mesma visita.</p>
       <div id="listaServicos" class="opcoes"></div>
+      <div id="resumoCarrinho" class="carrinho-resumo" hidden>
+        <span id="carrinhoTexto"></span>
+        <button id="btnLimparCarrinho" class="btn-link" type="button">Limpar</button>
+      </div>
     </section>
 
     <section id="secProfissional" class="cartao" hidden>
       <h2><span class="passo">2</span> Profissional</h2>
+      <p id="profissionalDica" class="pg-info" hidden></p>
       <div id="listaProfissionais" class="opcoes"></div>
     </section>
 
@@ -57,6 +63,7 @@
     <section id="secDados" class="cartao" hidden>
       <h2><span class="passo">5</span> Seus dados</h2>
       <p id="resumoEscolha" class="resumo"></p>
+      <ul id="resumoEtapas" class="etapas-lista" hidden></ul>
       <p class="nota-revalidacao">O horário e as condições serão revalidados na confirmação.</p>
       <form id="formDados" novalidate>
         <div class="campo">
@@ -95,6 +102,7 @@
     <h2>Horário agendado</h2>
     <div class="confirmacao-resumo">
       <p id="confirmacaoTexto"></p>
+      <ul id="confirmacaoEtapas" class="etapas-lista" hidden></ul>
     </div>
     <p class="pg-info">O salão pode entrar em contato pelo WhatsApp para confirmar.</p>
     <p id="confirmacaoPrazo" class="pg-info" hidden></p>

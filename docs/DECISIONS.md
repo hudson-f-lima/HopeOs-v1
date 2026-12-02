@@ -2336,3 +2336,21 @@ Pedido do Platform Owner na missão Kortex Intelligence Dashboard. Implementaç�
 - **Explicitamente fora (sem dado mockado nem mudança de regra):** nenhuma alteração em `backend/src/`, `supabase/migrations/` ou contratos de API; não entram cashback, pagamento online, check-in público, login OTP, carrinho multi-serviço, histórico, clube nem Home Care (permanecem nas ondas futuras).
 - **Limites:** validação em aparelho real (teclado, instalação na tela inicial, rede móvel) e leitor de tela continuam pendentes do piloto.
 
+## D-115 — Migration 031: Múltiplos Serviços no App Cliente (Onda 1 do Grupo A)
+
+- **Autorização:** Platform Owner, 2026-12-01 ("Migração 031 aprovada formalmente", sobre o desenho técnico [`docs/planning/APP_CLIENTE_MULTISERVICO_DRAFT.md`](planning/APP_CLIENTE_MULTISERVICO_DRAFT.md) cujas decisões 1–3 já haviam sido aprovadas na mesma data).
+- **Escopo autorizado da migration `031_agendamento_publico_multiservico.sql` (zero tabela nova, zero alteração de coluna):**
+  - cria exclusivamente 3 funções `SECURITY DEFINER` (`search_path = pg_catalog, public`, `grant execute` restrito a `service_role`):
+    1. `public.agendamento_publico_atendimento_criar`: trava `(empresa_id, numero)` + `agenda:<empresa>:<prof>:<data>` em ordem determinística (`ORDER BY 1`) + `disponibilidade_eventos:<empresa>` (`026`, `HS412`), cria ou reaproveita cliente, grava 1 a 4 etapas sob o mesmo `grupo_id` (`grupo_seq = 1..N`) e registra 1 evento `origem_link_publico` na etapa 1 na mesma transação;
+    2. `public.agendamento_grupo_atualizar_status`: trava todas as etapas do grupo em ordem fixa (`FOR UPDATE`), valida que todas estão nos status esperados (senão `HS410 AGENDAMENTO_MUDOU`) e atualiza todas atomicamente (`confirmado` ou `cancelado`);
+    3. `public.agendamento_grupo_remarcar`: trava o grupo original `FOR UPDATE` + travas de agenda em ordem fixa + `disponibilidade_eventos` (`026`), valida status (`HS410`) e conflitos ignorando o próprio grupo (`HS409`), cria novo `grupo_id`, marca o grupo antigo como `reagendado` e move os acessos ativos (`agendamento_acessos`) da etapa 1 antiga para a nova etapa 1 incrementando `remarcacoes` na mesma transação;
+  - rollback obrigatório em `supabase/rollback/031_down.sql` (`DROP FUNCTION`), gate SQL `supabase/tests/gate_031.sql`, teste de concorrência cruzada `supabase/tests/concurrency_publico_multiservico.sh` e linha em `supabase/migrations.lock`.
+- **Escopo da API e do App Cliente (`backend/src/routes/publicBooking.js`, `apps/client/` + projeção sincronizada via `npm run compat:sync`):**
+  - teto público `MAX_SERVICOS_PUBLICO = 4`;
+  - modos habilitados: **1 profissional** + **sequência sem espera entre profissionais** (`esperaMaxMin = 0`; fracionado com espera desligado no público na Onda 1);
+  - novo endpoint `POST /api/public/agendar/:slug/opcoes` (somente leitura, rate limit `get`, corpo ≤ 4 KB, limite de avaliações reduzido no motor, reuso integral de `AtendimentoEngine`);
+  - `POST /api/public/agendar/:slug` retrocompatível (1 serviço via `servicoId` ou visita multisserviço via `etapas[]`), com `versaoOferta` cobrindo todas as etapas + `dispVersao` + prazo mais restritivo (`Math.max`), `online_max_futuros` contando visitas distintas (`COALESCE(grupo_id, id)`), `violaIntervaloOnline` validado para cada serviço e 1 lembrete Web Push por visita (`"Corte + Barba"`);
+  - gestão atômica do grupo inteiro em `meu-horario.html` (`/confirmar`, `/cancelar`, `/horarios`, `/remarcar`).
+- **Explicitamente fora:** serviços em paralelo, pagamento online/sinal (Onda Asaas), fracionado com espera, cancelamento parcial de 1 etapa pelo cliente, conta B2C e migrations `032+` (seguem bloqueadas sem autorização).
+
+

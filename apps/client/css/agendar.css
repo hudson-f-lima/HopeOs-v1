@@ -457,6 +457,53 @@ a:focus-visible {
 }
 .detalhes li:first-child { font-weight: 600; color: var(--texto); }
 
+/* Carrinho e etapas multisserviço (D-115) */
+.carrinho-resumo {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 10px 14px;
+  background: var(--superficie);
+  border: 1px solid var(--borda);
+  border-radius: var(--raio-item);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ok);
+  font-variant-numeric: tabular-nums;
+}
+.btn-link {
+  background: transparent;
+  border: 0;
+  color: var(--texto-2);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  min-height: 44px;
+  padding: 0 8px;
+  cursor: pointer;
+  text-decoration: underline;
+  flex: 0 0 auto;
+}
+.btn-link:hover { color: var(--texto); }
+.etapas-lista {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+.etapas-lista li {
+  padding: 10px 12px;
+  background: var(--cartao);
+  border: 1px solid var(--borda);
+  border-radius: 12px;
+  font-size: 14px;
+  color: var(--texto);
+  font-variant-numeric: tabular-nums;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .opcao, .dia, .horario, .btn-principal, .btn-secundario { transition: none; }
 }

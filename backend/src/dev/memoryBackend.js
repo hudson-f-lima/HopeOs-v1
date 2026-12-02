@@ -257,6 +257,120 @@ function installMemoryBackend(seed = {}) {
     Object.assign(orig, { status: 'reagendado', updated_at: new Date().toISOString(), updated_by: createdBy });
     return { novo, original: orig };
   };
+  // Espelho da 031 (D-115): visita pública multisserviço (1..4 etapas) + cliente + 1 evento.
+  const validarConflitoGrupo = (empresaId, dataDia, etapas, ignorarIds = []) => {
+    const empresa = rows('empresas').find(e => e.id === empresaId) || {};
+    const bufferMin = Number(empresa.buffer_min) || 0;
+    const min = h => { const [a, b] = String(h).slice(0, 5).split(':').map(Number); return a * 60 + b; };
+    const ignorar = new Set(ignorarIds);
+    const ativos = rows('agendamentos').filter(a => a.empresa_id === empresaId && !ignorar.has(a.id) && !['cancelado', 'no_show', 'reagendado'].includes(a.status));
+    const novas = [];
+    let fimAnt = null;
+    const servs = new Set();
+    etapas.forEach((e, i) => {
+      if (servs.has(e.servico_id)) throw new Error('servico duplicado na visita');
+      servs.add(e.servico_id);
+      const prof = rows('profissionais').find(p => p.id === e.profissional_id && p.empresa_id === empresaId && p.ativo !== false);
+      if (!prof) throw new Error('profissional invalido');
+      const serv = rows('servicos').find(s => s.id === e.servico_id && s.empresa_id === empresaId && s.ativo !== false);
+      if (!serv) throw new Error('servico invalido');
+      const ini = min(e.horario);
+      const dur = Number(e.duracao_min);
+      if (!(dur > 0 && dur <= 600)) throw new Error('duracao invalida');
+      const fim = ini + dur;
+      if (fimAnt !== null && ini < fimAnt) throw new Error('etapas fora de ordem ou sobrepostas');
+      fimAnt = fim;
+      const fora = ativos.some(a => a.profissional_id === e.profissional_id && String(a.data) === dataDia && min(a.horario) < fim + bufferMin && ini < min(a.horario) + Number(a.duracao_min || 30) + bufferMin);
+      const dentro = novas.some(n => n.profissional_id === e.profissional_id && n.ini < fim && ini < n.fim);
+      if (fora || dentro) throw createAppError('SCHEDULE_CONFLICT', 'Conflito de agenda em uma das etapas.', 409, { conflitos: [{ etapa: i + 1 }] });
+      novas.push({ ...e, ini, fim });
+    });
+  };
+  P.criarAtendimentoPublico = async function ({ numero, clienteId = null, clienteNovo, data: dataDia, etapas, dispVersao = null, evento }) {
+    if (!Array.isArray(etapas) || etapas.length < 1 || etapas.length > 4) throw new Error('visita publica deve ter de 1 a 4 etapas');
+    if (dispVersao !== null && dispVersao !== undefined && Number(dispVersao) !== versaoDisp(this.empresaId)) {
+      throw createAppError('ESCALA_MUDOU', 'A escala mudou enquanto o horário era gravado. Nada ficou reservado: escolha outro horário.', 409);
+    }
+    validarConflitoGrupo(this.empresaId, dataDia, etapas);
+    let cli = null; let criado = false; let concorrente = false;
+    if (clienteId) {
+      cli = rows('clientes').find(c => c.id === clienteId && c.empresa_id === this.empresaId && c.ativo !== false);
+      if (!cli) throw new Error('cliente nao encontrado');
+    } else {
+      cli = rows('clientes').filter(c => c.empresa_id === this.empresaId && c.ativo !== false && chaveNumeroBr(c.whatsapp) === numero)
+        .sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')))[0] || null;
+      if (cli) concorrente = true;
+      else { cli = await this.insert('clientes', { nome: clienteNovo.nome, whatsapp: numero, ativo: true, observacoes: clienteNovo.observacoes || null, created_by: null }); criado = true; }
+    }
+    const grupoId = randomUUID();
+    const agendamentos = [];
+    for (const [i, e] of etapas.entries()) {
+      agendamentos.push(await this.insert('agendamentos', {
+        cliente_id: cli.id, profissional_id: e.profissional_id, servico_id: e.servico_id,
+        data: dataDia, horario: e.horario, duracao_min: Number(e.duracao_min),
+        valor_centavos: Number(e.valor_centavos) || 0, status: 'agendado',
+        grupo_id: grupoId, grupo_seq: i + 1, created_by: null
+      }));
+    }
+    const primeiro = agendamentos[0];
+    const payload = { ...(evento.payload || {}), ...(concorrente ? { dedup: 'existente_concorrente' } : {}), grupo_id: grupoId, etapas_count: etapas.length };
+    await this.insert('agendamento_eventos', { agendamento_id: primeiro.id, tipo: evento.tipo, payload, created_at: evento.created_at || new Date().toISOString() });
+    return { grupoId, primeiroAgendamentoId: primeiro.id, agendamentos, clienteId: cli.id, clienteCriado: criado, clienteConcorrente: concorrente };
+  };
+  P.atualizarStatusGrupo = async function ({ grupoId, deStatus, paraStatus, updatedBy = null }) {
+    if (!['confirmado', 'cancelado'].includes(paraStatus)) throw new Error('status de destino invalido');
+    const grupo = rows('agendamentos').filter(a => a.empresa_id === this.empresaId && a.grupo_id === grupoId)
+      .sort((a, b) => (Number(a.grupo_seq) || 0) - (Number(b.grupo_seq) || 0));
+    if (!grupo.length) throw new Error('grupo nao encontrado');
+    for (const a of grupo) {
+      if (!deStatus.includes(a.status)) {
+        throw createAppError('AGENDAMENTO_MUDOU', 'Este horário mudou enquanto você remarcava (outra pessoa alterou). Nada foi gravado: confira e tente de novo.', 409);
+      }
+    }
+    const agora = new Date().toISOString();
+    for (const a of grupo) {
+      Object.assign(a, {
+        status: paraStatus,
+        ...(paraStatus === 'cancelado' ? { cancelled_by: updatedBy } : {}),
+        updated_at: agora, updated_by: updatedBy
+      });
+    }
+    return { grupoId, agendamentos: grupo };
+  };
+  P.remarcarGrupo = async function ({ grupoId, deStatus, data: dataDia, etapas, dispVersao = null, novoExpiraEm = null, createdBy = null }) {
+    if (!Array.isArray(etapas) || etapas.length < 1 || etapas.length > 4) throw new Error('visita publica deve ter de 1 a 4 etapas');
+    const origs = rows('agendamentos').filter(a => a.empresa_id === this.empresaId && a.grupo_id === grupoId)
+      .sort((a, b) => (Number(a.grupo_seq) || 0) - (Number(b.grupo_seq) || 0));
+    if (!origs.length) throw new Error('grupo nao encontrado');
+    for (const a of origs) {
+      if (!deStatus.includes(a.status)) {
+        throw createAppError('AGENDAMENTO_MUDOU', 'Este horário mudou enquanto você remarcava (outra pessoa alterou). Nada foi gravado: confira e tente de novo.', 409);
+      }
+    }
+    if (dispVersao !== null && dispVersao !== undefined && Number(dispVersao) !== versaoDisp(this.empresaId)) {
+      throw createAppError('ESCALA_MUDOU', 'A escala mudou enquanto o horário era gravado. Nada ficou reservado: escolha outro horário.', 409);
+    }
+    validarConflitoGrupo(this.empresaId, dataDia, etapas, origs.map(a => a.id));
+    const novoGrupoId = randomUUID();
+    const clienteId = origs[0].cliente_id;
+    const novos = [];
+    for (const [i, e] of etapas.entries()) {
+      novos.push(await this.insert('agendamentos', {
+        cliente_id: clienteId, profissional_id: e.profissional_id, servico_id: e.servico_id,
+        data: dataDia, horario: e.horario, duracao_min: Number(e.duracao_min),
+        valor_centavos: Number(e.valor_centavos) || 0, status: 'agendado',
+        grupo_id: novoGrupoId, grupo_seq: i + 1, created_by: createdBy
+      }));
+    }
+    const agora = new Date().toISOString();
+    for (const a of origs) Object.assign(a, { status: 'reagendado', updated_at: agora, updated_by: createdBy });
+    if (novoExpiraEm) {
+      for (const ac of rows('agendamento_acessos').filter(x => x.empresa_id === this.empresaId && x.agendamento_id === origs[0].id && !x.revogado_em)) {
+        Object.assign(ac, { agendamento_id: novos[0].id, expira_em: novoExpiraEm, remarcacoes: (Number(ac.remarcacoes) || 0) + 1, updated_at: agora });
+      }
+    }
+    return { grupoId: novoGrupoId, primeiroAgendamentoId: novos[0].id, originalPrimeiroId: origs[0].id, novos, originais: origs };
+  };
   const registrarAutoria = (empresaId, evento, autoria) => {
     const ev = { id: randomUUID(), empresa_id: empresaId, evento, actor_id: autoria.actorId || null, actor_integration_id: autoria.integrationId || null };
     db.autoria_eventos.push(ev);

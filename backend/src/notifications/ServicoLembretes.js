@@ -41,6 +41,20 @@ async function executar({ canais, env, agora = new Date(), repoGlobal = new Supa
       if (inicio - agoraMs > HORIZONTE_MS || inicio <= agoraMs) continue;
       r.horarios += 1;
       const servico = ag.servico_id ? await repo.getByIdScoped('servicos', ag.servico_id) : null;
+      let servicoNome = servico && servico.nome;
+      if (ag.grupo_id) {
+        const etapas = (await repo.list('agendamentos', { empresa_id: repo.empresaId, grupo_id: ag.grupo_id }))
+          .filter(x => ATIVOS.includes(x.status))
+          .sort((a, b) => (Number(a.grupo_seq) || 0) - (Number(b.grupo_seq) || 0));
+        if (etapas.length > 1) {
+          const nomes = [];
+          for (const etapa of etapas) {
+            const s = etapa.servico_id ? await repo.getByIdScoped('servicos', etapa.servico_id) : null;
+            if (s && s.nome) nomes.push(s.nome);
+          }
+          if (nomes.length) servicoNome = nomes.join(' + ');
+        }
+      }
       for (const tipo of tiposNaJanela(agoraMs, inicio)) {
         const elegiveis = assinaturas.filter(s => !s.revogado_em && assinaturaValeParaTipo(Date.parse(s.created_at), inicio, tipo));
         if (!elegiveis.length) continue;
@@ -53,7 +67,7 @@ async function executar({ canais, env, agora = new Date(), repoGlobal = new Supa
           if (ehDuplicada(err)) continue;
           throw err;
         }
-        const mensagem = montarMensagem({ tipo, salaoNome: empresa.nome, servicoNome: servico && servico.nome, data: String(ag.data), horario: ag.horario });
+        const mensagem = montarMensagem({ tipo, salaoNome: empresa.nome, servicoNome, data: String(ag.data), horario: ag.horario });
         let algumOk = false;
         let ultimoMotivo = null;
         for (const s of elegiveis) {

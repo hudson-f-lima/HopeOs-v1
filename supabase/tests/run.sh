@@ -14,6 +14,7 @@ TEST_DB=$DB supabase/tests/concurrency_agenda.sh
 TEST_DB=$DB supabase/tests/concurrency_estorno.sh
 TEST_DB=$DB supabase/tests/concurrency_atendimento.sh
 TEST_DB=$DB supabase/tests/concurrency_publico.sh
+TEST_DB=$DB supabase/tests/concurrency_publico_multiservico.sh
 TEST_DB=$DB supabase/tests/controle_negativo_009.sh
 TEST_DB=$DB supabase/tests/backfill_029.sh
 TEST_DB=$DB supabase/tests/backfill_030.sh

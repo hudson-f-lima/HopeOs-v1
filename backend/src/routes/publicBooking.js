@@ -18,6 +18,7 @@ const express = require('express');
 const { env } = require('../config/env');
 const { SupabaseRepository } = require('../repositories/SupabaseRepository');
 const { buildSlotsDoDia, resolveDuracaoMin, agoraNoFuso, aplicarPolitica } = require('../engines/SlotEngine');
+const { combinar, validarEtapas, livresDoProfissional, habilitadoPor, duracaoDe } = require('../engines/AtendimentoEngine');
 const { normalizarWhatsapp } = require('../engines/ReminderEngine');
 const { prazoCancelamentoMin, antecedenciaOnlineMin, violaIntervaloOnline } = require('../engines/AgendaPoliticaEngine');
 const { computeReguaFaltas } = require('../engines/NoShowLadder');
@@ -36,7 +37,14 @@ const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,58}[a-z0-9]$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HORA_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const NOME_RE = /^[\p{L}\p{M}][\p{L}\p{M}' .-]*$/u;
+const MAX_SERVICOS_PUBLICO = 4;
+const LIMITE_AVALIACOES_PUBLICO = 5000;
+const MAX_OPCOES_PUBLICO = 40;
 const CAMPOS_POST = ['servicoId', 'profissionalId', 'data', 'horario', 'nome', 'whatsapp', 'consentimento', 'website', 'versaoOferta'];
+const CAMPOS_POST_MULTI = ['data', 'etapas', 'nome', 'whatsapp', 'consentimento', 'website', 'versaoOferta'];
+const CAMPOS_ETAPA_POST = ['servicoId', 'profissionalId', 'horario'];
+const CAMPOS_OPCOES = ['data', 'itens', 'profissionalUnicoId'];
+const CAMPOS_ITEM_OPCAO = ['servicoId', 'profissionalId'];
 // Valor de profissionalId para "sem preferência": o servidor escolhe quem atende.
 const SEM_PREFERENCIA = 'qualquer';
 // Status que ainda vão acontecer (contam no limite de agendamentos futuros por número).
@@ -295,7 +303,8 @@ async function carregarCatalogo(repo) {
     const ids = [...new Set(vinculos.filter(v => v.servico_id === servico.id).map(v => v.profissional_id))];
     return { servico, profissionais: ids.filter(id => profAtivos.has(id)).map(id => profAtivos.get(id)).sort(porNome) };
   }).filter(o => o.profissionais.length).sort((a, b) => porNome(a.servico, b.servico));
-  return { empresa, servicosAtivos, ofertas, cfg: configOnline(empresa), aviso: avisoDoSalao(empresa), dispVersao };
+  const profissionaisAtivos = [...profAtivos.values()].sort(porNome);
+  return { empresa, servicosAtivos, profissionaisAtivos, vinculos, ofertas, cfg: configOnline(empresa), aviso: avisoDoSalao(empresa), dispVersao };
 }
 
 // Horários livres para o público: mesmo motor do GET /agenda/slots, com "agora"
@@ -324,6 +333,11 @@ async function slotsDoProfissional(repo, cat, servico, profissional, data, lim, 
 function limiteDoServico(cat, servico, lim) {
   const ant = antecedenciaOnlineMin(cat.empresa, servico, cat.cfg.antecedenciaMin);
   return ant === cat.cfg.antecedenciaMin ? lim : limitesDoMomento({ ...cat.cfg, antecedenciaMin: ant });
+}
+
+function limiteDaVisita(cat, servicos, limSalao) {
+  const ant = Math.max(cat.cfg.antecedenciaMin, ...servicos.map(s => antecedenciaOnlineMin(cat.empresa, s, cat.cfg.antecedenciaMin)));
+  return ant === cat.cfg.antecedenciaMin ? limSalao : limitesDoMomento({ ...cat.cfg, antecedenciaMin: ant });
 }
 
 // profissionalId = SEM_PREFERENCIA: horários de qualquer profissional do serviço. Para gravar,
@@ -363,6 +377,169 @@ function ofertaPublica(cat, servico, escolha, data, horario) {
   };
 }
 
+// Oferta revisada para visita multisserviço (D-115): hash cobre todas as etapas, prazo mais
+// restritivo (Math.max), mostrarPreco e dispVersao (026).
+function ofertaVisitaPublica(cat, data, etapasCalculadas) {
+  const prazo = Math.max(...etapasCalculadas.map(e => prazoCancelamentoMin(cat.empresa, e.servico)));
+  const mostrar = cat.cfg.mostrarPreco;
+  const etapas = etapasCalculadas.map(e => ({
+    servicoId: e.servico.id,
+    servicoNome: e.servico.nome,
+    profissionalId: e.profissional.id,
+    profissionalNome: primeiroNome(e.profissional.nome),
+    horario: e.horario,
+    fim: minutesToTime(timeToMinutes(e.horario) + e.duracaoMin),
+    duracaoMin: e.duracaoMin,
+    precoCentavos: mostrar ? e.precoCentavos : null
+  }));
+  const inicio = etapas[0].horario;
+  const fim = etapas[etapas.length - 1].fim;
+  const duracaoTotalMin = etapas.reduce((s, e) => s + e.duracaoMin, 0);
+  const precoTotalCentavos = mostrar ? etapasCalculadas.reduce((s, e) => s + e.precoCentavos, 0) : null;
+  const profsUnicos = new Set(etapas.map(e => e.profissionalId));
+  const tipo = profsUnicos.size === 1 ? 'um_profissional' : 'sequencia';
+  const condicoes = [
+    cat.empresa.id, data, prazo, mostrar, cat.dispVersao ?? null,
+    etapasCalculadas.map(e => [e.servico.id, e.profissional.id, e.horario, e.duracaoMin, mostrar ? e.precoCentavos : null])
+  ];
+  return {
+    inicio, fim, duracaoTotalMin, esperaTotalMin: 0, precoTotalCentavos,
+    cancelamentoPrazoMin: prazo, tipo, etapas,
+    versaoOferta: crypto.createHash('sha256').update(JSON.stringify(condicoes)).digest('hex')
+  };
+}
+
+function validarEntradaOpcoes(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw dadosInvalidos();
+  if (Object.keys(body).some(k => !CAMPOS_OPCOES.includes(k))) throw dadosInvalidos();
+  const { data, itens, profissionalUnicoId } = body;
+  if (!dataValida(data)) throw dadosInvalidos();
+  if (!Array.isArray(itens) || itens.length < 1 || itens.length > MAX_SERVICOS_PUBLICO) throw dadosInvalidos();
+  const vistos = new Set();
+  const normItens = itens.map(it => {
+    if (!it || typeof it !== 'object' || Array.isArray(it)) throw dadosInvalidos();
+    if (Object.keys(it).some(k => !CAMPOS_ITEM_OPCAO.includes(k))) throw dadosInvalidos();
+    if (typeof it.servicoId !== 'string' || !UUID_RE.test(it.servicoId)) throw dadosInvalidos();
+    const sid = it.servicoId.toLowerCase();
+    if (vistos.has(sid)) throw dadosInvalidos();
+    vistos.add(sid);
+    let pid = SEM_PREFERENCIA;
+    if (it.profissionalId !== undefined && it.profissionalId !== null) {
+      if (typeof it.profissionalId !== 'string' || !(UUID_RE.test(it.profissionalId) || it.profissionalId === SEM_PREFERENCIA)) throw dadosInvalidos();
+      pid = it.profissionalId.toLowerCase();
+    }
+    return { servicoId: sid, profissionalId: pid };
+  });
+  let unico = SEM_PREFERENCIA;
+  if (profissionalUnicoId !== undefined && profissionalUnicoId !== null) {
+    if (typeof profissionalUnicoId !== 'string' || !(UUID_RE.test(profissionalUnicoId) || profissionalUnicoId === SEM_PREFERENCIA)) throw dadosInvalidos();
+    unico = profissionalUnicoId.toLowerCase();
+  }
+  return { data, itens: normItens, profissionalUnicoId: unico };
+}
+
+// Combinações públicas sem espera (D-115): reusa AtendimentoEngine (1 profissional + sequência
+// sem espera entre profissionais; fracionado desligado com esperaMaxMin = 0).
+async function combinacoesPublicas(repo, cat, { data, itens, profissionalUnicoId = SEM_PREFERENCIA, ignorarIds = [], duracoesFixas = null, precosFixos = null }, limSalao) {
+  const ofertasPorId = new Map(cat.ofertas.map(o => [o.servico.id, o]));
+  const itensResolvidos = itens.map(it => {
+    const oferta = ofertasPorId.get(it.servicoId);
+    if (!oferta) throw indisponivel();
+    if (it.profissionalId && it.profissionalId !== SEM_PREFERENCIA) {
+      if (!oferta.profissionais.some(p => p.id === it.profissionalId)) throw indisponivel();
+    }
+    return { servico: oferta.servico, oferta, profissionalId: it.profissionalId && it.profissionalId !== SEM_PREFERENCIA ? it.profissionalId : null };
+  });
+
+  let profsCandidatos = cat.profissionaisAtivos;
+  if (profissionalUnicoId && profissionalUnicoId !== SEM_PREFERENCIA) {
+    const escolhido = cat.profissionaisAtivos.find(p => p.id === profissionalUnicoId);
+    if (!escolhido) throw indisponivel();
+    if (!itensResolvidos.every(it => it.oferta.profissionais.some(p => p.id === escolhido.id))) {
+      const lim = limiteDaVisita(cat, itensResolvidos.map(it => it.servico), limSalao);
+      return { opcoes: [], lim, motivo: 'Este profissional não realiza todos os serviços escolhidos. Selecione "Sem preferência" ou ajuste os serviços.' };
+    }
+    profsCandidatos = [escolhido];
+  }
+
+  const lim = limiteDaVisita(cat, itensResolvidos.map(it => it.servico), limSalao);
+  if (data < lim.minimo.data || data > lim.ultimoDia) {
+    return { opcoes: [], lim, motivo: 'Nenhum horário comporta todos os serviços neste dia. Tente outro dia ou remova um serviço.' };
+  }
+
+  const agendamentos = await repo.list('agendamentos', { empresa_id: repo.empresaId, data });
+  const ignorarSet = new Set(ignorarIds);
+  const ocupacaoPorProf = new Map();
+  const livresPor = new Map();
+  for (const p of profsCandidatos) {
+    livresPor.set(p.id, livresDoProfissional({ profissional: p, empresa: cat.empresa, data, agendamentos, ignorarIds }));
+    ocupacaoPorProf.set(p.id, agendamentos.filter(a => a.profissional_id === p.id && !ignorarSet.has(a.id) && STATUS_FUTUROS.includes(a.status)).length);
+  }
+
+  const itensMotor = itensResolvidos.map(it => {
+    const servicoEfetivo = duracoesFixas && duracoesFixas.has(it.servico.id)
+      ? { ...it.servico, duracao_min: duracoesFixas.get(it.servico.id) }
+      : it.servico;
+    return {
+      servico: servicoEfetivo,
+      profissionalId: profissionalUnicoId !== SEM_PREFERENCIA ? profissionalUnicoId : it.profissionalId
+    };
+  });
+  // Quando duracoesFixas é fornecido (remarcação mantendo duração original), remove overrides de duração só nessa simulação.
+  const profsMotor = duracoesFixas
+    ? profsCandidatos.map(p => ({ ...p, overrides: {} }))
+    : profsCandidatos;
+
+  const r = combinar({
+    itens: itensMotor,
+    profissionais: profsMotor,
+    vinculos: cat.vinculos,
+    livresPor,
+    esperaMaxMin: 0,
+    inicioMinimoMin: data === lim.minimo.data ? lim.minimo.minuto : null,
+    maxOpcoes: MAX_OPCOES_PUBLICO * 3,
+    limiteAvaliacoes: LIMITE_AVALIACOES_PUBLICO,
+    minUtilMin: Math.min(...cat.servicosAtivos.map(sv => Number(sv.duracao_min) || 30).filter(n => n > 0), 30)
+  });
+
+  // Deduplica por horário de início (1 melhor combinação por botão HH:MM): 1 profissional > sequência > agenda mais leve > nome.
+  const profRealPorId = new Map(profsCandidatos.map(p => [p.id, p]));
+  const servRealPorId = new Map(itensResolvidos.map(it => [it.servico.id, it.servico]));
+  const porInicio = new Map();
+  for (const op of (r.opcoes || []).filter(o => o.esperaMin === 0)) {
+    const ini = minutesToTime(op.inicioMin);
+    const rankTipo = op.tipo === 'mesmo_profissional' ? 0 : 1;
+    const ocup = op.etapas.reduce((s, e) => s + (ocupacaoPorProf.get(e.profissional.id) || 0), 0);
+    const chaveNome = op.etapas.map(e => String(e.profissional.nome || '')).join('|');
+    const atual = porInicio.get(ini);
+    if (!atual || rankTipo < atual.rankTipo || (rankTipo === atual.rankTipo && (ocup < atual.ocup || (ocup === atual.ocup && chaveNome.localeCompare(atual.chaveNome, 'pt-BR') < 0)))) {
+      porInicio.set(ini, { op, rankTipo, ocup, chaveNome });
+    }
+  }
+
+  const opcoes = [...porInicio.values()]
+    .sort((a, b) => a.op.inicioMin - b.op.inicioMin)
+    .slice(0, MAX_OPCOES_PUBLICO)
+    .map(({ op }) => {
+      const etapasCalc = op.etapas.map(e => {
+        const servReal = servRealPorId.get(e.servico.id) || e.servico;
+        const profReal = profRealPorId.get(e.profissional.id) || e.profissional;
+        const precoCentavos = precosFixos && precosFixos.has(servReal.id) ? precosFixos.get(servReal.id) : precoDe(servReal, profReal);
+        return {
+          servico: servReal,
+          profissional: profReal,
+          horario: minutesToTime(e.inicioMin),
+          duracaoMin: e.duracaoMin,
+          precoCentavos
+        };
+      });
+      return ofertaVisitaPublica(cat, data, etapasCalc);
+    });
+
+  const motivo = opcoes.length ? null : 'Nenhum horário comporta todos os serviços neste dia. Tente outro dia ou remova um serviço.';
+  return { opcoes, lim, motivo };
+}
+
 function validarEntrada(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw dadosInvalidos();
   // Só os campos do formulário: empresaId, clienteId, status, permitirConflito,
@@ -384,6 +561,36 @@ function validarEntrada(body) {
   return { versaoOferta: body.versaoOferta, servicoId: servicoId.toLowerCase(), profissionalId: profissionalId.toLowerCase(), data, horario, nome: nomeLimpo, whatsapp: numero, website: (website || '').trim() };
 }
 
+function validarEntradaMulti(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw dadosInvalidos();
+  if (Object.keys(body).some(k => !CAMPOS_POST_MULTI.includes(k))) throw dadosInvalidos();
+  const { data, etapas, nome, whatsapp, consentimento, website } = body;
+  if (!dataValida(data)) throw dadosInvalidos();
+  if (!Array.isArray(etapas) || etapas.length < 1 || etapas.length > MAX_SERVICOS_PUBLICO) throw dadosInvalidos();
+  const vistos = new Set();
+  const normEtapas = etapas.map(e => {
+    if (!e || typeof e !== 'object' || Array.isArray(e)) throw dadosInvalidos();
+    if (Object.keys(e).some(k => !CAMPOS_ETAPA_POST.includes(k))) throw dadosInvalidos();
+    if (typeof e.servicoId !== 'string' || !UUID_RE.test(e.servicoId)) throw dadosInvalidos();
+    if (typeof e.profissionalId !== 'string' || !UUID_RE.test(e.profissionalId)) throw dadosInvalidos();
+    if (typeof e.horario !== 'string' || !HORA_RE.test(e.horario)) throw dadosInvalidos();
+    const sid = e.servicoId.toLowerCase();
+    if (vistos.has(sid)) throw dadosInvalidos();
+    vistos.add(sid);
+    return { servicoId: sid, profissionalId: e.profissionalId.toLowerCase(), horario: e.horario };
+  });
+  if (website !== undefined && typeof website !== 'string') throw dadosInvalidos();
+  const nomeLimpo = typeof nome === 'string' ? nome.normalize('NFC').replace(/\s+/g, ' ').trim() : '';
+  if (nomeLimpo.length < 2 || nomeLimpo.length > 80 || !NOME_RE.test(nomeLimpo)) {
+    throw erroPublico('NOME_INVALIDO', 422, 'Informe seu nome (2 a 80 letras).');
+  }
+  const numero = typeof whatsapp === 'string' && whatsapp.length <= 30 ? chaveNumero(normalizarWhatsapp(whatsapp)) : null;
+  if (!numero) throw erroPublico('WHATSAPP_INVALIDO', 422, 'Informe o WhatsApp com DDD (10 ou 11 dígitos).');
+  if (consentimento !== true) throw erroPublico('CONSENTIMENTO_OBRIGATORIO', 422, 'Confirme que leu o aviso de privacidade.');
+  if (body.versaoOferta !== undefined && (typeof body.versaoOferta !== 'string' || !/^[0-9a-f]{64}$/.test(body.versaoOferta))) throw dadosInvalidos();
+  return { versaoOferta: body.versaoOferta, data, etapas: normEtapas, nome: nomeLimpo, whatsapp: numero, website: (website || '').trim() };
+}
+
 // Cliente pelo número normalizado dos dois lados (clientes.whatsapp é texto livre).
 // O nome cadastrado nunca é alterado nem devolvido.
 function clientesDoNumero(clientes, numero) {
@@ -392,6 +599,12 @@ function clientesDoNumero(clientes, numero) {
     .filter(c => c.ativo !== false)
     .sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
   return { algum: doNumero.length > 0, ativos };
+}
+
+function visitasFuturasIds(historico, lim) {
+  const ativos = historico.filter(a => STATUS_FUTUROS.includes(a.status) &&
+    (String(a.data) > lim.agora.data || (String(a.data) === lim.agora.data && timeToMinutes(a.horario) >= lim.agora.minuto)));
+  return [...new Set(ativos.map(a => a.grupo_id || a.id))];
 }
 
 async function gravar(repo, cat, ctx) {
@@ -413,8 +626,7 @@ async function gravar(repo, cat, ctx) {
     // Todos os cadastros ativos do número contam (RT-03): com dois cadastros, olhar só
     // o mais antigo deixava o outro furar o limite de futuros e a régua.
     const historico = (await Promise.all(ativos.map(c => repo.list('agendamentos', { empresa_id: repo.empresaId, cliente_id: c.id })))).flat();
-    const futuros = historico.filter(a => STATUS_FUTUROS.includes(a.status) &&
-      (String(a.data) > lim.agora.data || (String(a.data) === lim.agora.data && timeToMinutes(a.horario) >= lim.agora.minuto)));
+    const futuros = visitasFuturasIds(historico, lim);
     if (futuros.length >= cat.cfg.maxFuturos) throw agendamentoOnlineRecusado();
     // Intervalo mínimo no mesmo serviço (D-049): recusa sem dizer a data do outro horário (quem
     // digita um número não pode descobrir a agenda de quem é dono dele).
@@ -478,6 +690,74 @@ async function gravar(repo, cat, ctx) {
   return agendamento;
 }
 
+// Gravação atômica de visita multisserviço (031, D-115): falha fechada se a 031 não estiver no banco.
+async function gravarGrupo(repo, cat, ctx) {
+  const { entrada, etapasCalculadas, lim, req } = ctx;
+  const agoraIso = relogio().toISOString();
+
+  const inicioDoDia = instanteLocal(lim.agora.data, '00:00', env.APP_TIMEZONE).toISOString();
+  const hoje = await repo.contarDesde('agendamento_eventos', { empresa_id: repo.empresaId, tipo: TIPO_EVENTO }, 'created_at', inicioDoDia);
+  if (hoje >= num(env.PUBLIC_BOOKING_TETO_DIARIO, 50)) throw agendamentoOnlineRecusado();
+
+  const { algum, ativos } = clientesDoNumero(await repo.list('clientes', { empresa_id: repo.empresaId }), entrada.whatsapp);
+  if (algum && !ativos.length) throw agendamentoOnlineRecusado();
+  const cliente = ativos[0] || null;
+  const dedup = !cliente ? 'novo' : ativos.length > 1 ? 'ambiguo' : 'existente';
+  let regua = 'ok';
+  if (cliente) {
+    const historico = (await Promise.all(ativos.map(c => repo.list('agendamentos', { empresa_id: repo.empresaId, cliente_id: c.id })))).flat();
+    if (visitasFuturasIds(historico, lim).length >= cat.cfg.maxFuturos) throw agendamentoOnlineRecusado();
+    for (const e of etapasCalculadas) {
+      if (violaIntervaloOnline({ empresa: cat.empresa, servicoId: e.servico.id, data: entrada.data, historico })) {
+        throw agendamentoOnlineRecusado();
+      }
+    }
+    regua = computeReguaFaltas(historico, {
+      alerta: cat.empresa.regua_alerta_faltas ?? 2, sinal: cat.empresa.regua_sinal_faltas ?? 3
+    }, lim.agora.data).nivel;
+    if (regua === 'exigir_sinal') throw agendamentoOnlineRecusado();
+  }
+
+  const etapasBanco = etapasCalculadas.map(e => ({
+    servico_id: e.servico.id,
+    profissional_id: e.profissional.id,
+    horario: e.horario,
+    duracao_min: e.duracaoMin,
+    valor_centavos: e.precoCentavos
+  }));
+  const clienteNovo = { nome: entrada.nome, observacoes: 'Cadastro pelo link de agendamento online' };
+  const payloadEvento = {
+    origem: 'link_publico',
+    slug: req.publicBooking.slug,
+    versao_aviso_privacidade: cat.aviso.versao,
+    aviso_hash: cat.aviso.hash,
+    fonte_link: req.publicBooking.fonte,
+    consentimento_em: agoraIso,
+    ip_truncado: ipTruncado(req.ip),
+    dedup,
+    regua
+  };
+  let viaBanco;
+  try {
+    viaBanco = await repo.criarAtendimentoPublico({
+      numero: entrada.whatsapp,
+      clienteId: cliente ? cliente.id : null,
+      clienteNovo,
+      data: entrada.data,
+      etapas: etapasBanco,
+      dispVersao: cat.dispVersao !== null && cat.dispVersao !== undefined ? cat.dispVersao : null,
+      evento: { tipo: TIPO_EVENTO, created_at: agoraIso, payload: payloadEvento }
+    });
+  } catch (err) {
+    if (err && (err.code === 'SCHEDULE_CONFLICT' || err.code === 'ESCALA_MUDOU' || err.statusCode === 409)) throw horarioOcupado();
+    throw err;
+  }
+  if (!viaBanco) {
+    throw erroPublico('INDISPONIVEL_AGORA', 503, 'Agendamento de múltiplos serviços indisponível no momento. Tente novamente em instantes.');
+  }
+  return viaBanco;
+}
+
 // ---------------------------------------------------------------------------
 // Nada daqui vai para cache. Desligado (slug fora do banco e da env) é 404 na resolução do
 // salão, depois do limite por IP e antes de ler qualquer dado do salão.
@@ -488,6 +768,7 @@ router.use((req, res, next) => {
 // O corpo só é lido depois que o slug resolve um salão ligado: slug desconhecido nem chega
 // ao parser (a sonda do smoke usa isso para saber se um salão está ligado).
 const lerCorpo = express.json({ limit: '10kb' });
+const lerCorpoOpcoes = express.json({ limit: '4kb' });
 const resolverAntes = (req, res, next) => resolverSalao(req).then(repo => { req.repoPublico = repo; next(); }, next);
 
 router.get('/agendar/:slug', limitarPorIp('get'), async (req, res, next) => {
@@ -524,7 +805,8 @@ router.get('/agendar/:slug', limitarPorIp('get'), async (req, res, next) => {
           ultimoDia: lim.ultimoDia,
           antecedenciaMin: cat.cfg.antecedenciaMin,
           janelaDias: lim.janelaDias,
-          cancelamentoPrazoMin: cat.cfg.cancelamentoPrazoMin
+          cancelamentoPrazoMin: cat.cfg.cancelamentoPrazoMin,
+          maxServicos: MAX_SERVICOS_PUBLICO
         },
         aviso: { versao: cat.aviso.versao, controlador: cat.aviso.controlador }
       }
@@ -546,9 +828,95 @@ router.get('/agendar/:slug/slots', limitarPorIp('get'), async (req, res, next) =
   } catch (err) { next(err); }
 });
 
+// Consulta somente leitura de combinações para 1..4 serviços sem espera (D-115).
+router.post('/agendar/:slug/opcoes', limitarPorIp('get'), resolverAntes, lerCorpoOpcoes, async (req, res, next) => {
+  try {
+    const repo = req.repoPublico;
+    const entrada = validarEntradaOpcoes(req.body);
+    const cat = await carregarCatalogo(repo);
+    const lim = limitesDoMomento(cat.cfg);
+    const { opcoes, motivo } = await combinacoesPublicas(repo, cat, entrada, lim);
+    res.json({ ok: true, data: { data: entrada.data, opcoes, motivo } });
+  } catch (err) { next(err); }
+});
+
 router.post('/agendar/:slug', limitarPorIp('post'), resolverAntes, lerCorpo, async (req, res, next) => {
   try {
     const repo = req.repoPublico;
+    // Fluxo multisserviço (D-115, migration 031): quando vem `etapas[]` em vez de `servicoId`.
+    if (req.body && typeof req.body === 'object' && !Array.isArray(req.body) && Object.prototype.hasOwnProperty.call(req.body, 'etapas')) {
+      const entrada = validarEntradaMulti(req.body);
+      if (excedeu(`numero|${repo.empresaId}|${entrada.whatsapp}`, num(env.PUBLIC_BOOKING_RATE_POST_NUMERO_MAX, 5), 3600e3)) {
+        throw muitasTentativas();
+      }
+      const cat = await carregarCatalogo(repo);
+      const limSalao = limitesDoMomento(cat.cfg);
+      const ofertasPorId = new Map(cat.ofertas.map(o => [o.servico.id, o]));
+      const habilitado = habilitadoPor(cat.vinculos);
+      const etapasCalculadas = entrada.etapas.map(e => {
+        const oferta = ofertasPorId.get(e.servicoId);
+        if (!oferta) throw indisponivel();
+        const profissional = oferta.profissionais.find(p => p.id === e.profissionalId);
+        if (!profissional || !habilitado(profissional.id, oferta.servico.id)) throw indisponivel();
+        const duracaoMin = duracaoDe(oferta.servico, profissional);
+        return {
+          servico: oferta.servico,
+          profissional,
+          horario: e.horario,
+          duracaoMin,
+          precoCentavos: precoDe(oferta.servico, profissional)
+        };
+      });
+      const lim = limiteDaVisita(cat, etapasCalculadas.map(e => e.servico), limSalao);
+      const oferta = ofertaVisitaPublica(cat, entrada.data, etapasCalculadas);
+      const nomeServicos = etapasCalculadas.map(e => e.servico.nome).join(' + ');
+      const nomeProfs = [...new Set(etapasCalculadas.map(e => primeiroNome(e.profissional.nome)))].join(', ');
+      const resumoResp = {
+        cancelamentoPrazoMin: oferta.cancelamentoPrazoMin,
+        data: entrada.data,
+        horario: oferta.inicio,
+        fim: oferta.fim,
+        duracaoTotalMin: oferta.duracaoTotalMin,
+        servico: nomeServicos,
+        profissional: nomeProfs,
+        etapas: oferta.etapas
+      };
+      // Honeypot preenchido (robô): finge sucesso e não grava nada.
+      if (entrada.website) {
+        return res.status(201).json({ ok: true, data: { ...resumoResp, link: gerarToken(), calendario: calendarioDe(cat.empresa, resumoResp, oferta.duracaoTotalMin) } });
+      }
+      if (entrada.data < lim.minimo.data || entrada.data > lim.ultimoDia) throw horarioIndisponivel();
+      const agendamentosDia = await repo.list('agendamentos', { empresa_id: repo.empresaId, data: entrada.data });
+      const livresPor = new Map();
+      for (const e of etapasCalculadas) {
+        if (!livresPor.has(e.profissional.id)) {
+          livresPor.set(e.profissional.id, livresDoProfissional({ profissional: e.profissional, empresa: cat.empresa, data: entrada.data, agendamentos: agendamentosDia }));
+        }
+      }
+      const problemas = validarEtapas({
+        etapas: etapasCalculadas.map(e => ({ profissionalId: e.profissional.id, inicioMin: timeToMinutes(e.horario), duracaoMin: e.duracaoMin })),
+        livresPor,
+        esperaMaxMin: 0,
+        inicioMinimoMin: entrada.data === lim.minimo.data ? lim.minimo.minuto : null
+      });
+      if (problemas.length) throw horarioIndisponivel();
+      if (entrada.versaoOferta && oferta.versaoOferta !== entrada.versaoOferta) {
+        throw erroPublico('OFERTA_ALTERADA', 409, 'As condições mudaram. Revise o horário antes de confirmar.');
+      }
+      const gravado = await comTrava(`${repo.empresaId}|${entrada.whatsapp}`, () => gravarGrupo(repo, cat, { entrada, etapasCalculadas, lim, req }));
+      const primeiroAg = gravado.agendamentos[0] || { id: gravado.primeiroAgendamentoId, data: entrada.data, horario: oferta.inicio };
+      let link = null;
+      try {
+        link = await criarAcesso(repo, primeiroAg, { timeZone: env.APP_TIMEZONE, agora: relogio() });
+      } catch (err) {
+        console.error('[agendar] link pessoal não criado:', erroParaLog(err));
+      }
+      return res.status(201).json({
+        ok: true,
+        data: { ...resumoResp, grupoId: gravado.grupoId, link, calendario: calendarioDe(cat.empresa, resumoResp, oferta.duracaoTotalMin) }
+      });
+    }
+
     const entrada = validarEntrada(req.body);
     if (excedeu(`numero|${repo.empresaId}|${entrada.whatsapp}`, num(env.PUBLIC_BOOKING_RATE_POST_NUMERO_MAX, 5), 3600e3)) {
       throw muitasTentativas();
@@ -630,27 +998,42 @@ async function contextoDoAcesso(req, extras) {
   const repo = new SupabaseRepository(String(acesso.empresa_id));
   const ag = await repo.getByIdScoped('agendamentos', acesso.agendamento_id);
   if (!ag) throw linkInvalido();
-  const [empresas, servicos, profissionais] = await Promise.all([
+  const [empresas, servicos, profissionais, doGrupoRaw] = await Promise.all([
     repo.list('empresas', { id: repo.empresaId }),
     repo.list('servicos', { empresa_id: repo.empresaId }),
-    repo.list('profissionais', { empresa_id: repo.empresaId })
+    repo.list('profissionais', { empresa_id: repo.empresaId }),
+    ag.grupo_id ? repo.list('agendamentos', { empresa_id: repo.empresaId, grupo_id: ag.grupo_id }) : Promise.resolve([])
   ]);
   const empresa = empresas[0] || {};
-  const servico = servicos.find(x => x.id === ag.servico_id) || null;
-  const profissional = profissionais.find(x => x.id === ag.profissional_id) || null;
+  const doGrupo = (doGrupoRaw || []).sort((a, b) => (Number(a.grupo_seq) || 0) - (Number(b.grupo_seq) || 0) || String(a.horario).localeCompare(String(b.horario)));
+  const etapasAg = doGrupo.length > 1 ? doGrupo : [ag];
+  const ehGrupo = Boolean(ag.grupo_id && etapasAg.length > 1);
+  const primeira = etapasAg[0];
+  const servico = servicos.find(x => x.id === primeira.servico_id) || null;
+  const profissional = profissionais.find(x => x.id === primeira.profissional_id) || null;
+  const etapasDetalhes = etapasAg.map(e => ({
+    ag: e,
+    servico: servicos.find(x => x.id === e.servico_id) || null,
+    profissional: profissionais.find(x => x.id === e.profissional_id) || null
+  }));
   const cfg = configOnline(empresa);
-  const inicio = instanteLocal(ag.data, hhmm(ag.horario), env.APP_TIMEZONE);
-  const prazoMin = prazoCancelamentoMin(empresa, servico); // D-049: o do serviço ou o do salão
+  const inicio = instanteLocal(primeira.data, hhmm(primeira.horario), env.APP_TIMEZONE);
+  const prazoMin = ehGrupo
+    ? Math.max(...etapasDetalhes.map(d => prazoCancelamentoMin(empresa, d.servico)))
+    : prazoCancelamentoMin(empresa, servico); // D-049: o do serviço ou o do salão
   const limite = new Date(inicio.getTime() - prazoMin * 60e3);
-  const ativo = STATUS_ATIVOS.includes(ag.status);
+  const ativo = ehGrupo ? etapasAg.every(e => STATUS_ATIVOS.includes(e.status)) : STATUS_ATIVOS.includes(ag.status);
+  const todosAgendado = ehGrupo ? etapasAg.every(e => e.status === 'agendado') : ag.status === 'agendado';
   const antesDoPrazo = agora.getTime() < limite.getTime();
-  const remarcavel = !!(servico && servico.ativo !== false && profissional && profissional.ativo !== false);
+  const remarcavel = ehGrupo
+    ? etapasDetalhes.every(d => !!(d.servico && d.servico.ativo !== false && d.profissional && d.profissional.ativo !== false))
+    : !!(servico && servico.ativo !== false && profissional && profissional.ativo !== false);
   const pode = {
-    confirmar: ag.status === 'agendado' && agora.getTime() < inicio.getTime(),
+    confirmar: todosAgendado && agora.getTime() < inicio.getTime(),
     cancelar: ativo && antesDoPrazo,
     remarcar: ativo && antesDoPrazo && empresa.online_ativo === true && remarcavel && (Number(acesso.remarcacoes) || 0) < MAX_REMARCACOES
   };
-  return { repo, acesso, ag, agora, empresa, servico, profissional, cfg, prazoMin, inicio, limite, pode };
+  return { repo, acesso, ag: primeira, etapasAg, etapasDetalhes, ehGrupo, agora, empresa, servico, profissional, cfg, prazoMin, inicio, limite, pode };
 }
 
 // Push (C5): disponível quando as chaves VAPID estão no servidor e o salão não desligou.
@@ -659,14 +1042,26 @@ const MAX_PUSH_POR_LINK = 5;
 const hashEndpoint = endpoint => crypto.createHash('sha256').update(String(endpoint)).digest('hex');
 
 function visao(c) {
-  const servicoNome = (c.servico && c.servico.nome) || 'Serviço';
-  const duracaoMin = Number(c.ag.duracao_min) || 30;
-  return {
+  const servicoNome = c.ehGrupo
+    ? c.etapasDetalhes.map(d => (d.servico && d.servico.nome) || 'Serviço').join(' + ')
+    : (c.servico && c.servico.nome) || 'Serviço';
+  const duracaoMin = c.ehGrupo
+    ? c.etapasAg.reduce((s, e) => s + (Number(e.duracao_min) || 30), 0)
+    : Number(c.ag.duracao_min) || 30;
+  const profNome = c.ehGrupo
+    ? [...new Set(c.etapasDetalhes.map(d => primeiroNome(d.profissional && d.profissional.nome)).filter(Boolean))].join(', ')
+    : primeiroNome(c.profissional && c.profissional.nome);
+  const precoCentavos = c.cfg.mostrarPreco
+    ? (c.ehGrupo ? c.etapasAg.reduce((s, e) => s + (Number(e.valor_centavos) || 0), 0) : Number(c.ag.valor_centavos) || 0)
+    : null;
+  const statusAg = c.ehGrupo && c.etapasAg.some(e => ['aguardando', 'em_atendimento'].includes(e.status))
+    ? 'em_atendimento'
+    : (ROTULO_STATUS[c.ag.status] || 'outro');
+  const out = {
     salao: { nome: c.empresa.nome || '', whatsapp: normalizarWhatsapp(c.empresa.whatsapp) || null },
     agendamento: {
       data: String(c.ag.data), horario: hhmm(c.ag.horario), duracaoMin, servico: servicoNome,
-      profissional: primeiroNome(c.profissional && c.profissional.nome), status: ROTULO_STATUS[c.ag.status] || 'outro',
-      precoCentavos: c.cfg.mostrarPreco ? Number(c.ag.valor_centavos) || 0 : null
+      profissional: profNome, status: statusAg, precoCentavos
     },
     prazo: { cancelamentoPrazoMin: c.prazoMin, limiteIso: c.limite.toISOString() },
     remarcacoesRestantes: Math.max(0, MAX_REMARCACOES - (Number(c.acesso.remarcacoes) || 0)),
@@ -674,6 +1069,22 @@ function visao(c) {
     push: { disponivel: canalPush().ativo() && c.empresa.lembretes_push_ativo !== false && ['agendado', 'confirmado'].includes(c.ag.status), chavePublica: canalPush().chavePublica() },
     calendario: calendarioDe(c.empresa, { data: String(c.ag.data), horario: hhmm(c.ag.horario), servico: servicoNome }, duracaoMin)
   };
+  if (c.ehGrupo) {
+    out.etapas = c.etapasDetalhes.map(d => {
+      const h = hhmm(d.ag.horario);
+      const dur = Number(d.ag.duracao_min) || 30;
+      return {
+        servico: (d.servico && d.servico.nome) || 'Serviço',
+        profissional: primeiroNome(d.profissional && d.profissional.nome),
+        horario: h,
+        fim: minutesToTime(timeToMinutes(h) + dur),
+        duracaoMin: dur,
+        precoCentavos: c.cfg.mostrarPreco ? Number(d.ag.valor_centavos) || 0 : null,
+        status: ROTULO_STATUS[d.ag.status] || 'outro'
+      };
+    });
+  }
+  return out;
 }
 
 const rotaLink = (caminho, fn) => router.post(`/meu-agendamento${caminho}`, limitarPorIp('link'), lerCorpo, async (req, res, next) => {
@@ -686,7 +1097,21 @@ rotaLink('', async (req, res) => {
 
 rotaLink('/confirmar', async (req, res) => {
   const c = await contextoDoAcesso(req);
-  if (!c.pode.confirmar) throw c.ag.status === 'confirmado' ? agendamentoMudou() : foraDoPrazo();
+  if (!c.pode.confirmar) {
+    const todosConfirmados = c.etapasAg.every(e => e.status === 'confirmado');
+    throw todosConfirmados || !c.etapasAg.every(e => e.status === 'agendado') ? agendamentoMudou() : foraDoPrazo();
+  }
+  if (c.ehGrupo) {
+    try {
+      const r = await c.repo.atualizarStatusGrupo({ grupoId: c.ag.grupo_id, deStatus: ['agendado'], paraStatus: 'confirmado', updatedBy: null });
+      if (!r) throw erroPublico('INDISPONIVEL_AGORA', 503, 'Não foi possível confirmar agora.');
+    } catch (err) {
+      if (err && err.code === 'AGENDAMENTO_MUDOU') throw agendamentoMudou();
+      throw err;
+    }
+    await registrarEventoAgenda(c.repo, AUTOR_CLIENTE, { agendamentoId: c.ag.id, tipo: 'status', de: 'agendado', para: 'confirmado', origem: 'link_cliente', extra: { grupo_id: c.ag.grupo_id, etapas_count: c.etapasAg.length } });
+    return res.json({ ok: true, data: visao(await contextoDoAcesso(req)) });
+  }
   const agoraIso = c.agora.toISOString();
   const r = await c.repo.atualizarStatusAgendamentoSe(c.ag.id, ['agendado'], { status: 'confirmado', updated_at: agoraIso, updated_by: null });
   if (!r) throw agendamentoMudou();
@@ -696,9 +1121,23 @@ rotaLink('/confirmar', async (req, res) => {
 
 rotaLink('/cancelar', async (req, res) => {
   const c = await contextoDoAcesso(req);
-  if (!c.pode.cancelar) throw STATUS_ATIVOS.includes(c.ag.status) ? foraDoPrazo() : agendamentoMudou();
-  const agoraIso = c.agora.toISOString();
+  if (!c.pode.cancelar) {
+    const todosAtivos = c.etapasAg.every(e => STATUS_ATIVOS.includes(e.status));
+    throw todosAtivos ? foraDoPrazo() : agendamentoMudou();
+  }
   const de = c.ag.status;
+  if (c.ehGrupo) {
+    try {
+      const r = await c.repo.atualizarStatusGrupo({ grupoId: c.ag.grupo_id, deStatus: STATUS_ATIVOS, paraStatus: 'cancelado', updatedBy: null });
+      if (!r) throw erroPublico('INDISPONIVEL_AGORA', 503, 'Não foi possível cancelar agora.');
+    } catch (err) {
+      if (err && err.code === 'AGENDAMENTO_MUDOU') throw agendamentoMudou();
+      throw err;
+    }
+    await registrarEventoAgenda(c.repo, AUTOR_CLIENTE, { agendamentoId: c.ag.id, tipo: 'status', de, para: 'cancelado', origem: 'link_cliente', extra: { grupo_id: c.ag.grupo_id, etapas_count: c.etapasAg.length } });
+    return res.json({ ok: true, data: visao(await contextoDoAcesso(req)) });
+  }
+  const agoraIso = c.agora.toISOString();
   const r = await c.repo.atualizarStatusAgendamentoSe(c.ag.id, STATUS_ATIVOS, { status: 'cancelado', cancelled_by: null, updated_at: agoraIso, updated_by: null });
   if (!r) throw agendamentoMudou();
   await registrarEventoAgenda(c.repo, AUTOR_CLIENTE, { agendamentoId: c.ag.id, tipo: 'status', de, para: 'cancelado', origem: 'link_cliente' });
@@ -752,6 +1191,23 @@ async function slotsDaRemarcacao(c, data) {
   if (!dataValida(data)) throw dadosInvalidos();
   if (!c.pode.remarcar) throw foraDoPrazo();
   const cat = await carregarCatalogo(c.repo);
+  if (c.ehGrupo) {
+    const itens = c.etapasAg.map(e => ({ servicoId: e.servico_id, profissionalId: e.profissional_id }));
+    const duracoesFixas = new Map(c.etapasAg.map(e => [e.servico_id, Number(e.duracao_min) || 30]));
+    const precosFixos = new Map(c.etapasAg.map(e => [e.servico_id, Number(e.valor_centavos) || 0]));
+    let r;
+    try {
+      r = await combinacoesPublicas(c.repo, cat, {
+        data, itens, profissionalUnicoId: SEM_PREFERENCIA,
+        ignorarIds: c.etapasAg.map(e => e.id), duracoesFixas, precosFixos
+      }, limitesDoMomento(cat.cfg));
+    } catch (err) {
+      if (err && err.code === 'INDISPONIVEL') throw foraDoPrazo();
+      throw err;
+    }
+    const opcoes = r.opcoes.filter(o => !(data === String(c.ag.data) && o.inicio === hhmm(c.ag.horario)));
+    return { slots: opcoes.map(o => o.inicio), opcoes, lim: r.lim, dispVersao: cat.dispVersao };
+  }
   const oferta = cat.ofertas.find(o => o.servico.id === c.ag.servico_id);
   const profissional = oferta && oferta.profissionais.find(p => p.id === c.ag.profissional_id);
   if (!profissional) throw foraDoPrazo();
@@ -764,15 +1220,52 @@ async function slotsDaRemarcacao(c, data) {
 
 rotaLink('/horarios', async (req, res) => {
   const c = await contextoDoAcesso(req, ['data']);
-  const { slots, lim } = await slotsDaRemarcacao(c, req.body.data);
-  res.json({ ok: true, data: { data: req.body.data, slots, primeiroDia: lim.minimo.data, ultimoDia: lim.ultimoDia } });
+  const { slots, opcoes, lim } = await slotsDaRemarcacao(c, req.body.data);
+  res.json({ ok: true, data: { data: req.body.data, slots, ...(opcoes ? { opcoes } : {}), primeiroDia: lim.minimo.data, ultimoDia: lim.ultimoDia } });
 });
 
 rotaLink('/remarcar', async (req, res) => {
-  const c = await contextoDoAcesso(req, ['data', 'horario']);
-  const { data, horario } = req.body;
+  const c = await contextoDoAcesso(req, ['data', 'horario', 'etapas', 'versaoOferta']);
+  const { data, horario, versaoOferta } = req.body;
   if (typeof horario !== 'string' || !HORA_RE.test(horario)) throw dadosInvalidos();
-  const { slots, dispVersao } = await slotsDaRemarcacao(c, data);
+  if (versaoOferta !== undefined && (typeof versaoOferta !== 'string' || !/^[0-9a-f]{64}$/.test(versaoOferta))) throw dadosInvalidos();
+  const { slots, opcoes, dispVersao } = await slotsDaRemarcacao(c, data);
+  if (c.ehGrupo) {
+    const escolhida = (opcoes || []).find(o => o.inicio === horario);
+    if (!escolhida) throw horarioIndisponivel();
+    if (versaoOferta && escolhida.versaoOferta !== versaoOferta) {
+      throw erroPublico('OFERTA_ALTERADA', 409, 'As condições mudaram. Revise o horário antes de confirmar.');
+    }
+    const precoPorServ = new Map(c.etapasAg.map(e => [e.servico_id, Number(e.valor_centavos) || 0]));
+    const etapasBanco = escolhida.etapas.map(e => ({
+      servico_id: e.servicoId,
+      profissional_id: e.profissionalId,
+      horario: e.horario,
+      duracao_min: e.duracaoMin,
+      valor_centavos: precoPorServ.get(e.servicoId) ?? 0
+    }));
+    const novoExpiraEm = new Date(instanteLocal(data, escolhida.inicio, env.APP_TIMEZONE).getTime() + 24 * 3600e3).toISOString();
+    let feito;
+    try {
+      feito = await c.repo.remarcarGrupo({
+        grupoId: c.ag.grupo_id,
+        deStatus: STATUS_ATIVOS,
+        data,
+        etapas: etapasBanco,
+        dispVersao: dispVersao !== null && dispVersao !== undefined ? dispVersao : null,
+        novoExpiraEm,
+        createdBy: null
+      });
+    } catch (err) {
+      if (err && err.code === 'AGENDAMENTO_MUDOU') throw agendamentoMudou();
+      if (err && (err.code === 'SCHEDULE_CONFLICT' || err.code === 'ESCALA_MUDOU' || err.statusCode === 409)) throw horarioOcupado();
+      throw err;
+    }
+    if (!feito) throw erroPublico('INDISPONIVEL_AGORA', 503, 'Não foi possível remarcar agora.');
+    await registrarEventoAgenda(c.repo, AUTOR_CLIENTE, { agendamentoId: c.ag.id, tipo: 'reagendado', de: c.ag.status, para: 'reagendado', origem: 'link_cliente', extra: { grupo_id: c.ag.grupo_id, reagendado_para: feito.primeiroAgendamentoId, novo_grupo_id: feito.grupoId } });
+    await registrarEventoAgenda(c.repo, AUTOR_CLIENTE, { agendamentoId: feito.primeiroAgendamentoId, tipo: 'reagendado', de: null, para: 'agendado', origem: 'link_cliente', extra: { grupo_id: feito.grupoId, reagendado_de: c.ag.id } });
+    return res.json({ ok: true, data: visao(await contextoDoAcesso(req, ['data', 'horario', 'etapas', 'versaoOferta'])) });
+  }
   if (!slots.includes(horario)) throw horarioIndisponivel();
   const dados = {
     cliente_id: c.ag.cliente_id, servico_id: c.ag.servico_id, profissional_id: c.ag.profissional_id,
@@ -802,7 +1295,7 @@ rotaLink('/remarcar', async (req, res) => {
   await moverAcessos(c.repo, c.ag.id, novo, { timeZone: env.APP_TIMEZONE, contarRemarcacao: true, agora: c.agora });
   await registrarEventoAgenda(c.repo, AUTOR_CLIENTE, { agendamentoId: c.ag.id, tipo: 'reagendado', de: c.ag.status, para: 'reagendado', origem: 'link_cliente', extra: { reagendado_para: novo.id } });
   await registrarEventoAgenda(c.repo, AUTOR_CLIENTE, { agendamentoId: novo.id, tipo: 'reagendado', de: null, para: 'agendado', origem: 'link_cliente', extra: { reagendado_de: c.ag.id } });
-  res.json({ ok: true, data: visao(await contextoDoAcesso(req, ['data', 'horario'])) });
+  res.json({ ok: true, data: visao(await contextoDoAcesso(req, ['data', 'horario', 'etapas', 'versaoOferta'])) });
 });
 
 // Qualquer outro caminho sob /api/public: mesmo 404 (não cai no requireAuth).
@@ -818,4 +1311,4 @@ router.use((err, req, res, next) => {
   res.status(500).json({ ok: false, error: { code: 'INDISPONIVEL_AGORA', message: 'Não foi possível concluir agora. Tente de novo em instantes.' } });
 });
 
-module.exports = { MAX_REMARCACOES, MAX_PUSH_POR_LINK, publicBookingRouter: router, resetRateLimitPublico, limparCacheSlug, linksDaEnv: linksPublicos, configOnline, SLUG_RE, setRelogioParaTestes, ipTruncado, chaveNumero, erroParaLog, TIPO_EVENTO };
+module.exports = { MAX_REMARCACOES, MAX_PUSH_POR_LINK, MAX_SERVICOS_PUBLICO, LIMITE_AVALIACOES_PUBLICO, ofertaVisitaPublica, publicBookingRouter: router, resetRateLimitPublico, limparCacheSlug, linksDaEnv: linksPublicos, configOnline, SLUG_RE, setRelogioParaTestes, ipTruncado, chaveNumero, erroParaLog, TIPO_EVENTO };
