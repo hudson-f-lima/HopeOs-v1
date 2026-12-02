@@ -1,6 +1,6 @@
 # KortexOS / HOPE OS — Índice documental
 
-Este arquivo é só índice. O estado operacional está em [`PROJECT_STATE.md`](PROJECT_STATE.md). Atualizado em 2026-12-01.
+Este arquivo é só índice. O estado operacional está em [`PROJECT_STATE.md`](PROJECT_STATE.md). Atualizado em 2026-12-02.
 
 ## 1. Comece por aqui (ordem de leitura)
 1. [`../AGENTS.md`](../AGENTS.md): regras permanentes para agentes (bloqueios, classificação de achados, formato de entrega).
@@ -37,12 +37,13 @@ Este arquivo é só índice. O estado operacional está em [`PROJECT_STATE.md`](
 ## 5. Planejamento e análises
 SQL dentro destes documentos é **DRAFT ONLY**: o schema real está em `supabase/migrations/`. O status de cada um está no cabeçalho do próprio documento.
 
-| Documento | Situação em 2026-12-01 |
+| Documento | Situação em 2026-12-02 |
 |---|---|
+| [`planning/GRUPO_A_ONDAS_2_E_3_DRAFT.md`](planning/GRUPO_A_ONDAS_2_E_3_DRAFT.md) | **`DRAFT ONLY` (`BLOQUEADO`)** — Desenho técnico das Ondas 2 (`032`: clientes LGPD + `aniversario date` + fix trigger `auth.users` + `doctor.js`) e 3 (`033`: D-096 ocupação + 18 índices de FKs quentes P2). Sem SQL executável; aguarda autorização formal. |
 | [`planning/M26_BASELINE.md`](planning/M26_BASELINE.md) | Inventário de origem, mapa dos 52 engines por domínio, migrations e riscos da M26. |
 | [`planning/M26_MONOREPO_ONDAS_00_01.md`](planning/M26_MONOREPO_ONDAS_00_01.md) | Plano de implementação e critérios de aceite da fundação reproduzível e da transição modular dos apps (D-112). |
 | [`planning/APP_CLIENTE_ARQUITETURA.md`](planning/APP_CLIENTE_ARQUITETURA.md) | Proposta de produto de 25/11, revisada em 01/12 (D-111): organograma, contratos e protótipo simulado; integrações futuras não implementadas nem habilitadas por este documento |
-| [`planning/APP_CLIENTE_MULTISERVICO_DRAFT.md`](planning/APP_CLIENTE_MULTISERVICO_DRAFT.md) | Desenho técnico aprovado na **D-115** (01/12): múltiplos serviços no App Cliente reusando `AtendimentoEngine` + `grupo_id` (`019`), zero tabela nova, 3 RPCs na migration **`031`** |
+| [`planning/APP_CLIENTE_MULTISERVICO_DRAFT.md`](planning/APP_CLIENTE_MULTISERVICO_DRAFT.md) | Desenho técnico aprovado na **D-115** (01/12): múltiplos serviços no App Cliente reusando `AtendimentoEngine` + `grupo_id` (`019`), zero tabela nova, 3 RPCs na migration **`031`** (em produção) |
 | [`planning/kortex6-p0/P0_INVENTARIO.md`](planning/kortex6-p0/P0_INVENTARIO.md) | KortexOS 6.0, fase P0 (29/11): baseline, inventário com evidência, 119 testes de caracterização, decisões bloqueantes do dono e roadmap reavaliado. **Roadmap itens 0 a 7 entregues (D-100 a D-109, 01/12)**; o inventário guarda o que cada decisão deixou de fora |
 | [`planning/PAINEL_RADAR_PACE_ANALISE.md`](planning/PAINEL_RADAR_PACE_ANALISE.md) | Painel por intenção e referências "Radar & Pace" (29/11): situação real, Red Team e especificação aprovada das D-089 a D-095 (implementadas) |
 | [`planning/AGENDA_CARDS_ETAPA4.md`](planning/AGENDA_CARDS_ETAPA4.md) | Cards etapa 4 (26/11): legenda, estrelas, "$" do pago, alças de cima e de baixo, passo do arraste; ideias de baixo esforço cognitivo; decisões do dono pendentes |
