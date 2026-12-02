@@ -601,10 +601,10 @@ function clientesDoNumero(clientes, numero) {
   return { algum: doNumero.length > 0, ativos };
 }
 
-function contarVisitasFuturas(historico, lim) {
-  const futuros = historico.filter(a => STATUS_FUTUROS.includes(a.status) &&
+function visitasFuturasIds(historico, lim) {
+  const ativos = historico.filter(a => STATUS_FUTUROS.includes(a.status) &&
     (String(a.data) > lim.agora.data || (String(a.data) === lim.agora.data && timeToMinutes(a.horario) >= lim.agora.minuto)));
-  return new Set(futuros.map(a => a.grupo_id || a.id)).size;
+  return [...new Set(ativos.map(a => a.grupo_id || a.id))];
 }
 
 async function gravar(repo, cat, ctx) {
@@ -626,7 +626,8 @@ async function gravar(repo, cat, ctx) {
     // Todos os cadastros ativos do número contam (RT-03): com dois cadastros, olhar só
     // o mais antigo deixava o outro furar o limite de futuros e a régua.
     const historico = (await Promise.all(ativos.map(c => repo.list('agendamentos', { empresa_id: repo.empresaId, cliente_id: c.id })))).flat();
-    if (contarVisitasFuturas(historico, lim) >= cat.cfg.maxFuturos) throw agendamentoOnlineRecusado();
+    const futuros = visitasFuturasIds(historico, lim);
+    if (futuros.length >= cat.cfg.maxFuturos) throw agendamentoOnlineRecusado();
     // Intervalo mínimo no mesmo serviço (D-049): recusa sem dizer a data do outro horário (quem
     // digita um número não pode descobrir a agenda de quem é dono dele).
     if (violaIntervaloOnline({ empresa: cat.empresa, servicoId: ctx.servico.id, data: entrada.data, historico })) throw agendamentoOnlineRecusado();
@@ -705,7 +706,7 @@ async function gravarGrupo(repo, cat, ctx) {
   let regua = 'ok';
   if (cliente) {
     const historico = (await Promise.all(ativos.map(c => repo.list('agendamentos', { empresa_id: repo.empresaId, cliente_id: c.id })))).flat();
-    if (contarVisitasFuturas(historico, lim) >= cat.cfg.maxFuturos) throw agendamentoOnlineRecusado();
+    if (visitasFuturasIds(historico, lim).length >= cat.cfg.maxFuturos) throw agendamentoOnlineRecusado();
     for (const e of etapasCalculadas) {
       if (violaIntervaloOnline({ empresa: cat.empresa, servicoId: e.servico.id, data: entrada.data, historico })) {
         throw agendamentoOnlineRecusado();

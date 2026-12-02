@@ -432,7 +432,7 @@ test('M11 Fail-closed: sem migration 031 (RPC retorna null), retorna 503 sem gra
         data: DIA4,
         etapas: op.etapas.map(e => ({ servicoId: e.servicoId, profissionalId: e.profissionalId, horario: e.horario })),
         versaoOferta: op.versaoOferta,
-        nome: 'Sem 031', whatsapp: '(11) 98888-6001', consentimento: true, website: ''
+        nome: 'Sem Migracao', whatsapp: '(11) 98888-6001', consentimento: true, website: ''
       }
     });
     assert.strictEqual(r.status, 503);
