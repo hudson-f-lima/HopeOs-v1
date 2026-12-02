@@ -158,7 +158,7 @@ test('O02 banco prevalece sobre a env: slug desligado no banco fica 404 mesmo no
 test('O03 regras do salão vêm da linha da empresa (não da env): antecedência, janela, prazo de cancelamento', async () => {
   reset();
   const d = (await request('GET', '/api/public/agendar/salao-alfa')).data.data;
-  assert.deepStrictEqual(d.regras, { hoje: HOJE, primeiroDia: HOJE, ultimoDia: '2026-12-10', antecedenciaMin: 120, janelaDias: 30, cancelamentoPrazoMin: 240 });
+  assert.deepStrictEqual(d.regras, { hoje: HOJE, primeiroDia: HOJE, ultimoDia: '2026-12-10', antecedenciaMin: 120, janelaDias: 30, cancelamentoPrazoMin: 240, maxServicos: 4 });
   const hoje = (await slots(BETO, HOJE)).data.data.slots;
   assert.strictEqual(hoje[0], '11:00', '09:00 + 120 min do salão (a env diz 0)');
   Object.assign(empresa(A), { online_antecedencia_min: 0, online_janela_dias: 1 });
