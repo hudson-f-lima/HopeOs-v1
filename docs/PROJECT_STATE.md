@@ -1,24 +1,24 @@
 # PROJECT STATE — KortexOS / HOPE OS
 
-**Atualizado:** 2026-12-01 · base `6703055` (PR #117 mesclado, D-113) + D-114 (branch `feat/d114-app-cliente-visual`). Produção permanece identificada separadamente abaixo. **Fonte canônica do estado operacional.**
-Este arquivo guarda o estado, as pendências e o handoff do ciclo atual. A cronologia das decisões (D-001 a D-114) está em [`DECISIONS.md`](DECISIONS.md); o histórico de entregas, em [`../CHANGELOG.md`](../CHANGELOG.md).
+**Atualizado:** 2026-12-01 · base `b0f5308` (PR #118 mesclado, D-114) + D-115 (branch `feat/migration-031-multiservico`, migration `031` autorizada formalmente pelo Platform Owner). Produção permanece identificada separadamente abaixo. **Fonte canônica do estado operacional.**
+Este arquivo guarda o estado, as pendências e o handoff do ciclo atual. A cronologia das decisões (D-001 a D-115) está em [`DECISIONS.md`](DECISIONS.md); o histórico de entregas, em [`../CHANGELOG.md`](../CHANGELOG.md).
 
 ## 1. Identificação e produção (conferido em 2026-11-23, só leitura)
 
 | Item | Estado | Evidência |
 |---|---|---|
 | Banco | Supabase **`hopeos-v1`** (`gsttjozcmdvgstcpadiq`, sa-east-1, Postgres 17), `ACTIVE_HEALTHY` | `list_projects` |
-| Migrations em produção | **001–030 todas aplicadas** (029 `assinatura_cobranca_regra`, D-098; 030 `metas_historico`, D-104, entrou no merge do PR #109 em 30/11 e foi conferida por SQL só de leitura: histórico preenchido, gatilhos presentes, `service_role` sem update/delete) | `list_migrations` (2026-12-01) |
+| Migrations em produção | **001–030 todas aplicadas** (029 `assinatura_cobranca_regra`, D-098; 030 `metas_historico`, D-104, entrou no merge do PR #109 em 30/11). **031** (`agendamento_publico_multiservico`, D-115) autorizada e pronta na branch `feat/migration-031-multiservico`, entra em produção no merge na `main` (D-010) | `list_migrations` (2026-12-01) |
 | API | Render, serviço `HopeOs-v1`. Commit em produção **não reconferido nesta revisão** (o workspace do Render não estava selecionado); a última conferência por `list_deploys` foi no commit `3358bf8` (2026-11-22) | `/api/health` 200 em 2026-12-01 |
 | Saúde | `GET /api/health` 200 · `GET /api/health/banco` 200 · PWA 200; cache do service worker `hope-os-shell-v1-109-preferencias-painel` | requisições de 2026-12-01 |
 | PWA | GitHub Pages: `https://hudson-f-lima.github.io/HopeOs-v1/` | — |
 | Monitoramento | UptimeRobot: API (KeepAlive), app (PWA) e banco (D-059). Chave da API do UptimeRobot trocada pelo dono em 2026-11-22 | D-059 |
 | Dados reais | 1 empresa, 8 clientes ativos, 0 telefones duplicados (consulta agregada de 2026-11-22). Contagem de dados de teste: **não executada** | — |
 
-- **Fundação física:** `supabase/migrations/001–030`, todas aplicadas em produção (rollbacks 007–030). **031+ não autorizada.** Merge na `main` aplica migrations em produção (D-010); toda migration exige linha em `supabase/migrations.lock` e decisão em `DECISIONS.md`. A lista de qual decisão autorizou cada migration está em [`../CLAUDE.md`](../CLAUDE.md).
+- **Fundação física:** `supabase/migrations/001–031` (rollbacks 007–031; `001–030` em produção, `031` entra no merge de D-115). **032+ não autorizada.** Merge na `main` aplica migrations em produção (D-010); toda migration exige linha em `supabase/migrations.lock` e decisão em `DECISIONS.md`. A lista de qual decisão autorizou cada migration está em [`../CLAUDE.md`](../CLAUDE.md).
 - **Não misturar:** o projeto `kortex-os-v2-staging` (`hyzoocmmtmjlgdyifwhu`) é de OUTRO projeto. Nunca aplicar migrations, SQL ou configuração do HOPE OS nele (Platform Owner, 2026-10-16).
 - **V1.5 e escala global:** BLOQUEADAS. Não avançar com P0 aberto.
-- **Agendamento pelo link público:** vem **desligado** (`online_ativo = false`, `PUBLIC_BOOKING_LINKS` ausente no `render.yaml`). Aviso de privacidade operacional aprovado pelo Platform Owner na versão `2026-12-01` (D-113, risco aceito sem parecer jurídico no piloto); ligar em produção continua exigindo dados reais do salão na tela *Gestão → Link online* e Red Team com o link ligado (D-014, D-037, `RED_TEAM_2026-11-16_PRODUCAO_C1.md` §4).
+- **Agendamento pelo link público:** aviso de privacidade operacional na versão `2026-12-01` (D-113) e visual editorial orgânico (D-114) mesclados na `main`; o Platform Owner ligou o link do salão em produção em 2026-12-01 e validou o ciclo completo agendamento online → comanda → estorno → CSV (`versao_aviso_privacidade = 2026-12-01` + `ip_truncado` conferidos; Red Team formal "Link Ligado" da `RED_TEAM_2026-11-16_PRODUCAO_C1.md` §4 segue como registro pendente). Onda 1 de múltiplos serviços (`031`, D-115) implementada na branch `feat/migration-031-multiservico`.
 
 ## 2. Estado confirmado
 

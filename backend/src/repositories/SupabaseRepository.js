@@ -660,6 +660,61 @@ class SupabaseRepository {
     }
     return { novo: data.novo, original: data.original };
   }
+
+  // 031 (D-115): visita pública multisserviço (1..4 etapas) + cliente + 1 evento origem_link_publico
+  // na mesma transação. null = banco sem a 031.
+  async criarAtendimentoPublico({ numero, clienteId = null, clienteNovo, data: dataDia, etapas, dispVersao = null, evento }) {
+    const { data, error } = await this.supabase.rpc('agendamento_publico_atendimento_criar', {
+      p_empresa_id: this.empresaId, p_numero: numero, p_cliente_id: clienteId,
+      p_cliente_novo: clienteNovo, p_data: dataDia, p_etapas: etapas,
+      p_disp_versao: dispVersao, p_evento: evento
+    });
+    if (error) {
+      if (RPC_AUSENTE.includes(error.code)) return null;
+      throw erroDaAgenda(error);
+    }
+    return {
+      grupoId: data.grupo_id,
+      primeiroAgendamentoId: data.primeiro_agendamento_id,
+      agendamentos: data.agendamentos || [],
+      clienteId: data.cliente_id,
+      clienteCriado: data.cliente_criado === true,
+      clienteConcorrente: data.cliente_concorrente === true
+    };
+  }
+
+  // 031 (D-115): confirmar ou cancelar todas as etapas do grupo atomicamente.
+  async atualizarStatusGrupo({ grupoId, deStatus, paraStatus, updatedBy = null }) {
+    const { data, error } = await this.supabase.rpc('agendamento_grupo_atualizar_status', {
+      p_empresa_id: this.empresaId, p_grupo_id: grupoId,
+      p_de_status: deStatus, p_para_status: paraStatus, p_updated_by: updatedBy
+    });
+    if (error) {
+      if (RPC_AUSENTE.includes(error.code)) return null;
+      throw erroDaAgenda(error);
+    }
+    return { grupoId: data.grupo_id, agendamentos: data.agendamentos || [] };
+  }
+
+  // 031 (D-115): remarcar visita inteira atomicamente, movendo agendamento_acessos se novoExpiraEm informado.
+  async remarcarGrupo({ grupoId, deStatus, data: dataDia, etapas, dispVersao = null, novoExpiraEm = null, createdBy = null }) {
+    const { data, error } = await this.supabase.rpc('agendamento_grupo_remarcar', {
+      p_empresa_id: this.empresaId, p_grupo_id: grupoId, p_de_status: deStatus,
+      p_data: dataDia, p_etapas: etapas, p_disp_versao: dispVersao,
+      p_novo_expira_em: novoExpiraEm, p_created_by: createdBy
+    });
+    if (error) {
+      if (RPC_AUSENTE.includes(error.code)) return null;
+      throw erroDaAgenda(error);
+    }
+    return {
+      grupoId: data.grupo_id,
+      primeiroAgendamentoId: data.primeiro_agendamento_id,
+      originalPrimeiroId: data.original_primeiro_id,
+      novos: data.novos || [],
+      originais: data.originais || []
+    };
+  }
 }
 
 // Função que ainda não existe no banco (migration não aplicada): PostgREST ou Postgres.

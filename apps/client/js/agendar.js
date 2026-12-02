@@ -1,18 +1,21 @@
 // Página pública de agendamento online (agendar.html?s=<slug>), sem login.
-// Fala só com /api/public/agendar/:slug. Toda regra (horários livres, antecedência,
-// limites, cliente) é do backend; aqui só se mostra e se envia. Nada de innerHTML
-// com dado da API: tudo entra por textContent.
+// Fala só com /api/public/agendar/:slug (e /opcoes para 2..4 serviços, D-115). Toda regra
+// (horários livres, combinações, antecedência, limites, cliente) é do backend; aqui só se
+// mostra e se envia. Nada de innerHTML com dado da API: tudo entra por textContent.
 import { apiBaseDaUrl } from './api-base.js';
 import { baixarIcs, googleAgendaUrl, urlDoLinkPessoal } from './calendario-cliente.js';
 
 const estado = {
   api: null, slug: null, catalogo: null,
-  servico: null, profissional: null, data: null, horario: null,
+  servicos: [], profissional: null, data: null, horario: null,
+  oferta: null, opcao: null,
   slotsSeq: 0, enviando: false
 };
 const $ = id => document.getElementById(id);
 const precoFmt = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const MSG_CONEXAO = 'Não foi possível falar com o salão agora. Verifique sua conexão e tente de novo.';
+const SEM_PREFERENCIA = 'qualquer';
+const MAX_SERVICOS_PADRAO = 4;
 
 function el(tag, props = {}, ...filhos) {
   const e = document.createElement(tag);
@@ -75,6 +78,12 @@ const codigoDe = r => r && r.corpo && r.corpo.error && r.corpo.error.code;
 function marcar(container, botao) {
   for (const b of container.querySelectorAll('button')) b.setAttribute('aria-pressed', String(b === botao));
 }
+function marcarServicos() {
+  const selecionados = new Set(estado.servicos.map(s => s.id));
+  for (const b of $('listaServicos').querySelectorAll('button')) {
+    b.setAttribute('aria-pressed', String(selecionados.has(b.dataset.servico)));
+  }
+}
 
 // Preço e duração seguem o profissional (override): no serviço aparece a faixa entre eles.
 // Preço null = o salão escolheu não mostrar.
@@ -86,42 +95,113 @@ function faixaPreco(min, max) {
 function faixaDuracao(min, max) {
   return max && max !== min ? `${min}–${max} min` : `${min} min`;
 }
-const SEM_PREFERENCIA = 'qualquer';
+function maxServicos() {
+  return Number((estado.catalogo && estado.catalogo.regras && estado.catalogo.regras.maxServicos) || MAX_SERVICOS_PADRAO);
+}
+const ehMulti = () => estado.servicos.length > 1;
+
+function renderListaEtapas(container, etapas) {
+  limpar(container);
+  if (!Array.isArray(etapas) || etapas.length <= 1) { container.hidden = true; return; }
+  for (const e of etapas) {
+    const preco = e.precoCentavos !== null && e.precoCentavos !== undefined ? ` · ${reais(e.precoCentavos)}` : '';
+    const linha = `${e.horario}–${e.fim} · ${e.servicoNome || e.servico} com ${e.profissionalNome || e.profissional}${preco}`;
+    container.append(el('li', { text: linha }));
+  }
+  container.hidden = false;
+}
+
+function atualizarCarrinho() {
+  const n = estado.servicos.length;
+  if (!n) { mostrar('resumoCarrinho', false); return; }
+  const minDur = estado.servicos.reduce((s, x) => s + (Number(x.duracaoMin) || 0), 0);
+  const maxDur = estado.servicos.reduce((s, x) => s + (Number(x.duracaoMaxMin || x.duracaoMin) || 0), 0);
+  const temPreco = estado.servicos.every(x => x.precoCentavos !== null && x.precoCentavos !== undefined);
+  const minPr = temPreco ? estado.servicos.reduce((s, x) => s + Number(x.precoCentavos), 0) : null;
+  const maxPr = temPreco ? estado.servicos.reduce((s, x) => s + Number(x.precoMaxCentavos ?? x.precoCentavos), 0) : null;
+  const prTexto = faixaPreco(minPr, maxPr);
+  const rotulo = n === 1 ? '1 serviço selecionado' : `${n} serviços selecionados`;
+  $('carrinhoTexto').textContent = `${rotulo} · ${faixaDuracao(minDur, maxDur)}${prTexto ? ` · ${prTexto}` : ''}`;
+  mostrar('resumoCarrinho');
+}
 
 function renderServicos() {
   const lista = $('listaServicos');
   limpar(lista);
+  const lim = maxServicos();
+  $('servicosDica').textContent = `Escolha 1 ou até ${lim} serviços para a mesma visita.`;
   for (const s of estado.catalogo.servicos) {
     const preco = faixaPreco(s.precoCentavos, s.precoMaxCentavos);
     const botao = el('button', { type: 'button', class: 'opcao', 'aria-pressed': 'false', 'data-servico': s.id },
       el('span', {}, el('span', { text: s.nome }), el('small', { text: faixaDuracao(s.duracaoMin, s.duracaoMaxMin) })),
       preco ? el('span', { class: 'preco', text: preco }) : null);
-    botao.addEventListener('click', () => escolherServico(s, botao));
+    botao.addEventListener('click', () => alternarServico(s));
     lista.append(botao);
   }
-  if (!estado.catalogo.servicos.length) lista.append(el('p', { class: 'pg-info', text: 'Nenhum serviço disponível online no momento. Fale com o salão.' }));
+  if (!estado.catalogo.servicos.length) {
+    mostrar('servicosDica', false);
+    lista.append(el('p', { class: 'pg-info', text: 'Nenhum serviço disponível online no momento. Fale com o salão.' }));
+  }
 }
 
 function resetarDepoisDe(passo) {
   estado.slotsSeq++; // descarta uma lista de horários ainda carregando
   estado.oferta = null;
+  estado.opcao = null;
   const ordem = ['servico', 'profissional', 'data', 'horario'];
   for (const p of ordem.slice(ordem.indexOf(passo) + 1)) estado[p] = null;
   if (ordem.indexOf(passo) < 1) mostrar('secDia', false);
   if (ordem.indexOf(passo) < 2) mostrar('secHorario', false);
-  if (ordem.indexOf(passo) < 3) mostrar('secDados', false);
+  if (ordem.indexOf(passo) < 3) {
+    mostrar('secDados', false);
+    mostrar('resumoEtapas', false);
+  }
   aviso('');
 }
 
-function escolherServico(servico, botao) {
-  estado.servico = servico;
-  resetarDepoisDe('servico');
-  marcar($('listaServicos'), botao);
+function profissionaisEmComum(servicos) {
+  if (!servicos.length) return [];
+  const porId = new Map();
+  for (const p of servicos[0].profissionais) {
+    porId.set(p.id, { id: p.id, nome: p.nome, duracaoMin: p.duracaoMin, precoCentavos: p.precoCentavos });
+  }
+  for (const s of servicos.slice(1)) {
+    const mapa = new Map(s.profissionais.map(p => [p.id, p]));
+    for (const [id, acc] of [...porId.entries()]) {
+      const p = mapa.get(id);
+      if (!p) { porId.delete(id); continue; }
+      acc.duracaoMin += p.duracaoMin;
+      acc.precoCentavos = (acc.precoCentavos !== null && p.precoCentavos !== null) ? acc.precoCentavos + p.precoCentavos : null;
+    }
+  }
+  return [...porId.values()].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+}
+
+function renderProfissionais() {
   const lista = $('listaProfissionais');
   limpar(lista);
-  const opcoes = servico.semPreferencia
-    ? [{ id: SEM_PREFERENCIA, nome: 'Sem preferência', detalhe: 'Primeiro horário livre com qualquer profissional' }, ...servico.profissionais]
-    : servico.profissionais;
+  mostrar('profissionalDica', false);
+  if (!estado.servicos.length) {
+    mostrar('secProfissional', false);
+    return;
+  }
+  let opcoes;
+  if (!ehMulti()) {
+    const servico = estado.servicos[0];
+    opcoes = servico.semPreferencia
+      ? [{ id: SEM_PREFERENCIA, nome: 'Sem preferência', detalhe: 'Primeiro horário livre com qualquer profissional' }, ...servico.profissionais]
+      : servico.profissionais;
+  } else {
+    const comuns = profissionaisEmComum(estado.servicos);
+    if (!comuns.length) {
+      $('profissionalDica').textContent = 'Estes serviços serão atendidos em sequência pela equipe disponível.';
+      mostrar('profissionalDica');
+    }
+    opcoes = [
+      { id: SEM_PREFERENCIA, nome: 'Sem preferência', detalhe: comuns.length ? 'Melhor encaixe (mesmo profissional ou sequência sem espera)' : 'Sequência sem espera com a equipe disponível' },
+      ...comuns
+    ];
+  }
   for (const p of opcoes) {
     const preco = p.id === SEM_PREFERENCIA ? null : faixaPreco(p.precoCentavos);
     const detalhe = p.detalhe || (p.duracaoMin ? `${p.duracaoMin} min` : '');
@@ -132,7 +212,32 @@ function escolherServico(servico, botao) {
     lista.append(b);
   }
   mostrar('secProfissional');
-  $('secProfissional').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function alternarServico(servico) {
+  const idx = estado.servicos.findIndex(s => s.id === servico.id);
+  if (idx >= 0) {
+    estado.servicos.splice(idx, 1);
+  } else {
+    const lim = maxServicos();
+    if (estado.servicos.length >= lim) {
+      aviso(`Você pode escolher até ${lim} serviços por visita.`);
+      return;
+    }
+    estado.servicos.push(servico);
+  }
+  resetarDepoisDe('servico');
+  marcarServicos();
+  atualizarCarrinho();
+  renderProfissionais();
+}
+
+function limparCarrinho() {
+  estado.servicos = [];
+  resetarDepoisDe('servico');
+  marcarServicos();
+  atualizarCarrinho();
+  mostrar('secProfissional', false);
 }
 
 function escolherProfissional(profissional, botao) {
@@ -167,13 +272,45 @@ async function carregarHorarios() {
   limpar(lista);
   mostrar('horariosVazio', false);
   mostrar('horariosCarregando');
-  const qs = new URLSearchParams({ servicoId: estado.servico.id, profissionalId: estado.profissional.id, data: estado.data });
   let r;
-  try { r = await chamar(`/slots?${qs}`); } catch { r = null; }
+  if (ehMulti()) {
+    try {
+      r = await chamar('/opcoes', {
+        method: 'POST',
+        body: {
+          data: estado.data,
+          itens: estado.servicos.map(s => ({ servicoId: s.id })),
+          profissionalUnicoId: estado.profissional.id
+        }
+      });
+    } catch { r = null; }
+  } else {
+    const qs = new URLSearchParams({ servicoId: estado.servicos[0].id, profissionalId: estado.profissional.id, data: estado.data });
+    try { r = await chamar(`/slots?${qs}`); } catch { r = null; }
+  }
   if (seq !== estado.slotsSeq) return; // o cliente já trocou de dia
   mostrar('horariosCarregando', false);
   if (!r) return aviso(MSG_CONEXAO);
   if (r.status !== 200) return aviso(mensagemDe(r));
+
+  if (ehMulti()) {
+    const opcoes = (r.corpo.data && r.corpo.data.opcoes) || [];
+    if (!opcoes.length) {
+      $('horariosVazio').textContent = (r.corpo.data && r.corpo.data.motivo) || 'Nenhum horário comporta todos os serviços neste dia. Tente outro dia ou remova um serviço.';
+      mostrar('horariosVazio');
+      return;
+    }
+    for (const op of opcoes) {
+      // textContent puro HH:MM (preserva contrato visual e seletores E2E).
+      const b = el('button', { type: 'button', class: 'horario', 'aria-pressed': 'false', 'data-horario': op.inicio, text: op.inicio });
+      b.addEventListener('click', () => escolherOpcao(op, b));
+      lista.append(b);
+    }
+    $('secHorario').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return;
+  }
+
+  $('horariosVazio').textContent = 'Nenhum horário livre neste dia. Escolha outro dia.';
   const slots = (r.corpo.data && r.corpo.data.slots) || [];
   if (!slots.length) { mostrar('horariosVazio'); return; }
   const ofertas = new Map((r.corpo.data.ofertas || []).map(o => [o.horario, o]));
@@ -188,16 +325,34 @@ async function carregarHorarios() {
 // Resumo revisado (D-068): fim, duração, preço e prazo de cancelamento vêm do servidor.
 function escolherHorario(horario, botao, oferta) {
   estado.oferta = oferta || null;
+  estado.opcao = null;
   estado.horario = horario;
   aviso('');
   marcar($('listaHorarios'), botao);
+  const servico = estado.servicos[0];
   const quem = (oferta && oferta.profissional) || (estado.profissional.id === SEM_PREFERENCIA ? 'qualquer profissional' : estado.profissional.nome);
-  let resumo = estado.servico.nome + ' com ' + quem + ' — ' + diaLongo.format(utc(estado.data)) + ', às ' + horario;
+  let resumo = servico.nome + ' com ' + quem + ' — ' + diaLongo.format(utc(estado.data)) + ', às ' + horario;
   if (oferta) {
     const preco = faixaPreco(oferta.precoCentavos);
     resumo += ' até ' + oferta.fim + ' (' + oferta.duracaoMin + ' min)' + (preco ? ' · ' + preco : '') + '. Cancelamento até ' + textoPrazo(oferta.cancelamentoPrazoMin) + '.';
   }
   $('resumoEscolha').textContent = resumo;
+  mostrar('resumoEtapas', false);
+  mostrar('secDados');
+  $('secDados').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function escolherOpcao(opcao, botao) {
+  estado.opcao = opcao;
+  estado.oferta = null;
+  estado.horario = opcao.inicio;
+  aviso('');
+  marcar($('listaHorarios'), botao);
+  const nomes = opcao.etapas.map(e => e.servicoNome).join(' + ');
+  const profs = [...new Set(opcao.etapas.map(e => e.profissionalNome))].join(', ');
+  const preco = faixaPreco(opcao.precoTotalCentavos);
+  $('resumoEscolha').textContent = `${nomes} com ${profs} — ${diaLongo.format(utc(estado.data))}, às ${opcao.inicio} até ${opcao.fim} (${opcao.duracaoTotalMin} min)${preco ? ` · ${preco}` : ''}. Cancelamento até ${textoPrazo(opcao.cancelamentoPrazoMin)}.`;
+  renderListaEtapas($('resumoEtapas'), opcao.etapas);
   mostrar('secDados');
   $('secDados').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -215,17 +370,20 @@ async function enviar(ev) {
   $('fluxo').inert = true; // nada muda a escolha enquanto o pedido está no ar
   $('btnAgendar').disabled = true;
   $('btnAgendar').textContent = 'Agendando…';
+  const payload = ehMulti() && estado.opcao
+    ? {
+      data: estado.data,
+      etapas: estado.opcao.etapas.map(e => ({ servicoId: e.servicoId, profissionalId: e.profissionalId, horario: e.horario })),
+      versaoOferta: estado.opcao.versaoOferta,
+      nome, whatsapp, consentimento: true, website: $('website').value
+    }
+    : {
+      servicoId: estado.servicos[0].id, profissionalId: estado.profissional.id, data: estado.data, horario: estado.horario,
+      versaoOferta: estado.oferta ? estado.oferta.versaoOferta : undefined,
+      nome, whatsapp, consentimento: true, website: $('website').value
+    };
   let r;
-  try {
-    r = await chamar('', {
-      method: 'POST',
-      body: {
-        servicoId: estado.servico.id, profissionalId: estado.profissional.id, data: estado.data, horario: estado.horario,
-        versaoOferta: estado.oferta ? estado.oferta.versaoOferta : undefined,
-        nome, whatsapp, consentimento: true, website: $('website').value
-      }
-    });
-  } catch { r = null; }
+  try { r = await chamar('', { method: 'POST', body: payload }); } catch { r = null; }
   estado.enviando = false;
   $('fluxo').inert = false;
   $('btnAgendar').disabled = false;
@@ -235,6 +393,8 @@ async function enviar(ev) {
   aviso(mensagemDe(r));
   if (['HORARIO_INDISPONIVEL', 'HORARIO_OCUPADO', 'OFERTA_ALTERADA'].includes(codigoDe(r))) {
     estado.horario = null;
+    estado.oferta = null;
+    estado.opcao = null;
     mostrar('secDados', false);
     await carregarHorarios();
   }
@@ -247,6 +407,7 @@ function textoPrazo(prazo) {
 
 function confirmar(d) {
   $('confirmacaoTexto').textContent = `${d.servico} com ${d.profissional}, ${diaLongo.format(utc(d.data))}, às ${d.horario}.`;
+  renderListaEtapas($('confirmacaoEtapas'), d.etapas);
   // Prazo do serviço agendado (D-049), devolvido pelo servidor; sem ele, o do salão.
   const prazo = Number.isFinite(d.cancelamentoPrazoMin) ? d.cancelamentoPrazoMin : Number(estado.catalogo.regras && estado.catalogo.regras.cancelamentoPrazoMin);
   mostrar('confirmacaoPrazo', false);
@@ -273,10 +434,12 @@ function confirmar(d) {
 }
 
 function recomecar() {
-  estado.servico = null;
+  estado.servicos = [];
   resetarDepoisDe('servico');
   mostrar('secProfissional', false);
-  marcar($('listaServicos'), null);
+  mostrar('resumoCarrinho', false);
+  mostrar('confirmacaoEtapas', false);
+  marcarServicos();
   $('consentimento').checked = false;
   mostrar('secConfirmacao', false);
   mostrar('fluxo');
@@ -291,6 +454,7 @@ function indisponivel() {
 async function iniciar() {
   $('formDados').addEventListener('submit', enviar);
   $('btnNovo').addEventListener('click', recomecar);
+  $('btnLimparCarrinho').addEventListener('click', limparCarrinho);
   $('btnIcs').addEventListener('click', () => { if (estado.calendario) baixarIcs(estado.calendario, estado.linkPessoal); });
   $('btnCopiarLink').addEventListener('click', async () => {
     try { await navigator.clipboard.writeText(estado.linkPessoal); $('btnCopiarLink').textContent = 'Link copiado'; }

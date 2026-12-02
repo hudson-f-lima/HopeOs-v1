@@ -8,7 +8,7 @@ import { baixarIcs, googleAgendaUrl } from './calendario-cliente.js';
 import * as Push from './push-cliente.js';
 
 const $ = id => document.getElementById(id);
-const estado = { api: null, token: null, dados: null, dataEscolhida: null, horarioEscolhido: null, seq: 0, ocupado: false };
+const estado = { api: null, token: null, dados: null, dataEscolhida: null, horarioEscolhido: null, opcaoEscolhida: null, seq: 0, ocupado: false };
 const precoFmt = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
 const diaLongo = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
 const diaSemanaCurto = new Intl.DateTimeFormat('pt-BR', { weekday: 'short', timeZone: 'UTC' });
@@ -77,6 +77,19 @@ function render(d) {
   $('oque').textContent = `${a.servico}${a.profissional ? ` com ${a.profissional}` : ''}`;
   mostrar('preco', a.precoCentavos !== null && a.precoCentavos !== undefined);
   if (a.precoCentavos !== null && a.precoCentavos !== undefined) $('preco').textContent = precoFmt.format(a.precoCentavos / 100);
+  const etapasEl = $('etapasLista');
+  limpar(etapasEl);
+  if (Array.isArray(d.etapas) && d.etapas.length > 1) {
+    for (const e of d.etapas) {
+      const li = document.createElement('li');
+      const pr = e.precoCentavos !== null && e.precoCentavos !== undefined ? ` · ${precoFmt.format(e.precoCentavos / 100)}` : '';
+      li.textContent = `${e.horario}–${e.fim} · ${e.servico}${e.profissional ? ` com ${e.profissional}` : ''}${pr}`;
+      etapasEl.append(li);
+    }
+    mostrar('etapasLista');
+  } else {
+    mostrar('etapasLista', false);
+  }
   const ativo = ['agendado', 'confirmado'].includes(a.status);
   $('prazo').textContent = !ativo ? ''
     : d.pode.cancelar || d.pode.remarcar
@@ -127,6 +140,8 @@ async function recarregar() {
 async function abrirRemarcar() {
   aviso('');
   estado.horarioEscolhido = null;
+  estado.opcaoEscolhida = null;
+  mostrar('remarcarResumo', false);
   $('btnConfirmarRemarcacao').disabled = true;
   const restantes = estado.dados.remarcacoesRestantes;
   $('remarcacoesRestantes').textContent = `Você ainda pode remarcar pelo link ${restantes} ${restantes === 1 ? 'vez' : 'vezes'}.`;
@@ -155,6 +170,8 @@ async function carregarHorarios(data, desenharDias = false) {
   const seq = ++estado.seq;
   estado.dataEscolhida = data;
   estado.horarioEscolhido = null;
+  estado.opcaoEscolhida = null;
+  mostrar('remarcarResumo', false);
   $('btnConfirmarRemarcacao').disabled = true;
   for (const b of $('listaDias').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.dia === data));
   limpar($('listaHorarios'));
@@ -169,12 +186,21 @@ async function carregarHorarios(data, desenharDias = false) {
   const d = r.corpo.data;
   if (desenharDias) renderDias(d.primeiroDia, d.ultimoDia);
   if (!d.slots.length) { mostrar('horariosVazio'); return; }
+  const opcoes = new Map((d.opcoes || []).map(o => [o.inicio, o]));
   for (const h of d.slots) {
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'horario'; b.dataset.horario = h; b.textContent = h; b.setAttribute('aria-pressed', 'false');
     b.addEventListener('click', () => {
       estado.horarioEscolhido = h;
+      estado.opcaoEscolhida = opcoes.get(h) || null;
       for (const x of $('listaHorarios').querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));
+      if (estado.opcaoEscolhida && estado.opcaoEscolhida.etapas && estado.opcaoEscolhida.etapas.length > 1) {
+        const op = estado.opcaoEscolhida;
+        $('remarcarResumo').textContent = `Nova visita: ${diaLongo.format(utc(data))}, das ${op.inicio} às ${op.fim} (${op.duracaoTotalMin} min) — ${op.etapas.map(e => `${e.servicoNome} (${e.horario})`).join(' + ')}.`;
+        mostrar('remarcarResumo');
+      } else {
+        mostrar('remarcarResumo', false);
+      }
       $('btnConfirmarRemarcacao').disabled = false;
     });
     $('listaHorarios').append(b);
@@ -186,7 +212,11 @@ async function confirmarRemarcacao() {
   estado.ocupado = true;
   $('btnConfirmarRemarcacao').disabled = true;
   aviso('');
-  const r = await chamar('/remarcar', { data: estado.dataEscolhida, horario: estado.horarioEscolhido });
+  const extra = { data: estado.dataEscolhida, horario: estado.horarioEscolhido };
+  if (estado.opcaoEscolhida && estado.opcaoEscolhida.versaoOferta) {
+    extra.versaoOferta = estado.opcaoEscolhida.versaoOferta;
+  }
+  const r = await chamar('/remarcar', extra);
   estado.ocupado = false;
   if (!r) { $('btnConfirmarRemarcacao').disabled = false; return aviso(MSG_CONEXAO); }
   if (r.status === 404) return linkInvalido();
