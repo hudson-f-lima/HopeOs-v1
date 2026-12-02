@@ -117,11 +117,11 @@ const CHAVE_SALAO = 'hopeos.cliente.salao';
 export function guardarSlugSalao(slug) {
   const limpo = String(slug || '').trim().toLowerCase();
   if (!/^[a-z0-9-]{3,60}$/.test(limpo)) return;
-  try { localStorage.setItem(CHAVE_SLUG, limpo); } catch { /* sem storage */ }
+  try { sessionStorage.setItem(CHAVE_SLUG, limpo); } catch { /* sem storage */ }
 }
 export function slugSalaoGuardado() {
   try {
-    const v = String(localStorage.getItem(CHAVE_SLUG) || '').trim().toLowerCase();
+    const v = String(sessionStorage.getItem(CHAVE_SLUG) || '').trim().toLowerCase();
     return /^[a-z0-9-]{3,60}$/.test(v) ? v : '';
   } catch { return ''; }
 }
