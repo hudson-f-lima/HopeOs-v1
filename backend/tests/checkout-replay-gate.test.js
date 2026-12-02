@@ -402,3 +402,66 @@ test('reparo do comprovante exige venda, revisão, ator e escopo atuais; perda d
   assert.equal(db.caixa_movimentos.length, caixaAntes + 1);
   assert.equal(db.agendamento_eventos.filter(e => e.agendamento_id === ag.id).length, 1);
 });
+
+test('comanda agrupada do dia: fecha e conclui todos os agendamentos do mesmo cliente, barra duplicação e valida cliente/dia/RBAC', async () => {
+  const cli1 = randomUUID(), cli2 = randomUUID(), prof2 = randomUUID();
+  db.profissionais.push({ id: prof2, empresa_id: E, nome: 'Outro Prof', ativo: true, comissao_padrao_pct: 40 });
+  const a1 = { id: randomUUID(), empresa_id: E, cliente_id: cli1, profissional_id: PROF, servico_id: S, data: '2026-11-18', horario: '09:00:00', status: 'confirmado' };
+  const a2 = { id: randomUUID(), empresa_id: E, cliente_id: cli1, profissional_id: prof2, servico_id: S, data: '2026-11-18', horario: '09:30:00', status: 'agendado' };
+  const aOutroCli = { id: randomUUID(), empresa_id: E, cliente_id: cli2, profissional_id: PROF, servico_id: S, data: '2026-11-18', horario: '10:00:00', status: 'confirmado' };
+  const aOutroDia = { id: randomUUID(), empresa_id: E, cliente_id: cli1, profissional_id: PROF, servico_id: S, data: '2026-11-19', horario: '09:00:00', status: 'confirmado' };
+  db.agendamentos.push(a1, a2, aOutroCli, aOutroDia);
+
+  const itensDois = [
+    { tipo: 'servico', servicoId: S, profissionalId: PROF },
+    { tipo: 'servico', servicoId: S, profissionalId: prof2 }
+  ];
+  const antes = db.comandos.length;
+
+  // Controles negativos antes do fechamento
+  const diffCli = await post({
+    idempotencyKey: randomUUID(), clienteId: cli1, agendamentoIds: [a1.id, aOutroCli.id],
+    itens: itensDois, payments: [{ formaCode: 'pix', valorCentavos: 2000 }]
+  });
+  assert.equal(diffCli.status, 409);
+  assert.equal(diffCli.body.error.code, 'AGENDAMENTO_CLIENTE_ALTERADO');
+
+  const diffDia = await post({
+    idempotencyKey: randomUUID(), clienteId: cli1, agendamentoIds: [a1.id, aOutroDia.id],
+    itens: itensDois, payments: [{ formaCode: 'pix', valorCentavos: 2000 }]
+  });
+  assert.equal(diffDia.status, 422);
+  assert.equal(diffDia.body.error.code, 'AGENDAMENTOS_DIAS_DIFERENTES');
+
+  const profTentandoColega = await post({
+    idempotencyKey: randomUUID(), clienteId: cli1, agendamentoIds: [a1.id, a2.id],
+    itens: itensDois, payments: [{ formaCode: 'pix', valorCentavos: 2000 }]
+  }, 'h.prof.s');
+  assert.equal(profTentandoColega.status, 403);
+  assert.equal(db.comandos.length, antes);
+
+  // Fechamento agrupado válido
+  const chave = randomUUID();
+  const fechado = await post({
+    idempotencyKey: chave, clienteId: cli1, agendamentoId: a1.id, agendamentoIds: [a1.id, a2.id],
+    itens: itensDois, payments: [{ formaCode: 'pix', valorCentavos: 2000 }]
+  });
+  assert.equal(fechado.status, 201, JSON.stringify(fechado.body));
+  assert.equal(fechado.body.data.agendamentosConcluidos.length, 2);
+  assert.equal(fechado.body.data.vinculoAgenda.aplicado, true);
+  assert.equal(a1.status, 'concluido');
+  assert.equal(a2.status, 'concluido');
+  const cmd = db.comandos.find(c => c.id === fechado.body.data.saved.comandoId);
+  assert.deepEqual(cmd.snapshot.request.raw.agendamentoIds, [a1.id, a2.id]);
+
+  // Anti-duplicação: tentar fechar o 2º agendamento de novo (mesmo isolado) é recusado
+  const dupSegundo = await post({
+    idempotencyKey: randomUUID(), clienteId: cli1, agendamentoId: a2.id,
+    itens: [{ tipo: 'servico', servicoId: S, profissionalId: prof2 }],
+    payments: [{ formaCode: 'pix', valorCentavos: 1000 }]
+  });
+  assert.equal(dupSegundo.status, 409);
+  assert.equal(dupSegundo.body.error.code, 'AGENDAMENTO_COMANDA_JA_FECHADA');
+  assert.equal(db.comandos.length, antes + 1);
+});
+

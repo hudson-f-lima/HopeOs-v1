@@ -30,6 +30,9 @@ function installMemoryBackend(seed = {}) {
       if (c === 'agendamento_checkout:snapshot->request->raw->agendamentoId::text') {
         return [['agendamento_checkout', JSON.stringify(r.snapshot?.request?.raw?.agendamentoId) ?? null]];
       }
+      if (c === 'agendamentos_checkout:snapshot->request->raw->agendamentoIds::text') {
+        return [['agendamentos_checkout', JSON.stringify(r.snapshot?.request?.raw?.agendamentoIds) ?? null]];
+      }
       return Object.hasOwn(r, c) ? [[c, r[c]]] : [];
     }));
   };
@@ -42,7 +45,7 @@ function installMemoryBackend(seed = {}) {
       && (!clienteIds || clienteIds.includes(r.cliente_id)) && (!agendamentoIds || agendamentoIds.includes(r.agendamento_id))
       && (duracaoMaiorQue === undefined || r.duracao_min > duracaoMaiorQue)
       && (!foraPeriodo || r.data < foraPeriodo.inicio || r.data > foraPeriodo.fim)
-      && (!vinculosAgenda || vinculosAgenda.some(v => v.comandaId === r.id || textoIlike(r.snapshot?.request?.raw?.agendamentoId, v.agendaId)))).slice(0, limite).map(projetar(campos));
+      && (!vinculosAgenda || vinculosAgenda.some(v => v.comandaId === r.id || textoIlike(r.snapshot?.request?.raw?.agendamentoId, v.agendaId) || textoIlike(r.snapshot?.request?.raw?.agendamentoIds, v.agendaId)))).slice(0, limite).map(projetar(campos));
   };
   P.contarDesde = async function (t, f = {}, coluna, desde) {
     const limite = new Date(desde).getTime();
@@ -397,8 +400,12 @@ function installMemoryBackend(seed = {}) {
   // As escritas financeiras abaixo são síncronas para simular a visibilidade
   // atômica da transação, inclusive quando duas requisições chegam à RPC.
   P.temComandaDoAgendamento = async function (agendamentoId) {
-    return rows('comandos').some(c => c.empresa_id === this.empresaId &&
-      String(c.snapshot?.request?.raw?.agendamentoId || '').toLowerCase().includes(agendamentoId));
+    const alvo = String(agendamentoId || '').toLowerCase();
+    return rows('comandos').some(c => c.empresa_id === this.empresaId && (
+      String(c.snapshot?.request?.raw?.agendamentoId || '').toLowerCase().includes(alvo) ||
+      (Array.isArray(c.snapshot?.request?.raw?.agendamentoIds) &&
+        c.snapshot.request.raw.agendamentoIds.some(id => String(id || '').toLowerCase().includes(alvo)))
+    ));
   };
 
   function checkoutExistente(payload, empresaId) {
@@ -477,6 +484,7 @@ function installMemoryBackend(seed = {}) {
       snapshot: structuredClone({ request: { raw: {
         clienteId: payload.clienteId || payload.cliente_id || null,
         agendamentoId: payload.agendamentoId || null,
+        ...(Array.isArray(payload.agendamentoIds) && payload.agendamentoIds.length > 1 ? { agendamentoIds: payload.agendamentoIds } : {}),
         revisaoFinanceira: payload.revisaoFinanceira ?? null,
         itens: payload.itens, payments: payload.payments,
         descontoCentavos: payload.descontoCentavos ?? payload.desconto_centavos ?? 0,

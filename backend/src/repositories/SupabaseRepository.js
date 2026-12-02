@@ -41,7 +41,10 @@ class SupabaseRepository {
       if (vinculosAgenda) {
         // Somente IDs de agendamentos do banco entram nessa expressão. Recibos
         // antigos preservaram espaços e caixa; a identidade exata é conferida no motor.
-        const termos = vinculosAgenda.map(({ agendaId }) => `snapshot->request->raw->>agendamentoId.ilike.*${agendaId}*`);
+        const termos = vinculosAgenda.flatMap(({ agendaId }) => [
+          `snapshot->request->raw->>agendamentoId.ilike.*${agendaId}*`,
+          `snapshot->request->raw->>agendamentoIds.ilike.*${agendaId}*`
+        ]);
         termos.push(`id.in.(${vinculosAgenda.map(v => v.comandaId).join(',')})`);
         query = query.or(termos.join(','));
       }
@@ -508,16 +511,18 @@ class SupabaseRepository {
   }
 
   async temComandaDoAgendamento(agendamentoId) {
-    // Snapshots antigos preservaram maiúsculas e espaços de UUIDs válidos.
+    // Snapshots antigos preservaram maiúsculas e espaços de UUIDs válidos;
+    // comandas agrupadas gravam também agendamentoIds[] no raw do snapshot.
     const { data, error } = await this.supabase.from('comandos').select('id')
       .eq('empresa_id', this.empresaId)
-      .ilike('snapshot->request->raw->>agendamentoId', `%${agendamentoId}%`)
+      .or(`snapshot->request->raw->>agendamentoId.ilike.*${agendamentoId}*,snapshot->request->raw->>agendamentoIds.ilike.*${agendamentoId}*`)
       .limit(1);
     if (error) throw error;
     return Boolean(data?.length);
   }
 
   async saveCheckoutClose({ payload, resolved, preview, autoria = {} }) {
+    const agendamentoIds = Array.isArray(payload.agendamentoIds) && payload.agendamentoIds.length > 1 ? payload.agendamentoIds : undefined;
     const rpcPayload = {
       id: payload.id || null,
       idempotencyKey: payload.idempotencyKey || payload.idempotency_key || null,
@@ -527,6 +532,7 @@ class SupabaseRepository {
       raw: {
         clienteId: payload.clienteId || payload.cliente_id || null,
         agendamentoId: payload.agendamentoId || null,
+        ...(agendamentoIds ? { agendamentoIds } : {}),
         revisaoFinanceira: payload.revisaoFinanceira ?? null,
         itens: payload.itens,
         payments: payload.payments,
@@ -548,6 +554,7 @@ class SupabaseRepository {
 
   // Fechamento com uso de plano de assinatura (022): mesmo payload do fechamento de sempre + usos.
   async saveCheckoutCloseAssinatura({ payload, resolved, preview, autoria = {}, usos }) {
+    const agendamentoIds = Array.isArray(payload.agendamentoIds) && payload.agendamentoIds.length > 1 ? payload.agendamentoIds : undefined;
     const rpcPayload = {
       id: payload.id || null,
       idempotencyKey: payload.idempotencyKey || payload.idempotency_key || null,
@@ -555,6 +562,7 @@ class SupabaseRepository {
       data: payload.data || resolved.data || null,
       hora: payload.hora || resolved.hora || null,
       raw: { clienteId: payload.clienteId || payload.cliente_id || null, agendamentoId: payload.agendamentoId || null,
+        ...(agendamentoIds ? { agendamentoIds } : {}),
         revisaoFinanceira: payload.revisaoFinanceira ?? null, itens: payload.itens, payments: payload.payments,
         descontoCentavos: payload.descontoCentavos ?? payload.desconto_centavos ?? 0, gorjetaCentavos: payload.gorjetaCentavos ?? payload.gorjeta_centavos ?? 0 }
     };

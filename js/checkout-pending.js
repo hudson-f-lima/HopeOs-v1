@@ -4,7 +4,8 @@ const BANCO = 'hopeos.checkout';
 const PENDENCIAS = 'pendentes';
 
 export function dadosDoFechamento(body) {
-  const { clienteId, idempotencyKey, itens, payments, gorjetaCentavos, descontoCentavos, agendamentoId } = body;
+  const { clienteId, idempotencyKey, itens, payments, gorjetaCentavos, descontoCentavos, agendamentoId, agendamentoIds } = body;
+  const ids = Array.isArray(agendamentoIds) ? agendamentoIds.filter(Boolean) : [];
   return {
     clienteId: clienteId || null,
     idempotencyKey,
@@ -15,7 +16,8 @@ export function dadosDoFechamento(body) {
     payments: payments.map(({ formaCode, valorCentavos }) => ({ formaCode, valorCentavos })),
     gorjetaCentavos,
     descontoCentavos,
-    agendamentoId
+    agendamentoId,
+    ...(ids.length > 1 ? { agendamentoIds: ids } : {})
   };
 }
 

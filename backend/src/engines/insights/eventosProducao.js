@@ -4,7 +4,7 @@ const { comandoIdDoAgendamento } = require('../../services/CheckoutReplay');
 const { isClosedCommand } = require('./retention');
 
 const CAMPOS_AGENDA_PRODUCAO = 'id,empresa_id,data,status,profissional_id,servico_id,cliente_id,horario,duracao_min';
-const CAMPOS_COMANDA_PRODUCAO = 'id,empresa_id,data,status,cliente_id,agendamento_checkout:snapshot->request->raw->agendamentoId::text';
+const CAMPOS_COMANDA_PRODUCAO = 'id,empresa_id,data,status,cliente_id,agendamento_checkout:snapshot->request->raw->agendamentoId::text,agendamentos_checkout:snapshot->request->raw->agendamentoIds::text';
 const CAMPOS_ITEM_PRODUCAO = 'id,comando_id,tipo,profissional_id,servico_id,duracao_min,quantidade';
 
 const normalizarId = id => typeof id === 'string' ? id.trim().toLowerCase() : '';
@@ -19,6 +19,26 @@ function vinculoDoRecibo(c) {
   return projetado.startsWith('"') ? JSON.parse(projetado) : projetado;
 }
 const idAgendaDoRecibo = c => normalizarId(vinculoDoRecibo(c));
+function idsAgendaDoRecibo(c) {
+  const out = [];
+  const vistos = new Set();
+  const add = id => {
+    const norm = normalizarId(id);
+    if (norm && !vistos.has(norm)) { vistos.add(norm); out.push(norm); }
+  };
+  add(vinculoDoRecibo(c));
+  const proj = c.agendamentos_checkout;
+  let lista = null;
+  if (typeof proj === 'string' && proj.startsWith('[')) {
+    try { lista = JSON.parse(proj); } catch { lista = null; }
+  } else if (Array.isArray(proj)) {
+    lista = proj;
+  } else if (Array.isArray(c.snapshot?.request?.raw?.agendamentoIds)) {
+    lista = c.snapshot.request.raw.agendamentoIds;
+  }
+  if (Array.isArray(lista)) for (const id of lista) add(id);
+  return out;
+}
 const concluido = a => a.status === 'concluido' || a.status === 'fechado';
 const duracao = n => Number.isSafeInteger(Number(n)) && Number(n) > 0 ? Number(n) : 0;
 
@@ -65,13 +85,34 @@ function eventosDeProducao({ agendamentos = [], comandos = [], comandoItens = []
   function registrarItem(c, i) {
     registrar(c.data, i.profissional_id, null, duracao(i.duracao_min), false);
   }
-  const idsAgenda = new Set(agendas.map(a => normalizarId(a.id)).filter(Boolean));
+  const agendaPorId = new Map();
+  for (const a of agendas) {
+    const nid = normalizarId(a.id);
+    if (nid) agendaPorId.set(nid, a);
+  }
+  const idsAgenda = new Set(agendaPorId.keys());
   const possiveisDuplicatas = new Set(agendas.filter(concluido)
     .map(a => chaveDeConferencia(a.data, a.cliente_id, a.profissional_id, a.servico_id)).filter(Boolean));
   for (const c of registrosUnicos(comandos)) {
     if (!c.status || !isClosedCommand(c)) continue;
     const itens = itensPorComanda.get(c.id) || [];
-    const idAgenda = idAgendaDoRecibo(c) || agendaPorComandaEstavel.get(c.id);
+    const idsRecibo = idsAgendaDoRecibo(c);
+    if (idsRecibo.length > 1) {
+      // Comanda agrupada do dia: casa cada item de serviço com no máximo 1 agendamento do grupo
+      // para evitar dupla contagem na ocupação; itens extras entram uma única vez.
+      const presentes = idsRecibo.filter(id => idsAgenda.has(id));
+      const sobras = [...itens];
+      for (const aId of presentes) {
+        const a = agendaPorId.get(aId);
+        const idx = sobras.findIndex(i => a.servico_id && i.servico_id === a.servico_id && a.profissional_id && i.profissional_id === a.profissional_id);
+        const casados = idx >= 0 ? sobras.splice(idx, 1) : [];
+        agrupar(porAgenda, aId, { c, itens: casados });
+      }
+      if (!presentes.length && itens.length) pendenciasVinculo.push({ data: c.data, profissionalId: itens[0].profissional_id || null });
+      for (const i of sobras) registrarItem(c, i);
+      continue;
+    }
+    const idAgenda = idsRecibo[0] || agendaPorComandaEstavel.get(c.id);
     if (idAgenda && idsAgenda.has(idAgenda)) {
       agrupar(porAgenda, idAgenda, { c, itens });
     } else {
@@ -134,5 +175,5 @@ function eventosDeProducao({ agendamentos = [], comandos = [], comandoItens = []
 }
 
 module.exports = {
-  eventosDeProducao, idAgendaDoRecibo, CAMPOS_AGENDA_PRODUCAO, CAMPOS_COMANDA_PRODUCAO, CAMPOS_ITEM_PRODUCAO
+  eventosDeProducao, idAgendaDoRecibo, idsAgendaDoRecibo, CAMPOS_AGENDA_PRODUCAO, CAMPOS_COMANDA_PRODUCAO, CAMPOS_ITEM_PRODUCAO
 };

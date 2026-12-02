@@ -2,7 +2,7 @@
 // e os campos necessários para o motor, inclusive em relatórios retrospectivos.
 const { comandoIdDoAgendamento } = require('../services/CheckoutReplay');
 const { addDays, daysBetween } = require('../engines/insights/retention');
-const { idAgendaDoRecibo, CAMPOS_AGENDA_PRODUCAO, CAMPOS_COMANDA_PRODUCAO } = require('../engines/insights/eventosProducao');
+const { idsAgendaDoRecibo, CAMPOS_AGENDA_PRODUCAO, CAMPOS_COMANDA_PRODUCAO } = require('../engines/insights/eventosProducao');
 
 async function porLotes(repo, tabela, campos, opcao, valores, extra = {}) {
   const linhas = [];
@@ -36,8 +36,8 @@ async function agendamentosLongosAnteriores(repo, vespera, bufferMin = 0) {
 const LOTE_VINCULOS = 40;
 // Teto da leitura única: 20 páginas de 1.000 linhas de ~110 bytes (cerca de 2,2 MB). Mutável só nos testes.
 const LIMITES = { teto: 20000 };
-const CAMPO_VINCULO = CAMPOS_COMANDA_PRODUCAO.split(',').find(c => c.startsWith('agendamento_checkout:'));
-const CAMPOS_VARREDURA = 'id,' + CAMPO_VINCULO;
+const CAMPOS_VINCULO = CAMPOS_COMANDA_PRODUCAO.split(',').filter(c => c.startsWith('agendamento_checkout:') || c.startsWith('agendamentos_checkout:'));
+const CAMPOS_VARREDURA = 'id,' + CAMPOS_VINCULO.join(',');
 
 async function porLotesDeVinculo(repo, vinculos, foraPeriodo) {
   return porLotes(repo, 'comandos', CAMPOS_COMANDA_PRODUCAO, 'vinculosAgenda', vinculos, { foraPeriodo });
@@ -64,9 +64,13 @@ function lotesPorComanda(vinculos) {
   });
   return c => {
     const lotes = new Set(porComanda.get(c.id));
+    const textos = [];
     const texto = textoDoVinculo(c);
-    if (texto != null) {
-      const t = String(texto).toLowerCase();
+    if (texto != null) textos.push(String(texto).toLowerCase());
+    if (c.agendamentos_checkout && c.agendamentos_checkout !== 'null') {
+      textos.push(String(c.agendamentos_checkout).toLowerCase());
+    }
+    for (const t of textos) {
       for (const n of tamanhos) {
         for (let i = 0; i + n <= t.length; i++) for (const l of porAgenda.get(t.slice(i, i + n)) || []) lotes.add(l);
       }
@@ -88,7 +92,7 @@ async function recibosForaDoPeriodo(repo, vinculos, foraPeriodo) {
     // Mesmo atalho de antes para loja com poucas comandas fora da janela: identidade exata.
     const agendas = new Set(vinculos.map(v => v.agendaId));
     const comandas = new Set(vinculos.map(v => v.comandaId));
-    escolhidas = lidas.filter(c => agendas.has(idAgendaDoRecibo(c)) || comandas.has(c.id));
+    escolhidas = lidas.filter(c => idsAgendaDoRecibo(c).some(id => agendas.has(id)) || comandas.has(c.id));
   } else {
     const lotesDe = lotesPorComanda(vinculos);
     const porLote = Array.from({ length: Math.ceil(vinculos.length / LOTE_VINCULOS) }, () => []);
@@ -108,7 +112,7 @@ async function carregarVinculosDeProducao(repo, agendamentos, comandos, inicio, 
   const idsLongos = new Set(longos.map(a => a.id));
   const porId = new Map(agendamentos.concat(longos).map(a => [a.id, a]));
   const naJanela = r => r.data >= inicio && r.data <= fim;
-  const agendasDosRecibos = new Set(comandos.filter(naJanela).map(idAgendaDoRecibo).filter(Boolean));
+  const agendasDosRecibos = new Set(comandos.filter(naJanela).flatMap(idsAgendaDoRecibo).filter(Boolean));
   const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
   const faltantes = [...agendasDosRecibos].filter(id => uuid.test(id) && !porId.has(id));
   for (const a of await porLotes(repo, 'agendamentos', CAMPOS_AGENDA_PRODUCAO, 'ids', faltantes)) porId.set(a.id, a);

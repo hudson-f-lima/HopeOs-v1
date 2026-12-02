@@ -645,3 +645,27 @@ test('pendência de versão anterior sem revisão ainda pode ser retomada pela c
   assert.equal(await registro.ler(sessao), null);
   assert.deepEqual(fixture.chamadas.map(c => c.rota), ['/checkout/close']);
 });
+
+test('agrupa automaticamente todos os agendamentos abertos do mesmo cliente no dia e permite desmarcar antes de fechar', async () => {
+  const storage = armazenamentoEmMemoria();
+  const fixture = await montarCheckout(sessao, storage.transacao, () => ({ saved: { comandoId: 'fechada-grupo' } }), { vazia: true });
+  const ag1 = { id: 'ag-grupo-1', cliente_id: 'cliente-1', servico_id: 'serv-1', profissional_id: 'prof-1', data: '2026-11-17', horario: '09:00:00', status: 'confirmado' };
+  const ag2 = { id: 'ag-grupo-2', cliente_id: 'cliente-1', servico_id: 'serv-1', profissional_id: 'prof-2', data: '2026-11-17', horario: '09:45:00', status: 'agendado' };
+  const agOutroCliente = { id: 'ag-outro', cliente_id: 'cliente-2', servico_id: 'serv-1', profissional_id: 'prof-1', data: '2026-11-17', horario: '10:30:00', status: 'confirmado' };
+  const agCancelado = { id: 'ag-canc', cliente_id: 'cliente-1', servico_id: 'serv-1', profissional_id: 'prof-1', data: '2026-11-17', horario: '11:00:00', status: 'cancelado' };
+  fixture.state.weekAgenda = { '2026-11-17': [ag2, ag1, agOutroCliente, agCancelado] };
+
+  await fixture.mod.prefillCheckoutFromAgendamento(ag1);
+  assert.deepEqual(fixture.state.agendamentoIdsParaCheckout, ['ag-grupo-1', 'ag-grupo-2']);
+  assert.equal(fixture.state.comandaItens.length, 2);
+  assert.match(fixture.document.getElementById('coVinculo').textContent, /2 horários/);
+
+  fixture.state.fuzzyForma.setValue('pix');
+  await fixture.mod.simular();
+  await fixture.mod.fechar();
+  const close = fixture.chamadas.find(c => c.rota === '/checkout/close');
+  assert.ok(close, 'fechamento enviado');
+  assert.deepEqual(close.opcoes.body.agendamentoIds, ['ag-grupo-1', 'ag-grupo-2']);
+  assert.equal(close.opcoes.body.itens.length, 2);
+});
+

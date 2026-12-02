@@ -107,3 +107,33 @@ test('bordas da janela, fechamento tardio, linha avulsa explícita, dados antigo
   // 25 min do atendimento da véspera, 10 do prolongado, 15 avulsos; os dois primeiros se sobrepõem.
   assert.equal(r.minutosSobrepostos, 10);
 });
+
+test('comanda agrupada do dia (agendamentoIds[]) casa cada serviço sem dupla contagem e registra extra avulso uma vez', () => {
+  const a1 = randomUUID(), a2 = randomUUID(), p2 = 'prof-2', s2 = 'serv-2';
+  const ag1 = agenda({ id: a1, horario: '09:00', duracao_min: 30, profissional_id: 'prof', servico_id: 'serv' });
+  const ag2 = agenda({ id: a2, horario: '09:30', duracao_min: 20, profissional_id: p2, servico_id: s2 });
+  const cmd = {
+    ...comanda(a1, { id: 'cmd-grupo' }),
+    agendamento_checkout: JSON.stringify(a1),
+    agendamentos_checkout: JSON.stringify([a1, a2])
+  };
+  const itens = [
+    item('i1', { comando_id: 'cmd-grupo', profissional_id: 'prof', servico_id: 'serv', duracao_min: 30 }),
+    item('i2', { comando_id: 'cmd-grupo', profissional_id: p2, servico_id: s2, duracao_min: 20 })
+  ];
+  const r = eventos([ag1, ag2], [cmd], itens);
+  assert.equal(r.eventos.length, 2, 'dois agendamentos fechados juntos geram exatamente 2 eventos (sem dupla contagem)');
+  assert.equal(r.pendenciasVinculo.length, 0);
+  assert.deepEqual(r.eventos.map(e => [e.profissionalId, e.horario, e.duracaoMin]), [
+    ['prof', '09:00', 30],
+    [p2, '09:30', 20]
+  ]);
+
+  const comExtra = eventos([ag1, ag2], [cmd], [
+    ...itens,
+    item('i3', { comando_id: 'cmd-grupo', profissional_id: 'prof', servico_id: 'extra', duracao_min: 15 })
+  ]);
+  assert.equal(comExtra.eventos.length, 3, 'serviço extra avulso entra uma única vez');
+  assert.equal(comExtra.eventos.reduce((s, e) => s + e.duracaoMin, 0), 65);
+});
+
