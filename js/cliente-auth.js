@@ -360,7 +360,6 @@ export function iniciarDialogoConta({ dlg, getApi, getRedirectTo, getTokensExtra
     if (s && api) {
       secLogin.hidden = true;
       secOtp.hidden = true;
-      secPerfil.hidden = false;
       const perfil = (await carregarPerfilCliente(api)) || s.perfil || { nome: 'Cliente', email: s.user?.email || '', whatsapp: '', lembretesAtivos: true };
       q('contaEmailLogado').textContent = perfil.email || 'Conta verificada';
       q('contaNomeInput').value = perfil.nome || '';
@@ -368,18 +367,19 @@ export function iniciarDialogoConta({ dlg, getApi, getRedirectTo, getTokensExtra
       q('contaLembretesCheck').checked = perfil.lembretesAtivos !== false;
       const versao = perfil.privacidade?.versaoAtual || '2026-12-01';
       q('contaPrivacidadeTexto').textContent = `Seus agendamentos ficam vinculados apenas à sua identidade verificada (aviso LGPD ${versao}). Você pode sair deste aparelho a qualquer momento.`;
+      secPerfil.hidden = false;
       return;
     }
 
     secPerfil.hidden = true;
     secOtp.hidden = true;
-    secLogin.hidden = false;
     configAtual = api ? await carregarConfigAuth(api) : { providers: {} };
     const p = configAtual.providers || {};
     q('btnLoginGoogle').hidden = !p.google;
     q('btnLoginApple').hidden = !p.apple;
     q('formLoginEmail').hidden = !(p.magicLink || p.otp);
     q('contaIndisponivel').hidden = Boolean(p.google || p.apple || p.magicLink || p.otp);
+    secLogin.hidden = false;
   }
 
   async function abrir() {

@@ -194,7 +194,8 @@ test('U08 preferência do Painel (D-109, opção A): fixar, esconder e voltar ao
   varrer('js');
   const arquivos = [...chaves].map(c => c.split(' ')[0]).filter((v, i, a) => a.indexOf(v) === i).sort();
   // D-109: entrou js/ui/painelPreferencias.js; nada vai ao servidor (opção A do dono).
-  assert.deepStrictEqual(arquivos, ['js/push-cliente.js', 'js/tema-inicial.js', 'js/ui/agenda.js', 'js/ui/dashboard.js', 'js/ui/desempenho.js', 'js/ui/onlineNovos.js', 'js/ui/painelPreferencias.js', 'js/ui/tema.js']);
+  // D-118: entraram js/cliente-auth.js e js/cliente-carteira.js (App Cliente, chaves isoladas hopeos.cliente.*).
+  assert.deepStrictEqual(arquivos, ['js/cliente-auth.js', 'js/cliente-carteira.js', 'js/push-cliente.js', 'js/tema-inicial.js', 'js/ui/agenda.js', 'js/ui/dashboard.js', 'js/ui/desempenho.js', 'js/ui/onlineNovos.js', 'js/ui/painelPreferencias.js', 'js/ui/tema.js']);
   const pref = ler('js/ui/painelPreferencias.js');
   assert.ok(/hopeos\.painel\.preferencias\.v1:\$\{s\.empresa_id \|\| ''\}:\$\{s\.user_id\}/.test(pref), 'chave por salão e pessoa');
   assert.ok(/const SEMPRE = 'bentoPrecisa'/.test(pref) && /ocultos\.filter\(id => id !== SEMPRE\)/.test(pref), '"Precisa de você" nunca entra nos escondidos');
