@@ -855,7 +855,7 @@ function renderGrupoAgendamentos() {
   const titulo = ativos.size
     ? 'Horários deste cliente no dia (desmarque se não for cobrar agora):'
     : 'Horários abertos deste cliente hoje (marque para incluir na comanda):';
-  box.innerHTML = `<p class="co-grupo-titulo">${titulo}</p>${linhas.join('')}`;
+  box.innerHTML = `<p class="co-grupo-titulo">${escapeHtml(titulo)}</p>${linhas.join('')}`;
   box.classList.remove('hidden');
 }
 
