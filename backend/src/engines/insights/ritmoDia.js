@@ -26,7 +26,7 @@
 //   - faltaPorCliente = ceil(falta / clientes restantes); null se não houver cliente restante.
 const { financeiroDoIntervalo, metaDoSalao } = require('./metricasPeriodo');
 const { isClosedCommand } = require('./retention');
-const { idAgendaDoRecibo } = require('./eventosProducao');
+const { idsAgendaDoRecibo } = require('./eventosProducao');
 const { comandoIdDoAgendamento } = require('../../services/CheckoutReplay');
 const { timeToMinutes } = require('../ScheduleEngine');
 const { periodosDoDia } = require('../SlotEngine');
@@ -98,7 +98,7 @@ function realizadoDoProfissional({ comandos, estornos, comandoItens, estornoIten
 function agendaPendente({ agendamentos, comandos, hoje, agoraMinuto, servicos, profissionais, empresaId }) {
   const comandasDeHoje = comandos.filter(c => dia(c.data) === hoje && isClosedCommand(c));
   const idsComanda = new Set(comandasDeHoje.map(c => c.id));
-  const fechadasPorVinculo = new Set(comandasDeHoje.map(idAgendaDoRecibo).filter(Boolean));
+  const fechadasPorVinculo = new Set(comandasDeHoje.flatMap(idsAgendaDoRecibo).filter(Boolean));
   const servicoDe = new Map(servicos.map(s => [s.id, s]));
   const profDe = new Map(profissionais.map(p => [p.id, p]));
   return agendamentos.filter(a => {

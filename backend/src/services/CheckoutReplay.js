@@ -3,10 +3,28 @@ const { createHash } = require('node:crypto');
 const { previewCheckout } = require('../engines/FinanceEngine');
 const { createAppError } = require('../errors');
 
+function agendamentosDoCheckout(payload) {
+  if (!payload || typeof payload !== 'object') return [];
+  const brutos = [];
+  if (payload.agendamentoId !== undefined && payload.agendamentoId !== null && payload.agendamentoId !== '') {
+    brutos.push(payload.agendamentoId);
+  }
+  if (Array.isArray(payload.agendamentoIds)) {
+    for (const id of payload.agendamentoIds) {
+      if (id !== undefined && id !== null && id !== '') brutos.push(id);
+    }
+  }
+  const vistos = new Set();
+  const out = [];
+  for (const id of brutos) {
+    const norm = typeof id === 'string' ? id.trim().toLowerCase() : id;
+    if (!vistos.has(norm)) { vistos.add(norm); out.push(norm); }
+  }
+  return out;
+}
+
 function agendamentoDoCheckout(payload) {
-  const id = payload.agendamentoId;
-  if (id === undefined || id === null || id === '') return null;
-  return typeof id === 'string' ? id.trim().toLowerCase() : id;
+  return agendamentosDoCheckout(payload)[0] || null;
 }
 
 // UUIDv8 de uso interno. A PK de comandos arbitra o fechamento financeiro
@@ -26,9 +44,11 @@ function conflitoComandaDoAgendamento() {
 
 // O retrier confirma a intenção original, não refaz a conta com preços/estoque de agora.
 function intent(payload) {
+  const ids = agendamentosDoCheckout(payload);
   return {
     clienteId: payload.clienteId || payload.cliente_id || null,
-    agendamentoId: agendamentoDoCheckout(payload),
+    agendamentoId: ids[0] || null,
+    ...(ids.length > 1 ? { agendamentoIds: ids } : {}),
     itens: payload.itens,
     payments: payload.payments,
     descontoCentavos: Number(payload.descontoCentavos ?? payload.desconto_centavos ?? 0),
@@ -93,4 +113,7 @@ async function checkoutAnterior(repo, auth, payload) {
   };
 }
 
-module.exports = { checkoutAnterior, revisaoFinanceira, comandoIdDoAgendamento, agendamentoDoCheckout, conflitoComandaDoAgendamento, AGENDAMENTO_COMANDA_JA_FECHADA };
+module.exports = {
+  checkoutAnterior, revisaoFinanceira, comandoIdDoAgendamento,
+  agendamentoDoCheckout, agendamentosDoCheckout, conflitoComandaDoAgendamento, AGENDAMENTO_COMANDA_JA_FECHADA
+};

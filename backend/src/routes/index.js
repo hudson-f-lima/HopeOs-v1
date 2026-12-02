@@ -7,7 +7,7 @@ const { buildFinanceReadModel } = require('../services/FinanceReadModel');
 const { previewCheckout } = require('../engines/FinanceEngine');
 const { resolveCheckoutInput } = require('../engines/CheckoutInputResolver');
 const { validateCheckoutPayload } = require('../validators/checkout.validator');
-const { checkoutAnterior, revisaoFinanceira, comandoIdDoAgendamento, agendamentoDoCheckout, conflitoComandaDoAgendamento, AGENDAMENTO_COMANDA_JA_FECHADA } = require('../services/CheckoutReplay');
+const { checkoutAnterior, revisaoFinanceira, comandoIdDoAgendamento, agendamentoDoCheckout, agendamentosDoCheckout, conflitoComandaDoAgendamento, AGENDAMENTO_COMANDA_JA_FECHADA } = require('../services/CheckoutReplay');
 const { validateCreateAgendamentoPayload, validateStatusChangePayload, validateReagendamentoPayload, validateSlotsQuery, assertTransicaoStatus, TRANSICOES } = require('../validators/agenda.validator');
 const {
   validateUUID,
@@ -960,25 +960,66 @@ const STATUS_JA_PAGOS = ['concluido', 'fechado'];
 function clienteDoCheckout(pedido) {
   return pedido.clienteId ?? pedido.cliente_id ?? null;
 }
+const MAX_AGENDAMENTOS_POR_COMANDA = 20;
+function extrairIdsVinculoBody(body) {
+  if (!body || typeof body !== 'object') return [];
+  if (body.agendamentoIds !== undefined && body.agendamentoIds !== null && !Array.isArray(body.agendamentoIds)) {
+    throw createAppError('INVALID_FIELD', 'agendamentoIds deve ser uma lista de UUIDs.', 422, { field: 'agendamentoIds' });
+  }
+  const brutos = [];
+  if (body.agendamentoId !== undefined && body.agendamentoId !== null && body.agendamentoId !== '') {
+    brutos.push({ val: body.agendamentoId, field: 'agendamentoId' });
+  }
+  if (Array.isArray(body.agendamentoIds)) {
+    for (const v of body.agendamentoIds) {
+      if (v !== undefined && v !== null && v !== '') brutos.push({ val: v, field: 'agendamentoIds' });
+    }
+  }
+  if (!brutos.length) return [];
+  const vistos = new Set();
+  const ids = [];
+  for (const { val, field } of brutos) {
+    const id = validateUUID(val, field);
+    if (!vistos.has(id)) { vistos.add(id); ids.push(id); }
+  }
+  if (ids.length > MAX_AGENDAMENTOS_POR_COMANDA) {
+    throw createAppError('INVALID_FIELD', `Uma comanda aceita até ${MAX_AGENDAMENTOS_POR_COMANDA} agendamentos vinculados.`, 422, { field: 'agendamentoIds' });
+  }
+  return ids;
+}
 async function validarVinculoAgendamento(req, repo) {
-  const bruto = req.body && req.body.agendamentoId;
-  if (bruto === undefined || bruto === null || bruto === '') return null;
-  const agendamentoId = validateUUID(bruto, 'agendamentoId');
-  const ag = await repo.getByIdScoped('agendamentos', agendamentoId);
-  if (!ag) throw createAppError('AGENDAMENTO_NOT_FOUND', `Agendamento não encontrado: ${agendamentoId}`, 404, { id: agendamentoId });
-  assertOwn(req, ag.profissional_id);
-  if (STATUS_JA_PAGOS.includes(ag.status) || await repo.temComandaDoAgendamento(agendamentoId)) throw conflitoComandaDoAgendamento();
-  try {
-    assertTransicaoStatus(ag.status, 'concluido');
-  } catch (err) {
-    err.message = `Agendamento ${ag.status} não pode ser concluído pelo checkout. Feche a comanda sem vínculo com a agenda.`;
-    throw err;
-  }
+  const ids = extrairIdsVinculoBody(req.body);
+  if (!ids.length) return null;
   const informouCliente = Object.hasOwn(req.body, 'clienteId') || Object.hasOwn(req.body, 'cliente_id');
-  if (informouCliente && clienteDoCheckout(req.body) !== (ag.cliente_id ?? null)) {
-    throw createAppError('AGENDAMENTO_CLIENTE_ALTERADO', 'O cliente do atendimento mudou. Abra o atendimento atualizado para conferir a comanda.', 409);
+  const clienteBody = clienteDoCheckout(req.body);
+  const ags = [];
+  for (const agendamentoId of ids) {
+    const ag = await repo.getByIdScoped('agendamentos', agendamentoId);
+    if (!ag) throw createAppError('AGENDAMENTO_NOT_FOUND', `Agendamento não encontrado: ${agendamentoId}`, 404, { id: agendamentoId });
+    assertOwn(req, ag.profissional_id);
+    if (STATUS_JA_PAGOS.includes(ag.status) || await repo.temComandaDoAgendamento(agendamentoId)) throw conflitoComandaDoAgendamento();
+    try {
+      assertTransicaoStatus(ag.status, 'concluido');
+    } catch (err) {
+      err.message = `Agendamento ${ag.status} não pode ser concluído pelo checkout. Feche a comanda sem vínculo com a agenda.`;
+      throw err;
+    }
+    if (informouCliente && clienteBody !== (ag.cliente_id ?? null)) {
+      throw createAppError('AGENDAMENTO_CLIENTE_ALTERADO', 'O cliente do atendimento mudou. Abra o atendimento atualizado para conferir a comanda.', 409);
+    }
+    ags.push(ag);
   }
-  return { ag };
+  if (ags.length > 1) {
+    const clienteBase = ags[0].cliente_id ?? null;
+    const diaBase = String(ags[0].data || '').slice(0, 10);
+    if (!clienteBase || ags.some(a => (a.cliente_id ?? null) !== clienteBase)) {
+      throw createAppError('AGENDAMENTO_CLIENTE_ALTERADO', 'Agrupe apenas agendamentos do mesmo cliente.', 409);
+    }
+    if (ags.some(a => String(a.data || '').slice(0, 10) !== diaBase)) {
+      throw createAppError('AGENDAMENTOS_DIAS_DIFERENTES', 'Agrupe apenas agendamentos do mesmo dia na mesma comanda.', 422);
+    }
+  }
+  return { ag: ags[0], ags };
 }
 
 router.post('/checkout/preview', authorize('comanda:fechar'), async (req, res, next) => {
@@ -1015,8 +1056,7 @@ router.get('/checkout/mais-vendidos', authorize('comanda:fechar'), async (req, r
 
 // O financeiro confirmado não é refeito para reconciliar a agenda. O mesmo CAS
 // atende a resposta original e a retomada depois de uma interrupção.
-async function reconciliarAgendaCheckout(req, repo, autoria, agendamentoId, clienteEsperado, reparoExplicito = false) {
-  if (!agendamentoId) return { agendamentoConcluido: null, vinculoAgenda: null };
+async function reconciliarUmAgendamento(req, repo, autoria, agendamentoId, clienteEsperado, reparoExplicito = false) {
   try {
     const atual = await repo.getByIdScoped('agendamentos', agendamentoId);
     if (!atual) return { agendamentoConcluido: null, vinculoAgenda: { aplicado: false, motivo: 'AGENDAMENTO_NOT_FOUND' } };
@@ -1038,6 +1078,34 @@ async function reconciliarAgendaCheckout(req, repo, autoria, agendamentoId, clie
   }
 }
 
+async function reconciliarAgendaCheckout(req, repo, autoria, agendamentoIdsInput, clienteEsperado, reparoExplicito = false) {
+  const ids = Array.isArray(agendamentoIdsInput)
+    ? agendamentoIdsInput.filter(Boolean)
+    : (agendamentoIdsInput ? [agendamentoIdsInput] : []);
+  if (!ids.length) return { agendamentoConcluido: null, vinculoAgenda: null };
+  if (ids.length === 1) return reconciliarUmAgendamento(req, repo, autoria, ids[0], clienteEsperado, reparoExplicito);
+  const concluidos = [];
+  let aplicados = 0;
+  let primeiroMotivo = null;
+  for (const id of ids) {
+    const r = await reconciliarUmAgendamento(req, repo, autoria, id, clienteEsperado, reparoExplicito);
+    if (r.agendamentoConcluido) concluidos.push(r.agendamentoConcluido);
+    if (r.vinculoAgenda && r.vinculoAgenda.aplicado) aplicados += 1;
+    else if (!primeiroMotivo && r.vinculoAgenda && r.vinculoAgenda.motivo) primeiroMotivo = r.vinculoAgenda.motivo;
+  }
+  const todosAplicados = aplicados === ids.length;
+  return {
+    agendamentoConcluido: concluidos[0] || null,
+    agendamentosConcluidos: concluidos,
+    vinculoAgenda: {
+      aplicado: todosAplicados,
+      total: ids.length,
+      aplicados,
+      ...(primeiroMotivo ? { motivo: primeiroMotivo } : {})
+    }
+  };
+}
+
 // O reparo opera somente sobre o comprovante gravado. Nenhum caminho chama a RPC financeira.
 router.post('/checkout/comandas/:id/reconciliar-agenda', authorize('comanda:fechar'), async (req, res, next) => {
   try {
@@ -1046,11 +1114,11 @@ router.post('/checkout/comandas/:id/reconciliar-agenda', authorize('comanda:fech
     assertOwnCheckout(req, pedido);
     const repo = new SupabaseRepository(req.auth.empresa_id);
     const anterior = await checkoutAnterior(repo, req.auth, pedido);
-    const agendamentoId = agendamentoDoCheckout(pedido);
-    if (!agendamentoId || anterior?.saved.comandoId !== id) {
+    const agendamentoIds = agendamentosDoCheckout(pedido);
+    if (!agendamentoIds.length || anterior?.saved.comandoId !== id) {
       throw createAppError('CHECKOUT_RECEIPT_NOT_FOUND', 'Confira o comprovante da comanda vinculada a este atendimento.', 409);
     }
-    const agenda = await reconciliarAgendaCheckout(req, repo, autoriaDe(req.auth), agendamentoId, clienteDoCheckout(pedido), true);
+    const agenda = await reconciliarAgendaCheckout(req, repo, autoriaDe(req.auth), agendamentoIds, clienteDoCheckout(pedido), true);
     res.json({ ok: true, data: { saved: anterior.saved, vinculoAgenda: agenda.vinculoAgenda } });
   } catch (err) { next(err); }
 });
@@ -1066,7 +1134,7 @@ router.post('/checkout/close', authorize('comanda:fechar'), async (req, res, nex
   async function confirmarFechamentoAnterior() {
     const anterior = await checkoutAnterior(repo, req.auth, pedido);
     if (!anterior) return false;
-    const agenda = await reconciliarAgendaCheckout(req, repo, autoria, agendamentoDoCheckout(pedido), clienteDoCheckout(pedido));
+    const agenda = await reconciliarAgendaCheckout(req, repo, autoria, agendamentosDoCheckout(pedido), clienteDoCheckout(pedido));
     res.status(201).json({ ok: true, data: { ...anterior, ...agenda } });
     return true;
   }
@@ -1082,7 +1150,14 @@ router.post('/checkout/close', authorize('comanda:fechar'), async (req, res, nex
     const payload = { ...pedido };
     if (vinculo) {
       payload.agendamentoId = vinculo.ag.id;
-      payload.id = comandoIdDoAgendamento(repo.empresaId, vinculo.ag.id);
+      if (vinculo.ags.length > 1) {
+        payload.agendamentoIds = vinculo.ags.map(a => a.id);
+        const chavePk = [...payload.agendamentoIds].sort()[0];
+        payload.id = comandoIdDoAgendamento(repo.empresaId, chavePk);
+      } else {
+        delete payload.agendamentoIds;
+        payload.id = comandoIdDoAgendamento(repo.empresaId, vinculo.ag.id);
+      }
     } else if (payload.id) {
       payload.id = validateUUID(payload.id, 'id');
       if (payload.id[14] === '8') throw createAppError('FORBIDDEN_FIELD', 'ID reservado ao fechamento de agendamento.', 422, { field: 'id' });
@@ -1110,10 +1185,15 @@ router.post('/checkout/close', authorize('comanda:fechar'), async (req, res, nex
     // Reler autoria/intenção antes de responder ou concluir qualquer agendamento.
     if (saved.idempotent) {
       if (await confirmarFechamentoAnterior()) return;
-      if (vinculo && saved.comandoId === payload.id && await repo.temComandaDoAgendamento(vinculo.ag.id)) throw conflitoComandaDoAgendamento();
+      if (vinculo && saved.comandoId === payload.id) {
+        for (const a of vinculo.ags) {
+          if (await repo.temComandaDoAgendamento(a.id)) throw conflitoComandaDoAgendamento();
+        }
+      }
       throw createAppError('CHECKOUT_CONFIRMATION_PENDING', 'O fechamento precisa de conferência. Retome com a mesma chave.', 503);
     }
-    const agenda = await reconciliarAgendaCheckout(req, repo, autoria, vinculo?.ag.id, vinculo?.ag.cliente_id ?? null);
+    const idsParaReconciliar = vinculo ? vinculo.ags.map(a => a.id) : [];
+    const agenda = await reconciliarAgendaCheckout(req, repo, autoria, idsParaReconciliar, vinculo?.ag.cliente_id ?? null);
     res.status(201).json({ ok: true, data: { preview, saved, ...agenda } });
   } catch (err) {
     // Apenas uma recusa comprovada anterior à RPC pode liberar uma tentativa nova
