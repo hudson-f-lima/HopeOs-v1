@@ -121,7 +121,7 @@ async function prepararPagina(ctx) {
     await p1.waitForSelector('#contaSecOtp:not([hidden])');
     await p1.fill('#contaOtpInput', '123456');
     await p1.click('#btnConfirmarOtp');
-    await p1.waitForSelector('#dlgConta:not([open])');
+    await p1.waitForSelector('#dlgConta', { state: 'hidden' });
 
     // Após autenticar, ambas as reservas continuam listadas e vinculadas à conta (banner de login some)
     await p1.waitForSelector('#bannerEntrarLista[hidden]', { state: 'attached' });
