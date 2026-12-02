@@ -93,7 +93,7 @@ async function entrar(browser, email) {
     await admin.waitForSelector('#modalCliente.hidden', { state: 'attached' });
     await admin.waitForFunction(() => {
       const txt = document.getElementById('fichaClienteCorpo').textContent || '';
-      return /11 98888-7777/.test(txt) && /Clie/.test(txt) && /Aceita mensagens/.test(txt);
+      return /11 98888-7777/.test(txt) && /Clie/.test(txt) && /Aceita avisos/.test(txt);
     });
     await admin.click('#modalFichaCliente .modal-fechar');
     await admin.click('#btnFecharGestao');
