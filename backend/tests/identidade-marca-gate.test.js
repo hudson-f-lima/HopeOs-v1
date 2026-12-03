@@ -118,9 +118,14 @@ before(async () => {
 
   const byTok = new Map(Object.values(USERS).map(u => [u.tok, u]));
   setAuthProvider({
-    verifyToken: async t => {
+    async getUser(t) {
       const u = byTok.get(t);
-      if (!u) throw new Error('invalid');
+      if (!u) {
+        const err = new Error('Credencial inválida.');
+        err.statusCode = 401;
+        err.code = 'UNAUTHENTICATED';
+        throw err;
+      }
       return { id: u.id, email: u.email };
     }
   });

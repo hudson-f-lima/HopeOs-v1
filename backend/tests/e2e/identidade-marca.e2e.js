@@ -19,9 +19,9 @@ const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
 const BASE = `${WEB}/index.html?apiBase=${API}/api`;
 const CLIENTE_URL = `${WEB}/agendar.html?s=salao-dev&apiBase=${API}/api`;
 
-// PNG 1x1 preto sólido válido (testa detecção de logo monocromático de barbearia no Canvas 2D)
+// PNG 1x1 preto sólido válido com CRC32 verificado (testa detecção de logo monocromático de barbearia no Canvas 2D)
 const PNG_PRETO = Buffer.from(
-  '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63606060f80f00010401005a7d79d30000000049454e44ae426082',
+  '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63606060f80f00010401005fe5c34b0000000049454e44ae426082',
   'hex'
 );
 
