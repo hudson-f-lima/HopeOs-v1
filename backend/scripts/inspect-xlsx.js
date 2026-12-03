@@ -1,4 +1,4 @@
-const XLSX = require('xlsx');
+const XLSX = require('./lib/xlsx-reader');
 const path = require('path');
 const fs = require('fs');
 

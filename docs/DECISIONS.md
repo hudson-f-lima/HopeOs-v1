@@ -2438,6 +2438,19 @@ Pedido do Platform Owner na missão Kortex Intelligence Dashboard. Implementaç�
 - **Verificação:** `tests/brand-theme.test.mjs`, `supabase/tests/gate_035.sql` + rollback `035_down.sql`, `backend/tests/identidade-marca-gate.test.js`, `redteam-gate.test.js` (`RT-11`, `RT-13`, `RT-20`), `backend/tests/e2e/identidade-marca.e2e.js` sob CSP real do `render.yaml`.
 - **Pendência operacional pós-merge em produção:** criar bucket privado `empresas-logos` no Supabase Storage antes de enviar logotipos em produção; multi-tenant seguro permanece `BLOQUEADO` (sem Red Team multi-empresa em produção).
 
+## D-120 — Hardening AppSec: Node.js `22.23.5`, remoção de `xlsx@0.18.5`, CORS produção, `Cache-Control: no-store` e Web Push SSRF (sem migration)
+
+- **Autorização:** Platform Owner, 2026-12-03 ("Aprovado. Fix") após auditoria AppSec do `HopeOs-v1` + pesquisa web de advisories de 2026.
+- **Achados remediados (`REAL`):**
+  1. **Runtime Node.js (`CRÍTICO`):** `.node-version`, `render.yaml` (`NODE_VERSION` em backend e frontend) e `CLAUDE.md` estavam fixados em `22.22.0` (Jan/2026), vulnerável a **Node2Shell (`CVE-2026-111497`, CVSS 9.8, CISA KEV)** e aos Security Releases de Out/2026 (`CVE-2026-105482`, `CVE-2026-106069`, CA eMudhra) e Nov/2026 (`CVE-2026-123864`, `CVE-2026-123865`, `CVE-2026-123877`, `CVE-2026-123871`). Atualizado para **`22.23.5`** com `engines.node: ">=22.23.5 <23.0.0"` em `package.json`, `backend/package.json` e lockfiles, checagem `runtime.node` no `backend/scripts/ops/doctor.js` e gate explícito no `.github/workflows/ci.yml`.
+  2. **Dependência `xlsx@0.18.5` (`High` em dev/CLI — `CVE-2023-30533` Prototype Pollution e `CVE-2024-22363` ReDoS):** removida de `backend/package.json` e `backend/package-lock.json` (junto com 8 subdependências exclusivas de dev) e substituída pelo leitor puro Node `backend/scripts/lib/xlsx-reader.js` (`node:zlib` + proteção contra `__proto__`/`constructor`/`prototype` e teto anti-zip-bomb de 50 MB/entrada e 100 MB total). CI passa a executar também `npm --prefix backend audit --audit-level=high` (produção + dev com 0 vulnerabilidades).
+  3. **CORS em produção (`backend/src/app.js`):** `Origin: null` (`<iframe sandbox>`/`data:`), `LOCAL_ORIGIN` e `LAN_ORIGIN` passam a ser recusados quando `NODE_ENV === 'production'`; `GITHUB_PAGES_ORIGIN` e `env.CORS_ORIGIN` permanecem liberados por comparação exata.
+  4. **`Cache-Control: no-store` (`backend/src/middleware/securityHeaders.js`):** aplicado por padrão a todas as rotas `/api/*` (protegendo PII/financeiro contra cache compartilhado), preservando overrides explícitos de assets cacheáveis (logo, foto, `tema.css`).
+  5. **Web Push SSRF (`backend/src/notifications/lembretes.js`):** `endpointPermitido()` endurecido contra trailing dot (`fcm.googleapis.com.`), double dot (`..`) e caracteres fora de `[a-z0-9.-]`.
+- **Verificação:** `tests/appsec-hardening.test.mjs`, `backend/tests/security-headers-gate.test.js` (08–09), `backend/tests/lembretes-push-gate.test.js` (L04), e CI 3/3 (incluindo `npm audit` produção + dev).
+- **Acompanhamento:** monitorar o Node.js Security Release previsto para **09/12/2026** (linha `22.x`). Multi-tenant seguro segue `BLOQUEADO` (exige Red Team multi-empresa em produção).
+
+
 
 
 
