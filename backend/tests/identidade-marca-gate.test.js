@@ -111,6 +111,9 @@ before(async () => {
       profissional_id: u.profissional_id || null
     }))
   });
+  store.db.membership_units = store.db.empresa_memberships
+    .filter(m => ['recepcao', 'profissional'].includes(m.role))
+    .map(m => ({ membership_id: m.id, unit_id: m.empresa_id === E1 ? U1 : U2 }));
   setIdentityStore(store);
 
   const byTok = new Map(Object.values(USERS).map(u => [u.tok, u]));
@@ -151,7 +154,7 @@ test('M02 Fonte da verdade: backend recalcula WCAG AA/hover/subtle e recusa camp
     body: { themePrimaryHex: '#C59B5F', themeOnPrimaryHex: '#FFFFFF' }
   });
   assert.equal(adulterado.status, 422);
-  assert.equal(adulterado.json.code, 'FORBIDDEN_FIELD');
+  assert.equal(adulterado.json.error.code, 'FORBIDDEN_FIELD');
 
   const inj = await req('PATCH', '/api/empresa/identidade', {
     tok: USERS.admin1.tok,
@@ -179,7 +182,7 @@ test('M03 Magic bytes: logo aceita PNG real, serve com nosniff e rejeita SVG dis
     rawBody: SVG_MALICIOSO
   });
   assert.equal(svgFake.status, 422);
-  assert.equal(svgFake.json.code, 'INVALID_IMAGE_FORMAT');
+  assert.equal(svgFake.json.error.code, 'INVALID_IMAGE_FORMAT');
 
   const up = await req('PUT', '/api/empresa/logo', {
     tok: USERS.admin1.tok,

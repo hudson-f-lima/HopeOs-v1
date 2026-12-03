@@ -43,10 +43,10 @@ async function prepararPagina(browser) {
 
 async function entrar(p, email) {
   await p.goto(BASE);
-  await p.waitForSelector('#loginEmail');
+  await p.waitForSelector('#loginScreen:not(.hidden)');
   await p.fill('#loginEmail', email);
-  await p.fill('#loginPassword', 'dev12345');
-  await p.click('#loginBtn');
+  await p.fill('#loginSenha', 'dev12345');
+  await p.click('#btnLogin');
   await p.waitForSelector('#appRoot:not(.hidden)');
   await p.waitForSelector('#navGestao');
 }
