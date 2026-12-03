@@ -581,3 +581,54 @@ export async function fetchProfissionalFotoBlob(id) {
   return res.blob();
 }
 
+export function getEmpresaIdentidade(unidadeId = null) {
+  const qs = unidadeId ? `?unidadeId=${encodeURIComponent(unidadeId)}` : '';
+  return api(`/empresa/identidade${qs}`);
+}
+
+export function salvarEmpresaIdentidade(body, unidadeId = null) {
+  const path = unidadeId ? `/empresa/unidades/${encodeURIComponent(unidadeId)}/identidade` : '/empresa/identidade';
+  return api(path, { method: 'PATCH', body });
+}
+
+export async function uploadEmpresaLogo(file, unidadeId = null) {
+  const session = getSession();
+  if (!session?.access_token) throw new AuthError();
+  const headers = {
+    Authorization: `Bearer ${session.access_token}`,
+    'Content-Type': file.type || 'application/octet-stream'
+  };
+  if (session.empresa_id) headers['X-Empresa-Id'] = session.empresa_id;
+  const path = unidadeId ? `/empresa/unidades/${encodeURIComponent(unidadeId)}/logo` : '/empresa/logo';
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: 'PUT',
+    headers,
+    body: file
+  });
+  let json = {};
+  try { json = await res.json(); } catch (_) {}
+  if (!res.ok || json.ok === false) throw responseError(res, json);
+  return json.data;
+}
+
+export function deleteEmpresaLogo(unidadeId = null) {
+  const path = unidadeId ? `/empresa/unidades/${encodeURIComponent(unidadeId)}/logo` : '/empresa/logo';
+  return api(path, { method: 'DELETE' });
+}
+
+export async function fetchEmpresaLogoBlob(unidadeId = null) {
+  const session = getSession();
+  if (!session?.access_token) return null;
+  const headers = { Authorization: `Bearer ${session.access_token}` };
+  if (session.empresa_id) headers['X-Empresa-Id'] = session.empresa_id;
+  const qs = unidadeId ? `?unidadeId=${encodeURIComponent(unidadeId)}` : '';
+  const res = await fetch(`${API_BASE}/empresa/logo${qs}`, {
+    method: 'GET',
+    headers,
+    cache: 'no-store'
+  });
+  if (!res.ok) return null;
+  return res.blob();
+}
+
+

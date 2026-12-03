@@ -26,7 +26,7 @@ const statusDe = async id => (await db('agendamentos')).find(a => a.id === id).s
   const b = await chromium.launch();
 
   const p = await entrar(b, 'profissional@dev.local', 'dark');
-  confere('modo escuro: fundo escuro e cartão visível', await fundo(p) === 'rgb(11, 13, 18)' && await p.isVisible('#agoraCard'), await fundo(p));
+  confere('modo escuro: fundo escuro e cartão visível', await fundo(p) === 'rgb(9, 9, 11)' && await p.isVisible('#agoraCard'), await fundo(p));
   const id = await p.getAttribute('#btnAgoraAcao', 'data-agora-id');
   confere('agendado: mostra o cliente e pede "Cliente chegou"', (await p.textContent('#agoraCliente')).trim() === 'Cliente Teste' && (await p.textContent('#btnAgoraAcao')).trim() === 'Cliente chegou' && await p.getAttribute('#agoraEstado', 'data-status') === 'agendado');
   const altura = await p.locator('#btnAgoraAcao').evaluate(n => n.getBoundingClientRect().height);
@@ -41,7 +41,7 @@ const statusDe = async id => (await db('agendamentos')).find(a => a.id === id).s
   console.log('PROFISSIONAL erros:', JSON.stringify(p.erros));
 
   const r = await entrar(b, 'recepcao@dev.local', 'light');
-  confere('modo claro: fundo claro; recepção não vê o cartão', await fundo(r) === 'rgb(247, 247, 249)' && !(await r.isVisible('#agoraCard')), await fundo(r));
+  confere('modo claro: fundo claro; recepção não vê o cartão', await fundo(r) === 'rgb(250, 250, 250)' && !(await r.isVisible('#agoraCard')), await fundo(r));
   const nav = await r.locator('#navCheckout').evaluate(n => { const c = getComputedStyle(n).color.match(/\d+/g).map(Number); return c; });
   confere('menu inferior legível no claro (texto escuro, não branco)', nav[0] < 130 && nav[1] < 130 && nav[2] < 140, JSON.stringify(nav));
   console.log('RECEPCAO erros:', JSON.stringify(r.erros));

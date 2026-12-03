@@ -7,6 +7,7 @@
 //   3. Link pessoal legado (#t=<código>): compatibilidade 100% preservada.
 // Nada de innerHTML com dado da API: tudo entra por textContent.
 import { apiBaseDaUrl } from './api-base.js';
+import { aplicarIdentidadePublica } from './brand-theme.js';
 import {
   adicionarNaAgenda, baixarIcs, contatoSalaoGuardado, googleAgendaUrl,
   guardarContatoSalao, guardarSlugSalao, guardarUltimoLink, limparUltimoLink,
@@ -157,7 +158,17 @@ function renderListaReservas() {
   const s = sessaoCliente();
   mostrar('bannerEntrarLista', !s && temAuthHabilitada());
 
-  const nomePrimeiro = (estado.proximos[0] || estado.historico[0])?.salao?.nome || contatoSalaoGuardado().nome;
+  const primeiroItem = estado.proximos[0] || estado.historico[0] || null;
+  const nomePrimeiro = primeiroItem?.salao?.nome || contatoSalaoGuardado().nome;
+  if (primeiroItem?.identidade) {
+    aplicarIdentidadePublica({
+      apiBase: estado.api,
+      slug: primeiroItem.salao?.slug || slugAtual(),
+      identidade: primeiroItem.identidade,
+      logoEl: $('logoSalao'),
+      nomeSalao: nomePrimeiro || ''
+    });
+  }
   $('nomeSalao').textContent = nomePrimeiro || 'Meus horários';
   document.title = `Meus horários${nomePrimeiro ? ` — ${nomePrimeiro}` : ''}`;
 
@@ -260,6 +271,15 @@ function renderDetalhe(d) {
   }
 
   const a = d.agendamento;
+  if (d.identidade) {
+    aplicarIdentidadePublica({
+      apiBase: estado.api,
+      slug: d.salao?.slug || slugAtual(),
+      identidade: d.identidade,
+      logoEl: $('logoSalao'),
+      nomeSalao: d.salao?.nome || ''
+    });
+  }
   $('nomeSalao').textContent = d.salao.nome || 'Meu horário';
   document.title = `Meu horário — ${d.salao.nome || 'salão'}`;
   $('status').textContent = STATUS[a.status] || STATUS.outro;

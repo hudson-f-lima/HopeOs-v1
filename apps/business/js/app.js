@@ -7,7 +7,7 @@ if (window.top !== window.self) {
 import {
   authFeatures, AuthError, StaleContextError, loadConfig, getSession, login, logout, fetchMe,
   aceitarPrivacidade, selectEmpresa, consumeAuthLink, pendingPassword, definirSenha, recuperarSenha,
-  onAuthContextChanged, openOAuth, requestEmailAccess, verifyEmailCode
+  onAuthContextChanged, openOAuth, requestEmailAccess, verifyEmailCode, getEmpresaIdentidade
 } from './api.js';
 import { readAuthStorage, writeAuthStorage } from './auth-storage.js';
 import { state, stateBus, loadCatalog, loadWeekAgenda, sessionPode } from './state.js';
@@ -44,10 +44,11 @@ import {
 import { initEquipe } from './ui/equipe.js';
 import { initComissoes } from './ui/comissoes.js';
 import { initGanhos, abrirMetas, podeVerMetasGanhos } from './ui/ganhos.js';
-import { initTema } from './ui/tema.js';
+import { initTema, aplicarTemaEmpresa, limparTemaEmpresa } from './ui/tema.js';
 import { initPermissoes } from './ui/permissoes.js';
 import { initEscalas } from './ui/escalas.js';
 import { initAgendamentoOnline } from './ui/agendamentoOnline.js';
+import { initIdentidadeMarca } from './ui/identidadeMarca.js';
 import { initRegrasAgenda } from './ui/regrasAgenda.js';
 import { initPlanos } from './ui/planos.js';
 import { initAssinantes } from './ui/assinantes.js';
@@ -473,7 +474,10 @@ async function carregarSessao() {
 
 function aplicarSessaoNaUI() {
   const s = state.session;
+  document.documentElement.setAttribute('data-brand-scope', 'tenant');
   if (s && s.principal === 'user') {
+    if (s.role) document.documentElement.setAttribute('data-role', s.role);
+    else document.documentElement.removeAttribute('data-role');
     document.getElementById('sessionLabel').textContent = `${s.nome} · ${ROLE_LABEL[s.role] || s.role}`;
     document.getElementById('navAvatarIniciais').textContent = getInitials(s.nome);
     show('sessionChip');
@@ -484,6 +488,7 @@ function aplicarSessaoNaUI() {
         document.getElementById('sheetConta').close();
         const empresa = await escolherEmpresa(s.empresas, s.empresas.find(e => e.empresa_id === s.empresa_id));
         if (empresa.empresa_id === s.empresa_id) { hide('loginScreen'); show('appRoot'); return; }
+        limparTemaEmpresa();
         selectEmpresa(empresa.empresa_id);
       };
     }
@@ -654,7 +659,7 @@ async function init() {
   initDesempenho();
   initCadastros();
 
-  document.getElementById('btnLogout')?.addEventListener('click', () => logout());
+  document.getElementById('btnLogout')?.addEventListener('click', () => { limparTemaEmpresa(); logout(); });
 
   try {
     await prepararAcesso();
@@ -793,9 +798,12 @@ async function init() {
     initPermissoes();
   initEscalas();
   initAgendamentoOnline();
+  initIdentidadeMarca();
   initRegrasAgenda();
   initPlanos();
   initAssinantes();
+  // Carrega identidade visual da marca do tenant (não bloqueia boot se indisponível).
+  getEmpresaIdentidade().then(aplicarTemaEmpresa).catch(() => {});
   // Depende da sessão (permissão agenda:ver): por isso aqui, e não com os outros módulos da agenda.
   initOnlineNovos();
   initSeries();

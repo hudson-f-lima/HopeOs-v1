@@ -657,7 +657,7 @@ const ROTAS_SEM_RBAC = new Set([
   // Saúde do banco (D-059): só 'ok' ou 'indisponivel', sem dados; resultado guardado 30 s (não vira carga).
   'GET /api/health/banco',
   'GET /api/auth/config', 'POST /api/auth/login', 'POST /api/auth/refresh', 'POST /api/auth/logout', 'POST /api/auth/recover', 'POST /api/auth/password', 'POST /api/auth/privacidade/aceite', 'GET /api/me',
-  'GET /api/public/agendar/:slug', 'GET /api/public/agendar/:slug/profissionais/:id/foto', 'GET /api/public/agendar/:slug/slots', 'POST /api/public/agendar/:slug/opcoes', 'POST /api/public/agendar/:slug',
+  'GET /api/public/agendar/:slug', 'GET /api/public/agendar/:slug/profissionais/:id/foto', 'GET /api/public/agendar/:slug/logo', 'GET /api/public/agendar/:slug/tema.css', 'GET /api/public/agendar/:slug/slots', 'POST /api/public/agendar/:slug/opcoes', 'POST /api/public/agendar/:slug',
   // Link pessoal do agendamento (017, D-038; lote D-118): a credencial é o código do link, no corpo.
   'POST /api/public/meu-agendamento', 'POST /api/public/meu-agendamento/lote', 'POST /api/public/meu-agendamento/confirmar', 'POST /api/public/meu-agendamento/cancelar',
   'POST /api/public/meu-agendamento/horarios', 'POST /api/public/meu-agendamento/remarcar', 'POST /api/public/meu-agendamento/push',

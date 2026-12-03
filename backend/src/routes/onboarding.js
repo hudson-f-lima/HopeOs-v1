@@ -15,6 +15,10 @@ const clock = require('../config/clock');
 const { disponibilidadeDoDia, cabe } = require('../engines/DisponibilidadeEngine');
 const { timeToMinutes, INACTIVE_STATUSES } = require('../engines/ScheduleEngine');
 const { limparCacheSlug, linksDaEnv } = require('./publicBooking');
+const { getIdentityStore } = require('../auth/identityStore');
+const { validateUUID } = require('../validators/cadastros.validator');
+const { validarECalcularIdentidade, identidadePublica, gerarCssTema } = require('../services/BrandThemeService');
+const { salvarLogo, lerLogo, removerLogo } = require('../services/EmpresaLogoStorage');
 
 const CAMPOS_HORARIO = ['horario_por_dia', 'intervalo_almoco', 'almoco_inicio', 'almoco_fim'];
 
@@ -211,6 +215,133 @@ router.patch('/empresa/agendamento-online', authorize('empresa:configurar'), asy
     }
     limparCacheSlug();
     res.json({ ok: true, data: configOnlinePublica(atualizada) });
+  } catch (err) { next(err); }
+});
+
+// ---------------------------------------------------------------------------
+// Identidade visual multi-tenant e White-Label (migration 035, D-119).
+// - Backend é a fonte única da verdade para tokens WCAG AA (hover, subtle, on-primary).
+// - Logotipo aceita apenas JPEG/PNG/WebP validados por magic bytes (sem SVG contra XSS).
+// - Suporta herança empresa -> unidade (unidade NULL herda da empresa).
+const lerLogoBinario = express.raw({ type: ['image/jpeg', 'image/png', 'image/webp'], limit: '2mb' });
+
+async function resolverUnidadeDaEmpresa(empresaId, unidadeIdRaw) {
+  if (!unidadeIdRaw) return null;
+  const unidadeId = validateUUID(unidadeIdRaw, 'unidadeId');
+  const unidades = await getIdentityStore().listUnidades(empresaId);
+  const encontrada = (unidades || []).find(u => String(u.id).toLowerCase() === unidadeId.toLowerCase());
+  if (!encontrada) throw createAppError('UNIT_NOT_FOUND', 'Unidade não encontrada.', 404);
+  return encontrada;
+}
+
+router.get('/empresa/identidade', authorize('cadastros:ver'), async (req, res, next) => {
+  try {
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    const empresa = await carregarEmpresa(repo);
+    const unidade = req.query.unidadeId ? await resolverUnidadeDaEmpresa(req.auth.empresa_id, req.query.unidadeId) : null;
+    res.json({ ok: true, data: identidadePublica(empresa, unidade) });
+  } catch (err) { next(err); }
+});
+
+router.patch('/empresa/identidade', authorize('empresa:configurar'), async (req, res, next) => {
+  try {
+    const patch = validarECalcularIdentidade(req.body);
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    await carregarEmpresa(repo);
+    let atualizada;
+    try {
+      atualizada = await repo.updateEmpresa({ ...patch, updated_at: new Date().toISOString() });
+    } catch (err) {
+      if (err && err.code === '23514') throw createAppError('INVALID_FIELD', 'Identidade visual fora do formato permitido.', 422);
+      throw err;
+    }
+    res.json({ ok: true, data: identidadePublica(atualizada) });
+  } catch (err) { next(err); }
+});
+
+router.put('/empresa/logo', authorize('empresa:configurar'), lerLogoBinario, async (req, res, next) => {
+  try {
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    const atual = await carregarEmpresa(repo);
+    const saved = await salvarLogo(repo.empresaId, req.body, { logoPathAnterior: atual.logo_path || null });
+    const nowIso = new Date().toISOString();
+    const atualizada = await repo.updateEmpresa({ logo_path: saved.path, theme_updated_at: nowIso, updated_at: nowIso });
+    res.json({ ok: true, data: identidadePublica(atualizada) });
+  } catch (err) { next(err); }
+});
+
+router.delete('/empresa/logo', authorize('empresa:configurar'), async (req, res, next) => {
+  try {
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    const atual = await carregarEmpresa(repo);
+    if (atual.logo_path) await removerLogo(atual.logo_path);
+    const nowIso = new Date().toISOString();
+    const atualizada = await repo.updateEmpresa({ logo_path: null, theme_updated_at: nowIso, updated_at: nowIso });
+    res.json({ ok: true, data: identidadePublica(atualizada) });
+  } catch (err) { next(err); }
+});
+
+router.get('/empresa/logo', authorize('cadastros:ver'), async (req, res, next) => {
+  try {
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    const empresa = await carregarEmpresa(repo);
+    const unidade = req.query.unidadeId ? await resolverUnidadeDaEmpresa(req.auth.empresa_id, req.query.unidadeId) : null;
+    const logoPath = (unidade && unidade.logo_path) || empresa.logo_path;
+    if (!logoPath) throw createAppError('LOGO_NOT_FOUND', 'Logotipo não encontrado.', 404);
+    const logo = await lerLogo(logoPath);
+    if (!logo) throw createAppError('LOGO_NOT_FOUND', 'Logotipo não encontrado.', 404);
+    res.setHeader('Content-Type', logo.mime);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    res.send(logo.buffer);
+  } catch (err) { next(err); }
+});
+
+router.get('/empresa/tema.css', authorize('cadastros:ver'), async (req, res, next) => {
+  try {
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    const empresa = await carregarEmpresa(repo);
+    const unidade = req.query.unidadeId ? await resolverUnidadeDaEmpresa(req.auth.empresa_id, req.query.unidadeId) : null;
+    const css = gerarCssTema(empresa, { unidade, app: 'business' });
+    res.setHeader('Content-Type', 'text/css; charset=utf-8');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.send(css);
+  } catch (err) { next(err); }
+});
+
+router.patch('/empresa/unidades/:id/identidade', authorize('empresa:configurar'), async (req, res, next) => {
+  try {
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    const empresa = await carregarEmpresa(repo);
+    const unidade = await resolverUnidadeDaEmpresa(req.auth.empresa_id, req.params.id);
+    const patch = validarECalcularIdentidade(req.body, { permitirNullMode: true });
+    const atualizada = await getIdentityStore().updateUnidade(unidade.id, req.auth.empresa_id, patch);
+    res.json({ ok: true, data: identidadePublica(empresa, atualizada) });
+  } catch (err) { next(err); }
+});
+
+router.put('/empresa/unidades/:id/logo', authorize('empresa:configurar'), lerLogoBinario, async (req, res, next) => {
+  try {
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    const empresa = await carregarEmpresa(repo);
+    const unidade = await resolverUnidadeDaEmpresa(req.auth.empresa_id, req.params.id);
+    const saved = await salvarLogo(repo.empresaId, req.body, { logoPathAnterior: unidade.logo_path || null, unidadeId: unidade.id });
+    const atualizada = await getIdentityStore().updateUnidade(unidade.id, req.auth.empresa_id, { logo_path: saved.path, theme_updated_at: new Date().toISOString() });
+    res.json({ ok: true, data: identidadePublica(empresa, atualizada) });
+  } catch (err) { next(err); }
+});
+
+router.delete('/empresa/unidades/:id/logo', authorize('empresa:configurar'), async (req, res, next) => {
+  try {
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    const empresa = await carregarEmpresa(repo);
+    const unidade = await resolverUnidadeDaEmpresa(req.auth.empresa_id, req.params.id);
+    if (unidade.logo_path) await removerLogo(unidade.logo_path);
+    const atualizada = await getIdentityStore().updateUnidade(unidade.id, req.auth.empresa_id, { logo_path: null, theme_updated_at: new Date().toISOString() });
+    res.json({ ok: true, data: identidadePublica(empresa, atualizada) });
   } catch (err) { next(err); }
 });
 

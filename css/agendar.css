@@ -1,25 +1,39 @@
-/* App Cliente (agendar.html e meu-horario.html) — D-114.
+/* App Cliente (agendar.html e meu-horario.html) — D-114, D-118 e White-Label D-119.
    Independente do app.css do ERP: carrega rápido no celular do cliente e não faz
-   requisições externas (CSP/LGPD). Identidade editorial orgânica (telas 04, 08 e 12). */
+   requisições a terceiros (CSP/LGPD). Regra 80-15-5 com tokens dinâmicos --brand-*. */
 :root {
-  --fundo: #f6f7f1;
+  color-scheme: light dark;
+  --fundo: #fafafa;
   --cartao: #ffffff;
-  --superficie: #eff2e8;
-  --primaria: #174536;
-  --primaria-escura: #0f3227;
-  --selecao: #dcebc6;
-  --selecao-borda: #174536;
-  --texto: #16211c;
-  --texto-2: #55625b;
-  --borda: #dfe4d8;
-  --foco: #6ea07c;
-  --erro: #9f221b;
-  --erro-fundo: #fcebe9;
-  --erro-borda: #f3c2bd;
-  --ok: #174536;
-  --ok-fundo: #e5f2d4;
-  --ok-borda: #b9d69c;
-  --sombra: 0 1px 2px rgba(22, 33, 28, .04);
+  --superficie: #f4f4f5;
+  --brand-primary: #174536;
+  --brand-on-primary: #ffffff;
+  --brand-hover: #0f3227;
+  --brand-subtle: rgba(23, 69, 54, .12);
+  --brand-accent: #174536;
+  --primaria: var(--brand-primary);
+  --primaria-escura: var(--brand-hover);
+  --sobre-primaria: var(--brand-on-primary);
+  --selecao: var(--brand-subtle);
+  --selecao-borda: var(--brand-accent);
+  --texto: #09090b;
+  --texto-2: #52525b;
+  --borda: #e4e4e7;
+  --foco: var(--brand-accent);
+  /* Tokens semânticos operacionais TRAVADOS (imutáveis pelo estabelecimento) */
+  --status-confirmed: #10b981;
+  --status-paid: #10b981;
+  --status-in-service: #3b82f6;
+  --status-pending: #f59e0b;
+  --status-danger: #ef4444;
+  --action-secondary: transparent;
+  --erro: #b91c1c;
+  --erro-fundo: #fef2f2;
+  --erro-borda: #fecaca;
+  --ok: #047857;
+  --ok-fundo: #ecfdf5;
+  --ok-borda: #a7f3d0;
+  --sombra: 0 1px 2px rgba(9, 9, 11, .05);
   --raio: 18px;
   --raio-item: 14px;
   --raio-btn: 16px;
@@ -27,27 +41,49 @@
   --fonte-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
-    --fundo: #111815;
-    --cartao: #18221e;
-    --superficie: #202d27;
-    --primaria: #2c6e56;
-    --primaria-escura: #3a8569;
-    --selecao: #233b2e;
-    --selecao-borda: #9fd18b;
-    --texto: #eef2ec;
-    --texto-2: #aab8af;
-    --borda: #2b3a33;
-    --foco: #9fd18b;
-    --erro: #ffb4ab;
-    --erro-fundo: #3c1c1a;
-    --erro-borda: #6e2d28;
-    --ok: #cfe5b2;
-    --ok-fundo: #1e3327;
-    --ok-borda: #355843;
-    --sombra: 0 1px 3px rgba(0, 0, 0, .28);
+  :root:not([data-theme="light"]) {
+    --fundo: #09090b;
+    --cartao: #18181b;
+    --superficie: #202024;
+    --brand-primary: #2c6e56;
+    --brand-on-primary: #ffffff;
+    --brand-hover: #3a8569;
+    --brand-subtle: rgba(44, 110, 86, .22);
+    --brand-accent: #6ee7b7;
+    --texto: #fafafa;
+    --texto-2: #a1a1aa;
+    --borda: #27272a;
+    --erro: #f87171;
+    --erro-fundo: #2c0b0e;
+    --erro-borda: #7f1d1d;
+    --ok: #34d399;
+    --ok-fundo: #052e16;
+    --ok-borda: #065f46;
+    --sombra: 0 1px 3px rgba(0, 0, 0, .35);
   }
 }
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --fundo: #09090b;
+  --cartao: #18181b;
+  --superficie: #202024;
+  --brand-primary: #2c6e56;
+  --brand-on-primary: #ffffff;
+  --brand-hover: #3a8569;
+  --brand-subtle: rgba(44, 110, 86, .22);
+  --brand-accent: #6ee7b7;
+  --texto: #fafafa;
+  --texto-2: #a1a1aa;
+  --borda: #27272a;
+  --erro: #f87171;
+  --erro-fundo: #2c0b0e;
+  --erro-borda: #7f1d1d;
+  --ok: #34d399;
+  --ok-fundo: #052e16;
+  --ok-borda: #065f46;
+  --sombra: 0 1px 3px rgba(0, 0, 0, .35);
+}
+:root[data-theme="light"] { color-scheme: light; }
 
 * { box-sizing: border-box; }
 html { scroll-padding-bottom: 160px; }
@@ -68,6 +104,22 @@ body {
   padding: 20px 16px calc(116px + env(safe-area-inset-bottom));
 }
 .pg-topo { padding: 6px 2px 14px; }
+.pg-topo-marca {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.pg-topo-textos { min-width: 0; flex: 1; }
+.pg-logo {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
+  object-fit: contain;
+  background: var(--cartao);
+  border: 1px solid var(--borda);
+  padding: 4px;
+  flex-shrink: 0;
+}
 .pg-marca {
   margin: 0;
   font-size: 12px;
@@ -243,9 +295,9 @@ body {
 .dia[aria-pressed="true"] {
   border-color: var(--primaria);
   background: var(--primaria);
-  color: #ffffff;
+  color: var(--sobre-primaria, #ffffff);
 }
-.dia[aria-pressed="true"] small { color: rgba(255, 255, 255, .82); }
+.dia[aria-pressed="true"] small { color: var(--sobre-primaria, #ffffff); opacity: .82; }
 .dia[aria-pressed="true"]::after {
   content: "";
   width: 5px;
@@ -371,7 +423,7 @@ a:focus-visible {
 .btn-principal {
   border: 0;
   background: var(--primaria);
-  color: #ffffff;
+  color: var(--sobre-primaria, #ffffff);
 }
 .btn-principal:hover:not(:disabled) { background: var(--primaria-escura); }
 .btn-principal:disabled { opacity: .55; cursor: not-allowed; }
@@ -626,8 +678,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .hero-bento {
   padding: 20px;
   border-radius: 28px;
-  background: linear-gradient(145deg, var(--primaria) 0%, #245c49 100%);
-  color: #f4f8f2;
+  background: linear-gradient(145deg, var(--primaria) 0%, var(--primaria-escura) 100%);
+  color: var(--sobre-primaria, #ffffff);
   border: 1px solid rgba(255, 255, 255, .1);
 }
 .hero-bento .eyebrow {
@@ -636,7 +688,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   font-weight: 700;
   letter-spacing: 1.6px;
   text-transform: uppercase;
-  color: #c5e7ac;
+  color: var(--sobre-primaria, #ffffff);
+  opacity: .84;
 }
 .hero-bento h2 {
   margin: 0 0 6px;
@@ -644,12 +697,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   font-size: 24px;
   font-weight: 500;
   line-height: 1.2;
-  color: #ffffff;
+  color: var(--sobre-primaria, #ffffff);
 }
 .hero-bento p {
   margin: 0;
   font-size: 14px;
-  color: rgba(244, 248, 242, .88);
+  color: var(--sobre-primaria, #ffffff);
+  opacity: .88;
 }
 .hero-bento-acoes {
   display: flex;
@@ -665,8 +719,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   padding: 10px 16px;
   border: 0;
   border-radius: 18px;
-  background: #c5e7ac;
-  color: #142615;
+  background: var(--sobre-primaria, #ffffff);
+  color: var(--primaria);
   font: inherit;
   font-size: 14px;
   font-weight: 700;
@@ -679,10 +733,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   justify-content: center;
   min-height: 46px;
   padding: 10px 16px;
-  border: 1px solid rgba(197, 231, 172, .45);
+  border: 1px solid currentColor;
   border-radius: 18px;
-  background: rgba(17, 25, 22, .24);
-  color: #f4f8f2;
+  background: transparent;
+  color: var(--sobre-primaria, #ffffff);
   font: inherit;
   font-size: 14px;
   font-weight: 600;
@@ -757,7 +811,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 }
 .tab-reserva[aria-pressed="true"] {
   background: var(--primaria);
-  color: #ffffff;
+  color: var(--sobre-primaria, #ffffff);
 }
 .reservas-lista {
   display: grid;
@@ -955,7 +1009,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   padding: 12px 18px;
   border-radius: 18px;
   background: var(--primaria);
-  color: #ffffff;
+  color: var(--sobre-primaria, #ffffff);
   font-size: 14px;
   font-weight: 600;
   box-shadow: 0 10px 28px rgba(0, 0, 0, .24);
