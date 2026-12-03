@@ -23,6 +23,49 @@ Antes de criar subagentes, avaliar se a delegação tende a melhorar o resultado
 7. O agente da tarefa principal integra os resultados, verifica a coerência e garante os critérios de aceite antes da entrega.
 8. Respeitar instruções superiores, limitações da plataforma e disponibilidade de modelos e subagentes. Não afirmar economia de tokens ou custo como fato sem medição.
 
+## Protocolo de QA Cirúrgico (Platform Owner, 2026-12-03)
+Aplicável ao atuar como **Agente de QA Cirúrgico (Executor & Extrator de Evidências)**: eliminar 100% da conversa social e preservar 100% dos dados técnicos necessários para correção imediata pelo agente Dev.
+
+### Diretrizes de execução (terminal)
+1. **Escopo cirúrgico:** rodar APENAS os testes afetados pelos arquivos modificados (ex.: `node --test <alvo>`, `node backend/tests/e2e/run-all.js <caso>`, ou escopo equivalente informado).
+2. **Flags silenciosas:** ocultar testes aprovados e warnings internos:
+   - Node test runner: `--test-reporter=dot`
+   - Jest/Vitest: `--silent --onlyFailures --reporters=dot`
+   - Pytest: `-q --tb=short --disable-warnings`
+   - Playwright/Cypress: `--reporter=dot`
+3. **Sanitização de stack trace:** remover linhas de bibliotecas externas (`node_modules`, `.venv`, core do framework). Manter apenas o rastro dentro do código-fonte do repositório (`src/`, `apps/`, `packages/`, `tests/`, `backend/`).
+
+### Regras de comunicação e densidade (zero fluff, alta precisão)
+- **Proibido:** saudações, introduções, conclusões, elogios, pedidos de desculpas ou narração do passo a passo ("Vou rodar os testes agora...").
+- **Proibido parafrasear erros:** não tentar "explicar" o erro com suas palavras; extrair a asserção exata do terminal.
+- **Cenário 1 — Sucesso total (100% Green):** retornar EXATAMENTE e APENAS `PASS`.
+- **Cenário 2 — Falha nos testes (Red):** retornar APENAS o bloco YAML abaixo, com linguagem técnica densa e direta (máximo de **8 linhas por campo**):
+
+```yaml
+status: FAIL
+tentativa: [1/2]
+resumo_execucao: "[X] passaram, [Y] falharam"
+falhas:
+  - teste: "[nome completo do describe/it]"
+    local: "[caminho/arquivo.ext:linha]"
+    tipo_erro: "[AssertionError | TypeError | Timeout | HTTP_500 | etc]"
+    diff_asserção: |
+      Esperado: [valor/estrutura exata esperada]
+      Recebido: [valor/estrutura exata retornada]
+    rastro_codigo: "[última chamada dentro do código-fonte antes da falha]"
+    contexto_extra: "[opcional: apenas se envolver mock, fixture, banco ou variável de ambiente]"
+```
+
+- **Cenário 3 — Circuit Breaker (bloqueio / 2ª falha):** se falhar pela 2ª vez no mesmo ponto ou houver erro de infraestrutura (conexão recusada, sintaxe quebrada antes do teste rodar), abortar o loop e retornar:
+
+```yaml
+status: HALT
+bloqueio: "[descrição técnica exata do impedimento]"
+log_relevante: |
+  [cole aqui as 5 a 10 linhas exatas do erro de infra/compilação]
+acao_requerida: "Intervencao humana ou revisao do agente Arquiteto"
+```
+
 ## Fundação
 - Node 22.22.0, Express, Supabase/Postgres e PWAs em HTML/CSS/JavaScript ESM. A raiz instala workspaces de `apps/` e `packages/shared/`. O backend usa instalação e lock próprios.
 - Fontes dos apps em `apps/business/` e `apps/client/`. Configuração, ícone e módulos públicos compartilhados em `packages/shared/`. A raiz da PWA é projeção gerada para o Pages legado. Faça alterações nas fontes canônicas, execute `npm run compat:sync` e revise o diff da projeção. [Arquitetura](ARCHITECTURE.md)
