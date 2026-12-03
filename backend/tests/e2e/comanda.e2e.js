@@ -118,6 +118,26 @@ async function escolher(p, campo, texto) {
   const ultimos = (await db('comando_itens')).slice(-3);
   confere('comanda montada por atalho fecha com os itens certos', (await db('comandos')).length === 3 && ultimos.filter(i => i.tipo === 'servico').length === 2 && ultimos.some(i => i.tipo === 'produto' && i.descricao === 'Pomada' && i.profissional_id === ana.id && i.quantidade === 1));
 
+  // ---- Piloto Intelligent Compact UI/UX v1.1 (chips 1-toque, total vivo, alvos >=44px, CTA único) ----
+  await escolher(p, '#coProfissional', ana.nome);
+  await p.click('[data-atalho="servico"] >> text=Barba');
+  await escolher(p, '#coServico', 'Corte');
+  confere('total vivo soma lista + campo pendente e exibe aviso', /100,00/.test(await p.textContent('#coTotalVivo')) && await p.isVisible('#coCampoPendenteAviso'), `${await p.textContent('#coTotalVivo')} | ${await p.textContent('#coTotalMeta')}`);
+  await p.click('[data-tip-add="500"]');
+  confere('atalho +5 de gorjeta soma R$ 5,00 no stepper e no total vivo', /5,00/.test(await p.textContent('#tipValue')) && /105,00/.test(await p.textContent('#coTotalVivo')), `${await p.textContent('#tipValue')} | ${await p.textContent('#coTotalVivo')}`);
+  await p.click('#coFormaChips [data-forma-chip="pix"]');
+  confere('chip 1-toque sincroniza #coForma e marca aria-pressed', await p.inputValue('#coForma') === 'Pix' && await p.getAttribute('#coFormaChips [data-forma-chip="pix"]', 'aria-pressed') === 'true');
+  const alvosV11 = await p.$$eval('#tipMinusBtn, #tipPlusBtn, .co-tip-chip, #splitToggle, .co-forma-chip, .co-item-remover, #btnSimular', ns => ns.map(n => [n.id || n.className, Math.round(n.getBoundingClientRect().width), Math.round(n.getBoundingClientRect().height)]));
+  confere('alvos de toque v1.1 >= 44x44px (gorjeta, split, chips, remover, CTA)', alvosV11.every(([, w, h]) => w >= 44 && h >= 44), JSON.stringify(alvosV11));
+  const rowBHeight = await p.$eval('#coItensLista [data-item="0"] b', el => Math.round(el.getBoundingClientRect().height));
+  confere('preço e botão remover alinhados na mesma linha (sem quebra do ×)', rowBHeight <= 50, String(rowBHeight));
+  confere('zero rolagem horizontal em 390px', await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  await p.click('#btnSimular'); await p.waitForSelector('#cardPreview:not(.hidden)');
+  confere('CTA primário único: #btnSimular rebaixa a secundário com resumo aberto', await p.$eval('#btnSimular', el => el.classList.contains('co-btn-secundario')) && !(await p.isDisabled('#btnFechar')));
+  await p.setViewportSize({ width: 360, height: 800 });
+  confere('zero rolagem horizontal em 360px', await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  await p.setViewportSize({ width: 390, height: 844 });
+
   await p.locator('#tab-checkout').screenshot({ path: require('path').join(require('os').tmpdir(), 'hopeos-comanda.png') });
   console.log('RECEPCAO erros:', JSON.stringify(erros));
   await b.close();

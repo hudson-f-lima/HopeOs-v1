@@ -185,15 +185,73 @@ export function renderComandaItens() {
   if (!bloco) return;
   const itens = state.comandaItens;
   bloco.classList.toggle('hidden', !itens.length);
+  const countEl = document.getElementById('coItensCount');
+  if (countEl) countEl.textContent = itens.length ? `${itens.length} ${itens.length === 1 ? 'item' : 'itens'}` : '';
   document.getElementById('coItensLista').innerHTML = itens.map((item, i) => `
-    <div class="row" data-item="${i}" data-tipo="${item.tipo}">
-      <span>${escapeHtml(rotuloDoItem(item))}${item.assinaturaId ? ' <button type="button" class="btn" data-sem-plano="' + i + '">Não usar o plano</button>' : ''}</span>
-      <b>${centsToBRL(precoDoItem(item))}<button type="button" class="co-item-remover" data-remover-item="${i}" aria-label="Remover ${escapeHtml(rotuloDoItem(item))}">×</button></b>
+    <div class="row co-item-row" data-item="${i}" data-tipo="${item.tipo}">
+      <span class="co-item-desc">${escapeHtml(rotuloDoItem(item))}${item.assinaturaId ? ' <button type="button" class="btn co-sem-plano-btn" data-sem-plano="' + i + '">Não usar o plano</button>' : ''}</span>
+      <b class="co-item-valor">${centsToBRL(precoDoItem(item))}<button type="button" class="co-item-remover" data-remover-item="${i}" aria-label="Remover ${escapeHtml(rotuloDoItem(item))}">×</button></b>
     </div>`).join('');
   const subtotal = itens.reduce((t, item) => t + precoDoItem(item), 0);
   const el = document.getElementById('coItensSubtotal');
   el.textContent = centsToBRL(subtotal);
   el.dataset.subtotal = String(subtotal);
+  renderBarraViva();
+}
+
+function renderBarraViva() {
+  const valorEl = document.getElementById('coTotalVivo');
+  const metaEl = document.getElementById('coTotalMeta');
+  const pendenteEl = document.getElementById('coCampoPendenteAviso');
+  if (!valorEl || !metaEl) return;
+  let camposPendentes = [];
+  try { camposPendentes = itensDosCampos(false); } catch (_) { camposPendentes = []; }
+  const total = totalParaDividir();
+  const todosItens = [...state.comandaItens, ...camposPendentes];
+  valorEl.textContent = centsToBRL(total);
+  if (resumoAtual()) {
+    metaEl.textContent = 'Total confirmado';
+  } else if (semCobranca(total, todosItens)) {
+    metaEl.textContent = 'Coberto pelo plano';
+  } else if (state.comandaItens.length && camposPendentes.length) {
+    metaEl.textContent = `${state.comandaItens.length} na lista + ${camposPendentes.length} nos campos`;
+  } else if (todosItens.length) {
+    metaEl.textContent = `Total · ${todosItens.length} ${todosItens.length === 1 ? 'item' : 'itens'}`;
+  } else {
+    metaEl.textContent = 'Total estimado';
+  }
+  if (pendenteEl) {
+    const mostrarPendente = state.comandaItens.length > 0 && camposPendentes.length > 0;
+    pendenteEl.classList.toggle('hidden', !mostrarPendente);
+    pendenteEl.textContent = mostrarPendente ? `+${camposPendentes.length} nos campos entra ao simular` : '';
+  }
+}
+
+const ORDEM_FORMAS_RAPIDAS = ['pix', 'debito', 'credito', 'dinheiro'];
+
+function renderFormaChips() {
+  const box = document.getElementById('coFormaChips');
+  if (!box) return;
+  const formas = (state.catalog.formas_pagamento || []).filter(f => f.ativo !== false);
+  if (!formas.length) {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    return;
+  }
+  const ordenadas = formas.slice().sort((a, b) => {
+    const ia = ORDEM_FORMAS_RAPIDAS.indexOf(String(a.code || '').toLowerCase());
+    const ib = ORDEM_FORMAS_RAPIDAS.indexOf(String(b.code || '').toLowerCase());
+    if (ia !== -1 && ib !== -1) return ia - ib;
+    if (ia !== -1) return -1;
+    if (ib !== -1) return 1;
+    return 0;
+  }).slice(0, 5);
+  const atual = state.fuzzyForma?.getValue() || '';
+  box.innerHTML = ordenadas.map(f => {
+    const ativo = atual === f.code;
+    return `<button type="button" class="co-forma-chip${ativo ? ' active' : ''}" data-forma-chip="${escapeHtml(f.code)}" aria-pressed="${ativo ? 'true' : 'false'}">${escapeHtml(f.label)}</button>`;
+  }).join('');
+  box.classList.remove('hidden');
 }
 
 function adicionarItem() {
@@ -528,10 +586,15 @@ export async function simular() {
     state.currentPayload = Object.freeze(payload);
     state.currentPreview = preview;
     resumoExibido = { payload, versao, sessao, identidade };
-    document.getElementById('cardPreview').classList.remove('hidden');
+    const cardPreview = document.getElementById('cardPreview');
+    cardPreview.classList.remove('hidden');
     renderTaxaAviso(preview, payload);
     renderSplitRows();
     updateSubmitButtonState();
+    if (window.innerWidth < 768) {
+      const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      cardPreview.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
+    }
   } catch (err) {
     if (continua()) {
       limparResumo();
@@ -794,6 +857,8 @@ function limparRascunho() {
   renderTipStepper();
   renderSplitToggle();
   renderSplitRows();
+  renderFormaChips();
+  renderBarraViva();
 }
 
 function renderVinculo() {
@@ -921,12 +986,15 @@ export function prefillCheckoutFromAgendamento(item) {
     renderVinculo();
     renderGrupoAgendamentos();
   }
+  renderFormaChips();
+  renderBarraViva();
   rascunhoInicial = chaveDoRascunho();
   return abrirRascunho(item);
 }
 
 export function onCheckoutFieldChanged(campo) {
   if (campo === 'forma') {
+    renderFormaChips();
     invalidatePayload();
     return;
   }
@@ -1142,10 +1210,16 @@ export function validateSplitPayment() {
 }
 
 export function updateSubmitButtonState() {
+  const temResumo = Boolean(resumoAtual());
   const btnFechar = document.getElementById('btnFechar');
   if (btnFechar) {
-    btnFechar.disabled = fechamentoEmCurso || !resumoAtual();
+    btnFechar.disabled = fechamentoEmCurso || !temResumo;
   }
+  const btnSimular = document.getElementById('btnSimular');
+  if (btnSimular) {
+    btnSimular.classList.toggle('co-btn-secundario', temResumo);
+  }
+  renderBarraViva();
 }
 
 // F4.6: attach é sempre sugestão — nunca adiciona produto sozinho ao carrinho.
@@ -1240,9 +1314,14 @@ export function initCheckout() {
   });
   stateBus.addEventListener('catalog:updated', () => {
     renderAtalhos();
+    renderFormaChips();
     renderComandaItens();
   });
-  stateBus.addEventListener('checkout:draft-open', carregarAtalhos);
+  stateBus.addEventListener('checkout:draft-open', () => {
+    carregarAtalhos();
+    renderFormaChips();
+    renderBarraViva();
+  });
   stateBus.addEventListener('checkout:closed', event => {
     if (!event.detail?.comandoId) return;
     versaoDosAtalhos++;
@@ -1251,10 +1330,18 @@ export function initCheckout() {
     const editor = document.getElementById('comandasCheckout');
     if (state.activeTab === 'checkout' && editor && !editor.classList.contains('hidden')) carregarAtalhos();
   });
+  document.getElementById('coFormaChips')?.addEventListener('click', ev => {
+    const btn = ev.target.closest('[data-forma-chip]');
+    if (!btn || !state.fuzzyForma) return;
+    state.fuzzyForma.setValue(btn.dataset.formaChip);
+    renderFormaChips();
+    invalidatePayload();
+  });
   document.getElementById('coTaxaAviso').addEventListener('click', ev => {
     const btn = ev.target.closest('#btnTrocarForma');
     if (!btn) return;
     state.fuzzyForma.setValue(btn.dataset.forma);
+    renderFormaChips();
     invalidatePayload();
     simular();
   });
@@ -1289,6 +1376,16 @@ export function initCheckout() {
   const tipMinusBtn = document.getElementById('tipMinusBtn');
   if (tipPlusBtn) tipPlusBtn.addEventListener('click', incrementTip);
   if (tipMinusBtn) tipMinusBtn.addEventListener('click', decrementTip);
+  document.querySelector('.co-tip-presets')?.addEventListener('click', ev => {
+    const btn = ev.target.closest('[data-tip-add]');
+    if (!btn) return;
+    const add = Number(btn.dataset.tipAdd) || 0;
+    if (add > 0) {
+      state.tip = (state.tip || 0) + add;
+      renderTipStepper();
+      invalidatePreview();
+    }
+  });
 
   const splitToggle = document.getElementById('splitToggle');
   if (splitToggle) splitToggle.addEventListener('click', toggleSplitPayment);
@@ -1310,7 +1407,7 @@ export function initCheckout() {
   document.getElementById('btnAttachSuggestionAdd')?.addEventListener('click', addAttachSuggestion);
 
   // O input do FuzzyField apaga a seleção também ao digitar. Lemos de novo
-  // após os listeners do campo para atualizar a última parcela.
+  // após os listeners do campo para atualizar a última parcela e o total vivo.
   for (const id of ['coCliente', 'coServico', 'coProduto', 'coProfissional', 'coProdutoQtd']) {
     document.getElementById(id).addEventListener('input', () => {
       if (id === 'coCliente') {
@@ -1319,17 +1416,24 @@ export function initCheckout() {
       }
       if (id === 'coCliente' || id === 'coServico') hideAttachSuggestion();
       invalidatePreview();
-      if (state.splitEnabled) queueMicrotask(updateLastSplitRowDisplay);
+      queueMicrotask(() => {
+        if (state.splitEnabled) updateLastSplitRowDisplay();
+        renderBarraViva();
+      });
     });
   }
   document.getElementById('coCliente').addEventListener('blur', event => {
     if (clienteDoRascunho && !event.target.value.trim()) onCheckoutFieldChanged('cliente');
   });
-  document.getElementById('coForma').addEventListener('input', invalidatePayload);
+  document.getElementById('coForma').addEventListener('input', () => {
+    queueMicrotask(renderFormaChips);
+    invalidatePayload();
+  });
 
   renderTipStepper();
   renderSplitToggle();
   renderSplitRows();
+  renderFormaChips();
   updateSubmitButtonState();
 
   stateBus.addEventListener('checkout:prefill', (e) => {

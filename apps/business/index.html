@@ -227,113 +227,166 @@
         </div>
       </section>
       <div id="comandasCheckout" class="hidden">
-      <button type="button" id="btnVoltarCheckoutComandas" class="btn btn-secondary comandas-voltar">Voltar à lista</button>
-      <div class="checkout-header">
-        <div>
+      <div class="co-topbar">
+        <button type="button" id="btnVoltarCheckoutComandas" class="btn btn-secondary comandas-voltar co-voltar-btn">‹ Voltar</button>
+        <div class="co-topbar-title">
           <h2>Comanda</h2>
-          <p class="checkout-subtitle">Confira os itens e o pagamento antes de fechar.</p>
+          <p id="coVinculo" class="co-vinculo-pill hidden" role="status"></p>
         </div>
       </div>
 
       <div class="checkout-grid">
-        <div class="card checkout-card">
-          <h2><span class="checkout-step">1</span> Atendimento</h2>
-          <div class="field">
-            <label for="coCliente">Cliente (opcional)</label>
-            <input id="coCliente" type="text" placeholder="Digite cliente..." class="input-light"/>
-            <p id="coVinculo" class="body-sm hidden" role="status"></p>
+        <div class="card checkout-card co-card-compact">
+          <!-- Zona 1: Contexto compacto (Cliente + Profissional) -->
+          <div class="co-section" aria-label="Contexto do atendimento">
+            <div class="co-context-grid">
+              <div class="field co-field">
+                <label for="coCliente">Cliente <span class="co-opt">(opc.)</span></label>
+                <input id="coCliente" type="text" placeholder="Buscar cliente..." class="input-light"/>
+              </div>
+              <div class="field co-field">
+                <label for="coProfissional">Profissional</label>
+                <input id="coProfissional" type="text" placeholder="Quem atendeu..." class="input-light"/>
+              </div>
+            </div>
             <div id="coGrupoAgendamentos" class="co-grupo hidden" role="group" aria-label="Horários do cliente no dia"></div>
           </div>
-          <div class="field">
-            <label for="coProfissional">Profissional (quem atendeu ou vendeu)</label>
-            <input id="coProfissional" type="text" placeholder="Digite profissional..." class="input-light"/>
-          </div>
-          <div class="co-atalhos hidden" id="coAtalhos">
-            <h3 class="body-sm text-tertiary" id="coAtalhosTitulo">Mais vendidos</h3>
-            <div class="co-atalhos-grid" id="coAtalhosLista" role="group" aria-labelledby="coAtalhosTitulo"></div>
-            <p class="body-sm text-tertiary" id="coAtalhosMsg" role="status"></p>
-          </div>
-          <div class="field">
-            <label for="coServico">Serviço</label>
-            <input id="coServico" type="text" placeholder="Digite serviço..." class="input-light"/>
-          </div>
-          <div class="field">
-            <label for="coProduto">Produto (opcional)</label>
-            <input id="coProduto" type="text" placeholder="Digite produto..." class="input-light"/>
-          </div>
-          <div class="field">
-            <label for="coProdutoQtd">Quantidade do produto</label>
-            <input id="coProdutoQtd" type="number" inputmode="numeric" min="1" max="99" step="1" value="1" class="input-light"/>
-          </div>
-          <div class="attach-suggestion hidden" id="attachSuggestion">
-            <span id="attachSuggestionText"></span>
-            <button type="button" class="btn btn-secondary" id="btnAttachSuggestionAdd" style="width:auto;padding:6px 12px;">Adicionar</button>
-          </div>
-          <button type="button" class="btn btn-secondary" id="btnAddItem">+ Adicionar à comanda</button>
-          <p class="list-count-hint">Para vários serviços, produtos ou profissionais: escolha, toque em "Adicionar à comanda" e repita.</p>
-          <div id="coItens" class="co-itens hidden" aria-live="polite">
-            <h3 class="body-sm text-tertiary">Itens da comanda</h3>
-            <div id="coItensLista"></div>
-            <div class="row total"><span>Subtotal dos itens</span><b id="coItensSubtotal" data-subtotal="0">R$ 0,00</b></div>
-          </div>
-          <div class="field" id="coFormaField">
-            <label for="coForma">Forma de pagamento</label>
-            <input id="coForma" type="text" placeholder="Digite forma..." class="input-light"/>
-          </div>
-          <div id="coTaxaAviso" class="taxa-aviso hidden" role="status" aria-live="polite"></div>
-          <div id="coPlanoAviso" class="taxa-aviso hidden" role="status" aria-live="polite"></div>
-          <div class="field">
-            <span id="coGorjetaLabel">Gorjeta</span>
-            <div class="tip-stepper" role="group" aria-labelledby="coGorjetaLabel">
-              <button class="stepper-btn" id="tipMinusBtn" aria-label="Diminuir gorjeta">−</button>
-              <div class="stepper-value" id="tipValue">R$ 0,00</div>
-              <button class="stepper-btn" id="tipPlusBtn" aria-label="Aumentar gorjeta">+</button>
+
+          <!-- Zona 2: Consumo unificado (Mais vendidos + Adição compacta + Itens) -->
+          <div class="co-section" aria-label="Consumo da comanda">
+            <div class="co-atalhos hidden" id="coAtalhos">
+              <div class="co-section-head">
+                <h3 class="co-section-label" id="coAtalhosTitulo">Mais vendidos</h3>
+                <p class="co-atalhos-msg" id="coAtalhosMsg" role="status"></p>
+              </div>
+              <div class="co-atalhos-grid" id="coAtalhosLista" role="group" aria-labelledby="coAtalhosTitulo"></div>
+            </div>
+
+            <div class="co-manual-grid">
+              <div class="field co-field">
+                <label for="coServico">Serviço</label>
+                <input id="coServico" type="text" placeholder="Buscar serviço..." class="input-light"/>
+              </div>
+              <div class="co-prod-row">
+                <div class="field co-field co-prod-field">
+                  <label for="coProduto">Produto <span class="co-opt">(opc.)</span></label>
+                  <input id="coProduto" type="text" placeholder="Buscar produto..." class="input-light"/>
+                </div>
+                <div class="field co-field co-qtd-field">
+                  <label for="coProdutoQtd">Qtd</label>
+                  <input id="coProdutoQtd" type="number" inputmode="numeric" min="1" max="99" step="1" value="1" class="input-light"/>
+                </div>
+              </div>
+            </div>
+
+            <div class="attach-suggestion hidden" id="attachSuggestion">
+              <span id="attachSuggestionText"></span>
+              <button type="button" class="btn btn-secondary co-attach-btn" id="btnAttachSuggestionAdd">Adicionar</button>
+            </div>
+
+            <div class="co-add-row">
+              <button type="button" class="btn btn-secondary co-add-btn" id="btnAddItem">+ Adicionar à comanda</button>
+              <span id="coCampoPendenteAviso" class="co-pendente-chip hidden" role="status"></span>
+            </div>
+
+            <div id="coItens" class="co-itens hidden" aria-live="polite">
+              <div class="co-itens-head">
+                <h3 class="co-section-label">Itens da comanda</h3>
+                <span class="co-itens-count" id="coItensCount"></span>
+              </div>
+              <div id="coItensLista"></div>
+              <div class="row total co-subtotal-row"><span>Subtotal dos itens</span><b id="coItensSubtotal" data-subtotal="0">R$ 0,00</b></div>
             </div>
           </div>
-          <div class="split-toggle-row">
-            <span class="split-toggle-label">Dividir pagamento</span>
-            <button class="split-toggle" id="splitToggle" type="button" role="switch" aria-checked="false" aria-label="Dividir pagamento em mais de uma forma">
-              <div class="toggle-knob"></div>
-            </button>
+
+          <!-- Zona 3: Pagamento adaptativo (Chips 1 toque + Campo + Gorjeta + Split) -->
+          <div class="co-section co-pay-section" aria-label="Pagamento">
+            <div class="field co-field" id="coFormaField">
+              <label for="coForma">Forma de pagamento</label>
+              <div id="coFormaChips" class="co-forma-chips hidden" role="group" aria-label="Formas rápidas de pagamento"></div>
+              <input id="coForma" type="text" placeholder="Buscar forma de pagamento..." class="input-light"/>
+            </div>
+            <div id="coTaxaAviso" class="taxa-aviso hidden" role="status" aria-live="polite"></div>
+            <div id="coPlanoAviso" class="taxa-aviso hidden" role="status" aria-live="polite"></div>
+
+            <div class="co-extras-bar">
+              <div class="co-tip-inline">
+                <span class="co-inline-label" id="coGorjetaLabel">Gorjeta</span>
+                <div class="co-tip-controls">
+                  <div class="tip-stepper co-tip-stepper" role="group" aria-labelledby="coGorjetaLabel">
+                    <button type="button" class="stepper-btn" id="tipMinusBtn" aria-label="Diminuir gorjeta">−</button>
+                    <div class="stepper-value" id="tipValue">R$ 0,00</div>
+                    <button type="button" class="stepper-btn" id="tipPlusBtn" aria-label="Aumentar gorjeta">+</button>
+                  </div>
+                  <div class="co-tip-presets" role="group" aria-label="Atalhos de gorjeta">
+                    <button type="button" class="co-tip-chip" data-tip-add="500">+5</button>
+                    <button type="button" class="co-tip-chip" data-tip-add="1000">+10</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="split-toggle-row co-split-inline">
+                <span class="split-toggle-label">Dividir pagamento</span>
+                <button class="split-toggle" id="splitToggle" type="button" role="switch" aria-checked="false" aria-label="Dividir pagamento em mais de uma forma">
+                  <span class="split-track"><span class="toggle-knob"></span></span>
+                </button>
+              </div>
+            </div>
+
+            <div id="splitRowsContainer" class="hidden">
+              <label class="co-section-label">Formas de pagamento</label>
+              <div id="splitRowsList" class="split-rows-container"></div>
+              <button id="addSplitRowBtn" class="split-add-btn" type="button">+ Adicionar forma</button>
+              <p class="body-sm text-tertiary co-split-dica" id="splitDica" role="status"></p>
+            </div>
           </div>
 
-          <div id="splitRowsContainer" class="hidden">
-            <label>Formas de pagamento</label>
-            <div id="splitRowsList" class="split-rows-container"></div>
-            <button id="addSplitRowBtn" class="split-add-btn" type="button">+ Adicionar forma</button>
-            <p class="body-sm text-tertiary" id="splitDica" role="status" style="margin:8px 0 0;"></p>
-          </div>
-
-          <div class="checkout-actions">
-            <button class="btn btn-primary" id="btnSimular">Simular comanda</button>
+          <!-- Zona 4: Barra de ação persistente com total vivo -->
+          <div class="checkout-actions co-sticky-bar" id="coActionBar">
+            <div class="co-total-vivo" aria-live="polite">
+              <span class="co-total-label" id="coTotalMeta">Total estimado</span>
+              <strong class="co-total-valor" id="coTotalVivo">R$ 0,00</strong>
+            </div>
+            <button type="button" class="btn btn-primary co-cta-primary" id="btnSimular">Simular comanda</button>
           </div>
         </div>
 
         <div class="checkout-summary-stack">
           <div class="card checkout-preview hidden" id="cardPreview">
-            <h2><span class="checkout-step">2</span> Resumo</h2>
+            <div class="co-preview-head">
+              <h2><span class="checkout-step">2</span> Resumo</h2>
+              <div class="co-preview-hero">
+                <span class="co-preview-hero-label">Total a receber</span>
+                <b class="co-preview-hero-valor" id="pvRecebido">—</b>
+              </div>
+            </div>
+
             <dl class="checkout-intencao">
               <dt>Cliente</dt><dd id="pvCliente"></dd>
               <dt>Itens</dt><dd id="pvItens"></dd>
               <dt>Pagamento</dt><dd id="pvFormas"></dd>
             </dl>
-            <div class="preview-section-label">Bruto</div>
-            <div class="row"><span>Serviços</span><b id="pvServicos">—</b></div>
-            <div class="row"><span>Produtos</span><b id="pvProdutos">—</b></div>
-            <div class="row"><span>Gorjeta bruta</span><b id="pvGorjetaBruta">—</b></div>
-            <div class="row"><span>Total a receber</span><b id="pvRecebido">—</b></div>
 
-            <div class="preview-section-label">Deduções</div>
-            <div class="row"><span>Custo produtos</span><b id="pvCustoProdutos">—</b></div>
-            <div class="row"><span>Comissão profissional</span><b id="pvComissao">—</b></div>
-            <div class="row"><span>Taxa (forma pgto)</span><b id="pvTaxa">—</b></div>
-            <div class="row"><span>Gorjeta líquida (profissional)</span><b id="pvGorjetaLiquida">—</b></div>
+            <div class="co-preview-grid">
+              <div class="co-preview-col">
+                <div class="preview-section-label">Bruto</div>
+                <div class="row"><span>Serviços</span><b id="pvServicos">—</b></div>
+                <div class="row"><span>Produtos</span><b id="pvProdutos">—</b></div>
+                <div class="row"><span>Gorjeta bruta</span><b id="pvGorjetaBruta">—</b></div>
+              </div>
+              <div class="co-preview-col">
+                <div class="preview-section-label">Deduções</div>
+                <div class="row"><span>Custo prod.</span><b id="pvCustoProdutos">—</b></div>
+                <div class="row"><span>Comissão</span><b id="pvComissao">—</b></div>
+                <div class="row"><span>Taxa pgto</span><b id="pvTaxa">—</b></div>
+                <div class="row"><span>Gorjeta líq.</span><b id="pvGorjetaLiquida">—</b></div>
+              </div>
+            </div>
 
-            <div class="preview-section-label">Resultado</div>
-            <div class="row total"><span>Receita empresa</span><b id="pvReceita">—</b></div>
+            <div class="row total co-preview-receita"><span>Receita empresa</span><b id="pvReceita">—</b></div>
 
             <div class="checkout-actions">
-              <button class="btn btn-primary" id="btnFechar" disabled>Fechar comanda</button>
+              <button type="button" class="btn btn-primary co-cta-primary" id="btnFechar" disabled>Fechar comanda</button>
             </div>
           </div>
 
@@ -350,9 +403,9 @@
           <div class="card checkout-result hidden" id="rebookingCard">
             <h2>Sugestão de reagendamento</h2>
             <p id="rebookingText" class="body-sm text-tertiary"></p>
-            <div style="display:flex;gap:8px;margin-top:12px;">
-              <button class="btn btn-secondary" id="btnRebookingDismiss" style="flex:1;">Dispensar</button>
-              <button class="btn btn-primary" id="btnRebookingConfirm" style="flex:1;">Confirmar</button>
+            <div class="co-rebooking-actions">
+              <button type="button" class="btn btn-secondary" id="btnRebookingDismiss">Dispensar</button>
+              <button type="button" class="btn btn-primary" id="btnRebookingConfirm">Confirmar</button>
             </div>
           </div>
         </div>
