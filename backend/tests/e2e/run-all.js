@@ -109,6 +109,14 @@ const CASOS = [
   { nome: 'agenda-confiavel' },
   { nome: 'link-online' },
   { nome: 'link-pessoal', env: { DEV_PUBLIC_SLUG: 'salao-dev' } },
+  { nome: 'cliente-conta-e-reservas', env: {
+    DEV_PUBLIC_SLUG: 'salao-dev',
+    SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_e2e',
+    AUTH_GOOGLE_ENABLED: 'true',
+    AUTH_APPLE_ENABLED: 'true',
+    AUTH_MAGIC_LINK_ENABLED: 'true',
+    AUTH_OTP_ENABLED: 'true'
+  } },
   { nome: 'series' },
   { nome: 'atendimento' },
   { nome: 'planos' },

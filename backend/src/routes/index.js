@@ -76,6 +76,7 @@ const { saldoDaComanda, diasEntre, PRAZO_DIAS } = require('../engines/EstornoEng
 const clock = require('../config/clock');
 const { avisosRecepcao } = require('../engines/AgendaPoliticaEngine');
 const { criarAcesso, moverAcessos } = require('../services/AcessoAgendamento');
+const { sincronizarVinculoAposRemarcacao } = require('./publicBooking');
 const { buildFichaCliente } = require('../engines/insights/fichaCliente');
 const { salvarFoto, lerFoto, removerFoto } = require('../services/ProfissionalFotoStorage');
 
@@ -935,6 +936,8 @@ router.patch('/agenda/:id/status', authorizePor(permissaoDoStatus, 'agenda:atend
     if (novo) {
       try { await moverAcessos(repo, original.id, novo, { timeZone: env.APP_TIMEZONE }); }
       catch (err) { console.error('[agenda] link pessoal não acompanhou a remarcação:', (err && err.code) || 'erro'); }
+      try { await sincronizarVinculoAposRemarcacao(repo, original.id, [novo]); }
+      catch (err) { console.error('[agenda] vínculo do cliente não acompanhou a remarcação:', (err && err.code) || 'erro'); }
     }
 
     res.json({ ok: true, data: { original: updatedOriginal, novo } });

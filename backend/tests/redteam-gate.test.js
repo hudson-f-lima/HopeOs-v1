@@ -658,20 +658,24 @@ const ROTAS_SEM_RBAC = new Set([
   'GET /api/health/banco',
   'GET /api/auth/config', 'POST /api/auth/login', 'POST /api/auth/refresh', 'POST /api/auth/logout', 'POST /api/auth/recover', 'POST /api/auth/password', 'POST /api/auth/privacidade/aceite', 'GET /api/me',
   'GET /api/public/agendar/:slug', 'GET /api/public/agendar/:slug/profissionais/:id/foto', 'GET /api/public/agendar/:slug/slots', 'POST /api/public/agendar/:slug/opcoes', 'POST /api/public/agendar/:slug',
-  // Link pessoal do agendamento (017, D-038): a credencial é o código do link, no corpo.
-  'POST /api/public/meu-agendamento', 'POST /api/public/meu-agendamento/confirmar', 'POST /api/public/meu-agendamento/cancelar',
-  'POST /api/public/meu-agendamento/horarios', 'POST /api/public/meu-agendamento/remarcar', 'POST /api/public/meu-agendamento/push'
+  // Link pessoal do agendamento (017, D-038; lote D-118): a credencial é o código do link, no corpo.
+  'POST /api/public/meu-agendamento', 'POST /api/public/meu-agendamento/lote', 'POST /api/public/meu-agendamento/confirmar', 'POST /api/public/meu-agendamento/cancelar',
+  'POST /api/public/meu-agendamento/horarios', 'POST /api/public/meu-agendamento/remarcar', 'POST /api/public/meu-agendamento/push',
+  // Auth passwordless do Portal do Cliente (D-118, Migration 034): público flag-gated; demais rotas /api/cliente/* exigem requireClienteAuth.
+  'GET /api/cliente/auth/config', 'POST /api/cliente/auth/magic-link', 'POST /api/cliente/auth/verificar',
+  'POST /api/cliente/auth/trocar-codigo', 'POST /api/cliente/auth/refresh', 'POST /api/cliente/auth/logout'
 ]);
 function inventarioDeRotas() {
   const { authRouter } = require('../src/routes/auth');
   const { publicBookingRouter } = require('../src/routes/publicBooking');
+  const { clientePortalRouter, requireClienteAuth } = require('../src/routes/clientePortal');
   const { requireAuth } = require('../src/middleware/auth');
-  const montagem = new Map([[authRouter, '/api'], [publicBookingRouter, '/api/public']]);
+  const montagem = new Map([[authRouter, '/api'], [publicBookingRouter, '/api/public'], [clientePortalRouter, '/api/cliente']]);
   const rotas = []; let depoisDoAuth = false;
   for (const layer of app._router.stack) {
     if (layer.handle === requireAuth) { depoisDoAuth = true; continue; }
     if (layer.route) {
-      for (const metodo of Object.keys(layer.route.methods)) rotas.push({ id: `${metodo.toUpperCase()} ${layer.route.path}`, rbac: layer.route.stack.some(l => l.handle.rbacAction), autenticada: depoisDoAuth });
+      for (const metodo of Object.keys(layer.route.methods)) rotas.push({ id: `${metodo.toUpperCase()} ${layer.route.path}`, rbac: layer.route.stack.some(l => l.handle.rbacAction), clienteAuth: false, autenticada: depoisDoAuth });
       continue;
     }
     if (layer.name !== 'router') continue;
@@ -680,19 +684,30 @@ function inventarioDeRotas() {
     for (const l of layer.handle.stack) {
       if (!l.route) { if (l.handle.rbacAction) guardas.push(l); continue; }
       const rbacDoRouter = guardas.some(g => g.regexp.test(l.route.path));
+      const temClienteAuth = l.route.stack.slice(0, -1).some(x => x.handle === requireClienteAuth);
       for (const metodo of Object.keys(l.route.methods)) {
-        rotas.push({ id: `${metodo.toUpperCase()} ${prefixo}${l.route.path}`, rbac: rbacDoRouter || l.route.stack.slice(0, -1).some(x => x.handle.rbacAction), autenticada: depoisDoAuth });
+        rotas.push({
+          id: `${metodo.toUpperCase()} ${prefixo}${l.route.path}`,
+          rbac: rbacDoRouter || l.route.stack.slice(0, -1).some(x => x.handle.rbacAction),
+          clienteAuth: temClienteAuth,
+          autenticada: depoisDoAuth
+        });
       }
     }
   }
   return rotas;
 }
-test('RT-20 inventário de TODOS os routers: toda rota de negócio tem authorize() e fica depois do requireAuth', async () => {
+test('RT-20 inventário de TODOS os routers: toda rota de negócio tem authorize() e fica depois do requireAuth; portal cliente tem requireClienteAuth', async () => {
   const rotas = inventarioDeRotas();
   assert.ok(rotas.length > 60, `inventário incompleto (${rotas.length})`);
-  const semRbac = rotas.filter(r => !r.rbac && !ROTAS_SEM_RBAC.has(r.id)).map(r => r.id);
+  const rotasCliente = rotas.filter(r => r.id.includes(' /api/cliente/'));
+  assert.ok(rotasCliente.length >= 14, `rotas /api/cliente ausentes no inventário (${rotasCliente.length})`);
+  const clienteSemGuarda = rotasCliente.filter(r => !r.clienteAuth && !ROTAS_SEM_RBAC.has(r.id)).map(r => r.id);
+  assert.deepStrictEqual(clienteSemGuarda, [], `rotas /api/cliente sem requireClienteAuth:\n${clienteSemGuarda.join('\n')}`);
+  const rotasNegocio = rotas.filter(r => !r.id.includes(' /api/cliente/'));
+  const semRbac = rotasNegocio.filter(r => !r.rbac && !ROTAS_SEM_RBAC.has(r.id)).map(r => r.id);
   assert.deepStrictEqual(semRbac, [], `rotas sem authorize():\n${semRbac.join('\n')}`);
-  const antesDoAuth = rotas.filter(r => !r.autenticada && !ROTAS_SEM_RBAC.has(r.id)).map(r => r.id);
+  const antesDoAuth = rotasNegocio.filter(r => !r.autenticada && !ROTAS_SEM_RBAC.has(r.id)).map(r => r.id);
   assert.deepStrictEqual(antesDoAuth, [], `rotas fora do perímetro:\n${antesDoAuth.join('\n')}`);
   // A lista de exceções não pode ter sobra (rota removida/renomeada = revisar a lista).
   const ids = new Set(rotas.map(r => r.id));

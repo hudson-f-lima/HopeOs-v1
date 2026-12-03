@@ -414,6 +414,118 @@ function installMemoryBackend(seed = {}) {
   // de lotes da D-097 nos testes legados (L01-L05); L06 injeta o espelho completo da RPC 033.
   P.comandasPorAgendamentos = async function () { return null; };
 
+  // 034 (D-118): espelho de cliente_contas, cliente_reservas_vinculos e cliente_vincular_acesso_por_token.
+  P.getClienteConta = async function (userId) {
+    if (!userId) return null;
+    return rows('cliente_contas').find(c => c.user_id === userId) || null;
+  };
+  P.upsertClienteConta = async function ({ userId, email = null, nome, whatsapp = undefined, lembretesAtivos = undefined, privacidadeVersao = undefined, privacidadeAceitoEm = undefined }) {
+    const lista = rows('cliente_contas');
+    const agora = new Date().toISOString();
+    let conta = lista.find(c => c.user_id === userId);
+    if (conta) {
+      if (email !== null && email !== undefined) conta.email = email;
+      if (nome !== undefined && String(nome).trim()) conta.nome = String(nome).trim().slice(0, 120);
+      if (whatsapp !== undefined) conta.whatsapp = whatsapp ? String(whatsapp).trim().slice(0, 30) : null;
+      if (lembretesAtivos !== undefined) conta.lembretes_ativos = Boolean(lembretesAtivos);
+      if (privacidadeVersao !== undefined) conta.privacidade_versao = privacidadeVersao;
+      if (privacidadeAceitoEm !== undefined) conta.privacidade_aceito_em = privacidadeAceitoEm;
+      conta.updated_at = agora;
+      return { ...conta };
+    }
+    const nomeFinal = String(nome || (email ? email.split('@')[0] : 'Cliente')).trim().slice(0, 120) || 'Cliente';
+    conta = {
+      user_id: userId,
+      email: email || null,
+      nome: nomeFinal,
+      whatsapp: whatsapp ? String(whatsapp).trim().slice(0, 30) : null,
+      lembretes_ativos: lembretesAtivos !== undefined ? Boolean(lembretesAtivos) : true,
+      privacidade_versao: privacidadeVersao || null,
+      privacidade_aceito_em: privacidadeAceitoEm || null,
+      ativo: true,
+      created_at: agora,
+      updated_at: agora
+    };
+    lista.push(conta);
+    return { ...conta };
+  };
+  P.listVinculosCliente = async function (userId, empresaId = null) {
+    if (!userId) return [];
+    return rows('cliente_reservas_vinculos')
+      .filter(v => v.user_id === userId && (!empresaId || v.empresa_id === empresaId))
+      .sort((a, b) => String(b.vinculado_em || '').localeCompare(String(a.vinculado_em || '')))
+      .map(v => ({ ...v }));
+  };
+  P.vincularReservaCliente = async function ({ userId, clienteId, agendamentoId, grupoId = null, origem = 'sessao_autenticada' }) {
+    if (!this.empresaId) throw createAppError('TENANT_CONTEXT_MISSING', 'Contexto de tenant ausente.', 500);
+    const ag = rows('agendamentos').find(a => a.id === agendamentoId && a.empresa_id === this.empresaId);
+    if (!ag || ag.cliente_id !== clienteId) throw createAppError('CROSS_TENANT_AGENDAMENTO', 'Agendamento fora do cliente/empresa.', 422);
+    const lista = rows('cliente_reservas_vinculos');
+    const exist = lista.find(v => v.agendamento_id === agendamentoId);
+    if (exist) {
+      if (exist.user_id === userId) return { vinculado: false, jaVinculado: true, row: { ...exist } };
+      throw createAppError('TOKEN_JA_VINCULADO', 'Esta reserva já está vinculada a outra conta.', 409);
+    }
+    const row = {
+      id: randomUUID(),
+      empresa_id: this.empresaId,
+      unidade_id: null,
+      user_id: userId,
+      cliente_id: clienteId,
+      agendamento_id: agendamentoId,
+      grupo_id: ag.grupo_id || grupoId || null,
+      origem,
+      vinculado_em: new Date().toISOString()
+    };
+    lista.push(row);
+    return { vinculado: true, jaVinculado: false, row: { ...row } };
+  };
+  P.vincularAcessoPorToken = async function (userId, tokenHash) {
+    if (!userId || typeof tokenHash !== 'string' || !/^[0-9a-f]{64}$/.test(tokenHash)) {
+      return { encontrado: false, vinculados: 0, ja_vinculados: 0 };
+    }
+    const conta = rows('cliente_contas').find(c => c.user_id === userId);
+    if (!conta || conta.ativo === false) {
+      throw createAppError('CONTA_CLIENTE_INATIVA', 'Conta de cliente inativa.', 403);
+    }
+    const agoraMs = clock.agora().getTime();
+    const acesso = rows('agendamento_acessos').find(a => a.token_hash === tokenHash && !a.revogado_em && Date.parse(a.expira_em) > agoraMs);
+    if (!acesso) return { encontrado: false, vinculados: 0, ja_vinculados: 0 };
+    const ag = rows('agendamentos').find(a => a.id === acesso.agendamento_id && a.empresa_id === acesso.empresa_id);
+    if (!ag || !ag.cliente_id) return { encontrado: false, vinculados: 0, ja_vinculados: 0 };
+    const alvos = rows('agendamentos').filter(a =>
+      a.empresa_id === ag.empresa_id && a.cliente_id === ag.cliente_id && (
+        a.id === ag.id ||
+        (ag.grupo_id && a.grupo_id === ag.grupo_id) ||
+        (ag.serie_id && a.serie_id === ag.serie_id)
+      )
+    ).sort((a, b) => (Number(a.grupo_seq) || 0) - (Number(b.grupo_seq) || 0) || String(a.id).localeCompare(String(b.id)));
+    const vinculos = rows('cliente_reservas_vinculos');
+    const conflito = alvos.find(a => vinculos.some(v => v.agendamento_id === a.id && v.user_id !== userId));
+    if (conflito) throw createAppError('TOKEN_JA_VINCULADO', 'Esta reserva já está vinculada a outra conta.', 409);
+    let vinculados = 0; let jaVinculados = 0;
+    for (const a of alvos) {
+      if (vinculos.some(v => v.agendamento_id === a.id && v.user_id === userId)) {
+        jaVinculados++;
+      } else {
+        const ehRec = Boolean(ag.serie_id && a.id !== ag.id && (!ag.grupo_id || a.grupo_id !== ag.grupo_id));
+        vinculos.push({
+          id: randomUUID(),
+          empresa_id: ag.empresa_id,
+          unidade_id: null,
+          user_id: userId,
+          cliente_id: ag.cliente_id,
+          agendamento_id: a.id,
+          grupo_id: a.grupo_id || null,
+          origem: ehRec ? 'recorrencia' : 'claim_token',
+          vinculado_em: new Date().toISOString()
+        });
+        vinculados++;
+      }
+    }
+    return { encontrado: true, empresa_id: ag.empresa_id, cliente_id: ag.cliente_id, agendamento_id: ag.id, grupo_id: ag.grupo_id || null, vinculados, ja_vinculados: jaVinculados };
+  };
+
   function checkoutExistente(payload, empresaId) {
     const chave = payload.idempotencyKey || payload.idempotency_key || null;
     const comandos = rows('comandos').filter(c => c.empresa_id === empresaId);

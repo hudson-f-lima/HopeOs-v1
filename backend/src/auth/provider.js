@@ -131,6 +131,45 @@ const supabaseProvider = {
     // Logout local é independente da chamada que revoga os refresh tokens.
     const { error } = await authRequest(supabaseAuthClient().auth.admin.signOut(jwt, 'local'));
     if (error) throw providerError(error);
+  },
+  // App Cliente (D-118): entrada sem senha via Supabase Auth (Magic Link / código OTP por e-mail / PKCE OAuth).
+  async sendClientMagicLink(email, redirectTo) {
+    const { error } = await authRequest(supabaseAuthClient().auth.signInWithOtp({
+      email,
+      options: { shouldCreateUser: true, ...(redirectTo ? { emailRedirectTo: redirectTo } : {}) }
+    }));
+    if (!error) return;
+    const failure = providerError(error);
+    if ((failure.statusCode === 503 && Number(error.status) !== 500) ||
+        (failure.statusCode === 429 && error.code === 'over_request_rate_limit')) throw failure;
+  },
+  async verifyClientOtp(email, token) {
+    const { data, error } = await authRequest(supabaseAuthClient().auth.verifyOtp({ email, token, type: 'email' }));
+    if (error) throw providerError(error);
+    return sessionOut(data);
+  },
+  async exchangeCodeForSession(authCode, codeVerifier) {
+    const key = String(env.SUPABASE_PUBLISHABLE_KEY || '').trim();
+    const base = String(env.SUPABASE_URL || '').replace(/\/+$/, '');
+    if (!base || !key) throw createAppError('AUTH_NOT_CONFIGURED', 'Supabase Auth não configurado no backend.', 503);
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), env.AUTH_TIMEOUT_MS);
+    try {
+      const res = await fetch(`${base}/auth/v1/token?grant_type=pkce`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', apikey: key },
+        body: JSON.stringify({ auth_code: authCode, code_verifier: codeVerifier }),
+        signal: ctrl.signal
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok) throw providerError({ status: res.status, code: body?.error_code || body?.code });
+      return sessionOut({ session: body });
+    } catch (err) {
+      if (err && err.statusCode) throw err;
+      throw providerError(err);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 };
 

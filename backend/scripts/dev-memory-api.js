@@ -171,6 +171,41 @@ setAuthProvider({
     const user = await this.getUser(token);
     const sessionId = sessoes.get(token)?.sessionId;
     if (sessionId) revogarSessoes(user.id, sessionId);
+  },
+  // App Cliente (D-118): Magic Link + OTP 123456 + PKCE em memória para E2E local.
+  async sendClientMagicLink(email, redirectTo) {
+    const limpo = String(email || '').trim().toLowerCase();
+    let conta = contas.find(c => c.email === limpo);
+    if (!conta) {
+      conta = { id: randomUUID(), email: limpo, nome: limpo.split('@')[0], role: null, password: randomBytes(16).toString('hex'), privacy: null };
+      contas.push(conta);
+      store.db.app_users.push({ id: conta.id, email: limpo, nome: conta.nome, ativo: true });
+    }
+    const codigo = '123456';
+    sessoes.set(`otp:${limpo}`, { userId: conta.id, codigo, exp: Date.now() + 10 * 60e3 });
+    const base = redirectTo || 'http://127.0.0.1:5599/meu-horario.html?apiBase=http://127.0.0.1:3399/api';
+    registrarLink(conta, 'magiclink', base);
+  },
+  async verifyClientOtp(email, codigo) {
+    const limpo = String(email || '').trim().toLowerCase();
+    const pend = sessoes.get(`otp:${limpo}`);
+    if (!pend || pend.exp < Date.now() || pend.codigo !== String(codigo || '').trim()) {
+      throw createAppError('UNAUTHENTICATED', 'Código inválido ou expirado.', 401);
+    }
+    sessoes.delete(`otp:${limpo}`);
+    const conta = contas.find(c => c.id === pend.userId);
+    if (!conta) throw invalida();
+    return novaSessao(conta);
+  },
+  async exchangeCodeForSession(authCode, codeVerifier) {
+    const tx = sessoes.get(`pkce:${authCode}`);
+    if (!tx || tx.exp < Date.now()) throw invalida();
+    const challenge = require('node:crypto').createHash('sha256').update(String(codeVerifier || '')).digest('base64url');
+    if (challenge !== tx.challenge) throw invalida();
+    sessoes.delete(`pkce:${authCode}`);
+    const conta = contas.find(c => c.id === tx.userId);
+    if (!conta) throw invalida();
+    return novaSessao(conta);
   }
 });
 

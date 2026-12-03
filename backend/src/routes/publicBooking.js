@@ -30,8 +30,69 @@ const { TOKEN_RE, gerarToken, hashToken, instanteLocal, criarAcesso, moverAcesso
 const { registrarEventoAgenda } = require('../services/AgendaEventosService');
 const { validarAssinatura } = require('../notifications/lembretes');
 const { criarCanalPush } = require('../notifications/canais');
+const { getAuthProvider } = require('../auth/provider');
 
 const router = express.Router();
+
+function extrairBearerOpcional(req) {
+  const h = String((req && req.headers && req.headers.authorization) || '').trim();
+  const m = /^Bearer\s+(\S+)$/i.exec(h);
+  return m ? m[1] : null;
+}
+
+function pareceJwt(token) {
+  return typeof token === 'string' && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token);
+}
+
+function igualSeguro(a, b) {
+  const ba = Buffer.from(String(a || ''));
+  const bb = Buffer.from(String(b || ''));
+  return ba.length === bb.length && ba.length > 0 && crypto.timingSafeEqual(ba, bb);
+}
+
+// Identidade opcional do cliente autenticado durante o POST /api/public/agendar/:slug (D-118).
+// Visitante sem token (ou token inválido) continua agendando normalmente como guest-first.
+async function resolverClienteAutenticadoOpcional(req) {
+  const token = extrairBearerOpcional(req);
+  if (!token || !pareceJwt(token) || (env.API_ACCESS_TOKEN && igualSeguro(token, env.API_ACCESS_TOKEN))) return null;
+  try {
+    const user = await getAuthProvider().getUser(token);
+    if (!user || !user.id) return null;
+    const conta = await new SupabaseRepository(null).getClienteConta(user.id).catch(() => null);
+    if (conta && conta.ativo === false) return null;
+    return user;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function vincularAgendamentosDaSessao(repo, user, { nome, whatsapp, clienteId, agendamentos }) {
+  if (!user || !user.id || !clienteId || !Array.isArray(agendamentos) || !agendamentos.length) return;
+  try {
+    const rootRepo = new SupabaseRepository(null);
+    const existente = await rootRepo.getClienteConta(user.id);
+    if (!existente) {
+      await rootRepo.upsertClienteConta({
+        userId: user.id,
+        email: user.email || null,
+        nome: nome || (user.email ? user.email.split('@')[0] : 'Cliente'),
+        whatsapp: whatsapp || undefined
+      });
+    }
+    for (const ag of agendamentos) {
+      if (!ag || !ag.id) continue;
+      await repo.vincularReservaCliente({
+        userId: user.id,
+        clienteId,
+        agendamentoId: ag.id,
+        grupoId: ag.grupo_id || null,
+        origem: 'sessao_autenticada'
+      });
+    }
+  } catch (err) {
+    console.error('[agendar] vínculo automático de reserva na conta cliente falhou:', erroParaLog(err));
+  }
+}
 
 const TIPO_EVENTO = 'origem_link_publico';
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,58}[a-z0-9]$/;
@@ -282,6 +343,20 @@ async function resolverSalao(req) {
   if (!empresaId || !UUID_RE.test(empresaId)) throw naoEncontrado();
   req.publicBooking = { empresa_id: empresaId, slug, fonte };
   return new SupabaseRepository(empresaId);
+}
+
+async function resolverEmpresaPorSlug(slugBruto) {
+  const slug = String(slugBruto || '').trim().toLowerCase();
+  if (!SLUG_RE.test(slug)) return null;
+  const doBanco = await slugNoBanco(slug);
+  let empresaId;
+  if (doBanco) {
+    if (!doBanco.ativo) return null;
+    empresaId = doBanco.empresaId;
+  } else {
+    empresaId = linksPublicos().get(slug);
+  }
+  return empresaId && UUID_RE.test(empresaId) ? empresaId : null;
 }
 
 // Catálogo público: serviços ativos com pelo menos um profissional ativo vinculado
@@ -930,6 +1005,12 @@ router.post('/agendar/:slug', limitarPorIp('post'), resolverAntes, lerCorpo, asy
       }
       const gravado = await comTrava(`${repo.empresaId}|${entrada.whatsapp}`, () => gravarGrupo(repo, cat, { entrada, etapasCalculadas, lim, req }));
       const primeiroAg = gravado.agendamentos[0] || { id: gravado.primeiroAgendamentoId, data: entrada.data, horario: oferta.inicio };
+      const clienteAuth = await resolverClienteAutenticadoOpcional(req);
+      if (clienteAuth) {
+        await vincularAgendamentosDaSessao(repo, clienteAuth, {
+          nome: entrada.nome, whatsapp: entrada.whatsapp, clienteId: gravado.clienteId, agendamentos: gravado.agendamentos
+        });
+      }
       let link = null;
       try {
         link = await criarAcesso(repo, primeiroAg, { timeZone: env.APP_TIMEZONE, agora: relogio() });
@@ -967,6 +1048,12 @@ router.post('/agendar/:slug', limitarPorIp('post'), resolverAntes, lerCorpo, asy
     const semPreferencia = entrada.profissionalId === SEM_PREFERENCIA;
     const resposta = { cancelamentoPrazoMin: oferta.cancelamentoPrazoMin, data: entrada.data, horario: entrada.horario, servico: servico.nome, profissional: primeiroNome(profissional.nome) };
     const agendamento = await comTrava(`${repo.empresaId}|${entrada.whatsapp}`, () => gravar(repo, cat, { entrada, servico, profissional, duracaoMin, lim, req, semPreferencia }));
+    const clienteAuth = await resolverClienteAutenticadoOpcional(req);
+    if (clienteAuth) {
+      await vincularAgendamentosDaSessao(repo, clienteAuth, {
+        nome: entrada.nome, whatsapp: entrada.whatsapp, clienteId: agendamento.cliente_id, agendamentos: [agendamento]
+      });
+    }
     // Link pessoal (017): se falhar, o agendamento já existe; o cliente fica sem o link.
     let link = null;
     try {
@@ -1014,15 +1101,10 @@ function corpoDoLink(body, extras = []) {
   return body;
 }
 
-async function contextoDoAcesso(req, extras) {
-  const { token } = corpoDoLink(req.body, extras);
-  if (typeof token !== 'string' || !TOKEN_RE.test(token)) throw linkInvalido();
-  const acesso = await new SupabaseRepository(null).acessoPorTokenHash(hashToken(token));
+async function contextoDoAgendamento(repo, agendamentoId, { acesso = null, remarcacoes = 0, buscarAcesso = false } = {}) {
+  const ag = await repo.getByIdScoped('agendamentos', agendamentoId);
+  if (!ag) return null;
   const agora = relogio();
-  if (!acesso || acesso.revogado_em || !(Date.parse(acesso.expira_em) > agora.getTime())) throw linkInvalido();
-  const repo = new SupabaseRepository(String(acesso.empresa_id));
-  const ag = await repo.getByIdScoped('agendamentos', acesso.agendamento_id);
-  if (!ag) throw linkInvalido();
   const [empresas, servicos, profissionais, doGrupoRaw] = await Promise.all([
     repo.list('empresas', { id: repo.empresaId }),
     repo.list('servicos', { empresa_id: repo.empresaId }),
@@ -1034,6 +1116,13 @@ async function contextoDoAcesso(req, extras) {
   const etapasAg = doGrupo.length > 1 ? doGrupo : [ag];
   const ehGrupo = Boolean(ag.grupo_id && etapasAg.length > 1);
   const primeira = etapasAg[0];
+  let acessoResolvido = acesso;
+  if (!acessoResolvido && buscarAcesso) {
+    const ativos = (await repo.list('agendamento_acessos', { empresa_id: repo.empresaId, agendamento_id: primeira.id }))
+      .filter(a => !a.revogado_em)
+      .sort((a, b) => (Number(b.remarcacoes) || 0) - (Number(a.remarcacoes) || 0));
+    acessoResolvido = ativos[0] || null;
+  }
   const servico = servicos.find(x => x.id === primeira.servico_id) || null;
   const profissional = profissionais.find(x => x.id === primeira.profissional_id) || null;
   const etapasDetalhes = etapasAg.map(e => ({
@@ -1053,12 +1142,29 @@ async function contextoDoAcesso(req, extras) {
   const remarcavel = ehGrupo
     ? etapasDetalhes.every(d => !!(d.servico && d.servico.ativo !== false && d.profissional && d.profissional.ativo !== false))
     : !!(servico && servico.ativo !== false && profissional && profissional.ativo !== false);
+  const remarcacoesUsadas = acessoResolvido ? (Number(acessoResolvido.remarcacoes) || 0) : (Number(remarcacoes) || 0);
   const pode = {
     confirmar: todosAgendado && agora.getTime() < inicio.getTime(),
     cancelar: ativo && antesDoPrazo,
-    remarcar: ativo && antesDoPrazo && empresa.online_ativo === true && remarcavel && (Number(acesso.remarcacoes) || 0) < MAX_REMARCACOES
+    remarcar: ativo && antesDoPrazo && empresa.online_ativo === true && remarcavel && remarcacoesUsadas < MAX_REMARCACOES
   };
-  return { repo, acesso, ag: primeira, etapasAg, etapasDetalhes, ehGrupo, agora, empresa, servico, profissional, cfg, prazoMin, inicio, limite, pode };
+  return { repo, acesso: acessoResolvido || { id: null, remarcacoes: remarcacoesUsadas }, ag: primeira, etapasAg, etapasDetalhes, ehGrupo, agora, empresa, servico, profissional, cfg, prazoMin, inicio, limite, pode };
+}
+
+async function contextoDoToken(token) {
+  if (typeof token !== 'string' || !TOKEN_RE.test(token)) throw linkInvalido();
+  const acesso = await new SupabaseRepository(null).acessoPorTokenHash(hashToken(token));
+  const agora = relogio();
+  if (!acesso || acesso.revogado_em || !(Date.parse(acesso.expira_em) > agora.getTime())) throw linkInvalido();
+  const repo = new SupabaseRepository(String(acesso.empresa_id));
+  const ctx = await contextoDoAgendamento(repo, acesso.agendamento_id, { acesso });
+  if (!ctx) throw linkInvalido();
+  return ctx;
+}
+
+async function contextoDoAcesso(req, extras) {
+  const { token } = corpoDoLink(req.body, extras);
+  return contextoDoToken(token);
 }
 
 // Push (C5): disponível quando as chaves VAPID estão no servidor e o salão não desligou.
@@ -1079,7 +1185,7 @@ function slugPublicoDaEmpresa(empresa) {
   return null;
 }
 
-function visao(c) {
+function visao(c, { incluirId = false, incluirRebooking = false, serieInfo = null } = {}) {
   const servicoNome = c.ehGrupo
     ? c.etapasDetalhes.map(d => (d.servico && d.servico.nome) || 'Serviço').join(' + ')
     : (c.servico && c.servico.nome) || 'Serviço';
@@ -1095,8 +1201,10 @@ function visao(c) {
   const statusAg = c.ehGrupo && c.etapasAg.some(e => ['aguardando', 'em_atendimento'].includes(e.status))
     ? 'em_atendimento'
     : (ROTULO_STATUS[c.ag.status] || 'outro');
+  const slug = slugPublicoDaEmpresa(c.empresa);
   const out = {
-    salao: { nome: c.empresa.nome || '', whatsapp: normalizarWhatsapp(c.empresa.whatsapp) || null, slug: slugPublicoDaEmpresa(c.empresa) },
+    ...(incluirId ? { id: c.ag.id, grupoId: c.ag.grupo_id || null } : {}),
+    salao: { nome: c.empresa.nome || '', whatsapp: normalizarWhatsapp(c.empresa.whatsapp) || null, slug },
     agendamento: {
       data: String(c.ag.data), horario: hhmm(c.ag.horario), duracaoMin, servico: servicoNome,
       profissional: profNome, status: statusAg, precoCentavos
@@ -1107,6 +1215,16 @@ function visao(c) {
     push: { disponivel: canalPush().ativo() && c.empresa.lembretes_push_ativo !== false && ['agendado', 'confirmado'].includes(c.ag.status), chavePublica: canalPush().chavePublica() },
     calendario: calendarioDe(c.empresa, { data: String(c.ag.data), horario: hhmm(c.ag.horario), servico: servicoNome }, duracaoMin)
   };
+  if (incluirId || incluirRebooking) {
+    const servicoIds = [...new Set(c.etapasAg.map(e => e.servico_id).filter(Boolean))];
+    out.rebooking = {
+      disponivel: Boolean(slug && servicoIds.length),
+      slug,
+      servicoIds,
+      profissionalId: !c.ehGrupo ? (c.ag.profissional_id || null) : null
+    };
+  }
+  if (serieInfo) out.serie = serieInfo;
   if (c.ehGrupo) {
     out.etapas = c.etapasDetalhes.map(d => {
       const h = hhmm(d.ag.horario);
@@ -1125,16 +1243,31 @@ function visao(c) {
   return out;
 }
 
-const rotaLink = (caminho, fn) => router.post(`/meu-agendamento${caminho}`, limitarPorIp('link'), lerCorpo, async (req, res, next) => {
-  try { await fn(req, res); } catch (err) { next(err); }
-});
+async function sincronizarVinculoAposRemarcacao(repo, agendamentoAntigoId, novosAgendamentos, userIdExplicito = null) {
+  if (!Array.isArray(novosAgendamentos) || !novosAgendamentos.length) return;
+  try {
+    let userId = userIdExplicito;
+    if (!userId) {
+      const exist = await repo.list('cliente_reservas_vinculos', { empresa_id: repo.empresaId, agendamento_id: agendamentoAntigoId });
+      userId = exist[0] ? exist[0].user_id : null;
+    }
+    if (!userId) return;
+    for (const novo of novosAgendamentos) {
+      if (!novo || !novo.id || !novo.cliente_id) continue;
+      await repo.vincularReservaCliente({
+        userId,
+        clienteId: novo.cliente_id,
+        agendamentoId: novo.id,
+        grupoId: novo.grupo_id || null,
+        origem: 'sessao_autenticada'
+      });
+    }
+  } catch (err) {
+    console.error('[agendar] erro ao propagar vínculo do cliente após remarcação:', erroParaLog(err));
+  }
+}
 
-rotaLink('', async (req, res) => {
-  res.json({ ok: true, data: visao(await contextoDoAcesso(req)) });
-});
-
-rotaLink('/confirmar', async (req, res) => {
-  const c = await contextoDoAcesso(req);
+async function executarConfirmacao(c, origem = 'link_cliente') {
   if (!c.pode.confirmar) {
     const todosConfirmados = c.etapasAg.every(e => e.status === 'confirmado');
     throw todosConfirmados || !c.etapasAg.every(e => e.status === 'agendado') ? agendamentoMudou() : foraDoPrazo();
@@ -1147,18 +1280,16 @@ rotaLink('/confirmar', async (req, res) => {
       if (err && err.code === 'AGENDAMENTO_MUDOU') throw agendamentoMudou();
       throw err;
     }
-    await registrarEventoAgenda(c.repo, AUTOR_CLIENTE, { agendamentoId: c.ag.id, tipo: 'status', de: 'agendado', para: 'confirmado', origem: 'link_cliente', extra: { grupo_id: c.ag.grupo_id, etapas_count: c.etapasAg.length } });
-    return res.json({ ok: true, data: visao(await contextoDoAcesso(req)) });
+    await registrarEventoAgenda(c.repo, AUTOR_CLIENTE, { agendamentoId: c.ag.id, tipo: 'status', de: 'agendado', para: 'confirmado', origem, extra: { grupo_id: c.ag.grupo_id, etapas_count: c.etapasAg.length } });
+    return;
   }
   const agoraIso = c.agora.toISOString();
   const r = await c.repo.atualizarStatusAgendamentoSe(c.ag.id, ['agendado'], { status: 'confirmado', updated_at: agoraIso, updated_by: null });
   if (!r) throw agendamentoMudou();
-  await registrarEventoAgenda(c.repo, AUTOR_CLIENTE, { agendamentoId: c.ag.id, tipo: 'status', de: 'agendado', para: 'confirmado', origem: 'link_cliente' });
-  res.json({ ok: true, data: visao(await contextoDoAcesso(req)) });
-});
+  await registrarEventoAgenda(c.repo, AUTOR_CLIENTE, { agendamentoId: c.ag.id, tipo: 'status', de: 'agendado', para: 'confirmado', origem });
+}
 
-rotaLink('/cancelar', async (req, res) => {
-  const c = await contextoDoAcesso(req);
+async function executarCancelamento(c, origem = 'link_cliente') {
   if (!c.pode.cancelar) {
     const todosAtivos = c.etapasAg.every(e => STATUS_ATIVOS.includes(e.status));
     throw todosAtivos ? foraDoPrazo() : agendamentoMudou();
@@ -1172,25 +1303,164 @@ rotaLink('/cancelar', async (req, res) => {
       if (err && err.code === 'AGENDAMENTO_MUDOU') throw agendamentoMudou();
       throw err;
     }
-    await registrarEventoAgenda(c.repo, AUTOR_CLIENTE, { agendamentoId: c.ag.id, tipo: 'status', de, para: 'cancelado', origem: 'link_cliente', extra: { grupo_id: c.ag.grupo_id, etapas_count: c.etapasAg.length } });
-    return res.json({ ok: true, data: visao(await contextoDoAcesso(req)) });
+    await registrarEventoAgenda(c.repo, AUTOR_CLIENTE, { agendamentoId: c.ag.id, tipo: 'status', de, para: 'cancelado', origem, extra: { grupo_id: c.ag.grupo_id, etapas_count: c.etapasAg.length } });
+    return;
   }
   const agoraIso = c.agora.toISOString();
   const r = await c.repo.atualizarStatusAgendamentoSe(c.ag.id, STATUS_ATIVOS, { status: 'cancelado', cancelled_by: null, updated_at: agoraIso, updated_by: null });
   if (!r) throw agendamentoMudou();
-  await registrarEventoAgenda(c.repo, AUTOR_CLIENTE, { agendamentoId: c.ag.id, tipo: 'status', de, para: 'cancelado', origem: 'link_cliente' });
+  await registrarEventoAgenda(c.repo, AUTOR_CLIENTE, { agendamentoId: c.ag.id, tipo: 'status', de, para: 'cancelado', origem });
+}
+
+async function garantirContadorRemarcacao(repo, ag, remarcacoesAntes, agora) {
+  const proximas = (Number(remarcacoesAntes) || 0) + 1;
+  const ativos = (await repo.list('agendamento_acessos', { empresa_id: repo.empresaId, agendamento_id: ag.id }))
+    .filter(a => !a.revogado_em);
+  if (ativos.length) {
+    for (const a of ativos) {
+      if ((Number(a.remarcacoes) || 0) < proximas) {
+        await repo.updateScoped('agendamento_acessos', a.id, { remarcacoes: proximas, updated_at: agora.toISOString() });
+      }
+    }
+    return;
+  }
+  await criarAcesso(repo, ag, { origem: 'link_publico', timeZone: env.APP_TIMEZONE, agora });
+  const criados = (await repo.list('agendamento_acessos', { empresa_id: repo.empresaId, agendamento_id: ag.id }))
+    .filter(a => !a.revogado_em);
+  for (const a of criados) {
+    await repo.updateScoped('agendamento_acessos', a.id, { remarcacoes: proximas, updated_at: agora.toISOString() });
+  }
+}
+
+async function executarRemarcacao(c, { data, horario, versaoOferta }, { origem = 'link_cliente', userId = null } = {}) {
+  if (typeof horario !== 'string' || !HORA_RE.test(horario)) throw dadosInvalidos();
+  if (versaoOferta !== undefined && (typeof versaoOferta !== 'string' || !/^[0-9a-f]{64}$/.test(versaoOferta))) throw dadosInvalidos();
+  const { slots, opcoes, dispVersao } = await slotsDaRemarcacao(c, data);
+  if (c.ehGrupo) {
+    const escolhida = (opcoes || []).find(o => o.inicio === horario);
+    if (!escolhida) throw horarioIndisponivel();
+    if (versaoOferta && escolhida.versaoOferta !== versaoOferta) {
+      throw erroPublico('OFERTA_ALTERADA', 409, 'As condições mudaram. Revise o horário antes de confirmar.');
+    }
+    const precoPorServ = new Map(c.etapasAg.map(e => [e.servico_id, Number(e.valor_centavos) || 0]));
+    const etapasBanco = escolhida.etapas.map(e => ({
+      servico_id: e.servicoId,
+      profissional_id: e.profissionalId,
+      horario: e.horario,
+      duracao_min: e.duracaoMin,
+      valor_centavos: precoPorServ.get(e.servicoId) ?? 0
+    }));
+    const novoExpiraEm = new Date(instanteLocal(data, escolhida.inicio, env.APP_TIMEZONE).getTime() + 24 * 3600e3).toISOString();
+    let feito;
+    try {
+      feito = await c.repo.remarcarGrupo({
+        grupoId: c.ag.grupo_id,
+        deStatus: STATUS_ATIVOS,
+        data,
+        etapas: etapasBanco,
+        dispVersao: dispVersao !== null && dispVersao !== undefined ? dispVersao : null,
+        novoExpiraEm,
+        createdBy: null
+      });
+    } catch (err) {
+      if (err && err.code === 'AGENDAMENTO_MUDOU') throw agendamentoMudou();
+      if (err && (err.code === 'SCHEDULE_CONFLICT' || err.code === 'ESCALA_MUDOU' || err.statusCode === 409)) throw horarioOcupado();
+      throw err;
+    }
+    if (!feito) throw erroPublico('INDISPONIVEL_AGORA', 503, 'Não foi possível remarcar agora.');
+    if (!c.acesso || !c.acesso.id) {
+      await garantirContadorRemarcacao(c.repo, { id: feito.primeiroAgendamentoId, data, horario: escolhida.inicio }, Number(c.acesso && c.acesso.remarcacoes) || 0, c.agora);
+    }
+    await sincronizarVinculoAposRemarcacao(c.repo, c.ag.id, feito.novos || [], userId);
+    await registrarEventoAgenda(c.repo, AUTOR_CLIENTE, { agendamentoId: c.ag.id, tipo: 'reagendado', de: c.ag.status, para: 'reagendado', origem, extra: { grupo_id: c.ag.grupo_id, reagendado_para: feito.primeiroAgendamentoId, novo_grupo_id: feito.grupoId } });
+    await registrarEventoAgenda(c.repo, AUTOR_CLIENTE, { agendamentoId: feito.primeiroAgendamentoId, tipo: 'reagendado', de: null, para: 'agendado', origem, extra: { grupo_id: feito.grupoId, reagendado_de: c.ag.id } });
+    return { primeiroId: feito.primeiroAgendamentoId, grupoId: feito.grupoId, novos: feito.novos || [] };
+  }
+  if (!slots.includes(horario)) throw horarioIndisponivel();
+  const dados = {
+    cliente_id: c.ag.cliente_id, servico_id: c.ag.servico_id, profissional_id: c.ag.profissional_id,
+    data, horario, duracao_min: Number(c.ag.duracao_min) || 30, valor_centavos: Number(c.ag.valor_centavos) || 0, status: 'agendado',
+    ...(dispVersao !== null && dispVersao !== undefined ? { disp_versao: dispVersao } : {})
+  };
+  const agoraIso = c.agora.toISOString();
+  let novo;
+  try {
+    const feito = await c.repo.remarcarAgendamento({ originalId: c.ag.id, deStatus: STATUS_ATIVOS, agendamento: dados, permitirConflito: false, createdBy: null });
+    if (feito) novo = feito.novo;
+    else {
+      novo = await c.repo.criarAgendamento({ agendamento: dados, permitirConflito: false, ignorarId: c.ag.id, createdBy: null });
+      const antigo = await c.repo.atualizarStatusAgendamentoSe(c.ag.id, STATUS_ATIVOS, { status: 'reagendado', updated_at: agoraIso, updated_by: null });
+      if (!antigo) {
+        await c.repo.atualizarStatusAgendamentoSe(novo.id, ['agendado'], { status: 'cancelado', cancelled_by: null, updated_at: agoraIso, updated_by: null });
+        throw agendamentoMudou();
+      }
+    }
+  } catch (err) {
+    if (err && err.code === 'AGENDAMENTO_MUDOU') throw agendamentoMudou();
+    if (err && (err.code === 'SCHEDULE_CONFLICT' || err.statusCode === 409)) throw horarioOcupado();
+    throw err;
+  }
+  const movidos = await moverAcessos(c.repo, c.ag.id, novo, { timeZone: env.APP_TIMEZONE, contarRemarcacao: true, agora: c.agora });
+  if (!movidos) {
+    await garantirContadorRemarcacao(c.repo, novo, Number(c.acesso && c.acesso.remarcacoes) || 0, c.agora);
+  }
+  await sincronizarVinculoAposRemarcacao(c.repo, c.ag.id, [novo], userId);
+  await registrarEventoAgenda(c.repo, AUTOR_CLIENTE, { agendamentoId: c.ag.id, tipo: 'reagendado', de: c.ag.status, para: 'reagendado', origem, extra: { reagendado_para: novo.id } });
+  await registrarEventoAgenda(c.repo, AUTOR_CLIENTE, { agendamentoId: novo.id, tipo: 'reagendado', de: null, para: 'agendado', origem, extra: { reagendado_de: c.ag.id } });
+  return { primeiroId: novo.id, grupoId: null, novos: [novo] };
+}
+
+const rotaLink = (caminho, fn) => router.post(`/meu-agendamento${caminho}`, limitarPorIp('link'), lerCorpo, async (req, res, next) => {
+  try { await fn(req, res); } catch (err) { next(err); }
+});
+
+rotaLink('', async (req, res) => {
+  res.json({ ok: true, data: visao(await contextoDoAcesso(req)) });
+});
+
+// Recuperação em lote para visitante com múltiplas reservas no mesmo aparelho (D-118).
+// Só aceita tokens criptográficos já detidos pelo navegador; tokens inválidos/expirados vêm em `invalidos`.
+rotaLink('/lote', async (req, res) => {
+  if (!req.body || typeof req.body !== 'object' || !Array.isArray(req.body.tokens)) throw dadosInvalidos();
+  const unicos = [...new Set(req.body.tokens.filter(t => typeof t === 'string'))].slice(0, 20);
+  const itens = [];
+  const invalidos = [];
+  const vistos = new Set();
+  for (const token of unicos) {
+    if (!TOKEN_RE.test(token)) { invalidos.push(token); continue; }
+    try {
+      const c = await contextoDoToken(token);
+      const chave = c.ag.grupo_id ? `g:${c.ag.grupo_id}` : `a:${c.ag.id}`;
+      if (vistos.has(chave)) continue;
+      vistos.add(chave);
+      itens.push({ token, ...visao(c, { incluirRebooking: true }) });
+    } catch (_) {
+      invalidos.push(token);
+    }
+  }
+  itens.sort((a, b) => `${a.agendamento.data} ${a.agendamento.horario}`.localeCompare(`${b.agendamento.data} ${b.agendamento.horario}`));
+  res.json({ ok: true, data: { itens, invalidos } });
+});
+
+rotaLink('/confirmar', async (req, res) => {
+  const c = await contextoDoAcesso(req);
+  await executarConfirmacao(c, 'link_cliente');
+  res.json({ ok: true, data: visao(await contextoDoAcesso(req)) });
+});
+
+rotaLink('/cancelar', async (req, res) => {
+  const c = await contextoDoAcesso(req);
+  await executarCancelamento(c, 'link_cliente');
   res.json({ ok: true, data: visao(await contextoDoAcesso(req)) });
 });
 
 // Lembretes por push (C5): o cliente liga ou desliga no próprio aparelho. A assinatura fica presa
 // ao link pessoal (acesso). Só endereços de servidores de push conhecidos são aceitos (SSRF).
-rotaLink('/push', async (req, res) => {
-  const c = await contextoDoAcesso(req, ['acao', 'assinatura', 'endpoint']);
-  const { acao } = req.body;
+async function executarPushAcesso(c, { acao, assinatura, endpoint }) {
   if (acao === 'assinar') {
     if (!canalPush().ativo() || c.empresa.lembretes_push_ativo === false) throw erroPublico('PUSH_INDISPONIVEL', 422, 'Os lembretes por notificação não estão disponíveis.');
     if (!['agendado', 'confirmado'].includes(c.ag.status)) throw agendamentoMudou();
-    const a = validarAssinatura(req.body.assinatura);
+    const a = validarAssinatura(assinatura);
     if (!a) throw dadosInvalidos();
     const hash = hashEndpoint(a.endpoint);
     const agoraIso = c.agora.toISOString();
@@ -1201,7 +1471,6 @@ rotaLink('/push', async (req, res) => {
       try {
         await c.repo.insert('agendamento_push', { acesso_id: c.acesso.id, endpoint_hash: hash, assinatura: a, falhas: 0, created_at: agoraIso, updated_at: agoraIso });
       } catch (err) {
-        // O mesmo aparelho já ligado em outro link: a assinatura passa a valer para este.
         if (err && err.code === '23505') {
           const outra = (await new SupabaseRepository(null).list('agendamento_push', { endpoint_hash: hash }))[0];
           if (!outra || String(outra.empresa_id) !== String(c.repo.empresaId)) throw dadosInvalidos();
@@ -1209,17 +1478,21 @@ rotaLink('/push', async (req, res) => {
         } else throw err;
       }
     }
-    return res.json({ ok: true, data: { ativo: true } });
+    return { ativo: true };
   }
   if (acao === 'cancelar') {
-    const e = req.body.endpoint;
-    if (typeof e !== 'string' || e.length > 600) throw dadosInvalidos();
-    const hash = hashEndpoint(e);
+    if (typeof endpoint !== 'string' || endpoint.length > 600) throw dadosInvalidos();
+    const hash = hashEndpoint(endpoint);
     const doLink = (await c.repo.list('agendamento_push', { empresa_id: c.repo.empresaId, acesso_id: c.acesso.id })).filter(p => !p.revogado_em && p.endpoint_hash === hash);
     for (const p of doLink) await c.repo.updateScoped('agendamento_push', p.id, { revogado_em: c.agora.toISOString(), updated_at: c.agora.toISOString() });
-    return res.json({ ok: true, data: { ativo: false } });
+    return { ativo: false };
   }
   throw dadosInvalidos();
+}
+
+rotaLink('/push', async (req, res) => {
+  const c = await contextoDoAcesso(req, ['acao', 'assinatura', 'endpoint']);
+  res.json({ ok: true, data: await executarPushAcesso(c, req.body) });
 });
 
 // Remarcação: mesmo serviço e mesmo profissional, regras do link público do salão (antecedência,
@@ -1264,75 +1537,7 @@ rotaLink('/horarios', async (req, res) => {
 
 rotaLink('/remarcar', async (req, res) => {
   const c = await contextoDoAcesso(req, ['data', 'horario', 'etapas', 'versaoOferta']);
-  const { data, horario, versaoOferta } = req.body;
-  if (typeof horario !== 'string' || !HORA_RE.test(horario)) throw dadosInvalidos();
-  if (versaoOferta !== undefined && (typeof versaoOferta !== 'string' || !/^[0-9a-f]{64}$/.test(versaoOferta))) throw dadosInvalidos();
-  const { slots, opcoes, dispVersao } = await slotsDaRemarcacao(c, data);
-  if (c.ehGrupo) {
-    const escolhida = (opcoes || []).find(o => o.inicio === horario);
-    if (!escolhida) throw horarioIndisponivel();
-    if (versaoOferta && escolhida.versaoOferta !== versaoOferta) {
-      throw erroPublico('OFERTA_ALTERADA', 409, 'As condições mudaram. Revise o horário antes de confirmar.');
-    }
-    const precoPorServ = new Map(c.etapasAg.map(e => [e.servico_id, Number(e.valor_centavos) || 0]));
-    const etapasBanco = escolhida.etapas.map(e => ({
-      servico_id: e.servicoId,
-      profissional_id: e.profissionalId,
-      horario: e.horario,
-      duracao_min: e.duracaoMin,
-      valor_centavos: precoPorServ.get(e.servicoId) ?? 0
-    }));
-    const novoExpiraEm = new Date(instanteLocal(data, escolhida.inicio, env.APP_TIMEZONE).getTime() + 24 * 3600e3).toISOString();
-    let feito;
-    try {
-      feito = await c.repo.remarcarGrupo({
-        grupoId: c.ag.grupo_id,
-        deStatus: STATUS_ATIVOS,
-        data,
-        etapas: etapasBanco,
-        dispVersao: dispVersao !== null && dispVersao !== undefined ? dispVersao : null,
-        novoExpiraEm,
-        createdBy: null
-      });
-    } catch (err) {
-      if (err && err.code === 'AGENDAMENTO_MUDOU') throw agendamentoMudou();
-      if (err && (err.code === 'SCHEDULE_CONFLICT' || err.code === 'ESCALA_MUDOU' || err.statusCode === 409)) throw horarioOcupado();
-      throw err;
-    }
-    if (!feito) throw erroPublico('INDISPONIVEL_AGORA', 503, 'Não foi possível remarcar agora.');
-    await registrarEventoAgenda(c.repo, AUTOR_CLIENTE, { agendamentoId: c.ag.id, tipo: 'reagendado', de: c.ag.status, para: 'reagendado', origem: 'link_cliente', extra: { grupo_id: c.ag.grupo_id, reagendado_para: feito.primeiroAgendamentoId, novo_grupo_id: feito.grupoId } });
-    await registrarEventoAgenda(c.repo, AUTOR_CLIENTE, { agendamentoId: feito.primeiroAgendamentoId, tipo: 'reagendado', de: null, para: 'agendado', origem: 'link_cliente', extra: { grupo_id: feito.grupoId, reagendado_de: c.ag.id } });
-    return res.json({ ok: true, data: visao(await contextoDoAcesso(req, ['data', 'horario', 'etapas', 'versaoOferta'])) });
-  }
-  if (!slots.includes(horario)) throw horarioIndisponivel();
-  const dados = {
-    cliente_id: c.ag.cliente_id, servico_id: c.ag.servico_id, profissional_id: c.ag.profissional_id,
-    data, horario, duracao_min: Number(c.ag.duracao_min) || 30, valor_centavos: Number(c.ag.valor_centavos) || 0, status: 'agendado',
-    ...(dispVersao !== null && dispVersao !== undefined ? { disp_versao: dispVersao } : {})
-  };
-  const agoraIso = c.agora.toISOString();
-  let novo;
-  try {
-    // 027 (D-063): novo + original "reagendado" numa transação; o original mudou no meio → nada gravado.
-    const feito = await c.repo.remarcarAgendamento({ originalId: c.ag.id, deStatus: STATUS_ATIVOS, agendamento: dados, permitirConflito: false, createdBy: null });
-    if (feito) novo = feito.novo;
-    else {
-      // Banco sem a 027: cria, marca o original por CAS e desfaz o novo se o original mudou.
-      novo = await c.repo.criarAgendamento({ agendamento: dados, permitirConflito: false, ignorarId: c.ag.id, createdBy: null });
-      const antigo = await c.repo.atualizarStatusAgendamentoSe(c.ag.id, STATUS_ATIVOS, { status: 'reagendado', updated_at: agoraIso, updated_by: null });
-      if (!antigo) {
-        await c.repo.atualizarStatusAgendamentoSe(novo.id, ['agendado'], { status: 'cancelado', cancelled_by: null, updated_at: agoraIso, updated_by: null });
-        throw agendamentoMudou();
-      }
-    }
-  } catch (err) {
-    if (err && err.code === 'AGENDAMENTO_MUDOU') throw agendamentoMudou();
-    if (err && (err.code === 'SCHEDULE_CONFLICT' || err.statusCode === 409)) throw horarioOcupado();
-    throw err;
-  }
-  await moverAcessos(c.repo, c.ag.id, novo, { timeZone: env.APP_TIMEZONE, contarRemarcacao: true, agora: c.agora });
-  await registrarEventoAgenda(c.repo, AUTOR_CLIENTE, { agendamentoId: c.ag.id, tipo: 'reagendado', de: c.ag.status, para: 'reagendado', origem: 'link_cliente', extra: { reagendado_para: novo.id } });
-  await registrarEventoAgenda(c.repo, AUTOR_CLIENTE, { agendamentoId: novo.id, tipo: 'reagendado', de: null, para: 'agendado', origem: 'link_cliente', extra: { reagendado_de: c.ag.id } });
+  await executarRemarcacao(c, req.body, { origem: 'link_cliente' });
   res.json({ ok: true, data: visao(await contextoDoAcesso(req, ['data', 'horario', 'etapas', 'versaoOferta'])) });
 });
 
@@ -1349,4 +1554,13 @@ router.use((err, req, res, next) => {
   res.status(500).json({ ok: false, error: { code: 'INDISPONIVEL_AGORA', message: 'Não foi possível concluir agora. Tente de novo em instantes.' } });
 });
 
-module.exports = { MAX_REMARCACOES, MAX_PUSH_POR_LINK, MAX_SERVICOS_PUBLICO, LIMITE_AVALIACOES_PUBLICO, ofertaVisitaPublica, publicBookingRouter: router, resetRateLimitPublico, limparCacheSlug, linksDaEnv: linksPublicos, configOnline, SLUG_RE, setRelogioParaTestes, ipTruncado, chaveNumero, erroParaLog, TIPO_EVENTO };
+module.exports = {
+  MAX_REMARCACOES, MAX_PUSH_POR_LINK, MAX_SERVICOS_PUBLICO, LIMITE_AVALIACOES_PUBLICO,
+  ofertaVisitaPublica, publicBookingRouter: router, resetRateLimitPublico, limparCacheSlug,
+  linksDaEnv: linksPublicos, configOnline, SLUG_RE, setRelogioParaTestes, ipTruncado,
+  chaveNumero, erroParaLog, TIPO_EVENTO,
+  // Reutilização pelo Portal do Cliente autenticado (D-118) — fonte única de regras:
+  contextoDoAgendamento, visao, executarConfirmacao, executarCancelamento,
+  slotsDaRemarcacao, executarRemarcacao, executarPushAcesso, resolverEmpresaPorSlug,
+  sincronizarVinculoAposRemarcacao, canalPush, relogioPublico: () => relogio()
+};

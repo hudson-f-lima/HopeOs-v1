@@ -66,6 +66,12 @@ services:
       - path: /manifest.json
         name: Cache-Control
         value: no-cache
+      - path: /sw-cliente.js
+        name: Cache-Control
+        value: no-cache
+      - path: /manifest-cliente.json
+        name: Cache-Control
+        value: no-cache
       # Segurança (ver backend/tests/e2e/static-server.py, que lê este bloco e
       # injeta os mesmos headers no E2E). A CSP lista toda origem que a PWA usa:
       # API (config.json), Google Fonts (CSS + arquivos). `?apiBase=` apontando

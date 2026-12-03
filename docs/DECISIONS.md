@@ -2384,6 +2384,40 @@ Pedido do Platform Owner na missão Kortex Intelligence Dashboard. Implementaç�
   - Gate `ocupacao-leitura-gate` (`L06`) prova o **mesmo sha256** das 16 impressões (`ocupacao` e `desempenho`) via RPC `033` com zero chamadas `ilike` (`vinculosAgenda`), além de validar recibos agrupados (`agendamentoIds[]`).
   - `doctor.js` (`RPCS`) atualizado para exigir `comandas_por_agendamentos` (`001–033`).
 
+## D-118 — Missão Kortex Client App: Identidade Passwordless do Cliente, Recuperação Integral de Reservas, Migration 034 e UX Bento 2.0 / Material 3 Expressive
+
+- **Autorização:** Platform Owner, 2026-12-02 ("MISSÃO — KORTEX CLIENT APP": reproduzir e corrigir P0 de identidade/recuperação integral de reservas múltiplas e futuras, implementar Guest-first + Passwordless sobre Supabase Auth, evoluir UX/UI do PWA Cliente com Bento 2.0 + Material 3 Expressive guiado pelo protótipo anexo sem mockar dados, criar migração somente quando justificada, validar via E2E completo e Red Team/Blue Team).
+- **Causa raiz comprovada do P0 (`CRÍTICO` / `REAL`):**
+  1. **Ausência de identidade cliente e vínculo de reservas no banco (`001–033`):** `agendamento_acessos` (`017`) vinculava apenas 1 token bearer a 1 agendamento (`agendamento_id`/`grupo_id`) válido até `inicio + 24h`, e `POST /api/public/meu-agendamento` devolvia somente aquela visita; não existia tabela para vincular reservas independentes/futuras/recorrentes a um `auth.users(id)` do cliente;
+  2. **Perda de reservas no mesmo aparelho:** `sessionStorage['hopeos.cliente.ultimoToken']` e `localStorage['hopeos.meuHorario.token']` eram strings escalares — uma 2ª reserva sobrescrevia a 1ª, fechar a aba perdia tokens de visitante e `linkInvalido()` apagava o token armazenado colateralmente;
+  3. **Telefones familiares (`027`):** `clientes` permite múltiplos registros com o mesmo WhatsApp na mesma empresa; auto-vincular reservas por telefone não verificado causaria ATO e vazamento de dados de familiares. O vínculo exige identidade verificada (sessão ativa ao agendar) ou prova criptográfica de posse do token (`token_hash` não revogado e não expirado).
+- **Escopo autorizado da migration `034_cliente_identidade_reservas.sql`:**
+  - `public.cliente_contas` (`user_id uuid primary key references auth.users(id) on delete cascade`, `email`, `nome`, `whatsapp`, `lembretes_ativos`, `privacidade_versao`, `privacidade_aceito_em`, `ativo`, RLS `deny-all` + trigger `trg_cliente_contas_on_auth_delete` em `auth.users` marcando `ativo = false, email = null`);
+  - `public.cliente_reservas_vinculos` (`empresa_id`, `unidade_id` conforme D-073, `user_id -> cliente_contas`, `cliente_id -> clientes on delete cascade`, `agendamento_id unique -> agendamentos on delete cascade`, `grupo_id`, `origem` in `('sessao_autenticada','claim_token','recorrencia')`, RLS `deny-all`, trigger anti-cross-tenant `trg_cliente_reservas_vinculos_mesma_empresa`);
+  - RPC `public.cliente_vincular_acesso_por_token(p_user_id uuid, p_token_hash text)` (`SECURITY DEFINER`, `search_path = pg_catalog, public`, `grant execute` exclusivo a `service_role`): exige acesso não revogado e `expira_em > now()`, aplica `pg_advisory_xact_lock` de 64 bits (`hashtextextended`) sobre `coalesce(grupo_id, serie_id, id)`, vincula todas as etapas de `grupo_id` (em ordem determinística `grupo_seq`) e ocorrências futuras da `serie_id` do mesmo `cliente_id`, e lança `HS409` (`TOKEN_JA_VINCULADO`) se qualquer reserva já pertencer a outra conta;
+  - Rollback em `supabase/rollback/034_down.sql`, gate SQL `supabase/tests/gate_034.sql`, linha em `supabase/migrations.lock`, paridade no `memoryBackend.js` e verificação no `doctor.js` (`001–034`).
+- **Backend isolado (`/api/cliente/*` + `/api/public/meu-agendamento/lote`):**
+  - Router dedicado `backend/src/routes/clientePortal.js` montado em `app.js` ANTES do `requireAuth` B2B; middleware `requireClienteAuth` nunca popula `req.auth` nem consulta `empresa_memberships` (conta cliente recebe `403 NO_ACTIVE_MEMBERSHIP` em qualquer rota B2B);
+  - Auth passwordless flag-gated (`AUTH_GOOGLE_ENABLED`, `AUTH_APPLE_ENABLED`, `AUTH_MAGIC_LINK_ENABLED`, `AUTH_OTP_ENABLED`): `GET /auth/config`, `POST /auth/magic-link`, `POST /auth/verificar`, `POST /auth/trocar-codigo` (PKCE), `POST /auth/refresh`, `POST /auth/logout`;
+  - Gestão autenticada reutilizando 100% as regras de `publicBooking.js` (`contextoDoAgendamento`, `visao`, `executarConfirmacao`, `executarCancelamento`, `slotsDaRemarcacao`, `executarRemarcacao`, `executarPushAcesso`): `/perfil` (`GET/PATCH`), `/reservas/vincular`, `/reservas` (`?slug=` opcional, separando `proximos` e `historico` e ocultando registros `reagendado` substituídos), `/reservas/:id/{confirmar,cancelar,horarios,remarcar,push}`;
+  - Propagação automática de vínculo após remarcação pelo cliente, pela recepção (`routes/index.js`) e por alteração de série recorrente (`routes/series.js`), preservando também o teto `MAX_REMARCACOES = 3` mesmo sem `agendamento_acessos` prévio;
+  - Recuperação em lote para visitante sem login (`POST /api/public/meu-agendamento/lote`) mantendo 100% de compatibilidade com links legados `#t=`.
+- **Frontend App Cliente (`apps/client/` + projeção sincronizada via `npm run compat:sync`):**
+  - `apps/client/js/cliente-carteira.js`: carteira persistente multi-reserva (`localStorage['hopeos.cliente.reservas.v1']`) com remoção seletiva de tokens inválidos;
+  - `apps/client/js/cliente-auth.js`: Guest-first + Passwordless + PKCE nativo via Web Crypto API (zero SDK Supabase de 206 KB no `dist/client`), proteção CSRF `auth_state` para OAuth e Magic Link (recusando `#access_token=` não solicitado) e `<dialog id="dlgConta">` compartilhado;
+  - Bento 2.0 + Material 3 Expressive (`apps/client/css/agendar.css`, `agendar.html`, `meu-horario.html`, `agendar.js`, `meu-horario.js`): barra de 4 abas (`Agendar · Horários · Salão · Conta`), hero Bento da próxima visita e atalho de rebooking, lista Próximos / Histórico, badge de recorrência, banner offline, zero `innerHTML`, zero `.style.*` (avatar colorido via SVG `createElementNS` para CSP estrita `style-src 'self'`);
+  - Cache `no-cache` para `/sw-cliente.js` e `/manifest-cliente.json` no `render.yaml` e bypass no `apps/business/service-worker.js`.
+- **Revisão Red Team / Blue Team registrada (11 achados, todos críticos/altos/médios remediados antes do PR):**
+  - RT-20 atualizado para inventariar `clientePortalRouter` e exigir `requireClienteAuth` em todas as rotas protegidas `/api/cliente/*`;
+  - Corrigido `resolverEmpresaPorSlug` (evitando HTTP 500 em `GET /api/cliente/reservas?slug=`);
+  - Fechado Login CSRF / wallet takeover em `#access_token=` e PKCE via `auth_state` em `sessionStorage`;
+  - Fechado bypass de `MAX_REMARCACOES = 3` em grupos e recorrências e propagação de vínculo nas remarcações da recepção/série;
+  - Corrigida expiração de token (`expira_em > now()`), advisory lock 64-bit com `serie_id`, `ROW_COUNT` `HS409`, `onConflict: 'user_id'`, `cliente_id on delete cascade` e trigger `auth.users` na `034`;
+  - Corrigida violação CSP `style-src-attr` no avatar colorido do profissional (`cor_agenda`) usando SVG presentation attributes;
+  - Endurecidos rate limits (`chaveIpPublico`, limite global por e-mail e limites nas rotas autenticadas), flags no `/auth/trocar-codigo`, `redirectPermitido` e pré-validação em `/push`.
+- **Explicitamente fora (sem mock em produção):** pagamento online/Pix/sinal, cashback/fidelidade, avaliações escritas, vitrine multi-salão de marketplace e ativação de credenciais OAuth Google/Apple/SMTP no Supabase real (ficam desligados via flags `AUTH_*_ENABLED` até configuração e validação externa pelo Platform Owner).
+
+
 
 
 
