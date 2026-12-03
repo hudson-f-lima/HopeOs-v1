@@ -43,6 +43,7 @@
     "js/ui/ganhos.js",
     "js/ui/ganhosLinhas.js",
     "js/ui/graficoComposicao.js",
+    "js/ui/identidadeMarca.js",
     "js/ui/lembretes.js",
     "js/ui/metas.js",
     "js/ui/metasEquipe.js",
@@ -90,6 +91,7 @@
     "config.json": "public/config.json",
     "icon.svg": "public/icon.svg",
     "js/api-base.js": "src/api-base.js",
+    "js/brand-theme.js": "src/brand-theme.js",
     "js/public-links.js": "src/public-links.js"
   }
 }

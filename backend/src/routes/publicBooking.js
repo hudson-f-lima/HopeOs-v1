@@ -24,6 +24,8 @@ const { prazoCancelamentoMin, antecedenciaOnlineMin, violaIntervaloOnline } = re
 const { computeReguaFaltas } = require('../engines/NoShowLadder');
 const { timeToMinutes, minutesToTime } = require('../engines/ScheduleEngine');
 const { lerFoto } = require('../services/ProfissionalFotoStorage');
+const { lerLogo } = require('../services/EmpresaLogoStorage');
+const { identidadePublica, gerarCssTema } = require('../services/BrandThemeService');
 const { criarLimitador, chaveIpPublico } = require('../security/rateLimit');
 const crypto = require('crypto');
 const { TOKEN_RE, gerarToken, hashToken, instanteLocal, criarAcesso, moverAcessos } = require('../services/AcessoAgendamento');
@@ -858,6 +860,7 @@ router.get('/agendar/:slug', limitarPorIp('get'), async (req, res, next) => {
       ok: true,
       data: {
         salao: { nome: cat.empresa.nome || '' },
+        identidade: identidadePublica(cat.empresa),
         servicos: cat.ofertas.map(({ servico, profissionais }) => {
           // Preço e duração de cada profissional (override); no serviço, a faixa entre eles.
           const profs = profissionais.map(p => ({
@@ -894,6 +897,35 @@ router.get('/agendar/:slug', limitarPorIp('get'), async (req, res, next) => {
         aviso: { versao: cat.aviso.versao, controlador: cat.aviso.controlador }
       }
     });
+  } catch (err) { next(err); }
+});
+
+router.get('/agendar/:slug/logo', limitarPorIp('get'), async (req, res, next) => {
+  try {
+    const repo = await resolverSalao(req);
+    const empresa = (await repo.list('empresas', { id: repo.empresaId }))[0];
+    if (!empresa || !empresa.logo_path) throw naoEncontrado();
+    const logo = await lerLogo(empresa.logo_path);
+    if (!logo) throw naoEncontrado();
+    res.setHeader('Content-Type', logo.mime);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('Cache-Control', 'public, max-age=600');
+    res.send(logo.buffer);
+  } catch (err) { next(err); }
+});
+
+router.get('/agendar/:slug/tema.css', limitarPorIp('get'), async (req, res, next) => {
+  try {
+    const repo = await resolverSalao(req);
+    const empresa = (await repo.list('empresas', { id: repo.empresaId }))[0];
+    if (!empresa) throw naoEncontrado();
+    const css = gerarCssTema(empresa, { app: 'client' });
+    res.setHeader('Content-Type', 'text/css; charset=utf-8');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.send(css);
   } catch (err) { next(err); }
 });
 
@@ -1205,6 +1237,7 @@ function visao(c, { incluirId = false, incluirRebooking = false, serieInfo = nul
   const out = {
     ...(incluirId ? { id: c.ag.id, grupoId: c.ag.grupo_id || null } : {}),
     salao: { nome: c.empresa.nome || '', whatsapp: normalizarWhatsapp(c.empresa.whatsapp) || null, slug },
+    identidade: identidadePublica(c.empresa),
     agendamento: {
       data: String(c.ag.data), horario: hhmm(c.ag.horario), duracaoMin, servico: servicoNome,
       profissional: profNome, status: statusAg, precoCentavos

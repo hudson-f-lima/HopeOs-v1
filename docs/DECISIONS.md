@@ -2417,6 +2417,27 @@ Pedido do Platform Owner na missão Kortex Intelligence Dashboard. Implementaç�
   - Endurecidos rate limits (`chaveIpPublico`, limite global por e-mail e limites nas rotas autenticadas), flags no `/auth/trocar-codigo`, `redirectPermitido` e pré-validação em `/push`.
 - **Explicitamente fora (sem mock em produção):** pagamento online/Pix/sinal, cashback/fidelidade, avaliações escritas, vitrine multi-salão de marketplace e ativação de credenciais OAuth Google/Apple/SMTP no Supabase real (ficam desligados via flags `AUTH_*_ENABLED` até configuração e validação externa pelo Platform Owner).
 
+## D-119 — Sistema de Design Multi-Tenant e White-Label (Regra 80-15-5, Extração Inteligente, CSP Estrita e Migration 035)
+
+- **Autorização:** Platform Owner, 2026-12-03 ("Aprovar todas conforme recomendado" sobre o plano técnico):
+  1. Autoriza **Migration `035`** (`035_empresa_identidade_visual.sql` + rollback `035_down.sql` + `gate_035.sql` + lock);
+  2. **Escopo (Opção A):** colunas de identidade visual em `empresas` (padrão da rede) + colunas idênticas `NULLABLE` em `unidades` (`NULL` = herda da empresa);
+  3. **Storage (Opção A):** bucket privado dedicado `empresas-logos` (`EmpresaLogoStorage.js`, magic bytes JPEG/PNG/WebP ≤ 2 MB, **SVG bloqueado** contra XSS);
+  4. **Atmosfera (Opção A):** `theme_mode` do estabelecimento governa o App Cliente White-Label e serve de padrão inicial na PWA Business preservando o override individual em *Minha Conta → Aparência* (`D-031`);
+  5. **Paleta base 80-15-5 (Opção A):** superfícies neutras `#FAFAFA` / `#FFFFFF` / `#E4E4E7` (claro) e `#09090B` / `#18181B` / `#27272A` (escuro), tokens semânticos operacionais travados (`--status-confirmed` / `--status-paid: #10B981`, `--status-in-service: #3B82F6`, `--status-pending: #F59E0B`, `--status-danger: #EF4444`, `--action-secondary: transparent`), mantendo cor primária default equilibrada quando a empresa ainda não personalizou.
+- **Motor puro sem dependências (`packages/shared/src/brand-theme.js` + `backend/src/services/BrandThemeService.js`):**
+  - Extração client-side via `<canvas>` (Canvas 2D, < 6 KB, zero dependência externa): ignora `alpha < 128` e branco quase puro (`> #F4F4F5`); detecta logos monocromáticos de barbearias (`#18181B` no claro → `#FFFFFF` no escuro + sugestão de atmosfera escura); ajusta tons metálicos lavados (dourado/cobre/rosê) por croma sRGB preservando legibilidade; sugere 3 amostras + atmosfera.
+  - **Backend como fonte única da verdade:** `validarECalcularIdentidade()` recalcula e valida todos os tokens derivados (WCAG AA ≥ 4,5:1, `--brand-hover` ±8% L, `--brand-subtle` `rgba(...,0.12)` e variantes escuras) recusando campos adulterados (`422 FORBIDDEN_FIELD`) e hexes inválidos.
+- **CSP estrita sem `unsafe-inline` no App Cliente:**
+  - `GET /api/public/agendar/:slug/tema.css` devolve CSS determinístico (`Content-Type: text/css; charset=utf-8`, `X-Content-Type-Options: nosniff`, `Cache-Control: public, max-age=300`) gerado exclusivamente a partir de hexes validados por regex `^#[0-9A-Fa-f]{6}$`; `agendar.html`, `meu-horario.html` e `render.yaml` liberam apenas a origem da API em `style-src` / `style-src-elem`, mantendo zero `unsafe-inline` (`RT-11` preservado).
+  - `GET /api/public/agendar/:slug/logo` serve o logotipo binário via proxy seguro com `nosniff`.
+- **Isolamento por interface (4 portais):**
+  - **Super Admin (Portal 1):** fora de escopo (V1.5 bloqueada); tema escopado em `:root[data-brand-scope="tenant"]` garante isolamento estrutural futuro;
+  - **Gestor / Recepção (Portal 2) e Profissional (Portal 3):** mesma PWA (`apps/business/`) com `data-role="<role>"` no `<html>` (visão limpa do profissional) e novo estúdio **Gestão → Identidade da marca** (`empresa:configurar`) com extração automática, 3 amostras, color picker, badge WCAG AA e pré-visualização instantânea lado a lado (Agenda + App do Cliente);
+  - **App Cliente (Portal 4):** White-Label completo em `agendar.html` e `meu-horario.html` (logotipo, atmosfera e cor da marca no botão primário e hero Bento, sem mockar compra de pacotes/clube).
+- **Verificação:** `tests/brand-theme.test.mjs`, `supabase/tests/gate_035.sql` + rollback `035_down.sql`, `backend/tests/identidade-marca-gate.test.js`, `redteam-gate.test.js` (`RT-11`, `RT-13`, `RT-20`), `backend/tests/e2e/identidade-marca.e2e.js` sob CSP real do `render.yaml`.
+- **Pendência operacional pós-merge em produção:** criar bucket privado `empresas-logos` no Supabase Storage antes de enviar logotipos em produção; multi-tenant seguro permanece `BLOQUEADO` (sem Red Team multi-empresa em produção).
+
 
 
 

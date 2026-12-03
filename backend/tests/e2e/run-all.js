@@ -117,6 +117,7 @@ const CASOS = [
     AUTH_MAGIC_LINK_ENABLED: 'true',
     AUTH_OTP_ENABLED: 'true'
   } },
+  { nome: 'identidade-marca', env: { DEV_PUBLIC_SLUG: 'salao-dev' } },
   { nome: 'series' },
   { nome: 'atendimento' },
   { nome: 'planos' },

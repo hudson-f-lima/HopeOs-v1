@@ -10,7 +10,7 @@
 <!-- CSP própria (Red Team 2026-11, RT-11): vale também onde não há o header do
      render.yaml (ex.: GitHub Pages). connect-src só a API de produção e a API local
      do E2E/dev (http:// é bloqueado como conteúdo misto numa página https://). -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' https://hopeos-v1.onrender.com http://127.0.0.1:* http://localhost:*; connect-src 'self' https://hopeos-v1.onrender.com http://127.0.0.1:* http://localhost:*; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'"/>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' https://hopeos-v1.onrender.com http://127.0.0.1:* http://localhost:*; img-src 'self' https://hopeos-v1.onrender.com http://127.0.0.1:* http://localhost:*; connect-src 'self' https://hopeos-v1.onrender.com http://127.0.0.1:* http://localhost:*; manifest-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'"/>
 <link rel="icon" href="icon.svg"/>
 <link rel="manifest" href="manifest-cliente.json"/>
 <title>Agendar horário</title>
@@ -20,8 +20,13 @@
 <body>
 <main id="appMain" class="pg" tabindex="-1">
   <header class="pg-topo">
-    <p class="pg-marca">Agendamento online</p>
-    <h1 id="nomeSalao" class="pg-titulo">Carregando…</h1>
+    <div class="pg-topo-marca">
+      <img id="logoSalao" class="pg-logo" alt="" hidden/>
+      <div class="pg-topo-textos">
+        <p class="pg-marca">Agendamento online</p>
+        <h1 id="nomeSalao" class="pg-titulo">Carregando…</h1>
+      </div>
+    </div>
   </header>
 
   <div id="offlineBar" class="offline-bar" role="status" hidden>Você está sem internet. Suas escolhas continuam na tela até a conexão voltar.</div>

@@ -1,58 +1,73 @@
 :root{
-  /* ============ Redesign 2026-11 (D-022): tokens de cor, claro ============ */
+  /* ============ Design System Multi-Tenant 80-15-5 (D-119) — Modo Claro ============ */
   color-scheme:light dark;
-  --bg-app:#f7f7f9;
-  --bg-app-light:#f1f2f6;
+  --bg-app:#fafafa;
+  --bg-app-light:#f4f4f5;
   --bg-surface:#ffffff;
-  --bg-glass-light:#f1f2f6;
+  --bg-glass-light:#f4f4f5;
 
-  --text-primary:#0f172a;
-  --text-secondary:#475569;
-  --text-tertiary:#5b6472;
-  --text-disabled:#94a3b8;
+  --text-primary:#09090b;
+  --text-secondary:#3f3f46;
+  --text-tertiary:#52525b;
+  --text-disabled:#a1a1aa;
 
-  --border:#e6e8ee;
-  --border-light:#eef1f5;
+  --border:#e4e4e7;
+  --border-light:#f4f4f5;
 
-  --success-light:#e6f6f0;
-  --error-light:#fdecec;
-  --warning-light:#fff4dc;
-  --info-light:#e6eefe;
+  /* Tokens semânticos operacionais TRAVADOS (imutáveis pelo estabelecimento) */
+  --status-confirmed:#10b981;
+  --status-paid:#10b981;
+  --status-in-service:#3b82f6;
+  --status-pending:#f59e0b;
+  --status-danger:#ef4444;
+  --action-secondary:transparent;
 
-  --elevation-1:0 1px 2px rgba(15,23,42,0.06);
-  --elevation-2:0 6px 16px -6px rgba(15,23,42,0.14);
-  --elevation-3:0 12px 32px -16px rgba(15,23,42,0.25);
-  --elevation-4:0 6px 16px -6px rgba(76,29,149,0.55);
-  --elevation-glass:0 1px 2px rgba(15,23,42,0.06);
+  --success-light:#ecfdf5;
+  --error-light:#fef2f2;
+  --warning-light:#fffbeb;
+  --info-light:#eff6ff;
+
+  --elevation-1:0 1px 2px rgba(9,9,11,0.05);
+  --elevation-2:0 6px 16px -6px rgba(9,9,11,0.12);
+  --elevation-3:0 12px 32px -16px rgba(9,9,11,0.22);
+  --elevation-4:0 6px 16px -6px rgba(9,9,11,0.28);
+  --elevation-glass:0 1px 2px rgba(9,9,11,0.05);
 
   --surface:#ffffff;
-  --surface-variant:#eef1f5;
-  --on-surface:#0f172a;
-  --outline:#5b6472;
+  --surface-variant:#f4f4f5;
+  --on-surface:#09090b;
+  --outline:#52525b;
 
-  /* Primária e semânticas: todas passam 4,5:1 como texto sobre a superfície. */
-  --primary:#6d28d9;
-  --primary-soft:#f4f1fe;
-  --on-primary:#ffffff;
-  --success:#0b7a55;
-  --error:#c81e1e;
+  /* Identidade da marca (15% acento / 5% CTA primário) — padrão equilibrado, dinâmico via tenant */
+  --brand-primary:#6d28d9;
+  --brand-on-primary:#ffffff;
+  --brand-hover:#5b21b6;
+  --brand-subtle:rgba(109,40,217,0.12);
+  --brand-accent:#6d28d9;
+
+  /* Primária e semânticas acessíveis (WCAG AA >= 4,5:1 sobre superfície clara). */
+  --primary:var(--brand-primary);
+  --primary-soft:var(--brand-subtle);
+  --on-primary:var(--brand-on-primary);
+  --success:#047857;
+  --error:#b91c1c;
   --info:#1d4ed8;
-  --warning:#8a5a00;
+  --warning:#b45309;
 
   --accent-coral:#c2410c;
   --accent-teal:#0e7490;
   --accent-lilac:#7c3aed;
   --accent-blue-soft:#0369a1;
 
-  /* Barra superior, navegação e folhas: superfície quase opaca com desfoque leve. */
-  --glass:rgba(247,247,249,0.88);
-  --glass-border:#e6e8ee;
+  /* Barra superior, navegação e folhas: superfície neutra translúcida. */
+  --glass:rgba(250,250,250,0.9);
+  --glass-border:#e4e4e7;
   --blur-glass:16px;
 
-  /* Legado (fundo em degradê da V1.2): mantido só por compatibilidade de nomes. */
-  --bg-grad-start:#0b0d12;
-  --bg-grad-mid:#10131a;
-  --bg-grad-end:#141821;
+  /* Legado (compatibilidade de nomes). */
+  --bg-grad-start:#09090b;
+  --bg-grad-mid:#18181b;
+  --bg-grad-end:#27272a;
   --bg:var(--bg-app);
 
   --radius-sm:8px;
@@ -65,7 +80,7 @@
   --space-xl:24px;
   --tap-min:44px;
 
-  /* Legacy MD3 compat — mesmos nomes, resto do CSS/inline styles nao precisa mudar */
+  /* Legacy MD3 compat */
   --md-primary:var(--primary);
   --md-on-primary:var(--on-primary);
   --md-surface:var(--surface);
@@ -75,90 +90,100 @@
   --md-error:var(--error);
   --md-success:var(--success);
   --md-info:var(--info);
-  --md-neutral:#64748b;
+  --md-neutral:#71717a;
 }
-/* Modo escuro: segue o aparelho. Só os tokens mudam; nenhum componente tem regra própria. */
+/* Modo escuro 80-15-5 (#09090B / #18181B / #27272A): segue o aparelho quando sem override. */
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
-    --bg-app:#0b0d12;
-    --bg-app-light:#10131a;
-    --bg-surface:#141821;
-    --bg-glass-light:#171b25;
-    --text-primary:#e8eaf0;
-    --text-secondary:#c3c9d4;
-    --text-tertiary:#a3acba;
-    --text-disabled:#6b7385;
-    --border:#222836;
-    --border-light:#1b202b;
-    --success-light:#10261f;
-    --error-light:#2a1517;
-    --warning-light:#2a2110;
-    --info-light:#131e33;
+    --bg-app:#09090b;
+    --bg-app-light:#111114;
+    --bg-surface:#18181b;
+    --bg-glass-light:#202024;
+    --text-primary:#fafafa;
+    --text-secondary:#d4d4d8;
+    --text-tertiary:#a1a1aa;
+    --text-disabled:#71717a;
+    --border:#27272a;
+    --border-light:#202024;
+    --success-light:#052e16;
+    --error-light:#2c0b0e;
+    --warning-light:#2a1b05;
+    --info-light:#0c1d3d;
     --elevation-1:none;
-    --elevation-2:0 8px 24px -8px rgba(0,0,0,0.5);
-    --elevation-3:0 16px 40px -16px rgba(0,0,0,0.6);
-    --elevation-4:0 6px 16px -6px rgba(0,0,0,0.6);
+    --elevation-2:0 8px 24px -8px rgba(0,0,0,0.55);
+    --elevation-3:0 16px 40px -16px rgba(0,0,0,0.65);
+    --elevation-4:0 6px 16px -6px rgba(0,0,0,0.65);
     --elevation-glass:none;
-    --surface:#141821;
-    --surface-variant:#222836;
-    --on-surface:#e8eaf0;
-    --outline:#a3acba;
-    --primary:#a78bfa;
-    --primary-soft:#1f1a33;
-    --on-primary:#1a1033;
-    --success:#6ee7b7;
-    --error:#fca5a5;
-    --info:#93c5fd;
-    --warning:#fcd34d;
+    --surface:#18181b;
+    --surface-variant:#27272a;
+    --on-surface:#fafafa;
+    --outline:#a1a1aa;
+    --brand-primary:#a78bfa;
+    --brand-on-primary:#09090b;
+    --brand-hover:#c4b5fd;
+    --brand-subtle:rgba(167,139,250,0.18);
+    --brand-accent:#c4b5fd;
+    --primary:var(--brand-primary);
+    --primary-soft:var(--brand-subtle);
+    --on-primary:var(--brand-on-primary);
+    --success:#34d399;
+    --error:#f87171;
+    --info:#60a5fa;
+    --warning:#fbbf24;
     --accent-coral:#fdba74;
     --accent-teal:#67e8f9;
     --accent-lilac:#c4b5fd;
     --accent-blue-soft:#7dd3fc;
-    --glass:rgba(11,13,18,0.88);
-    --glass-border:#222836;
-    --md-neutral:#8b94a5;
+    --glass:rgba(9,9,11,0.9);
+    --glass-border:#27272a;
+    --md-neutral:#a1a1aa;
   }
 }
-/* Tema escolhido no aparelho (D-031): "Escuro" força os tokens escuros; "Claro" força os claros. */
+/* Tema escolhido no aparelho (D-031) ou atmosfera do estabelecimento (D-119). */
 :root[data-theme="dark"]{
   color-scheme:dark;
-    --bg-app:#0b0d12;
-    --bg-app-light:#10131a;
-    --bg-surface:#141821;
-    --bg-glass-light:#171b25;
-    --text-primary:#e8eaf0;
-    --text-secondary:#c3c9d4;
-    --text-tertiary:#a3acba;
-    --text-disabled:#6b7385;
-    --border:#222836;
-    --border-light:#1b202b;
-    --success-light:#10261f;
-    --error-light:#2a1517;
-    --warning-light:#2a2110;
-    --info-light:#131e33;
+    --bg-app:#09090b;
+    --bg-app-light:#111114;
+    --bg-surface:#18181b;
+    --bg-glass-light:#202024;
+    --text-primary:#fafafa;
+    --text-secondary:#d4d4d8;
+    --text-tertiary:#a1a1aa;
+    --text-disabled:#71717a;
+    --border:#27272a;
+    --border-light:#202024;
+    --success-light:#052e16;
+    --error-light:#2c0b0e;
+    --warning-light:#2a1b05;
+    --info-light:#0c1d3d;
     --elevation-1:none;
-    --elevation-2:0 8px 24px -8px rgba(0,0,0,0.5);
-    --elevation-3:0 16px 40px -16px rgba(0,0,0,0.6);
-    --elevation-4:0 6px 16px -6px rgba(0,0,0,0.6);
+    --elevation-2:0 8px 24px -8px rgba(0,0,0,0.55);
+    --elevation-3:0 16px 40px -16px rgba(0,0,0,0.65);
+    --elevation-4:0 6px 16px -6px rgba(0,0,0,0.65);
     --elevation-glass:none;
-    --surface:#141821;
-    --surface-variant:#222836;
-    --on-surface:#e8eaf0;
-    --outline:#a3acba;
-    --primary:#a78bfa;
-    --primary-soft:#1f1a33;
-    --on-primary:#1a1033;
-    --success:#6ee7b7;
-    --error:#fca5a5;
-    --info:#93c5fd;
-    --warning:#fcd34d;
+    --surface:#18181b;
+    --surface-variant:#27272a;
+    --on-surface:#fafafa;
+    --outline:#a1a1aa;
+    --brand-primary:#a78bfa;
+    --brand-on-primary:#09090b;
+    --brand-hover:#c4b5fd;
+    --brand-subtle:rgba(167,139,250,0.18);
+    --brand-accent:#c4b5fd;
+    --primary:var(--brand-primary);
+    --primary-soft:var(--brand-subtle);
+    --on-primary:var(--brand-on-primary);
+    --success:#34d399;
+    --error:#f87171;
+    --info:#60a5fa;
+    --warning:#fbbf24;
     --accent-coral:#fdba74;
     --accent-teal:#67e8f9;
     --accent-lilac:#c4b5fd;
     --accent-blue-soft:#7dd3fc;
-    --glass:rgba(11,13,18,0.88);
-    --glass-border:#222836;
-    --md-neutral:#8b94a5;
+    --glass:rgba(9,9,11,0.9);
+    --glass-border:#27272a;
+    --md-neutral:#a1a1aa;
 }
 :root[data-theme="light"]{color-scheme:light;}
 *{box-sizing:border-box;margin:0;padding:0;}
@@ -1891,5 +1916,51 @@ body{font-variant-numeric:tabular-nums;}
 .ficha-tab.active{background:var(--bg-surface);color:var(--text-primary);box-shadow:0 1px 3px rgba(0,0,0,.12);}
 .ficha-form{display:grid;gap:10px;}
 .ficha-escala-semana{margin:4px 0;}
+
+/* ============ Design System 80-15-5: Ações, Profissional e Estúdio de Marca (D-119) ============ */
+.btn-primary:hover:not(:disabled){background:var(--brand-hover,var(--primary));filter:none;}
+.btn-secondary{background:var(--action-secondary,transparent);border:1px solid var(--border);color:var(--text-primary);}
+.btn-secondary:hover:not(:disabled){background:var(--bg-glass-light);filter:none;}
+:root[data-role="profissional"] .topbar h1{color:var(--text-primary);}
+:root[data-role="profissional"] .nav-btn.active{color:var(--brand-accent,var(--primary));}
+
+.marca-studio{display:grid;gap:14px;}
+.marca-bloco{display:grid;gap:10px;padding:14px;border-radius:14px;border:1px solid var(--border);background:var(--bg-surface);}
+.marca-bloco h3{margin:0;font-size:13px;font-weight:700;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.04em;}
+.marca-logo-area{display:flex;align-items:center;gap:14px;flex-wrap:wrap;}
+.marca-logo-box{width:76px;height:76px;border-radius:16px;border:1px dashed var(--border);background:var(--bg-app-light);display:flex;align-items:center;justify-content:center;overflow:hidden;flex-shrink:0;font-size:12px;color:var(--text-tertiary);text-align:center;padding:6px;}
+.marca-logo-box img{width:100%;height:100%;object-fit:contain;display:block;}
+.marca-logo-acoes{display:flex;flex-wrap:wrap;gap:8px;flex:1;min-width:180px;}
+.marca-logo-acoes .btn{width:auto;flex:1 1 130px;}
+.marca-amostras{display:flex;flex-wrap:wrap;gap:10px;align-items:center;}
+.marca-swatch{min-width:44px;min-height:44px;padding:4px 10px 4px 6px;border-radius:999px;border:1px solid var(--border);background:var(--bg-surface);display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:700;color:var(--text-primary);}
+.marca-swatch[aria-pressed="true"]{border-color:var(--text-primary);box-shadow:0 0 0 2px var(--brand-subtle);}
+.marca-swatch-cor{width:24px;height:24px;border-radius:999px;border:1px solid rgba(0,0,0,.15);flex-shrink:0;}
+.marca-picker-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+.marca-picker-row input[type="color"]{width:52px;min-height:44px;padding:4px;border-radius:10px;cursor:pointer;}
+.marca-picker-row input[type="text"]{width:128px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;text-transform:uppercase;}
+.marca-contraste-badge{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:999px;font-size:12px;font-weight:700;background:var(--success-light);color:var(--success);border:1px solid var(--border);}
+.marca-atmosferas{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}
+.marca-atmos-btn{min-height:44px;padding:8px 10px;border-radius:12px;border:1px solid var(--border);background:var(--bg-surface);font-size:13px;font-weight:600;color:var(--text-primary);}
+.marca-atmos-btn[aria-pressed="true"]{border-color:var(--brand-accent,var(--primary));background:var(--brand-subtle);color:var(--brand-accent,var(--primary));}
+
+.marca-previews{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;}
+.marca-preview-card{border-radius:16px;border:1px solid var(--pv-border,#e4e4e7);background:var(--pv-bg,#fafafa);color:var(--pv-text,#09090b);padding:14px;display:grid;gap:10px;}
+.marca-preview-head{display:flex;align-items:center;justify-content:space-between;gap:8px;}
+.marca-preview-head strong{font-size:13px;}
+.marca-preview-head span{font-size:11px;opacity:.72;}
+.marca-preview-surface{background:var(--pv-surface,#ffffff);border:1px solid var(--pv-border,#e4e4e7);border-radius:12px;padding:10px;display:grid;gap:8px;}
+.marca-preview-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;}
+.marca-preview-dot{display:inline-block;width:8px;height:8px;border-radius:999px;margin-right:6px;}
+.marca-preview-dot.ok{background:var(--status-confirmed);}
+.marca-preview-dot.svc{background:var(--status-in-service);}
+.marca-preview-dot.pend{background:var(--status-pending);}
+.marca-preview-dot.err{background:var(--status-danger);}
+.marca-preview-chip{display:inline-flex;align-items:center;padding:3px 8px;border-radius:999px;font-size:11px;font-weight:700;background:var(--pv-subtle,rgba(109,40,217,.12));color:var(--pv-accent,#6d28d9);}
+.marca-preview-cta{width:100%;min-height:40px;border-radius:10px;font-size:13px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;background:var(--pv-primary,#6d28d9);color:var(--pv-on-primary,#ffffff);}
+.marca-preview-logo{width:32px;height:32px;border-radius:8px;object-fit:contain;background:var(--pv-surface,#ffffff);border:1px solid var(--pv-border,#e4e4e7);padding:2px;}
+.marca-acoes-rodape{display:flex;flex-wrap:wrap;gap:10px;}
+.marca-acoes-rodape .btn{flex:1 1 150px;}
+
 
 

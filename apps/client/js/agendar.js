@@ -3,6 +3,7 @@
 // (horários livres, combinações, antecedência, limites, cliente) é do backend; aqui só se
 // mostra e se envia. Nada de innerHTML com dado da API: tudo entra por textContent.
 import { apiBaseDaUrl } from './api-base.js';
+import { aplicarIdentidadePublica } from './brand-theme.js';
 import {
   adicionarNaAgenda, baixarIcs, contatoSalaoGuardado, googleAgendaUrl,
   guardarContatoSalao, guardarSlugSalao, guardarUltimoLink, prefereGoogleAgenda,
@@ -738,6 +739,13 @@ async function iniciar() {
   estado.catalogo = r.corpo.data;
   guardarSlugSalao(estado.slug);
   guardarContatoSalao({ nome: estado.catalogo.salao.nome || '' });
+  aplicarIdentidadePublica({
+    apiBase: estado.api,
+    slug: estado.slug,
+    identidade: estado.catalogo.identidade,
+    logoEl: $('logoSalao'),
+    nomeSalao: estado.catalogo.salao.nome || ''
+  });
   $('nomeSalao').textContent = estado.catalogo.salao.nome || 'Agendar horário';
   // Controlador dos dados: razão social e CNPJ do salão, quando cadastrados (D-037).
   const ctrl = (estado.catalogo.aviso && estado.catalogo.aviso.controlador) || {};
