@@ -129,6 +129,7 @@ test('L03 mensagem: serviço, salão, dia e hora; sem preço nem nome do cliente
 test('L04 SSRF: só servidores de push conhecidos, em https, sem credenciais nem porta estranha', () => {
   for (const ok of ['https://fcm.googleapis.com/fcm/send/x', 'https://updates.push.services.mozilla.com/wpush/v2/x', 'https://web.push.apple.com/x', 'https://wns2-par02p.notify.windows.com/w/?token=x', 'https://x.push.apple.com/3/device/y']) assert.strictEqual(L.endpointPermitido(ok), true, ok);
   for (const ruim of ['http://fcm.googleapis.com/x', 'https://169.254.169.254/latest/meta-data', 'https://localhost/x', 'https://fcm.googleapis.com.evil.example/x', 'https://evil.example/fcm.googleapis.com',
+    'https://fcm.googleapis.com./x', 'https://a..push.apple.com/x', 'https://.push.apple.com/x',
     'https://user:senha@fcm.googleapis.com/x', 'https://fcm.googleapis.com:8443/x', 'https://notify.windows.com/x', 'https://[::1]/x', 'file:///etc/passwd', '', null, 42, `https://fcm.googleapis.com/${'a'.repeat(700)}`]) {
     assert.strictEqual(L.endpointPermitido(ruim), false, String(ruim).slice(0, 60));
   }
