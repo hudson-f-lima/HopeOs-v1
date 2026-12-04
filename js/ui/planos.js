@@ -3,6 +3,7 @@
 // decide tudo; esta tela só mostra e envia. Ver e simular: assinatura:ver. Editar: planos:editar.
 import { api } from '../api.js';
 import { state, sessionPode } from '../state.js';
+import { maskAttrs, readNumber, readCents } from '../components/number-mask.js';
 import { escapeHtml, showBanner, centsToBRL } from '../utils.js';
 
 const el = id => document.getElementById(id);
@@ -24,8 +25,6 @@ const servicos = () => (state.catalog.servicos || []).filter(s => s.ativo !== fa
 const profissionais = () => (state.catalog.profissionais || []).filter(p => p.ativo !== false);
 const nomeServico = id => { const s = (state.catalog.servicos || []).find(x => x.id === id); return s ? s.nome : 'Serviço removido'; };
 const opcoes = (mapa, sel) => Object.entries(mapa).map(([v, t]) => '<option value="' + v + '"' + (v === sel ? ' selected' : '') + '>' + escapeHtml(t) + '</option>').join('');
-const reais = v => (v === null || v === undefined || v === '' ? '' : (Number(v) / 100).toFixed(2).replace('.', ','));
-const centavos = txt => { const n = Number(String(txt || '').trim().replace(/\./g, '').replace(',', '.')); return Number.isFinite(n) ? Math.round(n * 100) : NaN; };
 const numOuNulo = v => (String(v).trim() === '' ? null : Number(v));
 
 function resumoItem(i) {
@@ -68,7 +67,7 @@ function linhaItem(i, idx) {
     '<div class="field"><label>Serviço</label><select data-c="servicoId"><option value="">Escolha…</option>' +
       servicos().map(s => '<option value="' + escapeHtml(s.id) + '"' + (s.id === it.servicoId ? ' selected' : '') + '>' + escapeHtml(s.nome) + '</option>').join('') + '</select></div>' +
     '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
-      '<div class="field"><label>Desconto %</label><input data-c="descontoPercentual" inputmode="decimal" value="' + escapeHtml(String(it.descontoPercentual ?? 100)) + '" style="width:80px"/></div>' +
+      '<div class="field"><label>Desconto %</label><input data-c="descontoPercentual" ' + maskAttrs('percent', it.descontoPercentual ?? 100) + ' style="width:80px"/></div>' +
       '<div class="field"><label>Usos por ciclo</label><input data-c="limitePorCiclo" inputmode="numeric" placeholder="ilimitado" value="' + escapeHtml(String(it.limitePorCiclo ?? '')) + '" style="width:100px"/></div>' +
       '<div class="field"><label>Dias mín. entre usos</label><input data-c="intervaloMinDias" inputmode="numeric" placeholder="—" value="' + escapeHtml(String(it.intervaloMinDias ?? '')) + '" style="width:100px"/></div>' +
     '</div>' +
@@ -85,7 +84,7 @@ function formulario(p) {
   return '<form id="formPlano" class="card" novalidate style="margin-bottom:12px;">' +
     '<h3 class="m-0">' + (x.id ? 'Editar plano' : 'Novo plano') + '</h3>' +
     '<div class="field"><label for="planoNome">Nome</label><input id="planoNome" maxlength="80" value="' + escapeHtml(x.nome) + '"/></div>' +
-    '<div style="display:flex;gap:8px;flex-wrap:wrap;"><div class="field"><label for="planoPreco">Preço (R$)</label><input id="planoPreco" inputmode="decimal" placeholder="94,90" value="' + escapeHtml(reais(x.precoCentavos)) + '" style="width:110px"/></div>' +
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;"><div class="field"><label for="planoPreco">Preço (R$)</label><input id="planoPreco" ' + maskAttrs('currency', x.precoCentavos, { unit: 'cents' }) + ' style="width:110px"/></div>' +
       '<div class="field"><label for="planoPeriodo">Periodicidade</label><select id="planoPeriodo">' + opcoes(PERIODO, x.periodicidade) + '</select></div>' +
       '<div class="field"><label for="planoTolerancia">Tolerância de atraso (dias)</label><input id="planoTolerancia" inputmode="numeric" value="' + escapeHtml(String(x.toleranciaDias)) + '" style="width:80px"/></div></div>' +
     '<div style="display:flex;gap:8px;flex-wrap:wrap;"><div class="field"><label for="planoVenc">Vencimento</label><select id="planoVenc">' + opcoes(VENC, x.tipoVencimento) + '</select></div>' +
@@ -97,12 +96,12 @@ function formulario(p) {
     '<h4>Profissionais que atendem pelo plano</h4><p class="body-sm text-tertiary">Nenhum marcado = todos.</p><div style="display:flex;gap:8px;flex-wrap:wrap;">' +
       profissionais().map(pr => '<label class="filter-inline"><input type="checkbox" data-prof="' + escapeHtml(pr.id) + '"' + (x.profissionais.includes(pr.id) ? ' checked' : '') + '/> ' + escapeHtml(pr.nome) + '</label>').join('') + '</div>' +
     '<h4>Comissão</h4><div class="field"><select id="planoComRegra">' + opcoes(COMISSAO, x.comissao.regra) + '</select></div>' +
-      '<div class="field' + (x.comissao.regra === 'rateio' ? '' : ' hidden') + '" id="planoComPctBox"><label for="planoComPct">% do valor do plano</label><input id="planoComPct" inputmode="decimal" value="' + escapeHtml(String(x.comissao.percentual ?? '')) + '" style="width:80px"/></div>' +
-      '<div class="field' + (x.comissao.regra === 'fixo_por_uso' ? '' : ' hidden') + '" id="planoComFixoBox"><label for="planoComFixo">Valor por atendimento (R$)</label><input id="planoComFixo" inputmode="decimal" value="' + escapeHtml(reais(x.comissao.fixaCentavos)) + '" style="width:110px"/></div>' +
+      '<div class="field' + (x.comissao.regra === 'rateio' ? '' : ' hidden') + '" id="planoComPctBox"><label for="planoComPct">% do valor do plano</label><input id="planoComPct" ' + maskAttrs('percent', x.comissao.percentual, { optional: true }) + ' style="width:80px"/></div>' +
+      '<div class="field' + (x.comissao.regra === 'fixo_por_uso' ? '' : ' hidden') + '" id="planoComFixoBox"><label for="planoComFixo">Valor por atendimento (R$)</label><input id="planoComFixo" ' + maskAttrs('currency', x.comissao.fixaCentavos, { unit: 'cents' }) + ' style="width:110px"/></div>' +
     '<h4>Quando o cliente usa fora da regra</h4><p class="body-sm text-tertiary">Dia, horário, profissional ou intervalo fora do que o plano permite. O limite do ciclo não entra aqui: esgotado, cobra cheio.</p>' +
       '<div class="field"><select id="planoForaAcao">' + opcoes(FORA, x.foraDaRegra.acao) + '</select></div>' +
       '<div id="planoForaExtra" class="' + (x.foraDaRegra.acao === 'bloquear' ? 'hidden' : '') + '"><div style="display:flex;gap:8px;flex-wrap:wrap;">' +
-        '<div class="field' + (x.foraDaRegra.acao.startsWith('cobrar') ? '' : ' hidden') + '" id="planoForaPctBox"><label for="planoForaPct">% do serviço</label><input id="planoForaPct" inputmode="decimal" value="' + escapeHtml(String(x.foraDaRegra.percentual ?? '')) + '" style="width:80px"/></div>' +
+        '<div class="field' + (x.foraDaRegra.acao.startsWith('cobrar') ? '' : ' hidden') + '" id="planoForaPctBox"><label for="planoForaPct">% do serviço</label><input id="planoForaPct" ' + maskAttrs('percent', x.foraDaRegra.percentual, { optional: true }) + ' style="width:80px"/></div>' +
         '<div class="field"><label for="planoForaTeto">Máximo por ciclo</label><input id="planoForaTeto" inputmode="numeric" placeholder="sem máximo" value="' + escapeHtml(String(x.foraDaRegra.tetoCiclo ?? '')) + '" style="width:110px"/></div></div>' +
         '<label class="filter-inline"><input type="checkbox" id="planoForaAprov"' + (x.foraDaRegra.exigeAprovacao ? ' checked' : '') + '/> Exige liberação de quem pode aprovar</label></div>' +
     '<p class="body-sm" id="planoMsg" role="alert"></p>' +
@@ -121,7 +120,7 @@ function lerItens() {
     const v = c => f.querySelector('[data-c="' + c + '"]').value;
     const dias = [...f.querySelectorAll('[data-dia]')].filter(x => x.checked).map(x => Number(x.dataset.dia));
     return {
-      servicoId: v('servicoId'), descontoPercentual: Number(String(v('descontoPercentual')).replace(',', '.')),
+      servicoId: v('servicoId'), descontoPercentual: readNumber(f.querySelector('[data-c="descontoPercentual"]')),
       limitePorCiclo: numOuNulo(v('limitePorCiclo')), intervaloMinDias: numOuNulo(v('intervaloMinDias')),
       diasSemana: dias.length ? dias : null, horarioInicio: v('horarioInicio') || null, horarioFim: v('horarioFim') || null
     };
@@ -133,11 +132,11 @@ async function salvar(ev) {
   const acao = el('planoForaAcao').value;
   const regra = el('planoComRegra').value;
   const body = {
-    nome: el('planoNome').value, precoCentavos: centavos(el('planoPreco').value), periodicidade: el('planoPeriodo').value,
+    nome: el('planoNome').value, precoCentavos: readCents(el('planoPreco')), periodicidade: el('planoPeriodo').value,
     tipoVencimento: el('planoVenc').value, diaVencimento: numOuNulo(el('planoDia').value), cobranca: el('planoCobranca').value,
     disponivelVenda: el('planoVenda').checked, toleranciaDias: numOuNulo(el('planoTolerancia').value),
-    comissao: { regra, percentual: regra === 'rateio' ? numOuNulo(el('planoComPct').value.replace(',', '.')) : null, fixaCentavos: regra === 'fixo_por_uso' ? centavos(el('planoComFixo').value) : null },
-    foraDaRegra: { acao, percentual: acao.startsWith('cobrar') ? numOuNulo(el('planoForaPct').value.replace(',', '.')) : null,
+    comissao: { regra, percentual: regra === 'rateio' ? readNumber(el('planoComPct')) : null, fixaCentavos: regra === 'fixo_por_uso' ? readCents(el('planoComFixo')) : null },
+    foraDaRegra: { acao, percentual: acao.startsWith('cobrar') ? readNumber(el('planoForaPct')) : null,
       tetoCiclo: acao === 'bloquear' ? null : numOuNulo(el('planoForaTeto').value), exigeAprovacao: acao !== 'bloquear' && el('planoForaAprov').checked },
     itens: lerItens(),
     profissionais: [...document.querySelectorAll('#formPlano [data-prof]')].filter(x => x.checked).map(x => x.dataset.prof)

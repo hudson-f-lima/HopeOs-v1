@@ -14,6 +14,7 @@
     "js/client-config.js",
     "js/client-links.js",
     "js/components/fuzzy-field.js",
+    "js/components/number-mask.js",
     "js/context-storage.js",
     "js/state.js",
     "js/tema-inicial.js",
