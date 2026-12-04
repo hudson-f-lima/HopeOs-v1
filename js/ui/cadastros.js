@@ -1,9 +1,9 @@
 import { api, getListaEspera, createListaEspera, updateListaEspera } from '../api.js';
 import { state, stateBus, sessionRoleIn, sessionPode } from '../state.js';
+import { readCents, readNumber, setMasked, resetMasked, maskAttrs } from '../components/number-mask.js';
 import { initFichas, openFichaCliente, openFichaProfissional } from './fichas.js';
 import {
   centsToBRL,
-  brlToCents,
   escapeHtml,
   normalizeSearchText,
   openModal,
@@ -163,10 +163,10 @@ function openServicoModal(servico) {
   document.getElementById('svId').value = servico ? servico.id : '';
   document.getElementById('svNome').value = servico ? servico.nome : '';
   document.getElementById('svCategoria').value = servico ? (servico.categoria || '') : '';
-  document.getElementById('svValor').value = servico ? (servico.valor_centavos / 100).toFixed(2) : '';
+  setMasked(document.getElementById('svValor'), servico ? servico.valor_centavos : null, 'cents');
   document.getElementById('svDuracao').value = servico ? servico.duracao_min : '';
   document.getElementById('svSlot').value = servico ? (servico.slot_min || '') : '';
-  document.getElementById('svComissao').value = servico ? servico.comissao_pct : '0';
+  setMasked(document.getElementById('svComissao'), servico ? servico.comissao_pct : null);
   // Regras próprias do serviço (D-049): vazio = segue a do salão.
   const regra = v => (v === null || v === undefined ? '' : String(v));
   for (const [idCampo, valor] of [['svAntecedencia', servico && servico.antecedencia_min_online], ['svPrazo', servico && servico.cancelamento_prazo_min]]) {
@@ -185,10 +185,10 @@ async function submitServicoForm() {
   const body = {
     nome: document.getElementById('svNome').value.trim(),
     categoria: document.getElementById('svCategoria').value.trim() || undefined,
-    valorCentavos: brlToCents(document.getElementById('svValor').value),
+    valorCentavos: readCents(document.getElementById('svValor')),
     duracaoMin: Number(document.getElementById('svDuracao').value),
     slotMin: document.getElementById('svSlot').value ? Number(document.getElementById('svSlot').value) : undefined,
-    comissaoPct: Number(document.getElementById('svComissao').value || 0),
+    comissaoPct: readNumber(document.getElementById('svComissao')),
     antecedenciaMinOnline: document.getElementById('svAntecedencia').value === '' ? null : Number(document.getElementById('svAntecedencia').value),
     cancelamentoPrazoMin: document.getElementById('svPrazo').value === '' ? null : Number(document.getElementById('svPrazo').value)
   };
@@ -281,16 +281,14 @@ function renderOverridesSection(profissional) {
     const servico = state.catalog.servicos.find(s => s.id === servicoId);
     if (!servico) return '';
     const ov = overrides[servicoId] || {};
-    const valor = ov.valor_centavos != null ? (ov.valor_centavos / 100).toFixed(2) : '';
     const duracao = ov.duracao_min != null ? ov.duracao_min : '';
-    const comissao = ov.comissao_pct != null ? ov.comissao_pct : '';
     return `<div class="card" style="margin-bottom:8px;background:var(--md-surface-variant);" data-servico-id="${servicoId}">
       <div style="font-weight:700;font-size:13px;margin-bottom:6px;">${escapeHtml(servico.nome)}</div>
       <div style="font-size:11px;color:var(--md-outline);margin-bottom:6px;">Padrão: ${centsToBRL(servico.valor_centavos)} · ${servico.duracao_min}min · ${servico.comissao_pct}%</div>
       <div style="display:flex;gap:6px;margin-bottom:6px;">
-        <input type="number" min="0" step="0.01" class="ov-valor" placeholder="R$" value="${valor}" style="flex:1;"/>
+        <input class="ov-valor" ${maskAttrs('currency', ov.valor_centavos, { unit: 'cents', optional: true })} style="flex:1;"/>
         <input type="number" min="5" max="480" step="1" class="ov-duracao" placeholder="min" value="${duracao}" style="flex:1;"/>
-        <input type="number" min="0" max="100" step="0.01" class="ov-comissao" placeholder="%" value="${comissao}" style="flex:1;"/>
+        <input class="ov-comissao" ${maskAttrs('percent', ov.comissao_pct, { optional: true })} style="flex:1;"/>
       </div>
       <div style="display:flex;gap:6px;">
         <button class="btn btn-primary" data-action="salvar-override" style="flex:1;padding:8px;">Salvar</button>
@@ -347,13 +345,13 @@ async function salvarVinculos() {
 }
 
 async function salvarOverride(servicoId, card) {
-  const valorInput = card.querySelector('.ov-valor').value;
+  const valorInput = readCents(card.querySelector('.ov-valor'));
   const duracaoInput = card.querySelector('.ov-duracao').value;
-  const comissaoInput = card.querySelector('.ov-comissao').value;
+  const comissaoInput = readNumber(card.querySelector('.ov-comissao'));
   const body = {};
-  if (valorInput !== '') body.valorCentavos = brlToCents(valorInput);
+  if (valorInput !== null) body.valorCentavos = valorInput;
   if (duracaoInput !== '') body.duracaoMin = Number(duracaoInput);
-  if (comissaoInput !== '') body.comissaoPct = Number(comissaoInput);
+  if (comissaoInput !== null) body.comissaoPct = comissaoInput;
   if (!Object.keys(body).length) { showModalError('vnError', 'Informe ao menos um campo de override.'); return; }
 
   await submitCadastro(
@@ -399,12 +397,12 @@ function openProdutoModal(produto) {
   document.getElementById('pdNome').value = produto ? produto.nome : '';
   document.getElementById('pdSku').value = produto ? (produto.sku || '') : '';
   document.getElementById('pdCategoria').value = produto ? (produto.categoria || '') : '';
-  document.getElementById('pdCusto').value = produto ? (produto.custo_centavos / 100).toFixed(2) : '';
-  document.getElementById('pdPreco').value = produto ? (produto.preco_venda_centavos / 100).toFixed(2) : '';
+  setMasked(document.getElementById('pdCusto'), produto ? produto.custo_centavos : null, 'cents');
+  setMasked(document.getElementById('pdPreco'), produto ? produto.preco_venda_centavos : null, 'cents');
   document.getElementById('pdEstoqueInicialField').classList.toggle('hidden', !!produto);
   document.getElementById('pdEstoqueInicial').value = '0';
   document.getElementById('pdEstoqueMinimo').value = produto ? produto.estoque_minimo : '0';
-  document.getElementById('pdComissao').value = produto ? produto.comissao_pct : '0';
+  setMasked(document.getElementById('pdComissao'), produto ? produto.comissao_pct : null);
   document.getElementById('pdModeloComissao').value = produto ? produto.modelo_comissao : 'bruto_salao';
   document.getElementById('pdControlaEstoque').checked = produto ? produto.controla_estoque !== false : true;
   document.getElementById('pdAtivoField').classList.toggle('hidden', !produto);
@@ -419,10 +417,10 @@ async function submitProdutoForm() {
     nome: document.getElementById('pdNome').value.trim(),
     sku: document.getElementById('pdSku').value.trim() || undefined,
     categoria: document.getElementById('pdCategoria').value.trim() || undefined,
-    custoCentavos: brlToCents(document.getElementById('pdCusto').value),
-    precoVendaCentavos: brlToCents(document.getElementById('pdPreco').value),
+    custoCentavos: readCents(document.getElementById('pdCusto')),
+    precoVendaCentavos: readCents(document.getElementById('pdPreco')),
     estoqueMinimo: Number(document.getElementById('pdEstoqueMinimo').value || 0),
-    comissaoPct: Number(document.getElementById('pdComissao').value || 0),
+    comissaoPct: readNumber(document.getElementById('pdComissao')),
     modeloComissao: document.getElementById('pdModeloComissao').value,
     controlaEstoque: document.getElementById('pdControlaEstoque').checked
   };
@@ -448,7 +446,7 @@ function openAjusteEstoqueModal(produto) {
   document.getElementById('ajusteEstoqueProdutoNome').textContent = `${produto.nome} · estoque atual: ${produto.estoque_atual}`;
   document.getElementById('aeTipo').value = 'entrada';
   document.getElementById('aeQuantidade').value = '';
-  document.getElementById('aeCusto').value = '';
+  resetMasked(document.getElementById('aeCusto'));
   document.getElementById('aeMotivo').value = '';
   clearModalError('aeError');
   openModal('modalAjusteEstoque');
@@ -458,7 +456,7 @@ async function submitAjusteEstoqueForm() {
   const body = {
     tipo: document.getElementById('aeTipo').value,
     quantidade: Number(document.getElementById('aeQuantidade').value),
-    custoUnitarioCentavos: document.getElementById('aeCusto').value ? brlToCents(document.getElementById('aeCusto').value) : undefined,
+    custoUnitarioCentavos: readCents(document.getElementById('aeCusto')) ?? undefined,
     motivo: document.getElementById('aeMotivo').value.trim() || undefined
   };
   const data = await submitCadastro(
@@ -493,8 +491,8 @@ function openFormaModal(forma) {
   document.getElementById('fmCode').disabled = !!forma;
   document.getElementById('fmLabel').value = forma ? forma.label : '';
   document.getElementById('fmIcon').value = forma ? (forma.icon || '') : '';
-  document.getElementById('fmTaxaPct').value = forma ? forma.taxa_pct : '0';
-  document.getElementById('fmTaxaFixa').value = forma ? (forma.taxa_fixa_centavos / 100).toFixed(2) : '0.00';
+  setMasked(document.getElementById('fmTaxaPct'), forma ? Math.round(Number(forma.taxa_pct) * 100) / 100 : null);
+  setMasked(document.getElementById('fmTaxaFixa'), forma ? forma.taxa_fixa_centavos : null, 'cents');
   document.getElementById('fmDiasRecebimento').value = forma ? forma.dias_recebimento : '0';
   document.getElementById('fmAtivoField').classList.toggle('hidden', !forma);
   document.getElementById('fmAtivo').checked = forma ? forma.ativo !== false : true;
@@ -508,11 +506,13 @@ function openFormaModal(forma) {
 // só preenche o campo "Taxa (%)". O que vale é o que for salvo na forma de pagamento.
 async function calcularTaxaParcelado() {
   const msg = document.getElementById('fmCalcMsg');
+  const mdr = readNumber(document.getElementById('fmCalcMdr'));
+  const ant = readNumber(document.getElementById('fmCalcAnt')) ?? 0;
   const v = id => encodeURIComponent(document.getElementById(id).value.trim().replace(',', '.'));
-  if (!document.getElementById('fmCalcMdr').value.trim()) { msg.textContent = 'Informe a taxa da maquininha.'; return; }
+  if (mdr === null) { msg.textContent = 'Informe a taxa da maquininha.'; return; }
   try {
-    const r = await api(`/formas-pagamento/simular-taxa?mdrPct=${v('fmCalcMdr')}&antecipacaoMesPct=${v('fmCalcAnt') || 0}&parcelas=${v('fmCalcParcelas')}`);
-    document.getElementById('fmTaxaPct').value = r.taxaEfetivaPct;
+    const r = await api(`/formas-pagamento/simular-taxa?mdrPct=${mdr}&antecipacaoMesPct=${ant}&parcelas=${v('fmCalcParcelas')}`);
+    setMasked(document.getElementById('fmTaxaPct'), Math.round(Number(r.taxaEfetivaPct) * 100) / 100);
     msg.textContent = `${r.parcelas}x: taxa efetiva de ${String(r.taxaEfetivaPct).replace('.', ',')}% (antecipação ${String(r.antecipacaoPct).replace('.', ',')}%, prazo médio ${r.prazoMedioDias} dias). De cada R$ 100,00 sobram ${centsToBRL(r.liquidoPor100Centavos)}. É estimativa: confira com o extrato da maquininha.`;
   } catch (err) {
     msg.textContent = err.message;
@@ -522,7 +522,7 @@ async function calcularTaxaParcelado() {
 // Cartão parcelado em lote: a prévia e a gravação vêm do servidor. Mexer em qualquer
 // campo depois da prévia desliga "Criar formas" até pedir a prévia de novo.
 function corpoParcelados() {
-  const num = id => { const t = document.getElementById(id).value.trim().replace(',', '.'); return t === '' ? undefined : Number(t); };
+  const num = id => readNumber(document.getElementById(id)) ?? undefined;
   const corpo = { mdrAte6Pct: num('pcMdr6'), antecipacaoMesPct: num('pcAnt') ?? 0, ateParcelas: Number(document.getElementById('pcAte').value) };
   const segunda = num('pcMdr12');
   if (segunda !== undefined) corpo.mdr7a12Pct = segunda;
@@ -530,7 +530,7 @@ function corpoParcelados() {
 }
 
 function abrirParcelados() {
-  for (const id of ['pcMdr6', 'pcMdr12', 'pcAnt']) document.getElementById(id).value = '';
+  for (const id of ['pcMdr6', 'pcMdr12', 'pcAnt']) resetMasked(document.getElementById(id));
   document.getElementById('pcAte').value = '12';
   document.getElementById('pcPrevia').innerHTML = '';
   document.getElementById('btnPcGravar').disabled = true;
@@ -541,7 +541,7 @@ function abrirParcelados() {
 async function previaParcelados() {
   clearModalError('pcError');
   document.getElementById('btnPcGravar').disabled = true;
-  if (!document.getElementById('pcMdr6').value.trim()) { showModalError('pcError', 'Informe a taxa de 2x a 6x.'); return; }
+  if (readNumber(document.getElementById('pcMdr6')) === null) { showModalError('pcError', 'Informe a taxa de 2x a 6x.'); return; }
   try {
     const r = await api('/formas-pagamento/parcelados', { method: 'POST', body: corpoParcelados() });
     const pct = v => String(v).replace('.', ',');
@@ -577,8 +577,8 @@ async function submitFormaForm() {
   const bodyBase = {
     label: document.getElementById('fmLabel').value.trim(),
     icon: document.getElementById('fmIcon').value.trim() || undefined,
-    taxaPct: Number(document.getElementById('fmTaxaPct').value || 0),
-    taxaFixaCentavos: brlToCents(document.getElementById('fmTaxaFixa').value),
+    taxaPct: readNumber(document.getElementById('fmTaxaPct')),
+    taxaFixaCentavos: readCents(document.getElementById('fmTaxaFixa')),
     diasRecebimento: Number(document.getElementById('fmDiasRecebimento').value || 0)
   };
   let data;

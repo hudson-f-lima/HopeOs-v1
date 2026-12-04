@@ -4,6 +4,7 @@
 import { api } from '../api.js';
 import { state, sessionRoleIn, sessionPode } from '../state.js';
 import { escapeHtml, showBanner } from '../utils.js';
+import { maskAttrs, readNumber } from '../components/number-mask.js';
 
 const el = id => document.getElementById(id);
 const MODELOS_TAXA = [['dividido', 'Dividido'], ['bruto_salao', 'Salão assume a taxa'], ['bruto_staff', 'Profissional assume a taxa']];
@@ -25,13 +26,13 @@ function render() {
         <div class="eq-row" data-tipo="cargo" data-id="${c.id}">
           <div class="eq-quem"><b>${escapeHtml(c.nome)}</b></div>
           <div class="eq-ctrl">
-            <label class="onb-mini">comissão % <input type="number" min="0" max="100" data-campo="comissaoPct" value="${Number(c.comissao_pct)}"/></label>
+            <label class="onb-mini">comissão % <input data-campo="comissaoPct" ${maskAttrs('percent', Number(c.comissao_pct))}/></label>
             <select data-campo="modeloComissao" aria-label="Taxa da maquininha">${opcoes(MODELOS_TAXA, c.modelo_comissao)}</select>
           </div>
         </div>`).join('') || '<p class="body-sm text-tertiary">Nenhum cargo ainda.</p>'}
       <form class="onb-linha" data-novo="cargo">
         <input name="nome" placeholder="Novo cargo (ex.: Barbeiro)" aria-label="Nome do cargo"/>
-        <input name="comissaoPct" type="number" min="0" max="100" placeholder="%" aria-label="Comissão %" style="max-width:80px"/>
+        <input name="comissaoPct" ${maskAttrs('percent', 0, { touched: true })} aria-label="Comissão %" style="max-width:80px"/>
         <button class="btn btn-secondary" type="submit" style="width:auto">Adicionar</button>
       </form>
     </section>
@@ -41,11 +42,11 @@ function render() {
       ${dados.categorias.map(c => `
         <div class="eq-row" data-tipo="categoria" data-id="${c.id}">
           <div class="eq-quem"><b>${escapeHtml(c.nome)}</b></div>
-          <div class="eq-ctrl"><label class="onb-mini">comissão % <input type="number" min="0" max="100" data-campo="comissaoPct" value="${c.comissao_pct ?? ''}" placeholder="—"/></label></div>
+          <div class="eq-ctrl"><label class="onb-mini">comissão % <input data-campo="comissaoPct" ${maskAttrs('percent', c.comissao_pct, { optional: true })}/></label></div>
         </div>`).join('') || '<p class="body-sm text-tertiary">Nenhuma categoria ainda.</p>'}
       <form class="onb-linha" data-novo="categoria">
         <input name="nome" placeholder="Nova categoria (ex.: Barba)" aria-label="Nome da categoria"/>
-        <input name="comissaoPct" type="number" min="0" max="100" placeholder="%" aria-label="Comissão %" style="max-width:80px"/>
+        <input name="comissaoPct" ${maskAttrs('percent', null, { optional: true })} aria-label="Comissão %" style="max-width:80px"/>
         <button class="btn btn-secondary" type="submit" style="width:auto">Adicionar</button>
       </form>
     </section>
@@ -76,7 +77,7 @@ const ROTA = { cargo: '/cargos', categoria: '/categorias', profissional: '/profi
 async function salvar(linha, campo, valor) {
   const tipo = linha.dataset.tipo;
   let v = valor;
-  if (campo === 'comissaoPct') v = valor === '' ? null : Number(valor);
+  if (campo === 'comissaoPct') v = valor === '' || valor === null ? null : Number(valor);
   if (campo === 'cargoId' || campo === 'categoriaId') v = valor || null;
   try {
     const atualizado = await api(`${ROTA[tipo]}/${linha.dataset.id}`, { method: 'PATCH', body: { [campo]: v } });
@@ -93,10 +94,10 @@ async function criar(form) {
   const tipo = form.dataset.novo;
   const nome = form.nome.value.trim();
   if (!nome) return;
-  const pct = form.comissaoPct.value;
+  const pct = readNumber(form.comissaoPct);
   const body = { nome };
-  if (pct !== '') body.comissaoPct = Number(pct);
-  if (tipo === 'cargo') { body.comissaoPct = Number(pct || 0); body.modeloComissao = 'dividido'; }
+  if (pct !== null) body.comissaoPct = pct;
+  if (tipo === 'cargo') { body.comissaoPct = pct ?? 0; body.modeloComissao = 'dividido'; }
   try {
     const novo = await api(ROTA[tipo], { method: 'POST', body });
     (tipo === 'cargo' ? dados.cargos : dados.categorias).push(novo);
@@ -122,7 +123,7 @@ export function initComissoes() {
   el('subtabBtnComissoes')?.classList.remove('hidden');
   el('comissoesConteudo').addEventListener('change', ev => {
     const linha = ev.target.closest('[data-tipo][data-id]');
-    if (linha && ev.target.dataset.campo) salvar(linha, ev.target.dataset.campo, ev.target.value);
+    if (linha && ev.target.dataset.campo) salvar(linha, ev.target.dataset.campo, ev.target.dataset.mask ? readNumber(ev.target) : ev.target.value);
   });
   el('comissoesConteudo').addEventListener('submit', ev => {
     ev.preventDefault();

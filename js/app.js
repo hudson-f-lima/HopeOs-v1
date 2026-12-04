@@ -60,6 +60,8 @@ import { initAtendimento } from './ui/atendimento.js';
 import { initCaixa, atualizarCaixa } from './ui/caixa.js';
 import { initEstorno, atualizarComandasEstorno, podeEstornar } from './ui/estorno.js';
 import { talvezAbrirOnboarding, abrirOnboarding } from './ui/onboarding.js';
+import { initNumberMasks } from './components/number-mask.js';
+initNumberMasks();
 
 const tabScroll = new Map();
 

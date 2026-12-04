@@ -1,3 +1,4 @@
+import { unmaskToCents } from '../components/number-mask.js';
 import { api, getSession, onAuthContextChanged, getInsightsRebooking, getInsightsAttach } from '../api.js';
 import { criarRegistroDeFechamentos, dadosDoFechamento } from '../checkout-pending.js';
 import { sessionIdentity } from '../auth-storage.js';
@@ -16,12 +17,9 @@ export function getVisibleCartItems() {
   return tab === 'servicos' ? state.cart.servicos : state.cart.produtos;
 }
 
-// A última linha do pagamento dividido é calculada. Nas demais, aceita 20, 20,50 ou 20.50.
+// A última linha do pagamento dividido é calculada. Nas demais, o valor vem da máscara RTL (R$ 20,50).
 function valorDaLinha(v) {
-  const t = String(v ?? '').trim();
-  if (!t) return 0;
-  const n = Number(t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t);
-  return Number.isFinite(n) && n > 0 ? Math.round(n * 100) : 0;
+  return Math.max(0, unmaskToCents(v ?? ''));
 }
 
 function totalParaDividir() {
@@ -1154,7 +1152,7 @@ export function renderSplitRows() {
         ${isLast ? `
           <div class="split-row-amount display-only" data-split-idx="${idx}" aria-label="Restante">${centsToBRL(Math.max(0, restanteCentavos))}</div>
         ` : `
-          <input type="text" inputmode="decimal" class="split-row-input input-light" data-split-idx="${idx}" placeholder="Valor (R$)" aria-label="Valor da forma ${idx + 1} em reais" value="${escapeHtml(split.amount || '')}" />
+          <input type="text" inputmode="numeric" autocomplete="off" data-mask="currency" class="split-row-input input-light" data-split-idx="${idx}" aria-label="Valor da forma ${idx + 1} em reais" value="${escapeHtml(split.amount || '')}" />
         `}
         ${state.splits.length > 2 ? `
           <button type="button" class="split-row-remove" data-split-idx="${idx}" aria-label="Remover forma ${idx + 1}">×</button>

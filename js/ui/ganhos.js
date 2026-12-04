@@ -5,7 +5,7 @@
 import { api } from '../api.js';
 import { state, sessionRoleIn, sessionPode } from '../state.js';
 import { escapeHtml, centsToBRL, todayStr, genIdempotencyKey, confirmAction } from '../utils.js';
-import { reaisParaCentavos } from './caixa.js';
+import { readCents, resetMasked } from '../components/number-mask.js';
 import { atualizarMetas, atualizarRanking, initMetas } from './metas.js';
 import { atualizarDesempenho } from './desempenho.js';
 import { carregarEquipe, initEquipe } from './metasEquipe.js';
@@ -58,7 +58,7 @@ let chavePagar = null;
 async function registrarPagamento() {
   const msg = el('ganhosPagarMsg');
   msg.textContent = '';
-  const valor = reaisParaCentavos(el('ganhosPagarValor').value);
+  const valor = readCents(el('ganhosPagarValor'));
   if (!profissionalAtual) { msg.textContent = 'Escolha um profissional.'; return; }
   if (valor === null || Number.isNaN(valor) || valor <= 0) { msg.textContent = 'Informe o valor. Use, por exemplo, 200,00.'; return; }
   const tipo = el('ganhosPagarTipo').value;
@@ -74,7 +74,7 @@ async function registrarPagamento() {
     if (el('ganhosMes').value) body.referenciaMes = el('ganhosMes').value;
     await api('/comissoes/pagamentos', { method: 'POST', body });
     chavePagar = null;
-    el('ganhosPagarValor').value = ''; el('ganhosPagarObs').value = '';
+    resetMasked(el('ganhosPagarValor')); el('ganhosPagarObs').value = '';
     msg.textContent = 'Registrado.';
     await atualizarSaldo(profissionalAtual);
   } catch (err) {
