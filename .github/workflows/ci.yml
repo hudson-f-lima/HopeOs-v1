@@ -62,14 +62,18 @@ jobs:
       - run: supabase/tests/run.sh
 
   e2e-pwa:
-    name: E2E da PWA (Playwright + CSP do render.yaml)
+    name: E2E da PWA (shard ${{ matrix.shard }}/4)
     # ubuntu-latest passou a 26.04, sem Chromium suportado pelo Playwright 1.56.1
     # ("Playwright does not support chromium on ubuntu26.04-x64"). Fixado em 24.04.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version-file: .node-version
           cache: npm
@@ -78,20 +82,46 @@ jobs:
       - run: npm --prefix backend ci --no-audit --no-fund
       # Playwright fica FORA do backend/package.json (não entra no deploy do Render):
       # instalado num diretório temporário e exposto aos E2E via NODE_PATH.
-      - name: Playwright + Chromium
+      - name: Cache do Chromium
+        uses: actions/cache@v4
+        id: playwright-cache
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('**/package-lock.json') }}
+      - name: Playwright
         run: |
           mkdir -p "$RUNNER_TEMP/pw" && cd "$RUNNER_TEMP/pw"
           npm init -y > /dev/null
           npm i --no-audit --no-fund playwright@1.56.1
-          npx playwright install --with-deps chromium
           echo "NODE_PATH=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
+      - name: Dependências do Chromium
+        working-directory: ${{ runner.temp }}/pw
+        run: npx playwright install-deps chromium
+      - name: Instalar Chromium
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        working-directory: ${{ runner.temp }}/pw
+        run: npx playwright install chromium
       # PWA servida com os headers do render.yaml (CSP incluída) + uma
       # dev-memory-api nova por script. Falha se um E2E sair ≠ 0 ou imprimir
       # lista de erros/violações de CSP não vazia.
       - run: npm run test:e2e
+        env:
+          E2E_SHARD: ${{ matrix.shard }}/4
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-screenshots
+          name: e2e-screenshots-shard-${{ matrix.shard }}
           path: /tmp/hopeos-*.png
           if-no-files-found: ignore
+
+
+  e2e-pwa-required:
+    # Mantém o nome do check obrigatório da main e exige sucesso dos quatro shards.
+    name: E2E da PWA (Playwright + CSP do render.yaml)
+    runs-on: ubuntu-24.04
+    needs: e2e-pwa
+    if: ${{ always() }}
+    steps:
+      - env:
+          E2E_RESULT: ${{ needs.e2e-pwa.result }}
+        run: test "$E2E_RESULT" = success
