@@ -1,4 +1,4 @@
--- DRAFT ONLY — rollback da proposta D-122, somente ambiente descartável.
+-- Rollback da migration 038 (D-122), somente em ambiente descartável.
 -- Com registros reais, aborta antes de apagar o histórico ou configuração.
 begin;
 lock table public.empresas,public.unidades,public.domain_events,public.webhook_inbox_events,

@@ -1,4 +1,4 @@
--- DRAFT ONLY — D-122 aguarda assinatura do Platform Owner.
+-- Migration 038 — Fundação financeira e entrega de eventos (D-122).
 -- Pré-requisito: fundação física até 037. Executar como transação.
 begin;
 alter table public.empresas add column stripe_b2b_customer_id text unique
