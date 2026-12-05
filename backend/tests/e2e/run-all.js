@@ -174,23 +174,24 @@ function selecionarCasos(args, shardEnv) {
   }
   const desconhecidos = filtro.filter(nome => !CASOS.some(caso => caso.nome === nome));
   if (desconhecidos.length) throw new Error(`E2E desconhecidos: ${desconhecidos.join(', ')}`);
-  if (!shard) return filtro.length ? CASOS.filter(c => filtro.includes(c.nome)) : CASOS;
+  if (!shard) return { casos: filtro.length ? CASOS.filter(c => filtro.includes(c.nome)) : CASOS };
 
   const { indice, total } = shard;
-  const ordenados = [...CASOS].sort((a, b) => a.nome < b.nome ? -1 : Number(a.nome > b.nome));
+  const ordenados = [...CASOS].sort((a, b) => (a.nome > b.nome) - (a.nome < b.nome));
   const casos = ordenados.filter((caso, index) =>
     index % total === indice - 1 && (!filtro.length || filtro.includes(caso.nome)));
   console.log(`[e2e] shard ${indice}/${total} (${casos.length}/${CASOS.length} suites)`);
-  return casos;
+  return { casos, shard };
 }
 
 (async () => {
-  const casos = selecionarCasos(process.argv.slice(2), process.env.E2E_SHARD);
-  if (!casos) {
+  const selecao = selecionarCasos(process.argv.slice(2), process.env.E2E_SHARD);
+  if (!selecao) {
     console.error('[e2e] shard inválido. Use --shard=i/n ou E2E_SHARD=i/n, com 1 <= i <= n.');
     process.exitCode = 2;
     return;
   }
+  const { casos, shard } = selecao;
   if (!casos.length) return;
   // Os E2E têm 5599/3399 fixos: com outro servidor nessas portas o resultado seria de outro processo.
   for (const porta of [5599, 3399]) if (!(await portaLivre(porta))) throw new Error(`porta ${porta} já está em uso; pare o servidor antigo antes`);
@@ -216,7 +217,7 @@ function selecionarCasos(args, shardEnv) {
       } catch (e) { motivo = e.message; }
       await parar(api);
       if (motivo && api.saida) console.log(`[api ${caso.nome}] últimas linhas:\n${api.saida.split('\n').slice(-15).join('\n')}`);
-      resultados.push({ nome: caso.nome, ok: !motivo, motivo });
+      resultados.push({ nome: caso.nome, ok: !motivo, motivo, codigo });
     }
   } finally {
     await parar(estatico);
@@ -225,5 +226,7 @@ function selecionarCasos(args, shardEnv) {
   for (const r of resultados) console.log(`${r.ok ? 'OK   ' : 'FALHA'} ${r.nome}${r.motivo ? ' — ' + r.motivo : ''}`);
   const falhas = resultados.filter(r => !r.ok).length;
   console.log(`${resultados.length - falhas}/${resultados.length} E2E verdes.`);
-  process.exit(falhas || resultados.length !== casos.length ? 1 : 0);
+  const falhou = falhas > 0 || resultados.length !== casos.length;
+  const codigoFilho = shard && resultados.find(r => r.codigo > 0)?.codigo;
+  process.exit(codigoFilho || Number(falhou));
 })().catch(e => { console.error('run-all FALHOU', e); process.exit(1); });
