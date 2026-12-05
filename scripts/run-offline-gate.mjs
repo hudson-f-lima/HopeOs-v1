@@ -4,6 +4,12 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
+export const flowGateTests = Object.freeze([
+  'flow-orchestrator-gate.test.js',
+  'webhook-inbox-gate.test.js',
+  'outbox-worker-gate.test.js'
+]);
+
 export function offlineEnv(input) {
   // dotenv não sobrescreve variáveis presentes, mesmo vazias. Assim toda chave
   // declarada pelo backend fica independente do .env e da máquina do operador.
@@ -32,9 +38,15 @@ export function offlineEnv(input) {
   };
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const env = offlineEnv(process.env);
+  const flow = spawnSync(process.execPath, ['--test', ...flowGateTests.map(file => 'backend/tests/' + file)], {
+    cwd: root, env, stdio: 'inherit'
+  });
+  if (flow.error) throw flow.error;
+  if (flow.status !== 0) process.exit(flow.status || 1);
   for (const name of ['test:offline', 'test:finance', 'test:product']) {
     const result = spawnSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['--prefix', 'backend', 'run', name], {
-      cwd: root, env: offlineEnv(process.env), stdio: 'inherit'
+      cwd: root, env, stdio: 'inherit'
     });
     if (result.error) throw result.error;
     if (result.status !== 0) process.exit(result.status || 1);
