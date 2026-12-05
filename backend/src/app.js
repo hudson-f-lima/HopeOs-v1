@@ -44,15 +44,22 @@ const LOCAL_ORIGIN = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 
 const corsOptions = {
   origin(origin, callback) {
-    // Permitir arquivos locais (file://) que enviam origin nula ou indefinida
-    if (!origin || origin === 'null') return callback(null, true);
+    // Requisições sem header Origin (server-to-server, curl, healthcheck).
+    if (!origin) return callback(null, true);
 
-    // Permitir origens configuradas nas variaveis de ambiente
+    const emProducao = env.NODE_ENV === 'production';
+
+    // Em produção, Origin: null (ex.: <iframe sandbox>, data:, file:) é bloqueado (D-120).
+    if (origin === 'null') return callback(null, !emProducao);
+
+    // Origens explicitamente configuradas nas variáveis de ambiente.
     if (env.CORS_ORIGIN.includes('*') || env.CORS_ORIGIN.includes(origin)) return callback(null, true);
 
-    // GitHub Pages do usuario, localhost e rede local LAN — comparação exata
-    // (antes era substring: https://hudson-f-lima.github.io.atacante.com passava).
-    if (origin === GITHUB_PAGES_ORIGIN || LOCAL_ORIGIN.test(origin) || LAN_ORIGIN.test(origin)) return callback(null, true);
+    // GitHub Pages oficial do projeto (comparação exata).
+    if (origin === GITHUB_PAGES_ORIGIN) return callback(null, true);
+
+    // Localhost e rede local LAN permitidos somente fora de produção.
+    if (!emProducao && (LOCAL_ORIGIN.test(origin) || LAN_ORIGIN.test(origin))) return callback(null, true);
 
     return callback(null, false);
   }

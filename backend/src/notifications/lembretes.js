@@ -50,6 +50,7 @@ function endpointPermitido(endpoint) {
   try { u = new URL(endpoint); } catch { return false; }
   if (u.protocol !== 'https:' || u.username || u.password || (u.port && u.port !== '443')) return false;
   const h = u.hostname.toLowerCase();
+  if (!h || h.endsWith('.') || h.startsWith('.') || h.includes('..') || !/^[a-z0-9.-]+$/.test(h)) return false;
   return HOSTS_PUSH_EXATOS.includes(h) || SUFIXOS_PUSH.some(s => h.endsWith(s) && h.length > s.length);
 }
 
