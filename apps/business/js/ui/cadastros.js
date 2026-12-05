@@ -491,7 +491,7 @@ function openFormaModal(forma) {
   document.getElementById('fmCode').disabled = !!forma;
   document.getElementById('fmLabel').value = forma ? forma.label : '';
   document.getElementById('fmIcon').value = forma ? (forma.icon || '') : '';
-  setMasked(document.getElementById('fmTaxaPct'), forma ? Math.round(Number(forma.taxa_pct) * 100) / 100 : null);
+  setMasked(document.getElementById('fmTaxaPct'), forma?.taxa_pct, 'number', { preservePrecision: true });
   setMasked(document.getElementById('fmTaxaFixa'), forma ? forma.taxa_fixa_centavos : null, 'cents');
   document.getElementById('fmDiasRecebimento').value = forma ? forma.dias_recebimento : '0';
   document.getElementById('fmAtivoField').classList.toggle('hidden', !forma);
@@ -512,7 +512,7 @@ async function calcularTaxaParcelado() {
   if (mdr === null) { msg.textContent = 'Informe a taxa da maquininha.'; return; }
   try {
     const r = await api(`/formas-pagamento/simular-taxa?mdrPct=${mdr}&antecipacaoMesPct=${ant}&parcelas=${v('fmCalcParcelas')}`);
-    setMasked(document.getElementById('fmTaxaPct'), Math.round(Number(r.taxaEfetivaPct) * 100) / 100);
+    setMasked(document.getElementById('fmTaxaPct'), r.taxaEfetivaPct, 'number', { preservePrecision: true });
     msg.textContent = `${r.parcelas}x: taxa efetiva de ${String(r.taxaEfetivaPct).replace('.', ',')}% (antecipação ${String(r.antecipacaoPct).replace('.', ',')}%, prazo médio ${r.prazoMedioDias} dias). De cada R$ 100,00 sobram ${centsToBRL(r.liquidoPor100Centavos)}. É estimativa: confira com o extrato da maquininha.`;
   } catch (err) {
     msg.textContent = err.message;

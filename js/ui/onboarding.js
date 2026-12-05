@@ -53,7 +53,7 @@ function proximaDepoisDe(fase) {
 function renderEmpresa() {
   const e = ctx.empresa;
   const campo = (id, rotulo, valor, tipo = 'text', extra = '') =>
-    `<div class="field"><label for="${id}">${rotulo}</label><input id="${id}" type="${tipo}" value="${escapeHtml(valor || '')}" ${extra}/></div>`;
+    `<div class="field"><label for="${id}">${escapeHtml(rotulo)}</label><input id="${id}" type="${tipo}" value="${escapeHtml(valor || '')}" ${extra}/></div>`;
   el('onbBody').innerHTML = `
     <p class="onb-ajuda">Como o salão aparece para clientes e equipe.</p>
     ${campo('onbNome', 'Nome do estabelecimento', e.nome, 'text', 'required autocomplete="organization"')}

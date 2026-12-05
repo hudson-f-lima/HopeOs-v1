@@ -28,7 +28,7 @@ function renderDiferenca(dinheiro) {
   const d = dinheiro.diferencaCentavos;
   const rotulo = d === 0 ? 'Caixa confere' : d > 0 ? 'Sobra no caixa' : 'Falta no caixa';
   const cor = d === 0 ? 'var(--md-primary)' : 'var(--md-error)';
-  return `<div class="row total" id="caixaDiferenca" data-diferenca="${d}"><span style="color:${cor}">${rotulo}</span><b style="color:${cor}">${centsToBRL(d)}</b></div>`;
+  return `<div class="row total" id="caixaDiferenca" data-diferenca="${d}"><span style="color:${cor}">${escapeHtml(rotulo)}</span><b style="color:${cor}">${centsToBRL(d)}</b></div>`;
 }
 
 function renderUltimoFechamento(f) {

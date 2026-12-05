@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { maskRTL, unmaskToCents, unmaskToNumber, formatCents, formatReais, formatPercent } from '../apps/business/js/components/number-mask.js';
+import { maskRTL, unmaskToCents, unmaskToNumber, formatCents, formatReais, formatPercent, setMasked, readNumber } from '../apps/business/js/components/number-mask.js';
 
 const nbsp = s => s.replace(/\u00a0/g, ' ');
 
@@ -27,4 +27,13 @@ test('hidratação sem dividir por 100 indevidamente', () => {
 test('allowNegative', () => {
   assert.equal(unmaskToCents('-5,00'), 500);
   assert.equal(unmaskToCents('-5,00', { allowNegative: true }), -500);
+});
+
+test('taxa hidratada mantém quatro casas com visor de duas casas', () => {
+  const input = { dataset: { mask: 'percent' } };
+  setMasked(input, '9.5795', 'number', { preservePrecision: true });
+  assert.equal(input.value, '9,58%');
+  assert.equal(readNumber(input), 9.5795);
+  setMasked(input, null);
+  assert.equal(readNumber(input), 0);
 });

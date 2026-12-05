@@ -63,11 +63,17 @@ export const formatReais = (reais, opts = {}) => formatHundredths(toHundredths(r
 export const formatPercent = (pct, opts = {}) => formatHundredths(toHundredths(pct, 'number'), 'percent', opts.allowNegative);
 
 const optsOf = el => ({ type: el.dataset.mask, allowNegative: el.dataset.allowNegative === 'true' });
+const hydratedNumbers = new WeakMap();
 
-export function setMasked(el, value, unit) {
+export function setMasked(el, value, unit, { preservePrecision = false } = {}) {
   if (!el) return;
   const { type, allowNegative } = optsOf(el);
-  el.value = formatHundredths(toHundredths(value, unit || defaultUnit(type)), type, allowNegative);
+  const valueUnit = unit || defaultUnit(type);
+  el.value = formatHundredths(toHundredths(value, valueUnit), type, allowNegative);
+  hydratedNumbers.delete(el);
+  if (preservePrecision && valueUnit === 'number' && hasValue(value)) {
+    hydratedNumbers.set(el, allowNegative ? Number(value) : Math.abs(Number(value)));
+  }
   if (hasValue(value)) el.dataset.maskTouched = '1'; else delete el.dataset.maskTouched;
 }
 
@@ -79,7 +85,10 @@ function readHundredths(el) {
   return unmaskToCents(el.value, optsOf(el));
 }
 export function readCents(el) { return readHundredths(el); }
-export function readNumber(el) { const h = readHundredths(el); return h === null ? null : h / 100; }
+export function readNumber(el) {
+  const h = readHundredths(el);
+  return h === null ? null : hydratedNumbers.get(el) ?? h / 100;
+}
 
 // Atributos para campos criados por template. `touched:false` mostra um valor padrão sem enviá-lo.
 export function maskAttrs(type, value, { unit, optional = false, allowNegative = false, touched } = {}) {
@@ -126,7 +135,9 @@ export function initNumberMasks() {
   document.addEventListener('input', ev => {
     const el = ev.target;
     if (!isMasked(el)) return;
-    el.dataset.maskTouched = '1';
+    hydratedNumbers.delete(el);
+    if (/\d/.test(el.value)) el.dataset.maskTouched = '1';
+    else delete el.dataset.maskTouched;
     const f = maskRTL(el.value, optsOf(el));
     if (el.value !== f) el.value = f;
     if (document.activeElement === el) caretToEnd(el);
@@ -160,7 +171,6 @@ export function initNumberMasks() {
     const el = ev.target;
     if (!isMasked(el)) return;
     ensureZero(el);
-    setTimeout(() => { if (document.activeElement === el) caretToEnd(el); }, 0);
   });
   document.addEventListener('click', ev => {
     const el = ev.target;
