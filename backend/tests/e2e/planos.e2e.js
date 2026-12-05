@@ -65,7 +65,7 @@ function proximo(diaSemana) {
   for (const d of [2, 3, 4]) await item.locator(`[data-dia="${d}"]`).check();
   await p.locator('#formPlano [data-prof]').nth(1).check(); // Bruno
   await p.selectOption('#planoForaAcao', 'cobrar_percentual_consumir');
-  await p.fill('#planoForaPct', '50');
+  await p.fill('#planoForaPct', '5000');
   await p.fill('#planoForaTeto', '2');
   await p.click('#btnPlanoSalvar');
   await p.waitForSelector('.plano-card', { timeout: 8000 });

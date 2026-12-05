@@ -5,7 +5,7 @@
 import { api } from '../api.js';
 import { sessionRoleIn, sessionPode } from '../state.js';
 import { escapeHtml, centsToBRL } from '../utils.js';
-import { reaisParaCentavos } from './caixa.js';
+import { readCents, readNumber, setMasked } from '../components/number-mask.js';
 
 const el = id => document.getElementById(id);
 // Meta do salão (D-101): percentual com uma casa, vírgula decimal.
@@ -14,7 +14,6 @@ const NOTA_META_SALAO = '<p class="body-sm text-tertiary" data-meta-salao-nota s
 const gestao = () => sessionPode('metas:definir');
 const ROTULO = { faturamento: 'Faturamento em serviços', atendimentos: 'Atendimentos', produtos: 'Venda de produtos' };
 const valor = (tipo, v) => (tipo === 'atendimentos' ? String(v) : centsToBRL(v));
-const emReais = c => (c ? (c / 100).toFixed(2).replace('.', ',') : '');
 let contexto = { mes: null, profissionalId: null };
 
 function renderMetas(lista) {
@@ -56,8 +55,8 @@ export async function atualizarMetas(mes, profissionalId) {
     renderMetas(lista);
     if (gestao()) {
       const alvo = tipo => (lista.find(m => m.tipo === tipo) || {}).alvo;
-      el('metaFaturamento').value = emReais(alvo('faturamento'));
-      el('metaProdutos').value = emReais(alvo('produtos'));
+      setMasked(el('metaFaturamento'), alvo('faturamento'), 'cents');
+      setMasked(el('metaProdutos'), alvo('produtos'), 'cents');
       el('metaAtendimentos').value = alvo('atendimentos') || '';
       el('metasForm').classList.toggle('hidden', !profissionalId);
       travarMesFechado(Boolean(r.mesFechado));
@@ -148,10 +147,10 @@ async function salvarMetas() {
   msg.textContent = '';
   if (!contexto.profissionalId) { msg.textContent = 'Escolha um profissional.'; return; }
   if (contexto.fechado) { msg.textContent = 'Mês fechado: as metas deste mês não podem mais ser alteradas.'; return; }
-  const fat = reaisParaCentavos(el('metaFaturamento').value);
+  const fat = readCents(el('metaFaturamento'));
   const atdTexto = el('metaAtendimentos').value.trim();
   const atd = atdTexto === '' ? null : Number(atdTexto);
-  const prod = reaisParaCentavos(el('metaProdutos').value);
+  const prod = readCents(el('metaProdutos'));
   if (Number.isNaN(fat)) { msg.textContent = 'Meta de faturamento inválida. Use, por exemplo, 5000,00.'; return; }
   if (Number.isNaN(prod)) { msg.textContent = 'Meta de produtos inválida. Use, por exemplo, 800,00.'; return; }
   if (atd !== null && (!Number.isInteger(atd) || atd < 0)) { msg.textContent = 'Meta de atendimentos deve ser um número inteiro.'; return; }
@@ -176,7 +175,7 @@ async function sugerirMetas() {
   const msg = el('metasSugestaoMsg');
   msg.textContent = '';
   if (!contexto.profissionalId) { msg.textContent = 'Escolha um profissional.'; return; }
-  const inc = Number(String(el('metaIncremento').value || '0').replace(',', '.'));
+  const inc = readNumber(el('metaIncremento'));
   if (!Number.isFinite(inc) || inc < 0 || inc > 100) { msg.textContent = 'Crescimento deve ficar entre 0 e 100%.'; return; }
   const botao = el('btnSugerirMetas');
   botao.disabled = true;
@@ -187,8 +186,8 @@ async function sugerirMetas() {
       msg.textContent = `Sem histórico suficiente: é preciso movimento nos 3 meses anteriores (${s ? s.mesesComMovimento : 0} de 3). Defina a meta à mão.`;
       return;
     }
-    if (s.faturamento) el('metaFaturamento').value = emReais(s.faturamento.sugerido);
-    if (s.produtos) el('metaProdutos').value = emReais(s.produtos.sugerido);
+    if (s.faturamento) setMasked(el('metaFaturamento'), s.faturamento.sugerido, 'cents');
+    if (s.produtos) setMasked(el('metaProdutos'), s.produtos.sugerido, 'cents');
     if (s.atendimentos) el('metaAtendimentos').value = s.atendimentos.sugerido;
     const partes = [s.faturamento && `serviços ${centsToBRL(s.faturamento.media)}`, s.produtos && `produtos ${centsToBRL(s.produtos.media)}`, s.atendimentos && `${s.atendimentos.media} atendimentos`].filter(Boolean);
     msg.textContent = `Média de ${r.mesesBase[0]} a ${r.mesesBase[2]}: ${partes.join(', ')}. Sugestão com +${inc}%. Ajuste se quiser e salve.`;

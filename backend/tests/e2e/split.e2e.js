@@ -41,23 +41,23 @@ const escolher = async (p, campo, texto) => { await p.fill(campo, texto); await 
   await p.click('#addSplitRowBtn');
   confere('"+ Adicionar forma" cria a terceira linha', await p.locator('.split-row').count() === 3);
   await p.selectOption('.split-row-form[data-split-idx="0"]', 'pix'); await p.fill('.split-row-input[data-split-idx="0"]', '30,50');
-  await p.selectOption('.split-row-form[data-split-idx="1"]', 'debito'); await p.fill('.split-row-input[data-split-idx="1"]', '20');
+  await p.selectOption('.split-row-form[data-split-idx="1"]', 'debito'); await p.fill('.split-row-input[data-split-idx="1"]', '2000');
   await p.selectOption('.split-row-form[data-split-idx="2"]', 'dinheiro');
   confere('restante acompanha o que foi digitado: 49,50', /49,50/.test(await p.textContent('.split-row-amount')), await p.textContent('.split-row-amount'));
   const alvos = await p.$$eval('.split-row-remove, #addSplitRowBtn, .split-row-form, .split-row-input', ns => ns.map(n => Math.round(n.getBoundingClientRect().height)));
   confere('alvos de toque das linhas ≥ 44px', alvos.every(h => h >= 44), JSON.stringify(alvos));
 
   // 3) Valores que passam do total: aviso e nada de fechar.
-  await p.fill('.split-row-input[data-split-idx="1"]', '90');
+  await p.fill('.split-row-input[data-split-idx="1"]', '9000');
   confere('soma acima do total: avisa e não deixa simular', /já cobrem o total/.test(await p.textContent('#splitDica')));
   await p.click('#btnSimular'); await p.waitForTimeout(500);
   confere('simular com soma acima do total não abre o resumo nem grava', !(await p.isVisible('#cardPreview')) && (await db('comandos')).length === 0);
-  await p.fill('.split-row-input[data-split-idx="1"]', '20');
+  await p.fill('.split-row-input[data-split-idx="1"]', '2000');
 
   // 4) Simular e fechar.
   await p.click('#btnSimular'); await p.waitForSelector('#cardPreview:not(.hidden)');
   confere('resumo: total 100,00 e taxa só do débito (0,30)', /100,00/.test(await p.textContent('#pvRecebido')) && /0,30/.test(await p.textContent('#pvTaxa')), `${await p.textContent('#pvRecebido')} | ${await p.textContent('#pvTaxa')}`);
-  confere('linhas e valores continuam na tela depois de simular', await p.locator('.split-row').count() === 3 && await p.inputValue('.split-row-input[data-split-idx="0"]') === '30,50');
+  confere('linhas e valores continuam na tela depois de simular', await p.locator('.split-row').count() === 3 && await p.inputValue('.split-row-input[data-split-idx="0"]') === 'R$ 30,50');
   await p.click('#btnFechar'); await p.waitForSelector('#cardResultado:not(.hidden)');
   const pag = (await db('comando_pagamentos')).map(x => [x.forma_code, x.valor_centavos, x.taxa_total_centavos]);
   confere('três pagamentos gravados: Pix 30,50, Débito 20,00, Dinheiro 49,50', JSON.stringify(pag) === JSON.stringify([['pix', 3050, 0], ['debito', 2000, 30], ['dinheiro', 4950, 0]]), JSON.stringify(pag));
@@ -68,7 +68,7 @@ const escolher = async (p, campo, texto) => { await p.fill(campo, texto); await 
   await escolher(p, '#coProfissional', 'Bruno'); await escolher(p, '#coServico', 'Corte'); await p.click('#btnAddItem');
   await escolher(p, '#coForma', 'Pix'); await p.click('#splitToggle');
   confere('forma única escolhida vira a primeira linha', await p.inputValue('.split-row-form[data-split-idx="0"]') === 'pix');
-  await p.fill('.split-row-input[data-split-idx="0"]', '10'); await p.selectOption('.split-row-form[data-split-idx="1"]', 'dinheiro');
+  await p.fill('.split-row-input[data-split-idx="0"]', '1000'); await p.selectOption('.split-row-form[data-split-idx="1"]', 'dinheiro');
   confere('restante: 50,00', /50,00/.test(await p.textContent('.split-row-amount')));
   await escolher(p, '#coProfissional', 'Ana'); await escolher(p, '#coServico', 'Barba'); await p.click('#btnAddItem');
   confere('adicionar item atualiza o restante: 90,00', /90,00/.test(await p.textContent('.split-row-amount')), await p.textContent('.split-row-amount'));

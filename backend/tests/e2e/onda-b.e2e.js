@@ -26,7 +26,7 @@ const preparar = async (path, body) => fetch(`${API}/api${path}`, { method: body
   await irParaGestao(p);
   await p.click('#subtabBtnComissoes'); await p.waitForTimeout(800);
   const formCargo = p.locator('form[data-novo="cargo"]');
-  await formCargo.locator('[name=nome]').fill('Barbeiro'); await formCargo.locator('[name=comissaoPct]').fill('50');
+  await formCargo.locator('[name=nome]').fill('Barbeiro'); await formCargo.locator('[name=comissaoPct]').fill('5000');
   await formCargo.locator('button').click(); await p.waitForTimeout(600);
   const ana = p.locator('[data-tipo="profissional"]', { hasText: 'Ana' });
   await ana.locator('select[data-campo="cargoId"]').selectOption({ label: 'Barbeiro (50%)' }); await p.waitForTimeout(600);
