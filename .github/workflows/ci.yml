@@ -29,8 +29,10 @@ jobs:
             backend/package-lock.json
       - run: npm ci --no-audit --no-fund
       - run: npm --prefix backend ci --no-audit --no-fund
-      # Dependências de produção sem vulnerabilidade alta ou crítica (checklist de lançamento, D-052).
+      # Dependências (produção e dev) sem vulnerabilidade alta ou crítica (D-052, D-120).
+      - run: node -e "const [M,m,p]=process.versions.node.split('.').map(Number); if(M<22||(M===22&&(m<23||(m===23&&p<5)))) process.exit(1);"
       - run: npm --prefix backend audit --omit=dev --audit-level=high
+      - run: npm --prefix backend audit --audit-level=high
       - run: npm test
 
   migrations:

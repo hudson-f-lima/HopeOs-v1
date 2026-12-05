@@ -10,7 +10,7 @@ services:
     # Conferir com `node backend/scripts/ops/doctor.js` (skill deploy-producao).
     envVars:
       - key: NODE_VERSION
-        value: 22.22.0
+        value: 22.23.5
       - key: NODE_ENV
         value: production
       - key: PORT
@@ -57,7 +57,7 @@ services:
     staticPublishPath: dist/legacy
     envVars:
       - key: NODE_VERSION
-        value: 22.22.0
+        value: 22.23.5
     pullRequestPreviewsEnabled: false
     headers:
       - path: /service-worker.js

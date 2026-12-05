@@ -70,8 +70,26 @@ const RPCS = [
 ];
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,58}[a-z0-9]$/;
 const REPO_ROOT = path.resolve(__dirname, '../../..');
+const MIN_NODE_VERSION = '22.23.5';
+
+function isNodeVersionSafe(version = process.versions.node, minVersion = MIN_NODE_VERSION) {
+  const parse = v => String(v || '').replace(/^v/i, '').split('.').slice(0, 3).map(n => parseInt(n, 10) || 0);
+  const a = parse(version);
+  const b = parse(minVersion);
+  for (let i = 0; i < 3; i++) {
+    if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+  }
+  return true;
+}
 
 function checkEnv(env, report) {
+  const nodeAtual = env.__NODE_VERSION_OVERRIDE || process.versions.node;
+  if (isNodeVersionSafe(nodeAtual, MIN_NODE_VERSION)) {
+    report.ok('runtime.node', `Node.js ${nodeAtual} (>= ${MIN_NODE_VERSION})`);
+  } else {
+    report.warn('runtime.node', `Node.js ${nodeAtual} abaixo de ${MIN_NODE_VERSION} — atualize (CVE-2026-111497 Node2Shell / Security Releases 2026)`);
+  }
+
   if (env.NODE_ENV === 'production') report.ok('env.NODE_ENV', 'production');
   else report.warn('env.NODE_ENV', `${env.NODE_ENV || '(ausente)'} — em produção use "production" (liga HSTS)`);
 
@@ -249,5 +267,5 @@ async function main(argv, processEnv) {
   return { code, stdout: `HOPE OS doctor (read-only)\n\n${report.render({ strict: opts.strict })}` };
 }
 
-module.exports = { main, runDoctor, TABLES, RPCS };
+module.exports = { main, runDoctor, TABLES, RPCS, MIN_NODE_VERSION, isNodeVersionSafe };
 if (require.main === module) runCli(main, envSecrets);
