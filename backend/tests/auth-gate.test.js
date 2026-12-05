@@ -66,22 +66,28 @@ test('06 token inválido = 401', async () => {
   assert.strictEqual(res.statusCode, 401);
 });
 
-test('07 token válido atravessa middleware', async () => {
+test('07 token legado configurado é recusado mesmo com a antiga flag ligada', async () => {
   const originalToken = env.API_ACCESS_TOKEN;
-  env.API_ACCESS_TOKEN = 'test-token';
-  const res = await request('GET', '/api/clientes', { authorization: 'Bearer test-token' });
-  // O middleware deve dar bypass e o erro seguinte será do controller ou db (ex: 200, 422, 500)
-  assert.notStrictEqual(res.statusCode, 401);
-  assert.notStrictEqual(res.statusCode, 503);
-  env.API_ACCESS_TOKEN = originalToken;
+  const originalFlag = process.env.LEGACY_TOKEN_AUTH_ENABLED;
+  process.env.LEGACY_TOKEN_AUTH_ENABLED = 'true';
+  env.API_ACCESS_TOKEN = 'antigo.segredo.jwt';
+  try {
+    const res = await request('GET', '/api/clientes', { authorization: 'Bearer antigo.segredo.jwt' });
+    assert.strictEqual(res.statusCode, 401);
+  } finally {
+    env.API_ACCESS_TOKEN = originalToken;
+    if (originalFlag === undefined) delete process.env.LEGACY_TOKEN_AUTH_ENABLED;
+    else process.env.LEGACY_TOKEN_AUTH_ENABLED = originalFlag;
+  }
 });
 
-test('08 sem API_ACCESS_TOKEN configurado = 503 fail-closed', async () => {
+test('08 token opaco desconhecido sem API_ACCESS_TOKEN configurado = 401', async () => {
   const originalToken = env.API_ACCESS_TOKEN;
   env.API_ACCESS_TOKEN = '';
-  const res = await request('GET', '/api/clientes', { authorization: 'Bearer whatever' });
-  assert.strictEqual(res.statusCode, 503);
-  env.API_ACCESS_TOKEN = originalToken;
+  try {
+    const res = await request('GET', '/api/clientes', { authorization: 'Bearer whatever' });
+    assert.strictEqual(res.statusCode, 401);
+  } finally { env.API_ACCESS_TOKEN = originalToken; }
 });
 
 test('09 rota sensível POST sem token = 401', async () => {

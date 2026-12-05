@@ -227,13 +227,13 @@ test('configuração do SDK devolve somente URL e chave publicável, mantendo fl
   }
 });
 
-test('legado é desativado por padrão em produção', () => {
+test('variável de ativação do token legado é ignorada em produção', () => {
   const childEnv = { ...process.env, NODE_ENV: 'production' };
-  delete childEnv.LEGACY_TOKEN_AUTH_ENABLED;
+  childEnv.LEGACY_TOKEN_AUTH_ENABLED = 'true';
   const config = resolve(__dirname, '../src/config/env.js');
   const result = spawnSync(process.execPath, ['-e', `process.stdout.write(String(require(${JSON.stringify(config)}).env.LEGACY_TOKEN_AUTH_ENABLED))`], {
     cwd: require('node:os').tmpdir(), env: childEnv, encoding: 'utf8'
   });
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, 'false');
+  assert.equal(result.stdout, 'undefined');
 });

@@ -1,4 +1,5 @@
 // Percurso móvel do gestor, com API real sobre o banco em memória do runner.
+const { autorizacaoAdmin } = require('./sessao-fixture');
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 
@@ -34,7 +35,7 @@ async function preparar() {
   const [servicos, profissionais, clientes] = await Promise.all(['servicos', 'profissionais', 'clientes']
     .map(async tabela => (await fetch(origem + '/__db/' + tabela)).json()));
   const post = async (path, body) => {
-    const res = await fetch(api + path, { method: 'POST', headers: { authorization: 'Bearer dev', 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const res = await fetch(api + path, { method: 'POST', headers: { authorization: await autorizacaoAdmin(origem), 'content-type': 'application/json' }, body: JSON.stringify(body) });
     assert.equal((await res.json()).ok, true, path);
   };
   await post('/formas-pagamento', { code: 'dinheiro', label: 'Dinheiro' });

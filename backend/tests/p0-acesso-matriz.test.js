@@ -37,7 +37,7 @@ const { installMemoryBackend } = require('../src/dev/memoryBackend');
 const { createAppError } = require('../src/errors');
 const { app } = require('../src/app');
 
-const E = env.DEFAULT_EMPRESA_ID; // empresa do token legado
+const E = env.DEFAULT_EMPRESA_ID; // empresa A da fixture
 const EB = 'e9000000-0000-4000-8000-0000000000b1';
 const UNIT = 'f9000000-0000-4000-8000-0000000000a1';
 const UNIT_B = 'f9000000-0000-4000-8000-0000000000b1';
@@ -496,22 +496,14 @@ test('M11 WhatsApp: só com clientes:contato (recepção sim; integração só c
   });
 });
 
-test('M12 [INCONSISTENTE] o token legado (API_ACCESS_TOKEN, sem papel) recebe financeiro e WhatsApp em /painel/resumo e abre todas as rotas da matriz; só a de usuário humano (desempenho) o recusa', async () => {
+test('M12 token legado é recusado antes da leitura de qualquer rota da matriz', async () => {
   await silenciar(async () => {
-    const r = await pedir('/painel/resumo', { token: TOKEN_LEGADO });
-    assert.strictEqual(r.status, 200);
-    assert.ok(financeiros(r.corpo).length >= 8, 'financeiro entregue a um principal sem papel');
-    assert.ok(r.raw.includes('11911110001'), 'WhatsApp entregue a um principal sem papel');
-    for (const x of ROTAS.filter(q => q.perm !== 'desempenho:ver')) {
-      const resp = await pedir(x.rota, { token: TOKEN_LEGADO });
-      assert.strictEqual(resp.status, 200, x.rota);
+    for (const rota of [...ROTAS.map(x => x.rota), `/painel/resumo?${VENENO}`]) {
+      const resp = await pedir(rota, { token: TOKEN_LEGADO });
+      assert.deepStrictEqual([resp.status, resp.corpo.error.code], [401, 'LEGACY_AUTH_DISABLED'], rota);
+      assert.ok(!resp.raw.includes('11911110001') && !resp.raw.includes('SentinelaB'), rota);
+      assert.ok(!('data' in resp.corpo), rota);
     }
-    const d = await pedir(`/desempenho/profissional?mes=${MES}&profissionalId=${PA}`, { token: TOKEN_LEGADO });
-    assert.deepStrictEqual([d.status, d.corpo.error.code], [403, 'USER_PRINCIPAL_REQUIRED']);
-    // O tenant do token legado é o do servidor: empresa_id da query não troca de empresa.
-    const veneno = await pedir(`/painel/resumo?${VENENO}`, { token: TOKEN_LEGADO });
-    assert.deepStrictEqual(veneno.corpo.data, r.corpo.data);
-    assert.ok(!veneno.raw.includes('SentinelaB'));
   });
 });
 

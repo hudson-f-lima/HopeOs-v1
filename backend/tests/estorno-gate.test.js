@@ -129,9 +129,9 @@ const parcialPomada = (key, quantidade, valor) => ({ tipo: 'parcial', idempotenc
 // ---- verificações reutilizadas pelos controles negativos ----
 async function checarRbac() {
   const body = { ...MOTIVO, tipo: 'total' }; // sem idempotencyKey: se o RBAC falhar, nada é gravado (422)
-  for (const [token, esperado] of [['h.recep.s', 'INSUFFICIENT_ROLE'], ['h.prof.s', 'INSUFFICIENT_ROLE'], [env.API_ACCESS_TOKEN, 'USER_PRINCIPAL_REQUIRED'], [INTEG_TOKEN, 'USER_PRINCIPAL_REQUIRED']]) {
+  for (const [token, esperado] of [['h.recep.s', 'INSUFFICIENT_ROLE'], ['h.prof.s', 'INSUFFICIENT_ROLE'], [env.API_ACCESS_TOKEN, 'LEGACY_AUTH_DISABLED'], [INTEG_TOKEN, 'USER_PRINCIPAL_REQUIRED']]) {
     const r = await request('POST', `/api/comandas/${CM_DEZ}/estorno`, { token, body });
-    assert.strictEqual(r.status, 403, `${esperado}: ${r.status} ${JSON.stringify(r.data)}`);
+    assert.strictEqual(r.status, token === env.API_ACCESS_TOKEN ? 401 : 403, `${esperado}: ${r.status} ${JSON.stringify(r.data)}`);
     assert.strictEqual(code(r), esperado);
   }
 }
@@ -152,7 +152,7 @@ function checarCaixaDoEstorno(fn) {
   assert.strictEqual(f.dinheiro.esperadoCentavos, -5000, 'dinheiro devolvido sai da gaveta do dia do estorno');
 }
 
-test('E01 RBAC: recepção, profissional, token legado e integração (mesmo com o scope) recebem 403; nada é gravado', async () => {
+test('E01 RBAC: recepção, profissional e integração recebem 403; token legado recebe 401; nada é gravado', async () => {
   await checarRbac();
   assert.strictEqual((db.comanda_estornos || []).length, 0);
   assert.strictEqual(ACTIONS['checkout:estornar'].userOnly, true);

@@ -8,7 +8,7 @@ const { createAppError } = require('../errors');
 const { getIdentityStore } = require('../auth/identityStore');
 const clock = require('../config/clock');
 const { calcularEstorno } = require('../engines/EstornoEngine');
-const { chaveNumeroBr } = require('../engines/ReminderEngine');
+const { resolvePublicBookingClient } = require('../growth/clientIdentityResolver');
 const { setMemoryFotoStore } = require('../services/ProfissionalFotoStorage');
 const { setMemoryLogoStore } = require('../services/EmpresaLogoStorage');
 
@@ -24,6 +24,7 @@ function installMemoryBackend(seed = {}) {
   const rows = t => (db[t] = db[t] || []);
   const match = (row, filters) => Object.entries(filters).every(([k, v]) => v === undefined || v === null || v === '' || String(row[k]) === String(v));
   const P = SupabaseRepository.prototype;
+  P.rpcMesclaClientes = require('./memoriaMesclaClientes').criarRpcMesclaClientes(db);
 
   // `campos` como no PostgREST (D-071): só as colunas pedidas voltam. Sem isto, um motor que lê uma
   // coluna esquecida no select passa nos testes com o banco em memória e erra em produção.
@@ -233,28 +234,58 @@ function installMemoryBackend(seed = {}) {
     }
     return this.insert('agendamentos', { ...agendamento, created_by: createdBy });
   };
-  // Espelho da 027 (D-063): tudo ou nada. A trava por número é o próprio laço de eventos (um
-  // processo só); o que importa aqui é não deixar cliente órfão quando o horário falha.
-  P.criarAgendamentoPublico = async function ({ numero, clienteId = null, clienteNovo, agendamento, evento }) {
-    let cli = null; let criado = false; let concorrente = false;
-    if (clienteId) {
-      cli = rows('clientes').find(c => c.id === clienteId && c.empresa_id === this.empresaId && c.ativo !== false);
-      if (!cli) throw new Error('cliente nao encontrado');
-    } else {
-      cli = rows('clientes').filter(c => c.empresa_id === this.empresaId && c.ativo !== false && chaveNumeroBr(c.whatsapp) === numero)
-        .sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')))[0] || null;
-      if (cli) concorrente = true;
-      else { cli = await this.insert('clientes', { nome: clienteNovo.nome, whatsapp: numero, ativo: true, observacoes: clienteNovo.observacoes || null, created_by: null }); criado = true; }
+  // Serializa as duas reservas públicas de uma empresa, incluindo criação de cliente,
+  // slots e evento. Falha parcial desfaz apenas as linhas criadas nesta chamada.
+  const reservasPendentes = new Map();
+  function comReservaAtomica(repo, gravar) {
+    const anterior = reservasPendentes.get(repo.empresaId) || Promise.resolve();
+    const atual = anterior.catch(() => {}).then(gravar);
+    reservasPendentes.set(repo.empresaId, atual);
+    return atual.finally(() => {
+      if (reservasPendentes.get(repo.empresaId) === atual) reservasPendentes.delete(repo.empresaId);
+    });
+  }
+
+  function desfazerReserva(clienteCriado, agendamentos) {
+    for (const ag of agendamentos) {
+      const pos = rows('agendamentos').indexOf(ag);
+      if (pos >= 0) rows('agendamentos').splice(pos, 1);
     }
-    let ag;
-    try { ag = await this.criarAgendamento({ agendamento: { ...agendamento, cliente_id: cli.id }, permitirConflito: false, ignorarId: null, createdBy: null }); }
-    catch (err) {
-      if (criado) rows('clientes').splice(rows('clientes').indexOf(cli), 1);
-      throw err;
+    const pos = rows('clientes').indexOf(clienteCriado);
+    if (pos >= 0) rows('clientes').splice(pos, 1);
+  }
+
+  function prepararCliente(repo, numero, clienteId, clienteNovo) {
+    const clientes = rows('clientes');
+    const escolha = resolvePublicBookingClient(clientes, repo.empresaId, numero, clienteNovo.nome);
+    const proposto = clientes.find(c => c.id === clienteId);
+    if (!clienteId || escolha.recusado || (proposto && proposto.id !== escolha.clienteId)) {
+      throw createAppError('HS422', 'Identidade indisponível.', 422);
     }
-    const payload = { ...(evento.payload || {}), ...(concorrente ? { dedup: 'existente_concorrente' } : {}) };
-    await this.insert('agendamento_eventos', { agendamento_id: ag.id, tipo: evento.tipo, payload, created_at: evento.created_at || new Date().toISOString() });
-    return { agendamento: ag, clienteId: cli.id, clienteCriado: criado, clienteConcorrente: concorrente };
+    const criado = !escolha.existente;
+    const cli = criado ? insert.call(repo, 'clientes', {
+      id: clienteId, nome: clienteNovo.nome, whatsapp: numero, ativo: true,
+      shared_phone_family: escolha.ativos.length > 0,
+      observacoes: clienteNovo.observacoes || null, created_by: null
+    }) : escolha.ativos.find(c => c.id === escolha.clienteId);
+    return { cli, criado, concorrente: !criado && cli.id !== clienteId, familia: criado ? escolha.ativos : [] };
+  }
+
+  P.criarAgendamentoPublico = async function ({ numero, clienteId, clienteNovo, agendamento, evento }) {
+    return comReservaAtomica(this, async () => {
+      const { cli, criado, concorrente, familia } = prepararCliente(this, numero, clienteId, clienteNovo);
+      let ag;
+      try {
+        ag = await this.criarAgendamento({ agendamento: { ...agendamento, cliente_id: cli.id }, permitirConflito: false, ignorarId: null, createdBy: null });
+        const payload = { ...(evento.payload || {}), ...(concorrente ? { dedup: 'existente_concorrente' } : {}) };
+        await this.insert('agendamento_eventos', { agendamento_id: ag.id, tipo: evento.tipo, payload, created_at: evento.created_at || new Date().toISOString() });
+      } catch (err) {
+        desfazerReserva(criado ? cli : null, ag ? [ag] : []);
+        throw err;
+      }
+      for (const titular of familia) titular.shared_phone_family = true;
+      return { agendamento: ag, clienteId: cli.id, clienteCriado: criado, clienteConcorrente: concorrente };
+    });
   };
   P.remarcarAgendamento = async function ({ originalId, deStatus, agendamento, permitirConflito = false, createdBy = null }) {
     const orig = rows('agendamentos').find(a => a.id === originalId && a.empresa_id === this.empresaId);
@@ -294,35 +325,34 @@ function installMemoryBackend(seed = {}) {
     });
   };
   P.criarAtendimentoPublico = async function ({ numero, clienteId = null, clienteNovo, data: dataDia, etapas, dispVersao = null, evento }) {
-    if (!Array.isArray(etapas) || etapas.length < 1 || etapas.length > 4) throw new Error('visita publica deve ter de 1 a 4 etapas');
-    if (dispVersao !== null && dispVersao !== undefined && Number(dispVersao) !== versaoDisp(this.empresaId)) {
-      throw createAppError('ESCALA_MUDOU', 'A escala mudou enquanto o horário era gravado. Nada ficou reservado: escolha outro horário.', 409);
-    }
-    validarConflitoGrupo(this.empresaId, dataDia, etapas);
-    let cli = null; let criado = false; let concorrente = false;
-    if (clienteId) {
-      cli = rows('clientes').find(c => c.id === clienteId && c.empresa_id === this.empresaId && c.ativo !== false);
-      if (!cli) throw new Error('cliente nao encontrado');
-    } else {
-      cli = rows('clientes').filter(c => c.empresa_id === this.empresaId && c.ativo !== false && chaveNumeroBr(c.whatsapp) === numero)
-        .sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')))[0] || null;
-      if (cli) concorrente = true;
-      else { cli = await this.insert('clientes', { nome: clienteNovo.nome, whatsapp: numero, ativo: true, observacoes: clienteNovo.observacoes || null, created_by: null }); criado = true; }
-    }
-    const grupoId = randomUUID();
-    const agendamentos = [];
-    for (const [i, e] of etapas.entries()) {
-      agendamentos.push(await this.insert('agendamentos', {
-        cliente_id: cli.id, profissional_id: e.profissional_id, servico_id: e.servico_id,
-        data: dataDia, horario: e.horario, duracao_min: Number(e.duracao_min),
-        valor_centavos: Number(e.valor_centavos) || 0, status: 'agendado',
-        grupo_id: grupoId, grupo_seq: i + 1, created_by: null
-      }));
-    }
-    const primeiro = agendamentos[0];
-    const payload = { ...(evento.payload || {}), ...(concorrente ? { dedup: 'existente_concorrente' } : {}), grupo_id: grupoId, etapas_count: etapas.length };
-    await this.insert('agendamento_eventos', { agendamento_id: primeiro.id, tipo: evento.tipo, payload, created_at: evento.created_at || new Date().toISOString() });
-    return { grupoId, primeiroAgendamentoId: primeiro.id, agendamentos, clienteId: cli.id, clienteCriado: criado, clienteConcorrente: concorrente };
+    return comReservaAtomica(this, async () => {
+      if (!Array.isArray(etapas) || etapas.length < 1 || etapas.length > 4) throw new Error('visita publica deve ter de 1 a 4 etapas');
+      if (dispVersao !== null && dispVersao !== undefined && Number(dispVersao) !== versaoDisp(this.empresaId)) {
+        throw createAppError('ESCALA_MUDOU', 'A escala mudou enquanto o horário era gravado. Nada ficou reservado: escolha outro horário.', 409);
+      }
+      validarConflitoGrupo(this.empresaId, dataDia, etapas);
+      const { cli, criado, concorrente, familia } = prepararCliente(this, numero, clienteId, clienteNovo);
+      const grupoId = randomUUID();
+      const agendamentos = [];
+      try {
+        for (const [i, e] of etapas.entries()) {
+          agendamentos.push(await this.insert('agendamentos', {
+            cliente_id: cli.id, profissional_id: e.profissional_id, servico_id: e.servico_id,
+            data: dataDia, horario: e.horario, duracao_min: Number(e.duracao_min),
+            valor_centavos: Number(e.valor_centavos) || 0, status: 'agendado',
+            grupo_id: grupoId, grupo_seq: i + 1, created_by: null
+          }));
+        }
+        const primeiro = agendamentos[0];
+        const payload = { ...(evento.payload || {}), ...(concorrente ? { dedup: 'existente_concorrente' } : {}), grupo_id: grupoId, etapas_count: etapas.length };
+        await this.insert('agendamento_eventos', { agendamento_id: primeiro.id, tipo: evento.tipo, payload, created_at: evento.created_at || new Date().toISOString() });
+      } catch (err) {
+        desfazerReserva(criado ? cli : null, agendamentos);
+        throw err;
+      }
+      for (const titular of familia) titular.shared_phone_family = true;
+      return { grupoId, primeiroAgendamentoId: agendamentos[0].id, agendamentos, clienteId: cli.id, clienteCriado: criado, clienteConcorrente: concorrente };
+    });
   };
   P.atualizarStatusGrupo = async function ({ grupoId, deStatus, paraStatus, updatedBy = null }) {
     if (!['confirmado', 'cancelado'].includes(paraStatus)) throw new Error('status de destino invalido');

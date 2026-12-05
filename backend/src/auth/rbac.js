@@ -1,6 +1,5 @@
 // Matriz de autorização da ADR-005. Uma ação por grupo de rotas.
-// principal user → role da membership; integration → scope com o mesmo nome;
-// legacy (API_ACCESS_TOKEN, transição) → tudo menos administração.
+// principal user → papel da membership; integration → scope com o mesmo nome.
 const { createAppError } = require('../errors');
 const { permissao, alcance } = require('./permissoes');
 
@@ -46,14 +45,10 @@ function forbidden(code, message, details) {
 }
 
 // Permissão fina (D-032): o papel dá o padrão, a permissão individual acrescenta.
-// Token legado e integração continuam pela ação ampla de origem (perm.acao).
+// Integrações continuam pela ação ampla de origem (perm.acao).
 function authorizePermissao(auth, perm) {
   const rule = ACTIONS[perm.acao];
   if (!auth) throw createAppError('UNAUTHENTICATED', 'Credencial ausente ou invalida.', 401);
-  if (auth.principal_type === 'legacy') {
-    if (rule.userOnly) throw forbidden('USER_PRINCIPAL_REQUIRED', 'Ação exige login de usuário administrador.');
-    return { own: false, profissionalId: null };
-  }
   if (auth.principal_type === 'integration') {
     if (rule.userOnly) throw forbidden('USER_PRINCIPAL_REQUIRED', 'Integrações não executam ações administrativas.');
     if (!auth.scopes.includes(perm.acao) && !auth.scopes.includes(perm.codigo)) throw forbidden('INSUFFICIENT_SCOPE', `Scope necessário: ${perm.acao}`, { scope: perm.acao });
@@ -77,10 +72,6 @@ function authorizeAuth(auth, action) {
   if (!rule) throw new Error(`Ação RBAC desconhecida: ${action}`);
   if (!auth) throw createAppError('UNAUTHENTICATED', 'Credencial ausente ou invalida.', 401);
 
-  if (auth.principal_type === 'legacy') {
-    if (rule.userOnly) throw forbidden('USER_PRINCIPAL_REQUIRED', 'Ação exige login de usuário administrador.');
-    return { own: false, profissionalId: null };
-  }
   if (auth.principal_type === 'integration') {
     if (rule.userOnly) throw forbidden('USER_PRINCIPAL_REQUIRED', 'Integrações não executam ações administrativas.');
     if (!auth.scopes.includes(action)) throw forbidden('INSUFFICIENT_SCOPE', `Scope necessário: ${action}`, { scope: action });

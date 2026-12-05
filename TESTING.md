@@ -41,7 +41,7 @@ Em ambiente Cloud com proxy, o cliente de rede do Playwright e o Chromium precis
 
 ## Integração tenant
 
-`npm run test:integration` roda unicamente `test:tenant-boundary` do backend. Prepare um **Supabase local, isolado e descartável** com schema e dados sintéticos para a empresa de teste. Configure `KORTEX_TEST_DB_DISPOSABLE=true`, `SUPABASE_URL` HTTP(S) loopback (`localhost`, `127.0.0.1` ou `[::1]`), `SUPABASE_SECRET_KEY` ou `SUPABASE_SERVICE_ROLE_KEY`, `API_ACCESS_TOKEN` e a empresa local correspondente a `DEFAULT_EMPRESA_ID`. O gate escreve dados. Use credenciais exclusivas dessa instância e autorização de escrita nesse ambiente.
+`npm run test:integration` roda unicamente `test:tenant-boundary` do backend. Prepare um **Supabase local, isolado e descartável** com schema e dados sintéticos para a empresa de teste. Configure `KORTEX_TEST_DB_DISPOSABLE=true`, `SUPABASE_URL` HTTP(S) loopback (`localhost`, `127.0.0.1` ou `[::1]`), `SUPABASE_SECRET_KEY` ou `SUPABASE_SERVICE_ROLE_KEY`, um JWT de usuário local vigente em `KORTEX_TEST_USER_JWT` e o UUID da empresa sintética em `KORTEX_TEST_EMPRESA_ID`. O usuário da fixture deve ter membership ativa de admin nessa empresa. O gate escreve dados. Use credenciais exclusivas dessa instância e autorização de escrita nesse ambiente.
 
 O runner rejeita URLs fora de loopback e força o token legado apenas para esse gate. A validação do guard local e a cobertura offline não constituem uma execução tenant contra Supabase. O resultado da integração pertence ao [estado canônico](docs/PROJECT_STATE.md#m26-handoff).
 

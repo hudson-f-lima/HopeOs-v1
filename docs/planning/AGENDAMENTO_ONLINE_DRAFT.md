@@ -134,76 +134,12 @@ Pré-requisito: produção publicada (prioridade 1 da auditoria). Sem backend no
 8. `no_show` de agendamento online **não confirmado** conta na régua de faltas?
 9. O cancelamento pelo próprio cliente (link com token) entra no V1 ou fica para a fase 2?
 
-## Onda 01 — 036_identidade_crm_canonico (DRAFT ONLY)
+## Onda 01 — identidade familiar (D-121, DRAFT ONLY)
 
-Proposta para assinatura do Owner. Conferir o identificador antes de registrar a decisão: o PR #134 já propõe D-120 para AppSec. O campo de entrada `full_name` corresponde a `public.clientes.nome`. O banco usa `empresa_id`, `unidade_id` e `public.chave_numero_br(whatsapp)`. A 035 trata da identidade visual de empresas e unidades.
+O rascunho 037 inclui a resolução de identidade e o agendamento na mesma transação, para uma reserva individual ou uma visita multisserviço. As RPCs 027 e 031 escolhem o cliente ativo mais antigo pelo telefone quando recebem ID nulo. O índice da 027 é **não único** e essas RPCs não fazem upsert de clientes. Os novos adaptadores resolvem a identidade sob a mesma trava e passam o ID explicitamente. A comanda, o preço cheio e os lançamentos em centavos mantêm seus registros originais em mesclas e reversões (D-013). [SQL proposto](sql-drafts/037_identidade_crm_canonico.sql)
 
-### Migration proposta
+O índice de nome usa `clientes.nome`, o campo físico correspondente a `full_name`. A chave de telefone vem de `chave_numero_br(whatsapp)`. Antes da promoção, identificar os grupos preexistentes com o mesmo telefone e aprovar a classificação dos perfis compartilhados. O backfill marca apenas os cadastros que compartilham um telefone na mesma empresa, inclusive quando inativos. Não mescla nem reatribui histórico. Antes de assinar, o Owner deve conferir a numeração física, a reserva D-120 do PR #134, os privilégios do schema de extensões, a paridade do escore de nomes e a retenção da auditoria.
 
-```sql
-begin;
-create extension if not exists pg_trgm;
-alter table public.unidades add constraint unidades_empresa_id_id_036 unique (empresa_id, id);
-alter table public.clientes
-  add constraint clientes_empresa_id_id_036 unique (empresa_id, id),
-  add column shared_phone_family boolean not null default false,
-  add column merged_into_client_id uuid,
-  add column name_phonetic_key text,
-  add constraint clientes_destino_empresa_036 foreign key (empresa_id, merged_into_client_id)
-    references public.clientes (empresa_id, id),
-  add constraint clientes_destino_distinto_036 check (merged_into_client_id <> id);
-create index clientes_nome_trgm_036 on public.clientes using gin (nome gin_trgm_ops);
+O rollback deve preservar históricos, a extensão e o índice de busca da 027. Só considerar a remoção de colunas, índices, funções e tabela em banco descartável após provar a ausência de apontamentos, marcações familiares, chaves fonéticas e eventos de mescla.
 
-create table public.client_merge_audit (
-  id uuid primary key default gen_random_uuid(),
-  empresa_id uuid not null references public.empresas(id),
-  unidade_id uuid not null,
-  source_client_id uuid not null,
-  target_client_id uuid not null,
-  match_trigger text not null,
-  similarity_score real check (similarity_score between 0 and 1),
-  snapshot_before_json jsonb not null,
-  undone_at timestamptz,
-  created_at timestamptz not null default now(),
-  check (source_client_id <> target_client_id),
-  foreign key (empresa_id, unidade_id) references public.unidades (empresa_id, id),
-  foreign key (empresa_id, source_client_id) references public.clientes (empresa_id, id),
-  foreign key (empresa_id, target_client_id) references public.clientes (empresa_id, id)
-);
-alter table public.client_merge_audit enable row level security;
-revoke all on public.client_merge_audit from public, anon, authenticated;
-create policy leitura_gestor_empresa on public.client_merge_audit for select to authenticated
-  using (exists (select 1 from public.empresa_memberships m
-                 where m.empresa_id = client_merge_audit.empresa_id
-                   and m.user_id = auth.uid() and m.status = 'ativo' and m.role in ('admin','gestor')));
-commit;
-```
-
-A leitura dos snapshots continua pelo backend com RBAC. A política não concede privilégios de tabela. Nas escritas com service_role, derive a empresa no servidor. Verifique o schema da extensão antes de qualificar a classe de operadores no ambiente alvo.
-
-### Compatibilidade e aceite antes de ativar
-
-A RPC individual da 027 volta a escolher o cliente pelo telefone dentro da trava transacional. A 031 também atende o booking multisserviço. Evoluir ambos os caminhos e o backend em memória em conjunto. Resolver identidade dentro da transação, inclusive sob concorrência. Um ID reaproveitado precisa vir de vínculo autenticado do servidor e pertencer a cliente ativo da empresa. Filtrar por empresa e telefone antes de calcular similaridade de nome. Testar o limiar inclusivo 0,72, empate de candidatos, duas pessoas da mesma família, titular inativo e duas empresas com o mesmo telefone. A marca de telefone familiar descreve compartilhamento, sem autorizar leitura das reservas do titular. Histórico de agendamentos e comandas mantém seus IDs originais (D-013). Validar reversão da associação por evento auditável e proteção contra ciclos. Decidir com o Owner o tratamento de homônimos e a política de retenção do snapshot.
-
-### Rollback proposto para banco descartável
-
-Abortar se a funcionalidade já produziu dados. Preservar a extensão compartilhada.
-
-```sql
-begin;
-lock table public.clientes, public.client_merge_audit in access exclusive mode;
-do $$ begin
-  if exists (select from public.client_merge_audit)
-     or exists (select from public.clientes where shared_phone_family
-                or merged_into_client_id is not null or name_phonetic_key is not null) then
-    raise exception 'Rollback bloqueado: existem dados de identidade ou auditoria';
-  end if;
-end $$;
-drop table public.client_merge_audit;
-drop index public.clientes_nome_trgm_036;
-alter table public.clientes drop constraint clientes_destino_empresa_036,
-  drop constraint clientes_destino_distinto_036, drop constraint clientes_empresa_id_id_036,
-  drop column merged_into_client_id, drop column shared_phone_family, drop column name_phonetic_key;
-alter table public.unidades drop constraint unidades_empresa_id_id_036;
-commit;
-```
+Enquanto a 037 aguarda autorização, as RPCs 027/031 só podem receber IDs existentes já resolvidos. A API desta branch retorna 503 quando precisa criar um cliente em um banco com apenas as migrations 001–035. A liberação do backend para agendamentos de novos clientes depende da instalação autorizada dos adaptadores transacionais.

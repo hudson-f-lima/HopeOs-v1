@@ -4,6 +4,7 @@
 // vínculo integral → gerenciamento (confirmar, remarcar, cancelar + rebooking) →
 // novo dispositivo (contexto limpo sem storage/link) → recuperação integral de próximos e histórico.
 // Sob CSP estrita do render.yaml + <meta>, zero erros de console, zero overflow horizontal em 390px.
+const { autorizacaoAdmin } = require('./sessao-fixture');
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 
@@ -32,7 +33,7 @@ async function prepararPagina(ctx) {
 
 (async () => {
   // Garante 2 serviços ativos (Corte + Barba) e limite amplo de reservas futuras no seed
-  const h = { authorization: 'Bearer dev', 'content-type': 'application/json' };
+  const h = { authorization: await autorizacaoAdmin(API), 'content-type': 'application/json' };
   const servs = (await (await fetch(`${API}/api/servicos`, { headers: h })).json()).data;
   const profs = (await (await fetch(`${API}/api/profissionais`, { headers: h })).json()).data;
   assert.ok(servs.length >= 1 && profs.length >= 1, 'seed base presente');

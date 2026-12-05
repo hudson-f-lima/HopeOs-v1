@@ -6,12 +6,13 @@
 //   4) com a justificativa, fecha e vê "Conferido: diferença" de −5,00 (esperado 50,00, contado 45,00);
 //   5) o admin vê o alerta em "Precisa de você" com quem fechou, o valor e a justificativa, e vê o esperado no caixa.
 // Uso: node backend/tests/e2e/run-all.js caixa-cego
+const { autorizacaoAdmin } = require('./sessao-fixture');
 const { chromium } = require('playwright');
 const { abrirFolha } = require('./navegacao');
 const API = 'http://127.0.0.1:3399';
 const APP = `http://127.0.0.1:5599/index.html?apiBase=${API}/api`;
 const db = async t => (await fetch(`${API}/__db/${t}`)).json();
-const legado = (path, body) => fetch(`${API}/api${path}`, { method: 'POST', headers: { authorization: 'Bearer dev', 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
+const preparar = async (path, body) => fetch(`${API}/api${path}`, { method: 'POST', headers: { authorization: await autorizacaoAdmin(API), 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
 const falhas = [];
 const confere = (rotulo, ok, detalhe = '') => { console.log(`${ok ? 'OK ' : 'FALHOU'} ${rotulo}${detalhe ? ' | ' + detalhe : ''}`); if (!ok) falhas.push(rotulo); };
 const hoje = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
@@ -35,9 +36,9 @@ async function entrar(b, email) {
 }
 
 (async () => {
-  await legado('/formas-pagamento', { code: 'dinheiro', label: 'Dinheiro' });
+  await preparar('/formas-pagamento', { code: 'dinheiro', label: 'Dinheiro' });
   const barba = (await db('servicos')).find(s => s.nome === 'Barba'); const ana = (await db('profissionais')).find(p => p.nome === 'Ana');
-  const c1 = await legado('/checkout/close', { data: hoje, idempotencyKey: 'e2e-cego-1', itens: [{ tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }], payments: [{ formaCode: 'dinheiro', valorCentavos: 5000 }], gorjetaCentavos: 1000 });
+  const c1 = await preparar('/checkout/close', { data: hoje, idempotencyKey: 'e2e-cego-1', itens: [{ tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }], payments: [{ formaCode: 'dinheiro', valorCentavos: 5000 }], gorjetaCentavos: 1000 });
   confere('comanda de preparo (50,00 em dinheiro)', c1.ok === true, JSON.stringify(c1.error || ''));
 
   const b = await chromium.launch();

@@ -16,7 +16,7 @@ const { registrarEventoAgenda } = require('./AgendaEventosService');
 const { validarAssinatura } = require('../notifications/lembretes');
 const { criarCanalPush } = require('../notifications/canais');
 const { getAuthProvider } = require('../auth/provider');
-const { chaveNumero, clientesDoNumero } = require('../growth/clientIdentityResolver');
+const { chaveNumero, resolvePublicBookingClient } = require('../growth/clientIdentityResolver');
 
 function extrairBearerOpcional(req) {
   const h = String((req && req.headers && req.headers.authorization) || '').trim();
@@ -228,7 +228,7 @@ function ipTruncado(ip) {
 
 // ---------------------------------------------------------------------------
 // Rate limit em memória (mesmo módulo do login, security/rateLimit.js). PARCIAL: zera
-// no restart e não é compartilhado entre instâncias. IPv4 por /24 e IPv6 por /64, e teto
+// no restart e não é compartilhado entre instâncias. IPv4 por /32 e IPv6 por /64, e teto
 // de memória sem "zerar tudo" (Red Team 2026-11, RT-01; produção 2026-11-16, RTP-01).
 const tentativas = criarLimitador();
 const excedeu = (chave, max, janelaMs) => tentativas.excedeu(chave, max, janelaMs);
@@ -660,12 +660,12 @@ async function gravar(repo, cat, ctx) {
   const hoje = await repo.contarDesde('agendamento_eventos', { empresa_id: repo.empresaId, tipo: TIPO_EVENTO }, 'created_at', inicioDoDia);
   if (hoje >= num(env.PUBLIC_BOOKING_TETO_DIARIO, 50)) throw agendamentoOnlineRecusado();
 
-  const { algum, ativos } = clientesDoNumero(await repo.list('clientes', { empresa_id: repo.empresaId }), entrada.whatsapp);
-  if (algum && !ativos.length) throw agendamentoOnlineRecusado(); // só cadastro inativo: o salão decide
-  let cliente = ativos[0] || null;
-  const dedup = !cliente ? 'novo' : ativos.length > 1 ? 'ambiguo' : 'existente';
+  const clientes = await repo.list('clientes', { empresa_id: repo.empresaId });
+  const { ativos, clienteId, existente, dedup, recusado } =
+    resolvePublicBookingClient(clientes, repo.empresaId, entrada.whatsapp, entrada.nome);
+  if (recusado) throw agendamentoOnlineRecusado();
   let regua = 'ok';
-  if (cliente) {
+  if (ativos.length) {
     // Todos os cadastros ativos do número contam (RT-03): com dois cadastros, olhar só
     // o mais antigo deixava o outro furar o limite de futuros e a régua.
     const historico = (await Promise.all(ativos.map(c => repo.list('agendamentos', { empresa_id: repo.empresaId, cliente_id: c.id })))).flat();
@@ -706,31 +706,18 @@ async function gravar(repo, cat, ctx) {
   // Conflito ou escala mudada: a mesma resposta neutra de antes (o cliente escolhe outro horário).
   const ocupado = err => { if (err && (err.code === 'SCHEDULE_CONFLICT' || err.statusCode === 409)) throw horarioOcupado(); throw err; };
 
-  // 027 (D-063): cliente, horário e evento numa transação, sob trava por salão + número que vale
-  // entre instâncias. Se outro pedido do mesmo número criou o cliente depois da leitura acima, o
-  // banco usa esse cliente (o evento registra "existente_concorrente").
   let viaBanco;
   try {
     viaBanco = await repo.criarAgendamentoPublico({
-      numero: entrada.whatsapp, clienteId: cliente ? cliente.id : null, clienteNovo,
+      numero: entrada.whatsapp, clienteId, existente, clienteNovo,
       agendamento: dadosAgendamento, evento: { tipo: TIPO_EVENTO, created_at: agoraIso, payload: payloadEvento }
     });
-  } catch (err) { ocupado(err); }
-  if (viaBanco) return viaBanco.agendamento;
-
-  // Banco sem a 027 (janela do deploy ou rollback): caminho anterior, em passos separados.
-  if (!cliente) cliente = await repo.insert('clientes', { nome: clienteNovo.nome, whatsapp: entrada.whatsapp, ativo: true, observacoes: clienteNovo.observacoes, created_by: null });
-  let agendamento;
-  try {
-    agendamento = await repo.criarAgendamento({ agendamento: { ...dadosAgendamento, cliente_id: cliente.id }, permitirConflito: false, createdBy: null });
-  } catch (err) { ocupado(err); }
-  try {
-    await repo.insert('agendamento_eventos', { agendamento_id: agendamento.id, tipo: TIPO_EVENTO, created_at: agoraIso, payload: payloadEvento });
   } catch (err) {
-    // O agendamento já existe (e é o que importa ao cliente); o evento é auditoria.
-    console.error('[agendar] evento de origem não gravado:', erroParaLog(err));
+    if (err?.code === 'HS422') throw agendamentoOnlineRecusado();
+    ocupado(err);
   }
-  return agendamento;
+  if (!viaBanco) throw erroPublico('INDISPONIVEL_AGORA', 503, 'Agendamento indisponível no momento.');
+  return viaBanco.agendamento;
 }
 
 // Gravação atômica de visita multisserviço (031, D-115): falha fechada se a 031 não estiver no banco.
@@ -742,12 +729,12 @@ async function gravarGrupo(repo, cat, ctx) {
   const hoje = await repo.contarDesde('agendamento_eventos', { empresa_id: repo.empresaId, tipo: TIPO_EVENTO }, 'created_at', inicioDoDia);
   if (hoje >= num(env.PUBLIC_BOOKING_TETO_DIARIO, 50)) throw agendamentoOnlineRecusado();
 
-  const { algum, ativos } = clientesDoNumero(await repo.list('clientes', { empresa_id: repo.empresaId }), entrada.whatsapp);
-  if (algum && !ativos.length) throw agendamentoOnlineRecusado();
-  const cliente = ativos[0] || null;
-  const dedup = !cliente ? 'novo' : ativos.length > 1 ? 'ambiguo' : 'existente';
+  const clientes = await repo.list('clientes', { empresa_id: repo.empresaId });
+  const { ativos, clienteId, existente, dedup, recusado } =
+    resolvePublicBookingClient(clientes, repo.empresaId, entrada.whatsapp, entrada.nome);
+  if (recusado) throw agendamentoOnlineRecusado();
   let regua = 'ok';
-  if (cliente) {
+  if (ativos.length) {
     const historico = (await Promise.all(ativos.map(c => repo.list('agendamentos', { empresa_id: repo.empresaId, cliente_id: c.id })))).flat();
     if (visitasFuturasIds(historico, lim).length >= cat.cfg.maxFuturos) throw agendamentoOnlineRecusado();
     for (const e of etapasCalculadas) {
@@ -784,7 +771,7 @@ async function gravarGrupo(repo, cat, ctx) {
   try {
     viaBanco = await repo.criarAtendimentoPublico({
       numero: entrada.whatsapp,
-      clienteId: cliente ? cliente.id : null,
+      clienteId, existente,
       clienteNovo,
       data: entrada.data,
       etapas: etapasBanco,
@@ -792,6 +779,7 @@ async function gravarGrupo(repo, cat, ctx) {
       evento: { tipo: TIPO_EVENTO, created_at: agoraIso, payload: payloadEvento }
     });
   } catch (err) {
+    if (err?.code === 'HS422') throw agendamentoOnlineRecusado();
     if (err && (err.code === 'SCHEDULE_CONFLICT' || err.code === 'ESCALA_MUDOU' || err.statusCode === 409)) throw horarioOcupado();
     throw err;
   }

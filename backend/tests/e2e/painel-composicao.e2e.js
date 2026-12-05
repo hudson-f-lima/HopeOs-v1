@@ -1,10 +1,11 @@
 // E2E do Painel, D-091 parte 2 (tela): barra segmentada assinatura / avulso / produtos no cartão Dinheiro e na
 // folha, ranking da equipe com o ticket médio contra o alvo, e "N no alvo de M" no cartão Equipe.
-// Dados reais do dev-memory-api (checkouts com Bearer dev, assinatura paga pela API e dois meses de histórico) e,
+// Dados reais do dev-memory-api (checkouts com sessão de administrador, assinatura paga pela API e dois meses de histórico) e,
 // para os casos que o seed não alcança (as 4 faixas, alvo sem base, total zero, nome com HTML), a mesma rota
 // respondida com números controlados. A recepção não pode chamar /cockpit/composicao.
 // Controle negativo: o mesmo conferidor de proporção reprova quando a barra não segue os valores da rota.
 // Uso: node backend/tests/e2e/run-all.js painel-composicao   (E2E_SHOT_DIR=pasta guarda as capturas)
+const { autorizacaoAdmin } = require('./sessao-fixture');
 const path = require('path');
 const { chromium } = require('playwright');
 const { abrirFolha, fecharFolhas } = require('./navegacao');
@@ -15,7 +16,7 @@ let falhas = 0;
 const confere = (nome, ok, extra = '') => { console.log(`${ok ? 'ok ' : 'FALHOU'} ${nome}${extra ? ' — ' + extra : ''}`); if (!ok) falhas++; };
 const db = async t => (await fetch(`${API}/__db/${t}`)).json();
 const semear = (t, linhas) => fetch(`${API}/__db/${t}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(linhas) }).then(r => r.json());
-const legado = (p, body) => fetch(`${API}/api${p}`, { method: 'POST', headers: { authorization: 'Bearer dev', 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
+const preparar = async (p, body) => fetch(`${API}/api${p}`, { method: 'POST', headers: { authorization: await autorizacaoAdmin(API), 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
 const hojeSP = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 const mesTxt = m => `${MESES[Number(m.slice(5, 7)) - 1]} de ${m.slice(0, 4)}`;
@@ -63,10 +64,10 @@ const rotaCom = mutar => async route => {
   const servicos = await db('servicos'); const profs = await db('profissionais');
   const corte = servicos.find(s => s.nome === 'Corte'); const barba = servicos.find(s => s.nome === 'Barba');
   const ana = profs.find(x => x.nome === 'Ana'); const bruno = profs.find(x => x.nome === 'Bruno');
-  const pomada = await legado('/produtos', { nome: 'Pomada', custoCentavos: 1000, precoVendaCentavos: 3000, estoqueInicial: 10 });
-  const c1 = await legado('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-comp-1', itens: [{ tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }], payments: [{ formaCode: 'pix', valorCentavos: 4000 }] });
-  const c2 = await legado('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-comp-2', itens: [{ tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }, { tipo: 'produto', produtoId: pomada.data.id, quantidade: 1, profissionalId: ana.id }], payments: [{ formaCode: 'pix', valorCentavos: 7000 }] });
-  const c3 = await legado('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-comp-3', itens: [{ tipo: 'servico', servicoId: corte.id, profissionalId: bruno.id }, { tipo: 'produto', produtoId: pomada.data.id, quantidade: 1, profissionalId: bruno.id }], payments: [{ formaCode: 'pix', valorCentavos: 9000 }] });
+  const pomada = await preparar('/produtos', { nome: 'Pomada', custoCentavos: 1000, precoVendaCentavos: 3000, estoqueInicial: 10 });
+  const c1 = await preparar('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-comp-1', itens: [{ tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }], payments: [{ formaCode: 'pix', valorCentavos: 4000 }] });
+  const c2 = await preparar('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-comp-2', itens: [{ tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }, { tipo: 'produto', produtoId: pomada.data.id, quantidade: 1, profissionalId: ana.id }], payments: [{ formaCode: 'pix', valorCentavos: 7000 }] });
+  const c3 = await preparar('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-comp-3', itens: [{ tipo: 'servico', servicoId: corte.id, profissionalId: bruno.id }, { tipo: 'produto', produtoId: pomada.data.id, quantidade: 1, profissionalId: bruno.id }], payments: [{ formaCode: 'pix', valorCentavos: 9000 }] });
   confere('preparo: 3 comandas fechadas hoje', c1.ok && c2.ok && c3.ok, JSON.stringify([c1.error, c2.error, c3.error]));
   const sessao = await (await fetch(`${API}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'admin@dev.local', password: 'dev12345' }) })).json();
   const token = sessao.data.access_token || sessao.data.session.access_token;

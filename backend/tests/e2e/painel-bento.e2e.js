@@ -3,6 +3,7 @@
 // cartão; a recepção não vê Dinheiro, Equipe nem Simulador. Controle negativo: com o cartão sem folha
 // válida, a mesma checagem reprova ("a folha não abriu"), e um cartão escondido não abre por script.
 // Uso: node backend/tests/e2e/run-all.js painel-bento   (E2E_SHOT_DIR=pasta guarda as capturas)
+const { autorizacaoAdmin } = require('./sessao-fixture');
 const path = require('path');
 const { chromium } = require('playwright');
 const { abrirFolha, fecharFolhas } = require('./navegacao');
@@ -12,7 +13,7 @@ const SHOTS = process.env.E2E_SHOT_DIR;
 let falhas = 0;
 const confere = (nome, ok, extra = '') => { console.log(`${ok ? 'ok ' : 'FALHOU'} ${nome}${extra ? ' — ' + extra : ''}`); if (!ok) falhas++; };
 const db = async t => (await fetch(`${API}/__db/${t}`)).json();
-const legado = (p, body) => fetch(`${API}/api${p}`, { method: 'POST', headers: { authorization: 'Bearer dev', 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
+const preparar = async (p, body) => fetch(`${API}/api${p}`, { method: 'POST', headers: { authorization: await autorizacaoAdmin(API), 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
 const hojeSP = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const ORDEM = ['bentoPrecisa', 'bentoDinheiro', 'bentoCaixa', 'bentoAgenda', 'bentoClientes', 'bentoEquipe', 'bentoComandas', 'bentoSimulador'];
 const digitos = t => String(t).replace(/\D/g, '');
@@ -34,9 +35,9 @@ const foco = p => p.evaluate(() => document.activeElement && document.activeElem
 
 (async () => {
   // Uma comanda hoje: Dinheiro e Caixa passam a ter número.
-  await legado('/formas-pagamento', { code: 'dinheiro', label: 'Dinheiro' });
+  await preparar('/formas-pagamento', { code: 'dinheiro', label: 'Dinheiro' });
   const barba = (await db('servicos')).find(x => x.nome === 'Barba'); const ana = (await db('profissionais')).find(x => x.nome === 'Ana');
-  const c = await legado('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-bento-1', itens: [{ tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }], payments: [{ formaCode: 'dinheiro', valorCentavos: 4000 }] });
+  const c = await preparar('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-bento-1', itens: [{ tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }], payments: [{ formaCode: 'dinheiro', valorCentavos: 4000 }] });
   confere('preparo: comanda fechada', c.ok === true, JSON.stringify(c.error || ''));
 
   const b = await chromium.launch();

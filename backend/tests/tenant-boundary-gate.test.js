@@ -1,44 +1,33 @@
 const assert = require('assert');
 const http = require('http');
-const { app } = require('../src/app');
-const { env } = require('../src/config/env');
-const { requireAuth } = require('../src/middleware/auth');
+const { randomUUID } = require('node:crypto');
+const empresaId = process.env.KORTEX_TEST_EMPRESA_ID;
 
 const tests = [];
 function test(name, fn) { tests.push({ name, fn }); }
 
 test('01 requireAuth popula req.auth com empresa_id do servidor, ignorando claims do cliente', async () => {
-  const originalToken = env.API_ACCESS_TOKEN;
-  env.API_ACCESS_TOKEN = 'gate-token';
+  const { requireAuth } = require('../src/middleware/auth');
   const req = {
     method: 'GET',
-    headers: { authorization: 'Bearer gate-token' },
-    body: { empresa_id: 'attacker-empresa', unit_id: 'attacker-unit', role: 'admin' },
-    query: { empresa_id: 'attacker-empresa', unit_id: 'attacker-unit' }
+    headers: authHeaders(),
+    body: { empresa_id: 'outra-empresa', unit_id: 'outra-unidade', role: 'profissional' },
+    query: { empresa_id: 'outra-empresa', unit_id: 'outra-unidade' }
   };
-  let nextCalled = false;
-  requireAuth(req, {}, () => { nextCalled = true; });
-  assert.strictEqual(nextCalled, true);
-  assert.ok(req.auth, 'req.auth deve existir apos requireAuth');
-  assert.strictEqual(req.auth.empresa_id, env.DEFAULT_EMPRESA_ID);
-  assert.notStrictEqual(req.auth.empresa_id, 'attacker-empresa');
-  assert.strictEqual(req.auth.user_id, null);
-  assert.strictEqual(req.auth.actor_id, null);
-  assert.strictEqual(req.auth.role, null);
-  assert.deepStrictEqual(req.auth.unit_ids, []);
-  env.API_ACCESS_TOKEN = originalToken;
+  await new Promise((resolve, reject) => requireAuth(req, {}, err => err ? reject(err) : resolve()));
+  assert.strictEqual(req.auth.principal_type, 'user');
+  assert.strictEqual(req.auth.empresa_id, empresaId);
+  assert.ok(req.auth.user_id);
+  assert.strictEqual(req.auth.actor_id, req.auth.user_id);
+  assert.strictEqual(req.auth.role, 'admin');
+  assert.ok(!req.auth.unit_ids.includes('outra-unidade'));
 });
 
-test('02 req.auth.empresa_id acompanha DEFAULT_EMPRESA_ID do servidor (nao e valor fixo no codigo)', async () => {
-  const originalToken = env.API_ACCESS_TOKEN;
-  const originalEmpresa = env.DEFAULT_EMPRESA_ID;
-  env.API_ACCESS_TOKEN = 'gate-token';
-  env.DEFAULT_EMPRESA_ID = '11111111-1111-1111-1111-111111111111';
-  const req = { method: 'GET', headers: { authorization: 'Bearer gate-token' }, body: {}, query: {} };
-  requireAuth(req, {}, () => {});
-  assert.strictEqual(req.auth.empresa_id, '11111111-1111-1111-1111-111111111111');
-  env.API_ACCESS_TOKEN = originalToken;
-  env.DEFAULT_EMPRESA_ID = originalEmpresa;
+test('02 JWT da fixture não seleciona uma empresa sem membership', async () => {
+  const headers = { ...authHeaders(), 'x-empresa-id': randomUUID() };
+  const res = await request('GET', '/api/clientes', { headers });
+  assert.strictEqual(res.statusCode, 403);
+  assert.strictEqual(res.data.error.code, 'EMPRESA_NOT_AUTHORIZED');
 });
 
 let server;
@@ -46,6 +35,7 @@ let port;
 let baseUrl;
 
 async function setupServer() {
+  const { app } = require('../src/app');
   return new Promise((resolve) => {
     server = http.createServer(app);
     server.listen(0, '127.0.0.1', () => {
@@ -84,14 +74,14 @@ async function request(method, path, { headers = {}, body } = {}) {
 }
 
 function authHeaders() {
-  return { authorization: `Bearer ${env.API_ACCESS_TOKEN}` };
+  return { authorization: `Bearer ${process.env.KORTEX_TEST_USER_JWT}`, 'x-empresa-id': empresaId };
 }
 
 test('03 GET /api/clientes so retorna linhas do empresa_id do servidor', async () => {
   const res = await request('GET', '/api/clientes', { headers: authHeaders() });
   assert.strictEqual(res.statusCode, 200);
   for (const row of res.data.data) {
-    assert.strictEqual(row.empresa_id, env.DEFAULT_EMPRESA_ID);
+    assert.strictEqual(row.empresa_id, empresaId);
   }
 });
 
@@ -106,7 +96,7 @@ test('05 GET /api/agenda so retorna linhas do empresa_id do servidor', async () 
   const res = await request('GET', '/api/agenda', { headers: authHeaders() });
   assert.strictEqual(res.statusCode, 200);
   for (const row of res.data.data) {
-    assert.strictEqual(row.empresa_id, env.DEFAULT_EMPRESA_ID);
+    assert.strictEqual(row.empresa_id, empresaId);
   }
 });
 
@@ -147,7 +137,7 @@ test('09 vinculo agendamento do checkout/close usa validateUUID + updateScoped (
 
   assert.throws(() => validateUUID('nao-e-um-uuid', 'agendamentoId'));
 
-  const repo = new SupabaseRepository(env.DEFAULT_EMPRESA_ID);
+  const repo = new SupabaseRepository(empresaId);
   await assert.rejects(() => repo.updateScoped('agendamentos', '00000000-0000-0000-0000-000000000000', {
     status: 'concluido',
     updated_at: new Date().toISOString()
@@ -157,7 +147,7 @@ test('09 vinculo agendamento do checkout/close usa validateUUID + updateScoped (
 test('10 SupabaseRepository.insert ignora payload.empresa_id malicioso e grava this.empresaId', async () => {
   const { SupabaseRepository } = require('../src/repositories/SupabaseRepository');
   const { getSupabase } = require('../src/db/supabaseClient');
-  const repo = new SupabaseRepository(env.DEFAULT_EMPRESA_ID);
+  const repo = new SupabaseRepository(empresaId);
   let created = null;
   try {
     created = await repo.insert('agendamentos', {
@@ -175,7 +165,7 @@ test('10 SupabaseRepository.insert ignora payload.empresa_id malicioso e grava t
 test('11 SupabaseRepository.insert ignora payload.empresaId (camelCase) malicioso e grava this.empresaId', async () => {
   const { SupabaseRepository } = require('../src/repositories/SupabaseRepository');
   const { getSupabase } = require('../src/db/supabaseClient');
-  const repo = new SupabaseRepository(env.DEFAULT_EMPRESA_ID);
+  const repo = new SupabaseRepository(empresaId);
   let created = null;
   try {
     created = await repo.insert('agendamentos', {
@@ -206,6 +196,8 @@ test('12 SupabaseRepository.insert falha fechado sem contexto de tenant valido, 
 });
 
 async function runAll() {
+  const { integrationEnv } = await import('../../scripts/run-integration-gate.mjs');
+  integrationEnv(process.env);
   await setupServer();
   let passed = 0;
   for (const t of tests) {
@@ -224,4 +216,4 @@ async function runAll() {
   if (passed !== tests.length) process.exit(1);
 }
 
-runAll();
+runAll().catch(err => { console.error(err.message); process.exitCode = 1; });

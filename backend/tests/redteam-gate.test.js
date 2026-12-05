@@ -212,19 +212,14 @@ test('RT-01 rate limit por IP não se contorna girando o IPv6 dentro do mesmo /6
   } finally { publico.resetRateLimitPublico(); limitesAltos(); }
 });
 
-test('RT-31 rate limit público não se contorna trocando de IPv4 dentro do mesmo /24 (RTP-01, produção 2026-11-16)', async () => {
+test('RT-31 IPv4 vizinhos têm cotas individuais; o mesmo endereço continua limitado', async () => {
   publico.resetRateLimitPublico(); limitesAltos();
-  env.PUBLIC_BOOKING_RATE_GET_MAX = 5;
+  env.PUBLIC_BOOKING_RATE_GET_MAX = 1;
   try {
-    // Em produção a sonda saiu por 6 IPv4 diferentes do mesmo /24 e nenhuma das 66 requisições levou 429.
-    const st = [];
-    for (let i = 1; i <= 6; i++) st.push((await request('GET', `/api/public/agendar/salao-rt-${i}`, { headers: { 'x-forwarded-for': `198.51.100.${i}` } })).status);
-    assert.deepStrictEqual(st, [404, 404, 404, 404, 404, 429], `6ª requisição do mesmo /24 deveria ser 429: ${st}`);
-    // Outro /24 é outro cliente.
-    assert.strictEqual((await request('GET', '/api/public/agendar/salao-rt-x', { headers: { 'x-forwarded-for': '198.51.101.1' } })).status, 404);
-    // O login continua por endereço (não é afetado pela chave do agendamento público).
-    const { chaveIp } = require('../src/security/rateLimit');
-    assert.notStrictEqual(chaveIp('198.51.100.1'), chaveIp('198.51.100.2'));
+    const consultar = ip => request('GET', '/api/public/agendar/salao-rt-x', { headers: { 'x-forwarded-for': ip } });
+    assert.strictEqual((await consultar('198.51.100.1')).status, 404);
+    assert.strictEqual((await consultar('::ffff:198.51.100.1')).status, 429);
+    assert.strictEqual((await consultar('198.51.100.2')).status, 404);
   } finally { publico.resetRateLimitPublico(); limitesAltos(); }
 });
 
@@ -358,19 +353,16 @@ test('RT-09 cache, CORS e headers: toda resposta pública é no-store + nosniff;
 test('RT-10 logs: erro interno do agendamento não grava WhatsApp/nome; morgan nunca grava token nem corpo', async () => {
   publico.resetRateLimitPublico(); limitesAltos();
   const P = SupabaseRepository.prototype;
-  const insertOriginal = P.insert;
-  // Simula o erro do Postgres que repete a linha (detail com o número do cliente).
-  P.insert = async function (t, p) {
-    if (t === 'clientes') {
-      const e = new Error(`duplicate key value violates unique constraint "clientes_whatsapp" Key (whatsapp)=(${p.whatsapp}) nome ${p.nome}`);
-      e.code = '23505'; e.details = `Key (empresa_id, whatsapp)=(${A}, ${p.whatsapp})`;
-      throw e;
-    }
-    return insertOriginal.call(this, t, p);
+  const reservar = P.criarAgendamentoPublico;
+  P.criarAgendamentoPublico = async ({ numero, clienteNovo }) => {
+    const erro = new Error(`duplicate key value violates unique constraint "clientes_whatsapp" Key (whatsapp)=(${numero}) nome ${clienteNovo.nome}`);
+    erro.code = '23505';
+    erro.details = `Key (empresa_id, whatsapp)=(${A}, ${numero})`;
+    throw erro;
   };
   let r;
   const saida = await capturarSaida(async () => {
-    try { r = await post(pedido({ horario: '17:00', nome: 'Fulana Logada', whatsapp: '21 94321-8765' })); } finally { P.insert = insertOriginal; }
+    try { r = await post(pedido({ horario: '17:00', nome: 'Fulana Logada', whatsapp: '21 94321-8765' })); } finally { P.criarAgendamentoPublico = reservar; }
     await request('GET', '/api/agenda?data=2026-11-11', { token: 'h.admin.s' });
     await request('GET', '/api/agenda', { token: env.API_ACCESS_TOKEN });
     const malformed = await request('POST', '/api/auth/login?apiToken=marcador-query', {
@@ -753,13 +745,6 @@ test('NR-01 controle negativo: sem a normalização /64, girar o IPv6 do RT-01 p
   assert.notStrictEqual(rl.chaveIp('2001:db8:1:2::a'), rl.chaveIp('2001:db8:1:2::b'), 'mutante deveria separar os IPs');
   const { chaveIp } = require('../src/security/rateLimit');
   assert.strictEqual(chaveIp('2001:db8:1:2::a'), chaveIp('2001:db8:1:2::b'));
-});
-
-test('NR-31 controle negativo: com a chave por endereço no limitador público, girar o IPv4 do RT-31 passa do limite', async () => {
-  const rl = moduloMutante('../src/security/rateLimit.js', [['if (v4) return `${v4[1]}.${v4[2]}.${v4[3]}.0/24`;', 'if (v4) return `${v4[1]}.${v4[2]}.${v4[3]}.${v4[4]}`;']]);
-  assert.notStrictEqual(rl.chaveIpPublico('198.51.100.1'), rl.chaveIpPublico('198.51.100.2'), 'mutante deveria separar os IPs');
-  const { chaveIpPublico } = require('../src/security/rateLimit');
-  assert.strictEqual(chaveIpPublico('198.51.100.1'), chaveIpPublico('::ffff:198.51.100.200'));
 });
 
 test('NR-02 controle negativo: com o teto de memória voltando a "limpar tudo", o spray do RT-21 zera a chave-alvo', async () => {

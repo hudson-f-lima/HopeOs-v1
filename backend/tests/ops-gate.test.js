@@ -100,8 +100,8 @@ function fakePwa(apiBase, { csp = true, apiBaseNoConfig = apiBase } = {}) {
 
 // Store em memória com a interface do bootstrap; conta escritas.
 function memoryStore({ users = [], empresas = [], unidades = [], memberships = [] } = {}) {
-  const id = createMemoryIdentityStore({ app_users: users, unidades, empresa_memberships: memberships });
-  const db = { empresas, ...id.db };
+  const id = createMemoryIdentityStore({ empresas, app_users: users, unidades, empresa_memberships: memberships });
+  const db = id.db;
   const writes = [];
   const w = (nome, fn) => async (...a) => { writes.push(nome); return fn(...a); };
   return {
@@ -185,7 +185,6 @@ test('05 doctor reprova incoerências (controles negativos, código 1)', async (
     'chave anon': { SUPABASE_SECRET_KEY: jwt({ ref: lib.PROD_REF, role: 'anon' }) },
     'chave publishable': { SUPABASE_SECRET_KEY: 'sb_publishable_abcdefghijklmnop' },
     'sem APP_PUBLIC_URL': { APP_PUBLIC_URL: '' },
-    'sem token com legado ligado': { API_ACCESS_TOKEN: '' },
     'projeto desconhecido': { SUPABASE_URL: 'https://aaaaaaaaaaaaaaaaaaaa.supabase.co' },
     'URL fora do supabase.co': { SUPABASE_URL: 'https://example.invalid' }
   };
@@ -193,6 +192,9 @@ test('05 doctor reprova incoerências (controles negativos, código 1)', async (
     const r = await doctor.main(['--no-dotenv', '--offline'], prodEnv(extra));
     assert.strictEqual(r.code, 1, `${nome}: esperado 1\n${r.stdout}`);
   }
+  const semLegado = await doctor.main(['--no-dotenv', '--offline'], prodEnv({ API_ACCESS_TOKEN: '' }));
+  assert.strictEqual(semLegado.code, 0);
+  assert.match(semLegado.stdout, /autenticação por token legado removida/);
   // PUBLIC_BOOKING_LINKS válido = ligado: só WARN (exige D-014), não reprova; com --strict reprova.
   const ligado = prodEnv({ PUBLIC_BOOKING_LINKS: JSON.stringify({ 'salao-x': EMPRESA }) });
   assert.strictEqual((await doctor.main(['--no-dotenv', '--offline'], ligado)).code, 0);

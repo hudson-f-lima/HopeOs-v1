@@ -8,8 +8,9 @@ export function integrationEnv(input) {
   if (!['http:', 'https:'].includes(url.protocol) || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) || url.username || url.password) {
     throw new Error('Integração permitida somente em Supabase local descartável. Produção é recusada.');
   }
-  if (!(input.SUPABASE_SECRET_KEY || input.SUPABASE_SERVICE_ROLE_KEY) || !input.API_ACCESS_TOKEN) throw new Error('Configure credenciais do ambiente local descartável.');
-  return { ...input, NODE_ENV: 'test', LEGACY_TOKEN_AUTH_ENABLED: 'true' };
+  if (!(input.SUPABASE_SECRET_KEY || input.SUPABASE_SERVICE_ROLE_KEY) || !input.KORTEX_TEST_USER_JWT) throw new Error('Configure credenciais do ambiente local descartável.');
+  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(input.KORTEX_TEST_EMPRESA_ID || '')) throw new Error('Configure a empresa de teste com KORTEX_TEST_EMPRESA_ID.');
+  return { ...input, NODE_ENV: 'test' };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -2417,6 +2417,10 @@ Pedido do Platform Owner na missão Kortex Intelligence Dashboard. Implementaç�
   - Endurecidos rate limits (`chaveIpPublico`, limite global por e-mail e limites nas rotas autenticadas), flags no `/auth/trocar-codigo`, `redirectPermitido` e pré-validação em `/push`.
 - **Explicitamente fora (sem mock em produção):** pagamento online/Pix/sinal, cashback/fidelidade, avaliações escritas, vitrine multi-salão de marketplace e ativação de credenciais OAuth Google/Apple/SMTP no Supabase real (ficam desligados via flags `AUTH_*_ENABLED` até configuração e validação externa pelo Platform Owner).
 
+## Proposta D-121 — Identidade familiar e mescla de clientes (DRAFT ONLY)
+
+Aguardando assinatura do Platform Owner. A proposta reserva 037 para revisão, sujeita a conferência da sequência física antes da promoção. A base publicada termina em 035 e o PR #134 propõe D-120. A autorização para aplicar SQL, promover a migration e registrar seu hash continua pendente. [Rascunho SQL](planning/sql-drafts/037_identidade_crm_canonico.sql)
+
 ## D-119 — Sistema de Design Multi-Tenant e White-Label (Regra 80-15-5, Extração Inteligente, CSP Estrita e Migration 035)
 
 - **Autorização:** Platform Owner, 2026-12-03 ("Aprovar todas conforme recomendado" sobre o plano técnico):

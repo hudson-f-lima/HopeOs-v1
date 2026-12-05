@@ -1,13 +1,14 @@
 // E2E (Playwright/Chromium): metas do mês e ranking (D-019, migration 011), sob a CSP
 // de produção. Admin define metas e liga o ranking; profissional vê só as próprias
 // metas e o ranking sem o valor em reais do colega; recepção não vê nada disso.
+const { autorizacaoAdmin } = require('./sessao-fixture');
 const { chromium } = require('playwright');
 const { irParaGestao, abrirFolha, fecharFolhas } = require('./navegacao');
 const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
 const API = process.env.E2E_API || 'http://127.0.0.1:3399';
 const BASE = `${WEB}/index.html?apiBase=${API}/api`;
 const db = async t => (await fetch(`${API}/__db/${t}`)).json();
-const legado = (path, body) => fetch(`${API}/api${path}`, { method: 'POST', headers: { authorization: 'Bearer dev', 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
+const preparar = async (path, body) => fetch(`${API}/api${path}`, { method: 'POST', headers: { authorization: await autorizacaoAdmin(API), 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
 const hojeSP = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const falhas = [];
 const confere = (rotulo, ok, detalhe = '') => { console.log(`${ok ? 'OK ' : 'FALHOU'} ${rotulo}${detalhe ? ' | ' + detalhe : ''}`); if (!ok) falhas.push(rotulo); };
@@ -29,9 +30,9 @@ const abrirGanhos = async (p, origem) => { await p.click(origem); await p.click(
   const corte = servicos.find(s => s.nome === 'Corte'); const barba = servicos.find(s => s.nome === 'Barba');
   const ana = profs.find(p => p.nome === 'Ana'); const outro = profs.find(p => p.id !== ana.id);
   // Ana: Barba 40,00 (1 atendimento). Colega: Corte 60,00 → colega em 1º, Ana em 2º com 66% do líder.
-  const pomada = await legado('/produtos', { nome: 'Pomada', custoCentavos: 1000, precoVendaCentavos: 3000, estoqueInicial: 10 });
-  const c1 = await legado('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-mt-1', itens: [{ tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }, { tipo: 'produto', produtoId: pomada.data.id, quantidade: 1, profissionalId: ana.id }], payments: [{ formaCode: 'pix', valorCentavos: 7000 }] });
-  const c2 = await legado('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-mt-2', itens: [{ tipo: 'servico', servicoId: corte.id, profissionalId: outro.id }], payments: [{ formaCode: 'pix', valorCentavos: 6000 }] });
+  const pomada = await preparar('/produtos', { nome: 'Pomada', custoCentavos: 1000, precoVendaCentavos: 3000, estoqueInicial: 10 });
+  const c1 = await preparar('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-mt-1', itens: [{ tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }, { tipo: 'produto', produtoId: pomada.data.id, quantidade: 1, profissionalId: ana.id }], payments: [{ formaCode: 'pix', valorCentavos: 7000 }] });
+  const c2 = await preparar('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-mt-2', itens: [{ tipo: 'servico', servicoId: corte.id, profissionalId: outro.id }], payments: [{ formaCode: 'pix', valorCentavos: 6000 }] });
   confere('checkouts do seed', c1.ok && c2.ok, JSON.stringify([c1.error, c2.error]));
 
   // Histórico da Ana nos 3 meses anteriores (Barba 40,00 por mês) para a sugestão de meta.
@@ -156,7 +157,7 @@ const abrirGanhos = async (p, origem) => { await p.click(origem); await p.click(
   confere('parcelados: 11 formas, 6x mantém 9,5795% e 12x fica acima', parcelados.length === 11 && Number(parcelados.find(f => f.code === 'credito_6x').taxa_pct) === 9.5795 && Number(parcelados.find(f => f.code === 'credito_12x').taxa_pct) > 11.0976 && parcelados.every(f => f.dias_recebimento === 1));
   confere('parcelados: aparecem na lista de formas', /Crédito 12x/.test(await a.textContent('#listFormas')));
   // Um Corte de 60,00 em 6x: a comanda grava 5,75 de taxa e o painel mostra o líquido por forma.
-  const c6 = await legado('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-mt-6x', itens: [{ tipo: 'servico', servicoId: corte.id, profissionalId: outro.id }], payments: [{ formaCode: 'credito_6x', valorCentavos: 6000 }] });
+  const c6 = await preparar('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-mt-6x', itens: [{ tipo: 'servico', servicoId: corte.id, profissionalId: outro.id }], payments: [{ formaCode: 'credito_6x', valorCentavos: 6000 }] });
   const pag6 = (await db('comando_pagamentos')).find(x => x.forma_code === 'credito_6x');
   confere('checkout em 6x grava a taxa da forma', c6.ok && Boolean(pag6) && pag6.taxa_total_centavos === Math.round(pag6.valor_centavos * 9.5795 / 100), JSON.stringify([c6.error, pag6 && [pag6.valor_centavos, pag6.taxa_total_centavos]]));
   await a.click('#btnFecharGestao'); await a.click('#navDashboard'); await abrirFolha(a, 'dinheiro');

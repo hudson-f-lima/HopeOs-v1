@@ -1,8 +1,4 @@
-// Autenticação (ADR-005): três mecanismos que coexistem sem contaminação.
-//   legacy       Bearer API_ACCESS_TOKEN (transição; desligável por LEGACY_TOKEN_AUTH_ENABLED)
-//   user         Bearer JWT do Supabase Auth → membership/role/unidades lidos frescos do banco
-//   integration  Bearer kxi_<credencial>_<segredo> → tenant e scopes fixados no servidor
-// Cada um produz um formato próprio de req.auth; nenhum produz o formato de outro.
+// JWT e credenciais de integração são verificados no servidor.
 const crypto = require('crypto');
 const { env } = require('../config/env');
 const { createAppError } = require('../errors');
@@ -19,6 +15,10 @@ function safeEquals(a, b) {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
+function tokenLegado(token) {
+  return Boolean(env.API_ACCESS_TOKEN) && safeEquals(token, env.API_ACCESS_TOKEN);
+}
+
 function extractBearer(req) {
   const header = req.headers.authorization || '';
   const [scheme, value] = header.split(' ');
@@ -33,22 +33,27 @@ function looksLikeJwt(token) {
 const unauthenticated = () => createAppError('UNAUTHENTICATED', 'Credencial ausente ou invalida.', 401);
 const forbidden = (code, message, details) => createAppError(code, message, 403, details);
 
-// Formato do principal legado: só empresa_id (do servidor). Mantido como
-// buildAuthContext por compatibilidade com o gate de tenant-boundary.
-function buildAuthContext() {
-  return {
-    principal_type: 'legacy',
-    user_id: null,
-    actor_id: null,
-    empresa_id: env.DEFAULT_EMPRESA_ID,
-    role: null,
-    unit_ids: []
-  };
+// Compartilha apenas a verificação simultânea do mesmo JWT. Nenhum resultado
+// persiste após a resposta do provedor; memberships continuam frescas por pedido.
+const verificacoesEmCurso = new Map();
+function chaveSessao(token) {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+function verificarSessao(token) {
+  const chave = chaveSessao(token);
+  const pendente = verificacoesEmCurso.get(chave);
+  if (pendente) return pendente;
+  const consulta = getAuthProvider().getUser(token);
+  if (verificacoesEmCurso.size >= 1024) return consulta;
+  const resultado = Promise.resolve(consulta).finally(() => verificacoesEmCurso.delete(chave));
+  verificacoesEmCurso.set(chave, resultado);
+  return resultado;
 }
 
 // Identidade + memberships ativas (sem escolher empresa). Usado também por GET /me.
 async function resolveUserIdentity(jwt) {
-  const user = await getAuthProvider().getUser(jwt);
+  const user = await verificarSessao(jwt);
   const store = getIdentityStore();
   const appUser = await store.getAppUser(user.id);
   if (!appUser || appUser.ativo === false) throw forbidden('USER_INACTIVE', 'Usuário inexistente ou desativado na aplicação.');
@@ -154,16 +159,12 @@ async function authenticate(req, res) {
   const token = extractBearer(req);
   if (!token) throw unauthenticated();
 
-  if (looksLikeIntegrationToken(token)) return buildIntegrationAuth(token, req, res);
-
-  if (env.API_ACCESS_TOKEN && safeEquals(token, env.API_ACCESS_TOKEN)) {
-    if (!env.LEGACY_TOKEN_AUTH_ENABLED) throw createAppError('LEGACY_AUTH_DISABLED', 'Token legado desativado neste ambiente.', 401);
-    return buildAuthContext();
+  // Um segredo anteriormente configurado continua recusado mesmo com formato JWT.
+  if (tokenLegado(token)) {
+    throw createAppError('LEGACY_AUTH_DISABLED', 'Token legado desativado.', 401);
   }
-
+  if (looksLikeIntegrationToken(token)) return buildIntegrationAuth(token, req, res);
   if (looksLikeJwt(token)) return buildUserAuth(await resolveUserIdentity(token), req);
-
-  if (!env.API_ACCESS_TOKEN) throw createAppError('AUTH_NOT_CONFIGURED', 'API_ACCESS_TOKEN nao configurado no backend.', 503);
   throw unauthenticated();
 }
 
@@ -171,17 +172,11 @@ function requireAuth(req, res, next) {
   if (req.method === 'OPTIONS') return next();
   const accept = auth => { req.auth = auth; metrics[auth.principal_type]++; next(); };
   const reject = err => { metrics.rejected++; next(err); };
-  // Token legado resolve sem I/O: mantém o middleware síncrono nesse caminho.
-  const token = extractBearer(req);
-  if (token && env.API_ACCESS_TOKEN && safeEquals(token, env.API_ACCESS_TOKEN)) {
-    if (!env.LEGACY_TOKEN_AUTH_ENABLED) return reject(createAppError('LEGACY_AUTH_DISABLED', 'Token legado desativado neste ambiente.', 401));
-    return accept(buildAuthContext());
-  }
   return authenticate(req, res).then(accept, reject);
 }
 
 // Escrita humana sem ator resolvido falha antes de tocar o banco (ADR-005, autoria).
-// Legado (transição) e integração não têm ator humano: autoria fica nula/por integração.
+// Integrações mantêm autoria pela credencial.
 function autoriaDe(auth) {
   if (!auth) throw unauthenticated();
   if (auth.principal_type === 'user') {
@@ -189,9 +184,9 @@ function autoriaDe(auth) {
     return { actorId: auth.actor_id, integrationId: null };
   }
   if (auth.principal_type === 'integration') return { actorId: null, integrationId: auth.integration_id };
-  return { actorId: null, integrationId: null };
+  throw unauthenticated();
 }
 
 module.exports = {
-  requireAuth, safeEquals, extractBearer, buildAuthContext, resolveUserIdentity, autoriaDe, metrics, looksLikeJwt
+  requireAuth, safeEquals, tokenLegado, extractBearer, chaveSessao, resolveUserIdentity, autoriaDe, metrics, looksLikeJwt
 };

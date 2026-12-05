@@ -6,12 +6,13 @@
 //      Fechar somem; totais 2 comandas e R$ 120,00; o dia de hoje aparece "sem fechar";
 //   3) volta para "Hoje": formulário e Fechar voltam; fechar grava o dia de hoje (POST com data = hoje);
 //   4) período de novo: hoje aparece "fechado".
+const { autorizacaoAdmin } = require('./sessao-fixture');
 const { chromium } = require('playwright');
 const { abrirFolha } = require('./navegacao');
 const API = 'http://127.0.0.1:3399';
 const APP = `http://127.0.0.1:5599/index.html?apiBase=${API}/api`;
 const db = async t => (await fetch(`${API}/__db/${t}`)).json();
-const legado = (path, body) => fetch(`${API}/api${path}`, { method: 'POST', headers: { authorization: 'Bearer dev', 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
+const preparar = async (path, body) => fetch(`${API}/api${path}`, { method: 'POST', headers: { authorization: await autorizacaoAdmin(API), 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
 const falhas = [];
 const confere = (rotulo, ok, detalhe = '') => { console.log(`${ok ? 'OK ' : 'FALHOU'} ${rotulo}${detalhe ? ' | ' + detalhe : ''}`); if (!ok) falhas.push(rotulo); };
 const dia = n => new Date(Date.now() + n * 864e5).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
@@ -22,8 +23,8 @@ const texto = s => s.replace(/\s+/g, ' ').trim();
 (async () => {
   const corte = (await db('servicos')).find(s => s.nome === 'Corte');
   const ana = (await db('profissionais')).find(p => p.nome === 'Ana');
-  const c1 = await legado('/checkout/close', { idempotencyKey: 'e2e-cxp-1', itens: [{ tipo: 'servico', servicoId: corte.id, profissionalId: ana.id }], payments: [{ formaCode: 'pix', valorCentavos: 6000 }] });
-  const c2 = await legado('/checkout/close', { idempotencyKey: 'e2e-cxp-2', itens: [{ tipo: 'servico', servicoId: corte.id, profissionalId: ana.id }], payments: [{ formaCode: 'pix', valorCentavos: 6000 }] });
+  const c1 = await preparar('/checkout/close', { idempotencyKey: 'e2e-cxp-1', itens: [{ tipo: 'servico', servicoId: corte.id, profissionalId: ana.id }], payments: [{ formaCode: 'pix', valorCentavos: 6000 }] });
+  const c2 = await preparar('/checkout/close', { idempotencyKey: 'e2e-cxp-2', itens: [{ tipo: 'servico', servicoId: corte.id, profissionalId: ana.id }], payments: [{ formaCode: 'pix', valorCentavos: 6000 }] });
   if (!c1.ok || !c2.ok) throw new Error('checkouts: ' + JSON.stringify([c1.error, c2.error]));
 
   const b = await chromium.launch();

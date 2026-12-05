@@ -1,18 +1,19 @@
 // E2E manual (Playwright/Chromium) dos lembretes de confirmação (D-011).
 // Requer: node backend/scripts/dev-memory-api.js (seed padrão) + PWA em :5599.
 // Uso: NODE_PATH=$(npm root -g) node backend/tests/e2e/lembretes.e2e.js
+const { autorizacaoAdmin } = require('./sessao-fixture');
 const { chromium } = require('playwright');
 const BASE = 'http://127.0.0.1:5599/index.html?apiBase=http://127.0.0.1:3399/api';
 const API = 'http://127.0.0.1:3399';
 const db = async t => (await fetch(`${API}/__db/${t}`)).json();
-const legado = (method, path, body) => fetch(`${API}/api${path}`, { method, headers: { authorization: 'Bearer dev', 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
+const preparar = async (method, path, body) => fetch(`${API}/api${path}`, { method, headers: { authorization: await autorizacaoAdmin(API), 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
 
 (async () => {
   // Prepara: cliente com WhatsApp e um horário amanhã
   const amanha = new Date(Date.now() + 864e5).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
-  const cliente = (await legado('POST', '/clientes', { nome: 'Joana Lembrete', whatsapp: '11 98888-7777' })).data;
+  const cliente = (await preparar('POST', '/clientes', { nome: 'Joana Lembrete', whatsapp: '11 98888-7777' })).data;
   const profs = await db('profissionais'); const servs = await db('servicos');
-  const novo = await legado('POST', '/agenda', { clienteId: cliente.id, servicoId: servs.find(s => s.nome === 'Barba').id, profissionalId: profs.find(p => p.nome === 'Bruno').id, data: amanha, horario: '12:00', permitirConflito: true });
+  const novo = await preparar('POST', '/agenda', { clienteId: cliente.id, servicoId: servs.find(s => s.nome === 'Barba').id, profissionalId: profs.find(p => p.nome === 'Bruno').id, data: amanha, horario: '12:00', permitirConflito: true });
   console.log('PREPARO:', novo.ok, amanha);
 
   const b = await chromium.launch();

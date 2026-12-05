@@ -24,8 +24,6 @@ const API_ENV = {
   APP_TIMEZONE: FUSO_DO_SALAO,
   DEFAULT_EMPRESA_ID: '00000000-0000-0000-0000-000000000001',
   APP_PUBLIC_URL: 'http://127.0.0.1:5599/index.html?apiBase=http://127.0.0.1:3399/api',
-  API_ACCESS_TOKEN: 'dev',
-  LEGACY_TOKEN_AUTH_ENABLED: 'true',
   SUPABASE_URL: 'http://127.0.0.1:3399',
   SUPABASE_SECRET_KEY: 'dev-memory',
   SUPABASE_PUBLISHABLE_KEY: '',
@@ -37,7 +35,7 @@ const CASOS = [
   { nome: 'monorepo', env: { DEV_PUBLIC_SLUG: 'salao-dev', CORS_ORIGIN: 'http://127.0.0.1:5599,http://127.0.0.1:5601,http://127.0.0.1:5602' } },
   { nome: 'csp' },
   { nome: 'seguranca-pwa' },
-  { nome: 'login', env: { LEGACY_TOKEN_AUTH_ENABLED: 'false' } },
+  { nome: 'login', env: { API_ACCESS_TOKEN: 'dev', LEGACY_TOKEN_AUTH_ENABLED: 'true' } },
   { nome: 'equipe' },
   { nome: 'convite' },
   { nome: 'auth-social', env: {
@@ -45,8 +43,7 @@ const CASOS = [
     AUTH_GOOGLE_ENABLED: 'true',
     AUTH_APPLE_ENABLED: 'true',
     AUTH_MAGIC_LINK_ENABLED: 'true',
-    AUTH_OTP_ENABLED: 'true',
-    LEGACY_TOKEN_AUTH_ENABLED: 'false'
+    AUTH_OTP_ENABLED: 'true'
   } },
   { nome: 'onboarding', env: { DEV_EMPRESA_VAZIA: '1' } },
   { nome: 'onda-b' },

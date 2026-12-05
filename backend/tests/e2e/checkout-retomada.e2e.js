@@ -1,4 +1,5 @@
 // A API grava o fechamento, mas a resposta se perde entre logout e novo login.
+const { autorizacaoAdmin } = require('./sessao-fixture');
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 
@@ -52,7 +53,7 @@ async function adicionarProduto() {
   // Fixture exclusiva da API em memória, preparada antes de abrir a PWA.
   const r = await fetch(`${API}/api/produtos`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer dev' },
+    headers: { 'Content-Type': 'application/json', Authorization: await autorizacaoAdmin(API) },
     body: JSON.stringify({ nome: PRODUTO, custoCentavos: 1000, precoVendaCentavos: 3000, estoqueInicial: 10 })
   });
   assert.equal(r.status, 201);

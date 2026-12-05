@@ -17,7 +17,7 @@ export function offlineEnv(input) {
     APP_TIMEZONE: 'America/Sao_Paulo',
     NODE_ENV: 'test',
     API_ACCESS_TOKEN: 'ci-dummy-token',
-    LEGACY_TOKEN_AUTH_ENABLED: 'true',
+    LEGACY_TOKEN_AUTH_ENABLED: 'false',
     DEFAULT_EMPRESA_ID: '00000000-0000-0000-0000-000000000001',
     SUPABASE_URL: 'https://example.invalid',
     SUPABASE_SECRET_KEY: 'ci-dummy-key',

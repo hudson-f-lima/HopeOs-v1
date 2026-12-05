@@ -4,13 +4,14 @@
 // A API não permite estornar com o token legado.
 // Requer: node backend/scripts/dev-memory-api.js (seed padrão) + PWA em :5599.
 // Uso: NODE_PATH=$(npm root -g) node backend/tests/e2e/estorno.e2e.js  (portas: E2E_WEB / E2E_API)
+const { autorizacaoAdmin } = require('./sessao-fixture');
 const { chromium } = require('playwright');
 const { abrirFolha } = require('./navegacao');
 const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
 const API = process.env.E2E_API || 'http://127.0.0.1:3399';
 const BASE = `${WEB}/index.html?apiBase=${API}/api`;
 const db = async t => (await fetch(`${API}/__db/${t}`)).json();
-const legado = (path, body) => fetch(`${API}/api${path}`, { method: body ? 'POST' : 'GET', headers: { authorization: 'Bearer dev', 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
+const preparar = async (path, body) => fetch(`${API}/api${path}`, { method: body ? 'POST' : 'GET', headers: { authorization: await autorizacaoAdmin(API), 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
 
 async function entrar(b, email, errs) {
   const p = await (await b.newContext({ viewport: { width: 390, height: 844 } })).newPage();
@@ -28,8 +29,8 @@ async function entrar(b, email, errs) {
   const servicos = await db('servicos'); const profs = await db('profissionais');
   const corte = servicos.find(s => s.nome === 'Corte'); const barba = servicos.find(s => s.nome === 'Barba');
   const ana = profs.find(p => p.nome === 'Ana');
-  const c1 = await legado('/checkout/close', { idempotencyKey: 'e2e-est-1', itens: [{ tipo: 'servico', servicoId: corte.id, profissionalId: ana.id }], payments: [{ formaCode: 'pix', valorCentavos: 6000 }] });
-  const c2 = await legado('/checkout/close', { idempotencyKey: 'e2e-est-2', itens: [{ tipo: 'servico', servicoId: corte.id, profissionalId: ana.id }, { tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }], payments: [{ formaCode: 'pix', valorCentavos: 10000 }] });
+  const c1 = await preparar('/checkout/close', { idempotencyKey: 'e2e-est-1', itens: [{ tipo: 'servico', servicoId: corte.id, profissionalId: ana.id }], payments: [{ formaCode: 'pix', valorCentavos: 6000 }] });
+  const c2 = await preparar('/checkout/close', { idempotencyKey: 'e2e-est-2', itens: [{ tipo: 'servico', servicoId: corte.id, profissionalId: ana.id }, { tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }], payments: [{ formaCode: 'pix', valorCentavos: 10000 }] });
   if (!c1.ok || !c2.ok) falha(`checkouts: ${JSON.stringify([c1.error, c2.error])}`);
   const id1 = c1.data.saved.comandoId; const id2 = c2.data.saved.comandoId;
   const itemBarba = (await db('comando_itens')).find(i => i.comando_id === id2 && i.servico_id === barba.id);
@@ -88,10 +89,10 @@ async function entrar(b, email, errs) {
     console.log(`${email}: card escondido =`, escondido, '| botões =', n);
     if (!escondido || n) falha(`${email} vê o estorno`);
   }
-  // As chamadas legadas ainda usadas por integrações não podem estornar.
+  // O perímetro rejeita a credencial legada antes de chegar ao estorno.
   const r = await fetch(`${API}/api/comandas/${id2}/estorno`, { method: 'POST', headers: { authorization: 'Bearer dev', 'content-type': 'application/json' }, body: JSON.stringify({ tipo: 'total', idempotencyKey: 'leg', motivoCodigo: 'outro', motivo: 'tentativa pelo token legado' }) });
   console.log('LEGADO API:', r.status);
-  if (r.status !== 403) falha(`legado estornou pela API: ${r.status}`);
+  if (r.status !== 401) falha(`esperado 401 no estorno com token legado: ${r.status}`);
 
   await b.close();
   console.log('ERROS:', JSON.stringify(errs));

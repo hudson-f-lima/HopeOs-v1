@@ -6,6 +6,7 @@
 // Controle negativo: o mesmo conferidor "face = API" reprova contra a API do OUTRO período, e o conferidor do
 // aviso mensal reprova com o mês errado.
 // Uso: node backend/tests/e2e/run-all.js painel-periodo   (E2E_SHOT_DIR=pasta guarda as capturas)
+const { autorizacaoAdmin } = require('./sessao-fixture');
 const path = require('path');
 const { chromium } = require('playwright');
 const { abrirFolha, fecharFolhas } = require('./navegacao');
@@ -16,7 +17,7 @@ let falhas = 0;
 const confere = (nome, ok, extra = '') => { console.log(`${ok ? 'ok ' : 'FALHOU'} ${nome}${extra ? ' — ' + extra : ''}`); if (!ok) falhas++; };
 const db = async t => (await fetch(`${API}/__db/${t}`)).json();
 const semear = (t, linhas) => fetch(`${API}/__db/${t}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(linhas) }).then(r => r.json());
-const legado = (p, body) => fetch(`${API}/api${p}`, { method: 'POST', headers: { authorization: 'Bearer dev', 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
+const preparar = async (p, body) => fetch(`${API}/api${p}`, { method: 'POST', headers: { authorization: await autorizacaoAdmin(API), 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
 const hojeSP = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 const mesTxt = m => `${MESES[Number(m.slice(5, 7)) - 1]} de ${m.slice(0, 4)}`;
@@ -60,7 +61,7 @@ const avisoDoMes = (texto, mes) => norm(texto).startsWith('Mostrando ' + mesTxt(
   // ---- Preparo: uma comanda hoje (40,00) e uma no mês anterior (123,45, semeada como as dos outros E2E) ----
   const barba = (await db('servicos')).find(x => x.nome === 'Barba');
   const ana = (await db('profissionais')).find(x => x.nome === 'Ana');
-  const c = await legado('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-periodo-1', itens: [{ tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }], payments: [{ formaCode: 'pix', valorCentavos: 4000 }] });
+  const c = await preparar('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-periodo-1', itens: [{ tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }], payments: [{ formaCode: 'pix', valorCentavos: 4000 }] });
   confere('preparo: comanda fechada hoje', c.ok === true, JSON.stringify(c.error || ''));
   const diaAnt = iso(ANO, MES - 1, 10);
   const h = await semear('comandos', [{ id: 'per-ant-1', empresa_id: ana.empresa_id, data: diaAnt, status: 'fechado', itens_liquidos_centavos: 12345, receita_empresa_centavos: 8000, total_recebido_centavos: 12345, taxa_total_centavos: 0 }]);

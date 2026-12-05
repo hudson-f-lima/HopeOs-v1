@@ -641,13 +641,24 @@ class SupabaseRepository {
     return data;
   }
 
-  // 027 (D-063): cliente (achado ou criado sob trava por salão + número), horário e evento de
-  // origem na mesma transação. null = banco sem a 027 (a rota usa o caminho anterior).
-  async criarAgendamentoPublico({ numero, clienteId = null, clienteNovo, agendamento, evento }) {
-    const { data, error } = await this.supabase.rpc('agendamento_publico_criar', {
+  rpcMesclaClientes(nome, parametros) {
+    return this.supabase.rpc(nome, parametros);
+  }
+
+  // A 037 resolve nome e telefone dentro da transação; 027/031 aceitam o ID já existente.
+  async reservarComIdentidade(rpc, parametros, existente) {
+    let resposta = await this.supabase.rpc(rpc + '_identidade', parametros);
+    if (resposta.error?.code === 'PGRST202' && existente && parametros.p_cliente_id) {
+      resposta = await this.supabase.rpc(rpc, parametros);
+    }
+    return resposta;
+  }
+
+  async criarAgendamentoPublico({ numero, clienteId, existente = false, clienteNovo, agendamento, evento }) {
+    const { data, error } = await this.reservarComIdentidade('agendamento_publico_criar', {
       p_empresa_id: this.empresaId, p_numero: numero, p_cliente_id: clienteId,
       p_cliente_novo: clienteNovo, p_agendamento: agendamento, p_evento: evento
-    });
+    }, existente);
     if (error) {
       if (RPC_AUSENTE.includes(error.code)) return null;
       throw erroDaAgenda(error);
@@ -671,12 +682,12 @@ class SupabaseRepository {
 
   // 031 (D-115): visita pública multisserviço (1..4 etapas) + cliente + 1 evento origem_link_publico
   // na mesma transação. null = banco sem a 031.
-  async criarAtendimentoPublico({ numero, clienteId = null, clienteNovo, data: dataDia, etapas, dispVersao = null, evento }) {
-    const { data, error } = await this.supabase.rpc('agendamento_publico_atendimento_criar', {
+  async criarAtendimentoPublico({ numero, clienteId, existente = false, clienteNovo, data: dataDia, etapas, dispVersao = null, evento }) {
+    const { data, error } = await this.reservarComIdentidade('agendamento_publico_atendimento_criar', {
       p_empresa_id: this.empresaId, p_numero: numero, p_cliente_id: clienteId,
       p_cliente_novo: clienteNovo, p_data: dataDia, p_etapas: etapas,
       p_disp_versao: dispVersao, p_evento: evento
-    });
+    }, existente);
     if (error) {
       if (RPC_AUSENTE.includes(error.code)) return null;
       throw erroDaAgenda(error);

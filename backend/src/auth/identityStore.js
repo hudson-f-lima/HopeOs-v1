@@ -69,6 +69,10 @@ const supabaseStore = {
     await q(getSupabase().from('membership_units').delete().eq('membership_id', membershipId));
     if (unitIds.length) await q(getSupabase().from('membership_units').insert(unitIds.map(unit_id => ({ membership_id: membershipId, unit_id }))));
   },
+  async listarEmpresasComUnidades(empresaIds) {
+    if (!empresaIds.length) return [];
+    return q(getSupabase().from('empresas').select('id,nome,unidades(id,nome,ativo)').in('id', empresaIds));
+  },
   async listUnidades(empresaId) {
     return q(getSupabase().from('unidades').select('*').eq('empresa_id', empresaId));
   },
@@ -132,7 +136,7 @@ const supabaseStore = {
 // Implementação em memória com a mesma interface (testes e dev).
 function createMemoryIdentityStore(seed = {}) {
   const db = {
-    app_users: [], empresa_memberships: [], membership_units: [], unidades: [],
+    empresas: [], app_users: [], empresa_memberships: [], membership_units: [], unidades: [],
     integrations: [], integration_credentials: [], integration_scopes: [], integration_audit_events: [],
     ...seed
   };
@@ -162,6 +166,12 @@ function createMemoryIdentityStore(seed = {}) {
     async listMembershipUnits(membershipId) { return db.membership_units.filter(x => x.membership_id === membershipId); },
     async replaceMembershipUnits(membershipId, unitIds) {
       db.membership_units = db.membership_units.filter(x => x.membership_id !== membershipId).concat(unitIds.map(unit_id => ({ membership_id: membershipId, unit_id })));
+    },
+    async listarEmpresasComUnidades(empresaIds) {
+      return empresaIds.map(id => ({
+        id, nome: db.empresas.find(e => e.id === id)?.nome,
+        unidades: db.unidades.filter(u => u.empresa_id === id)
+      }));
     },
     async listUnidades(empresaId) { return db.unidades.filter(u => u.empresa_id === empresaId); },
     async insertUnidade(row) { const u = { id: randomUUID(), ativo: true, ...row }; db.unidades.push(u); return u; },

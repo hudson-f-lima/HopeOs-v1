@@ -75,18 +75,10 @@ function checkEnv(env, report) {
   if (env.NODE_ENV === 'production') report.ok('env.NODE_ENV', 'production');
   else report.warn('env.NODE_ENV', `${env.NODE_ENV || '(ausente)'} — em produção use "production" (liga HSTS)`);
 
-  // API_ACCESS_TOKEN / legado
-  const legacyRaw = env.LEGACY_TOKEN_AUTH_ENABLED;
-  const legacyOn = String(legacyRaw ?? 'true').toLowerCase() !== 'false';
-  if (legacyRaw === undefined || legacyRaw === '') report.info('env.LEGACY_TOKEN_AUTH_ENABLED', 'ausente → true (token legado ligado)');
-  else if (['true', 'false'].includes(String(legacyRaw).toLowerCase())) report.ok('env.LEGACY_TOKEN_AUTH_ENABLED', `${String(legacyRaw).toLowerCase()}${legacyOn ? ' (token legado ligado — transição, ADR-005)' : ''}`);
-  else report.warn('env.LEGACY_TOKEN_AUTH_ENABLED', `valor "${String(legacyRaw).slice(0, 20)}" é tratado como true; use true ou false`);
-  const tok = env.API_ACCESS_TOKEN || '';
-  if (!tok) {
-    if (legacyOn) report.fail('env.API_ACCESS_TOKEN', 'ausente com o legado ligado: tokens não-JWT recebem 503');
-    else report.info('env.API_ACCESS_TOKEN', 'ausente (legado desligado)');
-  } else if (tok.length < 32) report.warn('env.API_ACCESS_TOKEN', `presente, mas curto (${tok.length} caracteres; use ≥ 32 aleatórios)`);
-  else report.ok('env.API_ACCESS_TOKEN', `presente (${tok.length} caracteres)`);
+  report.info('env.LEGACY_TOKEN_AUTH_ENABLED', 'autenticação por token legado removida; configuração ignorada');
+  report.info('env.API_ACCESS_TOKEN', env.API_ACCESS_TOKEN
+    ? 'presente; o backend recusa essa credencial'
+    : 'ausente; autenticação por JWT ou credencial de integração');
 
   // APP_PUBLIC_URL
   const appUrl = env.APP_PUBLIC_URL || '';
@@ -118,7 +110,7 @@ function checkEnv(env, report) {
   }
 
   // DEFAULT_EMPRESA_ID
-  if (!env.DEFAULT_EMPRESA_ID) report.warn('env.DEFAULT_EMPRESA_ID', 'ausente → 00000000-0000-0000-0000-000000000001 (empresa do token legado)');
+  if (!env.DEFAULT_EMPRESA_ID) report.warn('env.DEFAULT_EMPRESA_ID', 'ausente → 00000000-0000-0000-0000-000000000001 (empresa padrão das ferramentas)');
   else if (!UUID_RE.test(env.DEFAULT_EMPRESA_ID)) report.fail('env.DEFAULT_EMPRESA_ID', 'não é UUID');
   else report.ok('env.DEFAULT_EMPRESA_ID', env.DEFAULT_EMPRESA_ID);
 
