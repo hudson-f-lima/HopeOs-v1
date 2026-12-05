@@ -3,7 +3,7 @@
 // assume o seed recém-criado). Reprova se o script sair ≠ 0 ou se imprimir uma
 // lista de erros/violações não vazia (ex.: `ERROS: ["..."]`).
 //
-// Uso (na raiz do repo): node backend/tests/e2e/run-all.js [nome ...]
+// Uso (na raiz do repo): node backend/tests/e2e/run-all.js [--shard=i/n] [nome ...]
 //   Playwright vem de NODE_PATH (CI: diretório temporário; local: `npm root -g`).
 //   E2E_API_SCRIPT troca o script da API (ex.: wrapper de medição).
 // Servidores são parados pelo PID do processo filho (nada de pkill -f).
@@ -133,7 +133,7 @@ async function esperar(url, ms = 20000) {
     // Lê o corpo inteiro: resposta não consumida + servidor fechando a conexão derruba o
     // processo com um assert interno do undici (Node 22) quando o index.html é grande.
     try { const r = await fetch(url); await r.arrayBuffer(); if (r.ok) return; } catch { /* ainda subindo */ }
-    await sleep(200);
+    await sleep(50);
   }
   throw new Error(`timeout esperando ${url}`);
 }
@@ -160,13 +160,41 @@ async function portaLivre(porta) {
   return false;
 }
 
-(async () => {
-  // Os E2E têm 5599/3399 fixos: com outro servidor nessas portas o resultado seria de outro processo.
-  for (const porta of [5599, 3399]) if (!(await portaLivre(porta))) throw new Error(`porta ${porta} já está em uso; pare o servidor antigo antes`);
-  const filtro = process.argv.slice(2);
+function selecionarCasos(args, shardEnv) {
+  const opcoes = args.filter(arg => arg === '--shard' || arg.startsWith('--shard='));
+  const filtro = args.filter(arg => !opcoes.includes(arg));
+  let shard;
+  if (opcoes.length || shardEnv !== undefined) {
+    const entrada = opcoes.length ? opcoes[0].slice('--shard='.length) : shardEnv;
+    const formato = /^([1-9][0-9]*)\/([1-9][0-9]*)$/.exec(entrada);
+    if (opcoes.length > 1 || !formato) return null;
+    const [indice, total] = formato.slice(1).map(Number);
+    if (!Number.isSafeInteger(indice) || !Number.isSafeInteger(total) || indice > total) return null;
+    shard = { indice, total };
+  }
   const desconhecidos = filtro.filter(nome => !CASOS.some(caso => caso.nome === nome));
   if (desconhecidos.length) throw new Error(`E2E desconhecidos: ${desconhecidos.join(', ')}`);
-  const casos = filtro.length ? CASOS.filter(c => filtro.includes(c.nome)) : CASOS;
+  if (!shard) return { casos: filtro.length ? CASOS.filter(c => filtro.includes(c.nome)) : CASOS };
+
+  const { indice, total } = shard;
+  const ordenados = [...CASOS].sort((a, b) => (a.nome > b.nome) - (a.nome < b.nome));
+  const casos = ordenados.filter((caso, index) =>
+    index % total === indice - 1 && (!filtro.length || filtro.includes(caso.nome)));
+  console.log(`[e2e] shard ${indice}/${total} (${casos.length}/${CASOS.length} suites)`);
+  return { casos, shard };
+}
+
+(async () => {
+  const selecao = selecionarCasos(process.argv.slice(2), process.env.E2E_SHARD);
+  if (!selecao) {
+    console.error('[e2e] shard inválido. Use --shard=i/n ou E2E_SHARD=i/n, com 1 <= i <= n.');
+    process.exitCode = 2;
+    return;
+  }
+  const { casos, shard } = selecao;
+  if (!casos.length) return;
+  // Os E2E têm 5599/3399 fixos: com outro servidor nessas portas o resultado seria de outro processo.
+  for (const porta of [5599, 3399]) if (!(await portaLivre(porta))) throw new Error(`porta ${porta} já está em uso; pare o servidor antigo antes`);
   execFileSync(process.execPath, ['scripts/build-apps.mjs', casos.some(caso => caso.nome === 'monorepo') ? 'all' : 'legacy'], { cwd: ROOT, stdio: 'inherit' });
   const estatico = rodar('python3', ['-I', 'backend/tests/e2e/static-server.py', '--root', path.join(ROOT, 'dist/legacy'), '--render', path.join(ROOT, 'render.yaml'), '--port', '5599', '--connect-extra', 'http://127.0.0.1:3399'], {}, '[static]');
   const resultados = [];
@@ -189,7 +217,7 @@ async function portaLivre(porta) {
       } catch (e) { motivo = e.message; }
       await parar(api);
       if (motivo && api.saida) console.log(`[api ${caso.nome}] últimas linhas:\n${api.saida.split('\n').slice(-15).join('\n')}`);
-      resultados.push({ nome: caso.nome, ok: !motivo, motivo });
+      resultados.push({ nome: caso.nome, ok: !motivo, motivo, codigo });
     }
   } finally {
     await parar(estatico);
@@ -198,5 +226,7 @@ async function portaLivre(porta) {
   for (const r of resultados) console.log(`${r.ok ? 'OK   ' : 'FALHA'} ${r.nome}${r.motivo ? ' — ' + r.motivo : ''}`);
   const falhas = resultados.filter(r => !r.ok).length;
   console.log(`${resultados.length - falhas}/${resultados.length} E2E verdes.`);
-  process.exit(falhas || resultados.length !== casos.length ? 1 : 0);
+  const falhou = falhas > 0 || resultados.length !== casos.length;
+  const codigoFilho = shard && resultados.find(r => r.codigo > 0)?.codigo;
+  process.exit(codigoFilho || Number(falhou));
 })().catch(e => { console.error('run-all FALHOU', e); process.exit(1); });
