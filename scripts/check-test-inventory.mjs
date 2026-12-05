@@ -1,6 +1,7 @@
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { flowGateTests } from './run-offline-gate.mjs';
 
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
 const tenantBoundary = 'tenant-boundary-gate.test.js';
@@ -22,7 +23,7 @@ function* scriptCommands(name, script) {
 
 /**
  * Lista os caminhos relativos a backend/tests, em ordem alfabética.
- * offline vem de test:offline, e gate representa test:offline + test:finance + test:product.
+ * offline inclui test:offline e os gates Flow do runner da raiz.
  * integration vem de test:tenant-boundary. uncovered lista os arquivos fora dos dois gates.
  */
 export function analyzeInventory(root = repoRoot) {
@@ -73,7 +74,11 @@ export function analyzeInventory(root = repoRoot) {
     return tests;
   }
 
-  const offline = [...collect('test:offline')].sort();
+  const flow = existsSync(join(root, 'scripts/run-offline-gate.mjs')) ? flowGateTests : [];
+  for (const file of flow) {
+    if (!files.has(file)) throw new Error(`Gate Flow inexistente: backend/tests/${file}`);
+  }
+  const offline = [...new Set([...collect('test:offline'), ...flow])].sort();
   const gate = [...new Set([...offline, ...collect('test:finance'), ...collect('test:product')])].sort();
   const integration = [...collect('test:tenant-boundary')].sort();
   collect('test:gate'); // O agregado legado também deve referenciar scripts válidos.

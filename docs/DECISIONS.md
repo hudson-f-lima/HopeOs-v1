@@ -2461,3 +2461,11 @@ Pedido do Platform Owner na missão Kortex Intelligence Dashboard. Implementaç�
 
 
 
+
+## Proposta D-122 — Fundação financeira e entrega de eventos (DRAFT ONLY)
+
+Assinatura do Platform Owner pendente. A proposta 038 cobre intenções de pagamento, entrada idempotente de webhooks, cinco ledgers de lançamentos imutáveis, configuração do provedor por escopo e outbox transacional com reserva temporária, repetição e dead letter. Os centavos são inteiros e cada lançamento de correção acrescenta uma linha (D-013). O SQL permanece fora das migrations publicadas. Para promoção, conferir a sequência contra main, obter decisão específica do Owner, registrar o hash da migration e validar os gates no ambiente autorizado. [Rascunho 038](planning/sql-drafts/038_flow_outbox_foundation.sql) · [Rollback para banco descartável](planning/sql-drafts/038_down.sql)
+
+- **Roteamento** — Stripe Billing usa o cliente da empresa. Stripe Connect e a interface PIX usam a conta configurada da unidade. O transporte Stripe, o PSP PIX e os mapeamentos de eventos exigem configuração e homologação antes da ativação.
+- **Processamento** — o webhook verifica assinaturas sobre os bytes originais. A inbox identifica a entrega por provedor, conta e evento. A alteração do pagamento, o lançamento de liquidação e o evento de outbox compartilham uma transação. O destino do outbox deve deduplicar pela chave estável, inclusive após falha de confirmação.
+- **Contabilidade** — a projeção da cota-parte lê itens do checkout fechado e exige atribuição comprovada à unidade. Os ledgers usam `bigint` em centavos e a carteira consome primeiro os lotes de cashback ainda válidos, em ordem de entrada, antes do crédito livre.
