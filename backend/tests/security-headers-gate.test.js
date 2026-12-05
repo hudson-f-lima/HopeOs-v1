@@ -95,6 +95,37 @@ test('07 corpo JSON acima do limite = 413 com headers; abaixo passa do parser', 
   assert.notStrictEqual(ok.status, 413);
 });
 
+test('08 produção bloqueia Origin: null, localhost e LAN no CORS; mantém GitHub Pages e CORS_ORIGIN', async () => {
+  const anteriorEnv = env.NODE_ENV;
+  const anteriorCors = env.CORS_ORIGIN;
+  env.NODE_ENV = 'production';
+  env.CORS_ORIGIN = ['https://hopeos-v1-frontend.onrender.com'];
+  try {
+    for (const bloqueada of ['null', 'http://localhost:5599', 'http://127.0.0.1:5599', 'http://192.168.1.50:5599', 'http://10.0.0.5:3000']) {
+      const r = await request('OPTIONS', '/api/clientes', {
+        headers: { origin: bloqueada, 'access-control-request-method': 'GET' }
+      });
+      assert.strictEqual(r.headers['access-control-allow-origin'], undefined, `produção não deve liberar ${bloqueada}`);
+    }
+    for (const liberada of ['https://hudson-f-lima.github.io', 'https://hopeos-v1-frontend.onrender.com']) {
+      const r = await request('OPTIONS', '/api/clientes', {
+        headers: { origin: liberada, 'access-control-request-method': 'GET' }
+      });
+      assert.strictEqual(r.headers['access-control-allow-origin'], liberada, `produção deve liberar ${liberada}`);
+    }
+  } finally {
+    env.NODE_ENV = anteriorEnv;
+    env.CORS_ORIGIN = anteriorCors;
+  }
+});
+
+test('09 Cache-Control: no-store aplicado por padrão nas rotas /api/*', async () => {
+  const r1 = await request('GET', '/api/clientes');
+  assert.strictEqual(r1.headers['cache-control'], 'no-store');
+  const r2 = await request('GET', '/api/health');
+  assert.strictEqual(r2.headers['cache-control'], 'no-store');
+});
+
 (async () => {
   const server = http.createServer(app);
   await new Promise(r => server.listen(0, '127.0.0.1', r));
