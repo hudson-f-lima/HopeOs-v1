@@ -245,9 +245,9 @@ test('P08 consentimento obrigatório; campos extras (empresaId, autoria, status,
   assert.deepStrictEqual(contar(), antes);
 });
 
-test('P09 dedup por número normalizado: reaproveita o cliente sem trocar nem revelar o nome', async () => {
+test('P09 nome similar e número normalizado reutilizam o cliente sem trocar nem revelar o nome', async () => {
   const antes = contar();
-  const r = await post(pedido({ horario: '12:00', nome: 'Fulano Qualquer', whatsapp: '+55 11 98888 7777' }));
+  const r = await post(pedido({ horario: '12:00', nome: 'João Segredo Silvas', whatsapp: '+55 11 98888 7777' }));
   assert.strictEqual(r.status, 201, r.raw);
   assert.ok(!/jo[aã]o|segredo|silva|fulano/i.test(r.raw), 'resposta não traz nome de cliente');
   assert.strictEqual(contar().cli, antes.cli, 'não criou cliente');
@@ -264,6 +264,25 @@ test('P10 limite de 2 agendamentos futuros por número; 3º recusado com mensage
   const r3 = await post(pedido({ horario: '13:00', whatsapp: '11988887777' }));
   assert.strictEqual(r3.status, 422); assert.strictEqual(code(r3), 'AGENDAMENTO_ONLINE_INDISPONIVEL');
   assert.deepStrictEqual(contar(), antes);
+});
+
+test('P10b mãe e filha usam o mesmo telefone, preservam suas reservas e o cadastro de outra empresa', async () => {
+  const telefone = '5521987654321';
+  const outraEmpresa = { id: 'b0000000-0000-4000-8000-000000000012', empresa_id: B, nome: 'Marta Oliveira', whatsapp: telefone, ativo: true };
+  db.clientes.push(outraEmpresa);
+  const pedidoFamilia = nome => pedido({ data: DIA30, whatsapp: telefone, nome });
+  const mae = await post({ ...pedidoFamilia('Marta Oliveira'), horario: '10:00' });
+  const filha = await post({ ...pedidoFamilia('Beatriz Costa'), horario: '11:00' });
+  assert.strictEqual(mae.status, 201, mae.raw);
+  assert.strictEqual(filha.status, 201, filha.raw);
+  const clientes = db.clientes.filter(c => c.empresa_id === A && c.whatsapp === telefone);
+  assert.deepStrictEqual(clientes.map(c => [c.nome, c.ativo, c.shared_phone_family]),
+    [['Marta Oliveira', true, true], ['Beatriz Costa', true, true]]);
+  assert.notStrictEqual(clientes[0].id, clientes[1].id);
+  const reservas = clientes.map(c => db.agendamentos.filter(a => a.cliente_id === c.id).map(a => a.horario));
+  assert.deepStrictEqual(reservas, [['10:00'], ['11:00']]);
+  assert.strictEqual(outraEmpresa.shared_phone_family, undefined);
+  assert.ok(!db.agendamentos.some(a => a.cliente_id === outraEmpresa.id));
 });
 
 test('P11 régua exigir_sinal e cadastro inativo: mesma resposta do limite (não revela o motivo)', async () => {
@@ -341,7 +360,7 @@ test('P13b horário tomado no meio (027, D-063): número novo não deixa cliente
   assert.deepStrictEqual(contar(), antes);
 });
 
-test('P13c banco sem a 027 (RPC ausente): o link continua gravando pelo caminho anterior', async () => {
+test('P13c RPC atômica ausente: não grava novo cliente nem reserva parcial', async () => {
   const P = SupabaseRepository.prototype;
   const rpc = P.criarAgendamentoPublico;
   let chamadas = 0;
@@ -349,10 +368,24 @@ test('P13c banco sem a 027 (RPC ausente): o link continua gravando pelo caminho 
   try {
     const antes = contar();
     const r = await post(pedido({ horario: '14:30', data: AMANHA, whatsapp: '21 96666-0021', nome: 'Caminho Antigo' }));
-    assert.strictEqual(r.status, 201, r.raw);
-    assert.strictEqual(chamadas, 1, 'tentou a RPC antes');
-    assert.deepStrictEqual(contar(), { ag: antes.ag + 1, cli: antes.cli + 1, ev: antes.ev + 1 });
+    assert.strictEqual(r.status, 503, r.raw);
+    assert.strictEqual(chamadas, 1);
+    assert.deepStrictEqual(contar(), antes);
   } finally { P.criarAgendamentoPublico = rpc; }
+});
+
+test('P13f recusa concorrente HS422 da RPC tem resposta neutra e não grava dados', async () => {
+  const proto = SupabaseRepository.prototype;
+  const reservar = proto.criarAgendamentoPublico;
+  proto.criarAgendamentoPublico = async () => { throw { code: 'HS422', message: 'Nome confidencial' }; };
+  try {
+    const antes = contar();
+    const r = await post(pedido({ horario: '14:30', data: AMANHA, whatsapp: '21 96666-0021' }));
+    assert.strictEqual(r.status, 422, r.raw);
+    assert.strictEqual(code(r), 'AGENDAMENTO_ONLINE_INDISPONIVEL');
+    assert.ok(!r.raw.includes('Nome confidencial'));
+    assert.deepStrictEqual(contar(), antes);
+  } finally { proto.criarAgendamentoPublico = reservar; }
 });
 
 test('P13d oferta revisada (D-068): resumo do servidor; condição mudou → OFERTA_ALTERADA sem gravar; nova versão grava', async () => {
@@ -483,7 +516,8 @@ test('P16 corpo acima de 10 kB → 413 e JSON malformado → 400, ambos genéric
 
 test('P17 contexto público não vira autenticação: rotas de negócio continuam 401; router não usa req.auth nem RBAC', async () => {
   assert.strictEqual((await request('GET', '/api/agenda')).status, 401);
-  const src = fs.readFileSync(require.resolve('../src/routes/publicBooking.js'), 'utf8');
+  const src = ['routes/publicBooking', 'services/PublicBookingService', 'growth/clientIdentityResolver']
+    .map(modulo => fs.readFileSync(require.resolve('../src/' + modulo), 'utf8')).join('\n');
   assert.ok(!/req\.auth\s*=|req\.auth\./.test(src), 'não cria nem lê req.auth');
   assert.ok(!/require\([^)]*(auth\/rbac|middleware\/auth)/.test(src), 'não importa RBAC/requireAuth');
   const appSrc = fs.readFileSync(require.resolve('../src/app.js'), 'utf8');
@@ -542,7 +576,7 @@ test('P18 perfil público do colaborador (032): apelido, bio, corAgenda, ordem_a
 // Compila uma cópia do router com a proteção removida (mesmo caminho de arquivo,
 // para os require relativos resolverem) e monta num app mínimo.
 function routerMutante(trocas) {
-  const arquivo = require.resolve('../src/routes/publicBooking.js');
+  const arquivo = require.resolve('../src/services/PublicBookingService.js');
   let src = fs.readFileSync(arquivo, 'utf8');
   for (const [de, para] of trocas) {
     assert.ok(src.includes(de), `trecho da mutação não encontrado: ${de}`);
@@ -555,7 +589,7 @@ function routerMutante(trocas) {
   m.exports.setRelogioParaTestes(() => AGORA);
   const mini = express();
   mini.set('trust proxy', 1);
-  mini.use('/api/public', m.exports.publicBookingRouter);
+  mini.use('/api/public', publico.criarRouter(m.exports));
   return mini;
 }
 async function comServidor(appMutante, fn) {

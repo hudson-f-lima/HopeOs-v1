@@ -138,17 +138,17 @@ test('G04 profissional sem permissão individual: agenda e comanda só próprias
   assert.deepStrictEqual([r.status, code(r)], [403, 'NOT_OWN_RESOURCE'], 'horário de colega');
 });
 
-test('G05 clientes: profissional vê só o nome e cadastra cliente novo; não edita; recepção e legado veem o contato', async () => {
+test('G05 clientes: profissional vê só o nome e cadastra cliente novo; não edita; recepção vê o contato; token legado recebe 401', async () => {
   for (const rota of ['/api/clientes', '/api/catalog']) {
     const r = await request('GET', rota, { token: 'h.prof.s' });
     const lista = rota === '/api/clientes' ? r.data.data : r.data.data.clientes;
     assert.strictEqual(r.status, 200, rota);
     assert.ok(lista.length >= 2 && lista.every(c => Object.keys(c).sort().join() === 'ativo,id,nome'), `${rota}: ${JSON.stringify(lista[0])}`);
   }
-  for (const token of ['h.recep.s', process.env.API_ACCESS_TOKEN]) {
-    const r = await request('GET', '/api/clientes', { token });
-    assert.strictEqual(r.data.data.find(c => c.id === C1).whatsapp, '11999990001', `controle negativo (${token === 'h.recep.s' ? 'recepção' : 'legado'})`);
-  }
+  const recepcao = await request('GET', '/api/clientes', { token: 'h.recep.s' });
+  assert.strictEqual(recepcao.data.data.find(c => c.id === C1).whatsapp, '11999990001');
+  const legado = await request('GET', '/api/clientes', { token: process.env.API_ACCESS_TOKEN });
+  assert.deepStrictEqual([legado.status, code(legado)], [401, 'LEGACY_AUTH_DISABLED']);
   const novo = await request('POST', '/api/clientes', { token: 'h.prof.s', body: { nome: 'Cliente Rápido', whatsapp: '11988887777' } });
   assert.strictEqual(novo.status, 201, JSON.stringify(novo.data));
   const edit = await request('PATCH', `/api/clientes/${C1}`, { token: 'h.prof.s', body: { nome: 'Outro nome' } });
@@ -272,7 +272,7 @@ test('G15 quem não tem a permissão, token legado, outra empresa e entradas rui
     assert.deepStrictEqual([r.status, code(r)], [403, 'INSUFFICIENT_ROLE'], token);
     assert.strictEqual((await request('GET', '/api/equipe/permissoes', { token })).status, 403, token);
   }
-  assert.strictEqual((await definir('prof', ['agenda:ver'], process.env.API_ACCESS_TOKEN)).status, 403, 'legado não concede');
+  assert.strictEqual((await definir('prof', ['agenda:ver'], process.env.API_ACCESS_TOKEN)).status, 401, 'legado não concede');
   assert.strictEqual((await definir('prof', ['agenda:ver'], null)).status, 401);
   assert.strictEqual((await definir('prof', ['agenda:ver'], 'h.adminB.s')).status, 404, 'vínculo de outra empresa');
   assert.deepStrictEqual([(await definir('prof', ['agenda:voar'])).status, code(await definir('prof', ['agenda:voar']))], [422, 'UNKNOWN_PERMISSION']);

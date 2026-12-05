@@ -1,6 +1,7 @@
 // E2E (Playwright/Chromium): Gestão > Ganhos (profissional vê só os seus; admin escolhe)
 // e Dashboard > "Exportar para o contador (CSV)" sob a CSP de produção.
 // Requer: node backend/scripts/dev-memory-api.js (seed padrão) + PWA em :5599.
+const { autorizacaoAdmin } = require('./sessao-fixture');
 const fs = require('fs');
 const { chromium } = require('playwright');
 const { abrirFolha } = require('./navegacao');
@@ -8,7 +9,7 @@ const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
 const API = process.env.E2E_API || 'http://127.0.0.1:3399';
 const BASE = `${WEB}/index.html?apiBase=${API}/api`;
 const db = async t => (await fetch(`${API}/__db/${t}`)).json();
-const legado = (path, body) => fetch(`${API}/api${path}`, { method: body ? 'POST' : 'GET', headers: { authorization: 'Bearer dev', 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
+const preparar = async (path, body) => fetch(`${API}/api${path}`, { method: body ? 'POST' : 'GET', headers: { authorization: await autorizacaoAdmin(API), 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
 const hojeSP = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const falhas = [];
 const confere = (rotulo, ok, detalhe = '') => { console.log(`${ok ? 'OK ' : 'FALHOU'} ${rotulo}${detalhe ? ' | ' + detalhe : ''}`); if (!ok) falhas.push(rotulo); };
@@ -29,8 +30,8 @@ async function entrar(b, email) {
   const servicos = await db('servicos'); const profs = await db('profissionais');
   const corte = servicos.find(s => s.nome === 'Corte'); const barba = servicos.find(s => s.nome === 'Barba');
   const ana = profs.find(p => p.nome === 'Ana'); const outro = profs.find(p => p.id !== ana.id);
-  const c1 = await legado('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-gn-1', itens: [{ tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }], payments: [{ formaCode: 'pix', valorCentavos: 5000 }], gorjetaCentavos: 1000 });
-  const c2 = await legado('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-gn-2', itens: [{ tipo: 'servico', servicoId: corte.id, profissionalId: outro.id }], payments: [{ formaCode: 'pix', valorCentavos: 6500 }], gorjetaCentavos: 500 });
+  const c1 = await preparar('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-gn-1', itens: [{ tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }], payments: [{ formaCode: 'pix', valorCentavos: 5000 }], gorjetaCentavos: 1000 });
+  const c2 = await preparar('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-gn-2', itens: [{ tipo: 'servico', servicoId: corte.id, profissionalId: outro.id }], payments: [{ formaCode: 'pix', valorCentavos: 6500 }], gorjetaCentavos: 500 });
   confere('checkouts do seed', c1.ok && c2.ok, JSON.stringify([c1.error, c2.error]));
   const itens = await db('comando_itens'); const gorjetas = await db('comando_gorjetas');
   const esperadoAna = itens.filter(i => i.profissional_id === ana.id).reduce((s, i) => s + i.comissao_centavos, 0) + gorjetas.filter(g => g.profissional_id === ana.id).reduce((s, g) => s + g.valor_liquido_centavos, 0);

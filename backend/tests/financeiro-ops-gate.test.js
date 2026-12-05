@@ -144,12 +144,12 @@ test('F06 estorno devolve o valor ao saldo; segundo estorno → 409; estorno de 
   assert.strictEqual(semMotivo.status, 422);
 });
 
-test('F07 RBAC: recepção e profissional não pagam; token legado 403; sem token 401; profissional lê só o próprio saldo', async () => {
+test('F07 RBAC: recepção e profissional não pagam; token legado 401; sem token 401; profissional lê só o próprio saldo', async () => {
   const body = { profissionalId: P1, tipo: 'vale', valorCentavos: 100, idempotencyKey: 'rb-1' };
   assert.strictEqual((await pagar(body, { token: 'h.recep.s' })).status, 403);
   assert.strictEqual((await pagar(body, { token: 'h.prof.s' })).status, 403);
   const legado = await pagar(body, { token: process.env.API_ACCESS_TOKEN });
-  assert.deepStrictEqual([legado.status, code(legado)], [403, 'USER_PRINCIPAL_REQUIRED']);
+  assert.deepStrictEqual([legado.status, code(legado)], [401, 'LEGACY_AUTH_DISABLED']);
   assert.strictEqual((await pagar(body, { token: null })).status, 401);
   assert.strictEqual(db('comissao_pagamentos').some(p => p.idempotency_key === 'rb-1'), false);
   const proprio = await request('GET', `/api/comissoes/pagamentos?profissionalId=${P2}`, { token: 'h.prof.s' });
@@ -237,7 +237,7 @@ test('F13 caixa: idempotência, dia futuro, valores inválidos e RBAC', async ()
   assert.strictEqual((await request('POST', '/api/caixa/ajustes', { token: 'h.prof.s', body: corpo })).status, 403);
   assert.strictEqual((await request('POST', '/api/caixa/fechamentos', { token: 'h.prof.s', body: { contadoDinheiroCentavos: 0, idempotencyKey: 'f-rb' } })).status, 403);
   const legado = await request('POST', '/api/caixa/ajustes', { token: process.env.API_ACCESS_TOKEN, body: corpo });
-  assert.deepStrictEqual([legado.status, code(legado)], [403, 'USER_PRINCIPAL_REQUIRED']);
+  assert.deepStrictEqual([legado.status, code(legado)], [401, 'LEGACY_AUTH_DISABLED']);
   assert.strictEqual((await request('POST', '/api/caixa/ajustes', { token: null, body: corpo })).status, 401);
 });
 

@@ -8,13 +8,11 @@
 //
 // Logins (senha dev12345): admin@dev.local, recepcao@dev.local, profissional@dev.local,
 // novo@dev.local (conta sem vínculo: testa Gestão > Equipe)
-// Token legado das fixtures de API: Authorization: Bearer dev
 // DEV_EMPRESA_VAZIA=1 começa com o salão sem configuração (assistente de onboarding).
 // GET /__db/:tabela devolve o estado em memória (para asserts de E2E).
 // DEV_PUBLIC_SLUG=salao-dev liga o agendamento online para o salão do seed
 // (equivale a PUBLIC_BOOKING_LINKS={"salao-dev":"<empresa do seed>"}):
 //   http://127.0.0.1:5599/agendar.html?s=salao-dev&apiBase=http://127.0.0.1:3399/api
-process.env.API_ACCESS_TOKEN = process.env.API_ACCESS_TOKEN || 'dev';
 process.env.SUPABASE_URL = process.env.SUPABASE_URL || 'https://example.invalid';
 process.env.SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || 'dev-memory';
 process.env.CORS_ORIGIN = process.env.CORS_ORIGIN || 'http://127.0.0.1:5599';
@@ -89,6 +87,7 @@ const contas = [
 ].map(c => ({ ...c, id: randomUUID() }));
 
 const store = createMemoryIdentityStore({
+  empresas: db.empresas,
   app_users: contas.map(c => ({ id: c.id, email: c.email, nome: c.nome, ativo: true })),
   unidades: [{ id: UNIDADE, empresa_id: E, nome: 'Unidade principal', ativo: true }],
   empresa_memberships: contas.filter(c => c.role).map(c => ({ id: randomUUID(), empresa_id: E, user_id: c.id, role: c.role, status: 'ativo', profissional_id: c.profissional_id || null }))
@@ -97,18 +96,22 @@ store.db.membership_units = store.db.empresa_memberships.filter(m => ['recepcao'
 setIdentityStore(store);
 
 // Provedor fake: tokens opacos no formato JWT, expiram em 1h.
+const { chaveSessao } = require('../src/middleware/auth');
 const sessoes = new Map();
+const refreshes = new Map();
 const novaSessao = (conta, { sessionId = randomUUID(), provaSenhaAte = 0 } = {}) => {
   const access = `dev.${randomBytes(18).toString('base64url')}.sig`;
   const refresh = randomBytes(24).toString('base64url');
   const sessao = { userId: conta.id, sessionId, provaSenhaAte };
-  sessoes.set(access, { ...sessao, exp: Date.now() + 3600e3 });
-  sessoes.set(`r:${refresh}`, sessao);
+  sessoes.set(chaveSessao(access), { ...sessao, exp: Date.now() + 3600e3 });
+  refreshes.set(chaveSessao(refresh), sessao);
   return { access_token: access, refresh_token: refresh, expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, user: { id: conta.id, email: conta.email } };
 };
 function revogarSessoes(userId, sessionId) {
-  for (const [key, sessao] of sessoes) {
-    if (sessao.userId === userId && (!sessionId || sessao.sessionId === sessionId)) sessoes.delete(key);
+  for (const registros of [sessoes, refreshes]) {
+    for (const [key, sessao] of registros) {
+      if (sessao.userId === userId && (!sessionId || sessao.sessionId === sessionId)) registros.delete(key);
+    }
   }
 }
 const links = [];
@@ -122,13 +125,13 @@ function registrarLink(conta, type, redirectTo) {
 const invalida = () => createAppError('UNAUTHENTICATED', 'Credencial ausente ou invalida.', 401);
 setAuthProvider({
   async getUser(token) {
-    const s = sessoes.get(token);
+    const s = sessoes.get(chaveSessao(token));
     if (!s || s.exp < Date.now()) throw invalida();
     const c = contas.find(x => x.id === s.userId);
     return { id: c.id, email: c.email, privacy: c.privacy === undefined ? { versao: env.PRIVACY_NOTICE_VERSION, aceito_em: '2026-01-01T00:00:00.000Z' } : c.privacy };
   },
   async acceptPrivacy(token, versao) {
-    const s = sessoes.get(token);
+    const s = sessoes.get(chaveSessao(token));
     const c = s && contas.find(x => x.id === s.userId);
     if (!c) throw invalida();
     c.privacy = { versao, aceito_em: new Date().toISOString() };
@@ -154,7 +157,7 @@ setAuthProvider({
   },
   async setPassword(token, password) {
     const u = await this.getUser(token);
-    const prova = sessoes.get(token);
+    const prova = sessoes.get(chaveSessao(token));
     if (!(prova?.provaSenhaAte > Date.now())) {
       throw createAppError('PASSWORD_PROOF_REQUIRED', 'Solicite e abra um novo link para definir a senha.', 403);
     }
@@ -162,14 +165,14 @@ setAuthProvider({
     revogarSessoes(u.id);
   },
   async refresh(rt) {
-    const s = sessoes.get(`r:${rt}`);
+    const s = refreshes.get(chaveSessao(rt));
     if (!s) throw invalida();
-    sessoes.delete(`r:${rt}`);
+    refreshes.delete(chaveSessao(rt));
     return novaSessao(contas.find(x => x.id === s.userId), s);
   },
   async signOut(token) {
     const user = await this.getUser(token);
-    const sessionId = sessoes.get(token)?.sessionId;
+    const sessionId = sessoes.get(chaveSessao(token))?.sessionId;
     if (sessionId) revogarSessoes(user.id, sessionId);
   },
   // App Cliente (D-118): Magic Link + OTP 123456 + PKCE em memória para E2E local.
@@ -182,27 +185,27 @@ setAuthProvider({
       store.db.app_users.push({ id: conta.id, email: limpo, nome: conta.nome, ativo: true });
     }
     const codigo = '123456';
-    sessoes.set(`otp:${limpo}`, { userId: conta.id, codigo, exp: Date.now() + 10 * 60e3 });
+    sessoes.set(chaveSessao(`otp:${limpo}`), { userId: conta.id, codigo, exp: Date.now() + 10 * 60e3 });
     const base = redirectTo || 'http://127.0.0.1:5599/meu-horario.html?apiBase=http://127.0.0.1:3399/api';
     registrarLink(conta, 'magiclink', base);
   },
   async verifyClientOtp(email, codigo) {
     const limpo = String(email || '').trim().toLowerCase();
-    const pend = sessoes.get(`otp:${limpo}`);
+    const pend = sessoes.get(chaveSessao(`otp:${limpo}`));
     if (!pend || pend.exp < Date.now() || pend.codigo !== String(codigo || '').trim()) {
       throw createAppError('UNAUTHENTICATED', 'Código inválido ou expirado.', 401);
     }
-    sessoes.delete(`otp:${limpo}`);
+    sessoes.delete(chaveSessao(`otp:${limpo}`));
     const conta = contas.find(c => c.id === pend.userId);
     if (!conta) throw invalida();
     return novaSessao(conta);
   },
   async exchangeCodeForSession(authCode, codeVerifier) {
-    const tx = sessoes.get(`pkce:${authCode}`);
+    const tx = sessoes.get(chaveSessao(`pkce:${authCode}`));
     if (!tx || tx.exp < Date.now()) throw invalida();
     const challenge = require('node:crypto').createHash('sha256').update(String(codeVerifier || '')).digest('base64url');
     if (challenge !== tx.challenge) throw invalida();
-    sessoes.delete(`pkce:${authCode}`);
+    sessoes.delete(chaveSessao(`pkce:${authCode}`));
     const conta = contas.find(c => c.id === tx.userId);
     if (!conta) throw invalida();
     return novaSessao(conta);
@@ -223,6 +226,6 @@ app.post('/__db/:tabela', require('express').json(), (req, res) => {
 });
 const port = Number(process.env.PORT || 3399);
 app.listen(port, '127.0.0.1', () => {
-  console.log(`dev-memory-api em http://127.0.0.1:${port}/api — logins *@dev.local / dev12345, token legado: ${process.env.API_ACCESS_TOKEN}`);
+  console.log(`dev-memory-api em http://127.0.0.1:${port}/api — logins *@dev.local / dev12345`);
   if (env.PUBLIC_BOOKING_LINKS) console.log(`[dev] agendamento online ligado: ${env.PUBLIC_BOOKING_LINKS}`);
 });

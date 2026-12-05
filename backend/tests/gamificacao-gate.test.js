@@ -160,7 +160,7 @@ test('M07 RBAC: recepção fora de tudo; token legado não define meta; sem toke
   assert.strictEqual((await ranking({ token: 'h.recep.s' })).status, 403);
   assert.strictEqual((await meta({ profissionalId: P1, mes: MES, tipo: 'faturamento', valorAlvo: 1 }, { token: 'h.recep.s' })).status, 403);
   const legado = await meta({ profissionalId: P1, mes: MES, tipo: 'faturamento', valorAlvo: 1 }, { token: process.env.API_ACCESS_TOKEN });
-  assert.deepStrictEqual([legado.status, code(legado)], [403, 'USER_PRINCIPAL_REQUIRED']);
+  assert.deepStrictEqual([legado.status, code(legado)], [401, 'LEGACY_AUTH_DISABLED']);
   assert.strictEqual((await ranking({ token: null })).status, 401);
   assert.strictEqual(ACTIONS['metas:write'].userOnly, true);
 });
@@ -314,7 +314,7 @@ test('D02 HTTP indicadores individuais: gestão escolhe; profissional só os seu
   assert.deepStrictEqual([proprio.status, proprio.data.data.profissional.id], [200, P1], 'o profissional sempre recebe os próprios números');
   assert.strictEqual((await request('GET', url(`&profissionalId=${P1}`), { token: 'h.recep.s' })).status, 403);
   assert.strictEqual((await request('GET', url(`&profissionalId=${P1}`), { token: null })).status, 401);
-  assert.strictEqual((await request('GET', url(`&profissionalId=${P1}`), { token: process.env.API_ACCESS_TOKEN })).status, 403, 'token legado não lê');
+  assert.strictEqual((await request('GET', url(`&profissionalId=${P1}`), { token: process.env.API_ACCESS_TOKEN })).status, 401, 'token legado não lê');
   assert.strictEqual((await request('GET', url(`&profissionalId=${P1}`), { token: 'h.adminb.s' })).status, 404, 'profissional de outra empresa');
   for (const q of ['', `&profissionalId=${P1}&retornoDias=30`]) assert.strictEqual((await request('GET', url(q))).status, 422, q || 'sem profissionalId');
   assert.strictEqual((await request('GET', `/api/desempenho/profissional?mes=2026-13&profissionalId=${P1}`)).status, 422);

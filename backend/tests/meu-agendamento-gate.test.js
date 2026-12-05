@@ -306,7 +306,7 @@ test('C301 aviso de online novo (C3): recepção vê o agendamento feito pelo li
 
 // --- Controles negativos ----------------------------------------------------
 function routerMutante(trocas) {
-  const arquivo = path.join(__dirname, '../src/routes/publicBooking.js');
+  const arquivo = path.join(__dirname, '../src/services/PublicBookingService.js');
   let src = fs.readFileSync(arquivo, 'utf8');
   for (const [de, para] of trocas) {
     assert.ok(src.includes(de), `trecho para o mutante não encontrado: ${de}`);
@@ -319,7 +319,7 @@ function routerMutante(trocas) {
   m.exports.setRelogioParaTestes(() => AGORA);
   const mini = express();
   mini.set('trust proxy', 1);
-  mini.use('/api/public', m.exports.publicBookingRouter);
+  mini.use('/api/public', publico.criarRouter(m.exports));
   return mini;
 }
 async function comServidor(appMutante, fn) {

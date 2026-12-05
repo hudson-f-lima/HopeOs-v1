@@ -43,4 +43,11 @@ async function abrirFolha(p, nome) {
   await p.waitForSelector(FOLHA_ABERTA(nome));
 }
 
-module.exports = { irParaGestao, irParaConta, sairDaConta, abrirFolha, fecharFolhas, FOLHA_ABERTA, GESTAO_ABERTA, CONTA_ABERTA };
+// Estes roteiros funcionais dispensam a tipografia remota.
+async function isolarFontesExternas(pagina) {
+  for (const origem of ['https://fonts.googleapis.com/**', 'https://fonts.gstatic.com/**']) {
+    await pagina.route(origem, rota => rota.fulfill({ status: 200, contentType: 'text/css', body: '' }));
+  }
+}
+
+module.exports = { isolarFontesExternas, irParaGestao, irParaConta, sairDaConta, abrirFolha, fecharFolhas, FOLHA_ABERTA, GESTAO_ABERTA, CONTA_ABERTA };

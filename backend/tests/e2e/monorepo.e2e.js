@@ -1,4 +1,5 @@
 // Artefatos isolados, duas origens e prefixo do Pages. Somente API de memória.
+const { autorizacaoAdmin } = require('./sessao-fixture');
 const assert = require('node:assert/strict');
 const { createServer } = require('node:http');
 const { readFileSync, existsSync, statSync } = require('node:fs');
@@ -34,7 +35,7 @@ async function serve(app, port) {
 }
 
 async function api(path, body) {
-  const response = await fetch(API + '/api' + path, { method: body ? 'POST' : 'GET', headers: { authorization: 'Bearer dev', 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+  const response = await fetch(API + '/api' + path, { method: body ? 'POST' : 'GET', headers: { authorization: await autorizacaoAdmin(API), 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
   assert.ok(response.ok, `API de preparo ${path}: ${response.status}`);
   return (await response.json()).data;
 }

@@ -6,6 +6,7 @@
 // Controle negativo: o mesmo contador que prova "não chamou de novo" enxerga a chamada quando o guardado é
 // invalidado (período novo, Painel recarregado), e a recepção não chama nenhuma rota de gestão.
 // Uso: node backend/tests/e2e/run-all.js painel-sob-demanda
+const { autorizacaoAdmin } = require('./sessao-fixture');
 const path = require('path');
 const { chromium } = require('playwright');
 const { abrirFolha, fecharFolhas, irParaGestao } = require('./navegacao');
@@ -15,7 +16,7 @@ const SHOTS = process.env.E2E_SHOT_DIR;
 let falhas = 0;
 const confere = (nome, ok, extra = '') => { console.log(`${ok ? 'ok ' : 'FALHOU'} ${nome}${extra ? ' — ' + extra : ''}`); if (!ok) falhas++; };
 const db = async t => (await fetch(`${API}/__db/${t}`)).json();
-const legado = (p, body) => fetch(`${API}/api${p}`, { method: 'POST', headers: { authorization: 'Bearer dev', 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
+const preparar = async (p, body) => fetch(`${API}/api${p}`, { method: 'POST', headers: { authorization: await autorizacaoAdmin(API), 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
 const hojeSP = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -63,7 +64,7 @@ async function abrir(p, folha) {
 (async () => {
   const barba = (await db('servicos')).find(x => x.nome === 'Barba');
   const ana = (await db('profissionais')).find(x => x.nome === 'Ana');
-  const c = await legado('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-sob-demanda-1', itens: [{ tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }], payments: [{ formaCode: 'pix', valorCentavos: 4000 }] });
+  const c = await preparar('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-sob-demanda-1', itens: [{ tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }], payments: [{ formaCode: 'pix', valorCentavos: 4000 }] });
   confere('preparo: comanda fechada hoje', c.ok === true, JSON.stringify(c.error || ''));
 
   const b = await chromium.launch();

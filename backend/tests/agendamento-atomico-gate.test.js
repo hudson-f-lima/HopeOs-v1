@@ -62,17 +62,30 @@ test('A05 RPCs da 027 ausentes (PGRST202 / 42883): devolvem null para a rota usa
   }
 });
 
-test('A06 RPCs da 027: parâmetros com a empresa do repositório e resposta traduzida', async () => {
+test('A06 RPCs de identidade e agenda: parâmetros com a empresa do repositório e resposta traduzida', async () => {
   const pub = repoCom({ data: { agendamento: { id: 'ag1' }, cliente_id: 'c1', cliente_criado: true, cliente_concorrente: false }, error: null });
-  const r = await pub.criarAgendamentoPublico({ numero: '5521999990001', clienteNovo: { nome: 'N' }, agendamento: { horario: '10:00' }, evento: { tipo: 't' } });
+  const r = await pub.criarAgendamentoPublico({ clienteId: 'c1', numero: '5521999990001', clienteNovo: { nome: 'N' }, agendamento: { horario: '10:00' }, evento: { tipo: 't' } });
   assert.deepStrictEqual(r, { agendamento: { id: 'ag1' }, clienteId: 'c1', clienteCriado: true, clienteConcorrente: false });
-  assert.strictEqual(pub.chamadas[0].nome, 'agendamento_publico_criar');
+  assert.strictEqual(pub.chamadas[0].nome, 'agendamento_publico_criar_identidade');
   assert.strictEqual(pub.chamadas[0].args.p_empresa_id, pub.empresaId);
-  assert.strictEqual(pub.chamadas[0].args.p_cliente_id, null);
+  assert.strictEqual(pub.chamadas[0].args.p_cliente_id, 'c1');
   const rem = repoCom({ data: null, error: { code: 'HS410' } });
   await assert.rejects(rem.remarcarAgendamento({ originalId: 'o1', deStatus: ['agendado'], agendamento: {} }), e => e.code === 'AGENDAMENTO_MUDOU');
   assert.deepStrictEqual(rem.chamadas[0].args.p_de_status, ['agendado']);
 });
+
+test('A07 wrappers ausentes: 027/031 recebem apenas ID já existente; candidato novo nunca cai no dedup por telefone', async () => {
+  for (const [metodo, rpc] of [['criarAgendamentoPublico', 'agendamento_publico_criar'], ['criarAtendimentoPublico', 'agendamento_publico_atendimento_criar']]) {
+    for (const existente of [true, false]) {
+      const repo = repoCom({ data: null, error: { code: 'PGRST202' } });
+      await repo[metodo]({ numero: '5521999990001', clienteId: 'c1', existente, clienteNovo: { nome: 'Ana' } });
+      assert.deepStrictEqual(repo.chamadas.map(c => c.nome), existente ? [rpc + '_identidade', rpc] : [rpc + '_identidade']);
+      assert.ok(repo.chamadas.every(c => c.args.p_cliente_id === 'c1'));
+    }
+  }
+});
+
+require('./helpers/mesclaClientes')(test);
 
 (async () => {
   let ok = 0;

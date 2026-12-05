@@ -133,3 +133,9 @@ Pré-requisito: produção publicada (prioridade 1 da auditoria). Sem backend no
 7. Quem redige e aprova o aviso de privacidade (controlador = salão)? O HOPE OS fornece um modelo?
 8. `no_show` de agendamento online **não confirmado** conta na régua de faltas?
 9. O cancelamento pelo próprio cliente (link com token) entra no V1 ou fica para a fase 2?
+
+## Onda 01 — identidade familiar (D-121)
+
+A migration 037 resolve a identidade sob a trava das RPCs 027/031 e passa o ID explicitamente à reserva individual ou multisserviço. O índice da 027 continua disponível para busca pelo telefone normalizado. O backfill marca perfis que já compartilham telefone na mesma empresa. Comandas e lançamentos mantêm seus registros originais em mesclas e reversões (D-013). [Migration 037](../../supabase/migrations/037_identidade_crm_canonico.sql)
+
+A criação de cliente pelo fluxo novo depende da instalação da 037. O rollback verifica a ausência de dados de identidade e auditoria antes de remover o schema.

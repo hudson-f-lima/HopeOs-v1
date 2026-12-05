@@ -174,7 +174,7 @@ test('D07 (7) sem permissão não altera: recepção e profissional não abrem a
   assert.strictEqual(proprio.status, 201, 'profissional bloqueia o próprio horário');
   const gestor = await excecao({ tipo: 'fechamento', dataInicio: add(D7, 14), dataFim: add(D7, 14), motivo: 'Feriado' }, 'h.gestor.s');
   assert.strictEqual(gestor.status, 201, 'controle negativo: gerente fecha a unidade');
-  assert.strictEqual((await request('POST', '/api/disponibilidade/excecoes', { token: process.env.API_ACCESS_TOKEN, body: { tipo: 'fechamento', dataInicio: D7, dataFim: D7 } })).status, 403, 'token legado não muda escala');
+  assert.strictEqual((await request('POST', '/api/disponibilidade/excecoes', { token: process.env.API_ACCESS_TOKEN, body: { tipo: 'fechamento', dataInicio: D7, dataFim: D7 } })).status, 401, 'token legado não muda escala');
 });
 
 test('D08 (8) mudança que afeta agendamento mostra o conflito e não grava sem decisão; nada é cancelado', async () => {
@@ -342,9 +342,9 @@ test('D19 aplicar modelo num período cria horário excepcional só nos dias do 
 });
 
 test('D20 lote e modelos: só gestão; recepção, profissional e legado recusados', async () => {
-  for (const token of ['h.recep.s', 'h.edu.s', process.env.API_ACCESS_TOKEN]) {
-    assert.strictEqual((await lote({ profissionalIds: [P.a], operacao: { tipo: 'ausencia', dataInicio: SAB2, dataFim: SAB2 }, simular: true }, token)).status, 403, `lote ${token}`);
-    assert.strictEqual((await request('GET', '/api/disponibilidade/modelos', { token })).status, 403, `modelos ${token}`);
+  for (const [token, status] of [['h.recep.s', 403], ['h.edu.s', 403], [process.env.API_ACCESS_TOKEN, 401]]) {
+    assert.strictEqual((await lote({ profissionalIds: [P.a], operacao: { tipo: 'ausencia', dataInicio: SAB2, dataFim: SAB2 }, simular: true }, token)).status, status, `lote ${token}`);
+    assert.strictEqual((await request('GET', '/api/disponibilidade/modelos', { token })).status, status, `modelos ${token}`);
   }
   assert.strictEqual((await lote({ profissionalIds: [P.a], operacao: { tipo: 'ausencia', dataInicio: SAB2, dataFim: SAB2 }, simular: true }, 'h.gestor.s')).status, 200, 'controle negativo: gerente pode');
 });
@@ -386,7 +386,7 @@ test('D22 histórico de bloqueios: da trilha imutável, com origem, só o seu pa
   assert.ok(outro.data.data.itens.every(i => i.profissionalId === P.edu), 'pedir outro profissional não vaza');
   const daAna = await request('GET', `/api/disponibilidade/bloqueios/historico?profissionalId=${P.a}`);
   assert.ok(daAna.status === 200 && daAna.data.data.itens.every(i => i.profissionalId === P.a), 'gestão filtra por profissional');
-  assert.strictEqual((await request('GET', '/api/disponibilidade/bloqueios/historico', { token: process.env.API_ACCESS_TOKEN })).status, 403, 'token legado não lê');
+  assert.strictEqual((await request('GET', '/api/disponibilidade/bloqueios/historico', { token: process.env.API_ACCESS_TOKEN })).status, 401, 'token legado não lê');
   assert.strictEqual((await request('GET', '/api/disponibilidade/bloqueios/historico?profissionalId=x')).status, 422);
 });
 
@@ -460,7 +460,7 @@ test('D25 corrente da trilha: íntegra; adulterar um evento é detectado; o CSV 
   alvo.depois = original;
   assert.deepStrictEqual([quebra.ok, quebra.quebraEm, quebra.motivo], [false, 3, 'o conteúdo do evento foi alterado']);
   assert.strictEqual((await request('GET', '/api/disponibilidade/cadeia')).data.data.ok, true, 'restaurado, volta a conferir');
-  assert.strictEqual((await request('GET', '/api/disponibilidade/cadeia', { token: process.env.API_ACCESS_TOKEN })).status, 403);
+  assert.strictEqual((await request('GET', '/api/disponibilidade/cadeia', { token: process.env.API_ACCESS_TOKEN })).status, 401);
 });
 
 test('D26 grade do dia: horário de trabalho de cada um sem tirar bloqueios; folga e unidade fechada com o código; profissional só a sua', async () => {

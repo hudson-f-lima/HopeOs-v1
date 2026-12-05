@@ -1,5 +1,6 @@
 // E2E do Painel curto: grade de cartões (D-089) com "Precisa de você" no topo e o resto nas folhas.
 // Uso: node backend/tests/e2e/run-all.js dashboard
+const { autorizacaoAdmin } = require('./sessao-fixture');
 const { chromium } = require('playwright');
 const { irParaConta, abrirFolha, fecharFolhas } = require('./navegacao');
 const BASE = process.env.E2E_BASE || 'http://127.0.0.1:5599/index.html?apiBase=http://127.0.0.1:3399/api';
@@ -19,14 +20,14 @@ async function entrar(b, email) {
 
 const API = BASE.split('apiBase=')[1].replace(/\/api$/, '');
 const db = async t => (await fetch(`${API}/__db/${t}`)).json();
-const legado = (path, body) => fetch(`${API}/api${path}`, { method: 'POST', headers: { authorization: 'Bearer dev', 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
+const preparar = async (path, body) => fetch(`${API}/api${path}`, { method: 'POST', headers: { authorization: await autorizacaoAdmin(API), 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
 const hojeSP = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 
 (async () => {
   // Uma comanda em dinheiro hoje: o caixa do dia passa a ter o que fechar.
-  await legado('/formas-pagamento', { code: 'dinheiro', label: 'Dinheiro' });
+  await preparar('/formas-pagamento', { code: 'dinheiro', label: 'Dinheiro' });
   const barba = (await db('servicos')).find(x => x.nome === 'Barba'); const ana = (await db('profissionais')).find(x => x.nome === 'Ana');
-  const c = await legado('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-dash-1', itens: [{ tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }], payments: [{ formaCode: 'dinheiro', valorCentavos: 4000 }] });
+  const c = await preparar('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-dash-1', itens: [{ tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }], payments: [{ formaCode: 'dinheiro', valorCentavos: 4000 }] });
   confere('comanda de preparo fechada', c.ok === true);
   const b = await chromium.launch();
   const p = await entrar(b, 'recepcao@dev.local');

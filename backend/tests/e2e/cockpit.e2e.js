@@ -1,16 +1,18 @@
 // E2E do Cockpit do gestor (D-064): admin vê os 4 indicadores, "Decidir agora", ocupação por dia,
 // equipe e simulador, sem erro de console nem resposta >= 400; recepção não vê nem chama /cockpit.
 // Uso: node backend/tests/e2e/run-all.js cockpit
+const { autorizacaoAdmin } = require('./sessao-fixture');
 const { chromium } = require('playwright');
 const { randomUUID } = require('node:crypto');
 const { DIAS_SEMANA } = require('../../src/engines/insights/cockpit');
-const { abrirFolha } = require('./navegacao');
+const { abrirFolha, isolarFontesExternas } = require('./navegacao');
 const BASE = process.env.E2E_BASE || 'http://127.0.0.1:5599/index.html?apiBase=http://127.0.0.1:3399/api';
 let falhas = 0;
 const confere = (nome, ok, extra = '') => { console.log(`${ok ? 'ok ' : 'FALHOU'} ${nome}${extra ? ' — ' + extra : ''}`); if (!ok) falhas++; };
 
 async function entrar(b, email) {
   const p = await (await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true })).newPage();
+  await isolarFontesExternas(p);
   p.errs = []; p.cockpit = [];
   p.on('pageerror', e => p.errs.push(e.message));
   p.on('console', m => { if (m.type() === 'error') p.errs.push(m.text()); });
@@ -26,7 +28,7 @@ async function entrar(b, email) {
 
 const API = BASE.split('apiBase=')[1].replace(/\/api$/, '');
 const db = async t => (await fetch(`${API}/__db/${t}`)).json();
-const legado = (path, body) => fetch(`${API}/api${path}`, { method: 'POST', headers: { authorization: 'Bearer dev', 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
+const preparar = async (path, body) => fetch(`${API}/api${path}`, { method: 'POST', headers: { authorization: await autorizacaoAdmin(API), 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
 const hojeSP = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const dia = deslocamento => new Date(Date.parse(hojeSP + 'T00:00:00Z') + deslocamento * 86400000).toISOString().slice(0, 10);
 const nomeDia = deslocamento => DIAS_SEMANA[new Date(dia(deslocamento) + 'T00:00:00Z').getUTCDay()];
@@ -113,16 +115,16 @@ async function conferirCapacidade(pagina) {
 
 (async () => {
   // Preparo: um plano à venda e um cliente sem assinatura com 2 comandas hoje → alerta "avulsos frequentes".
-  await legado('/formas-pagamento', { code: 'dinheiro', label: 'Dinheiro' });
+  await preparar('/formas-pagamento', { code: 'dinheiro', label: 'Dinheiro' });
   const barba = (await db('servicos')).find(x => x.nome === 'Barba');
   const profissionais = await db('profissionais');
   const ana = profissionais.find(x => x.nome === 'Ana');
   const bruno = profissionais.find(x => x.nome === 'Bruno');
-  const plano = await legado('/assinaturas/planos', { nome: 'Plano Cockpit', precoCentavos: 9490, comissao: { regra: 'tabela' }, itens: [{ servicoId: barba.id }] });
+  const plano = await preparar('/assinaturas/planos', { nome: 'Plano Cockpit', precoCentavos: 9490, comissao: { regra: 'tabela' }, itens: [{ servicoId: barba.id }] });
   confere('preparo: plano criado', plano.ok === true, JSON.stringify(plano.error || ''));
   const cliente = (await db('clientes'))[0];
   for (const k of ['e2e-ck-1', 'e2e-ck-2']) {
-    const c = await legado('/checkout/close', { data: hojeSP, clienteId: cliente.id, idempotencyKey: k, itens: [{ tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }], payments: [{ formaCode: 'dinheiro', valorCentavos: 4000 }] });
+    const c = await preparar('/checkout/close', { data: hojeSP, clienteId: cliente.id, idempotencyKey: k, itens: [{ tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }], payments: [{ formaCode: 'dinheiro', valorCentavos: 4000 }] });
     confere('preparo: comanda ' + k, c.ok === true, JSON.stringify(c.error || ''));
   }
   await semearCapacidade(ana, bruno, barba, cliente);
@@ -180,6 +182,7 @@ async function conferirCapacidade(pagina) {
   // Captura opcional para revisão humana (E2E_SHOT=caminho): computador, densidade 2.
   if (process.env.E2E_SHOT) {
     const d = await (await b.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 })).newPage();
+    await isolarFontesExternas(d);
     await d.goto(BASE); await d.waitForSelector('#loginScreen:not(.hidden)');
     await d.fill('#loginEmail', 'admin@dev.local'); await d.fill('#loginSenha', 'dev12345'); await d.click('#btnLogin');
     await d.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 });

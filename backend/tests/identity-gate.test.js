@@ -8,10 +8,10 @@ process.env.SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || 'gate';
 const assert = require('assert');
 const http = require('http');
 const { env } = require('../src/config/env');
-const { setAuthProvider } = require('../src/auth/provider');
+const { getAuthProvider, setAuthProvider } = require('../src/auth/provider');
 const { setIdentityStore, createMemoryIdentityStore } = require('../src/auth/identityStore');
 const { installMemoryBackend } = require('../src/dev/memoryBackend');
-const { requireAuth, autoriaDe, metrics } = require('../src/middleware/auth');
+const { requireAuth, autoriaDe, metrics, resolveUserIdentity } = require('../src/middleware/auth');
 const { resetRateLimit } = require('../src/routes/auth');
 const { createAppError } = require('../src/errors');
 const { app } = require('../src/app');
@@ -45,6 +45,7 @@ const users = {
 const jwt = name => `h.${name}.s`; // formato JWT; o provedor fake resolve pelo meio
 
 const store = createMemoryIdentityStore({
+  empresas: [{ id: EA, nome: 'A' }, { id: EB, nome: 'B' }],
   app_users: Object.entries(users).map(([nome, id]) => ({ id, email: `${nome}@gate.test`, nome, ativo: nome !== 'inativo' })),
   unidades: [
     { id: UNIT_A, empresa_id: EA, nome: 'A1', ativo: true },
@@ -434,31 +435,76 @@ test('I10 integração inativa → 403', async () => {
 });
 
 // ---------- coexistência ----------
-test('C01 legado: só empresa_id do servidor, nada de usuário nem de integração; não administra', async () => {
-  const a = await authOf(LEGACY);
-  assert.strictEqual(a.principal_type, 'legacy'); assert.strictEqual(a.empresa_id, env.DEFAULT_EMPRESA_ID);
-  assert.strictEqual(a.user_id, null); assert.strictEqual(a.actor_id, null); assert.strictEqual(a.role, null);
-  assert.ok(!('integration_id' in a) && !('scopes' in a));
-  assert.strictEqual(code(await request('GET', '/api/admin/integrations', { token: LEGACY })), 'USER_PRINCIPAL_REQUIRED');
+test('C01 legado não cria principal nem acessa administração', async () => {
+  await assert.rejects(authOf(LEGACY), err => err.statusCode === 401);
+  assert.strictEqual((await request('GET', '/api/admin/integrations', { token: LEGACY })).status, 401);
 });
 test('C02 usuário nunca tem formato de integração', async () => {
   const u = await authOf(jwt('admin'));
   assert.strictEqual(u.principal_type, 'user');
   assert.ok(!('integration_id' in u) && !('scopes' in u));
 });
-test('C03 LEGACY_TOKEN_AUTH_ENABLED=false rejeita o token legado correto', async () => {
-  env.LEGACY_TOKEN_AUTH_ENABLED = false;
-  try {
-    const r = await request('GET', '/api/clientes', { token: LEGACY });
-    assert.strictEqual(r.status, 401); assert.strictEqual(code(r), 'LEGACY_AUTH_DISABLED');
-    assert.strictEqual((await request('GET', '/api/clientes', { token: jwt('admin') })).status, 200, 'JWT segue funcionando');
-  } finally { env.LEGACY_TOKEN_AUTH_ENABLED = true; }
+test('C03 /me rejeita o segredo legado e mantém o login JWT', async () => {
+  const r = await request('GET', '/api/me', { token: LEGACY });
+  assert.strictEqual(r.status, 401); assert.strictEqual(code(r), 'LEGACY_AUTH_DISABLED');
+  assert.strictEqual((await request('GET', '/api/clientes', { token: jwt('admin') })).status, 200);
 });
 test('C04 métricas de adoção contam cada principal', async () => {
   const r = await request('GET', '/api/admin/auth-metrics', { token: jwt('admin') });
-  for (const k of ['legacy', 'user', 'integration', 'rejected']) assert.ok(r.data.data[k] > 0, `métrica ${k}`);
+  assert.strictEqual(r.data.data.legacy, 0);
+  assert.strictEqual(r.data.data.legacyEnabled, false);
+  for (const k of ['user', 'integration', 'rejected']) assert.ok(r.data.data[k] > 0, `métrica ${k}`);
   assert.ok(metrics.tenantSelectionDenied > 0);
 });
+test('C06 /me consulta em lote somente as empresas dos vínculos ativos', async () => {
+  const chamadas = [];
+  const listar = store.listarEmpresasComUnidades;
+  const individual = store.listUnidades;
+  store.listUnidades = () => assert.fail('consulta individual inesperada');
+  store.listarEmpresasComUnidades = ids => { chamadas.push(ids); return listar(ids); };
+  try {
+    const me = await request('GET', '/api/me', { token: jwt('multi') });
+    assert.strictEqual(me.status, 200);
+    assert.deepStrictEqual(chamadas, [[EA, EB]]);
+    assert.deepStrictEqual(me.data.data.empresas.map(e => [e.nome, e.unidades.map(u => u.id)]),
+      [['A', [UNIT_A]], ['B', [UNIT_B]]]);
+  } finally {
+    store.listarEmpresasComUnidades = listar;
+    store.listUnidades = individual;
+  }
+});
+
+test('C07 SHA-256 identifica verificações simultâneas; a próxima consulta revalida a sessão', async () => {
+  const token = jwt('admin');
+  const hash = require('node:crypto').createHash('sha256').update(token).digest('hex');
+  const provider = getAuthProvider();
+  const getUser = provider.getUser;
+  let chamadas = 0;
+  provider.getUser = async credencial => {
+    chamadas++;
+    if (chamadas > 1) throw createAppError('UNAUTHENTICATED', 'Sessão revogada.', 401);
+    return getUser.call(provider, credencial);
+  };
+  try {
+    // Captura somente inserções síncronas antes de iniciar leituras de memberships.
+    const chaves = [];
+    const inserir = Map.prototype.set;
+    let consultas;
+    try {
+      Map.prototype.set = function (chave, valor) {
+        chaves.push(chave);
+        return inserir.call(this, chave, valor);
+      };
+      consultas = [resolveUserIdentity(token), resolveUserIdentity(token)];
+    } finally { Map.prototype.set = inserir; }
+    await Promise.all(consultas);
+    assert.deepStrictEqual(chaves, [hash]);
+    assert.strictEqual(chamadas, 1);
+    await assert.rejects(resolveUserIdentity(token), err => err.statusCode === 401);
+    assert.strictEqual(chamadas, 2);
+  } finally { provider.getUser = getUser; }
+});
+
 test('C05 toda rota de negócio declara authorize (nenhuma rota sem RBAC)', async () => {
   const src = require('fs').readFileSync(require.resolve('../src/routes/index.js'), 'utf8');
   const semRbac = src.split('\n').filter(l => /^router\.(get|post|patch|put|delete)\(/.test(l) && !/authorize(Por)?\(/.test(l));

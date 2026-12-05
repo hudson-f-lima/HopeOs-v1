@@ -7,6 +7,7 @@
 // número não ganha botão; o detector de preço acha o preço do gestor (então "0 na recepção" vale); a deduplicação por tema não
 // junta temas diferentes e o detector de repetição acha a repetição quando ela não é desfeita.
 // Uso: node backend/tests/e2e/run-all.js painel-precisa   (E2E_SHOT_DIR=pasta guarda as capturas)
+const { autorizacaoAdmin } = require('./sessao-fixture');
 const path = require('path');
 const { randomUUID } = require('node:crypto');
 const { chromium } = require('playwright');
@@ -17,7 +18,7 @@ const SHOTS = process.env.E2E_SHOT_DIR;
 let falhas = 0;
 const confere = (nome, ok, extra = '') => { console.log(`${ok ? 'ok ' : 'FALHOU'} ${nome}${extra ? ' — ' + extra : ''}`); if (!ok) falhas++; };
 const db = async t => (await fetch(`${API}/__db/${t}`)).json();
-const legado = (p, body) => fetch(`${API}/api${p}`, { method: 'POST', headers: { authorization: 'Bearer dev', 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
+const preparar = async (p, body) => fetch(`${API}/api${p}`, { method: 'POST', headers: { authorization: await autorizacaoAdmin(API), 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
 const hojeSP = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const dia = n => new Date(Date.parse(hojeSP + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
 const semear = async (tabela, linhas) => {
@@ -58,13 +59,13 @@ const temasRepetidos = itens => { const vistos = new Set(); const rep = new Set(
 
 (async () => {
   // Preparo: caixa aberto (ação do Painel) e um alerta do Cockpit (avulsos frequentes, impacto 94,90).
-  await legado('/formas-pagamento', { code: 'dinheiro', label: 'Dinheiro' });
+  await preparar('/formas-pagamento', { code: 'dinheiro', label: 'Dinheiro' });
   const barba = (await db('servicos')).find(x => x.nome === 'Barba'); const ana = (await db('profissionais')).find(x => x.nome === 'Ana');
-  const plano = await legado('/assinaturas/planos', { nome: 'Plano Precisa', precoCentavos: 9490, comissao: { regra: 'tabela' }, itens: [{ servicoId: barba.id }] });
+  const plano = await preparar('/assinaturas/planos', { nome: 'Plano Precisa', precoCentavos: 9490, comissao: { regra: 'tabela' }, itens: [{ servicoId: barba.id }] });
   confere('preparo: plano criado', plano.ok === true, JSON.stringify(plano.error || ''));
   const cliente = (await db('clientes'))[0];
   for (const k of ['e2e-pr-1', 'e2e-pr-2']) {
-    const c = await legado('/checkout/close', { data: hojeSP, clienteId: cliente.id, idempotencyKey: k, itens: [{ tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }], payments: [{ formaCode: 'dinheiro', valorCentavos: 4000 }] });
+    const c = await preparar('/checkout/close', { data: hojeSP, clienteId: cliente.id, idempotencyKey: k, itens: [{ tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }], payments: [{ formaCode: 'dinheiro', valorCentavos: 4000 }] });
     confere('preparo: comanda ' + k, c.ok === true, JSON.stringify(c.error || ''));
   }
 

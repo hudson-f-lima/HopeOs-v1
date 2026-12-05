@@ -1,9 +1,10 @@
 // E2E do Painel, P1 (D-102): bloco "Realizado × meta acumulada" na folha Dinheiro.
-// Dados reais do dev-memory-api: comandas fechadas hoje (checkout com Bearer dev) e metas do mês semeadas.
+// Dados reais do dev-memory-api: comandas fechadas hoje (checkout com sessão de administrador) e metas do mês semeadas.
 // Para os casos que o seed não alcança (sem meta, conciliação torta, texto com HTML), a mesma rota respondida
 // com números controlados. A recepção não chama /cockpit/dinheiro. O bloco só carrega quando a folha abre.
 // Controle negativo: o conferidor dos números da tela reprova quando a rota manda outro realizado.
 // Uso: node backend/tests/e2e/run-all.js painel-dinheiro   (E2E_SHOT_DIR=pasta guarda as capturas)
+const { autorizacaoAdmin } = require('./sessao-fixture');
 const path = require('path');
 const { chromium } = require('playwright');
 const { abrirFolha, fecharFolhas } = require('./navegacao');
@@ -13,7 +14,7 @@ const SHOTS = process.env.E2E_SHOT_DIR;
 let falhas = 0;
 const confere = (nome, ok, extra = '') => { console.log(`${ok ? 'ok ' : 'FALHOU'} ${nome}${extra ? ' — ' + extra : ''}`); if (!ok) falhas++; };
 const db = async t => (await fetch(`${API}/__db/${t}`)).json();
-const legado = (p, body) => fetch(`${API}/api${p}`, { method: 'POST', headers: { authorization: 'Bearer dev', 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
+const preparar = async (p, body) => fetch(`${API}/api${p}`, { method: 'POST', headers: { authorization: await autorizacaoAdmin(API), 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
 const hojeSP = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const brl = c => (c < 0 ? '-' : '') + 'R$ ' + (Math.abs(c) / 100).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 const digitos = t => String(t).replace(/\D/g, '');
@@ -52,8 +53,8 @@ const rotaCom = mutar => async route => {
   const servicos = await db('servicos'); const profs = await db('profissionais');
   const corte = servicos.find(s => s.nome === 'Corte'); const barba = servicos.find(s => s.nome === 'Barba');
   const ana = profs.find(x => x.nome === 'Ana'); const bruno = profs.find(x => x.nome === 'Bruno');
-  const c1 = await legado('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-din-1', itens: [{ tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }], payments: [{ formaCode: 'pix', valorCentavos: 4000 }] });
-  const c2 = await legado('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-din-2', itens: [{ tipo: 'servico', servicoId: corte.id, profissionalId: bruno.id }], payments: [{ formaCode: 'pix', valorCentavos: 6000 }] });
+  const c1 = await preparar('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-din-1', itens: [{ tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }], payments: [{ formaCode: 'pix', valorCentavos: 4000 }] });
+  const c2 = await preparar('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-din-2', itens: [{ tipo: 'servico', servicoId: corte.id, profissionalId: bruno.id }], payments: [{ formaCode: 'pix', valorCentavos: 6000 }] });
   confere('preparo: 2 comandas fechadas hoje', c1.ok && c2.ok, JSON.stringify([c1.error, c2.error]));
   const mes = hojeSP.slice(0, 7);
   const sessao = await (await fetch(`${API}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'admin@dev.local', password: 'dev12345' }) })).json();

@@ -2,13 +2,14 @@
 // conferência do dinheiro contado e ausência do card para o profissional.
 // Requer: node backend/scripts/dev-memory-api.js (seed padrão) + PWA em :5599.
 // Uso: NODE_PATH=$(npm root -g) node backend/tests/e2e/caixa.e2e.js  (portas: E2E_WEB / E2E_API)
+const { autorizacaoAdmin } = require('./sessao-fixture');
 const { chromium } = require('playwright');
 const { abrirFolha } = require('./navegacao');
 const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
 const API = process.env.E2E_API || 'http://127.0.0.1:3399';
 const BASE = `${WEB}/index.html?apiBase=${API}/api`;
 const db = async t => (await fetch(`${API}/__db/${t}`)).json();
-const legado = (path, body) => fetch(`${API}/api${path}`, { method: body ? 'POST' : 'GET', headers: { authorization: 'Bearer dev', 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
+const preparar = async (path, body) => fetch(`${API}/api${path}`, { method: body ? 'POST' : 'GET', headers: { authorization: await autorizacaoAdmin(API), 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
 const hojeSP = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 
 async function entrar(b, email) {
@@ -21,12 +22,12 @@ async function entrar(b, email) {
 
 (async () => {
   // Duas comandas no dia (data explícita no fuso da empresa): Pix 60,00 e dinheiro 40,00 + 10,00 de gorjeta.
-  await legado('/formas-pagamento', { code: 'dinheiro', label: 'Dinheiro' });
+  await preparar('/formas-pagamento', { code: 'dinheiro', label: 'Dinheiro' });
   const servicos = await db('servicos'); const profs = await db('profissionais');
   const corte = servicos.find(s => s.nome === 'Corte'); const barba = servicos.find(s => s.nome === 'Barba');
   const ana = profs.find(p => p.nome === 'Ana');
-  const c1 = await legado('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-cx-1', itens: [{ tipo: 'servico', servicoId: corte.id, profissionalId: ana.id }], payments: [{ formaCode: 'pix', valorCentavos: 6000 }] });
-  const c2 = await legado('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-cx-2', itens: [{ tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }], payments: [{ formaCode: 'dinheiro', valorCentavos: 5000 }], gorjetaCentavos: 1000 });
+  const c1 = await preparar('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-cx-1', itens: [{ tipo: 'servico', servicoId: corte.id, profissionalId: ana.id }], payments: [{ formaCode: 'pix', valorCentavos: 6000 }] });
+  const c2 = await preparar('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-cx-2', itens: [{ tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }], payments: [{ formaCode: 'dinheiro', valorCentavos: 5000 }], gorjetaCentavos: 1000 });
   console.log('CHECKOUTS:', c1.ok, c2.ok, '| caixa_movimentos:', (await db('caixa_movimentos')).length);
 
   const b = await chromium.launch();

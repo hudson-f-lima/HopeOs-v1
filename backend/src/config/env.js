@@ -35,8 +35,6 @@ const env = {
   AUTH_LINK_IDENTITY_ENABLED: enabled(process.env.AUTH_LINK_IDENTITY_ENABLED),
   DEFAULT_EMPRESA_ID: process.env.DEFAULT_EMPRESA_ID || '00000000-0000-0000-0000-000000000001',
   API_ACCESS_TOKEN: process.env.API_ACCESS_TOKEN || '',
-  // ADR-005: desliga o Bearer legado (API_ACCESS_TOKEN) sem remover o código.
-  LEGACY_TOKEN_AUTH_ENABLED: enabled(process.env.LEGACY_TOKEN_AUTH_ENABLED ?? (nodeEnv !== 'production')),
   AUTH_TIMEOUT_MS: positiveInteger(process.env.AUTH_TIMEOUT_MS, 5000),
   // Janela em que a credencial antiga de integração continua válida após rotação.
   INTEGRATION_ROTATION_OVERLAP_MIN: Number(process.env.INTEGRATION_ROTATION_OVERLAP_MIN || 60),
@@ -60,7 +58,7 @@ const env = {
   PUBLIC_BOOKING_RATE_GET_MAX: Number(process.env.PUBLIC_BOOKING_RATE_GET_MAX || 60), // por IP, por minuto
   PUBLIC_BOOKING_RATE_POST_IP_MAX: Number(process.env.PUBLIC_BOOKING_RATE_POST_IP_MAX || 10), // por IP, por hora
   PUBLIC_BOOKING_RATE_POST_NUMERO_MAX: Number(process.env.PUBLIC_BOOKING_RATE_POST_NUMERO_MAX || 5), // por WhatsApp+salão, por hora
-  PUBLIC_BOOKING_RATE_LINK_MAX: Number(process.env.PUBLIC_BOOKING_RATE_LINK_MAX || 30), // link pessoal do agendamento: por IP (/24), por minuto
+  PUBLIC_BOOKING_RATE_LINK_MAX: Number(process.env.PUBLIC_BOOKING_RATE_LINK_MAX || 30), // link pessoal do agendamento: por IP (/32 no IPv4), por minuto
   // Versão do aviso de privacidade aceito pela equipe ao criar a conta e entrar (D-018).
   // Trocar a versão faz todo usuário aceitar de novo no próximo acesso.
   PRIVACY_NOTICE_VERSION: process.env.PRIVACY_NOTICE_VERSION || '2026-11-10',

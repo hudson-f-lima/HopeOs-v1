@@ -2,12 +2,13 @@
 // profissionais (D-020), sob a CSP de produção. Um cliente, uma comanda: corte com
 // um profissional, barba com outro, um kit de 2 produtos vendido por um deles e um
 // produto avulso; remoção de item; fechamento; conferência no banco.
+const { autorizacaoAdmin } = require('./sessao-fixture');
 const { chromium } = require('playwright');
 const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
 const API = process.env.E2E_API || 'http://127.0.0.1:3399';
 const BASE = `${WEB}/index.html?apiBase=${API}/api`;
 const db = async t => (await fetch(`${API}/__db/${t}`)).json();
-const legado = (path, body) => fetch(`${API}/api${path}`, { method: 'POST', headers: { authorization: 'Bearer dev', 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
+const preparar = async (path, body) => fetch(`${API}/api${path}`, { method: 'POST', headers: { authorization: await autorizacaoAdmin(API), 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
 const falhas = [];
 const confere = (rotulo, ok, detalhe = '') => { console.log(`${ok ? 'OK ' : 'FALHOU'} ${rotulo}${detalhe ? ' | ' + detalhe : ''}`); if (!ok) falhas.push(rotulo); };
 
@@ -18,10 +19,10 @@ async function escolher(p, campo, texto) {
 
 (async () => {
   // Dois produtos com estoque; pomada com comissão de 10% para quem vende.
-  const pomada = await legado('/produtos', { nome: 'Pomada', custoCentavos: 1000, precoVendaCentavos: 3000, estoqueInicial: 10, comissaoPct: 10 });
-  const shampoo = await legado('/produtos', { nome: 'Shampoo', custoCentavos: 1500, precoVendaCentavos: 4500, estoqueInicial: 5 });
+  const pomada = await preparar('/produtos', { nome: 'Pomada', custoCentavos: 1000, precoVendaCentavos: 3000, estoqueInicial: 10, comissaoPct: 10 });
+  const shampoo = await preparar('/produtos', { nome: 'Shampoo', custoCentavos: 1500, precoVendaCentavos: 4500, estoqueInicial: 5 });
   confere('produtos do seed', pomada.ok && shampoo.ok, JSON.stringify([pomada.error, shampoo.error]));
-  const seisx = await legado('/formas-pagamento', { code: 'credito_6x', label: 'Crédito 6x', taxaPct: 9.5795 });
+  const seisx = await preparar('/formas-pagamento', { code: 'credito_6x', label: 'Crédito 6x', taxaPct: 9.5795 });
   confere('forma Crédito 6x criada', seisx.ok, JSON.stringify(seisx.error));
   const profs = await db('profissionais');
   const ana = profs.find(x => x.nome === 'Ana'); const bruno = profs.find(x => x.id !== ana.id);

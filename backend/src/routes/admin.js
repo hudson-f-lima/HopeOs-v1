@@ -332,9 +332,9 @@ router.get('/admin/integrations/:id/audit', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// Adoção JWT vs legado: base para decidir quando desligar o API_ACCESS_TOKEN.
+// Contadores de autenticação; os campos de legado permanecem para compatibilidade.
 router.get('/admin/auth-metrics', (req, res) => {
-  res.json({ ok: true, data: { ...metrics, legacyEnabled: env.LEGACY_TOKEN_AUTH_ENABLED } });
+  res.json({ ok: true, data: { ...metrics, legacyEnabled: false } });
 });
 
 module.exports = { adminRouter: router };

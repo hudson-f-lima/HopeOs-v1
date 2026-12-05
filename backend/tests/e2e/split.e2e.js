@@ -1,18 +1,19 @@
 // E2E (Playwright/Chromium): pagamento dividido em mais de uma forma, sob a CSP de produção.
 // O caminho natural — ligar "Dividir pagamento" antes de simular — precisa funcionar.
+const { autorizacaoAdmin } = require('./sessao-fixture');
 const { chromium } = require('playwright');
 const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
 const API = process.env.E2E_API || 'http://127.0.0.1:3399';
 const BASE = `${WEB}/index.html?apiBase=${API}/api`;
 const db = async t => (await fetch(`${API}/__db/${t}`)).json();
-const legado = (path, body) => fetch(`${API}/api${path}`, { method: 'POST', headers: { authorization: 'Bearer dev', 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
+const preparar = async (path, body) => fetch(`${API}/api${path}`, { method: 'POST', headers: { authorization: await autorizacaoAdmin(API), 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
 const falhas = [];
 const confere = (rotulo, ok, detalhe = '') => { console.log(`${ok ? 'OK ' : 'FALHOU'} ${rotulo}${detalhe ? ' | ' + detalhe : ''}`); if (!ok) falhas.push(rotulo); };
 const escolher = async (p, campo, texto) => { await p.fill(campo, texto); await p.locator(`${campo} ~ div [data-value]`).filter({ hasText: texto }).first().click(); };
 
 (async () => {
-  const dinheiro = await legado('/formas-pagamento', { code: 'dinheiro', label: 'Dinheiro' });
-  const debito = await legado('/formas-pagamento', { code: 'debito', label: 'Débito', taxaPct: 1.5 });
+  const dinheiro = await preparar('/formas-pagamento', { code: 'dinheiro', label: 'Dinheiro' });
+  const debito = await preparar('/formas-pagamento', { code: 'debito', label: 'Débito', taxaPct: 1.5 });
   confere('formas do preparo', dinheiro.ok && debito.ok);
 
   const b = await chromium.launch();

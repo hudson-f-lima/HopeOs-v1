@@ -1,13 +1,14 @@
 // E2E (Playwright/Chromium): caixa com fundo, sangria/suprimento e fechamento salvo
 // (recepção) + saldo de comissão com vale, estorno e pagamento acima do saldo (admin),
 // e visão só de leitura do profissional. Migration 010 (D-017), sob a CSP de produção.
+const { autorizacaoAdmin } = require('./sessao-fixture');
 const { chromium } = require('playwright');
 const { abrirFolha } = require('./navegacao');
 const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
 const API = process.env.E2E_API || 'http://127.0.0.1:3399';
 const BASE = `${WEB}/index.html?apiBase=${API}/api`;
 const db = async t => (await fetch(`${API}/__db/${t}`)).json();
-const legado = (path, body) => fetch(`${API}/api${path}`, { method: body ? 'POST' : 'GET', headers: { authorization: 'Bearer dev', 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
+const preparar = async (path, body) => fetch(`${API}/api${path}`, { method: body ? 'POST' : 'GET', headers: { authorization: await autorizacaoAdmin(API), 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
 const hojeSP = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const falhas = [];
 const confere = (rotulo, ok, detalhe = '') => { console.log(`${ok ? 'OK ' : 'FALHOU'} ${rotulo}${detalhe ? ' | ' + detalhe : ''}`); if (!ok) falhas.push(rotulo); };
@@ -25,11 +26,11 @@ async function entrar(b, email, esperados = []) {
 const num = async (p, sel, attr) => Number(await p.getAttribute(sel, attr));
 
 (async () => {
-  await legado('/formas-pagamento', { code: 'dinheiro', label: 'Dinheiro' });
+  await preparar('/formas-pagamento', { code: 'dinheiro', label: 'Dinheiro' });
   const servicos = await db('servicos'); const profs = await db('profissionais');
   const barba = servicos.find(s => s.nome === 'Barba'); const ana = profs.find(p => p.nome === 'Ana');
   // Barba 40,00 + gorjeta 10,00, tudo em dinheiro → 50,00 na gaveta; ganho da Ana = gorjeta líquida.
-  const c1 = await legado('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-fo-1', itens: [{ tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }], payments: [{ formaCode: 'dinheiro', valorCentavos: 5000 }], gorjetaCentavos: 1000 });
+  const c1 = await preparar('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-fo-1', itens: [{ tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }], payments: [{ formaCode: 'dinheiro', valorCentavos: 5000 }], gorjetaCentavos: 1000 });
   confere('checkout do seed', c1.ok, JSON.stringify(c1.error));
   const ganhoAna = (await db('comando_itens')).filter(i => i.profissional_id === ana.id).reduce((s, i) => s + i.comissao_centavos, 0) + (await db('comando_gorjetas')).filter(g => g.profissional_id === ana.id).reduce((s, g) => s + g.valor_liquido_centavos, 0);
 

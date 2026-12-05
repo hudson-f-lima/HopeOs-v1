@@ -6,8 +6,7 @@ const { env } = require('../config/env');
 const { createAppError } = require('../errors');
 const { getAuthProvider } = require('../auth/provider');
 const { getIdentityStore } = require('../auth/identityStore');
-const { SupabaseRepository } = require('../repositories/SupabaseRepository');
-const { requireAuth, extractBearer, resolveUserIdentity, looksLikeJwt, safeEquals } = require('../middleware/auth');
+const { requireAuth, extractBearer, resolveUserIdentity, looksLikeJwt, tokenLegado } = require('../middleware/auth');
 const { criarLimitador, chaveIp } = require('../security/rateLimit');
 
 const router = express.Router();
@@ -80,6 +79,7 @@ router.post('/auth/refresh', async (req, res, next) => {
 router.post('/auth/logout', async (req, res, next) => {
   try {
     const token = extractBearer(req);
+    if (token && tokenLegado(token)) throw createAppError('LEGACY_AUTH_DISABLED', 'Token legado desativado.', 401);
     if (token && looksLikeJwt(token)) await getAuthProvider().signOut(token);
     res.json({ ok: true, data: null });
   } catch (err) { next(err); }
@@ -103,7 +103,7 @@ router.post('/auth/password', async (req, res, next) => {
   try {
     const token = extractBearer(req);
     limitarTentativas(req, 'password', token);
-    if (!token || !looksLikeJwt(token) || (env.API_ACCESS_TOKEN && safeEquals(token, env.API_ACCESS_TOKEN))) {
+    if (!token || !looksLikeJwt(token) || tokenLegado(token)) {
       throw createAppError('UNAUTHENTICATED', 'Credencial ausente ou invalida.', 401);
     }
     const password = req.body?.password;
@@ -128,7 +128,7 @@ function privacidadeDe(user) {
 router.post('/auth/privacidade/aceite', async (req, res, next) => {
   try {
     const token = extractBearer(req);
-    if (!token || !looksLikeJwt(token) || (env.API_ACCESS_TOKEN && safeEquals(token, env.API_ACCESS_TOKEN))) throw createAppError('UNAUTHENTICATED', 'Credencial ausente ou invalida.', 401);
+    if (!token || !looksLikeJwt(token) || tokenLegado(token)) throw createAppError('UNAUTHENTICATED', 'Credencial ausente ou invalida.', 401);
     const provider = getAuthProvider();
     if (typeof provider.acceptPrivacy !== 'function') throw createAppError('PRIVACY_NOT_SUPPORTED', 'Registro de aceite indisponível neste ambiente.', 503);
     const versao = String((req.body && req.body.versao) || '');
@@ -143,16 +143,18 @@ router.post('/auth/privacidade/aceite', async (req, res, next) => {
 router.get('/me', async (req, res, next) => {
   try {
     const token = extractBearer(req);
-    if (token && looksLikeJwt(token) && !(env.API_ACCESS_TOKEN && safeEquals(token, env.API_ACCESS_TOKEN))) {
+    if (token && looksLikeJwt(token) && !tokenLegado(token)) {
       const { user, appUser, memberships } = await resolveUserIdentity(token);
       const store = getIdentityStore();
-      const empresas = await Promise.all(memberships.map(async m => ({
+      const dados = await store.listarEmpresasComUnidades(memberships.map(m => m.empresa_id));
+      const porEmpresa = new Map(dados.map(e => [e.id, e]));
+      const empresas = memberships.map(m => ({
         empresa_id: m.empresa_id, role: m.role, membership_id: m.id, profissional_id: m.profissional_id || null,
         // D-032: o que a pessoa pode, já somando papel e permissões individuais. A tela usa isto.
         permissoes: permissoesEfetivas(m.role, m.permissoes_extras),
-        nome: ((await new SupabaseRepository(m.empresa_id).list('empresas', { id: m.empresa_id }))[0] || {}).nome || null,
-        unidades: (await store.listUnidades(m.empresa_id)).filter(u => u.ativo !== false).map(u => ({ id: u.id, nome: u.nome }))
-      })));
+        nome: porEmpresa.get(m.empresa_id)?.nome || null,
+        unidades: (porEmpresa.get(m.empresa_id)?.unidades || []).filter(u => u.ativo !== false).map(u => ({ id: u.id, nome: u.nome }))
+      }));
       return res.json({ ok: true, data: { principal_type: 'user', user: { id: appUser.id, email: appUser.email, nome: appUser.nome }, empresas, privacidade: privacidadeDe(user) } });
     }
     return requireAuth(req, res, (err) => {

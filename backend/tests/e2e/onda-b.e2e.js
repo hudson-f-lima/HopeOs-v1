@@ -2,12 +2,13 @@
 // faltas no novo agendamento e cota-parte no Dashboard.
 // Requer: node backend/scripts/dev-memory-api.js (seed padrão) + PWA em :5599.
 // Uso: NODE_PATH=$(npm root -g) node backend/tests/e2e/onda-b.e2e.js
+const { autorizacaoAdmin } = require('./sessao-fixture');
 const { chromium } = require('playwright');
 const { irParaGestao, abrirFolha } = require('./navegacao');
 const BASE = 'http://127.0.0.1:5599/index.html?apiBase=http://127.0.0.1:3399/api';
 const API = 'http://127.0.0.1:3399';
 const db = async t => (await fetch(`${API}/__db/${t}`)).json();
-const legado = (path, body) => fetch(`${API}/api${path}`, { method: body ? 'POST' : 'GET', headers: { authorization: 'Bearer dev', 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
+const preparar = async (path, body) => fetch(`${API}/api${path}`, { method: body ? 'POST' : 'GET', headers: { authorization: await autorizacaoAdmin(API), 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then(r => r.json());
 
 (async () => {
   const b = await chromium.launch();
@@ -38,7 +39,7 @@ const legado = (path, body) => fetch(`${API}/api${path}`, { method: body ? 'POST
   const corteDb = servs.find(x => x.nome === 'Corte');
   console.log('BANCO:', JSON.stringify({ cargos: (await db('cargos')).map(c => `${c.nome}:${c.comissao_pct}`), anaTemCargo: Boolean(anaDb.cargo_id), corteHeranca: corteDb.modelo_heranca }));
   // A Ana tem ajuste de duração no Corte, não de comissão: vale o cargo (50%)
-  const prev = await legado('/checkout/preview', { itens: [{ tipo: 'servico', servicoId: corteDb.id, profissionalId: anaDb.id }], payments: [{ formaCode: 'pix', valorCentavos: 6000 }] });
+  const prev = await preparar('/checkout/preview', { itens: [{ tipo: 'servico', servicoId: corteDb.id, profissionalId: anaDb.id }], payments: [{ formaCode: 'pix', valorCentavos: 6000 }] });
   console.log('CHECKOUT:', prev.data.itens[0].comissaoPct, prev.data.itens[0].comissaoOrigem);
   await p.click('#btnFecharGestao'); await p.waitForTimeout(300);
 
