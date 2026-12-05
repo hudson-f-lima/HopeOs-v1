@@ -366,7 +366,8 @@ test('C09 só a lista de espera (cadastrada pela equipe) é evidência de pedido
   const escrevem = arquivos.filter(f => /\b(insert|insertScoped|updateScoped|atualizarStatusSe|deleteScoped)\(\s*'lista_espera'/.test(fs.readFileSync(f, 'utf8')))
     .map(f => path.relative(raiz, f));
   assert.deepEqual(escrevem, ['routes/index.js'], 'só a rota autenticada da equipe (espera:gerir) escreve na lista de espera');
-  const publico = fs.readFileSync(path.join(raiz, 'routes', 'publicBooking.js'), 'utf8');
+  const publico = ['routes/publicBooking.js', 'services/PublicBookingService.js', 'growth/clientIdentityResolver.js']
+    .map(arquivo => fs.readFileSync(path.join(raiz, arquivo), 'utf8')).join('\n');
   assert.ok(!publico.includes('lista_espera'), 'o link público não registra pedido recusado nem horário esgotado');
   assert.ok(/HORARIO_OCUPADO/.test(publico) && !/insert\('(agendamento_)?(recusas|tentativas|demanda)/.test(publico), 'HORARIO_OCUPADO só devolve o erro');
 });

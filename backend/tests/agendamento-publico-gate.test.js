@@ -483,7 +483,8 @@ test('P16 corpo acima de 10 kB → 413 e JSON malformado → 400, ambos genéric
 
 test('P17 contexto público não vira autenticação: rotas de negócio continuam 401; router não usa req.auth nem RBAC', async () => {
   assert.strictEqual((await request('GET', '/api/agenda')).status, 401);
-  const src = fs.readFileSync(require.resolve('../src/routes/publicBooking.js'), 'utf8');
+  const src = ['routes/publicBooking', 'services/PublicBookingService', 'growth/clientIdentityResolver']
+    .map(modulo => fs.readFileSync(require.resolve('../src/' + modulo), 'utf8')).join('\n');
   assert.ok(!/req\.auth\s*=|req\.auth\./.test(src), 'não cria nem lê req.auth');
   assert.ok(!/require\([^)]*(auth\/rbac|middleware\/auth)/.test(src), 'não importa RBAC/requireAuth');
   const appSrc = fs.readFileSync(require.resolve('../src/app.js'), 'utf8');
@@ -542,7 +543,7 @@ test('P18 perfil público do colaborador (032): apelido, bio, corAgenda, ordem_a
 // Compila uma cópia do router com a proteção removida (mesmo caminho de arquivo,
 // para os require relativos resolverem) e monta num app mínimo.
 function routerMutante(trocas) {
-  const arquivo = require.resolve('../src/routes/publicBooking.js');
+  const arquivo = require.resolve('../src/services/PublicBookingService.js');
   let src = fs.readFileSync(arquivo, 'utf8');
   for (const [de, para] of trocas) {
     assert.ok(src.includes(de), `trecho da mutação não encontrado: ${de}`);
@@ -555,7 +556,7 @@ function routerMutante(trocas) {
   m.exports.setRelogioParaTestes(() => AGORA);
   const mini = express();
   mini.set('trust proxy', 1);
-  mini.use('/api/public', m.exports.publicBookingRouter);
+  mini.use('/api/public', publico.criarRouter(m.exports));
   return mini;
 }
 async function comServidor(appMutante, fn) {
