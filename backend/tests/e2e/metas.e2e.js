@@ -75,14 +75,14 @@ const abrirGanhos = async (p, origem) => { await p.click(origem); await p.click(
   // Sugestão de meta: média de 3 meses (40,00) + 5% = 42,00. Só preenche; não grava.
   await a.click('#btnSugerirMetas');
   await a.waitForFunction(() => /Média de/.test(document.getElementById('metasSugestaoMsg').textContent));
-  confere('admin: sugestão preenche 42,00 e 1 atendimento', await a.inputValue('#metaFaturamento') === '42,00' && await a.inputValue('#metaAtendimentos') === '1', `${await a.inputValue('#metaFaturamento')} / ${await a.inputValue('#metaAtendimentos')}`);
+  confere('admin: sugestão preenche 42,00 e 1 atendimento', await a.inputValue('#metaFaturamento') === 'R$ 42,00' && await a.inputValue('#metaAtendimentos') === '1', `${await a.inputValue('#metaFaturamento')} / ${await a.inputValue('#metaAtendimentos')}`);
   confere('admin: sugestão não grava sozinha', (await db('metas')).length === 2 && (await db('metas')).find(m => m.tipo === 'faturamento').valor_alvo === 8000);
   await a.selectOption('#ganhosProfissional', outro.id); await a.waitForTimeout(600);
   await a.click('#btnSugerirMetas');
   await a.waitForFunction(() => /Sem histórico/.test(document.getElementById('metasSugestaoMsg').textContent));
-  confere('admin: colega sem 3 meses de histórico não recebe sugestão', await a.inputValue('#metaFaturamento') === '');
+  confere('admin: colega sem 3 meses de histórico não recebe sugestão', await a.inputValue('#metaFaturamento') === 'R$ 0,00');
   await a.selectOption('#ganhosProfissional', ana.id); await a.waitForTimeout(600);
-  confere('admin: voltar para a Ana mostra a meta gravada (80,00)', await a.inputValue('#metaFaturamento') === '80,00');
+  confere('admin: voltar para a Ana mostra a meta gravada (80,00)', await a.inputValue('#metaFaturamento') === 'R$ 80,00');
   // D-103: mês fechado fica só para leitura na tela (o servidor também recusa); o mês atual volta a editar.
   const mesDaTela = async m => { await a.evaluate(v => { document.getElementById('ganhosMes').value = v; }, m); await a.dispatchEvent('#ganhosMes', 'change'); await a.waitForTimeout(700); };
   const [anoH, mesH] = hojeSP.split('-').map(Number);
@@ -136,20 +136,20 @@ const abrirGanhos = async (p, origem) => { await p.click(origem); await p.click(
   await irParaGestao(a);
   await a.click('.subtab-btn[data-subtab="formas"]'); await a.click('#btnNovaForma'); await a.waitForSelector('#fmCode');
   await a.click('#fmCalc > summary');
-  await a.fill('#fmCalcMdr', '3,5'); await a.fill('#fmCalcAnt', '1,8'); await a.selectOption('#fmCalcParcelas', '6'); await a.click('#btnFmCalc');
+  await a.fill('#fmCalcMdr', '350'); await a.fill('#fmCalcAnt', '180'); await a.selectOption('#fmCalcParcelas', '6'); await a.click('#btnFmCalc');
   await a.waitForFunction(() => /taxa efetiva/.test(document.getElementById('fmCalcMsg').textContent));
-  confere('admin: calculadora preenche a taxa de 6x', await a.inputValue('#fmTaxaPct') === '9.5795', await a.inputValue('#fmTaxaPct'));
+  confere('admin: calculadora preenche a taxa de 6x', await a.inputValue('#fmTaxaPct') === '9,58%', await a.inputValue('#fmTaxaPct'));
   await a.fill('#fmCode', 'credito_6x'); await a.fill('#fmLabel', 'Crédito 6x'); await a.click('#btnSalvarForma'); await a.waitForTimeout(800);
   const forma6x = (await db('formas_pagamento')).find(f => f.code === 'credito_6x');
   confere('admin: forma "Crédito 6x" gravada com a taxa calculada', Boolean(forma6x) && Number(forma6x.taxa_pct) === 9.5795, JSON.stringify(forma6x && forma6x.taxa_pct));
   // Parcelados em lote: 2x a 12x de uma vez; o 6x que já existe só tem a taxa conferida.
   await a.click('#btnParcelados'); await a.waitForSelector('#modalParcelados:not(.hidden)');
   confere('parcelados: "Criar formas" desligado antes da prévia', await a.isDisabled('#btnPcGravar'));
-  await a.fill('#pcMdr6', '3,5'); await a.fill('#pcMdr12', '4,2'); await a.fill('#pcAnt', '1,8'); await a.click('#btnPcPrevia');
+  await a.fill('#pcMdr6', '350'); await a.fill('#pcMdr12', '420'); await a.fill('#pcAnt', '180'); await a.click('#btnPcPrevia');
   await a.waitForSelector('#pcPrevia [data-parcelas="12"]');
   confere('parcelados: prévia com 11 linhas, 6x marcado como existente, 7x a 11,0976%', await a.locator('#pcPrevia [data-parcelas]').count() === 11 && /já existe/.test(await a.textContent('#pcPrevia [data-parcelas="6"]')) && await a.getAttribute('#pcPrevia [data-parcelas="7"]', 'data-taxa') === '11.0976');
   confere('parcelados: prévia não grava', (await db('formas_pagamento')).filter(f => /^credito_\d+x$/.test(f.code)).length === 1);
-  await a.fill('#pcAnt', '1,8'); confere('parcelados: mexer em um campo desliga o botão de gravar', await a.isDisabled('#btnPcGravar'));
+  await a.fill('#pcAnt', '180'); confere('parcelados: mexer em um campo desliga o botão de gravar', await a.isDisabled('#btnPcGravar'));
   await a.click('#btnPcPrevia'); await a.waitForFunction(() => !document.getElementById('btnPcGravar').disabled);
   await a.click('#btnPcGravar'); await a.waitForSelector('#modalParcelados', { state: 'hidden' });
   const parcelados = (await db('formas_pagamento')).filter(f => /^credito_\d+x$/.test(f.code));

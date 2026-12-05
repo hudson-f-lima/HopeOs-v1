@@ -8,6 +8,7 @@
 import { api } from '../api.js';
 import { sessionRoleIn, stateBus, sessionPode } from '../state.js';
 import { escapeHtml, centsToBRL, genIdempotencyKey, confirmAction, todayStr } from '../utils.js';
+import { readCents, resetMasked } from '../components/number-mask.js';
 import { criarSeletorPeriodo, rotuloPeriodo, diasNoIntervalo } from './periodo.js';
 
 const el = id => document.getElementById(id);
@@ -27,7 +28,7 @@ function renderDiferenca(dinheiro) {
   const d = dinheiro.diferencaCentavos;
   const rotulo = d === 0 ? 'Caixa confere' : d > 0 ? 'Sobra no caixa' : 'Falta no caixa';
   const cor = d === 0 ? 'var(--md-primary)' : 'var(--md-error)';
-  return `<div class="row total" id="caixaDiferenca" data-diferenca="${d}"><span style="color:${cor}">${rotulo}</span><b style="color:${cor}">${centsToBRL(d)}</b></div>`;
+  return `<div class="row total" id="caixaDiferenca" data-diferenca="${d}"><span style="color:${cor}">${escapeHtml(rotulo)}</span><b style="color:${cor}">${centsToBRL(d)}</b></div>`;
 }
 
 function renderUltimoFechamento(f) {
@@ -150,11 +151,11 @@ export async function atualizarCaixa() {
   }
   const params = new URLSearchParams();
   params.set('data', dia);
-  const contado = reaisParaCentavos(el('caixaContado').value);
+  const contado = readCents(el('caixaContado'));
   if (Number.isNaN(contado)) { erro.textContent = 'Valor contado inválido. Use, por exemplo, 150,00.'; return; }
   // Na contagem cega o servidor ignora o contado da consulta; nem é enviado.
   if (contado !== null && gestaoDoCaixa()) params.set('contadoDinheiroCentavos', String(contado));
-  const fundo = reaisParaCentavos(el('caixaFundo').value);
+  const fundo = readCents(el('caixaFundo'));
   if (Number.isNaN(fundo)) { erro.textContent = 'Fundo de troco inválido. Use, por exemplo, 100,00.'; return; }
   if (fundo !== null) params.set('fundoTrocoCentavos', String(fundo));
   try {
@@ -178,8 +179,8 @@ let hojeDoSalao = null;
 async function fecharCaixa() {
   const msg = el('caixaFechamentoMsg');
   msg.textContent = '';
-  const contado = reaisParaCentavos(el('caixaContado').value);
-  const fundo = reaisParaCentavos(el('caixaFundo').value);
+  const contado = readCents(el('caixaContado'));
+  const fundo = readCents(el('caixaFundo'));
   if (contado === null || Number.isNaN(contado)) { msg.textContent = 'Informe o dinheiro contado para fechar o caixa.'; return; }
   if (Number.isNaN(fundo)) { msg.textContent = 'Fundo de troco inválido.'; return; }
   const justificativa = el('caixaJustificativa').value.trim();
@@ -211,7 +212,7 @@ async function fecharCaixa() {
 async function lancarAjuste() {
   const msg = el('caixaAjusteMsg');
   msg.textContent = '';
-  const valor = reaisParaCentavos(el('caixaAjusteValor').value);
+  const valor = readCents(el('caixaAjusteValor'));
   const motivo = el('caixaAjusteMotivo').value.trim();
   if (valor === null || Number.isNaN(valor) || valor <= 0) { msg.textContent = 'Informe o valor. Use, por exemplo, 50,00.'; return; }
   if (motivo.length < 3) { msg.textContent = 'Informe o motivo (pelo menos 3 letras).'; return; }
@@ -221,7 +222,7 @@ async function lancarAjuste() {
   try {
     await api('/caixa/ajustes', { method: 'POST', body: { tipo: el('caixaAjusteTipo').value, valorCentavos: valor, motivo, idempotencyKey: chaves.ajuste } });
     chaves.ajuste = null;
-    el('caixaAjusteValor').value = ''; el('caixaAjusteMotivo').value = '';
+    resetMasked(el('caixaAjusteValor')); el('caixaAjusteMotivo').value = '';
     msg.textContent = 'Lançado.';
     await atualizarCaixa();
   } catch (err) {

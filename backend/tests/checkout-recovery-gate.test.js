@@ -6,6 +6,7 @@ const { test } = require('node:test');
 
 const raiz = resolve(__dirname, '../..');
 const journalUrl = pathToFileURL(resolve(raiz, 'js/checkout-pending.js')).href;
+const numberMaskUrl = pathToFileURL(resolve(raiz, 'js/components/number-mask.js')).href;
 const checkoutSource = readFileSync(resolve(raiz, 'js/ui/checkout.js'), 'utf8');
 const sessao = { principal: 'user', user_id: 'prof-a', empresa_id: 'salao-a' };
 const comanda = {
@@ -119,6 +120,7 @@ const previewDe = (payload, revisaoFinanceira = 'revisao-1') => ({
 });
 
 async function montarCheckout(contexto, storage, enviar, opcoes = {}) {
+  const { unmaskToCents } = await import(numberMaskUrl);
   const { criarRegistroDeFechamentos, dadosDoFechamento } = await import(journalUrl);
   const document = criaTela();
   const campo = (value = null) => ({
@@ -162,6 +164,7 @@ async function montarCheckout(contexto, storage, enviar, opcoes = {}) {
     formatDDMM: value => value,
     window: { confirm: opcoes.confirmar || (() => true) },
     centsToBRL: value => String(value),
+    unmaskToCents,
     escapeHtml: String,
     clearBanner() {},
     showBanner: (...args) => avisos.push(args),
@@ -420,7 +423,7 @@ test('protege edição no retorno ao mesmo atendimento e isola dados quando conf
   fixture.state.fuzzyForma.setValue('pix');
   fixture.mod.incrementTip();
   fixture.mod.toggleSplitPayment();
-  fixture.state.splits[0].amount = '2';
+  fixture.state.splits[0].amount = 'R$ 2,00';
 
   await fixture.mod.prefillCheckoutFromAgendamento(agendaA);
   assert.equal(confirmacoes, 0);
@@ -556,12 +559,12 @@ test('ao reconciliar o total do servidor, conserva cada valor fixo do pagamento 
     }
   });
   fixture.mod.toggleSplitPayment();
-  fixture.state.splits[0].amount = '3';
+  fixture.state.splits[0].amount = 'R$ 3,00';
   fixture.state.splits[1].method = 'dinheiro';
   await fixture.mod.simular();
   assert.deepEqual(valores, [[300, 700], [300, 900]]);
   assert.equal(fixture.document.getElementById('pvFormas').textContent, 'Pix · 300 | Dinheiro · 900');
-  fixture.state.splits[0].amount = '4';
+  fixture.state.splits[0].amount = 'R$ 4,00';
   fixture.mod.onCheckoutFieldChanged('forma');
   await fixture.mod.simular();
   assert.deepEqual(valores.at(-1), [400, 800], 'a base confirmada se mantém quando só muda o pagamento');

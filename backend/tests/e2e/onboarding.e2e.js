@@ -2,6 +2,7 @@
 // Requer: DEV_EMPRESA_VAZIA=1 node backend/scripts/dev-memory-api.js  +  PWA em :5599.
 // Uso: NODE_PATH=$(npm root -g) node backend/tests/e2e/onboarding.e2e.js
 const { chromium } = require('playwright');
+const assert = require('node:assert/strict');
 const BASE = 'http://127.0.0.1:5599/index.html?apiBase=http://127.0.0.1:3399/api';
 const API = 'http://127.0.0.1:3399';
 const db = async t => (await fetch(`${API}/__db/${t}`)).json();
@@ -34,7 +35,7 @@ const shot = name => require('path').join(require('os').tmpdir(), `hopeos-onb-${
   await p.selectOption('#onbSlot', '15'); await p.selectOption('#onbBuffer', '10'); await p.check('#onbAlmoco'); await proximo();
   console.log('FASE:', await fase());
   // Fase 3 — formas padrão, ajusta taxa do crédito
-  await p.fill('[data-code="credito"] [data-campo="taxa"]', '3.5');
+  await p.fill('[data-code="credito"] [data-campo="taxa"]', '350');
   console.log('CARGOS OFERECIDOS:', await p.locator('[data-cargo]').count());
   await proximo();
   console.log('FASE:', await fase());
@@ -50,7 +51,7 @@ const shot = name => require('path').join(require('os').tmpdir(), `hopeos-onb-${
   console.log('MODELO PELO CARGO:', await p.inputValue('#onbProfModelo'));
   const corte = p.locator('[data-servico]', { hasText: 'Corte masculino' }).first();
   await corte.locator('summary').click();
-  await corte.locator('[data-campo="valor"]').fill('70');
+  await corte.locator('[data-campo="valor"]').fill('7000');
   await corte.locator('[data-campo="duracao"]').fill('45');
   await p.click('#onbProfForm button[type=submit]'); await p.waitForTimeout(1200);
   console.log('EQUIPE:', (await p.locator('.onb-equipe b').allTextContents()).join(', '), '| link WhatsApp:', await p.locator('.onb-equipe a').count());
@@ -68,6 +69,8 @@ const shot = name => require('path').join(require('os').tmpdir(), `hopeos-onb-${
   const empresa = (await db('empresas'))[0];
   const robson = (await db('profissionais')).find(x => x.nome === 'Robson');
   const servicos = await db('servicos');
+  const formas = await db('formas_pagamento');
+  assert.equal(Number(formas.find(f => f.code === 'credito')?.taxa_pct), 3.5);
   const corteId = servicos.find(s => s.nome === 'Corte masculino').id;
   console.log('BANCO:', JSON.stringify({
     empresa: [empresa.nome, empresa.whatsapp, empresa.slot_padrao, empresa.intervalo_almoco, empresa.cnpj, empresa.salao_parceiro, empresa.buffer_min],
@@ -76,7 +79,7 @@ const shot = name => require('path').join(require('os').tmpdir(), `hopeos-onb-${
     corteHeranca: servicos.find(s => s.nome === 'Corte masculino').modelo_heranca,
     categorias: (await db('servico_categorias')).map(c => c.nome),
     diasAbertos: Object.values(empresa.horario_por_dia).filter(d => d.ativo).length,
-    formas: (await db('formas_pagamento')).map(f => `${f.code}:${f.taxa_pct}`),
+    formas: formas.map(f => `${f.code}:${f.taxa_pct}`),
     servicos: servicos.length,
     robsonCorte: robson.overrides[corteId],
     comandosGravados: (await db('comandos')).length - comandosAntes

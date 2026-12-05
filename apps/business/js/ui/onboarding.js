@@ -3,6 +3,7 @@
 // app no meio e voltar em outro aparelho retoma da fase pendente. Nada aqui grava
 // no financeiro; a simulação usa /checkout/preview.
 import { api } from '../api.js';
+import { maskAttrs, readNumber, readCents } from '../components/number-mask.js';
 import { centsToBRL, escapeHtml, waLink } from '../utils.js';
 import { sessionRoleIn, state, sessionPode } from '../state.js';
 
@@ -18,8 +19,6 @@ const DIAS = [['seg', 'Segunda'], ['ter', 'Terça'], ['qua', 'Quarta'], ['qui', 
 
 let ctx = null; // { status, presets, empresa, catalogo, fase, resolver }
 
-const reais = cents => ((Number(cents) || 0) / 100).toFixed(2);
-const centavos = v => Math.round(Number(String(v).replace(',', '.')) * 100);
 
 function adiado() {
   try { return sessionStorage.getItem(ADIADO_KEY) === '1'; } catch { return false; }
@@ -54,7 +53,7 @@ function proximaDepoisDe(fase) {
 function renderEmpresa() {
   const e = ctx.empresa;
   const campo = (id, rotulo, valor, tipo = 'text', extra = '') =>
-    `<div class="field"><label for="${id}">${rotulo}</label><input id="${id}" type="${tipo}" value="${escapeHtml(valor || '')}" ${extra}/></div>`;
+    `<div class="field"><label for="${id}">${escapeHtml(rotulo)}</label><input id="${id}" type="${tipo}" value="${escapeHtml(valor || '')}" ${extra}/></div>`;
   el('onbBody').innerHTML = `
     <p class="onb-ajuda">Como o salão aparece para clientes e equipe.</p>
     ${campo('onbNome', 'Nome do estabelecimento', e.nome, 'text', 'required autocomplete="organization"')}
@@ -129,7 +128,7 @@ function renderPagamentos() {
     ${ctx.presets.formasPagamento.map(f => `
       <div class="onb-item" data-code="${escapeHtml(f.code)}">
         <label class="filter-inline"><input type="checkbox" ${existentes.has(f.code) ? 'checked disabled' : 'checked'}/> ${escapeHtml(f.label)}${existentes.has(f.code) ? ' (já cadastrada)' : ''}</label>
-        <label class="onb-mini">Taxa % <input type="number" step="0.01" min="0" data-campo="taxa" value="${f.taxaPct}" ${existentes.has(f.code) ? 'disabled' : ''}/></label>
+        <label class="onb-mini">Taxa % <input data-campo="taxa" ${maskAttrs('percent', f.taxaPct)} ${existentes.has(f.code) ? 'disabled' : ''}/></label>
         <label class="onb-mini">Recebe em (dias) <input type="number" min="0" data-campo="dias" value="${f.diasRecebimento}" ${existentes.has(f.code) ? 'disabled' : ''}/></label>
       </div>`).join('')}
     <h3 class="onb-sub">Cargos da equipe</h3>
@@ -139,7 +138,7 @@ function renderPagamentos() {
       return `<div class="onb-item" data-cargo="${i}">
         <label class="filter-inline"><input type="checkbox" ${ja ? 'checked disabled' : 'checked'}/> ${escapeHtml(c.nome)}${ja ? ' (já cadastrado)' : ''}</label>
         <div class="onb-linha">
-          <label class="onb-mini">comissão % <input type="number" min="0" max="100" data-campo="comissao" value="${c.comissaoPct}" ${ja ? 'disabled' : ''}/></label>
+          <label class="onb-mini">comissão % <input data-campo="comissao" ${maskAttrs('percent', c.comissaoPct)} ${ja ? 'disabled' : ''}/></label>
           <label class="onb-mini">taxa da maquininha <select data-campo="modelo" ${ja ? 'disabled' : ''}>${MODELOS.map(([v, l]) => `<option value="${v}" ${v === c.modeloComissao ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
         </div>
       </div>`;
@@ -151,7 +150,7 @@ async function salvarPagamentos() {
     const marcado = linha.querySelector('input[type=checkbox]');
     if (!marcado.checked || marcado.disabled) return;
     const base = ctx.presets.formasPagamento.find(f => f.code === linha.dataset.code);
-    itens.push({ code: base.code, label: base.label, taxaPct: Number(linha.querySelector('[data-campo=taxa]').value || 0), diasRecebimento: Number(linha.querySelector('[data-campo=dias]').value || 0) });
+    itens.push({ code: base.code, label: base.label, taxaPct: readNumber(linha.querySelector('[data-campo=taxa]')), diasRecebimento: Number(linha.querySelector('[data-campo=dias]').value || 0) });
   });
   if (itens.length) await api('/onboarding/formas', { method: 'POST', body: { itens } });
   else if (!(ctx.catalogo.formas_pagamento || []).length) throw new Error('Escolha ao menos uma forma de pagamento.');
@@ -160,7 +159,7 @@ async function salvarPagamentos() {
     const marcado = linha.querySelector('input[type=checkbox]');
     if (!marcado.checked || marcado.disabled) return;
     const base = ctx.presets.cargos[Number(linha.dataset.cargo)];
-    cargos.push({ nome: base.nome, comissaoPct: Number(linha.querySelector('[data-campo=comissao]').value || 0), modeloComissao: linha.querySelector('[data-campo=modelo]').value });
+    cargos.push({ nome: base.nome, comissaoPct: readNumber(linha.querySelector('[data-campo=comissao]')), modeloComissao: linha.querySelector('[data-campo=modelo]').value });
   });
   if (cargos.length) await api('/onboarding/cargos', { method: 'POST', body: { itens: cargos } });
 }
@@ -179,9 +178,9 @@ function renderCatalogo() {
       return `<div class="onb-item" data-idx="${i}">
         <label class="filter-inline"><input type="checkbox" ${ja ? 'checked disabled' : 'checked'}/> ${escapeHtml(s.nome)}${ja ? ' (já cadastrado)' : ''}</label>
         <div class="onb-linha">
-          <label class="onb-mini">R$ <input type="number" step="0.01" min="0" data-campo="valor" value="${reais(s.valorCentavos)}" ${ja ? 'disabled' : ''}/></label>
+          <label class="onb-mini">R$ <input data-campo="valor" ${maskAttrs('currency', s.valorCentavos, { unit: 'cents' })} ${ja ? 'disabled' : ''}/></label>
           <label class="onb-mini">min <input type="number" min="5" step="5" data-campo="duracao" value="${s.duracaoMin}" ${ja ? 'disabled' : ''}/></label>
-          <label class="onb-mini">comissão sem cargo % <input type="number" min="0" max="100" data-campo="comissao" value="${s.comissaoPct}" ${ja ? 'disabled' : ''}/></label>
+          <label class="onb-mini">comissão sem cargo % <input data-campo="comissao" ${maskAttrs('percent', s.comissaoPct)} ${ja ? 'disabled' : ''}/></label>
         </div>
       </div>`;
     }).join('')}`;
@@ -194,7 +193,7 @@ async function salvarCatalogo() {
     if (!marcado.checked || marcado.disabled) return;
     const s = lista[Number(linha.dataset.idx)];
     const v = c => linha.querySelector(`[data-campo="${c}"]`).value;
-    itens.push({ nome: s.nome, categoria: s.categoria, valorCentavos: centavos(v('valor')), duracaoMin: Number(v('duracao')), comissaoPct: Number(v('comissao')), modeloHeranca: s.modeloHeranca || 'FIXED_SERVICE' });
+    itens.push({ nome: s.nome, categoria: s.categoria, valorCentavos: readCents(linha.querySelector('[data-campo="valor"]')), duracaoMin: Number(v('duracao')), comissaoPct: readNumber(linha.querySelector('[data-campo="comissao"]')), modeloHeranca: s.modeloHeranca || 'FIXED_SERVICE' });
   });
   if (itens.length) await api('/onboarding/servicos', { method: 'POST', body: { itens } });
   else if (!(ctx.catalogo.servicos || []).length) throw new Error('Escolha ao menos um serviço.');
@@ -227,9 +226,9 @@ function renderEquipe() {
         ${servicos.map(s => `<div class="onb-item" data-servico="${s.id}">
           <label class="filter-inline"><input type="checkbox" checked/> ${escapeHtml(s.nome)} · ${centsToBRL(s.valor_centavos)} · ${s.duracao_min} min</label>
           <details><summary>Personalizar</summary><div class="onb-linha">
-            <label class="onb-mini">R$ <input type="number" step="0.01" min="0" data-campo="valor" placeholder="${reais(s.valor_centavos)}"/></label>
+            <label class="onb-mini">R$ <input data-campo="valor" ${maskAttrs('currency', s.valor_centavos, { unit: 'cents', optional: true, touched: false })}/></label>
             <label class="onb-mini">min <input type="number" min="5" step="5" data-campo="duracao" placeholder="${s.duracao_min}"/></label>
-            <label class="onb-mini">comissão % <input type="number" min="0" max="100" data-campo="comissao" placeholder="${s.comissao_pct}"/></label>
+            <label class="onb-mini">comissão % <input data-campo="comissao" ${maskAttrs('percent', s.comissao_pct, { optional: true, touched: false })}/></label>
           </div></details></div>`).join('')}
       </div>
       <button type="submit" class="btn btn-secondary">Adicionar à equipe</button>
@@ -253,9 +252,11 @@ async function adicionarProfissional() {
   for (const linha of escolhidos) {
     const v = c => linha.querySelector(`[data-campo="${c}"]`).value.trim();
     const override = {};
-    if (v('valor')) override.valorCentavos = centavos(v('valor'));
+    const ovValor = readCents(linha.querySelector('[data-campo="valor"]'));
+    if (ovValor !== null) override.valorCentavos = ovValor;
     if (v('duracao')) override.duracaoMin = Number(v('duracao'));
-    if (v('comissao')) override.comissaoPct = Number(v('comissao'));
+    const ovCom = readNumber(linha.querySelector('[data-campo="comissao"]'));
+    if (ovCom !== null) override.comissaoPct = ovCom;
     if (Object.keys(override).length) await api(`/profissionais/${prof.id}/servicos/${linha.dataset.servico}/override`, { method: 'PATCH', body: override });
   }
   if (email) {
