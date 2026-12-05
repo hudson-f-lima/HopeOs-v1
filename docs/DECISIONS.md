@@ -2461,3 +2461,13 @@ Pedido do Platform Owner na missão Kortex Intelligence Dashboard. Implementaç�
 
 
 
+
+## D-122 — Fundação financeira e entrega de eventos
+
+- **Autorização do Platform Owner, 2026-12-05** — promover a 038 com rollback, hashes SHA-256 e gate em PostgreSQL 16.
+- **Persistência** — `payment_intents` guarda a cobrança e seu último timestamp aplicado. `webhook_inbox_events` reserva a entrega pela PK `event_id` e ignora eventos fora de ordem. `domain_events` fornece a outbox transacional com lease, retry e dead letter.
+- **Ledgers** — `tenant_credit_ledger`, `client_wallet_ledger`, `professional_wallet_ledger`, `cash_flow_ledger` e `reconciliation_ledger` são append-only, inclusive para correções e estornos conforme D-013. A migration habilita RLS por empresa e unidade e preserva o cálculo de `cotaParte.js` e os snapshots financeiros. [Migration 038](../supabase/migrations/038_flow_outbox_foundation.sql) · [Rollback](../supabase/rollback/038_down.sql)
+
+- **Roteamento** — Stripe Billing usa o cliente da empresa. Stripe Connect e a interface PIX usam a conta configurada da unidade. O transporte Stripe, o PSP PIX e os mapeamentos de eventos exigem configuração e homologação antes da ativação.
+- **Processamento** — o webhook verifica assinaturas sobre os bytes originais. A inbox identifica a entrega por provedor, conta e evento. A alteração do pagamento, o lançamento de liquidação e o evento de outbox compartilham uma transação. O destino do outbox deve deduplicar pela chave estável, inclusive após falha de confirmação.
+- **Contabilidade** — a projeção da cota-parte lê itens do checkout fechado e exige atribuição comprovada à unidade. Os ledgers usam `bigint` em centavos e a carteira consome primeiro os lotes de cashback ainda válidos, em ordem de entrada, antes do crédito livre.
