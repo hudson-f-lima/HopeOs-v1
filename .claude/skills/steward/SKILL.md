@@ -6,13 +6,13 @@ description: Como trabalhar no HOPE OS / KortexOS sem violar as regras do projet
 # Steward — HOPE OS / KortexOS
 
 ## 1. Antes de mexer
-1. Ler `AGENTS.md` → `CLAUDE.md` → `docs/INDEX.md` → `docs/PROJECT_STATE.md`. Estado e handoff vivem **só** no `PROJECT_STATE.md`.
+1. Ler `AGENTS.md`, os índices `TASKS.md` e `HANDOFF.md` e a seção ativa de `docs/PROJECT_STATE.md`. Estado e handoff vivem **só** no `PROJECT_STATE.md`.
 2. Conferir em `docs/DECISIONS.md` se a mudança já tem decisão (D-00x). Feature nova sem decisão registrada = parar e registrar a autorização do Platform Owner primeiro (ver D-006).
 3. Fontes autorais da PWA: `apps/business/`, `apps/client/` e `packages/shared/` (D-112). A raiz pública é projeção gerada: editar a fonte, atualizar `scripts/public-assets.json` se houver novo asset e executar `npm run compat:sync`. Não editar a projeção diretamente. Consulte `ARCHITECTURE.md` e `TESTING.md`.
 
 ## 2. Bloqueios que nenhuma autonomia genérica libera
 Exigem autorização **explícita e específica** do Platform Owner:
-- Criar migration 031+ ou tocar 001–030 (qual decisão autorizou cada migration está em `CLAUDE.md`); executar SQL em qualquer banco. SQL de rascunho só em Markdown marcado `DRAFT ONLY`.
+- Criar migration 036+ ou tocar 001–035 (qual decisão autorizou cada migration está em `supabase/migrations.lock`); executar SQL em qualquer banco. SQL de rascunho só em Markdown marcado `DRAFT ONLY`.
 - Usar o projeto Supabase `kortex-os-v2-staging` (`hyzoocmmtmjlgdyifwhu`): é OUTRO projeto, não misturar com o HOPE OS.
 - Mesclar na `main` qualquer mudança em `supabase/migrations/` sem autorização: o merge executa SQL em produção (integração GitHub do Supabase, D-010). Migration nova exige linha em `supabase/migrations.lock` citando a decisão; `supabase/tests/check_migrations.sh` reprova o resto.
 - Declarar multi-tenant seguro ou tratar `API_ACCESS_TOKEN` como auth final.
@@ -26,7 +26,7 @@ Rota nova de negócio: `authorize('<ação>')` de `src/auth/rbac.js` (o identity
 |---|---|---|
 | Gate local (CI) | na raiz: `npm test` | `npm run setup`; Node da `.node-version`; sem credenciais reais |
 | Trava de migrations (CI) | `supabase/tests/check_migrations.sh` | nenhum |
-| Migrations + SQL (CI) | `PGHOST=... PGPORT=... PGUSER=postgres supabase/tests/run.sh` (shim Supabase, 001–030, `gate_*.sql`, concorrência da agenda, do estorno, do atendimento e do link público, controles negativos da 009, rollback) | Postgres 16 limpo |
+| Migrations + SQL (CI) | `PGHOST=... PGPORT=... PGUSER=postgres supabase/tests/run.sh` (shim Supabase, 001–035, `gate_*.sql`, concorrência da agenda, do estorno, do atendimento e do link público, controles negativos da 009, rollback) | Postgres 16 limpo |
 | Integração tenant | na raiz: `npm run test:integration` | Supabase local descartável e autorização de escrita; variáveis e guard em `TESTING.md`; nunca produção |
 | Uma suíte | em `backend/`: `node tests/<nome>.test.js` | ambiente da suíte; ver `TESTING.md` |
 

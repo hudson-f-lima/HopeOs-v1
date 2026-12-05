@@ -79,7 +79,7 @@ Recebe `meta`, `plan` e `results` (`{ "<id>": <output> | {"error":"...","attempt
 | 4 | `t4` | Consolidador: `compat:sync`, `migrations.lock`, docs canônicos e validação completa | `tier_3` | Arquivos compartilhados (`deps: [t2a, t3a, t3b]`) |
 
 ## 4. Invariantes do HOPE OS que o orquestrador nunca relaxa
-- **Nenhuma migration `031+` sem autorização explícita do Platform Owner registrada em `docs/DECISIONS.md`.**
+- **Nenhuma migration `036+` sem autorização explícita do Platform Owner registrada em `docs/DECISIONS.md`.**
 - **Nenhuma afirmação de economia de tokens/custo sem medição real** (`AGENTS.md`).
 - **Todo achado classificado** (`REAL`, `PARCIAL`, `MOCKADO`, `HARDCODED`, `CRÍTICO`, `BLOQUEADO`, `DESCONHECIDO`, `OBSOLETO`, `CONTRADITÓRIO`).
 - **Consolidar sempre com formato obrigatório** (`FILES_CHANGED`, `BLOCKERS_REMAINING`, `VEREDITO`).

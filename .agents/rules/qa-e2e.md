@@ -1,0 +1,9 @@
+# QA focado e E2E
+
+Use a versão em .node-version e npm run setup na raiz para instalar os dois conjuntos de dependências. Consulte TESTING.md para pré-requisitos de cada suíte.
+Para o gate offline de autenticação, use npm run test:ai -- test:auth. O wrapper aceita somente aliases explícitos, usa offlineEnv com configuração fictícia e registra stdout e stderr completos em log privado. Alias ausente ou inválido sai com código 2.
+O wrapper imprime PASS (<target>) em sucesso. Na falha imprime FAIL (<target>), caminho do log e até 12 linhas de diagnóstico, preservando o código original. No relatório do agente, registre alvo, comando, revisão, código, asserção literal, esperado/recebido e primeira localização útil no projeto. Leia o log completo se o trecho for insuficiente.
+Escolha o menor gate que exercite a alteração. Inclua controle negativo e asserções explícitas com resultados calculados independentemente. Faça no máximo duas tentativas de correção, cada uma baseada em evidência nova. Sem progresso, diante de bloqueio de infraestrutura ou mudança material de escopo, registre HALT com erro e ação necessária.
+Nos testes de data, injete o relógio de config/clock.js. Configure a escala dos sete dias quando o cenário depender do dia útil. O navegador E2E usa America/Sao_Paulo. Use os helpers de backend/tests/e2e/navegacao.js e registre o roteiro em CASOS de run-all.js.
+Valide tradução de falhas RPC e resultados contra banco descartável quando a mudança afetar a paridade banco/memória. Integração tenant requer Supabase loopback descartável com fixtures sintéticas e autorização de escrita.
+O CI mantém os jobs offline, E2E da PWA com Playwright/Chromium e SQL em PostgreSQL 16. npm test na raiz exercita o agregado offline. Rode npm run build e npm run compat:check separadamente. Para E2E, use npm run test:e2e ou npm run test:e2e -- monorepo com o navegador e portas indicados em TESTING.md. Atribua cada resultado à revisão executada.

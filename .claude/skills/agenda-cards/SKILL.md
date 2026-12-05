@@ -17,7 +17,7 @@ Protótipo aprovado (25/11): artifact "Cards da Agenda" (claude.ai/artifact/2TnU
 | 4b | Alças de cima (início, fim parado) e de baixo, etiqueta "início–fim (duração)" nos três gestos, Esc, passo de 10 min por aparelho, `novaDuracaoMin` | Feita (D-081) |
 | 4c | Comandas por período | Feita (D-082) |
 | 4d | Opções em Gestão › Como a agenda aparece (zoom e passo: D-083); depois espaço livre, visita ligada, atraso e lado a lado, cada uma com a sua chave, ligada por padrão | Em andamento: `docs/planning/AGENDA_CARDS_ETAPA4.md` |
-| — | Cor e intensidade escolhidas no cadastro do serviço | **BLOQUEADO**: coluna nova = migration 031+, só com autorização |
+| — | Cor e intensidade escolhidas no cadastro do serviço | **BLOQUEADO**: coluna nova = migration 036+, só com autorização |
 
 Ordem: 2 antes de 3. O arraste usa o card novo; fazer 3 antes refaz o trabalho.
 

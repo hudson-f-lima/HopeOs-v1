@@ -13,6 +13,7 @@
     "build:legacy": "node scripts/build-apps.mjs legacy",
     "compat:sync": "node scripts/build-apps.mjs all --compat-sync",
     "compat:check": "node scripts/build-apps.mjs all --compat-check",
+    "test:ai": "bash scripts/test-ai.sh",
     "test": "npm run test:gate",
     "test:gate": "npm run test:architecture && node scripts/run-offline-gate.mjs",
     "test:architecture": "node --test tests/*.test.mjs && npm run test:inventory && npm run compat:check && bash supabase/tests/check_migrations.sh",
