@@ -20,8 +20,15 @@ for f in supabase/migrations/*; do
     echo "ERRO: $nome foi alterada depois de autorizada/aplicada"; erro=1
   fi
 done
-while read -r hash nome _; do
+while read -r hash nome decisao rollback_sha rollback_nome; do
   [[ -z "$hash" || "$hash" == \#* ]] && continue
   [ -e "supabase/migrations/$nome" ] || { echo "ERRO: $nome está no lock mas o arquivo sumiu"; erro=1; }
+  if [[ -n "$rollback_sha" || -n "$rollback_nome" ]]; then
+    if [[ ! "$rollback_nome" =~ ^[0-9]{3}_down\.sql$ || ! -f "supabase/rollback/$rollback_nome" ]]; then
+      echo "ERRO: rollback de $nome inválido ou ausente ($decisao)"; erro=1
+    elif [[ "$(sha256sum "supabase/rollback/$rollback_nome" | cut -d' ' -f1)" != "$rollback_sha" ]]; then
+      echo "ERRO: hash do rollback $rollback_nome diverge do lock"; erro=1
+    fi
+  fi
 done < "$LOCK"
 [ "$erro" = 0 ] && echo "OK migrations conferem com $LOCK" || exit 1

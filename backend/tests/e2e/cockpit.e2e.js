@@ -5,13 +5,14 @@ const { autorizacaoAdmin } = require('./sessao-fixture');
 const { chromium } = require('playwright');
 const { randomUUID } = require('node:crypto');
 const { DIAS_SEMANA } = require('../../src/engines/insights/cockpit');
-const { abrirFolha } = require('./navegacao');
+const { abrirFolha, isolarFontesExternas } = require('./navegacao');
 const BASE = process.env.E2E_BASE || 'http://127.0.0.1:5599/index.html?apiBase=http://127.0.0.1:3399/api';
 let falhas = 0;
 const confere = (nome, ok, extra = '') => { console.log(`${ok ? 'ok ' : 'FALHOU'} ${nome}${extra ? ' — ' + extra : ''}`); if (!ok) falhas++; };
 
 async function entrar(b, email) {
   const p = await (await b.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true })).newPage();
+  await isolarFontesExternas(p);
   p.errs = []; p.cockpit = [];
   p.on('pageerror', e => p.errs.push(e.message));
   p.on('console', m => { if (m.type() === 'error') p.errs.push(m.text()); });
@@ -181,6 +182,7 @@ async function conferirCapacidade(pagina) {
   // Captura opcional para revisão humana (E2E_SHOT=caminho): computador, densidade 2.
   if (process.env.E2E_SHOT) {
     const d = await (await b.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2 })).newPage();
+    await isolarFontesExternas(d);
     await d.goto(BASE); await d.waitForSelector('#loginScreen:not(.hidden)');
     await d.fill('#loginEmail', 'admin@dev.local'); await d.fill('#loginSenha', 'dev12345'); await d.click('#btnLogin');
     await d.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 });

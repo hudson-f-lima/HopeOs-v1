@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { chromium } = require('playwright');
-const { sairDaConta } = require('./navegacao');
+const { sairDaConta, isolarFontesExternas } = require('./navegacao');
 
 const API = 'http://127.0.0.1:3399';
 const BASE = `http://127.0.0.1:5599/index.html?apiBase=${API}/api`;
@@ -15,6 +15,7 @@ const erroPagina = [];
 
 async function novaPagina(ctx) {
   const p = await ctx.newPage();
+  await isolarFontesExternas(p);
   p.setDefaultTimeout(15000);
   p.on('pageerror', e => erroPagina.push(e.message));
   p.on('console', m => {

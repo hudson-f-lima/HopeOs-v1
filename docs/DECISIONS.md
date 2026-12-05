@@ -2417,9 +2417,11 @@ Pedido do Platform Owner na missão Kortex Intelligence Dashboard. Implementaç�
   - Endurecidos rate limits (`chaveIpPublico`, limite global por e-mail e limites nas rotas autenticadas), flags no `/auth/trocar-codigo`, `redirectPermitido` e pré-validação em `/push`.
 - **Explicitamente fora (sem mock em produção):** pagamento online/Pix/sinal, cashback/fidelidade, avaliações escritas, vitrine multi-salão de marketplace e ativação de credenciais OAuth Google/Apple/SMTP no Supabase real (ficam desligados via flags `AUTH_*_ENABLED` até configuração e validação externa pelo Platform Owner).
 
-## Proposta D-121 — Identidade familiar e mescla de clientes (DRAFT ONLY)
+## D-121 — Identidade familiar e mescla de clientes
 
-Aguardando assinatura do Platform Owner. A proposta reserva 037 para revisão, sujeita a conferência da sequência física antes da promoção. A base publicada termina em 035 e o PR #134 propõe D-120. A autorização para aplicar SQL, promover a migration e registrar seu hash continua pendente. [Rascunho SQL](planning/sql-drafts/037_identidade_crm_canonico.sql)
+- **Autorização do Platform Owner, 2026-12-05** — promover a migration 037 com rollback, gate PostgreSQL e SHA-256 no lock. D-120 segue reservado ao PR #134.
+- **Cadastro** — `shared_phone_family`, `merged_into_client_id`, `name_phonetic_key` e GIN por trigramas no campo físico `clientes.nome`. O telefone normalizado usa `chave_numero_br(whatsapp)`. A unicidade parcial cobre titulares ativos, independentes e sem telefone compartilhado. Excluir inativos preserva a criação de titular ativo pelas RPCs 027/031.
+- **Reserva e mescla** — os adaptadores passam o ID explícito às RPCs 027/031 sob a mesma trava. A mescla registra o ponteiro e o evento em `client_merge_audit`, com RLS por empresa e reversão antes de 24 horas. Comandas históricas, preço cheio e centavos inteiros seguem D-013 e a Lei do Salão-Parceiro.
 
 ## D-119 — Sistema de Design Multi-Tenant e White-Label (Regra 80-15-5, Extração Inteligente, CSP Estrita e Migration 035)
 

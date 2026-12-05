@@ -1,5 +1,4 @@
--- DRAFT ONLY — proposta D-121, sem assinatura do Owner.
--- Fora do pipeline de migrations. A numeração 037 exige reconferência.
+-- Migration 037 — Identidade familiar e mescla de clientes (D-121).
 begin;
 set local search_path = pg_catalog, public, extensions, pg_temp;
 create extension if not exists pg_trgm with schema public;
@@ -30,7 +29,7 @@ update public.clientes c set shared_phone_family=true
   where n.empresa_id=c.empresa_id and public.chave_numero_br(c.whatsapp)=n.numero;
 create unique index clientes_numero_titular_037 on public.clientes
   (empresa_id,public.chave_numero_br(whatsapp))
-  where merged_into_client_id is null and shared_phone_family = false;
+  where ativo and merged_into_client_id is null and shared_phone_family = false;
 create index clientes_nome_trgm_037 on public.clientes using gin (nome gin_trgm_ops);
 
 create table public.client_merge_audit (

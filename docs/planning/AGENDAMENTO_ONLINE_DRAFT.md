@@ -134,12 +134,8 @@ Pré-requisito: produção publicada (prioridade 1 da auditoria). Sem backend no
 8. `no_show` de agendamento online **não confirmado** conta na régua de faltas?
 9. O cancelamento pelo próprio cliente (link com token) entra no V1 ou fica para a fase 2?
 
-## Onda 01 — identidade familiar (D-121, DRAFT ONLY)
+## Onda 01 — identidade familiar (D-121)
 
-O rascunho 037 inclui a resolução de identidade e o agendamento na mesma transação, para uma reserva individual ou uma visita multisserviço. As RPCs 027 e 031 escolhem o cliente ativo mais antigo pelo telefone quando recebem ID nulo. O índice da 027 é **não único** e essas RPCs não fazem upsert de clientes. Os novos adaptadores resolvem a identidade sob a mesma trava e passam o ID explicitamente. A comanda, o preço cheio e os lançamentos em centavos mantêm seus registros originais em mesclas e reversões (D-013). [SQL proposto](sql-drafts/037_identidade_crm_canonico.sql)
+A migration 037 resolve a identidade sob a trava das RPCs 027/031 e passa o ID explicitamente à reserva individual ou multisserviço. O índice da 027 continua disponível para busca pelo telefone normalizado. O backfill marca perfis que já compartilham telefone na mesma empresa. Comandas e lançamentos mantêm seus registros originais em mesclas e reversões (D-013). [Migration 037](../../supabase/migrations/037_identidade_crm_canonico.sql)
 
-O índice de nome usa `clientes.nome`, o campo físico correspondente a `full_name`. A chave de telefone vem de `chave_numero_br(whatsapp)`. Antes da promoção, identificar os grupos preexistentes com o mesmo telefone e aprovar a classificação dos perfis compartilhados. O backfill marca apenas os cadastros que compartilham um telefone na mesma empresa, inclusive quando inativos. Não mescla nem reatribui histórico. Antes de assinar, o Owner deve conferir a numeração física, a reserva D-120 do PR #134, os privilégios do schema de extensões, a paridade do escore de nomes e a retenção da auditoria.
-
-O rollback deve preservar históricos, a extensão e o índice de busca da 027. Só considerar a remoção de colunas, índices, funções e tabela em banco descartável após provar a ausência de apontamentos, marcações familiares, chaves fonéticas e eventos de mescla.
-
-Enquanto a 037 aguarda autorização, as RPCs 027/031 só podem receber IDs existentes já resolvidos. A API desta branch retorna 503 quando precisa criar um cliente em um banco com apenas as migrations 001–035. A liberação do backend para agendamentos de novos clientes depende da instalação autorizada dos adaptadores transacionais.
+A criação de cliente pelo fluxo novo depende da instalação da 037. O rollback verifica a ausência de dados de identidade e auditoria antes de remover o schema.
