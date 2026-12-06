@@ -82,3 +82,11 @@ Checkout simples: metas iniciais de redução de altura de 50–65%, até 3 aç�
 
 ## Piloto HopeOs-v1
 Baseline e proposta de Checkout/Comanda devem usar o mesmo viewport e cobrir cenário simples, múltiplos profissionais, assinatura, pagamento dividido, falha de rede e permissões distintas. Medir tarefas com operadores quando possível. Calibrar pesos e metas com evidências; registrar versão, decisões, regressões e riscos residuais antes de tornar o padrão obrigatório em todo o app.
+
+
+## Estados, ergonomia e aceite completo
+- Projetar estados inicial, vazio, carregando, preenchido, selecionado, editando, inválido, pendente, sucesso, erro, offline, sem permissão e conflito quando aplicáveis. Dar feedback imediato e indicar processamento; preservar entradas e permitir recuperação. Sugestões contextuais devem ser reversíveis; seleção não equivale a sucesso e defaults não autorizam ações.
+- Não mudar layout durante digitação sem necessidade. Barras persistentes não podem sobrepor conteúdo; reduzir navegação global só com saída segura. Em telas largas, usar painéis complementares; dados podem ter rolagem localizada quando necessária.
+- Verificar contraste, toque, teclado, leitor de tela e texto ampliado conforme ambiente; testar fluxos simples/complexos e estados aplicáveis. Preservar funcionalidades, permissões e regras na fonte de verdade. Usar tokens semânticos reutilizáveis, sem cores arbitrárias nos componentes.
+- Scorecard: notas de 0 a 10; 0 ausente, 5 parcial, 8 adequado com evidência, 10 excelente validado. A dimensão de 5% cobre responsividade **e desempenho**. Sem evidência, marcar não avaliado e não declarar nota final completa. Falha crítica de integridade, segurança, RLS/isolamento, permissão ou acessibilidade obrigatória bloqueia aprovação independentemente da nota.
+- Entregáveis proporcionais: diagnóstico, mapa de intenções, arquitetura da informação, tokens, wireframe/protótipo ou código solicitado, matriz de estados, testes/scorecard, decisões e limitações; implementação registra arquivos alterados e testes reais.

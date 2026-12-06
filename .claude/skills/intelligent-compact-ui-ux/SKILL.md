@@ -5,7 +5,7 @@ description: Projetar, auditar e implementar interfaces SaaS, PWA, mobile, dashb
 
 # Intelligent Compact UI/UX — HopeOs-v1
 
-Reduza esforço, erros e espaço sem ocultar informação nem regredir domínio. Git/QA/terminal: [AGENTS.md](../../../AGENTS.md). Abra [references/spec.md](references/spec.md) sob demanda para fórmulas, tokens, padrões e métricas.
+Reduza esforço, erros e espaço sem ocultar informação nem regredir domínio. Git/QA/terminal: [AGENTS.md](../../../AGENTS.md). Detalhes sob demanda: [references/spec.md](references/spec.md).
 
 ## Prioridade e execução
 Conflitos: integridade/segurança > acessibilidade/ergonomia > clareza > esforço cognitivo > eficiência > espaço > consistência > estética; requisitos obrigatórios prevalecem.
@@ -21,7 +21,7 @@ Quatro modos: **Compact** (simples), **Comfort** (múltiplos itens), **Expanded*
 ## Cor, acessibilidade e estados
 Cromática semântica **80–15–5** (superfícies/hierarquia/ações e estados; alertas podem exceder). WCAG 2.2 AA: >=4,5:1 texto normal, >=3:1 texto grande e componentes aplicáveis. Marca não sobrescreve status financeiro; estado não depende só da cor. Cálculo sRGB/white-label: `references/spec.md`.
 
-Cubra estados aplicáveis: vazio, carregando, erro, offline, conflito, sem permissão, pendente, sucesso e inválido. Preserve entrada, informe recuperação; nunca simule pagamento confirmado. Sugestão/default não é autorização.
+Cubra estados aplicáveis: vazio, carregando, erro, offline, conflito, sem permissão, pendente, sucesso e inválido. Preserve entrada, informe recuperação; nunca simule pagamento confirmado. Sugestão reversível; default não autoriza. Estados/aceite: `references/spec.md`.
 
 ## Padrões de domínio
 - **Checkout/comanda:** profissional por item, benefícios elegíveis, gorjeta/desconto separados, saldo residual; preservar permissão, idempotência, concorrência, estoque, comissão, preço cheio e estorno. Offline não confirma pagamento.
@@ -32,7 +32,7 @@ Cubra estados aplicáveis: vazio, carregando, erro, offline, conflito, sem permi
 Algoritmo e padrões completos: `references/spec.md`.
 
 ## Scorecard e gate
-Evidencie cada dimensão; sem prova, “não avaliado”. Nota = soma(nota × peso/100); meta >=8,5/10 e nenhuma dimensão <7. Falha crítica de segurança/RLS/isolamento/permissão/acessibilidade bloqueia aprovação.
+Evidencie cada dimensão; sem prova, “não avaliado”. Nota = soma(nota × peso/100); meta >=8,5/10 e nenhuma dimensão <7. Falha crítica de integridade/segurança/RLS/isolamento/permissão/acessibilidade bloqueia aprovação.
 ```yaml
 scorecard:
   intencao: 15%
@@ -41,12 +41,12 @@ scorecard:
   interacao: 20%
   acessibilidade: 15%
   semantica: 10%
-  responsividade: 5%
+  responsividade_desempenho: 5%
   meta: ">=8.5/10; nenhuma dimensao <7"
-  bloqueio: "falha critica de seguranca/RLS/permissao/acessibilidade"
+  bloqueio: "falha critica de integridade/seguranca/RLS/permissao/acessibilidade"
 ```
 
 ## Homologação piloto — HopeOs-v1
 Antes da exigência em todo app, comparar baseline e proposta no mesmo viewport em **Checkout/Comanda**; só após homologar ampliar. Cobrir cenário simples, múltiplos profissionais, assinatura, pagamento dividido, falha de rede e permissões distintas; distinguir teste, inspeção e observação humana. Não alegue ganhos sem medição; método: `references/spec.md`.
 
-Entregue o necessário: intenção, estados, protótipo/código, scorecard, evidências e riscos. Não aprove dimensão não validada.
+Entregue intenção, estados, código/protótipo, scorecard, evidências e riscos. Não aprove dimensão sem prova.
