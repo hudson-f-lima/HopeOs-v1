@@ -24,10 +24,16 @@ async function login(email) {
   const s = await (await fetch(`${API}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password: 'dev12345' }) })).json();
   return { 'content-type': 'application/json', authorization: `Bearer ${s.data.access_token || s.data.session.access_token}` };
 }
-// raiz: '#agMes' (agenda, navegação) ou '#escCal' (Escalas, gestão).
-const celula = (p, d, raiz = '#agMes') => p.locator(`${raiz} [data-agm-dia="${d}"]`);
+// raiz: '#agMes' (agenda, navegação: calendário D-050) ou '#escCal' (Escalas: HopeDateCalendar, D-127).
+const celula = (p, d, raiz = '#agMes') => p.locator(raiz === '#escCal' ? `#escCal [data-dia="${d}"]:not(.fora)` : `${raiz} [data-agm-dia="${d}"]`);
 async function mostrarMes(p, mes, raiz = '#agMes') {
   for (let i = 0; i < 4; i++) {
+    if (raiz === '#escCal') {
+      if (await p.locator(`#escCal [data-dia^="${mes}-"]:not(.fora)`).count()) return;
+      const visivel = (await p.locator('#escCal [data-dia]:not(.fora)').first().getAttribute('data-dia')).slice(0, 7);
+      await p.click(`#escCal [data-cal-nav="${mes > visivel ? 1 : -1}"]`); await p.waitForTimeout(500);
+      continue;
+    }
     if (await p.locator(`${raiz} [data-agm-dia^="${mes}-"]`).count()) return;
     await p.click(`${raiz} [data-cal="${mes > (await p.locator(`${raiz} [data-agm-dia]`).first().getAttribute('data-agm-dia')).slice(0, 7) ? 'prox' : 'ant'}"]`); await p.waitForTimeout(500);
   }
@@ -85,19 +91,22 @@ async function mostrarMes(p, mes, raiz = '#agMes') {
   confere('filtro com dois: Ana e Bruno', (await p.$$eval('.agenda-grid-col', cs => cs.length)) === 2);
   await p.click('#agFiltroProfs [data-agf=""]'); await p.waitForTimeout(300);
 
-  // 4) Escalas (bento): tocar no dia abre a data especial já na data; datas avulsas → lote.
+  // 4) Escalas (bento, D-127): tocar no dia mostra o resumo; "Alterar este dia" abre a data especial já
+  // na data; datas avulsas → lote.
   await irParaGestao(p);
-  await p.click('#subtabBtnEscalas'); await p.waitForSelector('#escCal [data-agm-dia]', { timeout: 8000 });
+  await p.click('#subtabBtnEscalas'); await p.waitForSelector('#escCal [data-dia]', { timeout: 8000 });
   confere('Escalas em blocos com calendário, semana em pontos e pendências', await p.locator('#escConteudo .bento .bento-tile').count() >= 5 && await p.locator('#escConteudo .esc-semana .esc-d.on').count() > 0);
   await mostrarMes(p, proxMes, '#escCal');
   await celula(p, dia(15), '#escCal').click();
+  await p.waitForSelector(`#escCalDia [data-esc-dia-alterar="${dia(15)}"]`);
+  await p.click(`#escCalDia [data-esc-dia-alterar="${dia(15)}"]`);
   await p.waitForSelector('#modalEscExcecao:not(.hidden)');
-  confere('tocar no dia abre "Nova data especial" já na data', await p.inputValue('#escExcDe') === dia(15) && await p.inputValue('#escExcAte') === dia(15));
+  confere('tocar no dia e em "Alterar este dia" abre "Nova data especial" já na data', await p.inputValue('#escExcDe') === dia(15) && await p.inputValue('#escExcAte') === dia(15));
   await p.click('#btnEscExcCancelar');
-  await p.click('#escCal [data-cal="escolher"]');
+  await p.click('#escCalRodape [data-cal="escolher"]');
   await celula(p, dia(10), '#escCal').click(); await celula(p, dia(12), '#escCal').click();
-  confere('duas datas marcadas (aria-pressed)', await celula(p, dia(10), '#escCal').getAttribute('aria-pressed') === 'true' && /2 data/.test(await p.textContent('#escCal .agm-escolha-txt')));
-  await p.click('#escCal [data-cal="aplicar"]');
+  confere('duas datas marcadas (aria-pressed)', await celula(p, dia(10), '#escCal').getAttribute('aria-pressed') === 'true' && /2 data/.test(await p.textContent('#escCalRodape .esc-cal-escolha-txt')));
+  await p.click('#escCalRodape [data-cal="aplicar"]');
   await p.waitForSelector('#modalEscLote:not(.hidden)');
   const datasTxt = await p.textContent('#escLoteDatasAvulsas');
   confere('lote mostra as datas escolhidas e esconde De/Até', /10\/.*12\//.test(datasTxt) && await p.isHidden('#escLoteDatasBox'), datasTxt);

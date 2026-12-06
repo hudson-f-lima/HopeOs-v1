@@ -35,16 +35,24 @@ const slots = (p, prof, data) => p.evaluate(async ([prof, data, serv]) => {
   return api(`/agenda/slots?data=${data}&profissionalId=${prof}&servicoId=${serv}`);
 }, [prof, data, CORTE]);
 
-// D-088, parte 3: as datas vêm do seletor de período (Personalizado + dois toques), como uma pessoa faria.
-async function escolherPeriodo(pg, raiz, de, ate) {
-  await pg.click(`${raiz} [data-atalho="pers"]`);
-  for (const dia of [de, ate]) {
-    for (let i = 0; i < 4 && !(await pg.locator(`${raiz} [data-dia="${dia}"]:not(.fora)`).count()); i++) {
-      const mesVisivel = await pg.$eval(`${raiz} .per-dia:not(.fora)`, b => b.dataset.dia.slice(0, 7));
-      await pg.click(`${raiz} [data-cal-nav="${dia.slice(0, 7) > mesVisivel ? 1 : -1}"]`);
-    }
-    await pg.click(`${raiz} [data-dia="${dia}"]:not(.fora)`);
+// D-088, parte 3 / D-127: as datas vêm do HopeDateCalendar (Personalizado + toques), como uma pessoa faria.
+async function irAoMes(pg, raiz, dia) {
+  for (let i = 0; i < 4 && !(await pg.locator(`${raiz} [data-dia="${dia}"]:not(.fora)`).count()); i++) {
+    const mesVisivel = await pg.$eval(`${raiz} [data-dia]:not(.fora)`, b => b.dataset.dia.slice(0, 7));
+    await pg.click(`${raiz} [data-cal-nav="${dia.slice(0, 7) > mesVisivel ? 1 : -1}"]`); await pg.waitForTimeout(300);
   }
+}
+async function tocarDia(pg, raiz, dia) {
+  await irAoMes(pg, raiz, dia);
+  await pg.click(`${raiz} [data-dia="${dia}"]:not(.fora)`);
+}
+async function escolherPeriodo(pg, raiz, de, ate) {
+  await pg.click(`${raiz} [data-atalho="custom"]`);
+  for (const dia of [de, ate]) await tocarDia(pg, raiz, dia);
+}
+async function escolherDia(pg, raiz, dia) {
+  await pg.click(`${raiz} [data-atalho="custom"]`);
+  await tocarDia(pg, raiz, dia);
 }
 
 // Onda 1 (D-126): modal por intenção.
@@ -76,7 +84,9 @@ async function fecharModal(pg) {
   const alvosIntencao = await a.$$eval('#escExcIntencoes [data-esc-intencao]', ns => ns.map(n => Math.round(n.getBoundingClientRect().height)));
   confere('intenções com alvo de toque ≥ 44px', alvosIntencao.every(h => h >= 44), JSON.stringify(alvosIntencao));
   await a.click('[data-esc-intencao="abrir"]'); await a.waitForSelector('#escExcDiaBox:not(.hidden)');
-  await a.fill('#escExcDia', D); await a.dispatchEvent('#escExcDia', 'change');
+  // D-127: o mesmo componente na tela principal, na data especial e no dia do "abrir".
+  confere('mesmo HopeDateCalendar na tela, no período e no dia', await a.locator('#escCal[data-hope-cal], #escExcPeriodo[data-hope-cal], #escExcDiaCal[data-hope-cal]').count() === 3);
+  await escolherDia(a, '#escExcDiaCal', D);
   await umPeriodo(a, '08:00', '18:00');
   await a.waitForSelector(`#escExcEquipe [data-equipe-prof="${PROF_ANA}"]`);
   confere('prévia ao vivo mostra quem atende', /profissional\(is\) já atendem|ninguém trabalha|nenhum profissional/.test(await a.textContent('#escExcPrevia')), (await a.textContent('#escExcPrevia')).trim());
@@ -86,6 +96,12 @@ async function fecharModal(pg) {
   await a.fill('#escExcMotivo', 'Mutirão');
   await a.click('#btnEscExcSalvar'); await a.waitForSelector('#modalEscExcecao', { state: 'hidden' });
   await a.waitForSelector('.esc-excecao');
+  // D-127: ponto semântico e faixa do dia na tela principal.
+  await a.waitForSelector('#escCal [data-dia]'); await irAoMes(a, '#escCal', D);
+  await a.waitForSelector(`#escCal [data-dia="${D}"][data-dot]`);
+  confere('dia especial com ponto "special"', await a.getAttribute(`#escCal [data-dia="${D}"]:not(.fora)`, 'data-dot') === 'special');
+  const celulas = await a.$$eval('#escCal .hcal-dia', ns => ({ umPonto: ns.every(n => n.querySelectorAll('.hcal-dot').length === 1), simbolos: ns.some(n => /[✕★⚠–]/.test(n.textContent)), alturas: ns.map(n => n.getBoundingClientRect().height) }));
+  confere('célula limpa: 1 ponto no máximo, sem ✕★⚠, toque ≥ 44px', celulas.umPonto && !celulas.simbolos && celulas.alturas.every(h => h >= 44), JSON.stringify({ ...celulas, alturas: Math.min(...celulas.alturas) }));
   confere('datas especiais listadas na tela', await a.locator('.esc-excecao').count() === 2, String(await a.locator('.esc-excecao').count()));
   const ana = (await slots(a, PROF_ANA, D)).slots.map(s => s.horario);
   const bruno = (await slots(a, PROF_BRUNO, D)).slots.map(s => s.horario);
@@ -108,6 +124,12 @@ async function fecharModal(pg) {
   await a.click('#btnEscManter'); await a.waitForSelector('#modalEscExcecao', { state: 'hidden' });
   confere('mantido e registrado; o agendamento continua', (await db('disponibilidade_excecoes')).some(e => e.tipo === 'ausencia') && (await db('agendamentos')).find(x => x.id === ag.id).status === 'agendado'
     && (await db('disponibilidade_eventos')).some(e => (e.decisoes || []).some(d => d.decisao === 'manter')));
+  await a.waitForSelector('#escCal [data-dia]'); await irAoMes(a, '#escCal', D);
+  await a.waitForSelector(`#escCal [data-dia="${D}"][data-dot="conflict"]`, { timeout: 8000 }).catch(() => {});
+  confere('conflito vence no ponto do dia', await a.getAttribute(`#escCal [data-dia="${D}"]:not(.fora)`, 'data-dot') === 'conflict');
+  await a.click(`#escCal [data-dia="${D}"]:not(.fora)`); await a.waitForSelector('#escCalDia .esc-cal-dia-itens');
+  const faixa = (await a.textContent('#escCalDia')).replace(/\s+/g, ' ');
+  confere('faixa do dia: agendamentos, conflito e "Alterar este dia"', /1 agendamento\(s\)/.test(faixa) && /conflito/.test(faixa) && /Horário especial/.test(faixa) && await a.locator('#escCalDia [data-esc-dia-alterar]').count() === 1, faixa);
   const origem = await slots(a, PROF_ANA, D);
   confere('origem da regra explicada na agenda', origem.slots.length === 0 && /ausente/i.test(origem.disponibilidade.origem), origem.disponibilidade.origem);
   const alvos = await a.$$eval('#escConteudo button, .esc-excecao button', ns => ns.filter(n => n.offsetParent).map(n => Math.round(n.getBoundingClientRect().height)));
@@ -144,7 +166,7 @@ async function fecharModal(pg) {
   confere('linha do grupo com alvo ≥ 44px', altGrupo >= 44, String(altGrupo));
   // ---- Onda 1: aviso humano quando a unidade abre e ninguém trabalha (todos em treinamento em L) ----
   await abrirModal(a); await a.click('[data-esc-intencao="abrir"]');
-  await a.fill('#escExcDia', L); await a.dispatchEvent('#escExcDia', 'change');
+  await escolherDia(a, '#escExcDiaCal', L);
   await a.waitForFunction(() => /Quem vai atender\?/.test(document.querySelector('#escExcPrevia').textContent), null, { timeout: 5000 }).catch(() => {});
   const aviso = (await a.textContent('#escExcPrevia')).trim();
   confere('aviso humano: ninguém trabalha, quem vai atender?', new RegExp(`${L.slice(8, 10)}/${L.slice(5, 7)} é .+ e nenhum profissional trabalha\\. Quem vai atender\\?`).test(aviso), aviso);
@@ -157,7 +179,7 @@ async function fecharModal(pg) {
   await escolherPeriodo(a, '#escExcPeriodo', X, X); await a.fill('#escExcMotivo', 'Folga');
   await a.click('#btnEscExcSalvar'); await a.waitForSelector('#modalEscExcecao', { state: 'hidden' });
   await abrirModal(a); await a.click('[data-esc-intencao="abrir"]');
-  await a.fill('#escExcDia', X); await a.dispatchEvent('#escExcDia', 'change');
+  await escolherDia(a, '#escExcDiaCal', X);
   await a.waitForSelector(`#escExcEquipe [data-equipe-prof="${PROF_BRUNO}"][data-estado="ausente"]`);
   await a.click('#btnEscCopiarSabado'); await a.waitForSelector('#escExcPrevia .esc-copia');
   const nota = await a.textContent('#escExcPrevia .esc-copia');
@@ -170,6 +192,24 @@ async function fecharModal(pg) {
   const antes = (await db('disponibilidade_excecoes')).filter(e => e.data_inicio === X).length;
   await fecharModal(a);
   confere('cópia não grava nada sem salvar', (await db('disponibilidade_excecoes')).filter(e => e.data_inicio === X).length === antes && antes === 1, String(antes));
+  // ---- D-127: fechar o dia inteiro pelo calendário, ponto "closed" e passado desligado ----
+  const F = add(D, 20);
+  await abrirModal(a); await a.click('[data-esc-intencao="fechar"]'); await a.waitForSelector('#escExcPeriodo:not(.hidden)');
+  await a.click('#escExcPeriodo [data-atalho="custom"]');
+  const ontemE = add(hoje, -1);
+  const ontemOff = await a.evaluate(d => { const x = document.querySelector(`#escExcPeriodo [data-dia="${d}"]`); return x ? x.disabled : 'fora'; }, ontemE);
+  confere('dia antes de hoje desligado no modal', ontemOff === true || ontemOff === 'fora', String(ontemOff));
+  const nomesPresets = await a.$$eval('#escExcPeriodo [data-atalho]', bs => bs.map(b => b.textContent.trim()).join('|'));
+  confere('atalhos para frente no modal', nomesPresets === 'Hoje|Amanhã|Esta semana|Próxima semana|Resto do mês|Próximo mês|Personalizado', nomesPresets);
+  await tocarDia(a, '#escExcPeriodo', F); await tocarDia(a, '#escExcPeriodo', F);
+  await a.fill('#escExcMotivo', 'Inventário');
+  await a.click('#btnEscExcSalvar'); await a.waitForSelector('#modalEscExcecao', { state: 'hidden' });
+  const fech = (await db('disponibilidade_excecoes')).filter(e => e.data_inicio === F && e.tipo === 'fechamento');
+  confere('fechamento do dia inteiro gravado', fech.length === 1 && !fech[0].profissional_id && !(fech[0].inicio || (fech[0].periodos || []).length), JSON.stringify(fech));
+  await a.waitForSelector('#escCal [data-dia]'); await irAoMes(a, '#escCal', F);
+  await a.waitForSelector(`#escCal [data-dia="${F}"][data-dot="closed"]`, { timeout: 8000 }).catch(() => {});
+  confere('dia fechado com ponto "closed" e rótulo acessível', await a.getAttribute(`#escCal [data-dia="${F}"]:not(.fora)`, 'data-dot') === 'closed'
+    && /fechado/.test(await a.getAttribute(`#escCal [data-dia="${F}"]:not(.fora)`, 'aria-label')));
   // ---- Onda 1: profissional sem login não fica "Aguardando aceite" para sempre ----
   const linhaBruno = (await a.locator('#escConteudo .esc-linha', { hasText: 'Bruno' }).first().innerText()).replace(/\s+/g, ' ');
   confere('Bruno sem login: status neutro, sem "Aguardando aceite"', !/Aguardando aceite/.test(linhaBruno) && /Ativo — gerido pela recepção/.test(linhaBruno), linhaBruno);
