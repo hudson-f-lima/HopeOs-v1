@@ -3,16 +3,16 @@
 // assume o seed recém-criado). Reprova se o script sair ≠ 0 ou se imprimir uma
 // lista de erros/violações não vazia (ex.: `ERROS: ["..."]`).
 //
-// Uso (na raiz do repo): node backend/tests/e2e/run-all.js [--shard=i/n] [nome ...]
+// Uso (na raiz do repo): node backend/tests/e2e/run-all.js [--mode=surgical|full] [--base=ref] [--shard=i/n] [nome ...]
 //   Playwright vem de NODE_PATH (CI: diretório temporário; local: `npm root -g`).
 //   E2E_API_SCRIPT troca o script da API (ex.: wrapper de medição).
 // Servidores são parados pelo PID do processo filho (nada de pkill -f).
 const { spawn, execSync, execFileSync } = require('child_process');
 const path = require('path');
+const { selectCases } = require('./select-cases');
 
 const ROOT = path.resolve(__dirname, '../..', '..');
 const API_SCRIPT = process.env.E2E_API_SCRIPT || path.join(ROOT, 'backend/scripts/dev-memory-api.js');
-const NODE_PATH = process.env.NODE_PATH || execSync('npm root -g').toString().trim();
 const amanha = new Date(Date.now() + 864e5).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
 // O navegador do teste roda no fuso do salão, como o aparelho de quem usa o app. A PWA
 // calcula "hoje" pelo relógio do aparelho; num runner em UTC, entre 21h e meia-noite de
@@ -160,39 +160,17 @@ async function portaLivre(porta) {
   return false;
 }
 
-function selecionarCasos(args, shardEnv) {
-  const opcoes = args.filter(arg => arg === '--shard' || arg.startsWith('--shard='));
-  const filtro = args.filter(arg => !opcoes.includes(arg));
-  let shard;
-  if (opcoes.length || shardEnv !== undefined) {
-    const entrada = opcoes.length ? opcoes[0].slice('--shard='.length) : shardEnv;
-    const formato = /^([1-9][0-9]*)\/([1-9][0-9]*)$/.exec(entrada);
-    if (opcoes.length > 1 || !formato) return null;
-    const [indice, total] = formato.slice(1).map(Number);
-    if (!Number.isSafeInteger(indice) || !Number.isSafeInteger(total) || indice > total) return null;
-    shard = { indice, total };
-  }
-  const desconhecidos = filtro.filter(nome => !CASOS.some(caso => caso.nome === nome));
-  if (desconhecidos.length) throw new Error(`E2E desconhecidos: ${desconhecidos.join(', ')}`);
-  if (!shard) return { casos: filtro.length ? CASOS.filter(c => filtro.includes(c.nome)) : CASOS };
-
-  const { indice, total } = shard;
-  const ordenados = [...CASOS].sort((a, b) => (a.nome > b.nome) - (a.nome < b.nome));
-  const casos = ordenados.filter((caso, index) =>
-    index % total === indice - 1 && (!filtro.length || filtro.includes(caso.nome)));
-  console.log(`[e2e] shard ${indice}/${total} (${casos.length}/${CASOS.length} suites)`);
-  return { casos, shard };
-}
-
-(async () => {
-  const selecao = selecionarCasos(process.argv.slice(2), process.env.E2E_SHARD);
+async function main() {
+  const selecao = selectCases({ cases: CASOS, args: process.argv.slice(2), env: process.env, cwd: ROOT });
   if (!selecao) {
-    console.error('[e2e] shard inválido. Use --shard=i/n ou E2E_SHARD=i/n, com 1 <= i <= n.');
+    console.error('[e2e] opções inválidas. Use --mode=surgical|full, --base=ref e --shard=i/n. Nomes avulsos usam o modo padrão.');
     process.exitCode = 2;
     return;
   }
-  const { casos, shard } = selecao;
+  const { cases: casos, shard, mode } = selecao;
+  console.log(`[e2e] mode=${mode} shard=${shard?.indice ?? 1}/${shard?.total ?? 1} (${casos.length}/${CASOS.length} suites)`);
   if (!casos.length) return;
+  const NODE_PATH = process.env.NODE_PATH || execSync('npm root -g').toString().trim();
   // Os E2E têm 5599/3399 fixos: com outro servidor nessas portas o resultado seria de outro processo.
   for (const porta of [5599, 3399]) if (!(await portaLivre(porta))) throw new Error(`porta ${porta} já está em uso; pare o servidor antigo antes`);
   execFileSync(process.execPath, ['scripts/build-apps.mjs', casos.some(caso => caso.nome === 'monorepo') ? 'all' : 'legacy'], { cwd: ROOT, stdio: 'inherit' });
@@ -229,4 +207,9 @@ function selecionarCasos(args, shardEnv) {
   const falhou = falhas > 0 || resultados.length !== casos.length;
   const codigoFilho = shard && resultados.find(r => r.codigo > 0)?.codigo;
   process.exit(codigoFilho || Number(falhou));
-})().catch(e => { console.error('run-all FALHOU', e); process.exit(1); });
+}
+
+if (require.main === module) {
+  main().catch(e => { console.error('run-all FALHOU', e); process.exit(1); });
+}
+module.exports = { CASOS };

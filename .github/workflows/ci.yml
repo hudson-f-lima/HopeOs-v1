@@ -2,6 +2,10 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  workflow_dispatch:
+  schedule:
+    - cron: '41 5 * * *'
   push:
     branches: [main]
 
@@ -73,6 +77,8 @@ jobs:
         shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v5
         with:
           node-version-file: .node-version
@@ -114,6 +120,8 @@ jobs:
       - run: npm run test:e2e
         env:
           E2E_SHARD: ${{ matrix.shard }}/4
+          E2E_BASE_REF: origin/${{ github.base_ref }}
+          E2E_MODE: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'run-full-e2e') && 'surgical' || 'full' }}
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
