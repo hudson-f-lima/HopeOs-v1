@@ -1,5 +1,5 @@
-# Handoff do KortexOS
+# Handoff do HopeOs-v1
 
-Abra somente a seção pertinente do [handoff M26 no Estado do Projeto](docs/PROJECT_STATE.md#m26-handoff) para retomar a transição modular. Ali estão a revisão de referência, as evidências e a próxima ação.
+Leia AGENTS.md e abra somente [estado atual e retomada](docs/PROJECT_STATE.md#estado-atual). Ali estão a revisão verificada, evidências, limites e próxima ação; não duplique o estado neste índice.
 
-Para seguir o trabalho, abra os [gates e procedimentos de teste](TESTING.md) e o [runbook operacional](RUNBOOK.md). Para retomar outra frente, use o [Estado do Projeto](docs/PROJECT_STATE.md) e o [Índice documental](docs/INDEX.md).
+Para gates, consulte [TESTING.md](TESTING.md). O [handoff M26](docs/PROJECT_STATE.md#m26-handoff) é histórico. Outras frentes podem ser localizadas pelo [índice documental](docs/INDEX.md).
