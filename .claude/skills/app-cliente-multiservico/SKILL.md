@@ -24,7 +24,7 @@ Referências canônicas: `docs/planning/APP_CLIENTE_MULTISERVICO_DRAFT.md` (deci
    - `online_max_futuros` conta visitas distintas (`COALESCE(grupo_id, id)`);
    - teto diário conta 1 evento `origem_link_publico` por visita;
    - `violaIntervaloOnline` conferido para **cada** `servicoId` do carrinho;
-   - `POST /api/public/agendar/:slug/opcoes` usa rate limit `get` (IPv4 `/24`, IPv6 `/64`), corpo ≤ 4 KB e teto reduzido de avaliações no motor (anti-DoS de CPU).
+   - `POST /api/public/agendar/:slug/opcoes` usa rate limit `get` (IPv4 conforme contrato vigente de rate-limit (validar isolamento entre IPs vizinhos), IPv6 `/64`), corpo ≤ 4 KB e teto reduzido de avaliações no motor (anti-DoS de CPU).
 5. **Link pessoal (`meu-horario.html#t=...`) e Web Push (`020`):**
    - token continua somente no fragmento `#t=` (nunca query/Referer) e aponta para a etapa 1 (`grupo_seq = 1`);
    - confirmar, cancelar e remarcar atuam sobre o **`grupo_id` inteiro atomicamente** (via RPCs da `031`);
@@ -44,8 +44,8 @@ Referências canônicas: `docs/planning/APP_CLIENTE_MULTISERVICO_DRAFT.md` (deci
 - **Visual editorial (D-114):** usar apenas os tokens de `apps/client/css/agendar.css` (`--fundo`, `--cartao`, `--superficie`, `--primaria`, `--selecao`, `--texto`, `--texto-2`, `--borda`, dark mode automático), alvos de toque ≥ 44 px, foco visível e zero benefício/dado mockado (nada de cashback, pagamento aprovado ou check-in simulado).
 
 ## 3. Checklist obrigatório de validação antes do PR
-1. **SQL (`migration-segura`):** `WITH_ROLLBACK=1 supabase/tests/run.sh` verde, incluindo `gate_031.sql` e `concurrency_publico_multiservico.sh` (corrida cruzada Prof1+Prof2 vs Prof2+Prof1 sem deadlock e sem órfão).
-2. **Offline + Red Team:** gate dedicado + controles negativos (5 serviços → `422`, serviço duplicado → `422`, tenant cruzado → `404`/`422`, `OFERTA_ALTERADA` no 2º serviço, cancelamento parcial bloqueado quando 1 etapa está `em_atendimento`, anti-DoS em `/opcoes`) + `npm run test:redteam` + `npm run test:inventory` (0 órfãos).
-3. **E2E sob CSP:** novo roteiro `backend/tests/e2e/agendar-multiservico.e2e.js` (fluxo de 2 serviços → revisão → confirmação → `meu-horario.html` → remarcar grupo → cancelar grupo) + 100% dos roteiros existentes verdes.
+1. **SQL (se RPC/schema/concorrência forem afetados):** `WITH_ROLLBACK=1 supabase/tests/run.sh` verde, incluindo `gate_031.sql` e `concurrency_publico_multiservico.sh` (corrida cruzada Prof1+Prof2 vs Prof2+Prof1 sem deadlock e sem órfão).
+2. **Offline + Red Team:** gate dedicado + controles negativos (5 serviços → `422`, serviço duplicado → `422`, tenant cruzado → `404`/`422`, `OFERTA_ALTERADA` no 2º serviço, cancelamento parcial bloqueado quando 1 etapa está `em_atendimento`, anti-DoS em `/opcoes`) + `npm --prefix backend run test:redteam` + `npm run test:inventory` (0 órfãos).
+3. **E2E sob CSP:** novo roteiro `backend/tests/e2e/agendar-multiservico.e2e.js` (fluxo de 2 serviços → revisão → confirmação → `meu-horario.html` → remarcar grupo → cancelar grupo) + roteiros afetados e smokes obrigatórios. Suíte completa conforme gatilhos do CI/TESTING.md; não executar todos localmente para mudança sem impacto correspondente.
 4. **Projeção e build:** `npm run compat:sync && npm run compat:check && npm run build` verdes (confirmando `dist/client` sem nenhum arquivo de `apps/business/`).
 5. **Produção:** lembrar que aparelho real (teclado, instalação PWA, 4G) e leitor de tela não são cobertos pelo E2E — registrar como limite explícito.

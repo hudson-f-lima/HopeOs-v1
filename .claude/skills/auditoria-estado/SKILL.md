@@ -9,6 +9,8 @@ Aplique AGENTS.md para boot, Git, orçamento, QA e saída. Preserve abaixo as re
 
 Modelos prontos: `docs/audit/AUDITORIA_E_BENCHMARK_2026-11.md` e `AUDITORIA_E_BENCHMARK_2026-11-10.md` (2ª rodada: o que mudou, o que foi completado, o que foi encaminhado). Uma auditoria nova é um arquivo novo com data, não uma edição do anterior.
 
+Selecione escopo focal ou global antes de executar: focal usa apenas domínio e evidências afetados; inventário global, produção e benchmark abaixo somente quando solicitados/autorizados. Referências a outras skills indicam tarefas posteriores, não carregamento automático.
+
 ## 1. Fatos antes de opinião (só leitura)
 | O quê | Como |
 |---|---|

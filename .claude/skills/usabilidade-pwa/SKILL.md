@@ -9,11 +9,13 @@ Aplique AGENTS.md para boot, Git, orçamento, QA e saída. Preserve abaixo as re
 
 Ferramenta: os E2E de `backend/tests/e2e/` (Playwright, 390×844, CSP de produção). Modelo: `ganhos.e2e.js`.
 
+Para alteração focal, validar telas e papéis afetados; ampliar o percurso por dependência demonstrada. Auditoria completa usa a matriz abaixo; gates obrigatórios do CI permanecem.
+
 ## 1. Regra de ouro
 Usabilidade aqui é **medida**, não opinada. Cada achado vira uma checagem no E2E que falha antes da correção.
 
 ## 2. Checagens por papel (admin, recepção, profissional)
-Entre com cada conta do seed (`admin@dev.local`, `recepcao@dev.local`, `profissional@dev.local`, senha `dev12345`) e percorra Agenda, Checkout, Dashboard e Gestão.
+Para auditoria completa, entre com cada conta do seed (`admin@dev.local`, `recepcao@dev.local`, `profissional@dev.local`, senha `dev12345`) e percorra Agenda, Checkout, Dashboard e Gestão.
 
 | Checagem | Como medir |
 |---|---|

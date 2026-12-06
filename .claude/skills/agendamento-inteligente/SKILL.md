@@ -31,4 +31,4 @@ Decisão: `docs/DECISIONS.md` D-040. Análise: `docs/planning/AGENDAMENTO_INTELI
 ## Como estender
 - Regra nova de combinação: escreva primeiro o cenário em `atendimento-gate.test.js` com espaços livres dados (teste puro), veja falhar, depois mude o motor.
 - Mudança na função do banco exige migration nova (a 019 não se edita), gate SQL e teste de concorrência.
-- Link do cliente e série recorrente ainda trabalham com um serviço: reutilize `combinar` e `validarEtapas`, não duplique a lógica.
+- O link cliente suporta múltiplos serviços; ao estender link ou série, confira o contrato da rota afetada e reutilize `combinar`/`validarEtapas`, sem duplicar lógica.

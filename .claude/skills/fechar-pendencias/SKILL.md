@@ -12,7 +12,7 @@ A triagem seleciona uma tarefa de implementação posterior conforme AGENTS.md.
 ## 1. Levantar o que está aberto (fatos, não memória)
 - `docs/PROJECT_STATE.md`: as linhas "pendente" e as decisões recentes.
 - `docs/DECISIONS.md`: as linhas "Pendente:" das últimas D-xxx.
-- PRs abertos: `mcp__github__list_pull_requests` (state open). Um PR verde à espera do dono **não** é tarefa sua. Só o cite.
+- PRs abertos: conector GitHub disponível ou `gh pr list --state open`. Um PR verde à espera do dono **não** é tarefa sua. Só o cite.
 - `docs/planning/INTEGRACOES_FUTURAS.md`: o que já está encaminhado.
 
 ## 2. Classificar cada item
