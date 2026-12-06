@@ -15,6 +15,12 @@ function canTransition(current, next) {
   return Object.hasOwn(transitions, current) && transitions[current].includes(next);
 }
 
+function settlementPlan(status) {
+  const chain = ['created', 'authorized', 'confirmed', 'settled'];
+  const index = chain.indexOf(status);
+  return index < 0 || status === 'settled' ? null : chain.slice(index + 1);
+}
+
 function sha256(parts) {
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
@@ -38,12 +44,13 @@ class PaymentOrchestrator {
   }
 
   // O chamador fornece escopo já autorizado e valores calculados no backend.
-  async createPayment(scope, request) {
+  async createPayment(scope, request, { useLocalPixAccount = false } = {}) {
     const { empresa_id, unidade_id = null } = scope;
     const { provider, origin_type, origin_id, requestKey, payment_method = null } = request;
     const walletTopup = origin_type === 'tenant_wallet_topup';
     const amount = cents(request.amount_cents);
     const b2b = provider === 'stripe_b2b';
+    const localPix = useLocalPixAccount && provider === 'pix_psp' && origin_type === 'appointment_deposit';
     if (!empresa_id || !origin_id || typeof requestKey !== 'string' || !requestKey.trim() || amount === 0n ||
         (walletTopup ? !['pix', 'card'].includes(payment_method) : payment_method !== null) ||
         (b2b ? (unidade_id || (origin_type !== 'saas_billing' && !walletTopup)) :
@@ -56,9 +63,10 @@ class PaymentOrchestrator {
     const payment = await this.store.transaction(async tx => {
       const previous = await tx.findIntentByKey(key);
       if (previous) return previous;
-      const routing = await tx.resolveRouting(empresa_id, unidade_id);
-      const account = b2b ? routing?.stripe_b2b_customer_id : routing?.stripe_connect_account_id;
-      if (!account || (!b2b && !routing.stripe_charges_enabled)) throw new Error('Conta de recebimento indisponível');
+      const routing = await tx.resolveRouting(empresa_id, unidade_id, { localPix });
+      const account = localPix ? routing?.pix_psp_account_id
+        : b2b ? routing?.stripe_b2b_customer_id : routing?.stripe_connect_account_id;
+      if (!account || (!b2b && !localPix && !routing.stripe_charges_enabled)) throw new Error('Conta de recebimento indisponível');
       return tx.reserveIntent({
         empresa_id, unidade_id, provider, provider_account_id: account, origin_type, origin_id,
         amount_cents: amount.toString(), idempotency_key: key,
@@ -116,4 +124,4 @@ class PaymentOrchestrator {
   }
 }
 
-module.exports = { PaymentOrchestrator, canTransition, cents };
+module.exports = { PaymentOrchestrator, canTransition, settlementPlan, cents };

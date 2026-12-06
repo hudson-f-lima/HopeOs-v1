@@ -1,14 +1,9 @@
 const { WebhookInboxService } = require('../webhooks/WebhookInboxService');
+const { settlementPlan } = require('../flow/PaymentOrchestrator');
 const repo = require('./SaasBillingRepository');
 
 const paidEvents = new Set(['invoice.paid', 'invoice.payment_succeeded', 'payment_intent.succeeded']);
 const unpaid = 'invoice.payment_failed';
-
-function settlementPlan(status) {
-  const chain = ['created', 'authorized', 'confirmed', 'settled'];
-  const index = chain.indexOf(status);
-  return index < 0 || status === 'settled' ? null : chain.slice(index + 1);
-}
 
 function createSaasWebhook({ store, endpoints, payments, wallet, dunning, observability, clock }) {
   const billing = p => p.provider === 'stripe_b2b' && p.origin_type === 'saas_billing';

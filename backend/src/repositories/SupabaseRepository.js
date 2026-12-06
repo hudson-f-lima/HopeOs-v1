@@ -521,7 +521,7 @@ class SupabaseRepository {
     return Boolean(data?.length);
   }
 
-  async saveCheckoutClose({ payload, resolved, preview, autoria = {} }) {
+  async saveCheckoutClose({ payload, resolved, preview, autoria = {}, transactionClient }) {
     const agendamentoIds = Array.isArray(payload.agendamentoIds) && payload.agendamentoIds.length > 1 ? payload.agendamentoIds : undefined;
     const rpcPayload = {
       id: payload.id || null,
@@ -541,6 +541,13 @@ class SupabaseRepository {
       }
     };
 
+    if (transactionClient) {
+      const { rows } = await transactionClient.query(
+        'select public.checkout_close_autoria($1,$2::jsonb,$3::jsonb,$4,$5) as data',
+        [this.empresaId, rpcPayload, preview, autoria.actorId || null, autoria.integrationId || null]
+      );
+      return rows[0].data;
+    }
     const { data, error } = await this.supabase.rpc('checkout_close_autoria', {
       p_empresa_id: this.empresaId,
       p_payload: rpcPayload,

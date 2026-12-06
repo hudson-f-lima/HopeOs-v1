@@ -28,7 +28,10 @@ class PostgresFlowTransaction {
     return rows[0] || null;
   }
 
-  resolveRouting(empresaId, unidadeId) {
+  resolveRouting(empresaId, unidadeId, { localPix = false } = {}) {
+    if (localPix) return this.one(
+      'select pix_psp_account_id from public.unidades where empresa_id=$1 and id=$2 and ativo', [empresaId, unidadeId]
+    );
     return unidadeId
       ? this.one('select stripe_connect_account_id, stripe_charges_enabled from public.unidades where empresa_id=$1 and id=$2 and ativo', [empresaId, unidadeId])
       : this.one('select stripe_b2b_customer_id from public.empresas where id=$1', [empresaId]);
@@ -82,7 +85,8 @@ class PostgresFlowTransaction {
   }
 
   async appendEvent(event) {
-    await insertRow(this.client, 'domain_events', outboxFields, event, 'idempotency_key');
+    const fields = event.next_attempt_at ? [...outboxFields, 'next_attempt_at'] : outboxFields;
+    await insertRow(this.client, 'domain_events', fields, event, 'idempotency_key');
   }
 }
 
@@ -174,7 +178,7 @@ class MemoryFlowTransaction {
     const events = this.state.domain_events;
     if (events.some(e => e.idempotency_key === event.idempotency_key)) return;
     events.push({
-      ...event, id: randomUUID(), status: 'pending', attempts: 0, next_attempt_at: this.now, created_at: this.now,
+      ...event, id: randomUUID(), status: 'pending', attempts: 0, next_attempt_at: event.next_attempt_at ?? this.now, created_at: this.now,
       claim_token: null, claimed_until: null, last_error: null
     });
   }
