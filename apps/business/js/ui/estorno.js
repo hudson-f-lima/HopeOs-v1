@@ -5,7 +5,8 @@
 import { api } from '../api.js';
 import { state, stateBus, sessionPode } from '../state.js';
 import { escapeHtml, centsToBRL, openModal, closeModal, todayStr } from '../utils.js';
-import { criarSeletorPeriodo, rotuloPeriodo } from './periodo.js';
+import { createHopeDateCalendar, PAST_PRESETS } from './components/dateCalendar.js';
+import { formatRange, MAX_RANGE_DAYS } from '../calendar-grid.js';
 import { showToast } from './toast.js';
 
 const el = id => document.getElementById(id);
@@ -19,7 +20,7 @@ const MOTIVOS = [
 const STATUS = { fechado: 'Fechada', estornado_parcial: 'Estorno parcial', estornado: 'Estornada' };
 let lista = [];
 let atual = null;
-let seletor = null; // período das comandas (D-088): atalhos e calendário de dois toques, como em Comandas
+let seletor = null; // período das comandas (D-088): HopeDateCalendar (D-127) com atalhos para trás, como em Comandas
 let chave = null;
 
 export function podeEstornar() {
@@ -33,7 +34,7 @@ function renderLista(dados) {
   el('estornoLista').innerHTML = lista.length
     ? lista.map(c => `
       <div class="row estorno-row" data-comanda="${escapeHtml(c.id)}">
-        <span>${variosDias && c.data ? `${escapeHtml(rotuloPeriodo(String(c.data).slice(0, 10), String(c.data).slice(0, 10)))} · ` : ''}${c.hora ? `${escapeHtml(String(c.hora).slice(0, 5))} · ` : ''}${escapeHtml(c.clienteNome || 'Sem cliente')} · <span class="text-tertiary" data-status="${escapeHtml(c.status)}">${STATUS[c.status] || c.status}</span></span>
+        <span>${variosDias && c.data ? `${escapeHtml(formatRange(String(c.data).slice(0, 10)))} · ` : ''}${c.hora ? `${escapeHtml(String(c.hora).slice(0, 5))} · ` : ''}${escapeHtml(c.clienteNome || 'Sem cliente')} · <span class="text-tertiary" data-status="${escapeHtml(c.status)}">${STATUS[c.status] || c.status}</span></span>
         <span style="display:flex;gap:8px;align-items:center"><b>${centsToBRL(c.totalRecebidoCentavos)}</b>
         ${c.estornavel ? `<button type="button" class="btn btn-secondary btn-estornar" data-estornar="${escapeHtml(c.id)}" style="width:auto;padding:4px 10px">Estornar</button>` : ''}</span>
       </div>`).join('')
@@ -44,7 +45,7 @@ export async function atualizarComandasEstorno() {
   if (!podeEstornar()) return;
   el('estornoErro').textContent = '';
   try {
-    const { inicio, fim } = seletor.periodo();
+    const { start: inicio, end: fim } = seletor.getSelection();
     const qs = inicio === fim ? `?data=${encodeURIComponent(inicio)}` : `?inicio=${encodeURIComponent(inicio)}&fim=${encodeURIComponent(fim)}`;
     renderLista(await api(`/comandas${qs}`));
   } catch (err) {
@@ -118,7 +119,10 @@ async function confirmar() {
 export function initEstorno() {
   if (!podeEstornar()) return;
   el('cardComandasEstorno').classList.remove('hidden');
-  seletor = criarSeletorPeriodo(el('estornoPeriodo'), { tipo: 'passado', hoje: todayStr, aoMudar: atualizarComandasEstorno, rotulo: 'Período das comandas' });
+  seletor = createHopeDateCalendar(el('estornoPeriodo'), {
+    mode: 'range', presets: PAST_PRESETS, today: todayStr, maxDate: todayStr, maxRangeDays: MAX_RANGE_DAYS,
+    label: 'Período das comandas', onSelect: () => atualizarComandasEstorno()
+  });
   el('estornoLista').addEventListener('click', ev => {
     const b = ev.target.closest('[data-estornar]');
     if (b) abrir(b.dataset.estornar);

@@ -51,23 +51,23 @@ const hoje = dia(0);
   confere('abrir consulta só hoje (?data=)', consultas[consultas.length - 1] === `?data=${hoje}`, JSON.stringify(consultas));
 
   // 2) Ontem.
-  await p.click('#estornoPeriodo [data-atalho="ontem"]'); await p.waitForTimeout(900);
+  await p.click('#estornoPeriodo [data-atalho="yesterday"]'); await p.waitForTimeout(900);
   confere('"Ontem" consulta o dia de ontem', consultas[consultas.length - 1] === `?data=${dia(-1)}`, JSON.stringify(consultas.slice(-1)));
   const ontem = await p.evaluate(() => [...document.querySelectorAll('#estornoLista .estorno-row')].map(x => x.textContent.replace(/\s+/g, ' ').trim()));
   confere('mostra a comanda de ontem (sem a data na frente: é um dia só)', ontem.length === 1 && /Estorno Período/.test(ontem[0]) && !ontem[0].startsWith(ddmm(dia(-1))), JSON.stringify(ontem));
 
   // 3) Personalizado com dois toques.
-  await p.click('#estornoPeriodo [data-atalho="pers"]'); await p.waitForTimeout(300);
+  await p.click('#estornoPeriodo [data-atalho="custom"]'); await p.waitForTimeout(300);
   if (!(await p.locator(`#estornoPeriodo [data-dia="${dia(-2)}"]`).count())) { await p.click('#estornoPeriodo [data-cal-nav="-1"]'); await p.waitForTimeout(200); }
   const antes = consultas.length;
   await p.click(`#estornoPeriodo [data-dia="${dia(-2)}"]`); await p.waitForTimeout(500);
-  confere('o primeiro toque não consulta (espera o último dia)', consultas.length === antes && /último dia/.test(await p.textContent('#estornoPeriodo .per-cal-dica')));
+  confere('o primeiro toque não consulta (espera o último dia)', consultas.length === antes && /último dia/.test(await p.textContent('#estornoPeriodo .hcal-dica')));
   if (!(await p.locator(`#estornoPeriodo [data-dia="${dia(-1)}"]`).count())) { await p.click('#estornoPeriodo [data-cal-nav="1"]'); await p.waitForTimeout(200); }
   await p.click(`#estornoPeriodo [data-dia="${dia(-1)}"]`); await p.waitForTimeout(1200);
   confere('o segundo toque consulta o intervalo (?inicio=&fim=)', consultas[consultas.length - 1] === `?inicio=${dia(-2)}&fim=${dia(-1)}`, JSON.stringify(consultas.slice(-1)));
   const linhas = await p.evaluate(() => [...document.querySelectorAll('#estornoLista .estorno-row')].map(x => x.textContent.replace(/\s+/g, ' ').trim()));
   confere('2 comandas, cada uma com a data na frente', linhas.length === 2 && linhas.some(l => l.startsWith(ddmm(dia(-2)))) && linhas.some(l => l.startsWith(ddmm(dia(-1)))), JSON.stringify(linhas));
-  const resumo = await p.textContent('#estornoPeriodo .per-resumo');
+  const resumo = await p.textContent('#estornoPeriodo .hcal-resumo');
   confere('resumo do período com o número de dias', resumo.trim() === `${ddmm(dia(-2))} a ${ddmm(dia(-1))} · 2 dias`, resumo);
 
   // 4) Futuro desligado.

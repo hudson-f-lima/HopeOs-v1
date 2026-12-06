@@ -80,9 +80,9 @@ const avisoDoMes = (texto, mes) => norm(texto).startsWith('Mostrando ' + mesTxt(
   await a.click('#navDashboard');
   await Promise.all(['bentoDinheiroValor', 'bentoAgendaValor', 'bentoCaixaValor'].map(id => esperarFace(a, id)));
   await a.waitForTimeout(400);
-  confere('um seletor de período no topo do Painel, antes da grade', await a.locator('#tab-dashboard #painelPeriodo .per-atalho').count() === 6
+  confere('um seletor de período no topo do Painel, antes da grade', await a.locator('#tab-dashboard #painelPeriodo .hcal-chip').count() === 6
     && await a.evaluate(() => { const s = document.getElementById('painelPeriodo'); const g = document.getElementById('painelBento'); return !!(s.compareDocumentPosition(g) & Node.DOCUMENT_POSITION_FOLLOWING); }));
-  confere('padrão: "Este mês", como o Painel já mostrava', norm(await a.textContent('#painelPeriodo .per-atalho.selected')) === 'Este mês');
+  confere('padrão: "Este mês", como o Painel já mostrava', norm(await a.textContent('#painelPeriodo .hcal-chip.selected')) === 'Este mês');
   confere('padrão: a ocupação usa 1º do mês até hoje', a.pedidos.includes(`/api/insights/occupancy?from=${INI_ATUAL}&to=${hojeSP}`), a.pedidos.filter(x => x.includes('occupancy')).join(' '));
   confere('padrão: face Dinheiro = /cockpit do mês atual', faceIgualApi(await a.textContent('#bentoDinheiroValor'), ckAtual));
   confere('cartão Dinheiro diz que é mensal', /novembro|dezembro|janeiro|fevereiro|março|abril|maio|junho|julho|agosto|setembro|outubro/.test(await a.textContent('#bentoDinheiro .bento-escopo'))
@@ -103,7 +103,7 @@ const avisoDoMes = (texto, mes) => norm(texto).startsWith('Mostrando ' + mesTxt(
   const n0 = a.pedidos.length;
   const respOcc = a.waitForResponse(r => r.url().includes(`/api/insights/occupancy?from=${INI_ANT}&to=${FIM_ANT}`) && r.ok());
   const respCk = a.waitForResponse(r => r.url().endsWith('/api/cockpit?mes=' + MES_ANT) && r.ok());
-  await a.click('#painelPeriodo [data-atalho="mesant"]');
+  await a.click('#painelPeriodo [data-atalho="last_month"]');
   const occAnt = (await (await respOcc).json()).data;
   await respCk;
   await a.waitForFunction(m => /mensal/.test(document.querySelector('#bentoDinheiro .bento-escopo').textContent) && !/…/.test(document.getElementById('bentoDinheiroValor').textContent)
@@ -111,8 +111,8 @@ const avisoDoMes = (texto, mes) => norm(texto).startsWith('Mostrando ' + mesTxt(
   await a.waitForTimeout(600);
   const depois = pedidosDesde(a, n0);
   confere('trocar o período não recarrega a página', await a.evaluate(() => window.__semRecarregar === 'sim'));
-  confere('"Mês anterior" selecionado e o resumo mostra o mês inteiro', norm(await a.textContent('#painelPeriodo .per-atalho.selected')) === 'Mês anterior'
-    && norm(await a.textContent('#painelPeriodo .per-resumo')).startsWith(ddmm(INI_ANT) + ' a ' + ddmm(FIM_ANT)));
+  confere('"Mês anterior" selecionado e o resumo mostra o mês inteiro', norm(await a.textContent('#painelPeriodo .hcal-chip.selected')) === 'Mês anterior'
+    && norm(await a.textContent('#painelPeriodo .hcal-resumo')).startsWith(ddmm(INI_ANT) + ' a ' + ddmm(FIM_ANT)));
   const faceDinheiro = await a.textContent('#bentoDinheiroValor');
   confere('face Dinheiro mudou e confere com /cockpit?mes= do mês do fim', faceIgualApi(faceDinheiro, ckAnt) && digitos(faceDinheiro) !== digitos((ckAtual.faturamento.realizadoCentavos / 100).toFixed(2)),
     `${norm(faceDinheiro)} × API ${ckAnt.faturamento.realizadoCentavos}`);
@@ -157,13 +157,13 @@ const avisoDoMes = (texto, mes) => norm(texto).startsWith('Mostrando ' + mesTxt(
   await fecharFolhas(a);
 
   // ---- De volta a "Este mês" ----
-  await a.click('#painelPeriodo [data-atalho="mes"]');
+  await a.click('#painelPeriodo [data-atalho="month_to_date"]');
   await a.waitForFunction(v => document.getElementById('bentoDinheiroValor').textContent.replace(/\D/g, '') === v, digitos((ckAtual.faturamento.realizadoCentavos / 100).toFixed(2)), { timeout: 15000 });
   confere('voltar a "Este mês" devolve o número do mês atual', faceIgualApi(await a.textContent('#bentoDinheiroValor'), ckAtual));
   // Mesmo mês, outro intervalo: o que é mensal não é consultado de novo.
   await a.waitForTimeout(500);
   const n2 = a.pedidos.length;
-  await a.click('#painelPeriodo [data-atalho="semana"]');
+  await a.click('#painelPeriodo [data-atalho="week_to_date"]');
   await a.waitForResponse(r => r.url().includes('/api/insights/occupancy?') && r.ok());
   await a.waitForTimeout(600);
   const semana = pedidosDesde(a, n2);
@@ -179,7 +179,7 @@ const avisoDoMes = (texto, mes) => norm(texto).startsWith('Mostrando ' + mesTxt(
   confere('recepção vê o seletor (a Agenda dela segue o período)', await r.isVisible('#painelPeriodo') && /Agenda segue/.test(await r.textContent('#painelPeriodoNota')));
   const m0 = r.pedidos.length;
   const respR = r.waitForResponse(x => x.url().includes(`/api/insights/occupancy?from=${INI_ANT}&to=${FIM_ANT}`) && x.ok());
-  await r.click('#painelPeriodo [data-atalho="mesant"]');
+  await r.click('#painelPeriodo [data-atalho="last_month"]');
   const occR = (await (await respR).json()).data;
   await r.waitForFunction(t => document.getElementById('bentoAgendaLinha').textContent.includes(t), `de ${ddmm(INI_ANT)} a ${ddmm(FIM_ANT)}`, { timeout: 15000 });
   confere('recepção: Agenda confere com a API no mesmo período', occR.realizada && occR.realizada.de === INI_ANT);
@@ -187,7 +187,7 @@ const avisoDoMes = (texto, mes) => norm(texto).startsWith('Mostrando ' + mesTxt(
   confere('recepção: nenhuma rota de gestão chamada ao trocar', !daRecepcao.some(x => /\/api\/(cockpit|insights\/margin|relatorios\/)/.test(x)), daRecepcao.join(' '));
   confere('recepção sem erro de página nem 4xx/5xx', r.errs.length === 0, r.errs.join(' | '));
   confere('sem rolagem horizontal em 390px', await r.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  const alvos = await r.locator('#painelPeriodo .per-atalho').evaluateAll(ns => ns.map(n => n.getBoundingClientRect().height));
+  const alvos = await r.locator('#painelPeriodo .hcal-chip').evaluateAll(ns => ns.map(n => n.getBoundingClientRect().height));
   confere('atalhos do seletor com 44px', alvos.every(h => h >= 44), alvos.join(','));
   if (SHOTS) await r.screenshot({ path: path.join(SHOTS, 'painel-periodo-recepcao.png') });
 

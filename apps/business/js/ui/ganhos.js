@@ -9,7 +9,7 @@ import { readCents, resetMasked } from '../components/number-mask.js';
 import { atualizarMetas, atualizarRanking, initMetas } from './metas.js';
 import { atualizarDesempenho } from './desempenho.js';
 import { carregarEquipe, initEquipe } from './metasEquipe.js';
-import { criarSeletorMes } from './periodo.js';
+import { createHopeDateCalendar, MONTH_PRESETS } from './components/dateCalendar.js';
 import { htmlGanhosLinhas } from './ganhosLinhas.js';
 
 const el = id => document.getElementById(id);
@@ -135,13 +135,13 @@ export function abrirMetas() {
   carregarEquipe(el('ganhosMes').value);
 }
 
-// Mês (D-088, parte 4): "Este mês", "Mês anterior" ou a grade do ano. O mês vai para o campo oculto
+// Mês (D-088, parte 4; HopeDateCalendar modo mês, D-127): "Este mês", "Mês anterior" ou a grade do ano. O mês vai para o campo oculto
 // `ganhosMes`, que a consulta e o pagamento de comissão (referenciaMes) já usam.
 let seletorMes = null;
 
 function abrir() {
   if (!el('ganhosMes').value) el('ganhosMes').value = todayStr().slice(0, 7);
-  seletorMes?.definirMes(el('ganhosMes').value);
+  seletorMes?.setSelection({ month: el('ganhosMes').value });
   if (podeVerMetasGanhos(true)) {
     const select = el('ganhosProfissional');
     const atual = select.value;
@@ -175,8 +175,10 @@ export function initGanhos() {
   }
   initEquipe();
   el('ganhosMes').addEventListener('change', () => { atualizarGanhos(); carregarEquipe(el('ganhosMes').value); });
-  if (el('ganhosMesSeletor')) seletorMes = criarSeletorMes(el('ganhosMesSeletor'), { hoje: todayStr, rotulo: 'Mês dos ganhos',
-    aoMudar: m => { el('ganhosMes').value = m; el('ganhosMes').dispatchEvent(new Event('change')); } });
+  if (el('ganhosMesSeletor')) seletorMes = createHopeDateCalendar(el('ganhosMesSeletor'), {
+    mode: 'month', presets: MONTH_PRESETS, today: todayStr, maxDate: todayStr, label: 'Mês dos ganhos',
+    onSelect: s => { el('ganhosMes').value = s.month; el('ganhosMes').dispatchEvent(new Event('change')); }
+  });
   el('ganhosProfissional').addEventListener('change', atualizarGanhos);
   initMetas();
   el('ganhosPagarForm').addEventListener('submit', ev => { ev.preventDefault(); registrarPagamento(); });

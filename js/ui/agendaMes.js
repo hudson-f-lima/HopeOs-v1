@@ -1,6 +1,7 @@
 // Cabeçalho da agenda (D-050, D-053): data → profissionais → grade.
-//   - Calendário do mês para NAVEGAR: tocar na data (ou no ícone) abre; tocar num dia leva a agenda
-//     para ele. A gestão de datas fica em Gestão → Escalas, com o mesmo componente.
+//   - Calendário do mês para NAVEGAR (HopeDateCalendar, D-127): tocar na data (ou no ícone) abre; tocar
+//     num dia leva a agenda para ele. Um ponto por dia (conflito > fechado > especial > com agendamentos);
+//     o resto vai no aria-label. A gestão de datas fica em Gestão → Escalas, com o mesmo componente.
 //   - Profissionais: seleção múltipla num painel compacto; o resumo diz quantos estão na grade.
 //   - Escopo único: grade, contadores dos dias, total do dia e da semana usam os MESMOS
 //     profissionais (profsNaGrade). Profissional com escopo próprio só vê a própria coluna: o
@@ -8,11 +9,14 @@
 //   - Busca: só nos agendamentos da semana carregada, e a tela diz isso.
 //   - Painéis (mês, busca, informações, profissionais) abrem um por vez.
 import { state, loadWeekAgenda, activeProfissionais, sessionPode, findClienteNome, findServicoNome, findProfissionalNome } from '../state.js';
-import { escapeHtml, startOfWeek, showBanner, weekDates, formatDDMM, WEEKDAY_LABELS } from '../utils.js';
-import { montarCalendario } from './calendarioMes.js';
+import { escapeHtml, startOfWeek, showBanner, weekDates, formatDDMM, WEEKDAY_LABELS, todayStr } from '../utils.js';
+import { api } from '../api.js';
+import { createHopeDateCalendar, DOT_SHORT_LABELS } from './components/dateCalendar.js';
+import { pickDot, DOT_PRIORITY } from '../calendar-grid.js';
 
 const el = id => document.getElementById(id);
 let cal = null;
+let calSeq = 0;
 let aoMudar = () => {};
 
 // Profissional sem visão da agenda toda (D-030): só a coluna dele.
@@ -72,10 +76,53 @@ function alternar(painel) {
   return abrir;
 }
 
+// Dados do dia vindos de /disponibilidade/mes: o ponto único e o texto para leitor de tela.
+const UNIDADE_TXT = { aberta: 'aberto', especial: 'horário especial', fechada: 'fechado', sem_horario: 'sem expediente' };
+function metaDoDia(d) {
+  const partes = [UNIDADE_TXT[d.unidade] || 'aberto'];
+  if (d.agendamentos) partes.push(d.agendamentos + ' agendamento(s)');
+  if (d.conflitos) partes.push(d.conflitos + ' conflito(s)');
+  if (d.ausencias) partes.push(d.ausencias + ' ausência(s) ou bloqueio(s)');
+  if (d.motivo) partes.push(d.motivo);
+  return {
+    dot: pickDot({ conflicts: d.conflitos, closed: d.unidade === 'fechada', special: d.unidade === 'especial', appointments: d.agendamentos }),
+    label: partes.join(', '), appointmentsCount: d.agendamentos, muted: d.unidade === 'sem_horario'
+  };
+}
+
+async function carregarMes(ym) {
+  if (!cal) return;
+  const n = ++calSeq;
+  const filtro = profsFiltrados();
+  cal.setStatus({ tipo: 'loading' });
+  try {
+    const r = await api('/disponibilidade/mes?mes=' + ym + (filtro ? '&profissionalIds=' + encodeURIComponent(filtro.join(',')) : ''));
+    if (n !== calSeq) return;
+    const meta = {};
+    for (const d of r.dias || []) meta[d.data] = metaDoDia(d);
+    cal.setDayMeta(meta);
+  } catch (err) {
+    if (n === calSeq) cal.setStatus({ tipo: 'error', mensagem: 'Não deu para carregar o mês: ' + err.message + '.' });
+  }
+}
+
+function montarMes() {
+  const box = el('agMes');
+  box.innerHTML = '<div id="agMesCal"></div><p class="hcal-legenda">'
+    + DOT_PRIORITY.map(k => '<span data-dot="' + k + '"><i aria-hidden="true"></i>' + escapeHtml(DOT_SHORT_LABELS[k]) + '</span>').join('') + '</p>';
+  cal = createHopeDateCalendar(el('agMesCal'), {
+    mode: 'single', today: todayStr, label: 'Calendário do mês', hint: false,
+    selection: { date: state.selectedDay },
+    onSelect: sel => irPara(sel.date),
+    onMonthChange: (ano, mes) => carregarMes(ano + '-' + String(mes).padStart(2, '0'))
+  });
+}
+
 function alternarMes() {
   if (!alternar('agMes')) return;
-  if (!cal) cal = montarCalendario(el('agMes'), { filtro: profsFiltrados, selecionado: () => state.selectedDay, aoTocarDia: irPara });
-  cal.paraMesDe(state.selectedDay);
+  if (!cal) montarMes();
+  cal.setSelection({ date: state.selectedDay });
+  carregarMes(cal.month());
 }
 
 export function desenharFiltro() {
@@ -100,7 +147,7 @@ export function desenharFiltro() {
     + profs.map(p => '<button type="button" class="chip' + (sel.has(p.id) ? ' selected' : '') + '" data-agf="' + escapeHtml(p.id) + '" aria-pressed="' + sel.has(p.id) + '">' + (sel.has(p.id) ? '✓ ' : '') + escapeHtml(p.nome) + '</button>').join('');
 }
 
-export function recarregarMesSeAberto() { if (cal && el('agMes') && !el('agMes').classList.contains('hidden')) cal.recarregar(); }
+export function recarregarMesSeAberto() { if (cal && el('agMes') && !el('agMes').classList.contains('hidden')) carregarMes(cal.month()); }
 
 // --- Busca na semana carregada --------------------------------------------------------------
 const normal = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();

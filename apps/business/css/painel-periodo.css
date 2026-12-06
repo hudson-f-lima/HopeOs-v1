@@ -1,11 +1,9 @@
 /* D-092: período único no topo do Painel e o escopo de cada cartão. */
 .painel-periodo{margin:0 0 12px;padding:12px 14px;border-radius:20px;background:var(--surface-variant);color:var(--text-primary);}
 .painel-periodo-titulo{margin:0 0 4px;font-size:13px;font-weight:700;color:var(--text-secondary);}
-.painel-periodo .per-seletor{margin:0;}
 .painel-periodo-nota{margin:6px 0 0;font-size:12px;line-height:1.4;color:var(--text-secondary);}
 /* Escopo ao lado do título do cartão: "hoje" ou "novembro/2026 · mensal". Texto na cor do cartão (AA). */
 .bento-escopo{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:600;line-height:1.5;
   background:color-mix(in srgb,var(--b-fg) 10%,transparent);color:var(--b-fg2);}
 .periodo-aviso:empty{display:none;}
 .dashboard-list-grid>.periodo-aviso{grid-column:1 / -1;margin:0;}
-.painel-periodo .per-atalho{min-height:var(--tap-min,44px);}

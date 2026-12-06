@@ -1,12 +1,15 @@
-// Seletor de período (D-088): funções puras de js/ui/periodo.js e o seletor reutilizável com um DOM mínimo.
+// Seletor de período (D-088) sobre o HopeDateCalendar (D-127, fase 2): o motor puro
+// packages/shared/src/calendarGrid.js e o componente js/ui/components/dateCalendar.js com um DOM mínimo.
+// O antigo js/ui/periodo.js saiu; os valores esperados são os mesmos da D-082/D-088.
 // Hoje fixo = 2026-11-27 (sexta-feira).
-//   P01 atalhos para trás (Comandas, Estornos) continuam como na D-082;
+//   P01 atalhos para trás (Comandas, Estornos, Caixa, Painel) como na D-082;
 //   P02 atalhos para frente (escala, folga): amanhã, esta semana até sábado, próxima semana dom–sáb,
 //       resto do mês, próximo mês;
-//   P03 calendário: sem min/max, nada depois de hoje (como antes); com min/max, fora fica desligado;
-//   P04 seletor: começa em "Hoje" sem consultar; o primeiro toque do Personalizado não consulta; o segundo
+//   P03 calendário: para trás nada depois de hoje; para frente nada antes de hoje;
+//   P04 período: começa em "Hoje" sem consultar; o primeiro toque do Personalizado não consulta; o segundo
 //       consulta o intervalo em ordem; acima de 92 dias corta em 92;
-//   P05 seletor para frente: ontem fica desligado no calendário e "Próxima semana" consulta dom–sáb.
+//   P05 período para frente: sem atalhos para trás e "Próxima semana" consulta dom–sáb;
+//   P06 um dia (Lembretes) ±30 dias; P07 setSelection/reset; P08 mês (Ganhos, Assinantes).
 //   P09–P14 (D-127): motor puro do HopeDateCalendar (grade, seleção, limites, atalhos com paridade D-088,
 //       ponto do dia) e o componente com DOM mínimo.
 const assert = require('assert');
@@ -30,124 +33,135 @@ function raizFalsa() {
 }
 
 (async () => {
-  const P = await import(pathToFileURL(resolve(raiz, 'js/ui/periodo.js')));
+  // ---- D-127 fase 2: tudo sobre o HopeDateCalendar (motor + componente). Mesmos valores da D-082/D-088. ----
+  const C = await import(pathToFileURL(resolve(raiz, 'packages/shared/src/calendarGrid.js')));
+  const H = await import(pathToFileURL(resolve(raiz, 'js/ui/components/dateCalendar.js')));
+  const montar = opts => { const r = Object.assign(raizFalsa(), { classList: { add() {} }, setAttribute() {} }); const chamadas = []; const cal = H.createHopeDateCalendar(r, { today: () => HOJE, onSelect: s => chamadas.push(s), ...opts }); return { r, cal, chamadas }; };
 
-  test('P01 atalhos para trás (Comandas e Estornos) como na D-082', () => {
-    assert.deepStrictEqual(P.ATALHOS_POR_TIPO.passado, ['hoje', 'ontem', 'semana', 'mes', 'mesant', 'pers']);
-    assert.deepStrictEqual(P.intervaloDoAtalho('ontem', HOJE), { inicio: '2026-11-26', fim: '2026-11-26' });
-    assert.deepStrictEqual(P.intervaloDoAtalho('semana', HOJE), { inicio: '2026-11-22', fim: HOJE });
-    assert.deepStrictEqual(P.intervaloDoAtalho('mesant', HOJE), { inicio: '2026-10-01', fim: '2026-10-31' });
+  test('P01 atalhos para trás (Comandas, Estornos, Caixa, Painel) como na D-082', () => {
+    assert.deepStrictEqual(H.PAST_PRESETS, ['today', 'yesterday', 'week_to_date', 'month_to_date', 'last_month', 'custom']);
+    assert.deepStrictEqual(H.PAST_PRESETS.map(k => H.PRESET_LABELS[k]), ['Hoje', 'Ontem', 'Esta semana', 'Este mês', 'Mês anterior', 'Personalizado']);
+    assert.deepStrictEqual(C.resolvePresetRange('yesterday', HOJE), { start: '2026-11-26', end: '2026-11-26' });
+    assert.deepStrictEqual(C.resolvePresetRange('week_to_date', HOJE), { start: '2026-11-22', end: HOJE }, 'domingo até hoje');
+    assert.deepStrictEqual(C.resolvePresetRange('month_to_date', HOJE), { start: '2026-11-01', end: HOJE }, 'dia 1 até hoje');
+    assert.deepStrictEqual(C.resolvePresetRange('last_month', HOJE), { start: '2026-10-01', end: '2026-10-31' });
+    assert.deepStrictEqual(C.resolvePresetRange('last_month', '2027-01-15'), { start: '2026-12-01', end: '2026-12-31' }, 'virada de ano');
+    assert.deepStrictEqual(C.resolvePresetRange('last_month', '2028-03-31'), { start: '2028-02-01', end: '2028-02-29' }, 'fevereiro bissexto');
+    assert.deepStrictEqual(C.resolvePresetRange('week_to_date', '2026-11-29'), { start: '2026-11-29', end: '2026-11-29' }, 'no domingo, só hoje');
+    assert.deepStrictEqual(C.resolvePresetRange('this_month', HOJE), { start: '2026-11-01', end: '2026-11-30' });
+    assert.strictEqual(C.MAX_RANGE_DAYS, 92);
+    assert.strictEqual(C.formatRange('2026-11-20', '2026-11-25'), '20/11 a 25/11');
+    assert.strictEqual(C.formatRange(HOJE, HOJE), '27/11');
   });
 
   test('P02 atalhos para frente', () => {
-    assert.deepStrictEqual(P.ATALHOS_POR_TIPO.futuro, ['hoje', 'amanha', 'semanaToda', 'proxSemana', 'mesResto', 'proxMes', 'pers']);
-    assert.deepStrictEqual(P.intervaloDoAtalho('amanha', HOJE), { inicio: '2026-11-28', fim: '2026-11-28' });
-    assert.deepStrictEqual(P.intervaloDoAtalho('semanaToda', HOJE), { inicio: HOJE, fim: '2026-11-28' });
-    assert.deepStrictEqual(P.intervaloDoAtalho('proxSemana', HOJE), { inicio: '2026-11-29', fim: '2026-12-05' });
-    assert.deepStrictEqual(P.intervaloDoAtalho('mesResto', HOJE), { inicio: HOJE, fim: '2026-11-30' });
-    assert.deepStrictEqual(P.intervaloDoAtalho('proxMes', HOJE), { inicio: '2026-12-01', fim: '2026-12-31' });
-    assert.deepStrictEqual(P.intervaloDoAtalho('proxMes', '2026-12-15'), { inicio: '2027-01-01', fim: '2027-01-31' }, 'virada de ano');
+    assert.deepStrictEqual(H.FUTURE_PRESETS, ['today', 'tomorrow', 'this_week', 'next_week', 'rest_of_month', 'next_month', 'custom']);
+    assert.deepStrictEqual(C.resolvePresetRange('tomorrow', HOJE), { start: '2026-11-28', end: '2026-11-28' });
+    assert.deepStrictEqual(C.resolvePresetRange('this_week', HOJE), { start: HOJE, end: '2026-11-28' });
+    assert.deepStrictEqual(C.resolvePresetRange('next_week', HOJE), { start: '2026-11-29', end: '2026-12-05' });
+    assert.deepStrictEqual(C.resolvePresetRange('rest_of_month', HOJE), { start: HOJE, end: '2026-11-30' });
+    assert.deepStrictEqual(C.resolvePresetRange('next_month', HOJE), { start: '2026-12-01', end: '2026-12-31' });
+    assert.deepStrictEqual(C.resolvePresetRange('next_month', '2026-12-15'), { start: '2027-01-01', end: '2027-01-31' }, 'virada de ano');
   });
 
-  test('P03 calendário: padrão desliga o futuro; min/max desligam fora do intervalo', () => {
-    const padrao = P.htmlCalendario('2026-11', { inicio: HOJE, fim: HOJE, hoje: HOJE });
-    assert.match(padrao, /data-dia="2026-11-28" disabled/);
-    assert.doesNotMatch(padrao, /data-dia="2026-11-26" disabled/);
-    const futuro = P.htmlCalendario('2026-11', { inicio: HOJE, fim: HOJE, hoje: HOJE, min: HOJE, max: '2027-02-25' });
-    assert.match(futuro, /data-dia="2026-11-26" disabled/);
-    assert.doesNotMatch(futuro, /data-dia="2026-11-28" disabled/);
+  test('P03 calendário para trás: nada depois de hoje; para frente: nada antes de hoje', () => {
+    const tras = montar({ mode: 'range', presets: H.PAST_PRESETS, maxDate: () => HOJE });
+    tras.r.clicar({ atalho: 'custom' });
+    assert.match(tras.r.innerHTML, /data-dia="2026-11-28"[^>]* disabled/);
+    assert.doesNotMatch(tras.r.innerHTML, /data-dia="2026-11-26"[^>]* disabled/);
+    assert.match(tras.r.innerHTML, /data-cal-nav="1" aria-label="Próximo mês" disabled/, 'não avança para depois do mês de hoje');
+    const frente = montar({ mode: 'range', presets: H.FUTURE_PRESETS, minDate: () => HOJE });
+    frente.r.clicar({ atalho: 'custom' });
+    assert.match(frente.r.innerHTML, /data-dia="2026-11-26"[^>]* disabled/);
+    assert.doesNotMatch(frente.r.innerHTML, /data-dia="2026-11-28"[^>]* disabled/);
   });
 
-  test('P04 seletor para trás: começa em Hoje; primeiro toque espera; segundo consulta; corta em 92 dias', () => {
-    const r = raizFalsa(); const chamadas = [];
-    const s = P.criarSeletorPeriodo(r, { tipo: 'passado', hoje: () => HOJE, aoMudar: x => chamadas.push(x) });
-    assert.deepStrictEqual(s.periodo(), { inicio: HOJE, fim: HOJE });
+  test('P04 período para trás: começa em Hoje sem consultar; primeiro toque espera; segundo consulta em ordem; corta em 92', () => {
+    const { r, cal, chamadas } = montar({ mode: 'range', presets: H.PAST_PRESETS, maxDate: () => HOJE, maxRangeDays: C.MAX_RANGE_DAYS });
+    assert.deepStrictEqual(cal.getSelection(), { start: HOJE, end: HOJE });
     assert.strictEqual(chamadas.length, 0, 'montar não consulta: quem usa carrega o primeiro');
-    assert.match(r.innerHTML, /data-atalho="hoje"[^>]*aria-pressed="true"/);
-    r.clicar({ atalho: 'ontem' });
-    assert.deepStrictEqual(chamadas.pop(), { inicio: '2026-11-26', fim: '2026-11-26' });
-    r.clicar({ atalho: 'pers' });
-    assert.match(r.innerHTML, /per-cal/);
+    assert.match(r.innerHTML, /data-atalho="today"[^>]*aria-pressed="true"/);
+    r.clicar({ atalho: 'yesterday' });
+    assert.deepStrictEqual(chamadas.pop(), { start: '2026-11-26', end: '2026-11-26' });
+    r.clicar({ atalho: 'month_to_date' });
+    assert.deepStrictEqual(chamadas.pop(), { start: '2026-11-01', end: HOJE });
+    r.clicar({ atalho: 'custom' });
+    assert.match(r.innerHTML, /hcal-grade/);
+    assert.strictEqual(chamadas.length, 0, 'abrir o Personalizado não consulta');
     r.clicar({ dia: '2026-11-25' });
     assert.strictEqual(chamadas.length, 0, 'o primeiro toque não consulta');
     assert.match(r.innerHTML, /A partir de 25\/11/);
     r.clicar({ dia: '2026-11-20' });
-    assert.deepStrictEqual(chamadas.pop(), { inicio: '2026-11-20', fim: '2026-11-25' }, 'em ordem, mesmo tocando o fim antes');
+    assert.deepStrictEqual(chamadas.pop(), { start: '2026-11-20', end: '2026-11-25' }, 'em ordem, mesmo tocando o fim antes');
     assert.match(r.innerHTML, /20\/11 a 25\/11 · 6 dias/);
     r.clicar({ dia: '2026-01-01' }); r.clicar({ dia: '2026-11-27' });
-    assert.deepStrictEqual(chamadas.pop(), { inicio: '2026-01-01', fim: '2026-04-02' }, 'corta em 92 dias');
+    assert.deepStrictEqual(chamadas.pop(), { start: '2026-01-01', end: '2026-04-02' }, 'corta em 92 dias');
     r.clicar({ dia: '2026-11-26' }, true);
     assert.strictEqual(chamadas.length, 0, 'dia desligado não faz nada');
   });
 
-  test('P05 seletor para frente: ontem desligado e "Próxima semana" dom–sáb', () => {
-    const r = raizFalsa(); const chamadas = [];
-    P.criarSeletorPeriodo(r, { tipo: 'futuro', hoje: () => HOJE, aoMudar: x => chamadas.push(x) });
-    assert.doesNotMatch(r.innerHTML, /data-atalho="ontem"|data-atalho="mesant"/);
-    r.clicar({ atalho: 'proxSemana' });
-    assert.deepStrictEqual(chamadas.pop(), { inicio: '2026-11-29', fim: '2026-12-05' });
-    r.clicar({ atalho: 'pers' });
-    assert.match(r.innerHTML, /dezembro de 2026/, 'abre no mês do fim do período');
-    r.clicar({ calNav: '-1' });
-    assert.match(r.innerHTML, /data-dia="2026-11-26" disabled/);
-    assert.doesNotMatch(r.innerHTML, /data-dia="2026-11-27" disabled/, 'hoje vale');
+  test('P05 período para frente: sem atalhos para trás e "Próxima semana" dom–sáb', () => {
+    const { r, chamadas } = montar({ mode: 'range', presets: H.FUTURE_PRESETS, minDate: () => HOJE });
+    assert.doesNotMatch(r.innerHTML, /data-atalho="yesterday"|data-atalho="last_month"/);
+    r.clicar({ atalho: 'next_week' });
+    assert.deepStrictEqual(chamadas.pop(), { start: '2026-11-29', end: '2026-12-05' });
+    r.clicar({ atalho: 'custom' });
+    assert.match(r.innerHTML, /Dezembro de 2026/, 'abre no mês do fim do período');
   });
 
-  test('P06 modo dia (Lembretes): começa em Amanhã; um toque escolhe o dia; ±30 dias', () => {
-    const r = raizFalsa(); const chamadas = [];
-    const s = P.criarSeletorPeriodo(r, { tipo: 'dia', inicial: 'amanha', hoje: () => HOJE, aoMudar: x => chamadas.push(x) });
-    assert.deepStrictEqual(P.ATALHOS_POR_TIPO.dia, ['hoje', 'amanha', 'pers']);
-    assert.deepStrictEqual(s.periodo(), { inicio: '2026-11-28', fim: '2026-11-28' });
-    assert.match(r.innerHTML, /data-atalho="amanha"[^>]*aria-pressed="true"/);
-    r.clicar({ atalho: 'pers' });
+  test('P06 um dia (Lembretes): começa em Amanhã; um toque escolhe; ±30 dias', () => {
+    const { r, cal, chamadas } = montar({ mode: 'single', presets: H.DAY_PRESETS, initialPreset: 'tomorrow', minDate: () => C.addDays(HOJE, -30), maxDate: () => C.addDays(HOJE, 30) });
+    assert.deepStrictEqual(H.DAY_PRESETS, ['today', 'tomorrow', 'custom']);
+    assert.deepStrictEqual(cal.getSelection(), { date: '2026-11-28' });
+    assert.match(r.innerHTML, /data-atalho="tomorrow"[^>]*aria-pressed="true"/);
+    r.clicar({ atalho: 'custom' });
     assert.match(r.innerHTML, /Toque no dia\./);
     r.clicar({ dia: '2026-11-20' });
-    assert.deepStrictEqual(chamadas.pop(), { inicio: '2026-11-20', fim: '2026-11-20' }, 'um toque basta');
+    assert.deepStrictEqual(chamadas.pop(), { date: '2026-11-20' }, 'um toque basta');
     r.clicar({ calNav: '-1' });
-    assert.match(r.innerHTML, /data-dia="2026-10-27" disabled/, 'mais de 30 dias para trás fica desligado');
-    assert.doesNotMatch(r.innerHTML, /data-dia="2026-10-28" disabled/, '30 dias para trás vale');
+    assert.match(r.innerHTML, /data-dia="2026-10-27"[^>]* disabled/, 'mais de 30 dias para trás fica desligado');
+    assert.doesNotMatch(r.innerHTML, /data-dia="2026-10-28"[^>]* disabled/, '30 dias para trás vale');
   });
 
-  test('P07 definirPeriodo: marca o atalho que dá o mesmo intervalo ou o Personalizado; não chama aoMudar', () => {
-    const r = raizFalsa(); const chamadas = [];
-    const s = P.criarSeletorPeriodo(r, { tipo: 'futuro', hoje: () => HOJE, aoMudar: x => chamadas.push(x) });
-    s.definirPeriodo({ inicio: '2026-11-28', fim: '2026-11-28' });
-    assert.match(r.innerHTML, /data-atalho="amanha"[^>]*aria-pressed="true"/);
-    s.definirPeriodo({ inicio: '2026-12-10', fim: '2026-12-10' });
-    assert.match(r.innerHTML, /data-atalho="pers"[^>]*aria-pressed="true"/);
-    assert.match(r.innerHTML, /dezembro de 2026/, 'abre no mês do período');
-    assert.deepStrictEqual(s.periodo(), { inicio: '2026-12-10', fim: '2026-12-10' });
-    assert.strictEqual(chamadas.length, 0);
+  test('P07 setSelection: marca o atalho que dá o mesmo intervalo ou o Personalizado; não chama onSelect', () => {
+    const { r, cal, chamadas } = montar({ mode: 'single', presets: H.DAY_PRESETS });
+    cal.setSelection({ date: '2026-11-28' });
+    assert.match(r.innerHTML, /data-atalho="tomorrow"[^>]*aria-pressed="true"/);
+    cal.setSelection({ date: '2026-12-10' });
+    assert.match(r.innerHTML, /data-atalho="custom"[^>]*aria-pressed="true"/);
+    assert.match(r.innerHTML, /Dezembro de 2026/, 'abre no mês do dia');
+    const p = montar({ mode: 'range', presets: H.PAST_PRESETS });
+    p.cal.setSelection({ start: '2026-10-01', end: '2026-10-31' });
+    assert.match(p.r.innerHTML, /data-atalho="last_month"[^>]*aria-pressed="true"/);
+    p.cal.reset();
+    assert.deepStrictEqual(p.cal.getSelection(), { start: HOJE, end: HOJE }, 'reset volta ao atalho inicial');
+    assert.strictEqual(chamadas.length + p.chamadas.length, 0);
   });
 
-  test('P08 seletor de mês (Ganhos, Assinantes): atalhos, grade do ano, mês futuro desligado, definirMes', () => {
-    const r = raizFalsa(); const chamadas = [];
-    const s = P.criarSeletorMes(r, { hoje: () => HOJE, aoMudar: m => chamadas.push(m) });
-    assert.strictEqual(s.mes(), '2026-11');
-    assert.match(r.innerHTML, /data-mes-atalho="mes"[^>]*aria-pressed="true"/);
-    assert.match(r.innerHTML, /novembro de 2026/);
-    r.clicar({ mesAtalho: 'mesant' });
-    assert.strictEqual(chamadas.pop(), '2026-10');
-    r.clicar({ mesAtalho: 'escolher' });
+  test('P08 mês (Ganhos, Assinantes): atalhos, grade do ano, mês futuro desligado, setSelection', () => {
+    const { r, cal, chamadas } = montar({ mode: 'month', presets: H.MONTH_PRESETS, maxDate: () => HOJE });
+    assert.deepStrictEqual(cal.getSelection(), { month: '2026-11' });
+    assert.match(r.innerHTML, /data-atalho="this_month"[^>]*aria-pressed="true"/);
+    assert.match(r.innerHTML, />Escolher mês</);
+    assert.match(r.innerHTML, /Novembro de 2026/);
+    r.clicar({ atalho: 'last_month' });
+    assert.deepStrictEqual(chamadas.pop(), { month: '2026-10' });
+    r.clicar({ atalho: 'custom' });
     assert.match(r.innerHTML, /data-mes="2026-12" disabled/, 'mês depois do atual desligado');
-    assert.match(r.innerHTML, /data-mes-atalho="escolher"[^>]*aria-pressed="false"/, 'outubro é o "Mês anterior", não "Escolher"');
-    r.clicar({ anoNav: '-1' });
-    assert.match(r.innerHTML, /<b>2025<\/b>/);
+    assert.match(r.innerHTML, /data-cal-nav="1" aria-label="Próximo ano" disabled/);
+    r.clicar({ calNav: '-1' });
+    assert.match(r.innerHTML, /<b class="hcal-titulo"[^>]*>2025<\/b>/);
     r.clicar({ mes: '2025-07' });
-    assert.strictEqual(chamadas.pop(), '2025-07');
-    assert.match(r.innerHTML, /data-mes-atalho="escolher"[^>]*aria-pressed="true"/);
-    assert.doesNotMatch(r.innerHTML, /per-meses/, 'a grade fecha depois de escolher');
-    s.definirMes('2026-11');
-    assert.strictEqual(chamadas.length, 0, 'definirMes não consulta');
-    assert.match(r.innerHTML, /data-mes-atalho="mes"[^>]*aria-pressed="true"/);
-    const r2 = raizFalsa();
-    P.criarSeletorMes(r2, { hoje: () => HOJE, inicial: '2026-10' });
-    assert.match(r2.innerHTML, /data-mes-atalho="mesant"[^>]*aria-pressed="true"/, 'inicial');
+    assert.deepStrictEqual(chamadas.pop(), { month: '2025-07' });
+    assert.match(r.innerHTML, /data-atalho="custom"[^>]*aria-pressed="true"/);
+    assert.doesNotMatch(r.innerHTML, /hcal-meses/, 'a grade fecha depois de escolher');
+    cal.setSelection({ month: '2026-10' });
+    assert.strictEqual(chamadas.length, 0, 'setSelection não consulta');
+    assert.match(r.innerHTML, /data-atalho="last_month"[^>]*aria-pressed="true"/);
+    assert.ok(!/(?:data-mes-atalho|per-mes|per-cal)/.test(r.innerHTML), 'sem marcação do seletor antigo');
   });
 
   // ---- D-127: motor puro do HopeDateCalendar (packages/shared/src/calendarGrid.js) e o componente ----
-  const C = await import(pathToFileURL(resolve(raiz, 'packages/shared/src/calendarGrid.js')));
-  const H = await import(pathToFileURL(resolve(raiz, 'js/ui/components/dateCalendar.js')));
 
   test('P09 grade do mês: 6 semanas dom–sáb; bissexto; mês que começa no domingo', () => {
     const fev28 = C.buildMonthGrid(2028, 2);
@@ -187,15 +201,24 @@ function raizFalsa() {
     assert.strictEqual(C.isDateDisabled('2026-11-26', null, null), false);
   });
 
-  test('P12 atalhos para frente iguais aos da D-088 (paridade com intervaloDoAtalho)', () => {
-    const mapa = { today: 'hoje', tomorrow: 'amanha', this_week: 'semanaToda', next_week: 'proxSemana', rest_of_month: 'mesResto', next_month: 'proxMes' };
-    for (const hoje of [HOJE, '2026-11-29', '2026-12-31', '2028-02-28']) {
-      for (const [k, antigo] of Object.entries(mapa)) {
-        const velho = P.intervaloDoAtalho(antigo, hoje);
-        assert.deepStrictEqual(C.resolvePresetRange(k, hoje), { start: velho.inicio, end: velho.fim }, `${k} em ${hoje}`);
+  test('P12 atalhos com a semântica da D-088 (antigo periodo.js, removido na fase 2) em datas de borda', () => {
+    // Referência independente: a mesma regra escrita à mão (semana dom–sáb; meses com Date.UTC).
+    const iso = (a, m, d) => new Date(Date.UTC(a, m - 1, d)).toISOString().slice(0, 10);
+    const ref = (k, h) => {
+      const [a, m, d] = h.split('-').map(Number); const dow = new Date(Date.UTC(a, m - 1, d)).getUTCDay();
+      return ({ today: [h, h], tomorrow: [iso(a, m, d + 1), iso(a, m, d + 1)], yesterday: [iso(a, m, d - 1), iso(a, m, d - 1)],
+        this_week: [h, iso(a, m, d + 6 - dow)], next_week: [iso(a, m, d + 7 - dow), iso(a, m, d + 13 - dow)],
+        rest_of_month: [h, iso(a, m + 1, 0)], next_month: [iso(a, m + 1, 1), iso(a, m + 2, 0)],
+        week_to_date: [iso(a, m, d - dow), h], month_to_date: [iso(a, m, 1), h], last_month: [iso(a, m - 1, 1), iso(a, m, 0)] })[k];
+    };
+    const chaves = ['today', 'tomorrow', 'yesterday', 'this_week', 'next_week', 'rest_of_month', 'next_month', 'week_to_date', 'month_to_date', 'last_month'];
+    for (const hoje of [HOJE, '2026-11-29', '2026-12-31', '2027-01-01', '2028-02-28', '2028-03-01']) {
+      for (const k of chaves) {
+        const [start, end] = ref(k, hoje);
+        assert.deepStrictEqual(C.resolvePresetRange(k, hoje), { start, end }, `${k} em ${hoje}`);
       }
     }
-    assert.strictEqual(C.resolvePresetRange('ontem', HOJE), null);
+    assert.strictEqual(C.resolvePresetRange('ontem', HOJE), null, 'chaves antigas em português não existem mais');
     assert.strictEqual(C.presetForRange({ start: '2026-11-29', end: '2026-12-05' }, HOJE), 'next_week');
     assert.strictEqual(C.presetForRange({ start: '2026-11-29', end: '2026-12-06' }, HOJE), null);
   });

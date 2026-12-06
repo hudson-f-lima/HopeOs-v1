@@ -471,8 +471,9 @@ const EXCECOES = [
   /^js\/ui\/atendimento\.js:61:/,
   // caixa.js: `rotulo` é uma de três constantes ('Caixa confere', 'Sobra...', 'Falta...').
   /^js\/ui\/caixa\.js:30:/,
-  // comandas.js: ATALHOS é constante do periodo.js; campo(rotulo, valor) só recebe literais e escapa o valor.
-  /^js\/ui\/comandas\.js:38:/, /^js\/ui\/comandas\.js:94:/,
+  // comandas.js: campo(rotulo, valor) só recebe literais e escapa o valor. (Os atalhos do período saíram com o
+  // periodo.js na D-127 fase 2: o HopeDateCalendar escapa os próprios rótulos.)
+  /^js\/ui\/comandas\.js:\d+:\s+return `<div><dt>\$\{rotulo\}<\/dt><dd>\$\{escapeHtml\(valor/,
   // dashboard.js: `nome` (com o rótulo constante do KPI) passa por escapeHtml(nome) no template.
   /^js\/ui\/dashboard\.js:490:.*const nome = /,
   // escalas.js: `botao` é botão literal ou já montado com escapeHtml(p.id).

@@ -49,10 +49,10 @@ const hoje = dia(0);
   confere('"Hoje" consulta só o dia (?data=)', consultas[consultas.length - 1] === `?data=${hoje}`, JSON.stringify(consultas));
 
   // 4) e 2) Personalizado com dois toques.
-  await p.click('#comandasPeriodo [data-atalho="pers"]'); await p.waitForTimeout(300);
+  await p.click('#comandasPeriodo [data-atalho="custom"]'); await p.waitForTimeout(300);
   const antes = consultas.length;
   await p.click(`#comandasPeriodo [data-dia="${dia(-2)}"]`); await p.waitForTimeout(400);
-  confere('o primeiro toque sozinho não consulta (espera o último dia)', consultas.length === antes && /último dia/.test(await p.textContent('.per-cal-dica')));
+  confere('o primeiro toque sozinho não consulta (espera o último dia)', consultas.length === antes && /último dia/.test(await p.textContent('#comandasPeriodo .hcal-dica')));
   await p.click(`#comandasPeriodo [data-dia="${dia(-1)}"]`); await p.waitForTimeout(1200);
   confere('dois toques consultam o intervalo (?inicio=&fim=)', consultas[consultas.length - 1] === `?inicio=${dia(-2)}&fim=${dia(-1)}`, JSON.stringify(consultas.slice(-1)));
   const res = await p.evaluate(() => ({ resumo: document.getElementById('comandasResumo').textContent.trim(), dias: [...document.querySelectorAll('#comandasRegistros .comandas-dia')].map(x => x.textContent.trim()), linhas: document.querySelectorAll('#comandasRegistros .comandas-registro').length }));

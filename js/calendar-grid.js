@@ -1,13 +1,19 @@
-// Motor puro do calendário (D-127): grade do mês, seleção (um dia, período, várias datas), limites e
-// atalhos. Zero DOM, zero CSS, zero I/O: roda em Node (testes) e no navegador; serve ao Business hoje e
+// Motor puro do calendário (D-127): grade do mês, seleção (um dia, período, várias datas, mês inteiro),
+// limites e atalhos (para frente, para trás e de mês). Zero DOM, zero CSS, zero I/O: roda em Node (testes) e no navegador; serve ao Business hoje e
 // ao App Cliente depois, sem arrastar código do ERP. Datas sempre 'AAAA-MM-DD'; semana de domingo a sábado,
 // como a agenda. "Hoje" vem de quem chama (o app usa o fuso APP_TIMEZONE; o schema não tem fuso por unidade).
 
 export const WEEKDAY_LABELS = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
 export const WEEKDAY_NAMES = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
 export const MONTH_NAMES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
-export const SELECTION_MODES = ['single', 'range', 'multi'];
+export const SELECTION_MODES = ['single', 'range', 'multi', 'month'];
 export const PRESET_KEYS = ['today', 'tomorrow', 'this_week', 'next_week', 'rest_of_month', 'next_month'];
+// Atalhos para trás (D-082/D-088: comandas, estornos, caixa, painel): o que já aconteceu, até hoje.
+export const PAST_PRESET_KEYS = ['today', 'yesterday', 'week_to_date', 'month_to_date', 'last_month'];
+// Atalhos de mês inteiro (Ganhos, Assinantes): a meta é mensal e a comissão grava o mês de referência.
+export const MONTH_PRESET_KEYS = ['this_month', 'last_month'];
+// Teto de dias de um período (o servidor também limita em 92).
+export const MAX_RANGE_DAYS = 92;
 // Prioridade do único ponto por dia: alerta antes de estado, estado antes de atividade.
 export const DOT_PRIORITY = ['conflict', 'closed', 'special', 'normal'];
 
@@ -68,6 +74,7 @@ export function isDateDisabled(isoDate, minDate = null, maxDate = null) {
 export function emptySelection(mode) {
   if (mode === 'range') return { start: null, end: null };
   if (mode === 'multi') return { dates: [] };
+  if (mode === 'month') return { month: null };
   return { date: null };
 }
 
@@ -85,6 +92,7 @@ export function normalizeSelection(mode, current, clickedIso, { maxRangeDays = n
     if (maxRangeDays && daysBetween(start, end) > maxRangeDays) end = addDays(start, maxRangeDays - 1);
     return { start, end };
   }
+  if (mode === 'month') return { month: ymOf(clickedIso) };
   if (mode === 'multi') {
     const set = new Set((current && current.dates) || []);
     if (set.has(clickedIso)) set.delete(clickedIso); else set.add(clickedIso);
@@ -97,6 +105,7 @@ export function isSelectionComplete(mode, sel) {
   if (!sel) return false;
   if (mode === 'range') return Boolean(sel.start && sel.end);
   if (mode === 'multi') return Array.isArray(sel.dates) && sel.dates.length > 0;
+  if (mode === 'month') return Boolean(sel.month);
   return Boolean(sel.date);
 }
 
@@ -115,7 +124,8 @@ export function selectionRole(mode, sel, isoDate) {
   return sel.date === isoDate ? 'single' : null;
 }
 
-// Atalhos para frente (planejamento de escala, folga): { start, end } ou null.
+// Atalhos: { start, end } ou null. Para frente (escala, folga), para trás (até hoje) e de mês inteiro.
+// A semântica para trás é a da D-082: "Esta semana" e "Este mês" terminam hoje.
 export function resolvePresetRange(presetKey, todayIso) {
   if (!isIsoDate(todayIso)) return null;
   const [a, m] = todayIso.split('-').map(Number);
@@ -127,6 +137,11 @@ export function resolvePresetRange(presetKey, todayIso) {
     case 'next_week': { const s = addDays(todayIso, 7 - dow); return { start: s, end: addDays(s, 6) }; }
     case 'rest_of_month': return { start: todayIso, end: toIso(a, m + 1, 0) };
     case 'next_month': return { start: toIso(a, m + 1, 1), end: toIso(a, m + 2, 0) };
+    case 'yesterday': { const t = addDays(todayIso, -1); return { start: t, end: t }; }
+    case 'week_to_date': return { start: addDays(todayIso, -dow), end: todayIso };
+    case 'month_to_date': return { start: toIso(a, m, 1), end: todayIso };
+    case 'last_month': return { start: toIso(a, m - 1, 1), end: toIso(a, m, 0) };
+    case 'this_month': return { start: toIso(a, m, 1), end: toIso(a, m + 1, 0) };
     default: return null;
   }
 }
@@ -148,5 +163,12 @@ export function pickDot({ conflicts = 0, closed = false, special = false, appoin
 }
 
 export const formatDayMonth = iso => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+// '27/11' ou '20/11 a 25/11'.
+export const formatRange = (start, end) => (!end || start === end ? formatDayMonth(start) : formatDayMonth(start) + ' a ' + formatDayMonth(end));
 export const monthTitle = (year, month) => `${MONTH_NAMES[month - 1].replace(/^./, c => c.toUpperCase())} de ${year}`;
 export const ymOf = iso => iso.slice(0, 7);
+
+// Os 12 meses do ano ('AAAA-MM'), para escolher um mês inteiro.
+export function buildYearMonths(year) {
+  return MONTH_NAMES.map((name, i) => ({ ym: `${year}-${String(i + 1).padStart(2, '0')}`, month: i + 1, name }));
+}

@@ -122,8 +122,8 @@ const pequenos = p => p.evaluate(() => [...document.querySelectorAll('#btnAgBusc
 
   // 6) Data abre o mês; Hoje volta.
   await r.click('#btnAgData');
-  await r.waitForSelector('#agMes:not(.hidden) [data-agm-dia]', { timeout: 8000 }).catch(() => {});
-  confere('tocar na data abre o calendário do mês', await r.isVisible('#agMes [data-agm-dia]') && await r.getAttribute('#btnAgData', 'aria-expanded') === 'true');
+  await r.waitForSelector('#agMes:not(.hidden) [data-dia]', { timeout: 8000 }).catch(() => {});
+  confere('tocar na data abre o calendário do mês', await r.isVisible('#agMes [data-dia]') && await r.getAttribute('#btnAgData', 'aria-expanded') === 'true');
   await r.click('#btnAgData');
   await r.click('#btnAgendaToday'); await r.waitForTimeout(900);
   confere('"Hoje" volta para hoje e fica marcado', await r.locator(`.day-pill.selected[data-day="${hoje}"]`).count() === 1 && /agx-hoje-ativo/.test(await r.getAttribute('#btnAgendaToday', 'class')));

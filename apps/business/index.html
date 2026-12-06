@@ -435,7 +435,7 @@
       <!-- D-092: um período para o Painel inteiro (js/ui/painelPeriodo.js). -->
       <section class="painel-periodo" aria-labelledby="painelPeriodoTitulo">
         <h3 class="painel-periodo-titulo" id="painelPeriodoTitulo">Período</h3>
-        <div id="painelPeriodo" class="per-seletor"></div>
+        <div id="painelPeriodo"></div>
         <p class="painel-periodo-nota" id="painelPeriodoNota"></p>
       </section>
 
@@ -584,7 +584,7 @@
       <div class="card">
         <h2 class="m-0" id="ganhosTitulo" style="margin-bottom:4px;">Ganhos do mês</h2>
         <p class="body-sm text-tertiary" id="ganhosDescricao" style="margin:0 0 10px;">Comissão e gorjeta de cada comanda fechada.</p>
-        <div id="ganhosMesSeletor" class="per-seletor" aria-label="Mês dos ganhos"></div>
+        <div id="ganhosMesSeletor" aria-label="Mês dos ganhos"></div>
         <input type="hidden" id="ganhosMes">
         <div class="field hidden" id="ganhosProfissionalWrap"><label for="ganhosProfissional">Profissional</label><select id="ganhosProfissional"></select></div>
         <p class="body-sm" id="ganhosErro" role="alert" style="color:var(--md-error);margin:0;"></p>
@@ -840,7 +840,7 @@
     </div>
     <div class="ritmo-bloco hidden" id="ritmoCaixa" data-ritmo-bloco data-ritmo-atalho="bentoCaixa"></div>
     <section class="dashboard-list hidden" id="cardCaixa" aria-labelledby="folhaCaixaTitulo">
-      <div id="caixaPeriodo" class="per-seletor" aria-label="Período do caixa"></div>
+      <div id="caixaPeriodo" aria-label="Período do caixa"></div>
       <form id="caixaForm" class="caixa-form">
         <div class="field"><label for="caixaFundo">Fundo de troco (R$)</label><input id="caixaFundo" type="text" inputmode="numeric" autocomplete="off" data-mask="currency" data-mask-optional="true" value="R$ 0,00"/></div>
         <div class="field"><label for="caixaContado">Dinheiro contado (R$)</label><input id="caixaContado" type="text" inputmode="numeric" autocomplete="off" data-mask="currency" data-mask-optional="true" value="R$ 0,00"/></div>
@@ -953,7 +953,7 @@
       <button type="button" class="painel-folha-fechar" data-fechar-folha aria-label="Fechar Comandas e estorno">×</button>
     </div>
     <section class="dashboard-list hidden" id="cardComandasEstorno" aria-labelledby="folhaComandasTitulo">
-      <div id="estornoPeriodo" class="per-seletor" aria-label="Período das comandas"></div>
+      <div id="estornoPeriodo" aria-label="Período das comandas"></div>
       <p class="body-sm" id="estornoErro" style="color:var(--md-error)"></p>
       <div id="estornoLista"></div>
       <p class="list-count-hint">Estorno só por admin ou gestão, até 30 dias da comanda. O valor sai do caixa de hoje; a taxa da maquininha não volta.</p>
@@ -1709,7 +1709,7 @@
     <h2 id="lembretesTitulo" class="m-0">Lembretes</h2>
     <button class="btn" type="button" id="btnFecharLembretes" aria-label="Fechar">✕</button>
   </div>
-  <div id="lembretesPeriodo" class="per-seletor" aria-label="Dia dos lembretes"></div>
+  <div id="lembretesPeriodo" aria-label="Dia dos lembretes"></div>
   <input type="hidden" id="lembretesData"/>
   <p class="body-sm text-tertiary">Abra o WhatsApp de cada cliente, envie a mensagem pronta e marque "Confirmou" quando a resposta chegar.</p>
   <div id="lembretesConteudo"></div>

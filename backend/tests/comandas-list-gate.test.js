@@ -25,6 +25,7 @@ function elemento(aoFocar) {
     innerHTML: '',
     classList: {
       contains: c => classes.has(c),
+      add: c => classes.add(c),
       toggle: (c, on) => (on ? classes.add(c) : classes.delete(c))
     },
     setAttribute: (chave, valor) => atributos.set(chave, valor),
@@ -40,7 +41,8 @@ let montagem = 0;
 async function montar(permissoes, responder) {
   const utils = await import(pathToFileURL(resolve(raiz, 'js/utils.js')));
   const { alcanceDaPermissao, podeFecharAtendimento } = await import(pathToFileURL(resolve(raiz, 'js/state.js')));
-  const periodoMod = await import(pathToFileURL(resolve(raiz, 'js/ui/periodo.js'))); // D-082
+  // D-082/D-127: o período do histórico é o HopeDateCalendar (componente + motor puro).
+  const periodoMod = { ...(await import(pathToFileURL(resolve(raiz, 'js/ui/components/dateCalendar.js')))), ...(await import(pathToFileURL(resolve(raiz, 'js/calendar-grid.js')))) };
   const els = new Map();
   const document = {
     getElementById(id) {

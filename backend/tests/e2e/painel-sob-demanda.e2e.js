@@ -119,7 +119,7 @@ async function abrir(p, folha) {
 
   // ---- Trocar o período invalida o que depende dele ----
   const nPer = a.pedidos.length;
-  await a.click('#painelPeriodo [data-atalho="mesant"]'); await ocioso(a);
+  await a.click('#painelPeriodo [data-atalho="last_month"]'); await ocioso(a);
   const trocar = desde(a, nPer);
   confere('trocar o período não busca detalhe de folha fechada', !DETALHE.some(r => trocar.includes(r)), trocar.join(' '));
   const dinheiro3 = await abrir(a, 'dinheiro');
@@ -131,7 +131,7 @@ async function abrir(p, folha) {
   await fecharFolhas(a);
 
   // ---- Erro na folha: mensagem e nova tentativa ao reabrir ----
-  await a.click('#painelPeriodo [data-atalho="mes"]'); await ocioso(a);
+  await a.click('#painelPeriodo [data-atalho="month_to_date"]'); await ocioso(a);
   a.erroEsperado = r => r.url().includes('/api/insights/margin') && r.status() === 500;
   await a.route('**/api/insights/margin*', route => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ ok: false, error: { code: 'X', message: 'Falha simulada' } }) }));
   await abrir(a, 'dinheiro');

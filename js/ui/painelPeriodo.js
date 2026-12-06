@@ -9,7 +9,8 @@
 // Trocar o período avisa 'painel:periodo' no stateBus; quem depende dele recarrega sem recarregar a página.
 import { state, stateBus, sessionPode } from '../state.js';
 import { todayStr } from '../utils.js';
-import { criarSeletorPeriodo, intervaloDoAtalho, rotuloPeriodo } from './periodo.js';
+import { createHopeDateCalendar, PAST_PRESETS } from './components/dateCalendar.js';
+import { resolvePresetRange, formatRange, MAX_RANGE_DAYS } from '../calendar-grid.js';
 
 const el = id => document.getElementById(id);
 const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
@@ -27,14 +28,14 @@ let seletor = null;
 let periodo = null;      // { inicio, fim } escolhido; null = padrão
 let sessaoDoPeriodo = null;
 
-const padrao = () => intervaloDoAtalho('mes', todayStr());
+const padrao = () => { const r = resolvePresetRange('month_to_date', todayStr()); return { inicio: r.start, fim: r.end }; };
 
 // Outra pessoa entrou no mesmo aparelho: o período volta ao padrão.
 function conferirSessao() {
   if (state.session === sessaoDoPeriodo) return;
   sessaoDoPeriodo = state.session;
   periodo = null;
-  seletor?.voltarAoInicio();
+  seletor?.reset();
 }
 
 export function periodoPainel() {
@@ -85,8 +86,8 @@ export function pintarEscopos() {
     const { inicio, fim } = periodoPainel();
     // A recepção não tem conta mensal no Painel (Dinheiro e Equipe são de gestão): a nota não fala delas.
     resumo.textContent = sessionPode('painel:financeiro')
-      ? 'Os cartões seguem ' + rotuloPeriodo(inicio, fim) + '. Contas mensais usam ' + mesPorExtenso(mesDoPainel()) + '; o que é de hoje continua de hoje.'
-      : 'A Agenda segue ' + rotuloPeriodo(inicio, fim) + '; o que é de hoje continua de hoje.';
+      ? 'Os cartões seguem ' + formatRange(inicio, fim) + '. Contas mensais usam ' + mesPorExtenso(mesDoPainel()) + '; o que é de hoje continua de hoje.'
+      : 'A Agenda segue ' + formatRange(inicio, fim) + '; o que é de hoje continua de hoje.';
   }
 }
 
@@ -94,10 +95,11 @@ export function initPainelPeriodo() {
   const raiz = el('painelPeriodo');
   if (!raiz || seletor) return;
   sessaoDoPeriodo = state.session;
-  seletor = criarSeletorPeriodo(raiz, {
-    tipo: 'passado', inicial: 'mes', hoje: todayStr, rotulo: 'Período do Painel',
-    aoMudar: r => {
-      periodo = { inicio: r.inicio, fim: r.fim };
+  seletor = createHopeDateCalendar(raiz, {
+    mode: 'range', presets: PAST_PRESETS, initialPreset: 'month_to_date', today: todayStr, maxDate: todayStr,
+    maxRangeDays: MAX_RANGE_DAYS, label: 'Período do Painel',
+    onSelect: r => {
+      periodo = { inicio: r.start, fim: r.end };
       pintarEscopos();
       stateBus.dispatchEvent(new CustomEvent('painel:periodo', { detail: { ...periodo } }));
     }
