@@ -53,7 +53,6 @@ async function assertDentroDaDisponibilidade(req, repo, { profissional, data, ho
 // Escala e reserva ao mesmo tempo (D-055): a disponibilidade é lida antes de gravar e o banco não
 // tem trava comum entre escala e agendamento. Depois de gravar, confere de novo; se a escala mudou
 // no meio (ex.: um bloqueio entrou), a reserva recém-criada é desfeita e quem agendava recebe 409.
-// Reduz a janela, não a fecha: a garantia completa precisa de trava no banco (proposta 026, D-055).
 async function escalaMudouDepois(repo, { profissional, data, horario, duracaoMin }) {
   const disp = await repo.carregarDisponibilidade();
   if (!disp || (!disp.semanal.length && !disp.excecoes.length)) return null;

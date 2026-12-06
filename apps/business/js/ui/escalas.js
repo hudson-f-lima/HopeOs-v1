@@ -4,8 +4,8 @@
 // alguém com permissão confirmar que ficam mantidos (remarcar ou cancelar é feito na agenda).
 import { api } from '../api.js';
 import { abrirBloqueio, avisarAfetadosDepois } from './agendaBloqueio.js';
-import { montarCalendario } from './calendarioMes.js';
-import { criarSeletorPeriodo } from './periodo.js';
+import { createHopeDateCalendar, FUTURE_PRESETS, DOT_SHORT_LABELS } from './components/dateCalendar.js';
+import { pickDot, addDays, WEEKDAY_NAMES } from '../calendar-grid.js';
 import { state, stateBus, sessionPode, loadWeekAgenda } from '../state.js';
 import { escapeHtml, showBanner, openModal, closeModal, showModalError, clearModalError, todayStr, baixarArquivo } from '../utils.js';
 
@@ -47,7 +47,7 @@ function horasCompactas(semanal) {
 }
 const pontosDaSemana = semanal => '<span class="esc-dias" aria-hidden="true">' + LETRA.map((l, d) =>
   '<i class="esc-d' + (semanal.some(p => p.diaSemana === d) ? ' on' : '') + '">' + l + '</i>').join('') + '</span>';
-let calEsc = null; let calEscMes = null; let calEscSel = null;
+let calEsc = null; let calEscMes = null; let calEscSel = null; let calDias = {}; let calSeq = 0; let calEscolhendo = false; let podeExcecaoTela = false;
 
 function render() {
   const podeUnidade = sessionPode('unidade:horario');
@@ -63,36 +63,67 @@ function render() {
   const unidade = linhaSemana({ nome: 'Unidade', semanal: dados.unidade.semanal,
     botao: podeUnidade ? '<button type="button" class="esc-mini" data-esc-semanal="" aria-label="Editar horário da unidade">Editar</button>' : '' });
   // D-046 (023): aceite da escala pelo profissional (comum acordo, com registro).
-  const textoAceite = a => !a ? '' : a.situacao === 'aceita' ? 'Aceita pelo profissional em ' + dataBR(a.aceitaEm.slice(0, 10))
+  // Onda 1: sem login ativo no app, ninguém pode aceitar; em vez de "Aguardando aceite" para sempre,
+  // status neutro e honesto (a escala vale do mesmo jeito; quem gere é a recepção/gestão).
+  const semLogin = p => p.temLogin === false;
+  const textoAceite = (a, p) => !a ? '' : a.situacao === 'aceita' ? 'Aceita pelo profissional em ' + dataBR(a.aceitaEm.slice(0, 10))
+    : semLogin(p) ? 'Ativo — gerido pela recepção (sem acesso ao app)'
     : a.situacao === 'pendente' ? 'Aguardando aceite do profissional'
     : a.situacao === 'sem_registro' ? 'Escala anterior ao registro: salve de novo para pedir o aceite' : '';
   const profs = dados.profissionais.map(p => {
     const a = p.aceite;
+    const situacao = a && a.situacao !== 'aceita' && semLogin(p) ? 'sem_login' : a && a.situacao;
     const aceitar = p.id === proprioId() && a && a.situacao === 'pendente'
       ? '<button type="button" class="btn btn-primary esc-btn" data-esc-aceitar="' + escapeHtml(a.eventoId) + '">Aceitar minha escala</button>' : '';
     const extra = (p.escalaPublicada ? '' : '<span class="esc-alerta esc-aviso">Escala não publicada: não aparece para agendar</span>')
-      + (textoAceite(a) ? '<span class="esc-aceite" data-aceite="' + escapeHtml(a.situacao) + '">' + escapeHtml(textoAceite(a)) + '</span>' : '');
+      + (textoAceite(a, p) ? '<span class="esc-aceite" data-aceite="' + escapeHtml(situacao) + '">' + escapeHtml(textoAceite(a, p)) + '</span>' : '');
     return linhaSemana({ id: p.id, nome: p.nome, semanal: p.semanal, extra,
       botao: aceitar + (podeEditar ? `<button type="button" class="esc-mini" data-esc-semanal="${escapeHtml(p.id)}" aria-label="Editar escala">Editar</button>` : '') });
   }).join('');
-  const excecoes = dados.excecoes.map(e => {
+  // Onda 1: exceções idênticas (mesmas datas, tipo, horário e motivo) para várias pessoas viram uma
+  // linha que expande (recesso coletivo, férias da equipe). Dia já passado fica protegido (D-125):
+  // sem "Remover"; encurtar só de hoje em diante.
+  const hojeLista = todayStr();
+  const linhaExcecao = (e, emGrupo = false) => {
     const quem = e.profissionalId ? nomeProf(e.profissionalId) : 'Unidade';
     const datas = e.dataInicio === e.dataFim ? dataBR(e.dataInicio) : `${dataBR(e.dataInicio)} a ${dataBR(e.dataFim)}`;
     const horas = e.inicio ? ` ${e.inicio}–${e.fim}` : (e.tipo === 'fechamento' ? ' (dia inteiro)' : '');
     // D-046: o que o próprio profissional marcou só ele remove (o servidor também recusa).
     const doProfissional = e.marcadoPeloProfissional && e.profissionalId !== proprioId();
     const podeRemover = !e.profissionalId ? podeUnidade : e.tipo === 'horario' ? podeEditar : (!doProfissional && podeBloquear && (sessionPode('escala:bloquear', true) || e.profissionalId === proprioId()));
-    return `<div class="esc-excecao" data-tipo="${escapeHtml(e.tipo)}">
-      <span><b>${escapeHtml(datas)}</b> · ${escapeHtml(quem)} · ${escapeHtml(TIPO[e.tipo] || e.tipo)}${escapeHtml(horas)}${e.motivo ? ` · ${escapeHtml(e.motivo)}` : ''}${e.marcadoPeloProfissional ? ' · <span class="text-tertiary">marcado pelo profissional</span>' : ''}</span>
+    const emCurso = e.dataInicio < hojeLista;
+    const texto = emGrupo ? `<b>${escapeHtml(quem)}</b>` : `<b>${escapeHtml(datas)}</b> · ${escapeHtml(quem)} · ${escapeHtml(TIPO[e.tipo] || e.tipo)}${escapeHtml(horas)}${e.motivo ? ` · ${escapeHtml(e.motivo)}` : ''}`;
+    return `<div class="esc-excecao" data-tipo="${escapeHtml(e.tipo)}"${emCurso ? ' data-protegida' : ''}>
+      <span>${texto}${e.marcadoPeloProfissional ? ' · <span class="text-tertiary">marcado pelo profissional</span>' : ''}${emCurso ? ' <span class="esc-protegido">Em curso · dias passados protegidos</span>' : ''}</span>
       <span class="esc-acoes-mini">
       ${podeRemover && (e.tipo === 'bloqueio' || (e.tipo === 'ausencia' && e.dataFim > e.dataInicio)) ? `<button type="button" class="esc-mini" data-esc-encurtar="${escapeHtml(e.id)}" aria-label="Encurtar">Encurtar</button>` : ''}
-      ${podeRemover ? `<button type="button" class="esc-mini" data-esc-remover="${escapeHtml(e.id)}" aria-label="Remover exceção">Remover</button>` : ''}
+      ${podeRemover && !emCurso ? `<button type="button" class="esc-mini" data-esc-remover="${escapeHtml(e.id)}" aria-label="Remover exceção">Remover</button>` : ''}
       </span>
     </div>`;
-  }).join('') || '<p class="body-sm text-tertiary">Nenhuma data especial daqui para a frente.</p>';
+  };
+  const grupos = new Map();
+  for (const e of dados.excecoes) {
+    const k = [e.dataInicio, e.dataFim, e.tipo, e.inicio || '', e.fim || '', e.motivo || ''].join('|');
+    grupos.set(k, [...(grupos.get(k) || []), e]);
+  }
+  const excecoes = [...grupos.values()].map(itens => {
+    if (itens.length === 1) return linhaExcecao(itens[0]);
+    const e = itens[0];
+    const datas = e.dataInicio === e.dataFim ? dataBR(e.dataInicio) : `${dataBR(e.dataInicio)} a ${dataBR(e.dataFim)}`;
+    const horas = e.inicio ? ` ${e.inicio}–${e.fim}` : (e.tipo === 'fechamento' ? ' (dia inteiro)' : '');
+    const nomes = itens.map(x => (x.profissionalId ? nomeProf(x.profissionalId) : 'Unidade'));
+    const pessoas = itens.filter(x => x.profissionalId).length;
+    const resumo = [itens.some(x => !x.profissionalId) ? 'Unidade' : '', pessoas ? `${pessoas} profissionais` : ''].filter(Boolean).join(' + ');
+    return `<details class="esc-grupo" data-tipo="${escapeHtml(e.tipo)}">
+      <summary class="esc-grupo-topo"><span><b>${escapeHtml(datas)}</b> · ${escapeHtml(resumo)} · ${escapeHtml(TIPO[e.tipo] || e.tipo)}${escapeHtml(horas)}${e.motivo ? ` · ${escapeHtml(e.motivo)}` : ''}
+        <small class="esc-grupo-nomes">${escapeHtml(nomes.join(', '))}</small></span></summary>
+      <div class="esc-grupo-itens">${itens.map(x => linhaExcecao(x, true)).join('')}</div>
+    </details>`;
+  });
+  const listaExcecoes = excecoes.join('') || '<p class="body-sm text-tertiary">Nenhuma data especial daqui para a frente.</p>';
   const podeExcecao = podeUnidade || podeEditar || podeBloquear;
-  const pendentes = dados.profissionais.filter(p => p.aceite && p.aceite.situacao === 'pendente').length;
-  const semRegistro = dados.profissionais.filter(p => p.aceite && p.aceite.situacao === 'sem_registro').length;
+  const pendentes = dados.profissionais.filter(p => !semLogin(p) && p.aceite && p.aceite.situacao === 'pendente').length;
+  const semRegistro = dados.profissionais.filter(p => !semLogin(p) && p.aceite && p.aceite.situacao === 'sem_registro').length;
   const listaModelos = sessionPode('escala:modelos') ? `
     <section class="bento-tile bento-2" aria-labelledby="escModelosTit">
       <div class="bento-topo"><h3 class="bento-tit" id="escModelosTit">Modelos de escala</h3>
@@ -111,18 +142,23 @@ function render() {
         ${podeExcecao ? '<button type="button" class="btn btn-secondary" id="btnEscNovaExcecao">Nova data especial</button>' : ''}
       </div>` : ''}
       <section class="bento-tile bento-2" aria-labelledby="escCalTit">
-        <div class="bento-topo"><h3 class="bento-tit" id="escCalTit">Calendário</h3><span class="bento-dica">${podeExcecao ? 'toque num dia para marcar' : ''}</span></div>
-        <div id="escCal"></div>
+        <div class="bento-topo"><h3 class="bento-tit" id="escCalTit">Calendário</h3><span class="bento-dica">toque num dia para ver o resumo</span></div>
+        <div id="escCal" aria-label="Calendário de escalas"></div>
+        <p class="hcal-legenda">${['conflict', 'closed', 'special', 'normal'].map(k => '<span data-dot="' + k + '"><i aria-hidden="true"></i>' + DOT_SHORT_LABELS[k] + '</span>').join('')}</p>
+        <div id="escCalDia" class="esc-cal-dia" aria-live="polite"></div>
+        ${sessionPode('escala:lote') ? `<div class="esc-cal-rodape" id="escCalRodape"><button type="button" class="hcal-chip" data-cal="escolher" aria-pressed="false">Escolher datas</button>
+          <span class="esc-cal-escolha-txt" aria-live="polite"></span>
+          <button type="button" class="hcal-chip esc-cal-aplicar hidden" data-cal="aplicar">Aplicar às datas…</button></div>` : ''}
       </section>
       <section class="bento-tile bento-2" aria-labelledby="escSemanaTit">
         <div class="bento-topo"><h3 class="bento-tit" id="escSemanaTit">Semana padrão</h3></div>
         ${unidade}${profs}
       </section>
       <div class="bento-tile bento-num" data-bento="aceites"><b>${pendentes}</b><span>aguardando aceite${semRegistro ? ` · ${semRegistro} sem registro` : ''}</span></div>
-      <div class="bento-tile bento-num" data-bento="datas"><b>${dados.excecoes.length}</b><span>datas especiais à frente</span></div>
+      <div class="bento-tile bento-num" data-bento="datas"><b>${excecoes.length}</b><span>datas especiais à frente</span></div>
       <section class="bento-tile bento-2" aria-labelledby="escDatasTit">
         <div class="bento-topo"><h3 class="bento-tit" id="escDatasTit">Datas especiais</h3></div>
-        <div id="escExcecoes">${excecoes}</div>
+        <div id="escExcecoes">${listaExcecoes}</div>
       </section>
       <section class="bento-tile bento-2" aria-labelledby="escHistTit">
         <div class="bento-topo"><h3 class="bento-tit" id="escHistTit">Histórico de bloqueios</h3>
@@ -132,21 +168,96 @@ function render() {
       </section>
       ${listaModelos}
     </div>`;
-  // Calendário de gestão: tocar num dia abre "Nova data especial" já na data; escolher datas
-  // avulsas abre o lote (com prévia dos agendamentos afetados).
-  calEsc = montarCalendario(el('escCal'), {
-    selecionado: () => calEscSel,
-    podeEscolher: sessionPode('escala:lote'),
-    textoAplicar: 'Aplicar às datas…',
-    aoTocarDia: d => { calEscSel = d; if (podeExcecao) abrirExcecao(d); },
-    aoAplicarDatas: datas => abrirLote(datas)
+  // Calendário de gestão (D-127): tocar num dia mostra o resumo dele na faixa (e "Alterar este dia");
+  // "Escolher datas" liga a seleção de várias datas e abre o lote (com prévia dos agendamentos afetados).
+  podeExcecaoTela = podeExcecao;
+  calEscolhendo = false;
+  calEsc = createHopeDateCalendar(el('escCal'), {
+    mode: 'single', today: todayStr, label: 'Calendário de escalas', hint: false,
+    minDate: () => (calEscolhendo ? todayStr() : null),
+    month: calEscMes || todayStr().slice(0, 7),
+    selection: { date: calEscSel },
+    onSelect: sel => {
+      if (calEscolhendo) return atualizarEscolhaEsc(sel.dates);
+      calEscSel = sel.date; renderDiaEsc();
+    },
+    onMonthChange: (ano, mes) => carregarMesEsc(ano, mes)
   });
-  calEsc.paraMesDe(calEscMes ? calEscMes + '-01' : todayStr());
+  const [ano, mes] = calEsc.month().split('-').map(Number);
+  carregarMesEsc(ano, mes);
+  renderDiaEsc();
+}
+
+// ---- Calendário de gestão: dados do mês, ponto do dia e faixa de resumo (D-127) ----
+const UNIDADE_TXT = { aberta: 'Aberto', especial: 'Horário especial', fechada: 'Fechado', sem_horario: 'Sem expediente' };
+function metaDoDia(d) {
+  const partes = [(UNIDADE_TXT[d.unidade] || 'Aberto').toLowerCase()];
+  if (d.agendamentos) partes.push(d.agendamentos + ' agendamento(s)');
+  if (d.conflitos) partes.push(d.conflitos + ' conflito(s)');
+  if (d.ausencias) partes.push(d.ausencias + ' folga(s) ou bloqueio(s)');
+  if (d.motivo) partes.push(d.motivo);
+  return {
+    dot: pickDot({ conflicts: d.conflitos, closed: d.unidade === 'fechada', special: d.unidade === 'especial', appointments: d.agendamentos }),
+    label: partes.join(', '), appointmentsCount: d.agendamentos, muted: d.unidade === 'sem_horario'
+  };
+}
+async function carregarMesEsc(ano, mes) {
+  if (!calEsc) return;
+  const ym = ano + '-' + String(mes).padStart(2, '0');
+  calEscMes = ym;
+  const n = ++calSeq;
+  calEsc.setStatus({ tipo: 'loading' });
+  try {
+    const r = await api('/disponibilidade/mes?mes=' + ym);
+    if (n !== calSeq) return;
+    const meta = {}; calDias = {};
+    for (const d of r.dias) { calDias[d.data] = d; meta[d.data] = metaDoDia(d); }
+    calEsc.setDayMeta(meta);
+    renderDiaEsc();
+  } catch (err) {
+    if (n === calSeq) calEsc.setStatus({ tipo: 'error', mensagem: 'Não deu para carregar o mês: ' + err.message + '.' });
+  }
+}
+function renderDiaEsc() {
+  const caixa = el('escCalDia');
+  if (!caixa) return;
+  if (calEscolhendo) { caixa.innerHTML = ''; return; }
+  const iso = calEscSel;
+  if (!iso) { caixa.innerHTML = '<p class="body-sm text-tertiary">Toque num dia para ver o resumo.</p>'; return; }
+  const d = calDias[iso];
+  const titulo = WEEKDAY_NAMES[new Date(iso + 'T12:00:00Z').getUTCDay()].replace(/^./, c => c.toUpperCase()) + ', ' + dataBR(iso);
+  const itens = [];
+  if (d) {
+    itens.push({ t: (UNIDADE_TXT[d.unidade] || 'Aberto') + (d.motivo ? ' · ' + d.motivo : ''), c: d.unidade === 'fechada' ? 'esc-cal-fechado' : '' });
+    itens.push({ t: d.agendamentos ? d.agendamentos + ' agendamento(s)' : 'Sem agendamentos', c: '' });
+    if (d.conflitos) itens.push({ t: d.conflitos + ' conflito(s): agendamento fora da disponibilidade', c: 'esc-cal-conflito' });
+    if (d.ausencias) itens.push({ t: d.ausencias + ' folga(s) ou bloqueio(s)', c: '' });
+  } else itens.push({ t: 'Carregando o dia…', c: 'text-tertiary' });
+  const acao = !podeExcecaoTela ? ''
+    : iso < todayStr() ? '<span class="esc-protegido">Dia passado: protegido</span>'
+    : '<button type="button" class="btn btn-secondary esc-btn" data-esc-dia-alterar="' + escapeHtml(iso) + '">Alterar este dia</button>';
+  caixa.innerHTML = '<div class="esc-cal-dia-topo"><b>' + escapeHtml(titulo) + '</b>' + acao + '</div>'
+    + '<ul class="esc-cal-dia-itens">' + itens.map(x => '<li' + (x.c ? ' class="' + x.c + '"' : '') + '>' + escapeHtml(x.t) + '</li>').join('') + '</ul>';
+}
+function alternarEscolhaEsc() {
+  calEscolhendo = !calEscolhendo;
+  calEsc.setMode(calEscolhendo ? 'multi' : 'single');
+  if (!calEscolhendo && calEscSel) calEsc.setSelection({ date: calEscSel });
+  const b = el('escConteudo').querySelector('[data-cal="escolher"]');
+  if (b) { b.textContent = calEscolhendo ? 'Cancelar escolha' : 'Escolher datas'; b.setAttribute('aria-pressed', String(calEscolhendo)); }
+  atualizarEscolhaEsc([]);
+  renderDiaEsc();
+}
+function atualizarEscolhaEsc(datas) {
+  const txt = el('escConteudo').querySelector('.esc-cal-escolha-txt');
+  const aplicar = el('escConteudo').querySelector('[data-cal="aplicar"]');
+  if (txt) txt.textContent = calEscolhendo ? (datas.length ? datas.length + ' data(s)' : 'toque nas datas') : '';
+  if (aplicar) aplicar.classList.toggle('hidden', !calEscolhendo || !datas.length);
 }
 
 export async function carregarEscalas() {
   if (!sessionPode('escala:ver')) return;
-  if (calEsc) calEscMes = calEsc.mesAtual();
+  if (calEsc) calEscMes = calEsc.month();
   try {
     [dados, modelos] = await Promise.all([
       api('/disponibilidade'),
@@ -271,71 +382,291 @@ async function salvarSemanal() {
   if (ok) { closeModal('modalEscSemanal'); showBanner('Horário salvo. Vale para os próximos agendamentos.', 'ok'); carregarEscalas(); }
 }
 
-// ---------- Data especial ----------
-function opcoesTipo() {
-  const alvo = el('escExcAlvo').value;
-  const opcoes = !alvo
-    ? [['horario', 'Abrir ou mudar o horário neste dia'], ['fechamento', 'Fechar']]
-    : [
-      ...(sessionPode('escala:editar') ? [['horario', 'Trabalha neste horário (excepcional)']] : []),
-      ['bloqueio', 'Bloquear parte do dia'],
-      ['ausencia', 'Ausente o dia inteiro (folga, férias, falta)']
-    ];
-  el('escExcTipo').innerHTML = opcoes.map(([v, t]) => `<option value="${v}">${escapeHtml(t)}</option>`).join('');
-  atualizarPeriodosExc();
-}
-
-function atualizarPeriodosExc() {
-  const tipo = el('escExcTipo').value;
-  const semHora = tipo === 'ausencia';
-  el('escExcPeriodosBox').classList.toggle('hidden', semHora);
-  el('escExcDicaFechar').classList.toggle('hidden', tipo !== 'fechamento');
-  if (!semHora && !el('escExcPeriodos').children.length && tipo !== 'fechamento') el('escExcPeriodos').innerHTML = linhaPeriodo(0);
-}
-
+// ---------- Data especial (Onda 1: quatro intenções) ----------
+// Começa pelo que a pessoa quer fazer, não pelo tipo técnico. Cada intenção liga só os campos dela.
+// "Abrir em dia especial ou estender" mostra ao vivo quem atende (GET /disponibilidade/previa, o mesmo
+// cálculo da agenda) e grava unidade + equipe numa vez (POST /disponibilidade/dia-especial).
+const INTENCOES = {
+  fechar: { titulo: 'Fechar o salão', tipo: 'fechamento', unidade: true, pode: () => sessionPode('unidade:horario'), motivo: 'Ex.: feriado, recesso de fim de ano' },
+  abrir: { titulo: 'Abrir em dia especial ou estender', tipo: 'horario', unidade: true, pode: () => sessionPode('unidade:horario'), motivo: 'Ex.: véspera de Natal, mutirão' },
+  folga: { titulo: 'Folga ou férias', tipo: 'ausencia', unidade: false, pode: () => sessionPode('escala:bloquear'), motivo: 'Ex.: férias, folga, curso' },
+  bloqueio: { titulo: 'Bloqueio rápido', tipo: 'bloqueio', unidade: false, pode: () => sessionPode('escala:bloquear'), motivo: 'Ex.: médico, reunião' }
+};
 // Período (D-088, parte 3): o seletor para frente (de hoje a +92 dias) preenche os campos ocultos De/Até,
 // que o envio já usa. Quem vem de um dia tocado no mês abre já naquele dia.
 let seletorExc = null;
+let seletorDia = null;
 let seletorLote = null;
 const preencher = (de, ate) => p => { el(de).value = p.inicio; el(ate).value = p.fim; };
+// Período para frente (data especial e lote, D-127): atalhos + calendário de dois toques, de hoje a +92 dias.
+const MAX_DIAS = 92;
+function calendarioFuturo(raiz, rotulo, aoMudar) {
+  return createHopeDateCalendar(raiz, {
+    mode: 'range', presets: FUTURE_PRESETS, today: todayStr, minDate: todayStr,
+    maxDate: () => addDays(todayStr(), MAX_DIAS - 1), maxRangeDays: MAX_DIAS, label: rotulo,
+    onSelect: sel => aoMudar({ inicio: sel.start, fim: sel.end })
+  });
+}
+// Interruptor (D-127): texto do estado ao lado, para não depender só da cor nem da posição.
+function marcarInterruptor(id, ligado, textoLigado, textoDesligado) {
+  el(id).checked = ligado;
+  const estado = el(id + 'Estado');
+  if (estado) estado.textContent = ligado ? textoLigado : textoDesligado;
+}
+let intencao = null;
+let dataInicialExc = null;
+let previaDia = null; // última prévia do dia especial
+const equipeSel = new Map(); // profissionalId → [{ inicio, fim }]
+let previaTimer = null;
+let previaSeq = 0;
+const diaMes = d => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+const periodosDe = caixa => [...el(caixa).querySelectorAll('.esc-periodo')]
+  .map(l => ({ inicio: l.querySelector('.esc-ini').value, fim: l.querySelector('.esc-fim').value }))
+  .filter(p => p.inicio || p.fim);
+const periodosCompletos = ps => ps.filter(p => p.inicio && p.fim && p.fim > p.inicio);
+
+// Horário sugerido para abrir a unidade num dia: o do próprio dia da semana; senão o de sábado; senão 09–18.
+function horarioSugerido(data) {
+  const sem = dados.unidade.semanal;
+  const dia = new Date(`${data}T12:00:00Z`).getUTCDay();
+  const doDia = sem.filter(p => p.diaSemana === dia);
+  const base = doDia.length ? doDia : sem.filter(p => p.diaSemana === 6);
+  return base.length ? base.map(p => ({ inicio: p.inicio, fim: p.fim })) : [{ inicio: '09:00', fim: '18:00' }];
+}
 
 function abrirExcecao(data = null) {
-  pendente = null;
+  pendente = null; intencao = null; previaDia = null; equipeSel.clear();
   clearModalError('escExcErro');
-  const alvos = [];
-  if (sessionPode('unidade:horario')) alvos.push(['', 'Unidade (abrir ou fechar)']);
+  dataInicialExc = data && data >= todayStr() ? data : todayStr();
   const podeTodos = sessionPode('escala:editar') || sessionPode('escala:bloquear', true);
-  dados.profissionais
-    .filter(p => podeTodos || p.id === proprioId())
-    .forEach(p => alvos.push([p.id, p.nome]));
+  const alvos = dados.profissionais.filter(p => podeTodos || p.id === proprioId()).map(p => [p.id, p.nome]);
   el('escExcAlvo').innerHTML = alvos.map(([v, t]) => `<option value="${escapeHtml(v)}">${escapeHtml(t)}</option>`).join('');
-  const hoje = data || todayStr();
-  if (!seletorExc) seletorExc = criarSeletorPeriodo(el('escExcPeriodo'), { tipo: 'futuro', hoje: todayStr, aoMudar: preencher('escExcDe', 'escExcAte'), rotulo: 'Período da data especial' });
-  seletorExc.definirPeriodo({ inicio: hoje, fim: hoje });
-  el('escExcDe').value = hoje;
-  el('escExcAte').value = hoje;
+  if (!seletorExc) seletorExc = calendarioFuturo(el('escExcPeriodo'), 'Período da data especial', preencher('escExcDe', 'escExcAte'));
+  seletorExc.setSelection({ start: dataInicialExc, end: dataInicialExc });
+  if (!seletorDia) {
+    seletorDia = createHopeDateCalendar(el('escExcDiaCal'), {
+      mode: 'single', presets: ['today', 'tomorrow', 'custom'], today: todayStr, minDate: todayStr,
+      label: 'Dia do horário especial',
+      onSelect: sel => { el('escExcDia').value = sel.date; agendarPrevia(); }
+    });
+  }
+  el('escExcDe').value = dataInicialExc; el('escExcAte').value = dataInicialExc;
   el('escExcMotivo').value = '';
   el('escExcPeriodos').innerHTML = '';
-  opcoesTipo();
+  el('escExcPrevia').innerHTML = ''; el('escExcEquipe').innerHTML = '';
+  for (const b of el('escExcIntencoes').querySelectorAll('[data-esc-intencao]')) b.classList.toggle('hidden', !INTENCOES[b.dataset.escIntencao].pode());
+  el('escExcIntencoes').classList.remove('hidden');
+  el('escExcForm').classList.add('hidden');
+  el('btnEscExcSalvar').classList.add('hidden');
+  el('escExcTitulo').textContent = data ? `Data especial · ${dataBR(dataInicialExc)}` : 'Data especial';
   openModal('modalEscExcecao');
 }
 
-async function salvarExcecao() {
+function escolherIntencao(chave) {
+  const it = INTENCOES[chave];
+  if (!it || !it.pode()) return;
+  intencao = chave;
   clearModalError('escExcErro');
-  const profissionalId = el('escExcAlvo').value || null;
-  const tipo = el('escExcTipo').value;
-  const periodos = tipo === 'ausencia' ? undefined : [...el('escExcPeriodos').querySelectorAll('.esc-periodo')]
-    .map(l => ({ inicio: l.querySelector('.esc-ini').value, fim: l.querySelector('.esc-fim').value }))
-    .filter(p => p.inicio || p.fim);
-  const body = { tipo, dataInicio: el('escExcDe').value, dataFim: el('escExcAte').value || el('escExcDe').value, motivo: el('escExcMotivo').value.trim() || undefined };
-  if (profissionalId) body.profissionalId = profissionalId;
-  if (periodos && periodos.length) body.periodos = periodos;
-  const enviar = decisoes => api('/disponibilidade/excecoes', { method: 'POST', body: { ...body, decisoes } });
+  el('escExcTitulo').textContent = it.titulo;
+  el('escExcIntencoes').classList.add('hidden');
+  el('escExcForm').classList.remove('hidden');
+  el('btnEscExcSalvar').classList.remove('hidden');
+  el('btnEscExcSalvar').textContent = 'Salvar';
+  el('escExcTipo').value = it.tipo;
+  el('escExcAlvoBox').classList.toggle('hidden', it.unidade);
+  const abrir = chave === 'abrir';
+  const fechar = chave === 'fechar';
+  // D-127: abrir e fechar a unidade são o mesmo interruptor; o cartão escolhido já o deixa na posição.
+  el('escExcAbreBox').classList.toggle('hidden', !abrir && !fechar);
+  marcarInterruptor('escExcAbre', abrir, 'Abre', 'Fechado');
+  el('escExcDiaInteiroBox').classList.toggle('hidden', !fechar);
+  marcarInterruptor('escExcDiaInteiro', true, 'Dia inteiro', 'Só um trecho');
+  seletorExc.setSelection({ start: dataInicialExc, end: dataInicialExc });
+  preencher('escExcDe', 'escExcAte')({ inicio: dataInicialExc, fim: dataInicialExc });
+  el('escExcPeriodo').classList.toggle('hidden', abrir);
+  el('escExcDiaBox').classList.toggle('hidden', !abrir);
+  el('escExcAbrirBox').classList.toggle('hidden', !abrir);
+  el('escExcPeriodosBox').classList.toggle('hidden', chave === 'folga' || fechar);
+  el('escExcPeriodosRotulo').textContent = abrir ? 'Horário da unidade' : fechar ? 'Trecho fechado' : 'Horário bloqueado';
+  el('escExcMotivo').placeholder = it.motivo;
+  el('escExcPeriodos').innerHTML = '';
+  if (chave === 'bloqueio') el('escExcPeriodos').innerHTML = linhaPeriodo(0);
+  if (abrir) {
+    el('escExcDia').value = dataInicialExc;
+    seletorDia.setSelection({ date: dataInicialExc });
+    el('escExcPeriodos').innerHTML = horarioSugerido(dataInicialExc).map(p => linhaPeriodo(0, p)).join('');
+    const podeEquipe = sessionPode('escala:editar');
+    el('escExcEquipeBox').classList.toggle('hidden', !podeEquipe);
+    el('escExcEquipeSemPermissao').classList.toggle('hidden', podeEquipe);
+    atualizarPrevia();
+  }
+  const foco = el('escExcForm').querySelector(it.unidade ? '#escExcAbre' : '#escExcAlvo');
+  if (foco) foco.focus();
+}
+
+function voltarIntencoes() {
+  intencao = null; equipeSel.clear(); previaDia = null;
+  clearModalError('escExcErro');
+  el('escExcTitulo').textContent = 'Data especial';
+  el('escExcForm').classList.add('hidden');
+  el('btnEscExcSalvar').classList.add('hidden');
+  el('escExcIntencoes').classList.remove('hidden');
+}
+
+// ---- Prévia ao vivo do dia especial ----
+function agendarPrevia() {
+  clearTimeout(previaTimer);
+  previaTimer = setTimeout(atualizarPrevia, 300);
+}
+
+async function atualizarPrevia() {
+  if (intencao !== 'abrir') return;
+  const data = el('escExcDia').value;
+  const caixa = el('escExcPrevia');
+  if (!data || data < todayStr()) { previaDia = null; caixa.innerHTML = '<p class="body-sm esc-alerta" role="alert">Escolha hoje ou um dia à frente.</p>'; el('escExcEquipe').innerHTML = ''; return; }
+  const periodos = periodosCompletos(periodosDe('escExcPeriodos'));
+  const seq = ++previaSeq;
+  caixa.innerHTML = '<p class="body-sm text-tertiary esc-carregando">Vendo quem atende…</p>';
+  try {
+    const q = `data=${encodeURIComponent(data)}${periodos.length ? `&periodos=${encodeURIComponent(periodos.map(p => `${p.inicio}-${p.fim}`).join(','))}` : ''}`;
+    const v = await api(`/disponibilidade/previa?${q}`);
+    if (seq !== previaSeq || intencao !== 'abrir') return; // resposta velha: outra prévia já foi pedida
+    previaDia = v;
+    renderPrevia();
+  } catch (err) {
+    if (seq !== previaSeq) return;
+    previaDia = null;
+    caixa.innerHTML = `<p class="body-sm esc-alerta" role="alert">Não deu para ver quem atende: ${escapeHtml(err.message)}. Tente de novo.</p>`;
+    el('escExcEquipe').innerHTML = '';
+  }
+}
+
+function statusDaPessoa(x) {
+  // Texto puro: quem compõe o HTML (linhaEquipe) escapa com escapeHtml.
+  if (x.ausente) return { texto: 'Folga ou férias marcada' + (x.motivoAusencia ? ' (' + x.motivoAusencia + ')' : '') + ': fica preservada', classe: 'esc-preservado' };
+  if (x.atende) return { texto: `Escala de sempre: ${periodosTexto(x.periodos)}`, classe: 'esc-ok' };
+  if (!x.escalaPublicada) return { texto: 'Escala não publicada', classe: '' };
+  return { texto: 'Não trabalha neste dia', classe: '' };
+}
+
+function linhaEquipe(x) {
+  const st = statusDaPessoa(x);
+  const sel = equipeSel.get(x.profissionalId);
+  const sab = x.sabado.length ? ` · sáb ${periodosTexto(x.sabado)}` : '';
+  const horas = sel ? sel.map(p => `<div class="esc-periodo">
+      <input type="time" class="esc-ini" aria-label="${escapeHtml(x.nome)}: início" value="${escapeHtml(p.inicio)}"/>
+      <span>às</span>
+      <input type="time" class="esc-fim" aria-label="${escapeHtml(x.nome)}: fim" value="${escapeHtml(p.fim)}"/>
+    </div>`).join('') : '';
+  return `<div class="esc-equipe-linha" data-equipe-prof="${escapeHtml(x.profissionalId)}" data-estado="${x.ausente ? 'ausente' : x.atende ? 'atende' : 'livre'}">
+    <label class="hope-switch-linha esc-equipe-quem"><span><b>${escapeHtml(x.nome)}</b><small class="esc-equipe-status ${st.classe}">${escapeHtml(st.texto + sab)}</small></span>
+      <span class="hope-switch-lado"><small>${sel ? 'Especial' : x.ausente ? 'Preservada' : 'De sempre'}</small>
+      <input type="checkbox" role="switch" class="hope-switch" data-equipe-marcar aria-label="${escapeHtml(x.nome)}: horário especial neste dia"${sel ? ' checked' : ''}${x.ausente ? ' disabled' : ''}/></span></label>
+    ${horas ? `<div class="esc-equipe-horas">${horas}</div>` : ''}
+  </div>`;
+}
+
+function renderPrevia(nota = '') {
+  const v = previaDia;
+  if (!v) return;
+  const dia = `${diaMes(v.data)} é ${DIAS[v.diaSemana].toLowerCase()}`;
+  const comEquipe = [...equipeSel.keys()].filter(id => v.profissionais.some(x => x.profissionalId === id && !x.ausente)).length;
+  let msg; let classe = 'esc-aviso-ok';
+  if (v.unidade.estado === 'fechada') { msg = `A unidade está fechada em ${diaMes(v.data)}. Remova o fechamento antes de abrir.`; classe = 'esc-aviso-erro'; }
+  else if (v.equipeVazia && !comEquipe) { msg = `${dia} e nenhum profissional trabalha. Quem vai atender?`; classe = 'esc-aviso-alerta'; }
+  else if (v.equipeVazia) msg = `${dia}: ninguém trabalha na escala de sempre; ${comEquipe} vai(ão) atender com o horário escolhido.`;
+  else msg = `${dia}: ${v.atendem} profissional(is) já atendem${comEquipe ? `; mais ${comEquipe} com o horário escolhido` : ''}.`;
+  el('escExcPrevia').innerHTML = `<p class="body-sm esc-aviso ${classe}" role="status">${escapeHtml(msg)}</p>${nota ? `<p class="body-sm text-tertiary esc-copia" role="status">${escapeHtml(nota)}</p>` : ''}`;
+  el('escExcEquipe').innerHTML = v.profissionais.length ? v.profissionais.map(linhaEquipe).join('') : '<p class="body-sm text-tertiary">Nenhum profissional ativo.</p>';
+  const vazio = v.equipeVazia && !comEquipe;
+  el('btnEscExcSalvar').textContent = vazio ? 'Salvar sem ninguém atendendo' : 'Salvar';
+  el('btnEscCopiarSabado').disabled = !v.profissionais.some(x => !x.ausente && x.sabado.length);
+}
+
+// Lê da tela o horário de cada pessoa marcada (a tela é a fonte enquanto o modal está aberto).
+function lerEquipeDaTela() {
+  for (const linha of el('escExcEquipe').querySelectorAll('[data-equipe-prof]')) {
+    const id = linha.dataset.equipeProf;
+    if (!linha.querySelector('[data-equipe-marcar]').checked) { equipeSel.delete(id); continue; }
+    const ps = [...linha.querySelectorAll('.esc-periodo')].map(l => ({ inicio: l.querySelector('.esc-ini').value, fim: l.querySelector('.esc-fim').value }));
+    if (ps.length) equipeSel.set(id, ps);
+  }
+}
+
+// "Copiar escala de sábado": marca quem tem sábado com o horário de sábado. Quem já tem folga ou
+// férias na data fica de fora (preservado); o servidor também recusa sobrescrever.
+function copiarSabado() {
+  if (!previaDia) return;
+  lerEquipeDaTela();
+  const copiados = []; const preservados = []; const semSabado = [];
+  for (const x of previaDia.profissionais) {
+    if (x.ausente) { preservados.push(x.nome); equipeSel.delete(x.profissionalId); continue; }
+    if (!x.sabado.length) { semSabado.push(x.nome); continue; }
+    equipeSel.set(x.profissionalId, x.sabado.map(p => ({ ...p })));
+    copiados.push(x.nome);
+  }
+  const partes = [`Escala de sábado copiada para ${copiados.length}.`];
+  if (preservados.length) partes.push(`Preservado(s) por folga ou férias: ${preservados.join(', ')}.`);
+  if (semSabado.length) partes.push(`Sem escala de sábado: ${semSabado.join(', ')}.`);
+  renderPrevia(partes.join(' '));
+}
+
+function marcarNaEquipe(caixa) {
+  const linha = caixa.closest('[data-equipe-prof]');
+  const id = linha.dataset.equipeProf;
+  const x = previaDia && previaDia.profissionais.find(p => p.profissionalId === id);
+  if (!x || x.ausente) { caixa.checked = false; return; }
+  lerEquipeDaTela();
+  if (caixa.checked) {
+    const unidade = periodosCompletos(periodosDe('escExcPeriodos'));
+    equipeSel.set(id, x.sabado.length ? x.sabado.map(p => ({ ...p })) : unidade.length ? unidade.map(p => ({ ...p })) : [{ inicio: '09:00', fim: '18:00' }]);
+  } else equipeSel.delete(id);
+  renderPrevia();
+}
+
+async function salvarDiaEspecial() {
+  const data = el('escExcDia').value;
+  const periodos = periodosDe('escExcPeriodos');
+  lerEquipeDaTela();
+  const equipe = [...equipeSel].map(([profissionalId, ps]) => ({ profissionalId, periodos: ps.filter(p => p.inicio || p.fim) }));
+  const motivo = el('escExcMotivo').value.trim() || undefined;
+  let resposta = null;
+  const enviar = async decisoes => { resposta = await api('/disponibilidade/dia-especial', { method: 'POST', body: { data, periodos, equipe, motivo, decisoes } }); return resposta; };
   const botao = el('btnEscExcSalvar');
   botao.disabled = true;
   const ok = await enviarComConflitos('escExcErro', enviar, undefined);
   botao.disabled = false;
-  if (ok) { closeModal('modalEscExcecao'); showBanner('Data especial salva.', 'ok'); carregarEscalas(); }
+  if (!ok) return;
+  closeModal('modalEscExcecao');
+  const imp = resposta && resposta.impacto;
+  if (imp && imp.equipeVazia) showBanner('Dia especial salvo, mas ninguém vai atender: escolha a equipe para abrir a agenda.', 'warning');
+  else showBanner(`Dia especial salvo${imp ? `: ${imp.atendem} profissional(is) atendem` : ''}.`, 'ok');
+  carregarEscalas(); loadWeekAgenda().catch(() => {}); document.dispatchEvent(new CustomEvent('escala:mudou'));
+}
+
+async function salvarExcecao() {
+  clearModalError('escExcErro');
+  if (!intencao) return;
+  if (intencao === 'abrir') return salvarDiaEspecial();
+  const it = INTENCOES[intencao];
+  const profissionalId = it.unidade ? null : el('escExcAlvo').value || null;
+  const tipo = it.tipo;
+  const periodos = tipo === 'ausencia' ? undefined : periodosDe('escExcPeriodos');
+  const body = { tipo, dataInicio: el('escExcDe').value, dataFim: el('escExcAte').value || el('escExcDe').value, motivo: el('escExcMotivo').value.trim() || undefined };
+  if (profissionalId) body.profissionalId = profissionalId;
+  if (periodos && periodos.length) body.periodos = periodos;
+  let resposta = null;
+  const enviar = async decisoes => { resposta = await api('/disponibilidade/excecoes', { method: 'POST', body: { ...body, decisoes } }); return resposta; };
+  const botao = el('btnEscExcSalvar');
+  botao.disabled = true;
+  const ok = await enviarComConflitos('escExcErro', enviar, undefined);
+  botao.disabled = false;
+  if (!ok) return;
+  closeModal('modalEscExcecao');
+  const aviso = resposta && Array.isArray(resposta.avisos) && resposta.avisos.find(a => a.codigo === 'NINGUEM_ATENDE');
+  if (aviso) showBanner(`Salvo, mas ninguém atende em ${aviso.datas.map(diaMes).join(', ')}: abra a agenda de alguém nesse dia.`, 'warning');
+  else showBanner('Data especial salva.', 'ok');
+  carregarEscalas();
 }
 
 async function removerExcecao(id) {
@@ -414,7 +745,11 @@ const ACOES_LOTE = [
 ];
 
 // Texto fixo (sem dado de cadastro): fica fora da interpolação.
-const ALVO_UNIDADE = '<label class="perm-item"><input type="checkbox" data-lote-alvo=""/><span>Unidade</span></label>';
+// Alvo do lote como interruptor (D-127). `attr` é constante do código; o nome é escapado.
+function interruptorAlvo(attr, nome) {
+  return '<label class="hope-switch-linha esc-lote-alvo"><span><b>' + escapeHtml(nome) + '</b></span>'
+    + '<input type="checkbox" role="switch" class="hope-switch" ' + attr + '/></label>';
+}
 
 // Datas não consecutivas escolhidas no calendário do mês da agenda (D-050). null = De/Até.
 let loteDatas = null;
@@ -430,17 +765,16 @@ function abrirLote(datas = null) {
   clearModalError('escLoteErro');
   el('escLotePrevia').innerHTML = '';
   el('btnEscLoteAplicar').disabled = true;
-  el('escLoteAlvos').innerHTML = `
-    <label class="perm-item"><input type="checkbox" data-lote-todos/><span><b>Todos os profissionais</b></span></label>
-    ${sessionPode('unidade:horario') ? ALVO_UNIDADE : ''}
-    ${dados.profissionais.map(p => `<label class="perm-item"><input type="checkbox" data-lote-alvo="${escapeHtml(p.id)}"/><span>${escapeHtml(p.nome)}</span></label>`).join('')}`;
+  el('escLoteAlvos').innerHTML = interruptorAlvo('data-lote-todos', 'Todos os profissionais')
+    + (sessionPode('unidade:horario') ? interruptorAlvo('data-lote-alvo=""', 'Unidade') : '')
+    + dados.profissionais.map(p => interruptorAlvo('data-lote-alvo="' + escapeHtml(p.id) + '"', p.nome)).join('');
   el('escLoteAcao').innerHTML = ACOES_LOTE.filter(([v]) => (!v.startsWith('modelo') || modelos.length) && (!loteDatas || !['semanal', 'modelo_semanal', 'modelo_periodo'].includes(v))).map(([v, t]) => `<option value="${v}">${escapeHtml(t)}</option>`).join('');
   el('escLoteModelo').innerHTML = modelos.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.nome)}</option>`).join('');
   const hoje = todayStr();
   // Mudar o período invalida a prévia, como mudar qualquer outro campo do lote.
-  if (!seletorLote) seletorLote = criarSeletorPeriodo(el('escLotePeriodo'), { tipo: 'futuro', hoje: todayStr, rotulo: 'Período da escala em lote',
-    aoMudar: p => { preencher('escLoteDe', 'escLoteAte')(p); loteOk = null; el('btnEscLoteAplicar').disabled = true; el('escLotePrevia').innerHTML = ''; } });
-  seletorLote.voltarAoInicio();
+  if (!seletorLote) seletorLote = calendarioFuturo(el('escLotePeriodo'), 'Período da escala em lote',
+    p => { preencher('escLoteDe', 'escLoteAte')(p); loteOk = null; el('btnEscLoteAplicar').disabled = true; el('escLotePrevia').innerHTML = ''; });
+  seletorLote.reset();
   el('escLoteDe').value = hoje; el('escLoteAte').value = hoje; el('escLoteMotivo').value = '';
   el('escLotePeriodos').innerHTML = '';
   preencherSemana([], 'escLoteSemana');
@@ -538,6 +872,10 @@ export function initEscalas() {
     if (ac) return aceitarEscala(ac.dataset.escAceitar, ac);
     if (ev.target.closest('#btnEscHistBaixar')) return baixarHistorico();
     if (ev.target.closest('#btnEscLote')) return abrirLote();
+    const alt = ev.target.closest('[data-esc-dia-alterar]');
+    if (alt) return abrirExcecao(alt.dataset.escDiaAlterar);
+    if (ev.target.closest('[data-cal="escolher"]')) return alternarEscolhaEsc();
+    if (ev.target.closest('[data-cal="aplicar"]')) { const datas = calEsc.getSelection().dates || []; if (datas.length) abrirLote(datas); return; }
     if (ev.target.closest('#btnEscNovoModelo')) return abrirModelo(null);
     const me = ev.target.closest('[data-esc-modelo-editar]');
     if (me) return abrirModelo(me.dataset.escModeloEditar);
@@ -570,8 +908,30 @@ export function initEscalas() {
   el('btnEscUsarUnidade').addEventListener('click', () => preencherSemana(dados.unidade.semanal));
   el('btnEscSemanalSalvar').addEventListener('click', salvarSemanal);
   el('btnEscSemanalCancelar').addEventListener('click', () => closeModal('modalEscSemanal'));
-  el('escExcAlvo').addEventListener('change', opcoesTipo);
-  el('escExcTipo').addEventListener('change', atualizarPeriodosExc);
+  // Data especial (Onda 1): intenção → campos; prévia ao vivo no dia especial.
+  el('escExcIntencoes').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-esc-intencao]');
+    if (b) escolherIntencao(b.dataset.escIntencao);
+  });
+  el('btnEscExcVoltar').addEventListener('click', voltarIntencoes);
+  // D-127: virar o interruptor troca entre abrir e fechar sem perder o dia escolhido. Nada é gravado sem Salvar.
+  el('escExcAbre').addEventListener('change', () => {
+    const dia = intencao === 'abrir' ? el('escExcDia').value : el('escExcDe').value;
+    if (dia && dia >= todayStr()) dataInicialExc = dia;
+    escolherIntencao(el('escExcAbre').checked ? 'abrir' : 'fechar');
+  });
+  el('escExcDiaInteiro').addEventListener('change', () => {
+    const inteiro = el('escExcDiaInteiro').checked;
+    marcarInterruptor('escExcDiaInteiro', inteiro, 'Dia inteiro', 'Só um trecho');
+    el('escExcPeriodosBox').classList.toggle('hidden', inteiro);
+    el('escExcPeriodos').innerHTML = inteiro ? '' : linhaPeriodo(0);
+  });
+  el('escExcPeriodos').addEventListener('input', () => { if (intencao === 'abrir') { lerEquipeDaTela(); agendarPrevia(); } });
+  el('escExcPeriodos').addEventListener('click', ev => { if (intencao === 'abrir' && ev.target.closest('[data-esc-tirar]')) agendarPrevia(); });
+  el('btnEscExcMais').addEventListener('click', () => { if (intencao === 'abrir') agendarPrevia(); });
+  el('escExcEquipe').addEventListener('change', ev => { const c = ev.target.closest('[data-equipe-marcar]'); if (c) marcarNaEquipe(c); });
+  el('escExcEquipe').addEventListener('input', ev => { if (ev.target.matches('.esc-ini, .esc-fim')) lerEquipeDaTela(); });
+  el('btnEscCopiarSabado').addEventListener('click', copiarSabado);
   el('btnEscExcSalvar').addEventListener('click', salvarExcecao);
   el('btnEscExcCancelar').addEventListener('click', () => closeModal('modalEscExcecao'));
   // "Manter e salvar" (conflitos), nos dois modais.

@@ -1,0 +1,68 @@
+/* Escalas · Onda 1: data especial por intenção, prévia de quem atende e lista agrupada.
+   Tokens do tema (80-15-5): superfícies neutras, primária só nas ações, cor de estado só nos avisos.
+   Alvos de toque: 48px padrão, nunca abaixo de 44px (--tap-min). */
+
+.esc-intencoes{display:grid;gap:8px;margin:4px 0 8px;}
+.esc-intencoes > p{margin:0 0 2px;}
+.esc-intencao{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;min-height:56px;padding:10px 14px;
+  border:1px solid var(--border);border-radius:var(--radius-md);background:var(--md-surface);color:var(--text-primary);text-align:left;cursor:pointer;}
+.esc-intencao b{font-size:15px;font-weight:700;color:var(--text-primary);}
+.esc-intencao span{font-size:13px;color:var(--text-tertiary);}
+.esc-intencao:hover{border-color:var(--md-primary);}
+.esc-intencao:focus-visible,.esc-grupo-topo:focus-visible{outline:2px solid var(--md-primary);outline-offset:2px;}
+.esc-intencao.hidden{display:none;}
+
+.esc-voltar{min-height:var(--tap-min);padding:0;margin-bottom:4px;}
+.esc-rotulo{margin:8px 0 2px;font-weight:700;color:var(--text-secondary);}
+.esc-modal-acoes{display:flex;gap:8px;margin-top:12px;}
+.esc-modal-acoes .btn{flex:1;min-height:48px;}
+
+/* Prévia de impacto: o texto diz o estado (não depende só da cor). */
+.esc-impacto{margin:10px 0 4px;}
+.esc-impacto:empty{display:none;}
+.esc-aviso{margin:0;padding:10px 12px;border-radius:var(--radius-md);font-weight:600;}
+.esc-aviso-ok{background:var(--success-light);color:var(--success);}
+.esc-aviso-alerta{background:var(--warning-light);color:var(--warning);}
+.esc-aviso-erro{background:var(--error-light);color:var(--error);}
+.esc-carregando,.esc-copia{margin:6px 0 0;}
+
+.esc-equipe{margin-top:8px;}
+.esc-equipe-topo{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
+.esc-equipe-topo .esc-btn{min-height:48px;}
+.esc-equipe-linha{padding:6px 0;border-top:1px solid var(--border);}
+.esc-equipe-linha:first-child{border-top:0;}
+.esc-equipe-status{font-size:12px;color:var(--text-tertiary);overflow-wrap:anywhere;}
+.esc-equipe-status.esc-ok{color:var(--success);}
+.esc-equipe-status.esc-preservado{color:var(--warning);font-weight:600;}
+.esc-equipe-linha[data-estado="ausente"] .esc-equipe-quem{cursor:not-allowed;}
+.esc-equipe-horas{padding:0 0 6px;}
+
+/* Lista: recesso coletivo numa linha que expande; dia passado protegido. */
+.esc-grupo{border-bottom:1px solid var(--border);}
+.esc-grupo-topo{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:48px;padding:10px 0;cursor:pointer;list-style:none;}
+.esc-grupo-topo::-webkit-details-marker{display:none;}
+.esc-grupo-topo::after{content:"Ver";flex:none;padding:6px 12px;border-radius:10px;font-size:12px;font-weight:700;background:var(--md-surface-variant);color:var(--md-primary);}
+.esc-grupo[open] > .esc-grupo-topo::after{content:"Fechar";}
+.esc-grupo-topo > span{font-size:13px;color:var(--text-primary);overflow-wrap:anywhere;}
+.esc-grupo-nomes{display:block;font-size:12px;color:var(--text-tertiary);}
+.esc-grupo-itens{padding-left:12px;border-left:2px solid var(--md-surface-variant);margin-bottom:8px;}
+.esc-grupo-itens .esc-excecao:last-child{border-bottom:0;}
+.esc-protegido{display:inline-block;margin-left:4px;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:600;background:var(--md-surface-variant);color:var(--text-secondary);}
+.esc-aceite[data-aceite="sem_login"]{color:var(--text-tertiary);font-weight:400;}
+
+@media (prefers-reduced-motion: reduce){.esc-intencao,.esc-grupo-topo{transition:none;}}
+
+/* Calendário de gestão (D-127): faixa do dia tocado e rodapé de "Escolher datas". */
+.esc-cal-dia{margin-top:8px;padding:10px 12px;border-radius:var(--radius-md);background:var(--md-surface-variant);}
+.esc-cal-dia:empty{display:none;}
+.esc-cal-dia > p{margin:0;}
+.esc-cal-dia-topo{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
+.esc-cal-dia-topo b{font-size:14px;color:var(--text-primary);}
+.esc-cal-dia-topo .esc-btn{min-height:48px;}
+.esc-cal-dia-itens{margin:6px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:2px;font-size:13px;color:var(--text-secondary);font-variant-numeric:tabular-nums;}
+.esc-cal-dia-itens .esc-cal-conflito{color:var(--error);font-weight:700;}
+.esc-cal-dia-itens .esc-cal-fechado{color:var(--text-primary);font-weight:700;}
+.esc-cal-rodape{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;}
+.esc-cal-escolha-txt{font-size:12px;color:var(--text-secondary);}
+.esc-cal-aplicar{margin-left:auto;}
+.esc-lote-alvo{border-bottom:1px solid var(--border);}

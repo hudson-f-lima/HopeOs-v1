@@ -340,7 +340,14 @@ async function resolverEmpresaPorSlug(slugBruto) {
 // (profissional_servicos). Toda leitura é filtrada pela empresa do slug.
 async function carregarCatalogo(repo) {
   // D-058: versão da escala lida ANTES da disponibilidade; se mudar até gravar, o banco recusa.
-  const dispVersao = repo.versaoDisponibilidade ? await repo.versaoDisponibilidade().catch(() => null) : null;
+  // Link público falha fechado: sem conseguir ler a versão, não mostra grade nem grava reserva
+  // (sem disp_versao o banco não recusaria escala mudada). A recepção autenticada segue tolerante.
+  let dispVersao = null;
+  if (repo.versaoDisponibilidade) {
+    try { dispVersao = await repo.versaoDisponibilidade(); } catch (_) {
+      throw erroPublico('DISPONIBILIDADE_INDISPONIVEL', 503, 'Disponibilidade temporariamente indisponível. Tente novamente.');
+    }
+  }
   // A empresa vem com a disponibilidade (D-033): o mesmo cálculo da recepção.
   const [empresa, servicos, profissionais, vinculos] = await Promise.all([
     repo.empresaComDisponibilidade(),

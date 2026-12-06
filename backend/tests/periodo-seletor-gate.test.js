@@ -7,6 +7,8 @@
 //   P04 seletor: começa em "Hoje" sem consultar; o primeiro toque do Personalizado não consulta; o segundo
 //       consulta o intervalo em ordem; acima de 92 dias corta em 92;
 //   P05 seletor para frente: ontem fica desligado no calendário e "Próxima semana" consulta dom–sáb.
+//   P09–P14 (D-127): motor puro do HopeDateCalendar (grade, seleção, limites, atalhos com paridade D-088,
+//       ponto do dia) e o componente com DOM mínimo.
 const assert = require('assert');
 const { resolve } = require('path');
 const { pathToFileURL } = require('url');
@@ -141,6 +143,99 @@ function raizFalsa() {
     const r2 = raizFalsa();
     P.criarSeletorMes(r2, { hoje: () => HOJE, inicial: '2026-10' });
     assert.match(r2.innerHTML, /data-mes-atalho="mesant"[^>]*aria-pressed="true"/, 'inicial');
+  });
+
+  // ---- D-127: motor puro do HopeDateCalendar (packages/shared/src/calendarGrid.js) e o componente ----
+  const C = await import(pathToFileURL(resolve(raiz, 'packages/shared/src/calendarGrid.js')));
+  const H = await import(pathToFileURL(resolve(raiz, 'js/ui/components/dateCalendar.js')));
+
+  test('P09 grade do mês: 6 semanas dom–sáb; bissexto; mês que começa no domingo', () => {
+    const fev28 = C.buildMonthGrid(2028, 2);
+    assert.strictEqual(fev28.length, 6);
+    assert.ok(fev28.every(w => w.length === 7 && w[0].weekday === 0 && w[6].weekday === 6));
+    assert.strictEqual(fev28.flat().filter(d => d.inCurrentMonth).length, 29, '2028 é bissexto');
+    assert.strictEqual(C.buildMonthGrid(2027, 2).flat().filter(d => d.inCurrentMonth).length, 28);
+    const nov26 = C.buildMonthGrid(2026, 11); // 01/11/2026 é domingo
+    assert.deepStrictEqual(nov26[0][0], { isoDate: '2026-11-01', day: 1, weekday: 0, inCurrentMonth: true });
+    const dez26 = C.buildMonthGrid(2026, 12); // 01/12/2026 é terça: começa em 29/11
+    assert.strictEqual(dez26[0][0].isoDate, '2026-11-29');
+    assert.strictEqual(dez26[0][0].inCurrentMonth, false);
+    assert.strictEqual(dez26[5][6].isoDate, '2027-01-09');
+    assert.ok(C.isIsoDate('2028-02-29') && !C.isIsoDate('2027-02-29') && !C.isIsoDate('2026-13-01'));
+  });
+
+  test('P10 seleção: single, range em ordem (inverte), teto de dias, recomeço e multi', () => {
+    assert.deepStrictEqual(C.normalizeSelection('single', { date: '2026-12-01' }, '2026-12-05'), { date: '2026-12-05' });
+    const r1 = C.normalizeSelection('range', { start: null, end: null }, '2026-12-20');
+    assert.deepStrictEqual(r1, { start: '2026-12-20', end: null }, 'primeiro toque espera o segundo');
+    assert.ok(!C.isSelectionComplete('range', r1));
+    assert.deepStrictEqual(C.normalizeSelection('range', r1, '2026-12-03'), { start: '2026-12-03', end: '2026-12-20' }, 'invertido fica em ordem');
+    assert.deepStrictEqual(C.normalizeSelection('range', { start: '2026-12-01', end: null }, '2027-06-01', { maxRangeDays: 92 }), { start: '2026-12-01', end: '2027-03-02' });
+    assert.deepStrictEqual(C.normalizeSelection('range', { start: '2026-12-01', end: '2026-12-02' }, '2026-12-09'), { start: '2026-12-09', end: null }, 'completo recomeça');
+    let m = C.normalizeSelection('multi', { dates: [] }, '2026-12-12');
+    m = C.normalizeSelection('multi', m, '2026-12-10');
+    assert.deepStrictEqual(m, { dates: ['2026-12-10', '2026-12-12'] });
+    assert.deepStrictEqual(C.normalizeSelection('multi', m, '2026-12-12'), { dates: ['2026-12-10'] }, 'toque de novo desliga');
+    assert.deepStrictEqual(C.normalizeSelection('range', r1, 'lixo'), r1, 'data inválida não muda nada');
+    assert.strictEqual(C.selectionRole('range', { start: '2026-12-03', end: '2026-12-05' }, '2026-12-04'), 'middle');
+  });
+
+  test('P11 limites: antes de minDate e depois de maxDate ficam desligados', () => {
+    assert.strictEqual(C.isDateDisabled('2026-11-26', HOJE, null), true);
+    assert.strictEqual(C.isDateDisabled(HOJE, HOJE, null), false);
+    assert.strictEqual(C.isDateDisabled('2027-03-01', HOJE, '2027-02-26'), true);
+    assert.strictEqual(C.isDateDisabled('2026-11-26', null, null), false);
+  });
+
+  test('P12 atalhos para frente iguais aos da D-088 (paridade com intervaloDoAtalho)', () => {
+    const mapa = { today: 'hoje', tomorrow: 'amanha', this_week: 'semanaToda', next_week: 'proxSemana', rest_of_month: 'mesResto', next_month: 'proxMes' };
+    for (const hoje of [HOJE, '2026-11-29', '2026-12-31', '2028-02-28']) {
+      for (const [k, antigo] of Object.entries(mapa)) {
+        const velho = P.intervaloDoAtalho(antigo, hoje);
+        assert.deepStrictEqual(C.resolvePresetRange(k, hoje), { start: velho.inicio, end: velho.fim }, `${k} em ${hoje}`);
+      }
+    }
+    assert.strictEqual(C.resolvePresetRange('ontem', HOJE), null);
+    assert.strictEqual(C.presetForRange({ start: '2026-11-29', end: '2026-12-05' }, HOJE), 'next_week');
+    assert.strictEqual(C.presetForRange({ start: '2026-11-29', end: '2026-12-06' }, HOJE), null);
+  });
+
+  test('P13 um ponto por dia, pela prioridade conflito > fechado > especial > normal', () => {
+    assert.strictEqual(C.pickDot({ conflicts: 1, closed: true, special: true, appointments: 3 }), 'conflict');
+    assert.strictEqual(C.pickDot({ closed: true, special: true, appointments: 3 }), 'closed');
+    assert.strictEqual(C.pickDot({ special: true, appointments: 3 }), 'special');
+    assert.strictEqual(C.pickDot({ appointments: 3 }), 'normal');
+    assert.strictEqual(C.pickDot({}), null);
+  });
+
+  test('P14 componente: célula limpa com data-dot; atalho preenche; update; período só avisa completo; passado desligado', () => {
+    const raizCal = Object.assign(raizFalsa(), { classList: { add() {} }, setAttribute() {} });
+    const avisos = [];
+    const cal = H.createHopeDateCalendar(raizCal, {
+      mode: 'range', presets: H.FUTURE_PRESETS, today: () => HOJE, minDate: () => HOJE, maxRangeDays: 92,
+      dayMeta: { '2026-11-30': { dot: 'closed', label: 'fechado, Feriado' } }, onSelect: (s, meta) => avisos.push([s, meta.preset || meta.source])
+    });
+    assert.deepStrictEqual(cal.getSelection(), { start: HOJE, end: HOJE }, 'começa em Hoje');
+    assert.doesNotMatch(raizCal.innerHTML, /data-dia=/, 'com atalhos, a grade só abre no Personalizado');
+    raizCal.clicar({ atalho: 'next_week' });
+    assert.deepStrictEqual(avisos.pop(), [{ start: '2026-11-29', end: '2026-12-05' }, 'next_week']);
+    raizCal.clicar({ atalho: 'custom' });
+    assert.match(raizCal.innerHTML, /data-dia="2026-11-30" data-dot="closed"[^>]*aria-label="30 de novembro, fechado, Feriado"/);
+    raizCal.clicar({ calNav: '-1' });
+    assert.match(raizCal.innerHTML, /Novembro de 2026/);
+    assert.match(raizCal.innerHTML, /data-dia="2026-11-26" disabled/, 'ontem desligado');
+    assert.match(raizCal.innerHTML, /data-cal-nav="-1" aria-label="Mês anterior" disabled/, 'não volta para antes do mês de hoje');
+    assert.ok(!/[✕★⚠]/.test(raizCal.innerHTML), 'sem símbolo na célula');
+    const dots = raizCal.innerHTML.match(/<button type="button" class="hcal-dia[^"]*"[^>]*>.*?<\/button>/g);
+    assert.strictEqual(dots.length, 42);
+    assert.ok(dots.every(b => (b.match(/hcal-dot/g) || []).length === 1), 'um ponto (vazio ou não) por célula');
+    cal.update({ dayMeta: { '2026-11-30': { dot: 'conflict', label: 'conflito' } } });
+    assert.match(raizCal.innerHTML, /data-dia="2026-11-30" data-dot="conflict"/, 'update troca o ponto');
+    assert.strictEqual(avisos.length, 0, 'update não avisa');
+    raizCal.clicar({ dia: '2026-12-10' });
+    assert.strictEqual(avisos.length, 0, 'primeiro toque não avisa');
+    raizCal.clicar({ dia: '2026-12-02' });
+    assert.deepStrictEqual(avisos.pop()[0], { start: '2026-12-02', end: '2026-12-10' });
   });
 
   let ok = 0;
