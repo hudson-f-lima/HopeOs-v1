@@ -163,8 +163,9 @@ const avisoDoMes = (texto, mes) => norm(texto).startsWith('Mostrando ' + mesTxt(
   // Mesmo mês, outro intervalo: o que é mensal não é consultado de novo.
   await a.waitForTimeout(500);
   const n2 = a.pedidos.length;
+  const respSemana = a.waitForResponse(r => r.url().includes('/api/insights/occupancy?') && r.ok());
   await a.click('#painelPeriodo [data-atalho="week_to_date"]');
-  await a.waitForResponse(r => r.url().includes('/api/insights/occupancy?') && r.ok());
+  await respSemana;
   await a.waitForTimeout(600);
   const semana = pedidosDesde(a, n2);
   const mesmoMes = semana.every(x => !x.startsWith('/api/cockpit') && !x.startsWith('/api/relatorios/cota-parte'));

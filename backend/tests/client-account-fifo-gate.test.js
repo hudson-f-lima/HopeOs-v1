@@ -271,3 +271,24 @@ test('controles negativos: fiado acima do limite bloqueia transação, campo uni
   });
   assert.equal(ownFail.status, 403);
 });
+
+test('regressão RT-O5-01/02: bloqueia segundo ajuste na mesma comanda com chave nova e comanda de outra unidade', async () => {
+  const walletBefore = flowStore.state.clientes.find(c => c.id === CLI1).wallet_balance_cents;
+  const dup = await req('/api/contas/checkout/ecossistema', {
+    actor: 'recepcao',
+    method: 'POST',
+    body: { comandoId: ORD_OVER, clienteId: CLI1, resgateCarteiraCentavos: 0, valorRecebidoCentavos: 6500, cashbackOffPeak: false, idempotencyKey: 'eco-over-other-key' }
+  });
+  assert.equal(dup.status, 409);
+  assert.equal(flowStore.state.clientes.find(c => c.id === CLI1).wallet_balance_cents, walletBefore);
+
+  const ordUnitOther = randomUUID();
+  flowStore.state.comandos.push({ id: ordUnitOther, empresa_id: E1, unidade_id: U2, cliente_id: CLI1, status: 'fechado', total_recebido_centavos: 5000 });
+  const crossUnit = await req('/api/contas/checkout/ecossistema', {
+    actor: 'admin',
+    headers: { 'x-unidade-id': U1 },
+    method: 'POST',
+    body: { comandoId: ordUnitOther, clienteId: CLI1, idempotencyKey: 'eco-cross-unit' }
+  });
+  assert.equal(crossUnit.status, 404);
+});

@@ -99,8 +99,14 @@ class ProfessionalAccountService {
     if (!tx) return this.store.transaction(t => this.recordOrderTips(scope, { order_id, tips }, { tx: t }));
 
     await repo.lockScope(tx, scope);
-    const order = await repo.getOrder(tx, scope.empresa_id, order_id);
+    const order = await repo.getOrder(tx, scope.empresa_id, order_id, scope.unidade_id);
     if (!order) throw createAppError('ORDER_NOT_FOUND', 'Comanda não encontrada.', 404);
+
+    const existingTips = await repo.listOrderTips(tx, scope, { order_id });
+    const reqKeys = new Set(tips.map(t => t.idempotency_key));
+    if (existingTips.some(t => !reqKeys.has(t.idempotency_key))) {
+      throw createAppError('ORDER_TIPS_ALREADY_RECORDED', 'Gorjetas já lançadas para esta comanda com outra chave.', 409);
+    }
 
     const savedTips = [];
     let addedOrderTotal = 0n;
@@ -271,6 +277,16 @@ class ProfessionalAccountService {
         throw createAppError('IDEMPOTENCY_CONFLICT', 'idempotencyKey de fechamento divergente.', 409);
       }
       return { idempotent: true, batch: existing };
+    }
+
+    const existingBatches = await repo.listSettlementBatches(tx, scope, professional_id);
+    const overlap = existingBatches.find(b =>
+      b.status !== 'cancelled' &&
+      String(b.period_start).slice(0, 10) <= end &&
+      String(b.period_end).slice(0, 10) >= start
+    );
+    if (overlap) {
+      throw createAppError('SETTLEMENT_PERIOD_OVERLAP', 'Já existe lote de fechamento sobreposto para este período.', 409);
     }
 
     const acc = await repo.getOrCreateProfessionalAccountForUpdate(tx, scope, professional_id);

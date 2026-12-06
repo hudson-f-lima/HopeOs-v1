@@ -322,7 +322,7 @@ router.post('/contas/checkout/ecossistema', authorize('comanda:fechar'), async (
     const gorjetas = validarGorjetas(b.gorjetas);
 
     const data = await onda05.store.transaction(async (tx) => {
-      const order = await onda05Repo.getOrder(tx, scope.empresa_id, comandoId);
+      const order = await onda05Repo.getOrder(tx, scope.empresa_id, comandoId, scope.unidade_id);
       if (!order) throw createAppError('ORDER_NOT_FOUND', 'Comanda não encontrada.', 404);
       if (!['fechado', 'paid'].includes(order.status)) {
         throw createAppError('ORDER_NOT_PAID', 'Comanda precisa estar fechada/paga.', 422, { status: order.status });

@@ -153,6 +153,13 @@ class ClientAccountService {
       };
     }
 
+    if (order_id) {
+      const existingForOrder = await tx.ledger.rows(scope, 'client_wallet_ledger', { order_id });
+      if (existingForOrder.some(r => cents(r.amount_cents, 'amount_cents') < 0n && r.bucket_type !== 'debt_ledger' && !String(r.idempotency_key).startsWith(prefix))) {
+        throw createAppError('ORDER_REDEEM_ALREADY_APPLIED', 'Resgate de carteira já aplicado nesta comanda.', 409);
+      }
+    }
+
     let debits;
     try {
       debits = await this.ledger.spendWallet(scope, {
@@ -215,10 +222,16 @@ class ClientAccountService {
     await repo.lockScope(tx, scope);
     const client = await repo.getClientForUpdate(tx, scope.empresa_id, cliente_id);
     if (!client) throw createAppError('CLIENT_NOT_FOUND', 'Cliente não encontrado.', 404);
-    const order = await repo.getOrder(tx, scope.empresa_id, order_id);
+    const order = await repo.getOrder(tx, scope.empresa_id, order_id, scope.unidade_id);
     if (!order) throw createAppError('ORDER_NOT_FOUND', 'Comanda não encontrada.', 404);
 
     const delta = received + redeemed - orderTotal;
+    const expectedKey = delta > 0n ? `delta-credit/${idempotency_key}` : (delta < 0n ? `delta-debt/${idempotency_key}` : null);
+    const existingForOrder = await tx.ledger.rows(scope, 'client_wallet_ledger', { order_id });
+    if (existingForOrder.some(r => ['overpayment_credit', 'checkout_fiado'].includes(r.tx_type) && r.idempotency_key !== expectedKey)) {
+      throw createAppError('ORDER_DELTA_ALREADY_APPLIED', 'Ajuste financeiro já lançado para esta comanda.', 409);
+    }
+
     if (delta === 0n) {
       await repo.updateOrderOnda05Fields(tx, scope.empresa_id, order_id, {
         received_amount_cents: received.toString(),

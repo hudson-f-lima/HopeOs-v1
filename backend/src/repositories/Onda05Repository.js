@@ -143,16 +143,21 @@ async function hasActiveB2cSubscription(tx, empresaId, clienteId, nowIso) {
   return Boolean(rows[0]?.active);
 }
 
-async function getOrder(tx, empresaId, orderId) {
+async function getOrder(tx, empresaId, orderId, unidadeId = null) {
   if (!orderId) return null;
+  let row = null;
   if (tx.state) {
-    return (tx.state.comandos || []).find(c => c.id === orderId && c.empresa_id === empresaId) || null;
+    row = (tx.state.comandos || []).find(c => c.id === orderId && c.empresa_id === empresaId) || null;
+  } else {
+    const { rows } = await tx.client.query(
+      'select * from public.comandos where empresa_id=$1 and id=$2',
+      [empresaId, orderId]
+    );
+    row = rows[0] || null;
   }
-  const { rows } = await tx.client.query(
-    'select * from public.comandos where empresa_id=$1 and id=$2',
-    [empresaId, orderId]
-  );
-  return rows[0] || null;
+  if (!row) return null;
+  if (unidadeId && row.unidade_id && row.unidade_id !== unidadeId) return null;
+  return row;
 }
 
 async function listOrderItems(tx, empresaId, orderId) {

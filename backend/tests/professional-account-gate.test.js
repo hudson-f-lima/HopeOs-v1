@@ -235,3 +235,29 @@ test('RBAC e regra próprio dinheiro em /contas/colaborador/*', async () => {
     body: { valorCentavos: 1000, parcelas: 1, idempotencyKey: 'gestor-self-vale' }
   })).status, 403);
 });
+
+test('regressão RT-O5-01/04: bloqueia lote com período sobreposto e segunda gravação de gorjetas na mesma comanda', async () => {
+  const overlapBatch = await req(`/api/contas/colaborador/${PROF1}/fechamentos`, {
+    actor: 'admin',
+    method: 'POST',
+    body: {
+      periodoInicio: '2026-07-10',
+      periodoFim: '2026-07-20',
+      idempotencyKey: 'batch-overlap-fail'
+    }
+  });
+  assert.equal(overlapBatch.status, 409);
+  assert.equal(overlapBatch.json.error.code, 'SETTLEMENT_PERIOD_OVERLAP');
+
+  const dupTips = await req('/api/contas/checkout/ecossistema', {
+    actor: 'recepcao',
+    method: 'POST',
+    body: {
+      comandoId: ORD1,
+      gorjetas: [{ profissionalId: PROF1, valorCentavos: 1000 }],
+      idempotencyKey: 'tips-eco-dup-key'
+    }
+  });
+  assert.equal(dupTips.status, 409);
+  assert.equal(dupTips.json.error.code, 'ORDER_TIPS_ALREADY_RECORDED');
+});

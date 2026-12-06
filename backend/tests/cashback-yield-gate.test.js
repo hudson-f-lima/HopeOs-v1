@@ -145,3 +145,36 @@ test('expiração usa fallback de 30d sem ciclo médio e cliente congelado receb
   assert.equal(out.cashback_cents, '0');
   assert.equal(out.items[0].reason, 'CASHBACK_FROZEN');
 });
+
+test('regressão RT-O5-01/06: bloqueia segundo cashback na mesma comanda e chave reaproveitada em outra comanda', async () => {
+  const { scope, cli, emp, ord, store, service } = makeEnv();
+  const ord2 = randomUUID();
+  store.state.comandos.push({ id: ord2, empresa_id: emp, cliente_id: cli, status: 'fechado', total_recebido_centavos: 10000 });
+
+  await service.creditCashbackForPaidOrder(scope, {
+    order_id: ord,
+    cliente_id: cli,
+    items: [{ fullPriceCents: 10000, commissionCents: 5000 }],
+    idempotency_key: 'cb-unique-1'
+  });
+
+  await assert.rejects(
+    () => service.creditCashbackForPaidOrder(scope, {
+      order_id: ord,
+      cliente_id: cli,
+      items: [{ fullPriceCents: 10000, commissionCents: 5000 }],
+      idempotency_key: 'cb-unique-2'
+    }),
+    err => err.code === 'ORDER_CASHBACK_ALREADY_CREDITED' && err.statusCode === 409
+  );
+
+  await assert.rejects(
+    () => service.creditCashbackForPaidOrder(scope, {
+      order_id: ord2,
+      cliente_id: cli,
+      items: [{ fullPriceCents: 10000, commissionCents: 5000 }],
+      idempotency_key: 'cb-unique-1'
+    }),
+    err => err.code === 'IDEMPOTENCY_CONFLICT' && err.statusCode === 409
+  );
+});

@@ -67,6 +67,7 @@ async function entrar(b, email, esperados = []) {
   await rec.waitForSelector('#coCliente');
 
   const m390 = await rec.evaluate(() => {
+    const section = document.getElementById('comandasCheckout');
     const card = document.querySelector('#comandasCheckout .checkout-card');
     const interactive = [...document.querySelectorAll('#comandasCheckout button, #comandasCheckout input, #comandasCheckout select, #comandasCheckout summary')]
       .filter(el => {
@@ -78,6 +79,7 @@ async function entrar(b, email, esperados = []) {
     const hasTokenInput = [...document.querySelectorAll('#comandasCheckout input, #comandasCheckout label')]
       .some(n => /\btoken\b/i.test((n.textContent || '') + ' ' + (n.placeholder || '') + ' ' + (n.name || '') + ' ' + (n.id || '')));
     return {
+      sectionHeight: Math.round(section.getBoundingClientRect().height),
       checkoutHeight: Math.round(card.getBoundingClientRect().height),
       docScrollHeight: document.documentElement.scrollHeight,
       overflowX: document.documentElement.scrollWidth > window.innerWidth,
@@ -89,6 +91,7 @@ async function entrar(b, email, esperados = []) {
 
   await rec.setViewportSize({ width: 360, height: 800 });
   const m360 = await rec.evaluate(() => ({
+    sectionHeight: Math.round(document.getElementById('comandasCheckout').getBoundingClientRect().height),
     checkoutHeight: Math.round(document.querySelector('#comandasCheckout .checkout-card').getBoundingClientRect().height),
     docScrollHeight: document.documentElement.scrollHeight,
     overflowX: document.documentElement.scrollWidth > window.innerWidth

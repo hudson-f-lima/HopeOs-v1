@@ -1,14 +1,14 @@
 # Onda 05 — Ecossistema Financeiro (M11 · M14 · M15 · M16)
 
 **STATUS: DRAFT ONLY — NÃO APLICADO**
-**Base:** `origin/main@47d4dc1` · **Migration proposta:** `041` (`D-125`, aguardando autorização do Platform Owner)
+**Base:** `origin/main@fcc09f8` (pós-PR #155) · **Migration proposta:** `041` (`D-128`, renumerada de `D-125` após `D-125`–`D-127` nos PRs #151–#155; aguardando autorização do Platform Owner)
 
 > [!CAUTION]
 > Documento `DRAFT ONLY`. Nenhum arquivo foi promovido para `supabase/migrations/`, `supabase/rollback/` ou `supabase/migrations.lock`.
 
 ---
 
-## 1. Rascunho de Decisão — `D-125` (DRAFT ONLY)
+## 1. Rascunho de Decisão — `D-128` (DRAFT ONLY)
 
 - **Escopo:**
   - **M11 (Cashback Off-Peak / Yield):** `dynamic_pricing_rules` + `CashbackYieldService.js` respeitando piso de margem (`min_margin_floor_bps`), bloqueio de mensalidade para assinantes (liberado apenas `upsell_addon` e `retail_product_vip`), crédito somente após pagamento confirmado e expiração `avg_return_cycle_days + 10d` (fallback `30d`).
@@ -27,7 +27,7 @@
 ## 2. Migration Proposta — `041_ecossistema_financeiro_contas.sql` (`DRAFT ONLY`)
 
 ```sql
--- Migration 041 (D-125 DRAFT ONLY) — Ecossistema Financeiro Onda 05 (M11/M14/M15/M16)
+-- Migration 041 (D-128 DRAFT ONLY) — Ecossistema Financeiro Onda 05 (M11/M14/M15/M16)
 begin;
 
 -- M14: extensão financeira do pedido/comanda
@@ -182,7 +182,7 @@ commit;
 ## 3. Rollback Proposto — `041_down.sql` (`DRAFT ONLY`)
 
 ```sql
--- Rollback 041 (D-125 DRAFT ONLY) — reversão antes de haver dados operacionais.
+-- Rollback 041 (D-128 DRAFT ONLY) — reversão antes de haver dados operacionais.
 begin;
 
 lock table public.comandos, public.clientes, public.dynamic_pricing_rules, public.order_tips,
@@ -229,7 +229,7 @@ commit;
 ## 4. Gate SQL Proposto — `gate_041.sql` (`DRAFT ONLY`)
 
 ```sql
--- Gate 041 (D-125 DRAFT ONLY) — rollback completo ao final.
+-- Gate 041 (D-128 DRAFT ONLY) — rollback completo ao final.
 begin;
 
 insert into public.empresas(id, nome) values
@@ -340,4 +340,57 @@ rollback;
 
 ## 5. Registro do Piloto DEEP (`intelligent-compact-ui-ux`) & Validação
 
-*(Preenchido após medição comparativa no mesmo viewport, validação PostgreSQL 16 e ciclo Red/Blue Team.)*
+- **Versão / Escopo de branch:** `origin/main@fcc09f8..feat/onda05-ecossistema-financeiro` (rebaseado sobre PR #155; `DRAFT ONLY` para SQL `041` / `D-128`, sem alterações em `supabase/migrations/`, `supabase/rollback/`, `supabase/migrations.lock` ou `backend/src/engines/`).
+- **Validação SQL DRAFT (`PostgreSQL 16` em container efêmero):** `041_ecossistema_financeiro_contas.sql` + `gate_041.sql` + `041_down.sql` executados em ciclo completo (`PG16_041_CYCLE_VERIFIED`, `exit 0`), validando DDL, ledgers append-only, constraints e consulta `RLS` sob `role authenticated`.
+
+### 5.1 Comparativo Baseline (`47d4dc1` / inalterado em `fcc09f8`) vs Proposta (mesmo viewport — Playwright/Chromium headless, `recepcao@dev.local`)
+
+| Métrica | Baseline (`47d4dc1`) `390×844` | Proposta `390×844` | Delta `390×844` | Baseline (`47d4dc1`) `360×800` | Proposta `360×800` | Delta `360×800` |
+|---|---:|---:|---:|---:|---:|---:|
+| Altura `.checkout-card` (`checkoutHeight`) | `678 px` | `662 px` | `-16 px` (`-2,36%`) | `699 px` | `683 px` | `-16 px` (`-2,29%`) |
+| Altura `#comandasCheckout` (`sectionHeight`) | *(não medido isolado no baseline)* | `738 px` | — | *(não medido isolado no baseline)* | `759 px` | — |
+| Altura total da página (`docScrollHeight`) | `886 px` | `947 px` | `+61 px` (`+6,88%`) | `907 px` | `968 px` | `+61 px` (`+6,72%`) |
+| Overflow horizontal (`overflowX`) | `false` | `false` | `0` | `false` | `false` | `0` |
+| Alvos interativos visíveis | `15` | `18` | `+3` | — | — | — |
+| Alvos `< 44×44 CSS px` (`below44`) | `0` (`[]`) | `0` (`[]`) | `0` | — | — | — |
+| Presença de campo manual `Token` | `false` | `false` | `0` | — | — | — |
+
+- **Contraste sRGB WCAG AA medido (`checkout-onda05.e2e.js`, revalidado sobre `fcc09f8`):**
+  - Tema claro (`CONTRAST_LIGHT`): `#coCarteiraBox .co5-pill-ok` = `7,29:1`; `#coCarteiraBox .co5-pill-warn` = `6,84:1`; `#coGorjetaProfBox .co5-tip-prof-head strong` = `9,50:1`; `#coGorjetaProfBox .co5-pill-ok` = `7,29:1`; `#btnSimular` = `7,10:1` (mínimo `6,84:1`, todos `>= 4,5:1`).
+  - Tema escuro (`CONTRAST_DARK`): `#coCarteiraBox .co5-pill-ok` = `11,62:1`; `#coCarteiraBox .co5-pill-warn` = `12,03:1`; `#coGorjetaProfBox .co5-tip-prof-head strong` = `12,75:1`; `#coGorjetaProfBox .co5-pill-ok` = `11,62:1`; `#btnSimular` = `7,31:1` (mínimo `7,31:1`, todos `>= 4,5:1`).
+- **Calibração frente à meta de `references/spec.md`:** A meta de redução global de `50–65%` para checkout standalone não se aplica integralmente na integração ao shell legado sem perda de funcionalidades existentes; manteve-se redução local em `.checkout-card` (`-2,36%` em `390×844` e `-2,29%` em `360×800`) mesmo absorvendo carteira FIFO, crédito/fiado, cashback, gorjetas multi-profissional e reagendamento rápido por meio de `<details>` progressivos.
+- **Cobertura de cenários & separação de evidência (automatizada vs inspeção vs humana):**
+  - *E2E Chromium (`checkout-onda05.e2e.js`, `exit 0`):* checkout multi-profissional com edição inline do executor do item 1, simulação e resgate FIFO (`R$ 30,00`), crédito livre (`+R$ 15,00`), cashback off-peak com vencimento (`R$ 10,00`), gorjetas separadas com `tax_classification: tip_exempt` (Ana `R$ 10,00` + Bruno `R$ 5,00`), bloqueio visual e persistente de fiado acima do limite (`#coDeltaErro`), fiado aprovado dentro do limite (`debt_balance_cents = 8000`), guarda offline (`setOffline(true)` bloqueando confirmação), reagendamento `+15d` e matriz de permissões (`recepcao@dev.local`, `profissional@dev.local` somente leitura, `admin@dev.local` com vale bloqueado `>80%`, vale `2x` e fechamento `NFSE-2026-001` com complemento de garantia mínima).
+  - *Gates de serviço/API (`node:test`):* assinatura B2C ativa bloqueada em `off_peak_service` e elegível em `upsell_addon`/`retail_product_vip` (`cashback-yield-gate.test.js`), divisão de pagamento FIFO + residual crédito/fiado (`client-account-fifo-gate.test.js`), teto de vale 80% + confronto de garantia mínima apenas contra comissão pura + `financeiro:proprio` (`professional-account-gate.test.js`).
+  - *Limitações / observação humana não executada:* cronometragem com operadores reais em salão, navegação manual com leitores de tela nativos (VoiceOver/TalkBack) e zoom de acessibilidade OS de `200%` em dispositivo físico não foram executados neste ambiente headless.
+
+### 5.2 Scorecard DEEP (`intelligent-compact-ui-ux`)
+
+| Dimensão | Peso | Nota | Ponderada | Evidência objetiva & ressalvas |
+|---|---:|---:|---:|---|
+| `intencao` | 15% | 9,0 | 1,350 | Ações organizadas por intenção de fechamento (carteira FIFO, ajuste residual, gorjeta isenta, reagendamento `+15d`/`+21d`), atribuição inline preservada e perfis isolados (`checkout-onda05.e2e.js`). Sem cronometragem com operador humano. |
+| `cognitivo` | 20% | 8,5 | 1,700 | Extrato/lotes FIFO e formulários de vale/lote em `<details>` sob demanda; erro bloqueante `#coDeltaErro` e resumo consolidado `#coOnda05Result`; página total cresceu `+61 px` por conviver com controles legados. |
+| `espaco` | 15% | 8,0 | 1,200 | `.checkout-card` encolheu `-16 px` (`-2,36%` em `390×844`; `-2,29%` em `360×800`) com `overflowX: false`, acomodando M11/M14/M15 sem sobreposição; `docScrollHeight` aumentou `+6,88%` no shell legado. |
+| `interacao` | 20% | 9,0 | 1,800 | `18` alvos visíveis, `below44: []` (`>= 44 px`), atalho "Usar máximo", edição inline de profissional, guarda offline real e bloqueio imediato de limite de fiado verificados em E2E. |
+| `acessibilidade` | 15% | 8,5 | 1,275 | Contraste mínimo medido `6,84:1` (claro) e `7,31:1` (escuro) (`>= 4,5:1`), estados com texto/shape além de cor e alvos `>= 44 px`; leitor de tela físico e zoom 200% não testados em hardware real. |
+| `semantica` | 10% | 9,5 | 0,950 | Tokens 80–15–5 (`--o5-*` em `apps/business/css/checkout-onda05.css`) sem inflar `app.css`; separação explícita de `tip_exempt`, `free_credit`, `cashback_expiring` e `debt_ledger`; escape `escapeHtml` certificado por `test:redteam` (RT-13). |
+| `responsividade_desempenho` | 5% | 8,5 | 0,425 | `overflowX: false` em `390×844` e `360×800`, ativos modulares em `scripts/public-assets.json` e `service-worker.js` sincronizados via `compat:sync`/`compat:check`; sem benchmark dedicado de CPU throttling. |
+| **Total Ponderado** | **100%** | — | **8,70** | **Meta `>= 8,5/10` e nenhuma dimensão `< 7` (mínima `8,0`), sem bloqueio crítico de segurança/RLS/permissão/acessibilidade.** |
+
+### 5.3 Ciclo Red/Blue Team Focado no Diff Onda 05
+
+| ID | Achado (Red Team) | Correção aplicada (Blue Team) | Estado | Testes de regressão |
+|---|---|---|---|---|
+| `RT-O5-01` | Reaproveitamento de `idempotency_key` com payload/comanda distinta ou duplicação de lançamento na mesma comanda | Checagem de conflito (`409 IDEMPOTENCY_CONFLICT`) e unicidade por comanda em `CashbackYieldService`, `ClientAccountService` (`ORDER_REDEEM_ALREADY_APPLIED`, `ORDER_DELTA_ALREADY_APPLIED`) e `ProfessionalAccountService` | **FECHADO** | `regressão RT-O5-01/06: bloqueia segundo cashback na mesma comanda e chave reaproveitada em outra comanda`; `regressão RT-O5-01/02: bloqueia segundo ajuste na mesma comanda com chave nova e comanda de outra unidade`; `regressão RT-O5-01/04: bloqueia lote com período sobreposto e segunda gravação de gorjetas na mesma comanda` |
+| `RT-O5-02` | Leitura/operação de comanda de outra `unidade_id` do mesmo tenant ou injeção de `unidade_id` no body | `Onda05Repository.getOrder` exige `unidadeId` compatível (`404 ORDER_NOT_FOUND`), `financeiroOps.js` aplica `resolverEscopoUnidade(req)` e bloqueia `unidade_id`/`unidadeId` no body (`422 FORBIDDEN_FIELD`) | **FECHADO** | `regressão RT-O5-01/02: bloqueia segundo ajuste na mesma comanda com chave nova e comanda de outra unidade`; `controles negativos: fiado acima do limite bloqueia transação, campo unidade_id é proibido e escopo own bloqueia colega` |
+| `RT-O5-04` | Fechamento com sobreposição de período para o mesmo colaborador, segunda gravação de gorjetas por comanda e elevação sem `financeiro:proprio` | `ProfessionalAccountService.generateSettlementBatch` rejeita intervalo sobreposto (`409 SETTLEMENT_PERIOD_OVERLAP`), `recordOrderTips` rejeita segunda chave por comanda (`409 ORDER_TIPS_ALREADY_RECORDED`) e rotas `/contas/colaborador/*` aplicam RBAC `financeiro:proprio` | **FECHADO** | `regressão RT-O5-01/04: bloqueia lote com período sobreposto e segunda gravação de gorjetas na mesma comanda`; `RBAC e regra próprio dinheiro em /contas/colaborador/*` |
+| `RT-O5-06` | Segundo crédito de cashback na mesma comanda com outra chave e violação de piso de margem / assinante / comanda em aberto | Bloqueio `409 ORDER_CASHBACK_ALREADY_CREDITED` em `CashbackYieldService.creditCashbackForPaidOrder`, trava de piso de margem e exclusão de `off_peak_service` para assinantes | **FECHADO** | `regressão RT-O5-01/06: bloqueia segundo cashback na mesma comanda e chave reaproveitada em outra comanda`; `controle negativo: piso de margem zera cashback e comanda não paga é rejeitada` |
+| `RT-O5-07` | Medição incompleta de `#comandasCheckout` no viewport alvo, submissão offline, extrapolação de limite fiado e composição HTML em UI | Inclusão de `sectionHeight` em `checkout-onda05.e2e.js` (`390×844` e `360×800`), guarda offline (`#coOfflineAviso`), validação pré-envio de limite de crédito e `escapeHtml` em todos os templates de `contasOnda05.js` | **FECHADO** | `checkout-onda05.e2e.js` (`offline bloqueia confirmação sem gravar comanda`, `bloqueio visual de fiado acima do limite exibido em #coDeltaErro`, `PILOT_METRICS_390`/`360`) + `test:redteam` (RT-13) |
+
+### 5.4 Matriz de Comandos & Verificação (`origin/main@fcc09f8..feat/onda05-ecossistema-financeiro`)
+
+- Gates focais Onda 05 (Blue Team verificados com `exit 0`):
+  - `node --test --test-reporter=dot backend/tests/cashback-yield-gate.test.js backend/tests/client-account-fifo-gate.test.js backend/tests/professional-account-gate.test.js` (`14/14`, `exit 0`)
+  - `NODE_PATH=/tmp/pw-onda05/node_modules node backend/tests/e2e/run-all.js checkout-onda05` (`1/1 E2E verdes`, `exit 0`)
+- Bateria final executada sobre o commit final de entrega rebaseado em `origin/main@fcc09f8` (gates offline Onda 05, `finance-gate-v1`, `p0-financeiro-reconciliacao`, `onda04-5-routes-gate`, `test:ai` para `test:auth`/`test:auth-roundtrips`/`test:caixa`/`test:ganhos`/`test:periodo-seletor`/`test:disponibilidade`/`test:redteam`, `build`, `compat:check`, `test:architecture` e suíte E2E completa `80/80` nos 4 shards do CI).
+

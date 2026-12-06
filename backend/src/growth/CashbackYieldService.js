@@ -143,7 +143,7 @@ class CashbackYieldService {
 
     await repo.lockScope(tx, scope);
     const instant = new Date(now ?? this.clock()).toISOString();
-    const order = await repo.getOrder(tx, scope.empresa_id, order_id);
+    const order = await repo.getOrder(tx, scope.empresa_id, order_id, scope.unidade_id);
     if (!order) throw createAppError('ORDER_NOT_FOUND', 'Comanda não encontrada neste escopo.', 404);
     if (!['paid', 'fechado'].includes(order.status)) {
       throw createAppError('ORDER_NOT_PAID', 'Cashback só pode ser creditado após comanda paga.', 422, { status: order.status });
@@ -158,6 +158,9 @@ class CashbackYieldService {
     const ledgerKey = `cashback-yield/${idempotency_key}`;
     const [existingLedger] = await tx.ledger.rows(scope, 'client_wallet_ledger', { idempotency_key: ledgerKey });
     if (existingLedger) {
+      if (existingLedger.order_id !== order_id || existingLedger.cliente_id !== cliente_id) {
+        throw createAppError('IDEMPOTENCY_CONFLICT', 'Chave de cashback divergente.', 409);
+      }
       return {
         idempotent: true,
         cashback_cents: String(existingLedger.amount_cents),
@@ -166,6 +169,11 @@ class CashbackYieldService {
         subsidy_unidade_id: scope.unidade_id,
         ledger_entry: existingLedger
       };
+    }
+
+    const sameOrderCb = await tx.ledger.rows(scope, 'client_wallet_ledger', { order_id, tx_type: 'off_peak_cashback' });
+    if (sameOrderCb.some(r => r.idempotency_key !== ledgerKey)) {
+      throw createAppError('ORDER_CASHBACK_ALREADY_CREDITED', 'Cashback já creditado para esta comanda.', 409);
     }
 
     const rules = await repo.findActivePricingRules(tx, scope);
