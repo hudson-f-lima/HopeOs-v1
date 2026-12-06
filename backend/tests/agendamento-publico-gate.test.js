@@ -597,6 +597,27 @@ async function comServidor(appMutante, fn) {
   try { return await fn(`http://127.0.0.1:${srv.address().port}`); } finally { srv.close(); }
 }
 
+test('P19 versão da escala (disp_versao, 026) ilegível: link público falha fechado com 503 em catálogo, grade, opções e reserva; nada grava; nunca 200 vazio', async () => {
+  env.PUBLIC_BOOKING_LINKS = LINKS;
+  const proto = SupabaseRepository.prototype; const original = proto.versaoDisponibilidade;
+  const urlSlots = `/api/public/agendar/salao-alfa/slots?servicoId=${CORTE}&profissionalId=${ANA}&data=${AMANHA}`;
+  assert.strictEqual((await request('GET', urlSlots)).status, 200, 'sanidade: grade normal com a versão legível');
+  const antes = contar();
+  proto.versaoDisponibilidade = async () => { throw Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }); };
+  try {
+    for (const r of [
+      await request('GET', '/api/public/agendar/salao-alfa'),
+      await request('GET', urlSlots),
+      await request('POST', '/api/public/agendar/salao-alfa/opcoes', { body: { data: AMANHA, itens: [{ servicoId: CORTE, profissionalId: ANA }] } }),
+      await post(pedido({ whatsapp: '(21) 99999-0190', horario: '15:00' }))
+    ]) {
+      assert.deepStrictEqual([r.status, code(r)], [503, 'DISPONIBILIDADE_INDISPONIVEL'], r.raw.slice(0, 200));
+      assert.strictEqual(r.data.error.message, 'Disponibilidade temporariamente indisponível. Tente novamente.');
+    }
+  } finally { proto.versaoDisponibilidade = original; }
+  assert.deepStrictEqual(contar(), antes, 'nenhuma reserva, cliente ou evento');
+});
+
 test('NC1 controle negativo: sem o filtro de empresa nas leituras, o ataque do P12 (ids de B no slug de A) GRAVA', async () => {
   const mutante = routerMutante([['empresa_id: repo.empresaId', 'empresa_id: undefined']]);
   // Desde a D-033 a escala de A também não conhece o profissional de B (segunda barreira).
