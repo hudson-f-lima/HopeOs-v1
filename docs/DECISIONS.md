@@ -2471,3 +2471,7 @@ Pedido do Platform Owner na missão Kortex Intelligence Dashboard. Implementaç�
 - **Roteamento** — Stripe Billing usa o cliente da empresa. Stripe Connect e a interface PIX usam a conta configurada da unidade. O transporte Stripe, o PSP PIX e os mapeamentos de eventos exigem configuração e homologação antes da ativação.
 - **Processamento** — o webhook verifica assinaturas sobre os bytes originais. A inbox identifica a entrega por provedor, conta e evento. A alteração do pagamento, o lançamento de liquidação e o evento de outbox compartilham uma transação. O destino do outbox deve deduplicar pela chave estável, inclusive após falha de confirmação.
 - **Contabilidade** — a projeção da cota-parte lê itens do checkout fechado e exige atribuição comprovada à unidade. Os ledgers usam `bigint` em centavos e a carteira consome primeiro os lotes de cashback ainda válidos, em ordem de entrada, antes do crédito livre.
+
+## Proposta D-123 — Monetização SaaS B2B (DRAFT ONLY)
+
+A Onda 03 propõe catálogo, entitlements comerciais separados de RBAC, cobrança Stripe Billing e recarga da carteira por empresa, consumo pré-pago com reserva e lançamento compensatório e gestão progressiva de inadimplência. Leitura, exportação fiscal, regularização e operações financeiras em andamento permanecem disponíveis durante a suspensão. A autorização para promover a 039 e registrar seu hash está pendente. [SQL proposto](planning/sql-drafts/039_saas_b2b_monetizacao.sql) · [Rollback descartável](planning/sql-drafts/039_down.sql)

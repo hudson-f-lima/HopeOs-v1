@@ -40,11 +40,13 @@ class PaymentOrchestrator {
   // O chamador fornece escopo já autorizado e valores calculados no backend.
   async createPayment(scope, request) {
     const { empresa_id, unidade_id = null } = scope;
-    const { provider, origin_type, origin_id, requestKey } = request;
+    const { provider, origin_type, origin_id, requestKey, payment_method = null } = request;
+    const walletTopup = origin_type === 'tenant_wallet_topup';
     const amount = cents(request.amount_cents);
     const b2b = provider === 'stripe_b2b';
     if (!empresa_id || !origin_id || typeof requestKey !== 'string' || !requestKey.trim() || amount === 0n ||
-        (b2b ? (unidade_id || origin_type !== 'saas_billing') :
+        (walletTopup ? !['pix', 'card'].includes(payment_method) : payment_method !== null) ||
+        (b2b ? (unidade_id || (origin_type !== 'saas_billing' && !walletTopup)) :
           (!unidade_id || !['stripe_connect', 'pix_psp'].includes(provider) || !b2cOrigins.includes(origin_type)))) {
       throw new TypeError('Origem ou escopo de pagamento inválido');
     }
@@ -59,10 +61,13 @@ class PaymentOrchestrator {
       if (!account || (!b2b && !routing.stripe_charges_enabled)) throw new Error('Conta de recebimento indisponível');
       return tx.reserveIntent({
         empresa_id, unidade_id, provider, provider_account_id: account, origin_type, origin_id,
-        amount_cents: amount.toString(), idempotency_key: key
+        amount_cents: amount.toString(), idempotency_key: key,
+        ...(walletTopup ? { payment_method } : {})
       });
     });
-    if (cents(payment.amount_cents) !== amount) throw new Error('Conflito de idempotência do pagamento');
+    if (cents(payment.amount_cents) !== amount || (payment.payment_method ?? null) !== payment_method) {
+      throw new Error('Conflito de idempotência do pagamento');
+    }
     if (payment.provider_intent_id) return payment;
 
     // Stripe pode expirar chaves de idempotência após 24h. Uma criação antiga

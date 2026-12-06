@@ -51,7 +51,7 @@ function readEvent(source, rawBody, nowSeconds) {
 
 class WebhookInboxService {
   // endpoints é uma configuração privada por rota. Nenhuma credencial é selecionada pelo JSON recebido.
-  constructor({ store, endpoints, applyTransition, clock = Date.now }) {
+  constructor({ store, endpoints, applyTransition, planTransition, onFailure, clock = Date.now }) {
     if (!store || typeof store.transaction !== 'function' || typeof applyTransition !== 'function') {
       throw new TypeError('Webhook exige store transacional e aplicação de efeitos.');
     }
@@ -64,6 +64,8 @@ class WebhookInboxService {
       }
     }
     this.applyTransition = applyTransition;
+    this.planTransition = planTransition;
+    this.onFailure = onFailure;
     this.clock = clock;
   }
 
@@ -81,6 +83,7 @@ class WebhookInboxService {
     const payload = { provider_event_id: event.eventId, provider_intent_id: event.intentId,
       sha256: createHash('sha256').update(rawBody).digest('hex') };
 
+    let processing;
     return this.store.transaction(async tx => {
       // A consulta do store bloqueia o intento até o commit (FOR UPDATE).
       const payment = await tx.findPaymentByProvider(source.provider, source.accountId, event.intentId);
@@ -99,21 +102,32 @@ class WebhookInboxService {
       let status;
       if (payment.last_provider_event_ts != null && BigInt(event.timestamp) <= BigInt(payment.last_provider_event_ts)) {
         status = 'ignored_out_of_order';
-      } else if (!canTransition(payment.status, event.targetStatus)) {
-        status = 'ignored_transition';
       } else {
-        const financial = await this.applyTransition(tx, payment, event);
-        await tx.updatePayment({
-          ...payment,
-          status: event.targetStatus,
-          last_provider_event_ts: String(event.timestamp),
-          fee_cents: financial?.fee_cents ?? payment.fee_cents,
-          net_cents: financial?.net_cents ?? payment.net_cents
-        });
-        status = 'processed';
+        processing = { empresa_id: payment.empresa_id, event_id: eventId };
+        const plan = this.planTransition ? await this.planTransition(tx, payment, event) : [event.targetStatus];
+        if (plan === 'ignored_out_of_order') {
+          status = plan;
+        } else if (!Array.isArray(plan) || !plan.every((next, index) =>
+          canTransition(index ? plan[index - 1] : payment.status, next))) {
+          status = 'ignored_transition';
+        } else {
+          const financial = await this.applyTransition(tx, payment, event, plan);
+          await tx.updatePayment({
+            ...payment, status: plan.at(-1) ?? payment.status,
+            last_provider_event_ts: String(event.timestamp),
+            fee_cents: financial?.fee_cents ?? payment.fee_cents,
+            net_cents: financial?.net_cents ?? payment.net_cents
+          });
+          status = 'processed';
+        }
       }
       await tx.finishInbox(eventId, status, now.toISOString());
       return { status };
+    }).catch(async error => {
+      if (processing && this.onFailure) {
+        try { await this.onFailure(processing); } catch { /* Preserva a falha original e o retry. */ }
+      }
+      throw error;
     });
   }
 }

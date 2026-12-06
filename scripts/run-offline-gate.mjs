@@ -7,7 +7,10 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 export const flowGateTests = Object.freeze([
   'flow-orchestrator-gate.test.js',
   'webhook-inbox-gate.test.js',
-  'outbox-worker-gate.test.js'
+  'outbox-worker-gate.test.js',
+  'saas-entitlements-gate.test.js',
+  'saas-billing-dunning-gate.test.js',
+  'tenant-wallet-b2b-gate.test.js'
 ]);
 
 export function offlineEnv(input) {
