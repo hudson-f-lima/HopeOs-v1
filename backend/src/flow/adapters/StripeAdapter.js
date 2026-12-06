@@ -25,6 +25,7 @@ class StripeAdapter {
       return this.transport.createConnect({
         ...request,
         accountId: payment.provider_account_id,
+        ...(payment.origin_type === 'appointment_deposit' ? { paymentMethod: 'pix' } : {}),
         originType: payment.origin_type
       });
     }

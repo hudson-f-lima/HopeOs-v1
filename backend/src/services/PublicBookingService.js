@@ -653,6 +653,7 @@ function visitasFuturasIds(historico, lim) {
 async function gravar(repo, cat, ctx) {
   const { entrada, servico, profissional, duracaoMin, lim, req } = ctx;
   const agoraIso = relogio().toISOString();
+  const depositReservation = req.app?.locals.bookingDepositReservation;
 
   // Teto diário de agendamentos online do salão (disjuntor contra spam).
   // Conta só desde a meia-noite do salão (D-062), sem ler o histórico inteiro.
@@ -665,6 +666,7 @@ async function gravar(repo, cat, ctx) {
     resolvePublicBookingClient(clientes, repo.empresaId, entrada.whatsapp, entrada.nome);
   if (recusado) throw agendamentoOnlineRecusado();
   let regua = 'ok';
+  let reguaLegadaClienteId = null;
   if (ativos.length) {
     // Todos os cadastros ativos do número contam (RT-03): com dois cadastros, olhar só
     // o mais antigo deixava o outro furar o limite de futuros e a régua.
@@ -674,10 +676,12 @@ async function gravar(repo, cat, ctx) {
     // Intervalo mínimo no mesmo serviço (D-049): recusa sem dizer a data do outro horário (quem
     // digita um número não pode descobrir a agenda de quem é dono dele).
     if (violaIntervaloOnline({ empresa: cat.empresa, servicoId: ctx.servico.id, data: entrada.data, historico })) throw agendamentoOnlineRecusado();
-    regua = computeReguaFaltas(historico, {
-      alerta: cat.empresa.regua_alerta_faltas ?? 2, sinal: cat.empresa.regua_sinal_faltas ?? 3
-    }, lim.agora.data).nivel;
-    if (regua === 'exigir_sinal') throw agendamentoOnlineRecusado();
+    const limitesRegua = { alerta: cat.empresa.regua_alerta_faltas ?? 2, sinal: cat.empresa.regua_sinal_faltas ?? 3 };
+    regua = computeReguaFaltas(historico, limitesRegua, lim.agora.data).nivel;
+    if (regua === 'exigir_sinal' && !depositReservation) throw agendamentoOnlineRecusado();
+    if (depositReservation && existente && computeReguaFaltas(
+      historico.filter(a => a.cliente_id === clienteId), limitesRegua, lim.agora.data
+    ).nivel === 'exigir_sinal') reguaLegadaClienteId = clienteId;
   }
 
   const dadosAgendamento = {
@@ -704,20 +708,23 @@ async function gravar(repo, cat, ctx) {
     regua
   };
   // Conflito ou escala mudada: a mesma resposta neutra de antes (o cliente escolhe outro horário).
-  const ocupado = err => { if (err && (err.code === 'SCHEDULE_CONFLICT' || err.statusCode === 409)) throw horarioOcupado(); throw err; };
+  const ocupado = err => { if (err && (err.code === 'SCHEDULE_CONFLICT' || err.code === '23P01' || err.statusCode === 409)) throw horarioOcupado(); throw err; };
 
   let viaBanco;
   try {
-    viaBanco = await repo.criarAgendamentoPublico({
+    const booking = {
       numero: entrada.whatsapp, clienteId, existente, clienteNovo,
       agendamento: dadosAgendamento, evento: { tipo: TIPO_EVENTO, created_at: agoraIso, payload: payloadEvento }
-    });
+    };
+    viaBanco = depositReservation
+      ? await depositReservation.reserve({ empresa_id: repo.empresaId, slug: req.publicBooking.slug, booking, reguaLegadaClienteId })
+      : await repo.criarAgendamentoPublico(booking);
   } catch (err) {
     if (err?.code === 'HS422') throw agendamentoOnlineRecusado();
     ocupado(err);
   }
   if (!viaBanco) throw erroPublico('INDISPONIVEL_AGORA', 503, 'Agendamento indisponível no momento.');
-  return viaBanco.agendamento;
+  return viaBanco;
 }
 
 // Gravação atômica de visita multisserviço (031, D-115): falha fechada se a 031 não estiver no banco.
@@ -1018,13 +1025,14 @@ async function reservar(req, res, next) {
     }
     const semPreferencia = entrada.profissionalId === SEM_PREFERENCIA;
     const resposta = { cancelamentoPrazoMin: oferta.cancelamentoPrazoMin, data: entrada.data, horario: entrada.horario, servico: servico.nome, profissional: primeiroNome(profissional.nome) };
-    const agendamento = await comTrava(`${repo.empresaId}|${entrada.whatsapp}`, () => gravar(repo, cat, { entrada, servico, profissional, duracaoMin, lim, req, semPreferencia }));
+    const { agendamento, deposit } = await comTrava(`${repo.empresaId}|${entrada.whatsapp}`, () => gravar(repo, cat, { entrada, servico, profissional, duracaoMin, lim, req, semPreferencia }));
     const clienteAuth = await resolverClienteAutenticadoOpcional(req);
     if (clienteAuth) {
       await vincularAgendamentosDaSessao(repo, clienteAuth, {
         nome: entrada.nome, whatsapp: entrada.whatsapp, clienteId: agendamento.cliente_id, agendamentos: [agendamento]
       });
     }
+    if (deposit) return res.status(202).json({ ok: true, data: { ...resposta, ...deposit } });
     // Link pessoal (017): se falhar, o agendamento já existe; o cliente fica sem o link.
     let link = null;
     try {
@@ -1239,6 +1247,7 @@ async function sincronizarVinculoAposRemarcacao(repo, agendamentoAntigoId, novos
 }
 
 async function executarConfirmacao(c, origem = 'link_cliente') {
+  if (c.ag.deposit_status === 'pending') throw agendamentoMudou();
   if (!c.pode.confirmar) {
     const todosConfirmados = c.etapasAg.every(e => e.status === 'confirmado');
     throw todosConfirmados || !c.etapasAg.every(e => e.status === 'agendado') ? agendamentoMudou() : foraDoPrazo();

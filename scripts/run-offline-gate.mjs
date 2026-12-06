@@ -10,7 +10,9 @@ export const flowGateTests = Object.freeze([
   'outbox-worker-gate.test.js',
   'saas-entitlements-gate.test.js',
   'saas-billing-dunning-gate.test.js',
-  'tenant-wallet-b2b-gate.test.js'
+  'tenant-wallet-b2b-gate.test.js',
+  'noshow-governance-gate.test.js',
+  'b2c-deposit-flow-gate.test.js'
 ]);
 
 export function offlineEnv(input) {

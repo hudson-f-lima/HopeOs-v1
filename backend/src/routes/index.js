@@ -7,6 +7,7 @@ const { buildFinanceReadModel } = require('../services/FinanceReadModel');
 const { previewCheckout } = require('../engines/FinanceEngine');
 const { resolveCheckoutInput } = require('../engines/CheckoutInputResolver');
 const { validateCheckoutPayload } = require('../validators/checkout.validator');
+const { DEPOSIT_PAYMENT_CODE } = require('../flow/BookingDepositService');
 const { checkoutAnterior, revisaoFinanceira, comandoIdDoAgendamento, agendamentoDoCheckout, agendamentosDoCheckout, conflitoComandaDoAgendamento, AGENDAMENTO_COMANDA_JA_FECHADA } = require('../services/CheckoutReplay');
 const { validateCreateAgendamentoPayload, validateStatusChangePayload, validateReagendamentoPayload, validateSlotsQuery, assertTransicaoStatus, TRANSICOES } = require('../validators/agenda.validator');
 const {
@@ -1151,6 +1152,14 @@ async function validarVinculoAgendamento(req, repo) {
     const ag = await repo.getByIdScoped('agendamentos', agendamentoId);
     if (!ag) throw createAppError('AGENDAMENTO_NOT_FOUND', `Agendamento não encontrado: ${agendamentoId}`, 404, { id: agendamentoId });
     assertOwn(req, ag.profissional_id);
+    if (ag.deposit_status === 'pending') {
+      throw createAppError('CHECKOUT_SINAL_PENDENTE', 'O sinal da reserva aguarda liquidação.', 409);
+    }
+    if (ag.deposit_status === 'paid' && (
+      !req.auth.unit_ids?.includes(ag.unidade_id) || (req.auth.unit_id && req.auth.unit_id !== ag.unidade_id)
+    )) {
+      throw createAppError('UNIT_NOT_AUTHORIZED', 'Unidade fora do acesso do usuário.', 403);
+    }
     if (STATUS_JA_PAGOS.includes(ag.status) || await repo.temComandaDoAgendamento(agendamentoId)) throw conflitoComandaDoAgendamento();
     try {
       assertTransicaoStatus(ag.status, 'concluido');
@@ -1176,6 +1185,31 @@ async function validarVinculoAgendamento(req, repo) {
   return { ag: ags[0], ags };
 }
 
+function incluirSinalNoCheckout(req, vinculo, resolved, cobertura) {
+  const paid = vinculo?.ags.filter(ag => ag.deposit_status === 'paid') ?? [];
+  if (!paid.length) return null;
+  const deposits = req.app.locals.bookingDepositReservation?.deposits;
+  if (!deposits || vinculo.ags.length !== 1 || resolved.descontoCentavos !== 0 || cobertura.usos.length) {
+    throw createAppError('CHECKOUT_SINAL_REQUER_CONCILIACAO', 'O sinal exige fechamento individual pelo preço de tabela.', 409);
+  }
+  const row = paid[0];
+  const amount = Number(row.deposit_amount_required_cents);
+  if (resolved.clienteId !== row.cliente_id || !Number.isSafeInteger(amount) || amount <= 0 || !resolved.itens.some(item =>
+    item.tipo === 'servico' && item.servicoId === row.servico_id && item.profissionalId === row.profissional_id &&
+    item.precoUnitarioCentavos === row.valor_centavos
+  ) || (resolved.payments ?? []).some(payment =>
+    (payment.formaCode || payment.formaId || payment.code || payment.id) === DEPOSIT_PAYMENT_CODE
+  )) {
+    throw createAppError('CHECKOUT_SINAL_DIVERGENTE', 'Confira o serviço, o profissional e o preço da reserva antes de fechar.', 409);
+  }
+  resolved.formasPagamento = [
+    ...resolved.formasPagamento.filter(forma => forma.code !== DEPOSIT_PAYMENT_CODE),
+    { code: DEPOSIT_PAYMENT_CODE, label: 'Sinal PIX já recebido' }
+  ];
+  resolved.payments = [...(resolved.payments ?? []), { formaCode: DEPOSIT_PAYMENT_CODE, valorCentavos: amount }];
+  return { deposits, scope: { empresa_id: req.auth.empresa_id, unidade_id: row.unidade_id }, row, amount };
+}
+
 router.post('/checkout/preview', authorize('comanda:fechar'), async (req, res, next) => {
   try {
     assertOwnCheckout(req, req.body);
@@ -1184,12 +1218,17 @@ router.post('/checkout/preview', authorize('comanda:fechar'), async (req, res, n
     const payload = validateCheckoutPayload(req.body);
     const resolved = await buildServerResolvedCheckout(repo, payload);
     const cobertura = await coberturaDaComanda(req, repo, payload, resolved, vinculo);
+    const sinal = incluirSinalNoCheckout(req, vinculo, resolved, cobertura);
     const preview = previewCheckout(resolved);
     // Comparativo para o balcão: a taxa de cada forma sobre o total desta comanda.
     // Fica só na resposta do preview; o fechamento recalcula tudo e não lê este campo.
     const { custoPorForma } = require('../engines/PaymentEngine');
     const comparativoFormas = custoPorForma({ totalCentavos: preview.totals.totalRecebidoCentavos, formasPagamento: resolved.formasPagamento });
-    res.json({ ok: true, data: { ...preview, revisaoFinanceira: revisaoFinanceira(preview, cobertura), comparativoFormas, assinaturas: cobertura.itens } });
+    const sinalAplicado = sinal ? {
+      valorCentavos: sinal.amount, saldoCentavos: preview.totals.totalRecebidoCentavos - sinal.amount
+    } : undefined;
+    res.json({ ok: true, data: { ...preview, revisaoFinanceira: revisaoFinanceira(preview, cobertura),
+      comparativoFormas, assinaturas: cobertura.itens, ...(sinalAplicado ? { sinal: sinalAplicado } : {}) } });
   } catch (err) { next(err); }
 });
 
@@ -1325,15 +1364,27 @@ router.post('/checkout/close', authorize('comanda:fechar'), async (req, res, nex
     payload.data = agora.data; payload.hora = hora;
     const resolved = await buildServerResolvedCheckout(repo, payload);
     const cobertura = await coberturaDaComanda(req, repo, payload, resolved, vinculo);
+    const sinal = incluirSinalNoCheckout(req, vinculo, resolved, cobertura);
     const preview = previewCheckout(resolved);
     if (pedido.revisaoFinanceira !== undefined && pedido.revisaoFinanceira !== revisaoFinanceira(preview, cobertura)) {
       throw createAppError('CHECKOUT_REVISAO_ALTERADA', 'O cálculo da comanda mudou. Simule novamente para conferir antes de fechar.', 409);
     }
     // Com uso de plano: fechamento e usos na mesma transação (D-043). Sem: o fechamento de sempre.
     enviouRpc = true;
-    const saved = cobertura.usos.length
-      ? await repo.saveCheckoutCloseAssinatura({ payload, resolved, preview, autoria, usos: cobertura.usos })
-      : await repo.saveCheckoutClose({ payload, resolved, preview, autoria });
+    let saved;
+    if (sinal) {
+      const applied = await sinal.deposits.applyDepositAtCheckout(sinal.scope, {
+        appointmentId: sinal.row.id, orderId: payload.id, totalCents: preview.totals.totalRecebidoCentavos,
+        async fecharCheckout(tx) {
+          saved = await repo.saveCheckoutClose({ payload, resolved, preview, autoria, transactionClient: tx.client });
+        }
+      });
+      if (applied.status === 'already_applied') saved = { idempotent: true, comandoId: applied.orderId };
+    } else {
+      saved = cobertura.usos.length
+        ? await repo.saveCheckoutCloseAssinatura({ payload, resolved, preview, autoria, usos: cobertura.usos })
+        : await repo.saveCheckoutClose({ payload, resolved, preview, autoria });
+    }
 
     // A leitura inicial não é lock: a RPC pode ter encontrado outro vencedor.
     // Reler autoria/intenção antes de responder ou concluir qualquer agendamento.
