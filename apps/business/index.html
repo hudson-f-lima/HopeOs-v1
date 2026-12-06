@@ -30,6 +30,7 @@
 <link rel="stylesheet" href="css/saas-conta.css"/>
 <link rel="stylesheet" href="css/escalas-intencoes.css"/>
 <link rel="stylesheet" href="css/date-calendar.css"/>
+<link rel="stylesheet" href="css/hope-switch.css"/>
 </head>
 <body>
 
@@ -1643,14 +1644,17 @@
     </div>
     <div id="escExcForm" class="hidden">
       <button type="button" class="btn-link esc-voltar" id="btnEscExcVoltar">← Trocar o que fazer</button>
+      <label class="hope-switch-linha hidden" id="escExcAbreBox"><span><b>Salão abre neste dia</b><small class="hope-switch-estado">Desligado: o salão fica fechado</small></span>
+        <span class="hope-switch-lado"><small id="escExcAbreEstado">Fechado</small><input type="checkbox" role="switch" class="hope-switch" id="escExcAbre"/></span></label>
       <div class="field" id="escExcAlvoBox"><label for="escExcAlvo">Profissional</label><select id="escExcAlvo"></select></div>
       <input id="escExcTipo" type="hidden"/>
       <div id="escExcPeriodo" aria-label="Período da data especial"></div>
       <input id="escExcDe" type="hidden"/><input id="escExcAte" type="hidden"/>
       <div class="hidden" id="escExcDiaBox"><p class="body-sm esc-rotulo">Dia</p><div id="escExcDiaCal" aria-label="Dia do horário especial"></div><input id="escExcDia" type="hidden"/></div>
+      <label class="hope-switch-linha hidden" id="escExcDiaInteiroBox"><span><b>Fechar o dia inteiro</b><small class="hope-switch-estado">Desligado: fecha só um trecho</small></span>
+        <span class="hope-switch-lado"><small id="escExcDiaInteiroEstado">Dia inteiro</small><input type="checkbox" role="switch" class="hope-switch" id="escExcDiaInteiro" checked/></span></label>
       <div id="escExcPeriodosBox">
         <p class="body-sm esc-rotulo" id="escExcPeriodosRotulo">Horário</p>
-        <p class="body-sm text-tertiary hidden" id="escExcDicaFechar">Sem período = o dia inteiro. Com período, fecha só esse trecho.</p>
         <div id="escExcPeriodos"></div>
         <button type="button" class="btn-link" id="btnEscExcMais">+ período</button>
       </div>

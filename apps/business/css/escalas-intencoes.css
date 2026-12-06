@@ -31,15 +31,11 @@
 .esc-equipe-topo .esc-btn{min-height:48px;}
 .esc-equipe-linha{padding:6px 0;border-top:1px solid var(--border);}
 .esc-equipe-linha:first-child{border-top:0;}
-.esc-equipe-quem{display:flex;align-items:center;gap:10px;min-height:48px;cursor:pointer;}
-.esc-equipe-quem input[type="checkbox"]{width:22px;height:22px;min-height:22px;flex:none;margin:0;accent-color:var(--md-primary);}
-.esc-equipe-quem > span{display:flex;flex-direction:column;min-width:0;}
-.esc-equipe-quem b{font-size:14px;color:var(--text-primary);}
 .esc-equipe-status{font-size:12px;color:var(--text-tertiary);overflow-wrap:anywhere;}
 .esc-equipe-status.esc-ok{color:var(--success);}
 .esc-equipe-status.esc-preservado{color:var(--warning);font-weight:600;}
 .esc-equipe-linha[data-estado="ausente"] .esc-equipe-quem{cursor:not-allowed;}
-.esc-equipe-horas{padding-left:32px;}
+.esc-equipe-horas{padding:0 0 6px;}
 
 /* Lista: recesso coletivo numa linha que expande; dia passado protegido. */
 .esc-grupo{border-bottom:1px solid var(--border);}
@@ -69,3 +65,4 @@
 .esc-cal-rodape{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;}
 .esc-cal-escolha-txt{font-size:12px;color:var(--text-secondary);}
 .esc-cal-aplicar{margin-left:auto;}
+.esc-lote-alvo{border-bottom:1px solid var(--border);}

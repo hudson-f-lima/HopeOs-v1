@@ -86,9 +86,21 @@ async function fecharModal(pg) {
   await a.click('[data-esc-intencao="abrir"]'); await a.waitForSelector('#escExcDiaBox:not(.hidden)');
   // D-127: o mesmo componente na tela principal, na data especial e no dia do "abrir".
   confere('mesmo HopeDateCalendar na tela, no período e no dia', await a.locator('#escCal[data-hope-cal], #escExcPeriodo[data-hope-cal], #escExcDiaCal[data-hope-cal]').count() === 3);
+  const sw = a.locator('#escExcAbre');
+  confere('interruptor "Salão abre" ligado no abrir', await sw.getAttribute('role') === 'switch' && await sw.isChecked() && /Abre/.test(await a.textContent('#escExcAbreEstado')));
   await escolherDia(a, '#escExcDiaCal', D);
   await umPeriodo(a, '08:00', '18:00');
   await a.waitForSelector(`#escExcEquipe [data-equipe-prof="${PROF_ANA}"]`);
+  // Interruptor da equipe: horas só com ele ligado; desligar tira a pessoa do envio; teclado (Espaço) funciona.
+  const linhaB = `#escExcEquipe [data-equipe-prof="${PROF_BRUNO}"]`;
+  const horasAntes = await a.locator(`${linhaB} .esc-ini`).count();
+  await a.focus(`${linhaB} [data-equipe-marcar]`); await a.keyboard.press('Space');
+  await a.waitForSelector(`${linhaB} .esc-ini`);
+  const horasLigado = await a.locator(`${linhaB} .esc-ini`).count();
+  await a.uncheck(`${linhaB} [data-equipe-marcar]`);
+  const horasDesligado = await a.locator(`${linhaB} .esc-ini`).count();
+  confere('equipe: horas só com o interruptor ligado (teclado liga)', horasAntes === 0 && horasLigado > 0 && horasDesligado === 0
+    && await a.getAttribute(`${linhaB} [data-equipe-marcar]`, 'role') === 'switch', JSON.stringify({ horasAntes, horasLigado, horasDesligado }));
   confere('prévia ao vivo mostra quem atende', /profissional\(is\) já atendem|ninguém trabalha|nenhum profissional/.test(await a.textContent('#escExcPrevia')), (await a.textContent('#escExcPrevia')).trim());
   await a.check(`#escExcEquipe [data-equipe-prof="${PROF_ANA}"] [data-equipe-marcar]`);
   await a.waitForSelector(`#escExcEquipe [data-equipe-prof="${PROF_ANA}"] .esc-ini`);
@@ -96,6 +108,8 @@ async function fecharModal(pg) {
   await a.fill('#escExcMotivo', 'Mutirão');
   await a.click('#btnEscExcSalvar'); await a.waitForSelector('#modalEscExcecao', { state: 'hidden' });
   await a.waitForSelector('.esc-excecao');
+  const horD = (await db('disponibilidade_excecoes')).filter(e => e.data_inicio === D && e.tipo === 'horario');
+  confere('desligado não vai: só unidade e Ana em D', horD.length === 2 && !horD.some(e => e.profissional_id === PROF_BRUNO), JSON.stringify(horD.map(e => e.profissional_id)));
   // D-127: ponto semântico e faixa do dia na tela principal.
   await a.waitForSelector('#escCal [data-dia]'); await irAoMes(a, '#escCal', D);
   await a.waitForSelector(`#escCal [data-dia="${D}"][data-dot]`);
@@ -192,9 +206,15 @@ async function fecharModal(pg) {
   const antes = (await db('disponibilidade_excecoes')).filter(e => e.data_inicio === X).length;
   await fecharModal(a);
   confere('cópia não grava nada sem salvar', (await db('disponibilidade_excecoes')).filter(e => e.data_inicio === X).length === antes && antes === 1, String(antes));
-  // ---- D-127: fechar o dia inteiro pelo calendário, ponto "closed" e passado desligado ----
+  // ---- D-127: fechar pelo interruptor (sem voltar), dia inteiro, ponto "closed" e passado desligado ----
   const F = add(D, 20);
-  await abrirModal(a); await a.click('[data-esc-intencao="fechar"]'); await a.waitForSelector('#escExcPeriodo:not(.hidden)');
+  await abrirModal(a); await a.click('[data-esc-intencao="abrir"]');
+  await a.uncheck('#escExcAbre');
+  confere('virar o interruptor vira "Fechar" sem voltar', await a.isVisible('#escExcPeriodo') && await a.isHidden('#escExcDiaBox') && await a.isChecked('#escExcDiaInteiro') && await a.isHidden('#escExcPeriodosBox') && /Fechado/.test(await a.textContent('#escExcAbreEstado')));
+  await a.uncheck('#escExcDiaInteiro');
+  const trecho = await a.isVisible('#escExcPeriodosBox') && await a.locator('#escExcPeriodos .esc-periodo').count() === 1;
+  await a.check('#escExcDiaInteiro');
+  confere('"Dia inteiro" desligado mostra o trecho; ligado esconde e limpa', trecho && await a.isHidden('#escExcPeriodosBox') && await a.locator('#escExcPeriodos .esc-periodo').count() === 0);
   await a.click('#escExcPeriodo [data-atalho="custom"]');
   const ontemE = add(hoje, -1);
   const ontemOff = await a.evaluate(d => { const x = document.querySelector(`#escExcPeriodo [data-dia="${d}"]`); return x ? x.disabled : 'fora'; }, ontemE);
