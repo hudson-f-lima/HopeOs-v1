@@ -1,4 +1,4 @@
--- DRAFT ONLY — rollback D-123, somente em banco descartável.
+-- Rollback 039 (D-123), somente em banco descartável.
 begin;
 lock table public.payment_intents, public.saas_plans, public.tenant_subscriptions, public.tenant_feature_flags,
   public.tenant_wallets, public.tenant_credit_reservations, public.tenant_credit_topups,

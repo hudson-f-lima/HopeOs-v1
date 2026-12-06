@@ -1,4 +1,4 @@
--- DRAFT ONLY — D-123, aguardando autorização do Platform Owner.
+-- Migration 039 — Monetização SaaS B2B (D-123).
 -- Base obrigatória: 038_flow_outbox_foundation.sql, incluindo D-013 e outbox.
 begin;
 
