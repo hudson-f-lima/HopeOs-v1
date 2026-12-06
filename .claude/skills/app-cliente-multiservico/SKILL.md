@@ -5,7 +5,9 @@ description: Implementação, segurança e testes de ponta a ponta do App Client
 
 # App Cliente & Múltiplos Serviços — HOPE OS / KortexOS
 
-Referências canônicas: `docs/planning/APP_CLIENTE_MULTISERVICO_DRAFT.md` (decisões 1–3 aprovadas), `docs/planning/APP_CLIENTE_ARQUITETURA.md` (D-111), `D-114` (identidade visual editorial) e skills `agendamento-inteligente`, `migration-segura`, `red-team` e `steward`.
+Aplique AGENTS.md para boot, Git, orçamento, QA e saída. Preserve abaixo as regras específicas desta skill.
+
+Referências canônicas: `docs/planning/APP_CLIENTE_MULTISERVICO_DRAFT.md` (decisões 1–3 aprovadas), `docs/planning/APP_CLIENTE_ARQUITETURA.md` (D-111), `D-114` (identidade visual editorial).
 
 ## 1. Regras invioláveis da superfície pública (`apps/client/` + `/api/public/*`)
 1. **Fonte única de cálculo:** toda disponibilidade, combinação de etapas, duração, preço (override > serviço) e validação sai de `backend/src/engines/AtendimentoEngine.js` (`combinar`, `validarEtapas`, `livresDoProfissional`). Proibido recalcular no front ou criar motor paralelo.
@@ -31,7 +33,7 @@ Referências canônicas: `docs/planning/APP_CLIENTE_MULTISERVICO_DRAFT.md` (deci
    - Web Push dispara **1 lembrete por visita** (`"Corte + Barba"`).
 
 ## 2. Armadilhas já pagas em `apps/client/` (nunca quebrar)
-- **Fontes autorais:** editar apenas `apps/client/` e `packages/shared/`, nunca a raiz pública diretamente. Após editar, rodar `npm run compat:sync` e `npm run compat:check` (D-112). Se criar arquivo novo em `apps/client/`, registrar em `scripts/public-assets.json`.
+- **Publicação Cliente:** siga o fluxo de fontes e espelhos de AGENTS.md (D-112).
 - **CSP e LGPD (`RT-11`):** manter `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; ...">` sem `unsafe-inline`, sem `unsafe-eval`, sem Google Fonts e sem `url(http...)` no CSS.
 - **Termos obrigatórios do aviso curto (`RT-11` em `redteam-gate.test.js`):** o bloco `<details class="privacidade">` em `apps/client/agendar.html` deve conter literalmente os 7 termos: `controlador`, `finalidade`, `base legal`, `execução`, `guardados`, `direitos`, `operador`.
 - **Seletores de E2E existentes:**

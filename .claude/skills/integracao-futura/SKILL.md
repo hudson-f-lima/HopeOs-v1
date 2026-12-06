@@ -5,13 +5,15 @@ description: Deixar ENCAMINHADA (sem implementar) uma funcionalidade do HOPE OS 
 
 # Integração futura — HOPE OS / KortexOS
 
+Aplique AGENTS.md para boot, Git, orçamento, QA e saída. Preserve abaixo as regras específicas desta skill.
+
 Registro único: `docs/planning/INTEGRACOES_FUTURAS.md`. Não crie um documento por integração.
 
 ## 1. O que "encaminhar" significa
 Escrever o que permite decidir e depois implementar sem redescobrir nada. **Não** significa código pela metade:
 - sem interface vazia, adaptador "stub" ou rota que responde 501;
 - sem variável de ambiente nova sem uso;
-- sem tabela "para o futuro" (migration 031+ exige autorização e executa em produção no merge).
+- sem tabela "para o futuro" (migration nova exige autorização e executa em produção no merge).
 
 Código que ninguém chama apodrece e passa falsa impressão de que a integração existe.
 
@@ -31,7 +33,6 @@ Código que ninguém chama apodrece e passa falsa impressão de que a integraç�
 - Chave do fornecedor só em variável do Render. Nunca na PWA, no repositório ou no chat.
 - Nasce desligada: sem a variável, 404 (padrão do agendamento online, `PUBLIC_BOOKING_LINKS`).
 - Dado pessoal novo (consentimento, cartão, documento) exige aviso de privacidade e base legal.
-- Ledger imutável: correção é lançamento inverso, nunca edição.
 
 ## 4. Enquanto a integração não vem: mitigar sem fornecedor
 Procure a saída manual que entrega parte do valor hoje e documente o limite:

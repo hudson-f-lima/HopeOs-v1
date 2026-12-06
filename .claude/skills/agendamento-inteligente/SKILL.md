@@ -5,7 +5,9 @@ description: Regras e pontos de extensão do atendimento com vários serviços d
 
 # Agendamento inteligente — HOPE OS
 
-Decisão: `docs/DECISIONS.md` D-040. Análise: `docs/planning/AGENDAMENTO_INTELIGENTE_ANALISE.md`. Siga também a skill `steward`.
+Aplique AGENTS.md para boot, Git, orçamento, QA e saída. Preserve abaixo as regras específicas desta skill.
+
+Decisão: `docs/DECISIONS.md` D-040. Análise: `docs/planning/AGENDAMENTO_INTELIGENTE_ANALISE.md`.
 
 ## Onde está cada coisa
 | O quê | Arquivo |
@@ -28,5 +30,5 @@ Decisão: `docs/DECISIONS.md` D-040. Análise: `docs/planning/AGENDAMENTO_INTELI
 
 ## Como estender
 - Regra nova de combinação: escreva primeiro o cenário em `atendimento-gate.test.js` com espaços livres dados (teste puro), veja falhar, depois mude o motor.
-- Mudança na função do banco exige migration nova autorizada (a 019 não se edita), gate SQL e teste de concorrência.
+- Mudança na função do banco exige migration nova (a 019 não se edita), gate SQL e teste de concorrência.
 - Link do cliente e série recorrente ainda trabalham com um serviço: reutilize `combinar` e `validarEtapas`, não duplique a lógica.

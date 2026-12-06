@@ -5,7 +5,9 @@ description: Triar e ordenar as tarefas em aberto do HOPE OS / KortexOS e levar 
 
 # Fechar pendências — HOPE OS / KortexOS
 
-Siga também `steward`. Para implementar, use `completar-lacuna` (sem migration) ou `integracao-futura` (com fornecedor, custo ou migration).
+Aplique AGENTS.md para boot, Git, orçamento, QA e saída. Preserve abaixo as regras específicas desta skill.
+
+A triagem seleciona uma tarefa de implementação posterior conforme AGENTS.md.
 
 ## 1. Levantar o que está aberto (fatos, não memória)
 - `docs/PROJECT_STATE.md`: as linhas "pendente" e as decisões recentes.
@@ -18,7 +20,7 @@ Siga também `steward`. Para implementar, use `completar-lacuna` (sem migration)
 |---|---|---|
 | LIVRE | Só código, testes ou docs. Sem coluna nova, sem fornecedor, sem produção | Pode começar |
 | AUTORIZAÇÃO | Lê ou muda produção (SQL, deploy, Render, dados reais) | Pergunta objetiva ao Platform Owner. Não executar |
-| MIGRATION | Coluna, tabela, RPC ou trigger novos (031+) | `integracao-futura` + pergunta. Não criar o arquivo |
+| MIGRATION | Coluna, tabela, RPC ou trigger novos (migration nova) | `integracao-futura` + pergunta. Não criar o arquivo |
 | BLOQUEADO | Decisão do dono adia (ex.: D-073 até V1.5) ou há P0 aberto | Só registrar |
 | DESCONHECIDO | Falta evidência para classificar | Investigar antes de prometer |
 
@@ -31,11 +33,6 @@ Siga também `steward`. Para implementar, use `completar-lacuna` (sem migration)
 
 Uma prioridade por vez. Se duas são LIVRES e independentes, podem ir em PRs separados. Não junte as duas no mesmo PR.
 
-## 4. Um PR por decisão
-- Ramo novo a partir de `origin/main`, nunca do ramo de outro PR aberto: `git checkout -B <ramo> origin/main`. Use o ramo de trabalho da sessão como prefixo.
-- **Número D-xxx:** pegue o maior em `DECISIONS.md` **e** nos PRs abertos (`grep -h "^## D-" ` em cada ramo) e some 1. PRs paralelos não podem repetir número.
-- Commit com os trailers do lembrete da sessão. PR **rascunho**. Corpo sem identificador de modelo. Assine a atividade do PR.
-
 ## 5. Pontos de conflito entre PRs paralelos (já pagos)
 | Arquivo | Como evitar |
 |---|---|
@@ -47,18 +44,8 @@ Uma prioridade por vez. Se duas são LIVRES e independentes, podem ir em PRs sep
 
 Resolva com merge da main no ramo, nunca com rebase ou force-push em ramo de outra pessoa. Depois de resolver, rode os três gates.
 
-## 6. Gates antes de cada push
-```
-npm test
-npm run test:e2e
-```
-O gate raiz isola o ambiente e inclui a trava de migrations. Use `TESTING.md` para os gates SQL e tenant; nunca apontar integração para produção. Pare apenas servidores desta tarefa pelo PID; não use `pkill -f` global.
+## QA
+Selecione o gate do domínio conforme AGENTS.md e TESTING.md; preserve os gates de integração requeridos para o escopo.
 
-## 7. Nunca sem ordem explícita
-- Merge na `main`. Ele publica Render, Pages e migrations em produção (D-010).
-- SQL, leitura de dados reais ou mudança no Render/Supabase de produção.
-- Fechar PR de outra pessoa (recomende; não feche).
-- Gravar senha, chave ou dado pessoal em arquivo, commit ou PR.
-
-## 8. Entrega ao dono
-Use o formato: problema, impacto, diagnóstico, ação feita (com prova: gates, controle negativo), o que ficou de fora e por quê, e a decisão que só ele toma. Para cada PR diga se o CI está verde ou vermelho. "Pronto para produção" só com uso real.
+## Integração
+Não feche PR alheio sem autorização. Para cada PR, registre o CI e os bloqueios no contrato de AGENTS.md.

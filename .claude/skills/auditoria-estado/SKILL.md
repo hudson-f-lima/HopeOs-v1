@@ -5,6 +5,8 @@ description: Auditoria de estado do HOPE OS / KortexOS (código, banco de produ�
 
 # Auditoria de estado + benchmark — HOPE OS / KortexOS
 
+Aplique AGENTS.md para boot, Git, orçamento, QA e saída. Preserve abaixo as regras específicas desta skill.
+
 Modelos prontos: `docs/audit/AUDITORIA_E_BENCHMARK_2026-11.md` e `AUDITORIA_E_BENCHMARK_2026-11-10.md` (2ª rodada: o que mudou, o que foi completado, o que foi encaminhado). Uma auditoria nova é um arquivo novo com data, não uma edição do anterior.
 
 ## 1. Fatos antes de opinião (só leitura)
@@ -51,7 +53,7 @@ Diferencie fato, inferência e hipótese.
 ## 4. "Completar o software": o que pode e o que não pode
 - **Pode, sem perguntar:** correção de segurança ou integridade com teste e controle negativo; feature sem migration e sem fornecedor que ataque uma lacuna do relatório. Exemplo: lembrete via wa.me (D-011). Registrar como D-xxx.
 - **Não pode:**
-  - migration 031+ (o merge na `main` executa SQL em produção, D-010; o CI reprova sem linha no `supabase/migrations.lock`);
+  - migration nova (o merge na `main` executa SQL em produção, D-010; o CI reprova sem linha no `supabase/migrations.lock`);
   - Onda C (gateway, sinal, clube);
   - fornecedor pago;
   - reativar ou pagar infraestrutura.
@@ -63,5 +65,5 @@ Diferencie fato, inferência e hipótese.
 - Auditoria repetida em poucos dias rende pouco: diga isso no veredito e recomende uso real em vez de mais benchmark.
 
 ## 5. Fechamento
-- Atualizar `docs/PROJECT_STATE.md` (gates, bloqueadores), `docs/DECISIONS.md`, `CHANGELOG.md` e `docs/API_CONTRACT.md` se houver rota nova.
-- Entregar: veredito em 3 linhas, o que foi corrigido com prova, as 3 prioridades seguintes e o que depende do dono.
+- Registre mudanças da frente no estado canônico; decisões somente autorizadas e contrato HTTP somente se afetado, conforme AGENTS.md.
+- Entregar: o contrato de AGENTS.md, incluindo evidências e prioridades da auditoria no PR.

@@ -5,11 +5,13 @@ description: Avaliar uma proposta externa (prompt de outra IA, spec, "master pro
 
 # Avaliar proposta externa — HOPE OS / KortexOS
 
+Aplique AGENTS.md para boot, Git, orçamento, QA e saída. Preserve abaixo as regras específicas desta skill.
+
 Propostas externas chegam escritas para um sistema que não é este (outra stack, schema do zero, nomes em inglês). O trabalho é traduzir para o que existe, não reescrever o que existe.
 
 ## 1. Ler antes de opinar
-1. `docs/PROJECT_STATE.md` (está no ar? há P0? o que está bloqueado?), `docs/DECISIONS.md`, ADRs citadas.
-2. Para cada afirmação da proposta, procure no código (`rg` em `backend/src`, `supabase/migrations`, `apps/`, `packages/shared/`). Nunca classifique sem olhar. A raiz pública é projeção gerada, não fonte autoral (D-112).
+1. Via índices, leia somente a frente ativa e os IDs de decisão/ADRs citados. Use rg -n e trechos de até 80 linhas.
+2. Para cada afirmação da proposta, localize o domínio pelo inventário e pesquise apenas os arquivos correspondentes. Nunca classifique sem olhar. A raiz pública é projeção gerada, não fonte autoral (D-112).
 
 ## 2. Dicionário proposta → HOPE OS
 | Termo comum nas propostas | Aqui |
@@ -39,4 +41,4 @@ Tabela com: item | situação real (arquivo/função) | `REAL`/`PARCIAL`/`AUSENT
 ## 5. Entregar
 - Documento em `docs/planning/<NOME>_ANALISE.md` (SQL só como `DRAFT ONLY`), indexado em `docs/INDEX.md`.
 - Plano em ondas: **0 = o que bloqueia produção hoje**, depois sem migration, depois com migration (pedir autorização), por fim fornecedores externos. Cada onda com critério de aceite verificável.
-- Lista curta de decisões do Platform Owner. Não implementar feature nova nem migration 031+ sem essa decisão (a próxima migration física seria a 031; 001–030 já existem).
+- Lista curta de decisões do Platform Owner. Não implementar feature nova nem migration nova sem essa decisão (confira a numeração vigente no contrato do lock).

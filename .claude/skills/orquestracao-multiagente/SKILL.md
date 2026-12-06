@@ -5,7 +5,9 @@ description: Protocolo do Motor Multiagente Assíncrono (plan -> exec_t1/t2/t3 -
 
 # Orquestração Multiagente Assíncrona — HOPE OS / KortexOS
 
-Alinhada às regras de **Delegação eficiente de tarefas** (`AGENTS.md`, `CLAUDE.md`) e à política de zero PII (`docs/SECURITY_PII_POLICY.md`).
+Aplique AGENTS.md para boot, Git, orçamento, QA e saída. Preserve abaixo as regras específicas desta skill.
+
+Alinhada às regras de **Delegação eficiente de tarefas** (`AGENTS.md`) e à política de zero PII (`docs/SECURITY_PII_POLICY.md`).
 
 ## 1. Quando usar (e quando NÃO usar)
 - **Usar:** entregas com 3+ frentes independentes ou separáveis por risco/camada (ex.: Grupo A — `031` Múltiplos Serviços no App Cliente e `032` Base de Clientes LGPD + Higiene P2), onde paralelizar pesquisa/validação/testes reduz tempo sem gerar conflito de arquivo.
@@ -57,7 +59,7 @@ Recebe `meta`, `plan` e `results` (`{ "<id>": <output> | {"error":"...","attempt
 
 ## 3. DAGs de referência para o Grupo A (executar somente após autorização das migrations)
 
-### DAG · Onda 031 (Múltiplos Serviços no App Cliente — usar junto com `migration-segura` e `app-cliente-multiservico`)
+### DAG · Onda 031 (Múltiplos Serviços no App Cliente — referência histórica; selecionar apenas uma skill na tarefa)
 | Step | Paralelo | Tarefa | Tier | Escopo exclusivo de arquivos |
 |---|---|---|---|---|
 | 1 | `t1a` | Levantar contratos atuais de `AtendimentoEngine`, `publicBooking.js` e `agendar.js` | `tier_1` | Somente leitura |
@@ -66,7 +68,7 @@ Recebe `meta`, `plan` e `results` (`{ "<id>": <output> | {"error":"...","attempt
 | 2 | `t2b` | Espelhar RPCs da `031` em `memoryBackend.js` + `SupabaseRepository.js` + rotas `publicBooking.js` | `tier_3` | `backend/src/` (`deps: [t1a]`) |
 | 3 | `t3a` | Implementar carrinho (1..4) e grupo em `apps/client/` preservando D-114 e CSP | `tier_2` | `apps/client/` (`deps: [t2b]`) |
 | 3 | `t3b` | Escrever gates offline + Red Team (7 cenários) + E2E `agendar-multiservico.e2e.js` | `tier_2` | `backend/tests/` (`deps: [t2b]`) |
-| 4 | `t4` | Consolidador: `npm run compat:sync`, atualizar `migrations.lock`, `DECISIONS.md`, `PROJECT_STATE.md`, `ROTAS.md`, rodar `npm test` + SQL + E2E | `tier_3` | Arquivos compartilhados (`deps: [t2a, t3a, t3b]`) |
+| 4 | `t4` | Consolidador: `npm run compat:sync`, atualizar `migrations.lock`, `DECISIONS.md`, `PROJECT_STATE.md`, `ROTAS.md`, selecionar gates de integração em TESTING.md | `tier_3` | Arquivos compartilhados (`deps: [t2a, t3a, t3b]`) |
 
 ### DAG · Onda 032 (Base de Clientes LGPD/Aniversário + Higiene P2)
 | Step | Paralelo | Tarefa | Tier | Escopo exclusivo de arquivos |
@@ -79,7 +81,6 @@ Recebe `meta`, `plan` e `results` (`{ "<id>": <output> | {"error":"...","attempt
 | 4 | `t4` | Consolidador: `compat:sync`, `migrations.lock`, docs canônicos e validação completa | `tier_3` | Arquivos compartilhados (`deps: [t2a, t3a, t3b]`) |
 
 ## 4. Invariantes do HOPE OS que o orquestrador nunca relaxa
-- **Nenhuma migration `031+` sem autorização explícita do Platform Owner registrada em `docs/DECISIONS.md`.**
-- **Nenhuma afirmação de economia de tokens/custo sem medição real** (`AGENTS.md`).
+- **Nenhuma migration nova sem autorização explícita do Platform Owner registrada em `docs/DECISIONS.md`.**
 - **Todo achado classificado** (`REAL`, `PARCIAL`, `MOCKADO`, `HARDCODED`, `CRÍTICO`, `BLOQUEADO`, `DESCONHECIDO`, `OBSOLETO`, `CONTRADITÓRIO`).
 - **Consolidar sempre com formato obrigatório** (`FILES_CHANGED`, `BLOCKERS_REMAINING`, `VEREDITO`).

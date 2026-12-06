@@ -5,7 +5,9 @@ description: Implementar de ponta a ponta uma lacuna do HOPE OS / KortexOS que N
 
 # Completar lacuna — HOPE OS / KortexOS
 
-Modelo pronto: D-016 (`backend/src/engines/insights/ganhos.js`, `backend/src/routes/relatorios.js`, `backend/tests/ganhos-gate.test.js`, `apps/business/js/ui/ganhos.js`, `backend/tests/e2e/ganhos.e2e.js`). Siga também a skill `steward`.
+Aplique AGENTS.md para boot, Git, orçamento, QA e saída. Preserve abaixo as regras específicas desta skill.
+
+Modelo pronto: D-016 (`backend/src/engines/insights/ganhos.js`, `backend/src/routes/relatorios.js`, `backend/tests/ganhos-gate.test.js`, `apps/business/js/ui/ganhos.js`, `backend/tests/e2e/ganhos.e2e.js`).
 
 ## 1. Triagem: cabe aqui?
 | A lacuna precisa de… | Então |
@@ -15,7 +17,7 @@ Modelo pronto: D-016 (`backend/src/engines/insights/ganhos.js`, `backend/src/rou
 | Gravar dinheiro, comissão, estoque ou agenda fora das RPCs existentes | **Não cabe** |
 | Só ler o que já está gravado, ou corrigir comportamento | Cabe |
 
-Antes de escrever, confirme que não existe: `rg` pelo termo em `backend/src apps packages/shared`. Uma "lacuna" do benchmark muitas vezes já está feita com outro nome.
+Antes de escrever, confirme a lacuna com rg -n nos arquivos do domínio identificados pelo inventário. Uma "lacuna" do benchmark muitas vezes já está feita com outro nome.
 
 ## 2. Ordem de construção
 1. **Motor puro** em `backend/src/engines/` (sem I/O, centavos inteiros). Estorno entra no dia/mês DO estorno, nunca no da comanda.
@@ -44,12 +46,8 @@ Antes de escrever, confirme que não existe: `rg` pelo termo em `backend/src app
 | Tela nova gera 403 para outro papel | Capture respostas ≥ 400 no E2E (skill `usabilidade-pwa`) |
 | CSV abre quebrado no Excel | Use `toCsv`/`centsToDecimal`/`baixarArquivo` de `apps/business/js/utils.js` (BOM, `;`, vírgula decimal, proteção contra fórmula) |
 
-## 5. Validação antes do push
-```
-npm test
-npm run test:e2e
-```
-Ambos verdes; o primeiro inclui a trava de migrations. SQL e integração tenant seguem os ambientes e limites de `TESTING.md`. `git status` não pode mostrar arquivo em `supabase/migrations/`.
+## QA
+Selecione o gate do domínio conforme AGENTS.md e TESTING.md; preserve os gates de integração requeridos para o escopo.
 
-## 6. Entrega
-O que foi feito com prova; o que ficou de fora e por quê; o que depende do dono. Não declarar "produção aprovada": gates locais não são uso real.
+## Entrega
+Use o contrato de AGENTS.md e registre a prova no PR.
