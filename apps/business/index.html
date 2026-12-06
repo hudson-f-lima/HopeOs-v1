@@ -31,6 +31,7 @@
 <link rel="stylesheet" href="css/escalas-intencoes.css"/>
 <link rel="stylesheet" href="css/date-calendar.css"/>
 <link rel="stylesheet" href="css/hope-switch.css"/>
+<link rel="stylesheet" href="css/checkout-onda05.css"/>
 </head>
 <body>
 
@@ -242,6 +243,7 @@
           <p id="coVinculo" class="co-vinculo-pill hidden" role="status"></p>
         </div>
       </div>
+      <div id="coOfflineAviso" class="co5-offline-banner hidden" role="alert">Sem conexão: confirmação de comanda bloqueada até reconectar.</div>
 
       <div class="checkout-grid">
         <div class="card checkout-card co-card-compact">
@@ -258,6 +260,7 @@
               </div>
             </div>
             <div id="coGrupoAgendamentos" class="co-grupo hidden" role="group" aria-label="Horários do cliente no dia"></div>
+            <section id="coCarteiraBox" class="co5-wallet hidden" aria-label="Conta corrente do cliente"></section>
           </div>
 
           <!-- Zona 2: Consumo unificado (Mais vendidos + Adição compacta + Itens) -->
@@ -332,6 +335,7 @@
                   </div>
                 </div>
               </div>
+              <div id="coGorjetaProfBox" class="co5-tip-prof hidden" aria-label="Gorjeta por profissional"></div>
 
               <div class="split-toggle-row co-split-inline">
                 <span class="split-toggle-label">Dividir pagamento</span>
@@ -347,6 +351,21 @@
               <button id="addSplitRowBtn" class="split-add-btn" type="button">+ Adicionar forma</button>
               <p class="body-sm text-tertiary co-split-dica" id="splitDica" role="status"></p>
             </div>
+
+            <details id="coDeltaDetails" class="co5-disclosure">
+              <summary>Recebimento, saldo residual e crédito/fiado</summary>
+              <div id="coDeltaBox" class="co5-delta-box">
+                <div class="field co-field">
+                  <label for="coValorRecebido">Valor efetivo recebido (opc. para gerar +crédito ou -fiado)</label>
+                  <input id="coValorRecebido" type="text" inputmode="numeric" autocomplete="off" data-mask="currency" data-mask-optional="true" class="input-light" value="R$ 0,00"/>
+                </div>
+                <div class="co5-delta-summary">
+                  <div class="row"><span>Saldo residual da comanda</span><b id="coSaldoResidual">R$ 0,00</b></div>
+                  <div class="row"><span>Diferença (delta)</span><span id="coDeltaPreview" class="co5-pill co5-pill-neutral">Pagamento exato (sem ajuste)</span></div>
+                </div>
+                <p id="coDeltaErro" class="co5-status-msg co5-status-err hidden" role="alert"></p>
+              </div>
+            </details>
           </div>
 
           <!-- Zona 4: Barra de ação persistente com total vivo -->
@@ -406,6 +425,12 @@
             <div class="row"><span>Movimentos de caixa</span><b id="resCaixa">—</b></div>
             <p id="resVinculoAgenda" role="status"></p>
             <button type="button" id="btnRepararVinculo" class="btn btn-secondary hidden">Tentar concluir o agendamento</button>
+            <div id="coOnda05Result" class="co5-result hidden"></div>
+            <div id="coQuickRebook" class="co5-quick-rebook hidden" role="group" aria-label="Reagendamento rápido de manutenção">
+              <button type="button" class="btn btn-secondary" id="btnReagendar15d">Reagendar +15d</button>
+              <button type="button" class="btn btn-secondary" id="btnReagendar21d">Reagendar +21d</button>
+              <p id="coQuickRebookMsg" class="body-sm" role="status"></p>
+            </div>
           </div>
 
           <div class="card checkout-result hidden" id="rebookingCard">
@@ -640,6 +665,7 @@
           <button class="btn btn-primary" type="submit" id="btnGanhosPagar">Registrar</button>
           <p class="body-sm" id="ganhosPagarMsg" role="status" style="margin:6px 0 0;"></p>
         </form>
+        <section id="ganhosContaOnda05" class="co5-panel hidden" aria-label="Conta corrente do colaborador"></section>
       </div>
       </div>
     </section>

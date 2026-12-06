@@ -3,7 +3,7 @@
 // Saldo a pagar e lançamentos (D-017): gestão registra pagamento, vale e estorno;
 // cada lançamento é imutável. O profissional só consulta.
 import { api } from '../api.js';
-import { state, sessionRoleIn, sessionPode } from '../state.js';
+import { state, stateBus, sessionRoleIn, sessionPode } from '../state.js';
 import { escapeHtml, centsToBRL, todayStr, genIdempotencyKey, confirmAction } from '../utils.js';
 import { readCents, resetMasked } from '../components/number-mask.js';
 import { atualizarMetas, atualizarRanking, initMetas } from './metas.js';
@@ -49,6 +49,9 @@ async function atualizarSaldo(profissionalId) {
     const qs = profissionalId ? `?profissionalId=${encodeURIComponent(profissionalId)}` : '';
     renderSaldo(await api(`/comissoes/pagamentos${qs}`));
     if (sessionPode('comissoes:pagar')) el('ganhosPagarForm').classList.remove('hidden');
+    stateBus.dispatchEvent(new CustomEvent('ganhos:profissional-carregado', {
+      detail: { profissionalId: profissionalId || null, mes: el('ganhosMes')?.value || null }
+    }));
   } catch (err) {
     el('ganhosSaldo').innerHTML = `<p class="body-sm" style="color:var(--md-error)">${escapeHtml(err.message)}</p>`;
   }
@@ -107,6 +110,7 @@ export async function atualizarGanhos() {
       el('ganhosSaldo').innerHTML = '';
       el('ganhosPagarForm').classList.add('hidden');
       el('metasBloco').classList.add('hidden');
+      stateBus.dispatchEvent(new CustomEvent('ganhos:profissional-carregado', { detail: { profissionalId: null, mes } }));
       if (sessionPode('ranking:ver')) await atualizarRanking(mes);
       return;
     }

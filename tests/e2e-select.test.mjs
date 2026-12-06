@@ -52,14 +52,14 @@ test('core e caminho executável sem mapeamento prevalecem sobre smoke e mapeame
     'backend/src/services/NaoMapeado.js', 'novo/desconhecido.js']) {
     const result = selectImpact(cases, ['docs/notes.md', 'apps/client/js/agendar.js', file]);
     assert.equal(result.mode, 'full', file);
-    assert.equal(result.cases.length, 79);
+    assert.equal(result.cases.length, 80);
   }
 });
 
-test('os quatro shards cobrem 79 suites únicas e preservam o filtro manual legado', () => {
+test('os quatro shards cobrem 80 suites únicas e preservam o filtro manual legado', () => {
   const shards = [1, 2, 3, 4].flatMap(i => names(selectCases({ cases, args: [`--shard=${i}/4`], env: { E2E_MODE: 'full' } })));
-  assert.equal(shards.length, 79);
-  assert.equal(new Set(shards).size, 79);
+  assert.equal(shards.length, 80);
+  assert.equal(new Set(shards).size, 80);
   assert.deepEqual(shards.sort(), names({ cases }));
   assert.deepEqual(names(selectCases({ cases, args: ['login'], env: {} })), ['login']);
   assert.equal(selectCases({ cases, args: ['--shard=5/4'], env: {} }), null);

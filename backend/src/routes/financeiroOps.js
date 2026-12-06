@@ -8,12 +8,14 @@ const { env } = require('../config/env');
 const clock = require('../config/clock');
 const { agoraNoFuso } = require('../engines/SlotEngine');
 const { SupabaseRepository } = require('../repositories/SupabaseRepository');
+const onda05Repo = require('../repositories/Onda05Repository');
+const { validateUUID } = require('../validators/cadastros.validator');
 const { computeSaldoComissao } = require('../engines/ComissaoPagamentos');
 const { buildFechamentoCaixa, aplicarAjustesCaixa } = require('../engines/CaixaEngine');
 
 const router = express.Router();
 const VALOR_MAX_CENTAVOS = 100000000; // R$ 1.000.000,00 por lançamento
-const CAMPOS_PROIBIDOS = ['empresa_id', 'empresaId', 'actor_id', 'actorId', 'created_at', 'id'];
+const CAMPOS_PROIBIDOS = ['empresa_id', 'empresaId', 'unidade_id', 'unidadeId', 'actor_id', 'actorId', 'created_at', 'id'];
 
 const hoje = () => agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data;
 const invalido = (campo, msg) => createAppError('INVALID_FIELD', msg, 422, { field: campo });
@@ -219,6 +221,296 @@ router.post('/caixa/fechamentos', authorize('caixa:fechar'), async (req, res, ne
       idempotency_key: key, actor_id: req.auth.actor_id
     }, igual);
     res.status(repetido ? 200 : 201).json({ ok: true, data: { ...saida(linha), idempotente: repetido } });
+  } catch (err) { next(err); }
+});
+
+// ---------- Onda 05: Ecossistema Financeiro (M11 / M14 / M15 / M16) ----------
+function getOnda05(req) {
+  const svc = req.app && req.app.locals && req.app.locals.onda05;
+  if (!svc) throw createAppError('ONDA05_UNAVAILABLE', 'Serviço de contas financeiras indisponível.', 503);
+  return svc;
+}
+
+function resolverEscopoUnidade(req) {
+  const empresaId = req.auth && req.auth.empresa_id;
+  const permitidas = Array.isArray(req.auth && req.auth.unit_ids) ? req.auth.unit_ids : [];
+  const unidadeId = (req.auth && req.auth.unit_id) || (permitidas.length === 1 ? permitidas[0] : null);
+  if (!empresaId || !unidadeId || !permitidas.includes(unidadeId)) {
+    throw createAppError('UNIT_REQUIRED', 'Selecione uma unidade autorizada.', 403);
+  }
+  return { empresa_id: empresaId, unidade_id: unidadeId };
+}
+
+function queryPermitida(req, permitidos) {
+  const q = req.query && typeof req.query === 'object' ? req.query : {};
+  for (const k of Object.keys(q)) {
+    if (CAMPOS_PROIBIDOS.includes(k)) throw createAppError('FORBIDDEN_FIELD', `Campo não permitido: ${k}.`, 422, { field: k });
+    if (!permitidos.includes(k)) throw invalido(k, `Parâmetro desconhecido: ${k}.`);
+  }
+  return q;
+}
+
+function validarGorjetas(raw) {
+  if (raw === undefined || raw === null) return [];
+  if (!Array.isArray(raw) || raw.length > 20) {
+    throw invalido('gorjetas', 'gorjetas deve ser uma lista com até 20 lançamentos.');
+  }
+  return raw.map((g, idx) => {
+    if (!g || typeof g !== 'object' || Array.isArray(g)) throw invalido(`gorjetas[${idx}]`, 'Gorjeta inválida.');
+    for (const k of Object.keys(g)) {
+      if (CAMPOS_PROIBIDOS.includes(k)) throw createAppError('FORBIDDEN_FIELD', `Campo não permitido: ${k}.`, 422, { field: k });
+      if (!['profissionalId', 'valorCentavos'].includes(k)) throw invalido(k, `Campo desconhecido em gorjetas: ${k}.`);
+    }
+    return {
+      profissionalId: validateUUID(g.profissionalId, `gorjetas[${idx}].profissionalId`),
+      valorCentavos: centavos(g.valorCentavos, `gorjetas[${idx}].valorCentavos`, { min: 1 })
+    };
+  });
+}
+
+router.get('/contas/cliente/:clienteId', authorize('comanda:fechar'), async (req, res, next) => {
+  try {
+    queryPermitida(req, []);
+    const scope = resolverEscopoUnidade(req);
+    const clienteId = validateUUID(req.params.clienteId, 'clienteId');
+    const data = await getOnda05(req).clientAccount.getAccountSummary(scope, clienteId);
+    res.set('Cache-Control', 'no-store').json({ ok: true, data });
+  } catch (err) { next(err); }
+});
+
+router.post('/contas/cliente/:clienteId/simular-resgate', authorize('comanda:fechar'), async (req, res, next) => {
+  try {
+    const scope = resolverEscopoUnidade(req);
+    const clienteId = validateUUID(req.params.clienteId, 'clienteId');
+    const b = corpo(req, ['valorCentavos', 'totalComandaCentavos']);
+    const valor = centavos(b.valorCentavos, 'valorCentavos', { min: 0 });
+    const orderTotal = b.totalComandaCentavos === undefined || b.totalComandaCentavos === null
+      ? null
+      : centavos(b.totalComandaCentavos, 'totalComandaCentavos', { min: 0 });
+    const data = await getOnda05(req).clientAccount.simulateRedemption(scope, {
+      cliente_id: clienteId,
+      amount_cents: valor,
+      order_total_cents: orderTotal
+    });
+    res.set('Cache-Control', 'no-store').json({ ok: true, data });
+  } catch (err) { next(err); }
+});
+
+router.post('/contas/checkout/ecossistema', authorize('comanda:fechar'), async (req, res, next) => {
+  try {
+    const scope = resolverEscopoUnidade(req);
+    const onda05 = getOnda05(req);
+    const b = corpo(req, [
+      'comandoId', 'clienteId', 'resgateCarteiraCentavos', 'valorRecebidoCentavos',
+      'gorjetas', 'cashbackOffPeak', 'idempotencyKey'
+    ]);
+    const comandoId = validateUUID(b.comandoId, 'comandoId');
+    const key = chave(b.idempotencyKey);
+    const clienteId = b.clienteId === undefined || b.clienteId === null || b.clienteId === ''
+      ? null
+      : validateUUID(b.clienteId, 'clienteId');
+    const resgate = b.resgateCarteiraCentavos === undefined || b.resgateCarteiraCentavos === null
+      ? 0
+      : centavos(b.resgateCarteiraCentavos, 'resgateCarteiraCentavos', { min: 0 });
+    const recebido = b.valorRecebidoCentavos === undefined || b.valorRecebidoCentavos === null
+      ? null
+      : centavos(b.valorRecebidoCentavos, 'valorRecebidoCentavos', { min: 0 });
+    if (b.cashbackOffPeak !== undefined && typeof b.cashbackOffPeak !== 'boolean') {
+      throw invalido('cashbackOffPeak', 'cashbackOffPeak deve ser booleano.');
+    }
+    const cashbackEnabled = b.cashbackOffPeak !== false;
+    const gorjetas = validarGorjetas(b.gorjetas);
+
+    const data = await onda05.store.transaction(async (tx) => {
+      const order = await onda05Repo.getOrder(tx, scope.empresa_id, comandoId);
+      if (!order) throw createAppError('ORDER_NOT_FOUND', 'Comanda não encontrada.', 404);
+      if (!['fechado', 'paid'].includes(order.status)) {
+        throw createAppError('ORDER_NOT_PAID', 'Comanda precisa estar fechada/paga.', 422, { status: order.status });
+      }
+      const items = await onda05Repo.listOrderItems(tx, scope.empresa_id, comandoId);
+
+      if (req.authz && req.authz.own) {
+        const servicos = items.filter(it => it.tipo === 'servico');
+        if (!servicos.length) throw createAppError('NOT_OWN_RESOURCE', 'Comanda sem atendimento do próprio profissional.', 403);
+        for (const it of items) {
+          if (it.tipo === 'servico' || it.profissional_id) assertOwn(req, it.profissional_id);
+        }
+        for (const g of gorjetas) assertOwn(req, g.profissionalId);
+      }
+
+      if (order.cliente_id && clienteId && order.cliente_id !== clienteId) {
+        throw createAppError('ORDER_CLIENT_MISMATCH', 'Comanda pertence a outro cliente.', 422);
+      }
+      const effectiveClientId = order.cliente_id || clienteId || null;
+      const orderTotal = BigInt(order.total_recebido_centavos ?? 0);
+
+      let resgateRes = null;
+      if (resgate > 0) {
+        if (!effectiveClientId) throw createAppError('CLIENT_REQUIRED', 'Informe o cliente para resgatar carteira.', 422);
+        if (BigInt(resgate) > orderTotal) {
+          throw createAppError('REDEEM_EXCEEDS_ORDER_TOTAL', 'Resgate excede o valor da comanda.', 422);
+        }
+        resgateRes = await onda05.clientAccount.redeemFifo(scope, {
+          cliente_id: effectiveClientId,
+          amount_cents: resgate,
+          order_id: comandoId,
+          idempotency_key: `eco-redeem:${key}`
+        }, { tx });
+      }
+
+      let tipsRes = null;
+      if (gorjetas.length > 0) {
+        tipsRes = await onda05.professionalAccount.recordOrderTips(scope, {
+          order_id: comandoId,
+          tips: gorjetas.map((g, i) => ({
+            professional_id: g.profissionalId,
+            amount_cents: g.valorCentavos,
+            idempotency_key: `eco-tip:${key}:${i}:${g.profissionalId}`
+          }))
+        }, { tx });
+      }
+
+      let deltaRes = null;
+      if (effectiveClientId && (recebido !== null || resgate > 0)) {
+        const defaultReceived = orderTotal > BigInt(resgate) ? orderTotal - BigInt(resgate) : 0n;
+        const receivedCents = recebido !== null ? BigInt(recebido) : defaultReceived;
+        deltaRes = await onda05.clientAccount.applyCheckoutBalanceDelta(scope, {
+          cliente_id: effectiveClientId,
+          order_id: comandoId,
+          order_total_cents: orderTotal.toString(),
+          received_amount_cents: receivedCents.toString(),
+          wallet_redeemed_cents: String(resgate),
+          idempotency_key: `eco-delta:${key}`
+        }, { tx });
+      }
+
+      let cashbackRes = null;
+      if (effectiveClientId && cashbackEnabled && items.length > 0) {
+        const cashbackItems = items.map(it => ({
+          fullPriceCents: it.valor_liquido_centavos ?? it.valor_bruto_centavos ?? it.total_venda_centavos ?? 0,
+          commissionCents: it.comissao_centavos ?? 0,
+          gatewayFeeCents: it.taxa_item_centavos ?? 0,
+          supplyCostCents: it.total_custo_centavos ?? 0,
+          itemScope: it.tipo === 'produto' ? 'retail_product_vip' : 'off_peak_service'
+        }));
+        cashbackRes = await onda05.cashbackYield.creditCashbackForPaidOrder(scope, {
+          order_id: comandoId,
+          cliente_id: effectiveClientId,
+          items: cashbackItems,
+          idempotency_key: `eco-cb:${key}`
+        }, { tx });
+      }
+
+      let comissoesCredited = 0;
+      for (const it of items) {
+        if (it.profissional_id && Number(it.comissao_centavos) > 0) {
+          const posted = await onda05.professionalAccount.postLedgerEntry(scope, {
+            professional_id: it.profissional_id,
+            source_type: 'comando_item',
+            source_id: it.id,
+            gross_cents: String(it.comissao_centavos),
+            gateway_fee_cents: '0',
+            supply_cost_cents: '0',
+            net_cents: String(it.comissao_centavos),
+            status: 'posted',
+            tax_classification: 'partner_quota',
+            idempotency_key: `eco-comm:${comandoId}:${it.id}`
+          }, { tx });
+          if (!posted.idempotent) comissoesCredited += 1;
+        }
+      }
+
+      return {
+        comandoId,
+        unidadeId: scope.unidade_id,
+        orderTotalCents: orderTotal.toString(),
+        resgate: resgateRes,
+        gorjetas: tipsRes,
+        delta: deltaRes,
+        cashback: cashbackRes,
+        comissoesCredited
+      };
+    });
+
+    res.set('Cache-Control', 'no-store').status(201).json({ ok: true, data });
+  } catch (err) { next(err); }
+});
+
+router.get('/contas/colaborador/:profissionalId', authorize('ganhos:ver'), async (req, res, next) => {
+  try {
+    const q = queryPermitida(req, ['inicio', 'fim']);
+    const scope = resolverEscopoUnidade(req);
+    const targetId = req.params.profissionalId === 'eu'
+      ? (req.authz.profissionalId || req.auth.profissional_id || '')
+      : validateUUID(req.params.profissionalId, 'profissionalId');
+    if (!targetId) throw createAppError('PROFESSIONAL_REQUIRED', 'Usuário sem vínculo profissional.', 403);
+    assertOwn(req, targetId);
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    await profissionalDaEmpresa(repo, targetId);
+    const inicio = q.inicio ? dataValida(q.inicio, 'inicio') : null;
+    const fim = q.fim ? dataValida(q.fim, 'fim') : null;
+    const data = await getOnda05(req).professionalAccount.getAccountSummary(scope, targetId, {
+      period_start: inicio,
+      period_end: fim
+    });
+    res.set('Cache-Control', 'no-store').json({ ok: true, data });
+  } catch (err) { next(err); }
+});
+
+router.post('/contas/colaborador/:profissionalId/vales', authorize('comissoes:pagar'), async (req, res, next) => {
+  try {
+    const scope = resolverEscopoUnidade(req);
+    const targetId = validateUUID(req.params.profissionalId, 'profissionalId');
+    const b = corpo(req, ['valorCentavos', 'parcelas', 'idempotencyKey']);
+    const valor = centavos(b.valorCentavos, 'valorCentavos', { min: 1 });
+    const parcelas = b.parcelas === undefined || b.parcelas === null ? 1 : Number(b.parcelas);
+    if (!Number.isInteger(parcelas) || parcelas < 1 || parcelas > 60) {
+      throw invalido('parcelas', 'parcelas deve ser inteiro entre 1 e 60.');
+    }
+    const key = chave(b.idempotencyKey);
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    await profissionalDaEmpresa(repo, targetId);
+    assertNaoProprioDinheiro(req, [targetId]);
+    const out = await getOnda05(req).professionalAccount.requestAdvance(scope, {
+      professional_id: targetId,
+      total_amount_cents: valor,
+      installments_total: parcelas,
+      idempotency_key: key
+    });
+    res.set('Cache-Control', 'no-store').status(out.idempotent ? 200 : 201).json({ ok: true, data: out });
+  } catch (err) { next(err); }
+});
+
+router.post('/contas/colaborador/:profissionalId/fechamentos', authorize('comissoes:pagar'), async (req, res, next) => {
+  try {
+    const scope = resolverEscopoUnidade(req);
+    const targetId = validateUUID(req.params.profissionalId, 'profissionalId');
+    const b = corpo(req, ['periodoInicio', 'periodoFim', 'nfseReferencia', 'diasProRata', 'totalDiasPeriodo', 'idempotencyKey']);
+    const periodoInicio = dataValida(b.periodoInicio, 'periodoInicio');
+    const periodoFim = dataValida(b.periodoFim, 'periodoFim');
+    const nfse = texto(b.nfseReferencia, 'nfseReferencia', { max: 120 });
+    const diasProRata = b.diasProRata === undefined || b.diasProRata === null ? null : Number(b.diasProRata);
+    const totalDiasPeriodo = b.totalDiasPeriodo === undefined || b.totalDiasPeriodo === null ? null : Number(b.totalDiasPeriodo);
+    if (diasProRata !== null && (!Number.isInteger(diasProRata) || diasProRata < 0 || diasProRata > 366)) {
+      throw invalido('diasProRata', 'diasProRata inválido.');
+    }
+    if (totalDiasPeriodo !== null && (!Number.isInteger(totalDiasPeriodo) || totalDiasPeriodo < 1 || totalDiasPeriodo > 366)) {
+      throw invalido('totalDiasPeriodo', 'totalDiasPeriodo inválido.');
+    }
+    const key = chave(b.idempotencyKey);
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    await profissionalDaEmpresa(repo, targetId);
+    assertNaoProprioDinheiro(req, [targetId]);
+    const out = await getOnda05(req).professionalAccount.generateSettlementBatch(scope, {
+      professional_id: targetId,
+      period_start: periodoInicio,
+      period_end: periodoFim,
+      nfse_reference: nfse,
+      pro_rata_days: diasProRata,
+      period_total_days: totalDiasPeriodo,
+      idempotency_key: key
+    });
+    res.set('Cache-Control', 'no-store').status(out.idempotent ? 200 : 201).json({ ok: true, data: out });
   } catch (err) { next(err); }
 });
 

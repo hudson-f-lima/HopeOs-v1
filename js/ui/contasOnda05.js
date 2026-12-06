@@ -1,0 +1,650 @@
+// Onda 05 (M11 · M14 · M15 · M16) — Controlador modular de UI para Contas Correntes,
+// Resgate FIFO, Delta Crédito/Fiado, Gorjeta Multi-Profissional, Reagendamento 15d/21d e Ganhos M16.
+import { api } from '../api.js';
+import { state, stateBus, sessionPode } from '../state.js';
+import { readCents, setMasked, resetMasked, maskAttrs } from '../components/number-mask.js';
+import { escapeHtml, centsToBRL, genIdempotencyKey, showBanner, todayStr, addDays } from '../utils.js';
+
+let walletSeq = 0;
+let simSeq = 0;
+let gainsSeq = 0;
+let activeClienteId = null;
+let accountSummary = null;
+let resgateCents = 0;
+let lastOrderTotalCents = 0;
+let creditLimitViolation = false;
+let quickRebookCtx = null;
+let lastTipProfSignature = '';
+const tipPerProf = new Map();
+let gainsCurrentProfId = null;
+let gainsCurrentMes = null;
+
+function el(id) {
+  return document.getElementById(id);
+}
+
+function monthBounds(ym) {
+  if (!/^\d{4}-\d{2}$/.test(String(ym || ''))) {
+    const d = todayStr();
+    return monthBounds(d.slice(0, 7));
+  }
+  const [y, m] = ym.split('-').map(Number);
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return { inicio: `${ym}-01`, fim: `${ym}-${String(last).padStart(2, '0')}` };
+}
+
+function formatBrDate(iso) {
+  if (!iso) return '—';
+  const day = String(iso).slice(0, 10);
+  const parts = day.split('-');
+  return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : day;
+}
+
+export function isOfflineCheckoutBlocked() {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+export function syncOfflineBanner() {
+  const banner = el('coOfflineAviso');
+  if (!banner) return;
+  banner.classList.toggle('hidden', !isOfflineCheckoutBlocked());
+}
+
+function renderWalletBox(summary, erroMsg = '') {
+  const box = el('coCarteiraBox');
+  if (!box) return;
+  if (!activeClienteId) {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    return;
+  }
+  box.classList.remove('hidden');
+  if (erroMsg) {
+    box.innerHTML = `<p class="co5-status-msg co5-status-err">${escapeHtml(erroMsg)}</p>`;
+    return;
+  }
+  if (!summary) {
+    box.innerHTML = '<p class="body-sm text-tertiary">Carregando carteira do cliente…</p>';
+    return;
+  }
+
+  const totalAvail = Number(summary.total_available_cents || 0);
+  const expiring = Number(summary.expiring_cashback_cents || 0);
+  const freeCredit = Number(summary.free_credit_cents || 0);
+  const debt = Number(summary.debt_balance_cents || 0);
+  const remLimit = Number(summary.remaining_credit_limit_cents || 0);
+  const entries = Array.isArray(summary.entries) ? summary.entries : [];
+  const lots = Array.isArray(summary.expiring_lots) ? summary.expiring_lots : [];
+  const lotsText = lots.map(l =>
+    `<li><span>Expira em ${escapeHtml(formatBrDate(l.expires_at))}</span><b>${escapeHtml(centsToBRL(Number(l.available_cents || 0)))}</b></li>`
+  ).join('');
+  const stmtText = entries.slice(0, 8).map(e =>
+    `<li><span>${escapeHtml(formatBrDate(e.created_at))} · ${escapeHtml(e.tx_type || '')} (${escapeHtml(e.bucket_type || '')})</span><b>${escapeHtml(centsToBRL(Number(e.amount_cents || 0)))}</b></li>`
+  ).join('');
+
+  box.innerHTML = `
+    <div class="co5-wallet-top">
+      <strong>Carteira do cliente</strong>
+      <div class="co5-wallet-nums">
+        <span class="co5-pill ${totalAvail > 0 ? 'co5-pill-ok' : 'co5-pill-neutral'}">Disponível: ${escapeHtml(centsToBRL(totalAvail))}</span>
+        ${expiring > 0 ? `<span class="co5-pill co5-pill-warn">Expira (FIFO): ${escapeHtml(centsToBRL(expiring))}</span>` : ''}
+        ${freeCredit > 0 ? `<span class="co5-pill co5-pill-neutral">Livre: ${escapeHtml(centsToBRL(freeCredit))}</span>` : ''}
+        <span class="co5-pill ${debt > 0 ? 'co5-pill-warn' : 'co5-pill-neutral'}">Fiado: ${escapeHtml(centsToBRL(debt))} · Limite rest.: ${escapeHtml(centsToBRL(remLimit))}</span>
+      </div>
+    </div>
+    <div class="co5-wallet-redeem">
+      <label for="coCarteiraUsar">Abater com carteira (FIFO)</label>
+      <input id="coCarteiraUsar" class="input-light" ${maskAttrs('currency', resgateCents)} />
+      <button type="button" id="btnCoUsarSaldo" class="co5-btn-sm">Usar máximo</button>
+    </div>
+    <p id="coFifoSimulacaoMsg" class="co5-status-msg hidden" role="status"></p>
+    <details class="co5-disclosure">
+      <summary>Extrato e lotes FIFO (${escapeHtml(String(entries.length))})</summary>
+      ${lotsText ? `<ul class="co5-list">${lotsText}</ul>` : '<p class="body-sm text-tertiary">Sem cashback com validade ativa.</p>'}
+      ${stmtText ? `<ul class="co5-list">${stmtText}</ul>` : '<p class="body-sm text-tertiary">Sem lançamentos recentes.</p>'}
+    </details>
+  `;
+
+  el('btnCoUsarSaldo')?.addEventListener('click', () => {
+    const cap = Math.max(0, Math.min(totalAvail, lastOrderTotalCents || totalAvail));
+    resgateCents = cap;
+    const inp = el('coCarteiraUsar');
+    if (inp) setMasked(inp, cap, 'cents');
+    simularResgateFifo();
+    atualizarPreviewDelta(lastOrderTotalCents);
+  });
+
+  el('coCarteiraUsar')?.addEventListener('input', () => {
+    resgateCents = Math.max(0, readCents(el('coCarteiraUsar')) || 0);
+    simularResgateFifo();
+    atualizarPreviewDelta(lastOrderTotalCents);
+  });
+}
+
+async function simularResgateFifo() {
+  const msg = el('coFifoSimulacaoMsg');
+  if (!msg) return;
+  if (!activeClienteId || resgateCents <= 0) {
+    msg.classList.add('hidden');
+    msg.textContent = '';
+    return;
+  }
+  if (isOfflineCheckoutBlocked()) {
+    msg.className = 'co5-status-msg co5-status-err';
+    msg.textContent = 'Offline: não foi possível simular o resgate FIFO.';
+    return;
+  }
+  const seq = ++simSeq;
+  try {
+    const res = await api(`/contas/cliente/${encodeURIComponent(activeClienteId)}/simular-resgate`, {
+      method: 'POST',
+      body: { valorCentavos: resgateCents, totalComandaCentavos: Math.max(0, lastOrderTotalCents) }
+    });
+    if (seq !== simSeq) return;
+    const expUsed = Number(res.expiring_used_cents || 0);
+    const freeUsed = Number(res.free_used_cents || 0);
+    const short = Number(res.shortfall_cents || 0);
+    const allocs = Array.isArray(res.allocations) ? res.allocations : [];
+    const detail = allocs.length > 1
+      ? ` (${allocs.map(a => centsToBRL(Number(a.amount_cents || 0))).join(' + ')})`
+      : '';
+    if (short > 0) {
+      msg.className = 'co5-status-msg co5-status-warn';
+      msg.textContent = `Saldo insuficiente no pedido de resgate: faltam ${centsToBRL(short)}.`;
+    } else {
+      msg.className = 'co5-status-msg co5-status-ok';
+      msg.textContent = `FIFO: ${centsToBRL(expUsed)} expirando + ${centsToBRL(freeUsed)} livre${detail}.`;
+    }
+  } catch (err) {
+    if (seq !== simSeq) return;
+    msg.className = 'co5-status-msg co5-status-err';
+    msg.textContent = err.message || 'Erro ao simular resgate FIFO.';
+  }
+}
+
+export async function atualizarCarteiraCliente(clienteId) {
+  const nextId = clienteId || null;
+  if (nextId === activeClienteId && (accountSummary || !nextId)) return;
+  activeClienteId = nextId;
+  resgateCents = 0;
+  accountSummary = null;
+  if (!nextId) {
+    renderWalletBox(null);
+    atualizarPreviewDelta(lastOrderTotalCents);
+    return;
+  }
+  if (isOfflineCheckoutBlocked()) {
+    renderWalletBox(null, 'Sem conexão para consultar a carteira do cliente.');
+    atualizarPreviewDelta(lastOrderTotalCents);
+    return;
+  }
+  const seq = ++walletSeq;
+  renderWalletBox(null);
+  try {
+    const data = await api(`/contas/cliente/${encodeURIComponent(nextId)}`);
+    if (seq !== walletSeq || activeClienteId !== nextId) return;
+    accountSummary = data;
+    renderWalletBox(data);
+    atualizarPreviewDelta(lastOrderTotalCents);
+  } catch (err) {
+    if (seq !== walletSeq || activeClienteId !== nextId) return;
+    renderWalletBox(null, err.message || 'Não foi possível carregar a carteira.');
+    atualizarPreviewDelta(lastOrderTotalCents);
+  }
+}
+
+export function atualizarPreviewDelta(orderTotalCentavos = lastOrderTotalCents) {
+  lastOrderTotalCents = Math.max(0, Number(orderTotalCentavos) || 0);
+  const residualEl = el('coSaldoResidual');
+  const previewEl = el('coDeltaPreview');
+  const errEl = el('coDeltaErro');
+  const detailsEl = el('coDeltaDetails');
+  const recebidoEl = el('coValorRecebido');
+  const receivedRaw = recebidoEl ? readCents(recebidoEl) : null;
+  const resgate = Math.max(0, Number(resgateCents) || 0);
+
+  if (!residualEl || !previewEl || !errEl) return;
+
+  const residual = Math.max(0, lastOrderTotalCents - resgate);
+  residualEl.textContent = centsToBRL(residual);
+
+  if (resgate === 0 && receivedRaw === null) {
+    previewEl.className = 'co5-pill co5-pill-neutral';
+    previewEl.textContent = 'Pagamento exato (sem ajuste)';
+    errEl.classList.add('hidden');
+    errEl.textContent = '';
+    creditLimitViolation = false;
+    return;
+  }
+
+  const received = receivedRaw !== null ? receivedRaw : residual;
+  const delta = received + resgate - lastOrderTotalCents;
+
+  if (delta === 0) {
+    previewEl.className = 'co5-pill co5-pill-ok';
+    previewEl.textContent = `Quitado · carteira ${centsToBRL(resgate)} + caixa ${centsToBRL(received)}`;
+    errEl.classList.add('hidden');
+    errEl.textContent = '';
+    creditLimitViolation = false;
+  } else if (delta > 0) {
+    previewEl.className = 'co5-pill co5-pill-ok';
+    previewEl.textContent = `+${centsToBRL(delta)} vira crédito livre (não expira)`;
+    errEl.classList.add('hidden');
+    errEl.textContent = '';
+    creditLimitViolation = false;
+  } else {
+    const fiado = -delta;
+    const remLimit = accountSummary ? Number(accountSummary.remaining_credit_limit_cents || 0) : 0;
+    previewEl.className = 'co5-pill co5-pill-warn';
+    previewEl.textContent = `-${centsToBRL(fiado)} saldo devedor (100% unidade · comissão garantida)`;
+    if (!activeClienteId) {
+      creditLimitViolation = true;
+      errEl.textContent = 'Selecione um cliente antes de lançar saldo devedor.';
+      errEl.classList.remove('hidden');
+      if (detailsEl) detailsEl.open = true;
+    } else if (!accountSummary || fiado > remLimit) {
+      creditLimitViolation = true;
+      errEl.textContent = `Fiado de ${centsToBRL(fiado)} excede o limite disponível (${centsToBRL(remLimit)}).`;
+      errEl.classList.remove('hidden');
+      if (detailsEl) detailsEl.open = true;
+    } else {
+      creditLimitViolation = false;
+      errEl.classList.add('hidden');
+      errEl.textContent = '';
+    }
+  }
+}
+
+export function sincronizarGorjetasProfissionais() {
+  const box = el('coGorjetaProfBox');
+  if (!box) return;
+  const ids = [];
+  const seen = new Set();
+  for (const item of state.comandaItens || []) {
+    if (item?.profissionalId && !seen.has(item.profissionalId)) {
+      seen.add(item.profissionalId);
+      ids.push(item.profissionalId);
+    }
+  }
+  const campoProf = state.fuzzyProfissional?.getValue();
+  if (campoProf && !seen.has(campoProf)) {
+    seen.add(campoProf);
+    ids.push(campoProf);
+  }
+  if (ids.length < 2) {
+    lastTipProfSignature = '';
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    return;
+  }
+
+  box.classList.remove('hidden');
+  const signature = ids.join('|');
+  if (signature === lastTipProfSignature) return;
+  lastTipProfSignature = signature;
+
+  const profs = state.catalog?.profissionais || [];
+  const rowsHtml = ids.map((id, idx) => {
+    const person = profs.find(p => p.id === id);
+    const display = escapeHtml(person?.nome || `Profissional ${idx + 1}`);
+    const inputId = `coGorjetaProf_${idx}`;
+    const val = tipPerProf.get(id) || 0;
+    return `
+      <div class="co5-tip-prof-row">
+        <label for="${inputId}">${display}</label>
+        <input id="${inputId}" class="input-light co5-tip-prof-input" data-tip-prof="${escapeHtml(id)}" ${maskAttrs('currency', val)} />
+      </div>
+    `;
+  }).join('');
+
+  box.innerHTML = `
+    <div class="co5-tip-prof-head">
+      <strong>Gorjeta separada por profissional</strong>
+      <span class="co5-pill co5-pill-ok">Isenta de taxa do salão</span>
+    </div>
+    ${rowsHtml}
+  `;
+
+  box.querySelectorAll('.co5-tip-prof-input').forEach((inp) => {
+    inp.addEventListener('input', () => {
+      const pid = inp.dataset.tipProf;
+      if (pid) tipPerProf.set(pid, Math.max(0, readCents(inp) || 0));
+    });
+  });
+}
+
+export function coletarDadosEcossistema(orderTotalCentavos = lastOrderTotalCents) {
+  atualizarPreviewDelta(orderTotalCentavos);
+  const resgate = Math.max(0, Number(resgateCents) || 0);
+  const recebidoEl = el('coValorRecebido');
+  const valorRecebidoCentavos = recebidoEl ? readCents(recebidoEl) : null;
+  const gorjetas = [];
+  for (const [profissionalId, valorCentavos] of tipPerProf.entries()) {
+    if (profissionalId && valorCentavos > 0) gorjetas.push({ profissionalId, valorCentavos });
+  }
+  const active = Boolean(resgate > 0 || valorRecebidoCentavos !== null || gorjetas.length > 0 || activeClienteId);
+  return {
+    active,
+    resgateCarteiraCentavos: resgate,
+    valorRecebidoCentavos,
+    gorjetas,
+    creditLimitExceeded: creditLimitViolation,
+    offline: isOfflineCheckoutBlocked()
+  };
+}
+
+export function exibirResultadoEcossistema(ecoData, context = {}) {
+  const resBox = el('coOnda05Result');
+  const quickBox = el('coQuickRebook');
+  const msgEl = el('coQuickRebookMsg');
+  if (resBox) {
+    if (!ecoData) {
+      resBox.classList.add('hidden');
+      resBox.innerHTML = '';
+    } else {
+      const redeemed = Number(ecoData.resgate?.redeemed_cents || 0);
+      const deltaCents = Number(ecoData.delta?.balance_delta_cents || 0);
+      const cbCents = Number(ecoData.cashback?.cashback_cents || 0);
+      const expText = ecoData.cashback?.expires_at ? ` · vence ${formatBrDate(ecoData.cashback.expires_at)}` : '';
+      const tipCount = Array.isArray(ecoData.gorjetas?.tips) ? ecoData.gorjetas.tips.length : 0;
+      const tipSum = (ecoData.gorjetas?.tips || []).reduce((acc, t) => acc + Number(t.amount_cents || 0), 0);
+      resBox.innerHTML = `
+        <strong>Ecossistema Onda 05</strong>
+        ${redeemed > 0 ? `<div class="row"><span>Resgate carteira FIFO</span><b>${escapeHtml(centsToBRL(redeemed))}</b></div>` : ''}
+        ${ecoData.delta ? `<div class="row"><span>Ajuste em conta corrente</span><b>${escapeHtml((deltaCents >= 0 ? '+' : '-') + centsToBRL(Math.abs(deltaCents)))} (${escapeHtml(ecoData.delta.kind === 'fiado_debt' ? 'Fiado unidade' : ecoData.delta.kind === 'free_credit' ? 'Crédito livre' : 'Quitado')})</b></div>` : ''}
+        ${cbCents > 0 ? `<div class="row"><span>Cashback gerado${escapeHtml(expText)}</span><b>${escapeHtml(centsToBRL(cbCents))}</b></div>` : ''}
+        ${tipCount > 0 ? `<div class="row"><span>Gorjetas separadas (${escapeHtml(String(tipCount))}) · isenta salão</span><b>${escapeHtml(centsToBRL(tipSum))}</b></div>` : ''}
+      `;
+      resBox.classList.remove('hidden');
+    }
+  }
+  if (quickBox) {
+    const canRebook = Boolean(context.clienteId && context.servicoId && context.profissionalId);
+    quickRebookCtx = canRebook ? { ...context } : null;
+    quickBox.classList.toggle('hidden', !canRebook);
+    if (msgEl) msgEl.textContent = '';
+  }
+}
+
+export function resetarEcossistemaCheckout() {
+  activeClienteId = null;
+  accountSummary = null;
+  resgateCents = 0;
+  creditLimitViolation = false;
+  lastTipProfSignature = '';
+  tipPerProf.clear();
+  const recEl = el('coValorRecebido');
+  if (recEl) resetMasked(recEl);
+  const detEl = el('coDeltaDetails');
+  if (detEl) detEl.open = false;
+  renderWalletBox(null);
+  sincronizarGorjetasProfissionais();
+  atualizarPreviewDelta(0);
+  exibirResultadoEcossistema(null, {});
+}
+
+async function agendarManutencaoRapida(dias) {
+  const ctx = quickRebookCtx;
+  const msgEl = el('coQuickRebookMsg');
+  if (!ctx || !ctx.clienteId || !ctx.servicoId || !ctx.profissionalId) return;
+  const btn15 = el('btnReagendar15d');
+  const btn21 = el('btnReagendar21d');
+  if (btn15) btn15.disabled = true;
+  if (btn21) btn21.disabled = true;
+  if (msgEl) msgEl.textContent = `Agendando retorno para +${dias} dias…`;
+
+  const targetDate = addDays(todayStr(), dias);
+  const horarios = ['10:00', '11:00', '12:00', '09:00'];
+  try {
+    let agendamentoCriado = null;
+    let lastErr = null;
+    for (const horario of horarios) {
+      try {
+        agendamentoCriado = await api('/agenda', {
+          method: 'POST',
+          body: {
+            clienteId: ctx.clienteId,
+            servicoId: ctx.servicoId,
+            profissionalId: ctx.profissionalId,
+            data: targetDate,
+            horario,
+            permitirConflito: false
+          }
+        });
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (err.status !== 409) throw err;
+      }
+    }
+    if (!agendamentoCriado) throw lastErr || new Error('Sem horário livre na data sugerida.');
+    const hora = String(agendamentoCriado.horario || '10:00').slice(0, 5);
+    if (msgEl) msgEl.textContent = `Manutenção (+${dias}d) marcada para ${formatBrDate(targetDate)} às ${hora}.`;
+    showBanner(`Retorno +${dias}d agendado.`, 'ok');
+    stateBus.dispatchEvent(new Event('agenda:recarregar'));
+  } catch (err) {
+    if (msgEl) msgEl.textContent = err.message || 'Não foi possível agendar retorno.';
+    showBanner(err.message || 'Erro no reagendamento rápido.', 'error');
+  } finally {
+    if (btn15) btn15.disabled = false;
+    if (btn21) btn21.disabled = false;
+  }
+}
+
+// ---------- M16: Conta Corrente do Colaborador (aba Ganhos / Meu mês) ----------
+function canManageCollaborator(targetProfId) {
+  if (!sessionPode('comissoes:pagar')) return false;
+  const s = state.session;
+  if (!s || s.principal !== 'user' || s.role === 'admin') return true;
+  if (s.profissional_id && s.profissional_id === targetProfId) return sessionPode('financeiro:proprio');
+  return true;
+}
+
+function renderGanhosOnda05(data, mes) {
+  const box = el('ganhosContaOnda05');
+  if (!box) return;
+  const acc = data.account || {};
+  const totals = data.totals_cents || {};
+  const canManage = canManageCollaborator(acc.professional_id);
+  const { inicio, fim } = monthBounds(mes);
+  const maxPct = Number(acc.max_advance_pct ?? 80);
+
+  const advancesHtml = (data.advances || []).slice(0, 5).map(a =>
+    `<li><span>${escapeHtml(formatBrDate(a.created_at))} · ${escapeHtml(String(a.installments_paid || 0))}/${escapeHtml(String(a.installments_total || 1))} parc. (${escapeHtml(a.status || '')})</span><b>Rest. ${escapeHtml(centsToBRL(Number(a.remaining_amount_cents || 0)))}</b></li>`
+  ).join('');
+
+  const batchesHtml = (data.batches || []).slice(0, 5).map(b =>
+    `<li><span>${escapeHtml(formatBrDate(b.period_start))}–${escapeHtml(formatBrDate(b.period_end))} · ${escapeHtml(b.nfse_reference || b.status || 'rascunho')}</span><b>Líq. ${escapeHtml(centsToBRL(Number(b.net_payout_cents || 0)))}</b></li>`
+  ).join('');
+
+  box.classList.remove('hidden');
+  box.innerHTML = `
+    <div class="co5-wallet-top">
+      <h3>Conta corrente do colaborador</h3>
+      <span class="co5-pill co5-pill-neutral">${escapeHtml(acc.tax_regime || 'salao_parceiro_cnpj')}</span>
+    </div>
+    <div class="co5-kpi-grid">
+      <div class="co5-kpi-card">
+        <span class="co5-kpi-label">Saldo disponível</span>
+        <strong class="co5-kpi-val" id="o5ProfDisponivel">${escapeHtml(centsToBRL(Number(acc.available_balance_cents || 0)))}</strong>
+      </div>
+      <div class="co5-kpi-card">
+        <span class="co5-kpi-label">Vales em aberto</span>
+        <strong class="co5-kpi-val" id="o5ProfValesAbertos">${escapeHtml(centsToBRL(Number(acc.open_vales_balance_cents || 0)))}</strong>
+      </div>
+      <div class="co5-kpi-card">
+        <span class="co5-kpi-label">Limite vale (${escapeHtml(String(maxPct))}%)</span>
+        <strong class="co5-kpi-val" id="o5ProfLimiteVale">${escapeHtml(centsToBRL(Number(data.remaining_advance_allowance_cents || 0)))}</strong>
+      </div>
+      <div class="co5-kpi-card">
+        <span class="co5-kpi-label">Garantia mínima/mês</span>
+        <strong class="co5-kpi-val">${escapeHtml(centsToBRL(Number(acc.min_guarantee_monthly_cents || 0)))}</strong>
+      </div>
+    </div>
+    <ul class="co5-list" aria-label="Composição tributária no período">
+      <li><span>Comissão pura (Lei Salão-Parceiro)</span><b>${escapeHtml(centsToBRL(Number(totals.partner_quota || 0)))}</b></li>
+      <li><span>Bônus e complemento garantia</span><b>${escapeHtml(centsToBRL(Number(totals.bonus || 0)))}</b></li>
+      <li><span>Gorjetas isentas (fora da receita do salão)</span><b>${escapeHtml(centsToBRL(Number(totals.tip_exempt || 0)))}</b></li>
+      <li><span>Indenização no-show</span><b>${escapeHtml(centsToBRL(Number(totals.indemnity_no_show || 0)))}</b></li>
+    </ul>
+    ${canManage ? `
+      <details class="co5-disclosure" id="o5ValeDisclosure">
+        <summary>Solicitar vale (limite ${escapeHtml(String(maxPct))}%)</summary>
+        <form id="o5ValeForm">
+          <div class="field">
+            <label for="o5ValeValor">Valor do vale (R$)</label>
+            <input id="o5ValeValor" class="input-light" ${maskAttrs('currency', 0)} />
+          </div>
+          <div class="field">
+            <label for="o5ValeParcelas">Parcelas para desconto em lote</label>
+            <input id="o5ValeParcelas" type="number" min="1" max="12" step="1" value="1" class="input-light" />
+          </div>
+          <button type="submit" id="btnO5LancarVale" class="btn btn-secondary">Confirmar vale</button>
+          <p id="o5ValeMsg" class="co5-status-msg hidden" role="status"></p>
+        </form>
+      </details>
+      <details class="co5-disclosure" id="o5LoteDisclosure">
+        <summary>Gerar lote de fechamento e NFSe</summary>
+        <form id="o5LoteForm">
+          <div class="field">
+            <label for="o5LoteInicio">Início do período</label>
+            <input id="o5LoteInicio" type="date" value="${escapeHtml(inicio)}" class="input-light" required />
+          </div>
+          <div class="field">
+            <label for="o5LoteFim">Fim do período</label>
+            <input id="o5LoteFim" type="date" value="${escapeHtml(fim)}" class="input-light" required />
+          </div>
+          <div class="field">
+            <label for="o5LoteNfse">Referência NFSe</label>
+            <input id="o5LoteNfse" type="text" maxlength="120" placeholder="Ex.: NFSE-2026-001" class="input-light" />
+          </div>
+          <button type="submit" id="btnO5GerarLote" class="btn btn-primary">Fechar lote do período</button>
+          <p id="o5LoteMsg" class="co5-status-msg hidden" role="status"></p>
+        </form>
+      </details>
+    ` : ''}
+    ${advancesHtml ? `<details class="co5-disclosure"><summary>Vales recentes (${escapeHtml(String((data.advances || []).length))})</summary><ul class="co5-list">${advancesHtml}</ul></details>` : ''}
+    ${batchesHtml ? `<details class="co5-disclosure"><summary>Lotes fechados (${escapeHtml(String((data.batches || []).length))})</summary><ul class="co5-list">${batchesHtml}</ul></details>` : ''}
+  `;
+
+  el('o5ValeForm')?.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const msg = el('o5ValeMsg');
+    const btn = el('btnO5LancarVale');
+    const valorCentavos = readCents(el('o5ValeValor'));
+    const parcelas = Number(el('o5ValeParcelas')?.value || 1);
+    if (!Number.isInteger(valorCentavos) || valorCentavos <= 0) {
+      msg.className = 'co5-status-msg co5-status-err';
+      msg.textContent = 'Informe um valor de vale maior que zero.';
+      return;
+    }
+    btn.disabled = true;
+    msg.className = 'co5-status-msg co5-status-neutral';
+    msg.textContent = 'Registrando vale…';
+    try {
+      await api(`/contas/colaborador/${encodeURIComponent(acc.professional_id)}/vales`, {
+        method: 'POST',
+        body: { valorCentavos, parcelas, idempotencyKey: genIdempotencyKey() }
+      });
+      await carregarContaColaborador(gainsCurrentProfId, gainsCurrentMes);
+      const refreshedMsg = el('o5ValeMsg');
+      if (refreshedMsg) {
+        refreshedMsg.className = 'co5-status-msg co5-status-ok';
+        refreshedMsg.textContent = `Vale de ${centsToBRL(valorCentavos)} registrado em ${parcelas}x.`;
+      }
+      const det = el('o5ValeDisclosure');
+      if (det) det.open = true;
+    } catch (err) {
+      msg.className = 'co5-status-msg co5-status-err';
+      msg.textContent = err.message || 'Erro ao lançar vale.';
+    } finally {
+      if (el('btnO5LancarVale')) el('btnO5LancarVale').disabled = false;
+    }
+  });
+
+  el('o5LoteForm')?.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const msg = el('o5LoteMsg');
+    const btn = el('btnO5GerarLote');
+    const periodoInicio = el('o5LoteInicio')?.value;
+    const periodoFim = el('o5LoteFim')?.value;
+    const nfseReferencia = el('o5LoteNfse')?.value?.trim() || null;
+    btn.disabled = true;
+    msg.className = 'co5-status-msg co5-status-neutral';
+    msg.textContent = 'Calculando lote e garantia mínima…';
+    try {
+      const res = await api(`/contas/colaborador/${encodeURIComponent(acc.professional_id)}/fechamentos`, {
+        method: 'POST',
+        body: { periodoInicio, periodoFim, nfseReferencia, idempotencyKey: genIdempotencyKey() }
+      });
+      await carregarContaColaborador(gainsCurrentProfId, gainsCurrentMes);
+      const b = res.batch || {};
+      const refreshedMsg = el('o5LoteMsg');
+      if (refreshedMsg) {
+        refreshedMsg.className = 'co5-status-msg co5-status-ok';
+        refreshedMsg.textContent = `Lote ${b.status || 'ok'} · Líquido ${centsToBRL(Number(b.net_payout_cents || 0))} · Comp. garantia ${centsToBRL(Number(b.min_guarantee_topup_cents || 0))}.`;
+      }
+      const det = el('o5LoteDisclosure');
+      if (det) det.open = true;
+    } catch (err) {
+      msg.className = 'co5-status-msg co5-status-err';
+      msg.textContent = err.message || 'Erro ao gerar lote.';
+    } finally {
+      if (el('btnO5GerarLote')) el('btnO5GerarLote').disabled = false;
+    }
+  });
+}
+
+async function carregarContaColaborador(profId, mes) {
+  const box = el('ganhosContaOnda05');
+  if (!box) return;
+  if (!sessionPode('ganhos:ver')) {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    return;
+  }
+  const canChoose = sessionPode('ganhos:ver', true);
+  if (canChoose && !profId) {
+    box.classList.add('hidden');
+    box.innerHTML = '';
+    return;
+  }
+  gainsCurrentProfId = profId || null;
+  gainsCurrentMes = mes || null;
+  const seq = ++gainsSeq;
+  const { inicio, fim } = monthBounds(mes);
+  const pathTarget = canChoose ? encodeURIComponent(profId) : 'eu';
+  try {
+    const data = await api(`/contas/colaborador/${pathTarget}?inicio=${encodeURIComponent(inicio)}&fim=${encodeURIComponent(fim)}`);
+    if (seq !== gainsSeq) return;
+    renderGanhosOnda05(data, mes);
+  } catch (err) {
+    if (seq !== gainsSeq) return;
+    box.classList.remove('hidden');
+    box.innerHTML = `<p class="co5-status-msg co5-status-err">${escapeHtml(err.message || 'Erro ao carregar conta corrente.')}</p>`;
+  }
+}
+
+export function initContasOnda05() {
+  syncOfflineBanner();
+  window.addEventListener('online', syncOfflineBanner);
+  window.addEventListener('offline', syncOfflineBanner);
+
+  el('coValorRecebido')?.addEventListener('input', () => {
+    atualizarPreviewDelta(lastOrderTotalCents);
+  });
+
+  el('btnReagendar15d')?.addEventListener('click', () => agendarManutencaoRapida(15));
+  el('btnReagendar21d')?.addEventListener('click', () => agendarManutencaoRapida(21));
+
+  stateBus.addEventListener('ganhos:profissional-carregado', (ev) => {
+    const detail = ev.detail || {};
+    carregarContaColaborador(detail.profissionalId || null, detail.mes || null);
+  });
+
+  stateBus.addEventListener('checkout:draft-open', () => {
+    syncOfflineBanner();
+    atualizarCarteiraCliente(state.fuzzyCliente?.getValue() || null);
+    sincronizarGorjetasProfissionais();
+  });
+}
