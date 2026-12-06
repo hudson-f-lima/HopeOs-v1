@@ -488,7 +488,10 @@ const EXCECOES = [
 ];
 function varrerPwa() {
   const achados = [];
-  const arquivos = ['js/app.js', 'js/agendar.js', 'js/utils.js', 'js/components/fuzzy-field.js', ...fs.readdirSync(path.join(RAIZ, 'js/ui')).map(f => `js/ui/${f}`)];
+  // D-127: js/ui/ com subpastas (js/ui/components/), para o componente novo também ser varrido.
+  const doUi = (dir) => fs.readdirSync(path.join(RAIZ, dir), { withFileTypes: true })
+    .flatMap(e => (e.isDirectory() ? doUi(`${dir}/${e.name}`) : e.name.endsWith('.js') ? [`${dir}/${e.name}`] : []));
+  const arquivos = ['js/app.js', 'js/agendar.js', 'js/utils.js', 'js/components/fuzzy-field.js', 'js/calendar-grid.js', ...doUi('js/ui')];
   for (const arq of arquivos) {
     ler(arq).split('\n').forEach((linha, i) => {
       for (const m of linha.matchAll(/\$\{((?:[^{}]|\{[^{}]*\})*)\}/g)) {

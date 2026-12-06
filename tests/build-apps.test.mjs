@@ -57,6 +57,8 @@ test('a CLI cria três artefatos e mantém o app cliente livre de módulos Busin
     'js/agendar.js',
     'js/api-base.js',
     'js/brand-theme.js',
+    // D-127: motor puro de calendário (packages/shared), sem DOM nem código do Business.
+    'js/calendar-grid.js',
     'js/calendario-cliente.js',
     'js/cliente-auth.js',
     'js/cliente-carteira.js',

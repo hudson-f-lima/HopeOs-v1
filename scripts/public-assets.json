@@ -3,6 +3,7 @@
     "css/app.css",
     "css/saas-conta.css",
     "css/escalas-intencoes.css",
+    "css/date-calendar.css",
     "css/painel-composicao.css",
     "css/painel-periodo.css",
     "css/painel-precisa.css",
@@ -32,6 +33,7 @@
     "js/ui/cadastros.js",
     "js/ui/caixa.js",
     "js/ui/calendarioMes.js",
+    "js/ui/components/dateCalendar.js",
     "js/ui/checkout.js",
     "js/ui/clienteRapido.js",
     "js/ui/cockpit.js",
@@ -96,6 +98,7 @@
     "icon.svg": "public/icon.svg",
     "js/api-base.js": "src/api-base.js",
     "js/brand-theme.js": "src/brand-theme.js",
+    "js/calendar-grid.js": "src/calendarGrid.js",
     "js/public-links.js": "src/public-links.js"
   }
 }
