@@ -1,14 +1,13 @@
 # KortexOS / HOPE OS — Índice documental
 
-Este arquivo é só índice. O estado operacional está em [`PROJECT_STATE.md`](PROJECT_STATE.md). Atualizado em 2026-12-01.
+Este arquivo é só índice. O estado operacional está em [`PROJECT_STATE.md`](PROJECT_STATE.md). Atualizado em 2026-12-06.
 
 ## 1. Comece por aqui (ordem de leitura)
-1. [`../AGENTS.md`](../AGENTS.md): regras permanentes para agentes (bloqueios, classificação de achados, formato de entrega).
-2. [`../CLAUDE.md`](../CLAUDE.md): contexto permanente e limites operacionais (regras invioláveis, autorização de cada migration).
-3. [`../CODEX.md`](../CODEX.md): guia para agentes de código (como rodar, testar, entregar; armadilhas já pagas; trabalho em paralelo).
-4. [`PROJECT_STATE.md`](PROJECT_STATE.md): **estado atual**, pendências, bloqueadores e handoff. Única fonte de estado.
-5. [`../README.md`](../README.md) para instalação e estrutura do repositório.
-6. [`../HANDOFF.md`](../HANDOFF.md) e [`../TASKS.md`](../TASKS.md) levam ao handoff e ao backlog M26 no estado canônico.
+1. [`../AGENTS.md`](../AGENTS.md): contrato canônico permanente para agentes (boot, orçamento, bloqueios, segurança, QA, classificação de achados e formato de saída).
+2. [`../CLAUDE.md`](../CLAUDE.md) e [`../CODEX.md`](../CODEX.md): ponteiros mínimos de entrada que delegam ao `AGENTS.md` e às skills sob demanda (autorizações e hashes das migrations vivem em [`DECISIONS.md`](DECISIONS.md) e [`../supabase/migrations.lock`](../supabase/migrations.lock)).
+3. [`PROJECT_STATE.md`](PROJECT_STATE.md): **estado atual**, pendências, bloqueadores e handoff. Única fonte de estado.
+4. [`../README.md`](../README.md) para instalação e estrutura do repositório.
+5. [`../HANDOFF.md`](../HANDOFF.md) e [`../TASKS.md`](../TASKS.md) levam ao handoff e à frente ativa no estado canônico.
 
 ## 2. Decisões e histórico de entregas
 - [`DECISIONS.md`](DECISIONS.md): decisões D-001 em diante (a mais recente no fim do arquivo), cada uma com autorização, escopo e evidência.
@@ -32,7 +31,7 @@ Este arquivo é só índice. O estado operacional está em [`PROJECT_STATE.md`](
 - [`../RUNBOOK.md`](../RUNBOOK.md) cobre preparação, publicação e reversão dos artefatos da PWA.
 - [`RUNBOOK_MIGRATION_007.md`](RUNBOOK_MIGRATION_007.md): 007 já aplicada; mantém a verificação (§4) e a limpeza de dados (§4.1).
 - [`RUNBOOK_BACKUP.md`](RUNBOOK_BACKUP.md): backup e teste de restauração; a rotina diária está adiada pelo dono.
-- Skills em [`../.claude/skills/`](../.claude/skills/): `steward` (como trabalhar), `completar-lacuna`, `red-team`, `deploy-producao`, `auditoria-estado`, `avaliar-proposta`, `integracao-futura`, `usabilidade-pwa`, `agendamento-inteligente`, `agenda-cards` (grade, cards e arraste da agenda), `fechar-pendencias` (triar e ordenar o que está em aberto), `orquestracao-multiagente` (motor DAG/tiers/privacidade/consolidação), `migration-segura` (ciclo completo de migrations `031+`), `app-cliente-multiservico` (evolução pública de `apps/client/` + `publicBooking.js`) e `intelligent-compact-ui-ux` (v1.1 — Adaptive Design Engineering: Bento adaptativo, M3 Expressive, Apple HIG, 80-15-5, densidade espacial e scorecard UX).
+- Skills (16) em [`../.claude/skills/`](../.claude/skills/): `steward` (governança de integração e QA), `completar-lacuna`, `red-team` (auditoria focal de P0/P1 no diff), `blue-team` (remediação dirigida de findings com regressão), `deploy-producao`, `auditoria-estado`, `avaliar-proposta`, `integracao-futura`, `usabilidade-pwa`, `agendamento-inteligente`, `agenda-cards` (grade, cards e arraste da agenda), `fechar-pendencias` (triar e ordenar o que está em aberto), `orquestracao-multiagente` (motor DAG/tiers/privacidade/consolidação), `migration-segura` (ciclo completo de migrations autorizadas; base `001–040` em `supabase/migrations.lock`), `app-cliente-multiservico` (evolução pública de `apps/client/` + `publicBooking.js`) e `intelligent-compact-ui-ux` (v1.1 — Adaptive Design Engineering: Bento adaptativo, M3 Expressive, Apple HIG, 80-15-5, densidade espacial e scorecard UX).
 
 ## 5. Planejamento e análises
 SQL dentro destes documentos é **DRAFT ONLY**: o schema real está em `supabase/migrations/`. O status de cada um está no cabeçalho do próprio documento.
@@ -68,11 +67,11 @@ Cada um descreve o estado **na data do arquivo**. O estado de hoje vale em `PROJ
 - [`audit/COMANDAS_D057.md`](audit/COMANDAS_D057.md): evidências da revisão do checkout e das comandas (D-057).
 - [`audit/TRIGGER_AUTH_USERS_2026-11-23.md`](audit/TRIGGER_AUTH_USERS_2026-11-23.md): trigger `auth.users → app_users` falha ao recriar e-mail já usado (P2; correção pendente de autorização).
 - [`audit/MELHORES_PRATICAS_GLOBAIS_2026-11-10.md`](audit/MELHORES_PRATICAS_GLOBAIS_2026-11-10.md): práticas de outras disciplinas × HOPE OS.
-- Pesquisa e justificativas: [`DILEMA_EXCLUIR_VS_DESATIVAR_SNAPSHOT.md`](DILEMA_EXCLUIR_VS_DESATIVAR_SNAPSHOT.md) (cadastro desativa, não apaga; é o que o sistema faz) e [`AI_MODEL_SELECTION_RATIONALE.md`](AI_MODEL_SELECTION_RATIONALE.md).
+- Pesquisa e justificativas: [`DILEMA_EXCLUIR_VS_DESATIVAR_SNAPSHOT.md`](DILEMA_EXCLUIR_VS_DESATIVAR_SNAPSHOT.md) (cadastro desativa, não apaga; é o que o sistema faz) e [`AI_MODEL_SELECTION_RATIONALE.md`](AI_MODEL_SELECTION_RATIONALE.md) (**histórico/legado** de jul/2026 — não representa a política atual de roteamento por capacidade/tiers em `AGENTS.md` e `orquestracao-multiagente`).
 - [`promo/README.md`](promo/README.md): kit promocional (rascunho, fora do produto).
 
 ## 7. Histórico de julho de 2026 (V1.0–V1.4 e KortexOS 5.1): NÃO representa o estado atual
-Tudo em [`historico/`](historico/) (41 arquivos, movidos sem alterar o conteúdo; ver [`historico/README.md`](historico/README.md)). É evidência preservada por regra do `AGENTS.md`: não sobrescrever auditorias, prompts históricos nem evidências do dono. **Afirmações como "base real 001–006", "faixa 007+ reservada ao KortexOS 5.1" e "projeto `qosioymzswhkqkziocas`" são do passado**: hoje a base é 001–030 e a produção é o projeto `hopeos-v1`. O caminho do produto é evoluir o HOPE OS (D-021).
+Tudo em [`historico/`](historico/) (41 arquivos, movidos sem alterar o conteúdo; ver [`historico/README.md`](historico/README.md)). É evidência preservada por regra do `AGENTS.md`: não sobrescrever auditorias, prompts históricos nem evidências do dono. **Afirmações como "base real 001–006", "faixa 007+ reservada ao KortexOS 5.1" e "projeto `qosioymzswhkqkziocas`" são do passado**: hoje a base versionada é `001–040` (em `supabase/migrations.lock`) e a produção é o projeto `hopeos-v1`. O caminho do produto é evoluir o HOPE OS (D-021).
 - [`historico/canon/`](historico/canon/) e [`historico/architecture/`](historico/architecture/): visão KortexOS 5.1 (Master Briefing, Benchmark, Proposal, Truth Map, Blueprint).
 - [`historico/planning/KORTEXOS_5_1_MIGRATION_MAP.md`](historico/planning/KORTEXOS_5_1_MIGRATION_MAP.md), [`KORTEXOS_5_1_SQL_MASTER_PLANNING.md`](historico/planning/KORTEXOS_5_1_SQL_MASTER_PLANNING.md), [`KORTEXOS_5_1_SQL_MASTER_DRAFT.md`](historico/planning/KORTEXOS_5_1_SQL_MASTER_DRAFT.md): planejamento e SQL do 5.1 (DRAFT ONLY, **nunca executar**; a numeração 046–060 é obsoleta).
 - [`historico/redteam/`](historico/redteam/) e [`historico/prompts/`](historico/prompts/): plano de correção e prompt de Red Team do 5.1.

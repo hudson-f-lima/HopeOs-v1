@@ -8,7 +8,7 @@ Consulte exclusivamente AGENTS.md se ainda não estiver no contexto. Reutilize o
 
 ## Escopo e orçamento
 - Registre SHA base e HEAD. Use git diff --name-only origin/main...HEAD para o inventário e git diff --unified=3 origin/main...HEAD -- <arquivo> para trechos. Base ausente ou diff vazio: HALT e registre o motivo; não declare auditoria concluída.
-- Audite apenas os arquivos do diff. Identifique dependências necessárias à prova; se exigirem leitura fora do diff, registre HALT com o caminho pendente para revisão dirigida posterior.
+- Audite apenas os arquivos do diff, mais imports diretos (um nível) e, ao auditar `backend/src/routes/*.js`, leitura dirigida (`rg -n` -> `sed -n`) da whitelist de fronteira Express: `backend/src/app.js` (montagem de rotas, `requireAuth` e rate limit) e `backend/src/auth/permissoes.js` (mapa de papéis). Dependência fora desse alcance exige HALT com o caminho pendente para revisão dirigida posterior.
 - Use rg -n em caminhos explícitos e sed -n em trechos de até 80 linhas. Nunca leia inteiro arquivo maior que 20 KB. Não leia vendor, lockfiles de dependências ou históricos.
 - Não amplie o escopo para o repositório inteiro. Ausência de evidência não prova segurança.
 - Reporte até três P0/P1 por rodada: bypass de auth/RBAC, isolamento empresa/unidade, vazamento sensível, centavos/fiscal, replay ou duplicidade financeira. P2 e estilo ficam fora desta rodada.

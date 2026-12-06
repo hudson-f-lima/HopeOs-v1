@@ -10,8 +10,8 @@ Consulte exclusivamente AGENTS.md se ainda não estiver no contexto. Nesta rodad
 ## Reconhecimento dirigido antes de editar
 - Confirme branch, HEAD e mudanças preexistentes. Trabalhe em branch isolada; preserve trabalho alheio.
 - Inspecione arquivo/linha da falha com rg -n seguido de sed -n, até 80 linhas por leitura; nunca leia inteiro um arquivo maior que 20 KB.
-- Abra exclusivamente o arquivo do finding e os middlewares/helpers que ele importa diretamente (um nível).
-- Se a prova depender de montagem de rota ou proteção fora desse nível, marque HALT e indique o caminho pendente. Não amplie a busca nem declare FALSE_POSITIVE por inferência. Proibido rg global em src/ ou supabase/migrations/.
+- Abra exclusivamente o arquivo do finding, os middlewares/helpers que ele importa diretamente (um nível) e, para findings em `backend/src/routes/*.js`, leitura dirigida (`rg -n` -> `sed -n`) da whitelist de fronteira Express: `backend/src/app.js` (montagem de rotas, `requireAuth` e rate limit) e `backend/src/auth/permissoes.js` (mapa de papéis).
+- Se a prova depender de montagem de rota ou proteção fora desse nível e da whitelist acima, marque HALT e indique o caminho pendente. Não amplie a busca nem declare FALSE_POSITIVE por inferência. Proibido rg global em src/ ou supabase/migrations/.
 - Confira tenant exclusivamente de req.auth.empresa_id, unidade autorizada, validadores e idempotência no caminho atingido pela PoC.
 - Só marque FALSE_POSITIVE quando provar que a defesa existente bloqueia essa PoC pela entrada real. Cite arquivo:linha e a evidência executada; defesa em código inalcançável não basta.
 

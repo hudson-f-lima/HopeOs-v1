@@ -25,9 +25,31 @@ test('mudança no app cliente soma as suítes de booking, portal, push e links a
   assert.deepEqual(names(result), [...smoke, ...client].sort());
 });
 
-test('core e caminho sem mapeamento prevalecem sobre smoke e mapeamentos de domínio', () => {
+test('documentação e governança na raiz selecionam sempre os sete smokes P0', () => {
+  const selected = selectImpact(cases, ['HANDOFF.md', 'TASKS.md', '.claudeignore']);
+  assert.equal(selected.mode, 'surgical');
+  assert.deepEqual(names(selected), smoke);
+});
+
+test('mudança em checkout com espelhos gerados de public-assets.json permanece surgical no domínio checkout', () => {
+  const result = selectImpact(cases, [
+    'apps/business/js/ui/checkout.js',
+    'js/ui/checkout.js',
+    'service-worker.js',
+    'agendar.html',
+    'config.json'
+  ]);
+  const checkout = cases
+    .map(({ nome }) => nome)
+    .filter(n => /^(?:checkout-|comanda|caixa|estorno|split$|finops$)/.test(n));
+  assert.equal(result.mode, 'surgical');
+  assert.deepEqual(names(result), [...new Set([...smoke, ...checkout])].sort());
+});
+
+test('core e caminho executável sem mapeamento prevalecem sobre smoke e mapeamentos de domínio (fail-safe)', () => {
   for (const file of ['render.yaml', 'apps/business/js/app.js', 'package-lock.json',
-    'backend/package-lock.json', 'backend/tests/e2e/select-cases.js', 'novo/desconhecido.js']) {
+    'backend/package-lock.json', 'backend/tests/e2e/select-cases.js', 'scripts/test-ai.sh',
+    'backend/src/services/NaoMapeado.js', 'novo/desconhecido.js']) {
     const result = selectImpact(cases, ['docs/notes.md', 'apps/client/js/agendar.js', file]);
     assert.equal(result.mode, 'full', file);
     assert.equal(result.cases.length, 79);

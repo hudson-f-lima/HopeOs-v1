@@ -3,7 +3,7 @@
 Use Node **22**, na versão definida em .node-version e rode os comandos da raiz do repositório, a menos que o comando indique outro diretório. Consulte o [estado canônico](docs/PROJECT_STATE.md#m26-handoff) para os resultados da revisão M26.
 
 ## QA focal
-Use o contrato de AGENTS.md. npm run test:ai -- <alias> aceita somente aliases autorizados pelo wrapper (atualmente test:auth).
+Use o contrato de AGENTS.md. `npm run test:ai -- <alias>` valida dinamicamente aliases `test:*` offline de `backend/package.json` (excluindo `test:gate`, `test:offline`, `test:tenant-boundary`, `test:e2e*` e `test:sql*`).
 Para spec node:test, use node --test --test-reporter=dot <spec>; scripts com runner próprio seguem seu comando real.
 Guarde saída completa e exit code; mostre até 15 linhas úteis. Duas tentativas com evidência nova no máximo.
 Os gates de integração abaixo continuam exigidos no respectivo ambiente e escopo.
@@ -41,7 +41,7 @@ npm run test:e2e
 npm run test:e2e -- monorepo
 ```
 
-Sem filtro, o runner lista **73 roteiros** no escopo M26 (72 existentes e `monorepo`), incluindo login, CSP, agenda pública e checkout. Para outros filtros, consulte `CASOS` em [`backend/tests/e2e/run-all.js`](backend/tests/e2e/run-all.js). O smoke M26 verifica os artefatos em origens separadas, prefixos, links com query e fragmento, fronteira do app Cliente e atualização da PWA. Evidência de resultado deve incluir revisão, comando e saída.
+Sem filtro, o runner lista **79 roteiros** em `CASOS` de [`backend/tests/e2e/run-all.js`](backend/tests/e2e/run-all.js) (com seleção cirúrgica por impacto via `select-cases.js` em PRs). O smoke M26 verifica os artefatos em origens separadas, prefixos, links com query e fragmento, fronteira do app Cliente e atualização da PWA. Evidência de resultado deve incluir revisão, comando e saída.
 
 Em ambiente Cloud com proxy, o cliente de rede do Playwright e o Chromium precisam usar o proxy configurado, respeitar `NO_PROXY` para as APIs locais e acessar o armazenamento de confiança com a CA fornecida pelo executor. Falhas de certificado ou conexão de fontes externas são falhas de ambiente que devem ser diagnosticadas e registradas. Mantenha a validação TLS ativa. O CI padrão não precisa de adaptação de proxy.
 
@@ -58,6 +58,6 @@ bash supabase/tests/check_migrations.sh
 WITH_ROLLBACK=1 supabase/tests/run.sh
 ```
 
-Aponte `PGHOST`, `PGPORT`, `PGUSER` e a autenticação local para um **Postgres 16 descartável**. `run.sh` derruba e recria o banco `TEST_DB` (padrão `hopeos_migrations_test`). Exercita migrations 001–030, gates, concorrência, controles negativos, backfills, backup e restauração, rollback 007–030 e reaplicação. O shim local exercita PostgreSQL e não fornece um Supabase completo para o gate tenant. [Procedimento do banco](supabase/README.md)
+Aponte `PGHOST`, `PGPORT`, `PGUSER` e a autenticação local para um **Postgres 16 descartável**. `run.sh` derruba e recria o banco `TEST_DB` (padrão `hopeos_migrations_test`). Exercita migrations 001–040, gates, concorrência, controles negativos, backfills, backup e restauração, rollback 007–040 e reaplicação. O shim local exercita PostgreSQL e não fornece um Supabase completo para o gate tenant. [Procedimento do banco](supabase/README.md)
 
 Os jobs `Gates offline`, `E2E da PWA` e `Migrations + gates SQL` estão em [`.github/workflows/ci.yml`](.github/workflows/ci.yml). Registre os resultados contra o SHA testado e use o [estado do projeto](docs/PROJECT_STATE.md) para provas externas e pendências.

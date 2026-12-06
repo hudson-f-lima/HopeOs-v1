@@ -7,7 +7,7 @@ Ferramentas (Node puro, sem dependência nova, todas com `--help`), em `backend/
 
 | Ferramenta | Faz | Escreve? |
 |---|---|---|
-| `doctor.js` | variáveis + `/api/health` + tabelas das migrations 001–009 via PostgREST (HEAD `limit=0`); **não conhece 010–027** (confira essas com `list_migrations` do Supabase, só leitura) + Auth settings | nunca |
+| `doctor.js` | variáveis + Node (`>= 22.23.5`) + `/api/health` + tabelas e RPCs das migrations `001–035+` via PostgREST (`HEAD limit=0`) + Auth settings; para migrations recentes acima do mapa de `doctor.js` até o `migrations.lock` vigente (`001–040`), complemente com `list_migrations` do Supabase (só leitura) | nunca |
 | `bootstrap-admin.js` | empresa + "Unidade principal" + vínculo admin (passo 7) | só com `--apply` |
 | `smoke.js` | health, 401, headers, CORS, `/api/public` 404, CSP/headers da PWA, `config.json` | nunca |
 
@@ -42,7 +42,7 @@ Segredos só por variável de ambiente; as ferramentas mostram apenas tipo e tam
    node --env-file=$HOME/hopeos-prod.env backend/scripts/ops/doctor.js --no-dotenv \
      --api https://hopeos-v1.onrender.com/api
    ```
-   Tem que sair `APTO (código 0)`. `db.schema.001–006/007/008/009` OK; `db.bootstrap` WARN é esperado antes do passo 7.
+   Tem que sair `APTO (código 0)`. Etapas `db.schema.*` (`001–035+`) e `db.rpc.*` OK; `db.bootstrap` WARN é esperado antes do passo 7.
 6. **Convite do admin**: Supabase → Authentication → Users → *Invite user* com o e-mail do dono. O convite cria o usuário no Auth e o trigger da 007 cria a linha em `app_users` na hora; o dono abre o link na PWA e define a senha (pode ser antes ou depois do passo 8).
 7. **`bootstrap-admin --dry-run`** (padrão) e leitura do plano:
    ```bash
