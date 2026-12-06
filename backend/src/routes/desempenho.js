@@ -13,6 +13,22 @@ const { SupabaseRepository } = require('../repositories/SupabaseRepository');
 
 const router = express.Router();
 
+router.get('/desempenho/metricas', authorize('painel:financeiro'), async (req, res, next) => {
+  try {
+    const { dataValida } = require('./financeiroOps');
+    const { daysBetween } = require('../engines/insights/retention');
+    const inicio = dataValida(req.query.start_date, 'start_date');
+    const fim = dataValida(req.query.end_date, 'end_date');
+    const hoje = agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data;
+    if (inicio > fim || fim > hoje || daysBetween(inicio, fim) >= 366) {
+      throw createAppError('INVALID_PERIOD', 'Escolha até 366 dias, em ordem, até hoje.', 422);
+    }
+    const { InsightsService } = require('../services/InsightsService');
+    const data = await new InsightsService(req.auth.empresa_id).loadMetricasPeriodo(inicio, fim);
+    res.json({ ok: true, data });
+  } catch (err) { next(err); }
+});
+
 router.get('/desempenho/profissional', authorize('desempenho:ver'), async (req, res, next) => {
   try {
     const mes = String(req.query.mes || '');

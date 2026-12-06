@@ -11,6 +11,19 @@ const margin = require('../engines/insights/margin');
 const { itensNegativos, gorjetasNegativas, pagamentosNegativos } = require('../engines/EstornoEngine');
 
 class InsightsService {
+  async loadMetricasPeriodo(inicio, fim) {
+    const filtro = { empresa_id: this.repo.empresaId };
+    const [comandos, comandoItens, estornos, estornoItens, agendamentos, profissionais, empresa] = await Promise.all([
+      this.repo.list('comandos', filtro), this.repo.list('comando_itens', filtro),
+      this.repo.list('comanda_estornos', filtro), this.repo.list('comanda_estorno_itens', filtro),
+      this.repo.list('agendamentos', filtro), this.repo.list('profissionais', filtro),
+      this.repo.empresaComEscalaHistorica()
+    ]);
+    const { metricasDoPeriodo } = require('../engines/insights/metricasPeriodo');
+    const { env } = require('../config/env');
+    return metricasDoPeriodo({ comandos, comandoItens, estornos, estornoItens, agendamentos, profissionais, empresa: empresa || {} }, inicio, fim, env.APP_TIMEZONE);
+  }
+
   constructor(empresaId) {
     if (!empresaId) throw new Error('InsightsService exige empresaId');
     this.repo = new SupabaseRepository(empresaId);
@@ -114,6 +127,7 @@ class InsightsService {
     const ticketMedioCentavos = ticketDoPeriodo({ comandos, estornos }, dataFrom, dataTo).ticketMedioCentavos;
 
     return {
+      metricas_periodo: await this.loadMetricasPeriodo(dataFrom, dataTo),
       porServico: margin.aggregateMarginByServico(itensLiquidos, cmdFiltered),
       porProfissional: margin.aggregateMarginByProfissional(itensLiquidos, gorjetasFiltered.concat(negGorjetas)),
       porProduto: margin.aggregateMarginByProduto(itensLiquidos),
