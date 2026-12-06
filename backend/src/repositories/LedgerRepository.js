@@ -43,7 +43,7 @@ class PostgresLedgerRepository {
       where c.empresa_id=$1 and c.unidade_id=$2 and c.cliente_id=$3 and c.amount_cents>0
         and c.bucket_type <> 'debt_ledger' and (c.expires_at is null or c.expires_at>$4)
       group by c.id having c.amount_cents + coalesce(sum(d.amount_cents),0)>0
-      order by (c.expires_at is null), c.created_at, c.lot_sequence`, [scope.empresa_id, scope.unidade_id, cliente, now]);
+      order by (c.expires_at is null), c.expires_at, c.created_at, c.lot_sequence`, [scope.empresa_id, scope.unidade_id, cliente, now]);
     return rows;
   }
   async closedOrder(scope, orderId) {
@@ -108,6 +108,7 @@ class MemoryLedgerRepository {
       .map(r => ({ ...r, available: (BigInt(r.amount_cents) + (debits.get(r.id) || 0n)).toString() }))
       .filter(r => BigInt(r.available) > 0n)
       .sort((a,b) => Number(!a.expires_at) - Number(!b.expires_at) ||
+        (a.expires_at && b.expires_at ? Date.parse(a.expires_at) - Date.parse(b.expires_at) : 0) ||
         Date.parse(a.created_at) - Date.parse(b.created_at) || (BigInt(a.lot_sequence) < BigInt(b.lot_sequence) ? -1 : 1));
   }
   async closedOrder(scope, orderId) {

@@ -11,6 +11,25 @@ import {
   showBanner,
   formatDDMM
 } from '../utils.js';
+import {
+  atualizarCarteiraCliente as _atualizarCarteiraCliente,
+  atualizarPreviewDelta as _atualizarPreviewDelta,
+  sincronizarGorjetasProfissionais as _sincronizarGorjetasProfissionais,
+  coletarDadosEcossistema as _coletarDadosEcossistema,
+  exibirResultadoEcossistema as _exibirResultadoEcossistema,
+  resetarEcossistemaCheckout as _resetarEcossistemaCheckout,
+  isOfflineCheckoutBlocked as _isOfflineCheckoutBlocked,
+  syncOfflineBanner as _syncOfflineBanner
+} from './contasOnda05.js';
+
+const atualizarCarteiraCliente = (...a) => (typeof _atualizarCarteiraCliente === 'function' ? _atualizarCarteiraCliente(...a) : undefined);
+const atualizarPreviewDelta = (...a) => (typeof _atualizarPreviewDelta === 'function' ? _atualizarPreviewDelta(...a) : undefined);
+const sincronizarGorjetasProfissionais = (...a) => (typeof _sincronizarGorjetasProfissionais === 'function' ? _sincronizarGorjetasProfissionais(...a) : undefined);
+const coletarDadosEcossistema = (...a) => (typeof _coletarDadosEcossistema === 'function' ? _coletarDadosEcossistema(...a) : null);
+const exibirResultadoEcossistema = (...a) => (typeof _exibirResultadoEcossistema === 'function' ? _exibirResultadoEcossistema(...a) : undefined);
+const resetarEcossistemaCheckout = (...a) => (typeof _resetarEcossistemaCheckout === 'function' ? _resetarEcossistemaCheckout(...a) : undefined);
+const isOfflineCheckoutBlocked = () => (typeof _isOfflineCheckoutBlocked === 'function' ? _isOfflineCheckoutBlocked() : false);
+const syncOfflineBanner = () => (typeof _syncOfflineBanner === 'function' ? _syncOfflineBanner() : undefined);
 
 export function getVisibleCartItems() {
   const tab = state.checkoutTab;
@@ -66,6 +85,7 @@ let clienteDoRascunho = null;
 let agendamentoDoRascunho = null;
 let agendamentosGrupoDisponiveis = [];
 let rascunhoInicial = null;
+let editingItemIdx = null;
 state.comandaItens = state.comandaItens || [];
 state.agendamentoIdsParaCheckout = state.agendamentoIdsParaCheckout || [];
 
@@ -182,14 +202,42 @@ export function renderComandaItens() {
   const bloco = document.getElementById('coItens');
   if (!bloco) return;
   const itens = state.comandaItens;
+  if (editingItemIdx !== null && editingItemIdx >= itens.length) editingItemIdx = null;
   bloco.classList.toggle('hidden', !itens.length);
   const countEl = document.getElementById('coItensCount');
   if (countEl) countEl.textContent = itens.length ? `${itens.length} ${itens.length === 1 ? 'item' : 'itens'}` : '';
-  document.getElementById('coItensLista').innerHTML = itens.map((item, i) => `
-    <div class="row co-item-row" data-item="${i}" data-tipo="${item.tipo}">
-      <span class="co-item-desc">${escapeHtml(rotuloDoItem(item))}${item.assinaturaId ? ' <button type="button" class="btn co-sem-plano-btn" data-sem-plano="' + i + '">Não usar o plano</button>' : ''}</span>
-      <b class="co-item-valor">${centsToBRL(precoDoItem(item))}<button type="button" class="co-item-remover" data-remover-item="${i}" aria-label="Remover ${escapeHtml(rotuloDoItem(item))}">×</button></b>
-    </div>`).join('');
+  const profsAtivos = (state.catalog.profissionais || []).filter(p => p.ativo !== false);
+  document.getElementById('coItensLista').innerHTML = itens.map((item, i) => {
+    const desc = rotuloDoItem(item);
+    const editPanel = editingItemIdx === i ? `
+      <div class="co5-item-edit" data-item-edit="${i}">
+        <div class="co5-item-edit-row">
+          <div class="field co-field">
+            <label for="coEditProf_${i}">Profissional deste item</label>
+            <select id="coEditProf_${i}" class="input-light" data-edit-prof="${i}">
+              ${item.tipo === 'produto' ? '<option value="">Sem vendedor</option>' : ''}
+              ${profsAtivos.map(p => `<option value="${escapeHtml(p.id)}" ${p.id === item.profissionalId ? 'selected' : ''}>${escapeHtml(p.nome)}</option>`).join('')}
+            </select>
+          </div>
+          ${item.tipo === 'produto' ? `
+            <div class="field co-field">
+              <label for="coEditQtd_${i}">Quantidade</label>
+              <input id="coEditQtd_${i}" type="number" min="1" max="99" step="1" class="input-light" data-edit-qtd="${i}" value="${escapeHtml(String(item.quantidade || 1))}"/>
+            </div>
+          ` : ''}
+        </div>
+        <div class="co5-item-edit-actions">
+          <button type="button" class="btn btn-primary" data-salvar-item="${i}">Salvar</button>
+          <button type="button" class="btn btn-secondary" data-cancelar-edit="${i}">Cancelar</button>
+        </div>
+      </div>` : '';
+    return `
+      <div class="row co-item-row" data-item="${i}" data-tipo="${escapeHtml(item.tipo)}">
+        <span class="co-item-desc">${escapeHtml(desc)}${item.assinaturaId ? ' <button type="button" class="btn co-sem-plano-btn" data-sem-plano="' + i + '">Não usar o plano</button>' : ''}</span>
+        <button type="button" class="co-item-editar" data-editar-item="${i}" aria-label="Editar ${escapeHtml(desc)}">✎</button>
+        <b class="co-item-valor">${centsToBRL(precoDoItem(item))}<button type="button" class="co-item-remover" data-remover-item="${i}" aria-label="Remover ${escapeHtml(desc)}">×</button></b>
+      </div>${editPanel}`;
+  }).join('');
   const subtotal = itens.reduce((t, item) => t + precoDoItem(item), 0);
   const el = document.getElementById('coItensSubtotal');
   el.textContent = centsToBRL(subtotal);
@@ -223,6 +271,8 @@ function renderBarraViva() {
     pendenteEl.classList.toggle('hidden', !mostrarPendente);
     pendenteEl.textContent = mostrarPendente ? `+${camposPendentes.length} nos campos entra ao simular` : '';
   }
+  sincronizarGorjetasProfissionais();
+  atualizarPreviewDelta(total);
 }
 
 const ORDEM_FORMAS_RAPIDAS = ['pix', 'debito', 'credito', 'dinheiro'];
@@ -502,6 +552,11 @@ function mostrarPendencia(payload) {
 
 export async function simular() {
   if (fechamentoEmCurso) return;
+  if (isOfflineCheckoutBlocked()) {
+    syncOfflineBanner();
+    showBanner('Sem conexão: simulação e confirmação bloqueadas até reconectar.', 'error');
+    return;
+  }
   const sessao = state.session;
   const identidade = sessionIdentity(getSession());
   if (!mesmoContexto(sessao, identidade)) return;
@@ -640,10 +695,29 @@ async function enviarFechamento(retomando) {
   const sessao = state.session;
   const identidade = sessionIdentity(getSession());
   if (fechamentoEmCurso || !mesmoContexto(sessao, identidade)) return;
+  if (isOfflineCheckoutBlocked()) {
+    syncOfflineBanner();
+    showBanner('Sem conexão: não é possível confirmar pagamento offline.', 'error');
+    return;
+  }
   const resumo = retomando ? null : resumoAtual();
   const candidato = retomando ? pendenciaExibida : resumo?.payload;
   if (!candidato) {
     if (!retomando) limparResumo();
+    return;
+  }
+  const candidatoTotal = (candidato.payments || []).reduce((acc, p) => acc + Number(p.valorCentavos || 0), 0);
+  const ecoSnap = retomando ? null : coletarDadosEcossistema(candidatoTotal || totalParaDividir());
+  if (ecoSnap && ecoSnap.creditLimitExceeded) {
+    showBanner('Saldo devedor excede o limite de crédito configurado para este cliente.', 'error');
+    return;
+  }
+  if (ecoSnap && (ecoSnap.resgateCarteiraCentavos > 0 || ecoSnap.valorRecebidoCentavos !== null) && !candidato.clienteId) {
+    showBanner('Selecione um cliente para usar carteira ou registrar crédito/fiado.', 'error');
+    return;
+  }
+  if (ecoSnap && ecoSnap.resgateCarteiraCentavos > candidatoTotal && candidatoTotal > 0) {
+    showBanner('Resgate de carteira excede o valor da comanda.', 'error');
     return;
   }
   const versaoAoEnviar = versaoDoRascunho();
@@ -680,6 +754,28 @@ async function enviarFechamento(retomando) {
     const { clienteId } = payload;
     const servicoItem = payload.itens.find(i => i.tipo === 'servico');
 
+    let ecoData = null;
+    let ecoAlert = '';
+    if (ecoSnap && (ecoSnap.active || clienteId)) {
+      try {
+        ecoData = await api('/contas/checkout/ecossistema', {
+          method: 'POST',
+          body: {
+            comandoId: s.comandoId,
+            ...(clienteId ? { clienteId } : {}),
+            resgateCarteiraCentavos: ecoSnap.resgateCarteiraCentavos,
+            ...(ecoSnap.valorRecebidoCentavos !== null ? { valorRecebidoCentavos: ecoSnap.valorRecebidoCentavos } : {}),
+            ...(ecoSnap.gorjetas.length ? { gorjetas: ecoSnap.gorjetas } : {}),
+            cashbackOffPeak: true,
+            idempotencyKey: `eco:${payload.idempotencyKey}`
+          },
+          retryOnAuth: false
+        });
+      } catch (ecoErr) {
+        ecoAlert = ecoErr.message || 'Falha ao atualizar carteira/cashback.';
+      }
+    }
+
     esconderPendencia();
     const podeLimpar = pertenceAoRascunho();
     rascunhoDaPendencia = null;
@@ -688,11 +784,18 @@ async function enviarFechamento(retomando) {
     if (!trocouRascunho) {
       const pendente = resultado.vinculoAgenda?.aplicado === false && payload.agendamentoId;
       mostrarResultado(s, pendente ? { comandoId: s.comandoId, payload, sessao, identidade } : null);
+      exibirResultadoEcossistema(ecoData, {
+        clienteId,
+        servicoId: servicoItem?.servicoId,
+        profissionalId: servicoItem?.profissionalId
+      });
     }
     if (resultado.vinculoAgenda?.aplicado === false) {
       showBanner('Comanda salva. A conclusão do agendamento ficou pendente. Confira na Agenda.' + (limpo ? '' : ' Confira também a pendência no caixa.'), 'error');
     } else if (!limpo) {
       showBanner('Comanda fechada. O navegador não removeu a pendência. Confira o caixa antes de seguir.', 'error');
+    } else if (ecoAlert) {
+      showBanner('Comanda fechada, mas houve alerta no ajuste de conta/cashback: ' + ecoAlert, 'error');
     } else {
       showBanner(trocouRascunho ? 'Comanda anterior fechada com sucesso.' : 'Comanda fechada com sucesso.', 'ok');
     }
@@ -738,6 +841,7 @@ async function enviarFechamento(retomando) {
 function ocultarResultado() {
   reparoDaAgenda = null;
   document.getElementById('cardResultado').classList.add('hidden');
+  exibirResultadoEcossistema(null, {});
 }
 
 async function repararVinculo() {
@@ -836,6 +940,7 @@ function limparRascunho() {
   agendamentoDoRascunho = null;
   agendamentosGrupoDisponiveis = [];
   rascunhoInicial = null;
+  editingItemIdx = null;
   state.agendamentoIdParaCheckout = null;
   state.agendamentoIdsParaCheckout = [];
   state.fuzzyCliente?.setValue(null);
@@ -844,6 +949,7 @@ function limparRascunho() {
   state.tip = 0;
   state.splitEnabled = false;
   state.splits = [{ id: 's1', method: '', amount: '' }];
+  resetarEcossistemaCheckout();
   limparCamposDeItem();
   invalidatePreview();
   renderVinculo();
@@ -986,6 +1092,7 @@ export function prefillCheckoutFromAgendamento(item) {
   }
   renderFormaChips();
   renderBarraViva();
+  atualizarCarteiraCliente(clienteDoRascunho);
   rascunhoInicial = chaveDoRascunho();
   return abrirRascunho(item);
 }
@@ -1020,6 +1127,7 @@ export function onCheckoutFieldChanged(campo) {
       state.comandaItens.forEach(limparCobertura);
       renderComandaItens();
     }
+    atualizarCarteiraCliente(state.fuzzyCliente.getValue() || null);
   }
   invalidatePreview();
 }
@@ -1355,8 +1463,55 @@ export function initCheckout() {
       }
       return;
     }
+    const editarBtn = ev.target.closest('[data-editar-item]');
+    if (editarBtn) {
+      const idx = Number(editarBtn.dataset.editarItem);
+      editingItemIdx = editingItemIdx === idx ? null : idx;
+      renderComandaItens();
+      return;
+    }
+    const cancelarEdit = ev.target.closest('[data-cancelar-edit]');
+    if (cancelarEdit) {
+      editingItemIdx = null;
+      renderComandaItens();
+      return;
+    }
+    const salvarEdit = ev.target.closest('[data-salvar-item]');
+    if (salvarEdit) {
+      const idx = Number(salvarEdit.dataset.salvarItem);
+      const item = state.comandaItens[idx];
+      if (!item) return;
+      const profSel = document.querySelector(`[data-edit-prof="${idx}"]`);
+      const nextProf = profSel ? profSel.value : '';
+      if (item.tipo === 'servico' && !nextProf) {
+        showBanner('Selecione o profissional do serviço.', 'error');
+        return;
+      }
+      if (item.tipo === 'produto') {
+        const qtdInp = document.querySelector(`[data-edit-qtd="${idx}"]`);
+        const nextQtd = Number(qtdInp ? qtdInp.value : item.quantidade || 1);
+        if (!Number.isInteger(nextQtd) || nextQtd < 1 || nextQtd > 99) {
+          showBanner('Quantidade do produto deve ser um número inteiro de 1 a 99.', 'error');
+          return;
+        }
+        item.quantidade = nextQtd;
+        item.profissionalId = nextProf || undefined;
+      } else {
+        item.profissionalId = nextProf;
+      }
+      editingItemIdx = null;
+      limparCobertura(item);
+      renderComandaItens();
+      invalidatePreview();
+      return;
+    }
     const btn = ev.target.closest('[data-remover-item]');
-    if (btn) removerItem(Number(btn.dataset.removerItem));
+    if (btn) {
+      const idx = Number(btn.dataset.removerItem);
+      if (editingItemIdx === idx) editingItemIdx = null;
+      else if (editingItemIdx !== null && editingItemIdx > idx) editingItemIdx--;
+      removerItem(idx);
+    }
   });
 
   const tabs = document.getElementById('checkoutTabs');
@@ -1411,6 +1566,9 @@ export function initCheckout() {
       if (id === 'coCliente') {
         state.comandaItens.forEach(limparCobertura);
         renderComandaItens();
+        queueMicrotask(() => {
+          atualizarCarteiraCliente(state.fuzzyCliente?.getValue() || null);
+        });
       }
       if (id === 'coCliente' || id === 'coServico') hideAttachSuggestion();
       invalidatePreview();

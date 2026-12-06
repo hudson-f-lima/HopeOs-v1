@@ -1,0 +1,496 @@
+const { randomUUID } = require('node:crypto');
+const { createAppError } = require('../errors');
+
+function memRows(tx, table) {
+  tx.state[table] ??= [];
+  return tx.state[table];
+}
+
+function sameCompany(row, empresaId) {
+  return Boolean(row && row.empresa_id === empresaId);
+}
+
+function sameUnitScope(row, scope) {
+  return Boolean(row && row.empresa_id === scope.empresa_id && row.unidade_id === scope.unidade_id);
+}
+
+function assertExistsInMemory(tx, collection, id, empresaId, code = 'REFERENCIA_FORA_DO_ESCOPO') {
+  const found = (tx.state[collection] || []).some(r => r.id === id && r.empresa_id === empresaId);
+  if (!found) throw createAppError(code, 'Registro não encontrado neste escopo.', 404);
+}
+
+function assertUnitInMemory(tx, scope) {
+  const empresaOk = (tx.state.empresas || []).some(e => e.id === scope.empresa_id);
+  const unidadeOk = (tx.state.unidades || []).some(u => u.id === scope.unidade_id && u.empresa_id === scope.empresa_id && u.ativo !== false);
+  if (!empresaOk || !unidadeOk) throw createAppError('UNIT_FORA_DO_ESCOPO', 'Unidade fora do escopo da empresa.', 403);
+}
+
+async function lockScope(tx, scope) {
+  if (tx.state) return;
+  await tx.client.query(
+    'select pg_advisory_xact_lock(hashtextextended($1, 0))',
+    ['onda05:' + JSON.stringify([scope.empresa_id, scope.unidade_id])]
+  );
+}
+
+async function findActivePricingRules(tx, scope) {
+  if (tx.state) {
+    return memRows(tx, 'dynamic_pricing_rules')
+      .filter(r => r.empresa_id === scope.empresa_id && r.is_active !== false &&
+        (r.unidade_id === scope.unidade_id || r.unidade_id == null))
+      .sort((a, b) => Number(!a.unidade_id) - Number(!b.unidade_id) ||
+        Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0));
+  }
+  const { rows } = await tx.client.query(`
+    select * from public.dynamic_pricing_rules
+    where empresa_id=$1 and is_active=true and (unidade_id is null or unidade_id=$2)
+    order by (unidade_id is null), created_at desc`,
+  [scope.empresa_id, scope.unidade_id]);
+  return rows;
+}
+
+async function savePricingRule(tx, scope, rule) {
+  if (tx.state) {
+    assertUnitInMemory(tx, scope);
+    const created = {
+      id: rule.id || randomUUID(),
+      empresa_id: scope.empresa_id,
+      unidade_id: rule.unidade_id === null ? null : (rule.unidade_id ?? scope.unidade_id),
+      rule_type: rule.rule_type || 'off_peak_cashback',
+      eligible_scope: rule.eligible_scope,
+      cashback_type: rule.cashback_type,
+      cashback_value_cents_or_bps: String(rule.cashback_value_cents_or_bps),
+      min_margin_floor_bps: Number(rule.min_margin_floor_bps),
+      expiration_fallback_days: Number(rule.expiration_fallback_days ?? 30),
+      is_active: rule.is_active !== false,
+      created_at: tx.now || new Date().toISOString()
+    };
+    memRows(tx, 'dynamic_pricing_rules').push(created);
+    return created;
+  }
+  const { rows } = await tx.client.query(`
+    insert into public.dynamic_pricing_rules
+      (empresa_id, unidade_id, rule_type, eligible_scope, cashback_type, cashback_value_cents_or_bps,
+       min_margin_floor_bps, expiration_fallback_days, is_active)
+    values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning *`,
+  [
+    scope.empresa_id,
+    rule.unidade_id === null ? null : (rule.unidade_id ?? scope.unidade_id),
+    rule.rule_type || 'off_peak_cashback',
+    rule.eligible_scope,
+    rule.cashback_type,
+    String(rule.cashback_value_cents_or_bps),
+    Number(rule.min_margin_floor_bps),
+    Number(rule.expiration_fallback_days ?? 30),
+    rule.is_active !== false
+  ]);
+  return rows[0];
+}
+
+async function getClientForUpdate(tx, empresaId, clienteId) {
+  if (!clienteId) return null;
+  if (tx.state) {
+    return (tx.state.clientes || []).find(c => c.id === clienteId && sameCompany(c, empresaId)) || null;
+  }
+  const { rows } = await tx.client.query(
+    'select * from public.clientes where empresa_id=$1 and id=$2 for update',
+    [empresaId, clienteId]
+  );
+  return rows[0] || null;
+}
+
+async function updateClientWalletState(tx, empresaId, clienteId, patch) {
+  if (tx.state) {
+    const client = await getClientForUpdate(tx, empresaId, clienteId);
+    if (!client) throw createAppError('CLIENT_NOT_FOUND', 'Cliente não encontrado.', 404);
+    Object.assign(client, patch);
+    return client;
+  }
+  const cols = [];
+  const vals = [empresaId, clienteId];
+  for (const [k, v] of Object.entries(patch)) {
+    if (!['wallet_balance_cents', 'debt_balance_cents', 'credit_limit_cents', 'avg_return_cycle_days'].includes(k)) continue;
+    vals.push(v === null || v === undefined ? null : String(v));
+    cols.push(`${k}=$${vals.length}`);
+  }
+  if (!cols.length) return getClientForUpdate(tx, empresaId, clienteId);
+  const { rows } = await tx.client.query(
+    `update public.clientes set ${cols.join(', ')} where empresa_id=$1 and id=$2 returning *`,
+    vals
+  );
+  return rows[0];
+}
+
+async function hasActiveB2cSubscription(tx, empresaId, clienteId, nowIso) {
+  if (tx.state) {
+    const b2c = (tx.state.client_b2c_subscriptions || []).some(s =>
+      s.empresa_id === empresaId && s.cliente_id === clienteId && s.status === 'active' &&
+      (!s.current_period_end || Date.parse(s.current_period_end) > Date.parse(nowIso)));
+    if (b2c) return true;
+    return (tx.state.assinaturas || []).some(a =>
+      a.empresa_id === empresaId && a.cliente_id === clienteId && ['ativa', 'active'].includes(a.status));
+  }
+  const { rows } = await tx.client.query(`
+    select exists (
+      select 1 from public.client_b2c_subscriptions
+      where empresa_id=$1 and cliente_id=$2 and status='active'
+        and (current_period_end is null or current_period_end > $3)
+    ) or exists (
+      select 1 from public.assinaturas
+      where empresa_id=$1 and cliente_id=$2 and status='ativa'
+    ) as active`,
+  [empresaId, clienteId, nowIso]);
+  return Boolean(rows[0]?.active);
+}
+
+async function getOrder(tx, empresaId, orderId, unidadeId = null) {
+  if (!orderId) return null;
+  let row = null;
+  if (tx.state) {
+    row = (tx.state.comandos || []).find(c => c.id === orderId && c.empresa_id === empresaId) || null;
+  } else {
+    const { rows } = await tx.client.query(
+      'select * from public.comandos where empresa_id=$1 and id=$2',
+      [empresaId, orderId]
+    );
+    row = rows[0] || null;
+  }
+  if (!row) return null;
+  if (unidadeId && row.unidade_id && row.unidade_id !== unidadeId) return null;
+  return row;
+}
+
+async function listOrderItems(tx, empresaId, orderId) {
+  if (!orderId) return [];
+  if (tx.state) {
+    return (tx.state.comando_itens || []).filter(i => i.empresa_id === empresaId && i.comando_id === orderId);
+  }
+  const { rows } = await tx.client.query(
+    'select * from public.comando_itens where empresa_id=$1 and comando_id=$2 order by id',
+    [empresaId, orderId]
+  );
+  return rows;
+}
+
+async function updateOrderOnda05Fields(tx, empresaId, orderId, patch) {
+  if (tx.state) {
+    const order = await getOrder(tx, empresaId, orderId);
+    if (!order) throw createAppError('ORDER_NOT_FOUND', 'Comanda não encontrada.', 404);
+    Object.assign(order, patch);
+    return order;
+  }
+  const allowed = ['tips_total_cents', 'received_amount_cents', 'balance_delta_cents', 'cashback_generated_cents'];
+  const cols = [];
+  const vals = [empresaId, orderId];
+  for (const [k, v] of Object.entries(patch)) {
+    if (!allowed.includes(k)) continue;
+    vals.push(String(v));
+    cols.push(`${k}=$${vals.length}`);
+  }
+  if (!cols.length) return getOrder(tx, empresaId, orderId);
+  const { rows } = await tx.client.query(
+    `update public.comandos set ${cols.join(', ')} where empresa_id=$1 and id=$2 returning *`,
+    vals
+  );
+  return rows[0];
+}
+
+async function insertOrderTip(tx, scope, tip) {
+  if (tx.state) {
+    assertUnitInMemory(tx, scope);
+    assertExistsInMemory(tx, 'comandos', tip.order_id, scope.empresa_id, 'ORDER_NOT_FOUND');
+    assertExistsInMemory(tx, 'profissionais', tip.professional_id, scope.empresa_id, 'PROFESSIONAL_NOT_FOUND');
+    const rows = memRows(tx, 'order_tips');
+    const prev = rows.find(r => r.idempotency_key === tip.idempotency_key);
+    if (prev) {
+      if (prev.empresa_id !== scope.empresa_id || prev.unidade_id !== scope.unidade_id ||
+          prev.order_id !== tip.order_id || prev.professional_id !== tip.professional_id ||
+          String(prev.amount_cents) !== String(tip.amount_cents)) {
+        throw createAppError('IDEMPOTENCY_CONFLICT', 'idempotencyKey de gorjeta divergente.', 409);
+      }
+      return { row: prev, idempotent: true };
+    }
+    const created = {
+      id: randomUUID(),
+      empresa_id: scope.empresa_id,
+      unidade_id: scope.unidade_id,
+      order_id: tip.order_id,
+      professional_id: tip.professional_id,
+      amount_cents: String(tip.amount_cents),
+      tax_classification: 'tip_exempt',
+      idempotency_key: tip.idempotency_key,
+      created_at: tx.now || new Date().toISOString()
+    };
+    rows.push(created);
+    return { row: created, idempotent: false };
+  }
+  const ins = await tx.client.query(`
+    insert into public.order_tips
+      (empresa_id, unidade_id, order_id, professional_id, amount_cents, tax_classification, idempotency_key)
+    values ($1,$2,$3,$4,$5,'tip_exempt',$6)
+    on conflict (idempotency_key) do nothing returning *`,
+  [scope.empresa_id, scope.unidade_id, tip.order_id, tip.professional_id, String(tip.amount_cents), tip.idempotency_key]);
+  if (ins.rows[0]) return { row: ins.rows[0], idempotent: false };
+  const prevRes = await tx.client.query(
+    'select * from public.order_tips where idempotency_key=$1',
+    [tip.idempotency_key]
+  );
+  const prev = prevRes.rows[0];
+  if (!prev || prev.empresa_id !== scope.empresa_id || prev.unidade_id !== scope.unidade_id ||
+      prev.order_id !== tip.order_id || prev.professional_id !== tip.professional_id ||
+      String(prev.amount_cents) !== String(tip.amount_cents)) {
+    throw createAppError('IDEMPOTENCY_CONFLICT', 'idempotencyKey de gorjeta divergente.', 409);
+  }
+  return { row: prev, idempotent: true };
+}
+
+async function listOrderTips(tx, scope, filters = {}) {
+  if (tx.state) {
+    return memRows(tx, 'order_tips').filter(r =>
+      sameUnitScope(r, scope) &&
+      (!filters.order_id || r.order_id === filters.order_id) &&
+      (!filters.professional_id || r.professional_id === filters.professional_id));
+  }
+  const where = ['empresa_id=$1', 'unidade_id=$2'];
+  const vals = [scope.empresa_id, scope.unidade_id];
+  if (filters.order_id) { vals.push(filters.order_id); where.push(`order_id=$${vals.length}`); }
+  if (filters.professional_id) { vals.push(filters.professional_id); where.push(`professional_id=$${vals.length}`); }
+  return (await tx.client.query(`select * from public.order_tips where ${where.join(' and ')} order by created_at, id`, vals)).rows;
+}
+
+async function getOrCreateProfessionalAccountForUpdate(tx, scope, professionalId, defaults = {}) {
+  if (tx.state) {
+    assertUnitInMemory(tx, scope);
+    assertExistsInMemory(tx, 'profissionais', professionalId, scope.empresa_id, 'PROFESSIONAL_NOT_FOUND');
+    const rows = memRows(tx, 'professional_wallet_accounts');
+    let acc = rows.find(a => sameUnitScope(a, scope) && a.professional_id === professionalId);
+    if (!acc) {
+      acc = {
+        id: randomUUID(),
+        empresa_id: scope.empresa_id,
+        unidade_id: scope.unidade_id,
+        professional_id: professionalId,
+        available_balance_cents: String(defaults.available_balance_cents ?? 0),
+        pending_balance_cents: String(defaults.pending_balance_cents ?? 0),
+        open_vales_balance_cents: String(defaults.open_vales_balance_cents ?? 0),
+        min_guarantee_monthly_cents: String(defaults.min_guarantee_monthly_cents ?? 0),
+        max_advance_pct: Number(defaults.max_advance_pct ?? 80),
+        tax_regime: defaults.tax_regime || 'salao_parceiro_cnpj',
+        updated_at: tx.now || new Date().toISOString()
+      };
+      rows.push(acc);
+    }
+    return acc;
+  }
+  try {
+    await tx.client.query(`
+      insert into public.professional_wallet_accounts
+        (empresa_id, unidade_id, professional_id, available_balance_cents, pending_balance_cents,
+         open_vales_balance_cents, min_guarantee_monthly_cents, max_advance_pct, tax_regime)
+      values ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+      on conflict (unidade_id, professional_id) do nothing`,
+    [
+      scope.empresa_id, scope.unidade_id, professionalId,
+      String(defaults.available_balance_cents ?? 0),
+      String(defaults.pending_balance_cents ?? 0),
+      String(defaults.open_vales_balance_cents ?? 0),
+      String(defaults.min_guarantee_monthly_cents ?? 0),
+      Number(defaults.max_advance_pct ?? 80),
+      defaults.tax_regime || 'salao_parceiro_cnpj'
+    ]);
+  } catch (err) {
+    if (err && err.code === '23503') throw createAppError('PROFESSIONAL_NOT_FOUND', 'Profissional não encontrado.', 404);
+    throw err;
+  }
+  const { rows } = await tx.client.query(
+    'select * from public.professional_wallet_accounts where empresa_id=$1 and unidade_id=$2 and professional_id=$3 for update',
+    [scope.empresa_id, scope.unidade_id, professionalId]
+  );
+  return rows[0];
+}
+
+async function updateProfessionalAccount(tx, scope, professionalId, patch) {
+  if (tx.state) {
+    const acc = await getOrCreateProfessionalAccountForUpdate(tx, scope, professionalId);
+    Object.assign(acc, patch, { updated_at: tx.now || new Date().toISOString() });
+    return acc;
+  }
+  const allowed = ['available_balance_cents', 'pending_balance_cents', 'open_vales_balance_cents',
+    'min_guarantee_monthly_cents', 'max_advance_pct', 'tax_regime'];
+  const cols = ['updated_at=now()'];
+  const vals = [scope.empresa_id, scope.unidade_id, professionalId];
+  for (const [k, v] of Object.entries(patch)) {
+    if (!allowed.includes(k)) continue;
+    vals.push(k === 'max_advance_pct' ? Number(v) : String(v));
+    cols.push(`${k}=$${vals.length}`);
+  }
+  const { rows } = await tx.client.query(
+    `update public.professional_wallet_accounts set ${cols.join(', ')} where empresa_id=$1 and unidade_id=$2 and professional_id=$3 returning *`,
+    vals
+  );
+  return rows[0];
+}
+
+async function findAdvanceByKey(tx, key) {
+  if (tx.state) return memRows(tx, 'professional_advances').find(a => a.idempotency_key === key) || null;
+  const { rows } = await tx.client.query('select * from public.professional_advances where idempotency_key=$1', [key]);
+  return rows[0] || null;
+}
+
+async function insertAdvance(tx, scope, adv) {
+  if (tx.state) {
+    assertUnitInMemory(tx, scope);
+    assertExistsInMemory(tx, 'profissionais', adv.professional_id, scope.empresa_id, 'PROFESSIONAL_NOT_FOUND');
+    const created = {
+      id: randomUUID(),
+      empresa_id: scope.empresa_id,
+      unidade_id: scope.unidade_id,
+      professional_id: adv.professional_id,
+      total_amount_cents: String(adv.total_amount_cents),
+      installments_total: Number(adv.installments_total),
+      installments_paid: Number(adv.installments_paid ?? 0),
+      remaining_amount_cents: String(adv.remaining_amount_cents ?? adv.total_amount_cents),
+      status: adv.status || 'open',
+      idempotency_key: adv.idempotency_key,
+      created_at: tx.now || new Date().toISOString()
+    };
+    memRows(tx, 'professional_advances').push(created);
+    return created;
+  }
+  const { rows } = await tx.client.query(`
+    insert into public.professional_advances
+      (empresa_id, unidade_id, professional_id, total_amount_cents, installments_total,
+       installments_paid, remaining_amount_cents, status, idempotency_key)
+    values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning *`,
+  [
+    scope.empresa_id, scope.unidade_id, adv.professional_id, String(adv.total_amount_cents),
+    Number(adv.installments_total), Number(adv.installments_paid ?? 0),
+    String(adv.remaining_amount_cents ?? adv.total_amount_cents), adv.status || 'open', adv.idempotency_key
+  ]);
+  return rows[0];
+}
+
+async function listOpenAdvancesForUpdate(tx, scope, professionalId) {
+  if (tx.state) {
+    return memRows(tx, 'professional_advances')
+      .filter(a => sameUnitScope(a, scope) && a.professional_id === professionalId && a.status === 'open')
+      .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at) || a.id.localeCompare(b.id));
+  }
+  return (await tx.client.query(`
+    select * from public.professional_advances
+    where empresa_id=$1 and unidade_id=$2 and professional_id=$3 and status='open'
+    order by created_at, id for update`,
+  [scope.empresa_id, scope.unidade_id, professionalId])).rows;
+}
+
+async function listAdvances(tx, scope, professionalId) {
+  if (tx.state) {
+    return memRows(tx, 'professional_advances')
+      .filter(a => sameUnitScope(a, scope) && a.professional_id === professionalId)
+      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  }
+  return (await tx.client.query(
+    'select * from public.professional_advances where empresa_id=$1 and unidade_id=$2 and professional_id=$3 order by created_at desc',
+    [scope.empresa_id, scope.unidade_id, professionalId]
+  )).rows;
+}
+
+async function updateAdvance(tx, scope, advanceId, patch) {
+  if (tx.state) {
+    const row = memRows(tx, 'professional_advances').find(a => sameUnitScope(a, scope) && a.id === advanceId);
+    if (!row) throw createAppError('ADVANCE_NOT_FOUND', 'Vale não encontrado.', 404);
+    Object.assign(row, patch);
+    return row;
+  }
+  const { rows } = await tx.client.query(`
+    update public.professional_advances
+    set installments_paid=$4, remaining_amount_cents=$5, status=$6
+    where empresa_id=$1 and unidade_id=$2 and id=$3 returning *`,
+  [scope.empresa_id, scope.unidade_id, advanceId, Number(patch.installments_paid), String(patch.remaining_amount_cents), patch.status]);
+  return rows[0];
+}
+
+async function findSettlementBatchByKey(tx, key) {
+  if (tx.state) return memRows(tx, 'professional_settlement_batches').find(b => b.idempotency_key === key) || null;
+  const { rows } = await tx.client.query('select * from public.professional_settlement_batches where idempotency_key=$1', [key]);
+  return rows[0] || null;
+}
+
+async function insertSettlementBatch(tx, scope, batch) {
+  if (tx.state) {
+    assertUnitInMemory(tx, scope);
+    assertExistsInMemory(tx, 'profissionais', batch.professional_id, scope.empresa_id, 'PROFESSIONAL_NOT_FOUND');
+    const created = {
+      id: randomUUID(),
+      empresa_id: scope.empresa_id,
+      unidade_id: scope.unidade_id,
+      professional_id: batch.professional_id,
+      period_start: batch.period_start,
+      period_end: batch.period_end,
+      pure_commission_cents: String(batch.pure_commission_cents),
+      min_guarantee_topup_cents: String(batch.min_guarantee_topup_cents),
+      bonus_cents: String(batch.bonus_cents),
+      tips_cents: String(batch.tips_cents),
+      indemnity_no_show_cents: String(batch.indemnity_no_show_cents),
+      advances_offset_cents: String(batch.advances_offset_cents),
+      net_payout_cents: String(batch.net_payout_cents),
+      nfse_reference: batch.nfse_reference ?? null,
+      status: batch.status || 'draft',
+      idempotency_key: batch.idempotency_key,
+      created_at: tx.now || new Date().toISOString()
+    };
+    memRows(tx, 'professional_settlement_batches').push(created);
+    return created;
+  }
+  const { rows } = await tx.client.query(`
+    insert into public.professional_settlement_batches
+      (empresa_id, unidade_id, professional_id, period_start, period_end,
+       pure_commission_cents, min_guarantee_topup_cents, bonus_cents, tips_cents,
+       indemnity_no_show_cents, advances_offset_cents, net_payout_cents,
+       nfse_reference, status, idempotency_key)
+    values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) returning *`,
+  [
+    scope.empresa_id, scope.unidade_id, batch.professional_id, batch.period_start, batch.period_end,
+    String(batch.pure_commission_cents), String(batch.min_guarantee_topup_cents),
+    String(batch.bonus_cents), String(batch.tips_cents), String(batch.indemnity_no_show_cents),
+    String(batch.advances_offset_cents), String(batch.net_payout_cents),
+    batch.nfse_reference ?? null, batch.status || 'draft', batch.idempotency_key
+  ]);
+  return rows[0];
+}
+
+async function listSettlementBatches(tx, scope, professionalId) {
+  if (tx.state) {
+    return memRows(tx, 'professional_settlement_batches')
+      .filter(b => sameUnitScope(b, scope) && b.professional_id === professionalId)
+      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  }
+  return (await tx.client.query(
+    'select * from public.professional_settlement_batches where empresa_id=$1 and unidade_id=$2 and professional_id=$3 order by created_at desc',
+    [scope.empresa_id, scope.unidade_id, professionalId]
+  )).rows;
+}
+
+module.exports = {
+  lockScope,
+  findActivePricingRules,
+  savePricingRule,
+  getClientForUpdate,
+  updateClientWalletState,
+  hasActiveB2cSubscription,
+  getOrder,
+  listOrderItems,
+  updateOrderOnda05Fields,
+  insertOrderTip,
+  listOrderTips,
+  getOrCreateProfessionalAccountForUpdate,
+  updateProfessionalAccount,
+  findAdvanceByKey,
+  insertAdvance,
+  listOpenAdvancesForUpdate,
+  listAdvances,
+  updateAdvance,
+  findSettlementBatchByKey,
+  insertSettlementBatch,
+  listSettlementBatches
+};

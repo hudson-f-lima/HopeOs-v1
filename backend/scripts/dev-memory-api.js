@@ -43,7 +43,8 @@ const db = installMemoryBackend({
   empresas: [{ id: E, nome: 'Salão Dev', whatsapp: '11999990000', slot_padrao: 30, horario_por_dia: semana, intervalo_almoco: false, buffer_min: 0, regua_alerta_faltas: 2, regua_sinal_faltas: 3, salao_parceiro: false,
     // Colunas da migration 016 com os padrões do banco (link desligado).
     online_slug: null, online_ativo: false, online_antecedencia_min: 120, online_janela_dias: 30, online_cancelamento_prazo_min: 120, online_max_futuros: 2, online_mostrar_preco: true, privacidade_contato: null }],
-  clientes: [{ id: CLIENTE, empresa_id: E, nome: 'Cliente Teste', ativo: true }],
+  clientes: [{ id: CLIENTE, empresa_id: E, nome: 'Cliente Teste', ativo: true,
+    wallet_balance_cents: '4500', debt_balance_cents: '0', credit_limit_cents: '15000', avg_return_cycle_days: 20 }],
   servicos: [
     { id: CORTE, empresa_id: E, nome: 'Corte', valor_centavos: 6000, duracao_min: 60, ativo: true },
     { id: BARBA, empresa_id: E, nome: 'Barba', valor_centavos: 4000, duracao_min: 30, ativo: true }
@@ -221,24 +222,154 @@ const planId = randomUUID();
 const cycleStart = new Date();
 const cycleEnd = new Date(cycleStart);
 cycleEnd.setUTCDate(cycleEnd.getUTCDate() + 30);
+const ondaVazia = process.env.DEV_EMPRESA_VAZIA === '1';
+const exp7d = new Date(cycleStart.getTime() + 7 * 86400e3).toISOString();
+const exp20d = new Date(cycleStart.getTime() + 20 * 86400e3).toISOString();
 const flowStore = new MemoryFlowStore({
   empresas: [{ id: E, stripe_b2b_customer_id: 'cus_dev' }],
   unidades: [{ id: UNIDADE, empresa_id: E, ativo: true }],
+  clientes: structuredClone(db.clientes),
+  profissionais: structuredClone(db.profissionais),
+  comandos: [],
+  comando_itens: [],
+  agendamentos: structuredClone(db.agendamentos),
+  assinaturas: structuredClone(db.assinaturas || []),
+  client_b2c_subscriptions: [],
   saas_plans: [{ id: planId, code: 'dev', name: 'Plano de demonstração', included_units: 1,
     base_price_monthly_cents: 9900, extra_unit_price_cents: 2900, included_features_json: {} }],
   tenant_subscriptions: [{ id: randomUUID(), empresa_id: E, plan_id: planId, status: 'active',
-    current_period_start: cycleStart.toISOString(), current_period_end: cycleEnd.toISOString() }]
+    current_period_start: cycleStart.toISOString(), current_period_end: cycleEnd.toISOString() }],
+  dynamic_pricing_rules: ondaVazia ? [] : [{
+    id: randomUUID(), empresa_id: E, unidade_id: UNIDADE, rule_type: 'off_peak_cashback',
+    eligible_scope: 'off_peak_service', cashback_type: 'pct', cashback_value_cents_or_bps: '1000',
+    min_margin_floor_bps: 2000, expiration_fallback_days: 30, is_active: true, created_at: cycleStart.toISOString()
+  }],
+  client_wallet_ledger: ondaVazia ? [] : [
+    {
+      id: randomUUID(), empresa_id: E, unidade_id: UNIDADE, cliente_id: CLIENTE, order_id: null, agendamento_id: null,
+      tx_type: 'off_peak_cashback', bucket_type: 'cashback_expiring', amount_cents: '2500', balance_after_cents: '2500',
+      expires_at: exp7d, reference_ledger_id: null, idempotency_key: 'seed-lot-1',
+      created_at: cycleStart.toISOString(), lot_sequence: '1'
+    },
+    {
+      id: randomUUID(), empresa_id: E, unidade_id: UNIDADE, cliente_id: CLIENTE, order_id: null, agendamento_id: null,
+      tx_type: 'off_peak_cashback', bucket_type: 'cashback_expiring', amount_cents: '1000', balance_after_cents: '3500',
+      expires_at: exp20d, reference_ledger_id: null, idempotency_key: 'seed-lot-2',
+      created_at: cycleStart.toISOString(), lot_sequence: '2'
+    },
+    {
+      id: randomUUID(), empresa_id: E, unidade_id: UNIDADE, cliente_id: CLIENTE, order_id: null, agendamento_id: null,
+      tx_type: 'overpayment_credit', bucket_type: 'free_credit_non_expiring', amount_cents: '1000', balance_after_cents: '4500',
+      expires_at: null, reference_ledger_id: null, idempotency_key: 'seed-lot-3',
+      created_at: cycleStart.toISOString(), lot_sequence: '3'
+    }
+  ],
+  professional_wallet_accounts: ondaVazia ? [] : [
+    {
+      id: randomUUID(), empresa_id: E, unidade_id: UNIDADE, professional_id: PROF,
+      available_balance_cents: '10000', pending_balance_cents: '0', open_vales_balance_cents: '0',
+      min_guarantee_monthly_cents: '15000', max_advance_pct: 80, tax_regime: 'salao_parceiro_cnpj',
+      updated_at: cycleStart.toISOString()
+    },
+    {
+      id: randomUUID(), empresa_id: E, unidade_id: UNIDADE, professional_id: PROF2,
+      available_balance_cents: '12000', pending_balance_cents: '0', open_vales_balance_cents: '0',
+      min_guarantee_monthly_cents: '10000', max_advance_pct: 80, tax_regime: 'salao_parceiro_cnpj',
+      updated_at: cycleStart.toISOString()
+    }
+  ],
+  professional_wallet_ledger: ondaVazia ? [] : [
+    {
+      id: randomUUID(), empresa_id: E, unidade_id: UNIDADE, professional_id: PROF,
+      source_type: 'seed', source_id: null, reference_ledger_id: null,
+      gross_cents: '10000', gateway_fee_cents: '0', supply_cost_cents: '0', net_cents: '10000',
+      balance_after_cents: '10000', status: 'posted', tax_classification: 'partner_quota',
+      idempotency_key: 'seed-prof-1', created_at: cycleStart.toISOString()
+    },
+    {
+      id: randomUUID(), empresa_id: E, unidade_id: UNIDADE, professional_id: PROF2,
+      source_type: 'seed', source_id: null, reference_ledger_id: null,
+      gross_cents: '12000', gateway_fee_cents: '0', supply_cost_cents: '0', net_cents: '12000',
+      balance_after_cents: '12000', status: 'posted', tax_classification: 'partner_quota',
+      idempotency_key: 'seed-prof-2', created_at: cycleStart.toISOString()
+    }
+  ],
+  order_tips: [],
+  professional_advances: [],
+  professional_settlement_batches: []
 });
+
+const originalFlowTx = flowStore.transaction.bind(flowStore);
+flowStore.transaction = function syncedFlowTransaction(work) {
+  return originalFlowTx(async (tx) => {
+    const mergeById = (table, defaultsFn) => {
+      const prevMap = new Map((tx.state[table] || []).map(r => [r.id, r]));
+      const seen = new Set();
+      const merged = (db[table] || []).map(row => {
+        seen.add(row.id);
+        const prev = prevMap.get(row.id) || {};
+        return { ...(defaultsFn ? defaultsFn(row) : {}), ...prev, ...row };
+      });
+      for (const [id, prev] of prevMap) if (!seen.has(id)) merged.push(prev);
+      tx.state[table] = merged;
+    };
+    mergeById('clientes', () => ({
+      wallet_balance_cents: '0', debt_balance_cents: '0', credit_limit_cents: '0',
+      avg_return_cycle_days: null, cashback_frozen_until: null
+    }));
+    mergeById('profissionais');
+    mergeById('comandos', () => ({
+      tips_total_cents: '0', received_amount_cents: '0', balance_delta_cents: '0', cashback_generated_cents: '0'
+    }));
+    mergeById('comando_itens');
+    mergeById('agendamentos');
+    if (Array.isArray(db.assinaturas)) mergeById('assinaturas');
+
+    const result = await work(tx);
+
+    // Só reflete no db se a transação completou sem erro (rollback preserva estado original).
+    const clientesAtual = new Map((tx.state.clientes || []).map(c => [c.id, c]));
+    for (const cli of db.clientes || []) {
+      const upd = clientesAtual.get(cli.id);
+      if (upd) {
+        for (const k of ['wallet_balance_cents', 'debt_balance_cents', 'credit_limit_cents', 'avg_return_cycle_days', 'cashback_frozen_until']) {
+          if (upd[k] !== undefined) cli[k] = upd[k];
+        }
+      }
+    }
+    const cmdsAtual = new Map((tx.state.comandos || []).map(c => [c.id, c]));
+    for (const cmd of db.comandos || []) {
+      const upd = cmdsAtual.get(cmd.id);
+      if (upd) {
+        for (const k of ['tips_total_cents', 'received_amount_cents', 'balance_delta_cents', 'cashback_generated_cents']) {
+          if (upd[k] !== undefined) cmd[k] = upd[k];
+        }
+      }
+    }
+    return result;
+  });
+};
+
 configurarFluxoFinanceiro(app, { store: flowStore, adapters: {
   stripe_b2b: new StripeAdapter({ createBilling: async ({ paymentId }) => ({ id: 'pi_dev_' + paymentId }) })
 } });
 app.get('/__links', (req, res) => res.json(links));
 app.get('/__contas', (req, res) => res.json(contas.map(c => ({ email: c.email, privacy: c.privacy === undefined ? 'seed' : c.privacy }))));
-app.get('/__db/:tabela', (req, res) => res.json(db[req.params.tabela] || store.db[req.params.tabela] || []));
+app.get('/__db/:tabela', (req, res) => res.json(db[req.params.tabela] || store.db[req.params.tabela] || flowStore.state[req.params.tabela] || []));
 // Só neste servidor de desenvolvimento (127.0.0.1, banco em memória): semeia linhas
 // que a API real não deixa criar, como comandas de meses passados para um E2E.
+const FLOW_DB_TABLES = new Set([
+  'dynamic_pricing_rules', 'client_b2c_subscriptions', 'client_wallet_ledger',
+  'professional_wallet_accounts', 'professional_wallet_ledger', 'order_tips',
+  'professional_advances', 'professional_settlement_batches'
+]);
 app.post('/__db/:tabela', require('express').json(), (req, res) => {
-  const tabela = db[req.params.tabela];
+  const name = req.params.tabela;
+  let tabela = db[name];
+  if (!Array.isArray(tabela) && FLOW_DB_TABLES.has(name)) {
+    flowStore.state[name] ??= [];
+    tabela = flowStore.state[name];
+  }
   if (!Array.isArray(tabela) || !Array.isArray(req.body)) return res.status(400).json({ ok: false });
   tabela.push(...req.body);
   res.json({ ok: true, total: tabela.length });

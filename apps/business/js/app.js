@@ -24,6 +24,7 @@ import {
 import { FuzzyField } from './components/fuzzy-field.js';
 import { initAgenda, updateNovoAgendamentoPreview, refreshAgendaSlots, avisarReguaCliente } from './ui/agenda.js';
 import { initCheckout, onServicoSelected, onCheckoutFieldChanged } from './ui/checkout.js';
+import { initContasOnda05 } from './ui/contasOnda05.js';
 import { initComandas, abrirComandas } from './ui/comandas.js';
 import { initDashboard, atualizarDashboard } from './ui/dashboard.js';
 import { initCockpit, atualizarCockpit } from './ui/cockpit.js';
@@ -648,6 +649,7 @@ async function init() {
   initAgenda();
   initLembretes();
   initCheckout();
+  initContasOnda05();
   initComandas(() => showTab('checkout', { abrirLista: false }));
   initDashboard();
   initCockpit();
