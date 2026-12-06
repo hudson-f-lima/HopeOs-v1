@@ -1,7 +1,7 @@
 // E2E (Playwright/Chromium) do calendário do mês e da gestão de escalas pela agenda (D-050), sob a
-// CSP de produção.
-//   1) Mês: dia fechado (✕), horário especial (★) e conflito (⚠, agendamento fora da escala)
-//      com rótulo para leitor de tela, não só cor;
+// CSP de produção. Os dois calendários são o HopeDateCalendar (D-127): um ponto por dia (data-dot).
+//   1) Mês: dia fechado, horário especial e conflito (agendamento fora da escala) com ponto único e
+//      rótulo para leitor de tela, não só cor; nenhum símbolo sobreposto na célula;
 //   2) tocar no dia leva a agenda para ele; o agendamento em conflito aparece marcado na grade;
 //   3) filtro de vários profissionais: só as colunas escolhidas;
 //   4) "Escolher datas": duas datas não consecutivas → lote com prévia → ausência só nelas.
@@ -24,18 +24,13 @@ async function login(email) {
   const s = await (await fetch(`${API}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password: 'dev12345' }) })).json();
   return { 'content-type': 'application/json', authorization: `Bearer ${s.data.access_token || s.data.session.access_token}` };
 }
-// raiz: '#agMes' (agenda, navegação: calendário D-050) ou '#escCal' (Escalas: HopeDateCalendar, D-127).
-const celula = (p, d, raiz = '#agMes') => p.locator(raiz === '#escCal' ? `#escCal [data-dia="${d}"]:not(.fora)` : `${raiz} [data-agm-dia="${d}"]`);
+// raiz: '#agMes' (agenda, navegação) ou '#escCal' (Escalas): os dois são o HopeDateCalendar (D-127).
+const celula = (p, d, raiz = '#agMes') => p.locator(`${raiz} [data-dia="${d}"]:not(.fora)`);
 async function mostrarMes(p, mes, raiz = '#agMes') {
   for (let i = 0; i < 4; i++) {
-    if (raiz === '#escCal') {
-      if (await p.locator(`#escCal [data-dia^="${mes}-"]:not(.fora)`).count()) return;
-      const visivel = (await p.locator('#escCal [data-dia]:not(.fora)').first().getAttribute('data-dia')).slice(0, 7);
-      await p.click(`#escCal [data-cal-nav="${mes > visivel ? 1 : -1}"]`); await p.waitForTimeout(500);
-      continue;
-    }
-    if (await p.locator(`${raiz} [data-agm-dia^="${mes}-"]`).count()) return;
-    await p.click(`${raiz} [data-cal="${mes > (await p.locator(`${raiz} [data-agm-dia]`).first().getAttribute('data-agm-dia')).slice(0, 7) ? 'prox' : 'ant'}"]`); await p.waitForTimeout(500);
+    if (await p.locator(`${raiz} [data-dia^="${mes}-"]:not(.fora)`).count()) return;
+    const visivel = (await p.locator(`${raiz} [data-dia]:not(.fora)`).first().getAttribute('data-dia')).slice(0, 7);
+    await p.click(`${raiz} [data-cal-nav="${mes > visivel ? 1 : -1}"]`); await p.waitForTimeout(500);
   }
 }
 
@@ -62,15 +57,20 @@ async function mostrarMes(p, mes, raiz = '#agMes') {
   await p.click('#navAgenda'); await p.waitForTimeout(400);
 
   // 1) Mês com estados acessíveis.
-  await p.click('#btnAgMes'); await p.waitForSelector('#agMes:not(.hidden) [data-agm-dia]');
+  await p.click('#btnAgMes'); await p.waitForSelector('#agMes:not(.hidden) [data-dia]');
+  await p.waitForSelector('#agMes [data-dot]', { timeout: 8000 }).catch(() => {});
   confere('botão do mês expande o painel', await p.getAttribute('#btnAgMes', 'aria-expanded') === 'true');
   await mostrarMes(p, amanha.slice(0, 7));
   const rotAmanha = await celula(p, amanha).getAttribute('aria-label');
-  confere('conflito do dia com ⚠ e rótulo "conflito"', /1 conflito/.test(rotAmanha) && (await celula(p, amanha).innerText()).includes('⚠1'), rotAmanha);
+  confere('conflito do dia: ponto "conflict" e rótulo "1 conflito"', /1 conflito/.test(rotAmanha) && await celula(p, amanha).getAttribute('data-dot') === 'conflict', rotAmanha);
   await mostrarMes(p, proxMes);
   const r5 = await celula(p, dia(5)).getAttribute('aria-label'); const r6 = await celula(p, dia(6)).getAttribute('aria-label');
-  confere('dia fechado: ✕ e "fechado, Feriado"', (await celula(p, dia(5)).innerText()).includes('✕') && /fechado, .*Feriado/.test(r5), r5);
-  confere('dia especial: ★ e "horário especial, Inventário"', (await celula(p, dia(6)).innerText()).includes('★') && /horário especial.*Inventário/.test(r6), r6);
+  confere('dia fechado: ponto "closed" e "fechado, Feriado"', await celula(p, dia(5)).getAttribute('data-dot') === 'closed' && /fechado, .*Feriado/.test(r5), r5);
+  confere('dia especial: ponto "special" e "horário especial, Inventário"', await celula(p, dia(6)).getAttribute('data-dot') === 'special' && /horário especial.*Inventário/.test(r6), r6);
+  const celulas = await p.$$eval('#agMes .hcal-dia', bs => bs.map(b => ({ txt: b.innerText.trim(), dots: b.querySelectorAll('.hcal-dot').length, h: b.getBoundingClientRect().height, w: b.getBoundingClientRect().width })));
+  confere('célula limpa: só o número e um ponto, sem ✕ ★ ⚠ nem contador', celulas.length === 42 && celulas.every(c => /^\d{1,2}$/.test(c.txt) && c.dots === 1), JSON.stringify(celulas.find(c => !/^\d{1,2}$/.test(c.txt) || c.dots !== 1) || {}));
+  confere('alvo de toque do dia ≥ 44px de altura', celulas.every(c => c.h >= 44), String(Math.min(...celulas.map(c => c.h))));
+  confere('legenda de uma linha com os 4 pontos', await p.locator('#agMes .hcal-legenda [data-dot]').count() === 4);
   await p.screenshot({ path: require('path').join(require('os').tmpdir(), 'hopeos-agenda-mes.png') });
 
   // 2) Tocar no dia leva a agenda; conflito marcado na grade.

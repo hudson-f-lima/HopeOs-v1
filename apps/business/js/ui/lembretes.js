@@ -6,7 +6,7 @@
 import { api } from '../api.js';
 import { loadWeekAgenda } from '../state.js';
 import { addDays, escapeHtml, formatDDMM, showBanner, todayStr } from '../utils.js';
-import { criarSeletorPeriodo } from './periodo.js';
+import { createHopeDateCalendar, DAY_PRESETS } from './components/dateCalendar.js';
 import { urlCliente } from '../client-links.js';
 
 const el = id => document.getElementById(id);
@@ -83,8 +83,11 @@ async function abrirWhatsappComLink(ev, a) {
 let seletor = null;
 export function abrirLembretes(data = addDays(todayStr(), 1)) {
   el('lembretesDialog').showModal();
-  if (!seletor && el('lembretesPeriodo')) seletor = criarSeletorPeriodo(el('lembretesPeriodo'), { tipo: 'dia', inicial: 'amanha', hoje: todayStr, aoMudar: p => carregar(p.inicio), rotulo: 'Dia dos lembretes' });
-  seletor?.definirPeriodo({ inicio: data, fim: data });
+  if (!seletor && el('lembretesPeriodo')) seletor = createHopeDateCalendar(el('lembretesPeriodo'), {
+    mode: 'single', presets: DAY_PRESETS, initialPreset: 'tomorrow', today: todayStr, label: 'Dia dos lembretes',
+    minDate: () => addDays(todayStr(), -30), maxDate: () => addDays(todayStr(), 30), onSelect: s => carregar(s.date)
+  });
+  seletor?.setSelection({ date: data });
   carregar(data);
 }
 

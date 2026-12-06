@@ -6,7 +6,7 @@
 import { api } from '../api.js';
 import { state, sessionPode } from '../state.js';
 import { escapeHtml, showBanner, centsToBRL, formatDDMM } from '../utils.js';
-import { criarSeletorMes } from './periodo.js';
+import { createHopeDateCalendar, MONTH_PRESETS } from './components/dateCalendar.js';
 
 const el = id => document.getElementById(id);
 const ESTADO = { em_dia: 'Em dia', atrasada: 'Atrasada', suspensa: 'Suspensa', pausada: 'Pausada', cancelada: 'Cancelada', futura: 'Começa depois' };
@@ -66,7 +66,7 @@ function resumoMes() {
   if (!sessionPode('painel:financeiro')) return '';
   const r = relatorio;
   const cab = '<section class="card" id="assResumoMes" style="margin-bottom:10px;"><h3 class="m-0">Resumo do mês</h3>' +
-    '<div id="assMesSeletor" class="per-seletor" aria-label="Mês do resumo"></div>';
+    '<div id="assMesSeletor" aria-label="Mês do resumo"></div>';
   if (!r) return cab + '<p class="body-sm text-tertiary">Carregando…</p></section>';
   if (!r.planos.length && !(r.emAberto || []).length) return cab + '<p class="body-sm text-tertiary">Nada liberado neste mês e nada em aberto.</p></section>';
   const linhas = r.planos.map(p => '<li>' + escapeHtml(p.planoNome + ': ' + p.ciclos + ' ciclo(s) liberado(s) · líquido ' + centsToBRL(p.liquidoCentavos) + ' (taxas ' + centsToBRL(p.taxaCentavos) + ') · comissão ' + centsToBRL(p.comissaoCentavos) +
@@ -103,8 +103,13 @@ function render() {
     (visiveis.length ? visiveis.map(card).join('') : '<p class="body-sm text-tertiary">Nenhum assinante.</p>');
   // Mês do resumo (D-088, parte 4): o mesmo seletor de mês dos Ganhos; a tela é redesenhada inteira,
   // então o seletor é montado de novo a cada desenho, já no mês escolhido.
-  if (el('assMesSeletor')) criarSeletorMes(el('assMesSeletor'), { hoje: hojeLocal, inicial: mesRelatorio, rotulo: 'Mês do resumo',
-    aoMudar: m => { mesRelatorio = m; relatorio = null; render(); carregarRelatorio(); } });
+  if (el('assMesSeletor')) {
+    const cal = createHopeDateCalendar(el('assMesSeletor'), {
+      mode: 'month', presets: MONTH_PRESETS, today: hojeLocal, maxDate: hojeLocal, label: 'Mês do resumo',
+      onSelect: s => { mesRelatorio = s.month; relatorio = null; render(); carregarRelatorio(); }
+    });
+    if (mesRelatorio) cal.setSelection({ month: mesRelatorio });
+  }
 }
 
 async function acao(a, tipo) {

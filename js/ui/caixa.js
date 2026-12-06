@@ -9,7 +9,8 @@ import { api } from '../api.js';
 import { sessionRoleIn, stateBus, sessionPode } from '../state.js';
 import { escapeHtml, centsToBRL, genIdempotencyKey, confirmAction, todayStr } from '../utils.js';
 import { readCents, resetMasked } from '../components/number-mask.js';
-import { criarSeletorPeriodo, rotuloPeriodo, diasNoIntervalo } from './periodo.js';
+import { createHopeDateCalendar, PAST_PRESETS } from './components/dateCalendar.js';
+import { formatRange, daysBetween, MAX_RANGE_DAYS } from '../calendar-grid.js';
 
 const el = id => document.getElementById(id);
 const fmtData = d => { const [a, m, dd] = String(d).split('-'); return `${dd}/${m}/${a}`; };
@@ -92,13 +93,13 @@ function render(f) {
     <p class="list-count-hint">"Conferir" só mostra. "Fechar caixa do dia" grava o valor contado e a diferença. Prazo de recebimento conforme o cadastro atual da forma.</p>`;
 }
 
-// Período do caixa (D-088): um dia = conferir e fechar, como sempre; mais de um dia = só consulta
+// Período do caixa (D-088, HopeDateCalendar D-127): um dia = conferir e fechar, como sempre; mais de um dia = só consulta
 // (GET /caixa/periodo). Fechar continua sendo de um dia.
 let seletor = null;
 // Sem a gestão do caixa, só o caixa de hoje (o seletor fica escondido).
 const diaEscolhido = () => {
   if (!seletor || !gestaoDoCaixa()) return todayStr();
-  const p = seletor.periodo(); return p.inicio === p.fim ? p.inicio : null;
+  const p = seletor.getSelection(); return p.start === p.end ? p.start : null;
 };
 
 function modoPeriodo(ehPeriodo) {
@@ -109,14 +110,14 @@ function modoPeriodo(ehPeriodo) {
 
 function renderPeriodo(r) {
   const t = r.totais;
-  const n = diasNoIntervalo(r.inicio, r.fim);
+  const n = daysBetween(r.inicio, r.fim);
   const formas = t.porForma.length
     ? t.porForma.map(p => `<div class="row" data-forma="${escapeHtml(p.formaCode)}"><span>${escapeHtml(p.label || p.formaCode)} (${p.quantidadePagamentos}x)${p.taxaCentavos ? ` · taxa ${centsToBRL(p.taxaCentavos)}` : ''}</span><b>${centsToBRL(p.valorCentavos)}</b></div>`).join('')
     : '<p class="empty-state">Nenhuma comanda fechada neste período.</p>';
   const situacao = d => !d.quantidadeComandas && !d.fechamento ? '' : !d.fechamento ? '<span style="color:var(--md-error)">sem fechar</span>'
     : d.fechamento.desatualizado ? '<span style="color:var(--md-error)">fechado, mas mudou depois</span>'
     : d.fechamento.diferencaCentavos ? `<span style="color:var(--md-error)">fechado com diferença de ${centsToBRL(d.fechamento.diferencaCentavos)}</span>` : 'fechado, confere';
-  const dias = r.dias.map(d => `<div class="row" data-dia-caixa="${escapeHtml(d.data)}"><span>${escapeHtml(rotuloPeriodo(d.data, d.data))} · ${d.quantidadeComandas} ${d.quantidadeComandas === 1 ? 'comanda' : 'comandas'}${situacao(d) ? ' · ' + situacao(d) : ''}</span><b>${centsToBRL(d.saldoDoDiaCentavos)}</b></div>`).join('');
+  const dias = r.dias.map(d => `<div class="row" data-dia-caixa="${escapeHtml(d.data)}"><span>${escapeHtml(formatRange(d.data, d.data))} · ${d.quantidadeComandas} ${d.quantidadeComandas === 1 ? 'comanda' : 'comandas'}${situacao(d) ? ' · ' + situacao(d) : ''}</span><b>${centsToBRL(d.saldoDoDiaCentavos)}</b></div>`).join('');
   el('caixaResultado').innerHTML = `
     <p class="aviso-periodo" id="caixaAvisoPeriodo" role="status"><b>Período de ${n} dias: só consulta.</b> Para conferir a gaveta e fechar o caixa, escolha um dia.</p>
     <div class="row"><span>Comandas fechadas</span><b id="caixaQtd">${t.quantidadeComandas}</b></div>
@@ -144,7 +145,7 @@ export async function atualizarCaixa() {
   const dia = diaEscolhido();
   modoPeriodo(!dia);
   if (!dia) {
-    const { inicio, fim } = seletor.periodo();
+    const { start: inicio, end: fim } = seletor.getSelection();
     try { renderPeriodo(await api(`/caixa/periodo?inicio=${encodeURIComponent(inicio)}&fim=${encodeURIComponent(fim)}`)); }
     catch (err) { erro.textContent = err.message; }
     return;
@@ -237,5 +238,8 @@ export function initCaixa() {
   el('btnFecharCaixa').addEventListener('click', fecharCaixa);
   el('caixaAjusteForm').addEventListener('submit', ev => { ev.preventDefault(); lancarAjuste(); });
   el('caixaForm').addEventListener('submit', ev => { ev.preventDefault(); atualizarCaixa(); });
-  seletor = criarSeletorPeriodo(el('caixaPeriodo'), { tipo: 'passado', hoje: todayStr, aoMudar: atualizarCaixa, rotulo: 'Período do caixa' });
+  seletor = createHopeDateCalendar(el('caixaPeriodo'), {
+    mode: 'range', presets: PAST_PRESETS, today: todayStr, maxDate: todayStr, maxRangeDays: MAX_RANGE_DAYS,
+    label: 'Período do caixa', onSelect: () => atualizarCaixa()
+  });
 }

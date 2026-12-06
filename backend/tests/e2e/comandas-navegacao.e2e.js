@@ -246,9 +246,9 @@ async function conferirSelecaoPorTeclado(p) {
 
     await admin.click('#btnComandasHistorico');
     // D-082: no histórico o período vem dos atalhos (o campo de data fica para a fila da agenda).
-    await admin.click('#comandasPeriodo [data-atalho="ontem"]');
+    await admin.click('#comandasPeriodo [data-atalho="yesterday"]');
     await admin.waitForFunction(() => /Nenhuma comanda fechada/.test(document.getElementById('comandasStatus').textContent));
-    await admin.click('#comandasPeriodo [data-atalho="hoje"]');
+    await admin.click('#comandasPeriodo [data-atalho="today"]');
     await admin.locator(`[data-comandas-historico="${idGrupo}"]`).click();
     const detalhe = admin.locator('#comandasDetalhe');
     await detalhe.waitFor();

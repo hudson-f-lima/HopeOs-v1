@@ -36,7 +36,7 @@ async function entrar(b, email) {
   p.on('pageerror', e => errs.push(e.message));
   await p.click('#navDashboard'); await abrirFolha(p, 'caixa'); await p.waitForTimeout(800);
   // D-088: o dia vem do seletor de período, que começa em "Hoje".
-  const resumoDia = (await p.textContent('#caixaPeriodo .per-resumo')).trim();
+  const resumoDia = (await p.textContent('#caixaPeriodo .hcal-resumo')).trim();
   if (resumoDia !== hojeSP.slice(8, 10) + '/' + hojeSP.slice(5, 7)) throw new Error(`o caixa deveria abrir em hoje, abriu em ${resumoDia}`);
   console.log('CARD VISÍVEL:', await p.isVisible('#cardCaixa'), '| dia:', resumoDia);
   console.log('RESUMO:', await p.textContent('#caixaQtd'), '|', await p.textContent('#caixaBruto'), '| esperado:', await p.textContent('#caixaEsperado'));

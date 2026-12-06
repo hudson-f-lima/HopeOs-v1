@@ -2,7 +2,8 @@ import { api, onAuthContextChanged } from '../api.js';
 import { state, stateBus, alcanceDaPermissao, podeFecharAtendimento, findClienteNome, findProfissionalNome, findServicoNome } from '../state.js';
 import { centsToBRL, escapeHtml, todayStr } from '../utils.js';
 import { temRascunhoCheckout } from './checkout.js';
-import { ATALHOS, intervaloDoAtalho, rotuloPeriodo, htmlCalendario, mesSeguinte, diasNoIntervalo, MAX_DIAS_PERIODO } from './periodo.js';
+import { createHopeDateCalendar, PAST_PRESETS } from './components/dateCalendar.js';
+import { formatRange, MAX_RANGE_DAYS } from '../calendar-grid.js';
 
 const el = id => document.getElementById(id);
 const ESTADOS_AGENDA = {
@@ -22,46 +23,33 @@ let origemLista = null;
 let listaDesatualizada = true;
 let busca = 0;
 let sessao = null;
-// Período do histórico (D-082): Hoje e Ontem usam o campo de data (um dia, como antes); os outros
-// atalhos e o Personalizado guardam o intervalo aqui. `escolha` = primeiro toque do calendário.
+// Período do histórico (D-082; HopeDateCalendar D-127): Hoje e Ontem usam o campo de data (um dia, como
+// antes); os outros atalhos e o Personalizado guardam o intervalo aqui. O calendário guarda o primeiro
+// toque do Personalizado e só avisa com o período completo. `sincronizarCal`: o dia mudou por fora
+// (campo de data ou outra sessão) e o calendário precisa mostrar isso.
 let periodo = null;
-let atalho = 'hoje';
-let calMes = null;
-let escolha = null;
+let cal = null;
+let sincronizarCal = true;
 let resumoDoPeriodo = null;
 const chaveFiltro = () => (modo === 'historico' && periodo ? `${periodo.inicio}..${periodo.fim}` : el('comandasData').value);
 
 function desenharPeriodo() {
   const box = el('comandasPeriodo');
   if (!box) return;
-  const hoje = todayStr();
-  const chips = ATALHOS.map(([k, rotulo]) => `<button type="button" class="chip comandas-atalho${k === atalho ? ' selected' : ''}" data-atalho="${k}" aria-pressed="${k === atalho}">${rotulo}</button>`).join('');
-  const cal = atalho === 'pers'
-    ? htmlCalendario(calMes || hoje.slice(0, 7), { inicio: periodo ? periodo.inicio : el('comandasData').value, fim: periodo ? periodo.fim : el('comandasData').value, escolha, hoje })
-    : '';
-  box.innerHTML = `<div class="comandas-atalhos" role="group" aria-label="Período">${chips}</div>${cal}`;
-}
-
-function escolherAtalho(k) {
-  atalho = k;
-  escolha = null;
-  if (k === 'pers') { calMes = (periodo ? periodo.fim : el('comandasData').value || todayStr()).slice(0, 7); desenharPeriodo(); return; }
-  const r = intervaloDoAtalho(k, todayStr());
-  if (r.inicio === r.fim) { periodo = null; el('comandasData').value = r.inicio; } else periodo = r;
-  desenharPeriodo();
-  return carregarLista();
-}
-
-function tocarDia(dia) {
-  if (!escolha) { escolha = dia; desenharPeriodo(); return; }
-  let [ini, fim] = [escolha, dia].sort();
-  if (diasNoIntervalo(ini, fim) > MAX_DIAS_PERIODO) {
-    el('comandasStatus').textContent = `Escolha até ${MAX_DIAS_PERIODO} dias.`;
-    return;
+  if (!cal) {
+    cal = createHopeDateCalendar(box, {
+      mode: 'range', presets: PAST_PRESETS, today: todayStr, maxDate: todayStr, maxRangeDays: MAX_RANGE_DAYS,
+      label: 'Período', onSelect: escolherPeriodo
+    });
   }
-  escolha = null;
-  if (ini === fim) { periodo = null; el('comandasData').value = ini; } else periodo = { inicio: ini, fim };
-  desenharPeriodo();
+  if (!sincronizarCal) return;
+  sincronizarCal = false;
+  const dia = el('comandasData').value || todayStr();
+  cal.setSelection(periodo ? { start: periodo.inicio, end: periodo.fim } : { start: dia, end: dia });
+}
+
+function escolherPeriodo(sel) {
+  if (sel.start === sel.end) { periodo = null; el('comandasData').value = sel.start; } else periodo = { inicio: sel.start, fim: sel.end };
   return carregarLista();
 }
 
@@ -73,7 +61,7 @@ function renderResumo() {
   if (!(modo === 'historico' && r)) { alvo.textContent = ''; return; }
   const ini = periodo ? periodo.inicio : el('comandasData').value;
   const fim = periodo ? periodo.fim : el('comandasData').value;
-  alvo.textContent = `${r.comandas} ${r.comandas === 1 ? 'comanda' : 'comandas'} · ${rotuloPeriodo(ini, fim)} · Recebido ${centsToBRL(r.recebidoCentavos)}`
+  alvo.textContent = `${r.comandas} ${r.comandas === 1 ? 'comanda' : 'comandas'} · ${formatRange(ini, fim)} · Recebido ${centsToBRL(r.recebidoCentavos)}`
     + (r.estornadoCentavos ? ` · Estornado ${centsToBRL(r.estornadoCentavos)}` : '');
 }
 
@@ -201,7 +189,7 @@ export function abrirComandas() {
     sessao = state.session;
     modo = 'agenda';
     el('comandasData').value = todayStr();
-    periodo = null; atalho = 'hoje'; escolha = null;
+    periodo = null; sincronizarCal = true;
   }
   exibirLista();
   return carregarLista();
@@ -312,14 +300,7 @@ export function initComandas(mostrarAbaCheckout) {
   el('btnComandasAgenda').addEventListener('click', () => mudarModo('agenda'));
   el('btnComandasHistorico').addEventListener('click', () => mudarModo('historico'));
   el('btnAtualizarComandas').addEventListener('click', carregarLista);
-  el('comandasData').addEventListener('change', () => { periodo = null; atalho = ''; return carregarLista(); });
-  el('comandasPeriodo')?.addEventListener('click', ev => {
-    const alvo = ev.target.closest?.('[data-atalho], [data-dia], [data-cal-nav]');
-    if (!alvo || alvo.disabled) return;
-    if (alvo.dataset.atalho) return escolherAtalho(alvo.dataset.atalho);
-    if (alvo.dataset.calNav) { calMes = mesSeguinte(calMes, Number(alvo.dataset.calNav)); return desenharPeriodo(); }
-    if (alvo.dataset.dia) return tocarDia(alvo.dataset.dia);
-  });
+  el('comandasData').addEventListener('change', () => { periodo = null; sincronizarCal = true; return carregarLista(); });
   el('btnVoltarComandas').addEventListener('click', voltar);
   el('btnVoltarCheckoutComandas').addEventListener('click', voltar);
   el('comandasRegistros').addEventListener('click', ev => {

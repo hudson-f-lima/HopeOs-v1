@@ -29,18 +29,18 @@ const mesAnt = mesMais(mesAtual, -1); const mesProx = mesMais(mesAtual, 1); cons
   await p.goto(APP); await p.waitForSelector('#loginScreen:not(.hidden)');
   await p.fill('#loginEmail', 'admin@dev.local'); await p.fill('#loginSenha', 'dev12345'); await p.click('#btnLogin');
   await p.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 }); await p.waitForTimeout(800);
-  const atalhos = raiz => p.$$eval(`${raiz} [data-mes-atalho]`, bs => bs.map(x => x.textContent.trim() + (x.getAttribute('aria-pressed') === 'true' ? '*' : '')));
+  const atalhos = raiz => p.$$eval(`${raiz} [data-atalho]`, bs => bs.map(x => x.textContent.trim() + (x.getAttribute('aria-pressed') === 'true' ? '*' : '')));
 
   // 1) Ganhos.
   await p.click('#navGestao'); await p.click('#navMetas'); await p.waitForSelector('#tab-metas:not(.hidden)'); await p.waitForTimeout(700);
   confere('ganhos: atalhos e abre no mês atual', (await atalhos('#ganhosMesSeletor')).join('|') === 'Este mês*|Mês anterior|Escolher mês' && (await p.inputValue('#ganhosMes')) === mesAtual, (await atalhos('#ganhosMesSeletor')).join('|'));
-  await p.click('#ganhosMesSeletor [data-mes-atalho="mesant"]'); await p.waitForTimeout(800);
+  await p.click('#ganhosMesSeletor [data-atalho="last_month"]'); await p.waitForTimeout(800);
   confere('"Mês anterior": o campo do mês (usado no pagamento) e a consulta mudam', (await p.inputValue('#ganhosMes')) === mesAnt && req.some(r => r.includes(`mes=${mesAnt}`)), `${await p.inputValue('#ganhosMes')} | ${req.slice(-2).join(' ')}`);
-  await p.click('#ganhosMesSeletor [data-mes-atalho="escolher"]');
+  await p.click('#ganhosMesSeletor [data-atalho="custom"]');
   if (mesProx.slice(0, 4) === mesAtual.slice(0, 4)) {
     confere('a grade desliga o mês seguinte ao atual', await p.isDisabled(`#ganhosMesSeletor [data-mes="${mesProx}"]`));
   } else console.log('MÊS SEGUINTE: em outro ano, conferência pulada');
-  if (!(await p.locator(`#ganhosMesSeletor [data-mes="${doisAtras}"]`).count())) await p.click('#ganhosMesSeletor [data-ano-nav="-1"]');
+  if (!(await p.locator(`#ganhosMesSeletor [data-mes="${doisAtras}"]`).count())) await p.click('#ganhosMesSeletor [data-cal-nav="-1"]');
   const antes = req.length;
   await p.click(`#ganhosMesSeletor [data-mes="${doisAtras}"]`); await p.waitForTimeout(800);
   confere('tocar num mês da grade consulta aquele mês', (await p.inputValue('#ganhosMes')) === doisAtras && req.slice(antes).some(r => r.includes(`mes=${doisAtras}`)), req.slice(antes).join(' '));
@@ -50,12 +50,12 @@ const mesAnt = mesMais(mesAtual, -1); const mesProx = mesMais(mesAtual, 1); cons
   await irParaGestao(p);
   if (await p.locator('#subtabBtnAssinantes').isVisible()) {
     await p.click('#subtabBtnAssinantes');
-    await p.waitForSelector('#assMesSeletor [data-mes-atalho]', { timeout: 8000 });
+    await p.waitForSelector('#assMesSeletor [data-atalho]', { timeout: 8000 });
     confere('assinantes: os mesmos atalhos, no mês atual', (await atalhos('#assMesSeletor')).join('|') === 'Este mês*|Mês anterior|Escolher mês');
     const n = req.length;
-    await p.click('#assMesSeletor [data-mes-atalho="mesant"]'); await p.waitForTimeout(900);
+    await p.click('#assMesSeletor [data-atalho="last_month"]'); await p.waitForTimeout(900);
     confere('"Mês anterior" consulta o relatório daquele mês', req.slice(n).some(r => r === `/api/assinaturas/relatorio?mes=${mesAnt}`), req.slice(n).join(' '));
-    await p.waitForSelector('#assMesSeletor [data-mes-atalho]');
+    await p.waitForSelector('#assMesSeletor [data-atalho]');
     confere('depois de redesenhar, continua no mês anterior', (await atalhos('#assMesSeletor')).join('|') === 'Este mês|Mês anterior*|Escolher mês', (await atalhos('#assMesSeletor')).join('|'));
   } else confere('assinantes visível para o admin', false);
 

@@ -52,7 +52,7 @@ const texto = s => s.replace(/\s+/g, ' ').trim();
   confere('"Hoje" usa a conferência do dia (?data=hoje), não o período', consultas.some(c => c === `/api/caixa/fechamento?data=${hoje}`) && !consultas.some(c => c.startsWith('/api/caixa/periodo')), JSON.stringify(consultas));
 
   // 2) Ontem a hoje.
-  await p.click('#caixaPeriodo [data-atalho="pers"]'); await p.waitForTimeout(300);
+  await p.click('#caixaPeriodo [data-atalho="custom"]'); await p.waitForTimeout(300);
   if (!(await p.locator(`#caixaPeriodo [data-dia="${ontem}"]`).count())) { await p.click('#caixaPeriodo [data-cal-nav="-1"]'); await p.waitForTimeout(200); }
   await p.click(`#caixaPeriodo [data-dia="${ontem}"]`); await p.waitForTimeout(300);
   if (!(await p.locator(`#caixaPeriodo [data-dia="${hoje}"]`).count())) { await p.click('#caixaPeriodo [data-cal-nav="1"]'); await p.waitForTimeout(200); }
@@ -69,7 +69,7 @@ const texto = s => s.replace(/\s+/g, ' ').trim();
   confere('pendência resumida', /1 dia com venda sem fechar/.test(await p.textContent('#caixaPendencias')));
 
   // 3) Hoje de novo e fechar.
-  await p.click('#caixaPeriodo [data-atalho="hoje"]'); await p.waitForTimeout(900);
+  await p.click('#caixaPeriodo [data-atalho="today"]'); await p.waitForTimeout(900);
   const v3 = await vis();
   confere('"Hoje" de novo: formulário e Fechar voltam', v3.form && v3.fechar && !v3.aviso, JSON.stringify(v3));
   await p.fill('#caixaContado', '0,00'); // sem dinheiro: a gaveta esperada é 0
@@ -78,7 +78,7 @@ const texto = s => s.replace(/\s+/g, ' ').trim();
   confere('fechar grava o dia de hoje', gravacoes.length === 1 && gravacoes[0].data === hoje && gravacoes[0].contadoDinheiroCentavos === 0, JSON.stringify(gravacoes));
 
   // 4) Período de novo: hoje fechado.
-  await p.click('#caixaPeriodo [data-atalho="pers"]'); await p.waitForTimeout(300);
+  await p.click('#caixaPeriodo [data-atalho="custom"]'); await p.waitForTimeout(300);
   if (!(await p.locator(`#caixaPeriodo [data-dia="${ontem}"]`).count())) { await p.click('#caixaPeriodo [data-cal-nav="-1"]'); await p.waitForTimeout(200); }
   await p.click(`#caixaPeriodo [data-dia="${ontem}"]`); await p.waitForTimeout(300);
   if (!(await p.locator(`#caixaPeriodo [data-dia="${hoje}"]`).count())) { await p.click('#caixaPeriodo [data-cal-nav="1"]'); await p.waitForTimeout(200); }
