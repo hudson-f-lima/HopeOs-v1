@@ -1,0 +1,22 @@
+.saas-conta { display: grid; gap: 12px; color: var(--text-primary); }
+.saas-conta .card { min-width: 0; margin: 0; color: var(--text-primary); background: var(--surface); border: 1px solid var(--border); }
+.saas-conta h3, .saas-conta dl { margin: 0 0 12px; }
+.saas-conta dl > div { display: flex; gap: 12px; flex-wrap: wrap; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.saas-conta dt { color: var(--text-secondary); }
+.saas-conta dd { font-weight: 650; font-variant-numeric: tabular-nums; margin: 0; overflow-wrap: anywhere; }
+.saas-conta summary, .saas-conta button, .saas-conta input, .saas-conta select, .saas-aviso button { min-height: 48px; }
+.saas-conta summary { cursor: pointer; padding-block: 12px; }
+.saas-recarga fieldset { margin: 0; padding: 0; border: 0; display: grid; gap: 10px; }
+.saas-recarga legend { font-weight: 650; margin-bottom: 8px; }
+.saas-recarga label { display: grid; gap: 4px; }
+.saas-recarga input { font-variant-numeric: tabular-nums; color: var(--text-primary); background: var(--surface); }
+.saas-recarga p { overflow-wrap: anywhere; }
+.saas-aviso { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 12px; border-inline-start: 4px solid var(--status-pending); background: var(--warning-light); color: var(--text-primary); }
+.saas-aviso.hidden { display: none; }
+.crm-alerta { border-inline-start: 3px solid var(--status-pending); padding-inline-start: 12px; }
+.saas-badge { display: inline-block; color: var(--text-primary); background: var(--surface); border-radius: 3px; padding-inline: 3px; font-size: 12px; font-weight: 650; margin-inline-end: 4px; }
+.saas-conta :focus-visible, .saas-aviso :focus-visible { outline: 2px solid var(--md-primary); outline-offset: 2px; }
+@media (min-width: 48rem) {
+  .saas-conta { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .saas-conta > :last-child { grid-column: 1/-1; }
+}

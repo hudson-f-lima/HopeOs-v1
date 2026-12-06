@@ -81,6 +81,8 @@ const { sincronizarVinculoAposRemarcacao } = require('./publicBooking');
 const { buildFichaCliente } = require('../engines/insights/fichaCliente');
 const { salvarFoto, lerFoto, removerFoto } = require('../services/ProfissionalFotoStorage');
 
+const businessSaas = require('./saas');
+
 const router = express.Router();
 
 // Autoria nunca vem do cliente (ADR-005): recusa explícita em qualquer escrita.
@@ -152,6 +154,13 @@ function assertProdutoEconomics(produto) {
     });
   }
 }
+
+router.get('/saas/overview', authorize('painel:financeiro'), businessSaas.overview);
+router.get('/saas/dunning', authorize('cadastros:ver'), businessSaas.dunning);
+router.post('/saas/wallet/recharge-intent', authorize('admin'), businessSaas.recharge);
+router.get('/noshow/policy', authorize('painel:financeiro'), businessSaas.policy);
+router.put('/noshow/policy', authorize('painel:financeiro'), businessSaas.savePolicy);
+router.post('/clientes/merge/:auditId/undo', authorize('clientes:editar'), businessSaas.undo);
 
 router.get('/data-contract', authorize('cadastros:ver'), (req, res) => {
   res.json({ ok: true, data: loadDataContract() });
@@ -288,6 +297,7 @@ router.get('/clientes/:id/ficha', authorize('clientes:ver'), async (req, res, ne
       hoje,
       permissoes: { verContato, verFinanceiro, verAssinaturas, verEspera, ownProfissionalId }
     });
+    data.identidade = await businessSaas.identitySummary(repo, req.auth, cliente);
     res.json({ ok: true, data });
   } catch (err) { next(err); }
 });
@@ -848,6 +858,17 @@ async function avisosDaAgenda(repo, { clienteId, servico, data, horario, ignorar
 
 // D-032: o status pedido decide a permissão — cancelar, remarcar ou atender (confirmar,
 // chegada, início, conclusão, falta). Encaixe na remarcação exige agenda:encaixar também.
+function conferirAlteracaoComSinal(req, ag, operacao) {
+  if (!ag.deposit_status || ag.deposit_status === 'none') return;
+  if (!req.auth.unit_ids?.includes(ag.unidade_id) || (req.auth.unit_id && req.auth.unit_id !== ag.unidade_id)) {
+    throw createAppError('UNIT_NOT_AUTHORIZED', 'Unidade fora do acesso do usuário.', 403);
+  }
+  // Um cancelamento pendente pode vencer a corrida com a liquidação. Nesse caso
+  // o webhook tardio credita a carteira; a escrita compara o estado observado.
+  if (ag.deposit_status === 'pending' && operacao === 'cancelado') return;
+  if (ag.deposit_status === 'paid' && ['aguardando','em_atendimento'].includes(operacao)) return;
+  throw createAppError('AGENDA_SINAL_PROTEGIDO', 'Esta alteração exige o fluxo de liquidação ou conciliação do sinal.', 409);
+}
 const permissaoDoStatus = req => {
   const status = req.body && req.body.novoStatus;
   if (status === 'cancelado') return 'agenda:cancelar';
@@ -864,6 +885,7 @@ router.patch('/agenda/:id/status', authorizePor(permissaoDoStatus, 'agenda:atend
     const original = await repo.getByIdScoped('agendamentos', id);
     if (!original) throw createAppError('AGENDAMENTO_NOT_FOUND', `Agendamento não encontrado: ${id}`, 404, { id });
     assertOwn(req, original.profissional_id);
+    conferirAlteracaoComSinal(req, original, novoStatus);
     assertTransicaoStatus(original.status, novoStatus);
     // Capturado antes do update: o objeto lido pode ser o mesmo que o update altera.
     const statusAnterior = original.status;
@@ -872,7 +894,8 @@ router.patch('/agenda/:id/status', authorizePor(permissaoDoStatus, 'agenda:atend
     if (novoStatus !== 'reagendado') {
       const patch = { status: novoStatus, updated_at: now, updated_by: actorId };
       if (novoStatus === 'cancelado') patch.cancelled_by = actorId;
-      const updated = await repo.updateScoped('agendamentos', original.id, patch);
+      const updated = await repo.atualizarStatusAgendamentoSe(original.id, [statusAnterior], patch);
+      if (!updated) throw createAppError('AGENDAMENTO_ALTERADO', 'A reserva foi alterada. Atualize a agenda.', 409);
       await registrarEventoAgenda(repo, req.auth, { agendamentoId: original.id, tipo: 'status', de: statusAnterior, para: novoStatus });
       return res.json({ ok: true, data: { original: updated } });
     }
@@ -967,6 +990,7 @@ router.post('/agenda/:id/trocar-cliente', authorize('agenda:editar'), async (req
     const repo = new SupabaseRepository(req.auth.empresa_id);
     const original = await repo.getByIdScoped('agendamentos', id);
     if (!original) throw createAppError('AGENDAMENTO_NOT_FOUND', `Agendamento não encontrado: ${id}`, 404, { id });
+    conferirAlteracaoComSinal(req, original, 'trocar_cliente');
     if (!['agendado', 'confirmado'].includes(original.status)) throw createAppError('INVALID_STATUS', 'Só dá para trocar o cliente de um horário agendado ou confirmado.', 422);
     const agora = agoraNoFuso(env.APP_TIMEZONE, clock.agora());
     const dia = String(original.data).slice(0, 10); const hora = String(original.horario).slice(0, 5);
@@ -1074,6 +1098,7 @@ router.patch('/agenda/:id/duracao', authorize('agenda:editar'), async (req, res,
     const id = validateUUID(req.params.id, 'id');
     const agendamento = await requireScopedEntity(repo, 'agendamentos', id, 'Agendamento', 'AGENDAMENTO_NOT_FOUND');
     assertOwn(req, agendamento.profissional_id);
+    conferirAlteracaoComSinal(req, agendamento, 'duracao');
     const { actorId } = autoriaDe(req.auth);
     const duracaoAnterior = agendamento.duracao_min ?? null;
     let foraDur = { forcado: false };

@@ -44,6 +44,15 @@
 
   <div id="aviso" class="aviso" role="alert" hidden></div>
 
+  <section id="minhaCarteira" class="cartao" aria-labelledby="tituloCarteira" hidden>
+    <h2 id="tituloCarteira">Minha carteira</h2>
+    <p id="saldoMensagem" class="pg-info" role="status"></p>
+    <dl id="saldosReserva" class="saldo-lista">
+      <div><dt>Cashback com validade</dt><dd id="saldoCashback"></dd></div>
+      <div><dt>Crédito sem expiração</dt><dd id="saldoLivre"></dd></div>
+    </dl>
+  </section>
+
   <section id="secListaReservas" hidden>
     <div id="bannerEntrarLista" class="banner-conta" hidden>
       <p>Entre sem senha para sincronizar e recuperar todas as suas reservas em qualquer celular.</p>
@@ -73,6 +82,7 @@
       <li id="serieInfo" hidden></li>
     </ul>
     <ul id="etapasLista" class="etapas-lista" hidden></ul>
+    <p id="cutoffSinal" class="sinal-badge" hidden></p>
     <p id="prazo" class="pg-info"></p>
     <div class="acoes">
       <button id="btnConfirmar" class="btn-principal" type="button" hidden>Confirmar presença</button>

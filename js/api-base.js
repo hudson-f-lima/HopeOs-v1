@@ -25,3 +25,14 @@ export function apiBaseDaUrl(loc) {
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
   return valor.replace(/\/+$/, '');
 }
+
+// Formata o BIGINT serializado pela API sem perder centavos na conversão para Number.
+const inteiroBR = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 0 });
+export function formatarCentavosBRL(valor) {
+  if (!(typeof valor === 'bigint' || Number.isSafeInteger(valor) ||
+      (typeof valor === 'string' && /^-?\d{1,19}$/.test(valor)))) return '—';
+  const centavos = BigInt(valor);
+  const absoluto = centavos < 0n ? -centavos : centavos;
+  return (centavos < 0n ? '−' : '') + 'R$ ' + inteiroBR.format(absoluto / 100n) +
+    ',' + String(absoluto % 100n).padStart(2, '0');
+}

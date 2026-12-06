@@ -2,7 +2,7 @@
 // Fala só com /api/public/agendar/:slug (e /opcoes para 2..4 serviços, D-115). Toda regra
 // (horários livres, combinações, antecedência, limites, cliente) é do backend; aqui só se
 // mostra e se envia. Nada de innerHTML com dado da API: tudo entra por textContent.
-import { apiBaseDaUrl } from './api-base.js';
+import { apiBaseDaUrl, formatarCentavosBRL } from './api-base.js';
 import { aplicarIdentidadePublica } from './brand-theme.js';
 import {
   adicionarNaAgenda, baixarIcs, contatoSalaoGuardado, googleAgendaUrl,
@@ -25,7 +25,7 @@ const estado = {
   authConfig: null, contaDlg: null, ultimaReservaRebook: null, toastTimer: null
 };
 const $ = id => document.getElementById(id);
-const precoFmt = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+
 const MSG_CONEXAO = 'Não foi possível falar com o salão agora. Verifique sua conexão e tente de novo.';
 const SEM_PREFERENCIA = 'qualquer';
 const MAX_SERVICOS_PADRAO = 4;
@@ -114,7 +114,7 @@ function marcarServicos() {
 
 // Preço e duração seguem o profissional (override): no serviço aparece a faixa entre eles.
 // Preço null = o salão escolheu não mostrar.
-const reais = c => precoFmt.format((c || 0) / 100);
+const reais = formatarCentavosBRL;
 function faixaPreco(min, max) {
   if (min === null || min === undefined) return null;
   return max !== undefined && max !== null && max !== min ? `a partir de ${reais(min)}` : reais(min);
@@ -447,30 +447,65 @@ function escolherOpcao(opcao, botao) {
   $('secDados').scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
+let perfilReserva = null;
+let versaoFamilia = 0;
+function selecionarPerfil(id) {
+  perfilReserva = id;
+  for (const chip of $('familiaChips').children) {
+    chip.setAttribute('aria-pressed', String(chip.dataset.reserva === id));
+  }
+  $('novoFamiliar').setAttribute('aria-pressed', String(!id));
+  for (const campo of [$('nome'), $('whatsapp')]) {
+    campo.disabled = Boolean(id);
+    campo.closest('.campo').hidden = Boolean(id);
+  }
+}
+async function carregarFamilia() {
+  const versao = ++versaoFamilia;
+  selecionarPerfil(null);
+  limpar($('familiaChips'));
+  mostrar('familiaCampo', false);
+  const conta = sessaoCliente()?.user?.id;
+  if (!conta) return;
+  const r = await apiCliente(estado.api, '/perfis-familiares?slug=' + encodeURIComponent(estado.slug));
+  if (versao !== versaoFamilia || conta !== sessaoCliente()?.user?.id || r?.status !== 200) return;
+  for (const perfil of r.corpo?.data?.perfis || []) {
+    if (!perfil.reserva_id || !perfil.shared_phone_family) continue;
+    const chip = el('button', {
+      type: 'button', class: 'familia-chip', text: perfil.primeiro_nome || perfil.rotulo,
+      'aria-pressed': 'false', 'data-reserva': perfil.reserva_id,
+      onClick: () => selecionarPerfil(perfil.reserva_id)
+    });
+    $('familiaChips').append(chip);
+  }
+  mostrar('familiaCampo', $('familiaChips').childElementCount > 0);
+}
+
 async function enviar(ev) {
   ev.preventDefault();
   if (estado.enviando || !estado.horario) return;
   const nome = $('nome').value.replace(/\s+/g, ' ').trim();
   const whatsapp = $('whatsapp').value.trim();
   const digitos = whatsapp.replace(/\D/g, '');
-  if (nome.length < 2) return aviso('Informe seu nome.');
-  if (![10, 11, 12, 13].includes(digitos.length)) return aviso('Informe o WhatsApp com DDD, por exemplo (11) 98888-7777.');
+  if (!perfilReserva && nome.length < 2) return aviso('Informe seu nome.');
+  if (!perfilReserva && ![10, 11, 12, 13].includes(digitos.length)) return aviso('Informe o WhatsApp com DDD, por exemplo (11) 98888-7777.');
   if (!$('consentimento').checked) return aviso('Confirme que leu o aviso de privacidade.');
   estado.enviando = true;
   $('fluxo').inert = true; // nada muda a escolha enquanto o pedido está no ar
   $('btnAgendar').disabled = true;
   $('btnAgendar').textContent = 'Agendando…';
+  const pessoa = perfilReserva ? { perfil_reserva_id: perfilReserva } : { nome, whatsapp };
   const payload = ehMulti() && estado.opcao
     ? {
       data: estado.data,
       etapas: estado.opcao.etapas.map(e => ({ servicoId: e.servicoId, profissionalId: e.profissionalId, horario: e.horario })),
       versaoOferta: estado.opcao.versaoOferta,
-      nome, whatsapp, consentimento: true, website: $('website').value
+      ...pessoa, consentimento: true, website: $('website').value
     }
     : {
       servicoId: estado.servicos[0].id, profissionalId: estado.profissional.id, data: estado.data, horario: estado.horario,
       versaoOferta: estado.oferta ? estado.oferta.versaoOferta : undefined,
-      nome, whatsapp, consentimento: true, website: $('website').value
+      ...pessoa, consentimento: true, website: $('website').value
     };
   let r;
   try { r = await chamar('', { method: 'POST', body: payload, comAuth: true }); } catch { r = null; }
@@ -479,6 +514,7 @@ async function enviar(ev) {
   $('btnAgendar').disabled = false;
   $('btnAgendar').textContent = 'Agendar';
   if (!r) return aviso(MSG_CONEXAO);
+  if (r.status === 202 && r.corpo?.data?.status === 'pending_deposit') return abrirSinalPix(r.corpo.data);
   if (r.status === 201) return confirmar(r.corpo.data);
   aviso(mensagemDe(r));
   if (['HORARIO_INDISPONIVEL', 'HORARIO_OCUPADO', 'OFERTA_ALTERADA'].includes(codigoDe(r))) {
@@ -487,6 +523,119 @@ async function enviar(ev) {
     estado.opcao = null;
     mostrar('secDados', false);
     await carregarHorarios();
+  }
+}
+
+// A expiração do contador desativa a cópia. Apenas o backend confirma o
+// pagamento, a liberação do horário ou o crédito de uma liquidação tardia.
+let sinal = null;
+function pararConsultaPix() {
+  if (!sinal) return;
+  clearTimeout(sinal.timer);
+  clearInterval(sinal.relogio);
+  sinal.controller?.abort();
+  sinal = null;
+}
+function atualizarPrazoPix() {
+  if (!sinal || sinal.fase !== 'pending') return;
+  const segundos = Math.max(0, Math.ceil((sinal.expira - Date.now()) / 1000));
+  $('sinalPrazo').textContent = segundos > 0
+    ? 'Tempo para pagar: ' + Math.floor(segundos / 60) + ':' + String(segundos % 60).padStart(2, '0')
+    : 'Prazo encerrado. Consultando o estado do horário.';
+  mostrar('sinalInstrucao', segundos > 0 && Boolean(sinal.dados.pix_copy_paste));
+}
+async function consultarPix(atual) {
+  clearTimeout(atual.timer);
+  if (atual !== sinal || atual.controller || document.hidden || navigator.onLine === false) return;
+  atual.controller = new AbortController();
+  const timeout = setTimeout(() => atual.controller?.abort(), 12000);
+  let continuar = true;
+  try {
+    const r = await fetch(estado.api + '/public/meu-agendamento/sinal', {
+      headers: { authorization: 'Bearer ' + atual.dados.link },
+      signal: atual.controller.signal, cache: 'no-store', credentials: 'omit', redirect: 'error'
+    });
+    if (atual !== sinal) return;
+    if (!r.ok) throw new Error('Consulta indisponível');
+    const corpo = await r.json();
+    if (atual !== sinal) return;
+    const d = corpo.data;
+    if (!corpo.ok || !d) throw new Error('Resposta inválida');
+    if (d.deposit_status === 'late_payment_credited') {
+      atual.fase = 'creditado';
+      $('sinalStatus').textContent = 'PIX recebido após o prazo. O valor virou crédito sem expiração na sua carteira.';
+      mostrar('outroHorarioPix');
+      continuar = false;
+    } else if (d.deposit_status === 'expired' || (d.deposit_status === 'pending' && d.status === 'cancelado')) {
+      atual.fase = 'expirado';
+      $('sinalStatus').textContent = 'Prazo expirado. O horário foi liberado.';
+      mostrar('outroHorarioPix');
+    } else if (d.deposit_status === 'paid' && d.status === 'confirmado') {
+      atual.fase = 'pago';
+      $('sinalStatus').textContent = 'PIX recebido. Seu horário está confirmado.';
+      mostrar('verHorarioPix');
+      continuar = false;
+    } else if (d.deposit_status === 'pending') {
+      $('sinalStatus').textContent = 'Aguardando pagamento do sinal.';
+      if (Number.isFinite(Date.parse(d.expires_at))) atual.expira = Date.parse(d.expires_at);
+      atualizarPrazoPix();
+    } else {
+      atual.fase = 'encerrado';
+      $('sinalStatus').textContent = 'O estado da reserva mudou. Consulte seu horário.';
+      mostrar('verHorarioPix');
+      continuar = false;
+    }
+    if (atual.fase !== 'pending') {
+      clearInterval(atual.relogio);
+      mostrar('sinalInstrucao', false);
+      mostrar('sinalPrazo', false);
+    }
+  } catch {
+    if (atual === sinal && atual.fase === 'pending') $('sinalStatus').textContent = 'Sem confirmação do salão. A consulta será repetida.';
+  } finally {
+    clearTimeout(timeout);
+    atual.controller = null;
+    if (atual === sinal && continuar && !document.hidden && navigator.onLine !== false) {
+      atual.timer = setTimeout(() => consultarPix(atual), atual.fase === 'expirado' ? 15000 : 5000);
+    }
+  }
+}
+function abrirSinalPix(d) {
+  pararConsultaPix();
+  mostrar('fluxo', false);
+  mostrar('secConfirmacao', false);
+  mostrar('acompanharSinal');
+  $('sinalPix').showModal();
+  $('sinalValor').textContent = reais(d.amount_cents);
+  $('codigoPix').value = d.pix_copy_paste || '';
+  $('copiaFeedback').textContent = '';
+  $('sinalStatus').textContent = 'Aguardando pagamento do sinal.';
+  mostrar('sinalPrazo');
+  mostrar('verHorarioPix', false);
+  mostrar('outroHorarioPix', false);
+  if (!/^[A-Za-z0-9_-]{43}$/.test(d.link || '') || !Number.isFinite(Date.parse(d.expires_at))) {
+    $('sinalStatus').textContent = 'Não foi possível acompanhar esta reserva. Consulte o salão antes de pagar.';
+    mostrar('sinalInstrucao', false);
+    mostrar('sinalPrazo', false);
+    return;
+  }
+  $('verHorarioPix').href = urlDoLinkPessoal(d.link);
+  registrarReservaLocal({ token: d.link, slug: estado.slug, salaoNome: estado.catalogo.salao.nome,
+    data: d.data, horario: d.horario, servico: d.servico });
+  sinal = { dados: d, expira: Date.parse(d.expires_at), fase: 'pending', controller: null };
+  atualizarPrazoPix();
+  sinal.relogio = setInterval(atualizarPrazoPix, 1000);
+  consultarPix(sinal);
+}
+async function copiarPix() {
+  if (!sinal || sinal.fase !== 'pending' || sinal.expira <= Date.now()) return;
+  try {
+    await navigator.clipboard.writeText($('codigoPix').value);
+    $('copiaFeedback').textContent = 'Código PIX copiado.';
+  } catch {
+    $('codigoPix').focus();
+    $('codigoPix').select();
+    $('copiaFeedback').textContent = 'Código selecionado. Use a opção Copiar do aparelho.';
   }
 }
 
@@ -678,6 +827,23 @@ async function iniciar() {
   window.addEventListener('online', atualizarConexao);
   window.addEventListener('offline', atualizarConexao);
   atualizarConexao();
+  $('novoFamiliar').addEventListener('click', () => { selecionarPerfil(null); $('nome').focus(); });
+  $('acompanharSinal').addEventListener('click', () => $('sinalPix').showModal());
+  $('fecharSinal').addEventListener('click', () => $('sinalPix').close());
+  $('copiarPix').addEventListener('click', copiarPix);
+  $('outroHorarioPix').addEventListener('click', () => {
+    pararConsultaPix();
+    $('sinalPix').close();
+    mostrar('acompanharSinal', false);
+    recomecar();
+    $('listaServicos').querySelector('button')?.focus();
+  });
+  function retomarConsulta() {
+    if (sinal && ['pending','expirado'].includes(sinal.fase)) consultarPix(sinal);
+  }
+  document.addEventListener('visibilitychange', retomarConsulta);
+  window.addEventListener('online', retomarConsulta);
+  window.addEventListener('pageshow', retomarConsulta);
   $('formDados').addEventListener('submit', enviar);
   $('btnNovo').addEventListener('click', recomecar);
   $('btnLimparCarrinho').addEventListener('click', limparCarrinho);
@@ -717,7 +883,7 @@ async function iniciar() {
       getApi: () => estado.api,
       getRedirectTo: () => urlMeusHorarios(estado.slug),
       getTokensExtras: () => (estado.ultimoTokenCriado ? [estado.ultimoTokenCriado] : []),
-      onAuthChange: () => atualizarBentoInicio(),
+      onAuthChange: () => Promise.all([carregarFamilia(), atualizarBentoInicio()]),
       onToast: toast
     });
     $('navConta')?.addEventListener('click', () => estado.contaDlg.abrir());
@@ -757,7 +923,7 @@ async function iniciar() {
   renderServicos();
   mostrar('carregando', false);
   mostrar('fluxo');
-  await atualizarBentoInicio();
+  await Promise.all([carregarFamilia(), atualizarBentoInicio()]);
   const rebookParam = (params.get('rebook') || '').trim();
   if (rebookParam) aplicarRebook(rebookParam.split(',').map(x => x.trim()).filter(Boolean));
 }

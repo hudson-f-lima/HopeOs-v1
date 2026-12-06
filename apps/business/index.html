@@ -27,6 +27,7 @@
 <link rel="stylesheet" href="css/painel-precisa.css"/>
 <link rel="stylesheet" href="css/painel-ritmo.css"/>
 <link rel="stylesheet" href="css/painel-periodo.css"/>
+<link rel="stylesheet" href="css/saas-conta.css"/>
 </head>
 <body>
 
@@ -145,6 +146,10 @@
 
   <main>
     <div id="banner"></div>
+    <aside id="saasDunningBanner" class="saas-aviso hidden" role="status">
+      <span id="saasDunningTexto"></span>
+      <button type="button" class="btn btn-secondary hidden" id="saasVerConta">Ver conta SaaS</button>
+    </aside>
 
     <section id="tab-agenda" class="tab-content agenda-android">
       <section id="agoraCard" class="agora hidden" aria-label="Atendimento de agora"></section>
@@ -677,6 +682,7 @@
         </section>
         <section class="gestao-grupo" aria-labelledby="gestaoDinheiroTitulo">
           <h3 id="gestaoDinheiroTitulo">Dinheiro</h3>
+          <button type="button" class="gestao-atalho subtab-btn hidden" data-subtab="saas-conta" id="subtabBtnSaasConta" aria-haspopup="dialog" aria-controls="subtab-saas-conta" data-termos="plano unidades créditos carteira recarga pix sms whatsapp cobrança assinatura sistema">Conta SaaS</button>
           <button type="button" class="gestao-atalho subtab-btn" data-subtab="formas" aria-haspopup="dialog" aria-controls="subtab-formas" data-termos="financeiro taxas pix cartão">Formas de pagamento</button>
           <button type="button" class="gestao-atalho subtab-btn hidden" data-subtab="comissoes" id="subtabBtnComissoes" aria-haspopup="dialog" aria-controls="subtab-comissoes" data-termos="financeiro">Regras de comissão</button>
           <button type="button" class="gestao-atalho hidden" id="gestaoCaixa" aria-controls="folhaCaixa" data-termos="financeiro">Caixa</button>
@@ -1282,6 +1288,10 @@
         <p class="body-sm text-tertiary" style="margin-bottom:8px;">Serviços cobertos, regras de uso (dias, horário, profissionais) e o que acontece quando o cliente usa fora da regra. Assinantes e cobrança chegam na próxima etapa.</p>
         <div id="planosConteudo"><p class="body-sm text-tertiary">Carregando…</p></div>
       </section>
+    </div>
+
+    <div class="subtab-content hidden" id="subtab-saas-conta">
+      <div id="saasContaConteudo" class="saas-conta"></div>
     </div>
 
     <div class="subtab-content hidden" id="subtab-online">

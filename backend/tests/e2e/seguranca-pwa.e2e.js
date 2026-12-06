@@ -5,6 +5,7 @@
 //   2) aberto dentro de <iframe> de outro site: o app fica oculto (anti-clickjacking);
 //   3) controle negativo: sem o <meta>, o mesmo script injetado rodaria.
 const { chromium } = require('playwright');
+const { isolarFontesExternas } = require('./navegacao');
 const API = 'http://127.0.0.1:3399';
 const APP = `http://127.0.0.1:5599/index.html?apiBase=${API}/api`;
 const falhas = [];
@@ -19,6 +20,7 @@ async function comoNoPages(ctx, { tirarMeta = false } = {}) {
     if (tirarMeta && /index\.html/.test(route.request().url())) body = Buffer.from(body.toString().replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, ''));
     await route.fulfill({ status: r.status(), headers, body });
   });
+  await isolarFontesExternas(ctx);
 }
 const injeta = p => p.evaluate(() => new Promise(res => {
   window.__xss = 0;

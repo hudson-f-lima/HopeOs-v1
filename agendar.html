@@ -99,6 +99,12 @@
       <ul id="resumoEtapas" class="etapas-lista" hidden></ul>
       <p class="nota-revalidacao">O horário e as condições serão revalidados na confirmação.</p>
       <form id="formDados" novalidate>
+        <fieldset id="familiaCampo" class="familia-campo" hidden>
+          <legend>Agendar para</legend>
+          <div class="familia-acoes"><div id="familiaChips" class="familia-chips"></div>
+            <button id="novoFamiliar" class="familia-chip" type="button" aria-pressed="false">+ Novo familiar</button>
+          </div>
+        </fieldset>
         <div class="campo">
           <label for="nome">Nome</label>
           <input id="nome" name="nome" type="text" autocomplete="name" maxlength="80" required/>
@@ -129,6 +135,23 @@
       </form>
     </section>
   </div>
+
+  <button id="acompanharSinal" type="button" class="btn-principal" hidden>Acompanhar sinal PIX</button>
+  <dialog id="sinalPix" class="sheet-salao sinal-sheet" aria-labelledby="sinalTitulo">
+    <h2 id="sinalTitulo">Sinal via PIX</h2>
+    <p id="sinalValor" class="sinal-valor"></p>
+    <p id="sinalStatus" role="status" aria-live="polite"></p>
+    <p id="sinalPrazo" class="pg-info" role="timer"></p>
+    <div id="sinalInstrucao">
+      <label class="campo" for="codigoPix">PIX Copia e Cola</label>
+      <textarea id="codigoPix" class="pix-codigo" rows="2" readonly></textarea>
+      <button id="copiarPix" type="button" class="btn-principal">Copiar PIX</button>
+      <p id="copiaFeedback" role="status" class="pg-info"></p>
+    </div>
+    <button id="outroHorarioPix" type="button" class="btn-principal" hidden>Escolher outro horário</button>
+    <a id="verHorarioPix" class="btn-secundario" hidden>Ver meu horário</a>
+    <button id="fecharSinal" type="button" class="btn-secundario">Fechar</button>
+  </dialog>
 
   <section id="secConfirmacao" class="cartao confirmacao" hidden>
     <div class="confirmacao-selo" aria-hidden="true">✓</div>

@@ -20,7 +20,7 @@ test('documentação e módulos de fundação selecionam sempre os sete smokes P
 
 test('mudança no app cliente soma as suítes de booking, portal, push e links ao smoke', () => {
   const result = selectImpact(cases, ['apps/client/js/agendar.js']);
-  const client = ['agendar-multiservico', 'agendar-oferta', 'cliente-conta-e-reservas', 'link-online', 'link-pessoal', 'push-cliente'];
+  const client = ['agendar-multiservico', 'agendar-oferta', 'cliente-conta-e-reservas', 'cliente-familia-sinal', 'link-online', 'link-pessoal', 'push-cliente'];
   assert.equal(result.mode, 'surgical');
   assert.deepEqual(names(result), [...smoke, ...client].sort());
 });
@@ -30,14 +30,14 @@ test('core e caminho sem mapeamento prevalecem sobre smoke e mapeamentos de dom�
     'backend/package-lock.json', 'backend/tests/e2e/select-cases.js', 'novo/desconhecido.js']) {
     const result = selectImpact(cases, ['docs/notes.md', 'apps/client/js/agendar.js', file]);
     assert.equal(result.mode, 'full', file);
-    assert.equal(result.cases.length, 77);
+    assert.equal(result.cases.length, 79);
   }
 });
 
-test('os quatro shards cobrem 77 suites únicas e preservam o filtro manual legado', () => {
+test('os quatro shards cobrem 79 suites únicas e preservam o filtro manual legado', () => {
   const shards = [1, 2, 3, 4].flatMap(i => names(selectCases({ cases, args: [`--shard=${i}/4`], env: { E2E_MODE: 'full' } })));
-  assert.equal(shards.length, 77);
-  assert.equal(new Set(shards).size, 77);
+  assert.equal(shards.length, 79);
+  assert.equal(new Set(shards).size, 79);
   assert.deepEqual(shards.sort(), names({ cases }));
   assert.deepEqual(names(selectCases({ cases, args: ['login'], env: {} })), ['login']);
   assert.equal(selectCases({ cases, args: ['--shard=5/4'], env: {} }), null);

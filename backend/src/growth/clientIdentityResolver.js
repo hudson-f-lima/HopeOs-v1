@@ -29,8 +29,12 @@ function trigramas(nome) {
   return conjunto;
 }
 
-function resolvePublicBookingClient(clientes, empresaId, numero, nome) {
+function resolvePublicBookingClient(clientes, empresaId, numero, nome, perfilVinculadoId = null) {
   const { algum, ativos } = clientesDoNumero(clientes.filter(c => c.empresa_id === empresaId), numero);
+  if (perfilVinculadoId) {
+    const perfil = ativos.find(c => c.id === perfilVinculadoId && c.shared_phone_family);
+    return { ativos, clienteId: perfilVinculadoId, existente: Boolean(perfil), recusado: !perfil, dedup: 'existente' };
+  }
   const entrada = trigramas(nome);
   let escolhido = null;
   let melhor = 0;

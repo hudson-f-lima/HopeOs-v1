@@ -47,6 +47,7 @@ import { initGanhos, abrirMetas, podeVerMetasGanhos } from './ui/ganhos.js';
 import { initTema, aplicarTemaEmpresa, limparTemaEmpresa } from './ui/tema.js';
 import { initPermissoes } from './ui/permissoes.js';
 import { initEscalas } from './ui/escalas.js';
+import { initSaasConta } from './ui/saasConta.js';
 import { initAgendamentoOnline } from './ui/agendamentoOnline.js';
 import { initIdentidadeMarca } from './ui/identidadeMarca.js';
 import { initRegrasAgenda } from './ui/regrasAgenda.js';
@@ -800,6 +801,7 @@ async function init() {
     initPermissoes();
   initEscalas();
   initAgendamentoOnline();
+  initSaasConta();
   initIdentidadeMarca();
   initRegrasAgenda();
   initPlanos();
