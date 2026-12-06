@@ -31,15 +31,11 @@
 .esc-equipe-topo .esc-btn{min-height:48px;}
 .esc-equipe-linha{padding:6px 0;border-top:1px solid var(--border);}
 .esc-equipe-linha:first-child{border-top:0;}
-.esc-equipe-quem{display:flex;align-items:center;gap:10px;min-height:48px;cursor:pointer;}
-.esc-equipe-quem input[type="checkbox"]{width:22px;height:22px;min-height:22px;flex:none;margin:0;accent-color:var(--md-primary);}
-.esc-equipe-quem > span{display:flex;flex-direction:column;min-width:0;}
-.esc-equipe-quem b{font-size:14px;color:var(--text-primary);}
 .esc-equipe-status{font-size:12px;color:var(--text-tertiary);overflow-wrap:anywhere;}
 .esc-equipe-status.esc-ok{color:var(--success);}
 .esc-equipe-status.esc-preservado{color:var(--warning);font-weight:600;}
 .esc-equipe-linha[data-estado="ausente"] .esc-equipe-quem{cursor:not-allowed;}
-.esc-equipe-horas{padding-left:32px;}
+.esc-equipe-horas{padding:0 0 6px;}
 
 /* Lista: recesso coletivo numa linha que expande; dia passado protegido. */
 .esc-grupo{border-bottom:1px solid var(--border);}
@@ -55,3 +51,18 @@
 .esc-aceite[data-aceite="sem_login"]{color:var(--text-tertiary);font-weight:400;}
 
 @media (prefers-reduced-motion: reduce){.esc-intencao,.esc-grupo-topo{transition:none;}}
+
+/* Calendário de gestão (D-127): faixa do dia tocado e rodapé de "Escolher datas". */
+.esc-cal-dia{margin-top:8px;padding:10px 12px;border-radius:var(--radius-md);background:var(--md-surface-variant);}
+.esc-cal-dia:empty{display:none;}
+.esc-cal-dia > p{margin:0;}
+.esc-cal-dia-topo{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;}
+.esc-cal-dia-topo b{font-size:14px;color:var(--text-primary);}
+.esc-cal-dia-topo .esc-btn{min-height:48px;}
+.esc-cal-dia-itens{margin:6px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:2px;font-size:13px;color:var(--text-secondary);font-variant-numeric:tabular-nums;}
+.esc-cal-dia-itens .esc-cal-conflito{color:var(--error);font-weight:700;}
+.esc-cal-dia-itens .esc-cal-fechado{color:var(--text-primary);font-weight:700;}
+.esc-cal-rodape{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;}
+.esc-cal-escolha-txt{font-size:12px;color:var(--text-secondary);}
+.esc-cal-aplicar{margin-left:auto;}
+.esc-lote-alvo{border-bottom:1px solid var(--border);}
