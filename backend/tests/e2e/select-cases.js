@@ -1,4 +1,13 @@
 const { execFileSync } = require('node:child_process');
+const { readFileSync } = require('node:fs');
+const { resolve } = require('node:path');
+
+const publicAssets = JSON.parse(readFileSync(resolve(__dirname, '../../../scripts/public-assets.json'), 'utf8'));
+const generatedMirrors = new Set([
+  ...publicAssets.business,
+  ...publicAssets.client,
+  ...Object.keys(publicAssets.shared)
+]);
 
 const smoke = ['csp', 'seguranca-pwa', 'monorepo', 'login', 'agendar', 'comanda', 'caixa'];
 
@@ -35,7 +44,7 @@ const domains = [
   }
 ];
 
-const smokeOnly = /^(?:docs\/|\.claude\/|\.agents\/|backend\/src\/(?:flow|webhooks|workers)\/)/;
+const smokeOnly = /^(?:docs\/|\.claude\/|\.agents\/|backend\/src\/(?:flow|webhooks|workers)\/|(?:[A-Z_]+\.md|\.claudeignore)$)/;
 const packageManifest = /^(?:backend\/)?package[^/]*\.json$/;
 const matchesSuite = (pattern, name) => pattern.endsWith('*') ? name.startsWith(pattern.slice(0, -1)) : name === pattern;
 
@@ -45,7 +54,7 @@ function selectImpact(cases, files) {
   const included = new Set(smoke);
   for (const file of files) {
     if (core.has(file) || packageManifest.test(file)) return full;
-    if (smokeOnly.test(file)) continue;
+    if (generatedMirrors.has(file) || smokeOnly.test(file)) continue;
     const domain = domains.find(group => group.paths.test(file));
     if (!domain) return full;
     const matching = cases.filter(({ nome }) => domain.suites.some(pattern => matchesSuite(pattern, nome)));
