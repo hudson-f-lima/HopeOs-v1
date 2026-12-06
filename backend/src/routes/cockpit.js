@@ -24,6 +24,25 @@ const { getIdentityStore } = require('../auth/identityStore');
 
 const router = express.Router();
 
+router.get(['/painel/metricas', '/cockpit/metricas', '/cockpit', '/cockpit/desempenho'], authorize('painel:financeiro'), async (req, res, next) => {
+  if (req.path === '/cockpit' || req.path === '/cockpit/desempenho') {
+    if (req.query.start_date === undefined && req.query.end_date === undefined) return next();
+  }
+  try {
+    const { dataValida } = require('./financeiroOps');
+    const { daysBetween } = require('../engines/insights/retention');
+    const inicio = dataValida(req.query.start_date, 'start_date');
+    const fim = dataValida(req.query.end_date, 'end_date');
+    const hoje = agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data;
+    if (inicio > fim || fim > hoje || daysBetween(inicio, fim) >= 366) {
+      throw createAppError('INVALID_PERIOD', 'Escolha até 366 dias, em ordem, até hoje.', 422);
+    }
+    const { InsightsService } = require('../services/InsightsService');
+    const data = await new InsightsService(req.auth.empresa_id).loadMetricasPeriodo(inicio, fim);
+    res.json({ ok: true, data });
+  } catch (err) { next(err); }
+});
+
 // Nome de quem gravou (app_users), para o alerta de diferença de caixa. Sem nome, fica o e-mail; sem
 // conta, o alerta diz "alguém da equipe". Só ids que vieram de linhas da própria empresa.
 async function nomesDosAutores(ids) {

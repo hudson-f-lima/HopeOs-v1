@@ -99,4 +99,66 @@ function metaDoSalao({ metas, comandos, estornos }, mes, ate) {
   };
 }
 
-module.exports = { financeiroDoIntervalo, cascataFinanceira, parteSalaoEstornadaDosItens, metaDoSalao, TIPOS_META_SALAO, ticketDoPeriodo, ocupacaoDoPeriodo, ocupacaoPorProfissionalDia, somarOcupacao };
+
+// M13 usa a parte do salão gravada no ledger, a mesma base da cota-parte.
+function baseRendimento(entrada, inicio, fim) {
+  const { itensNegativos } = require('../EstornoEngine');
+  const vendas = (entrada.comandos || []).filter(isClosedCommand).filter(dentro(inicio, fim));
+  const ids = new Set(vendas.map(c => c.id));
+  const itens = (entrada.comandoItens || []).filter(i => ids.has(i.comando_id))
+    .concat(itensNegativos({ ...entrada, filtro: dentro(inicio, fim) }))
+    .filter(i => i.tipo === 'servico');
+  const bruto = soma(itens, 'valor_liquido_centavos');
+  const liquido = soma(itens, 'receita_empresa_centavos');
+  const ocupacao = ocupacaoDoPeriodo(entrada, inicio, fim);
+  const disponiveis = ocupacao.minutosDisponiveis;
+  const atendidos = ocupacao.minutosRealizados;
+  return {
+    rendimento: disponiveis > 0 ? Math.round(liquido * 60 / disponiveis) : null,
+    fatores: disponiveis > 0 && atendidos > 0 && bruto > 0
+      ? [bruto * 60 / atendidos, atendidos / disponiveis, liquido / bruto] : null,
+    ocupacao, financeiro: financeiroDoIntervalo(entrada, inicio, fim),
+    ticket: ticketDoPeriodo(entrada, inicio, fim)
+  };
+}
+
+function ponteShapley(atual, anterior) {
+  if (!atual.fatores || !anterior.fatores) return null;
+  const a = atual.fatores;
+  const b = anterior.fatores;
+  const parcelas = a.map((valor, i) => {
+    const [j, k] = [0, 1, 2].filter(indice => indice !== i);
+    return (valor - b[i]) * (b[j] * b[k] / 3 + (a[j] * b[k] + b[j] * a[k]) / 6 + a[j] * a[k] / 3);
+  });
+  const maior = parcelas.reduce((indice, valor, i) => Math.abs(valor) > Math.abs(parcelas[indice]) ? i : indice, 0);
+  const deltas = parcelas.map(Math.round);
+  const total = atual.rendimento - anterior.rendimento;
+  deltas[maior] += total - deltas.reduce((s, v) => s + v, 0);
+  return {
+    rendimento_anterior_cents: anterior.rendimento, delta_total_cents: total,
+    delta_preco_cents: deltas[0], delta_ocupacao_cents: deltas[1], delta_comissao_cents: deltas[2],
+    principal_motivo: total === 0 ? 'estavel' : ['preco', 'ocupacao', 'comissao'][maior],
+    status_comparativo: 'disponivel'
+  };
+}
+
+function metricasDoPeriodo(entrada, inicio, fim, timezone) {
+  const { addDays, daysBetween } = require('./retention');
+  const atual = baseRendimento(entrada, inicio, fim);
+  const anteriorFim = addDays(inicio, -1);
+  const anteriorInicio = addDays(inicio, -(daysBetween(inicio, fim) + 1));
+  const anterior = baseRendimento(entrada, anteriorInicio, anteriorFim);
+  const comparativo = ponteShapley(atual, anterior);
+  return {
+    periodo: { inicio, fim, label: inicio + ' – ' + fim, escopo: 'empresa', timezone },
+    ocupacao_pct: atual.ocupacao.ocupacaoRealizadaPct,
+    faturamento_liquido_cents: atual.financeiro.receita,
+    ticket_medio_limpo_cents: atual.ticket.ticketMedioCentavos,
+    estornos_retroativos_cents: atual.ticket.estornosVendasAnterioresCentavos,
+    rendimento_hora_cents: atual.rendimento,
+    status_base: atual.rendimento === null ? 'sem_base' : 'disponivel',
+    comparativo, status_comparativo: comparativo ? 'disponivel' : 'dados_insuficientes'
+  };
+}
+
+module.exports = { metricasDoPeriodo, ponteShapley, financeiroDoIntervalo, cascataFinanceira, parteSalaoEstornadaDosItens, metaDoSalao, TIPOS_META_SALAO, ticketDoPeriodo, ocupacaoDoPeriodo, ocupacaoPorProfissionalDia, somarOcupacao };
