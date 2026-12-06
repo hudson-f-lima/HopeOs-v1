@@ -58,6 +58,6 @@ bash supabase/tests/check_migrations.sh
 WITH_ROLLBACK=1 supabase/tests/run.sh
 ```
 
-Aponte `PGHOST`, `PGPORT`, `PGUSER` e a autenticação local para um **Postgres 16 descartável**. `run.sh` derruba e recria o banco `TEST_DB` (padrão `hopeos_migrations_test`). Exercita migrations 001–040, gates, concorrência, controles negativos, backfills, backup e restauração, rollback 007–040 e reaplicação. O shim local exercita PostgreSQL e não fornece um Supabase completo para o gate tenant. [Procedimento do banco](supabase/README.md)
+Aponte `PGHOST`, `PGPORT`, `PGUSER` e a autenticação local para um **Postgres 16 descartável**. `run.sh` derruba e recria o banco `TEST_DB` (padrão `hopeos_migrations_test`). Exercita migrations 001–041, gates, concorrência, controles negativos, backfills, backup e restauração, rollback 007–041 e reaplicação. O shim local exercita PostgreSQL e não fornece um Supabase completo para o gate tenant. [Procedimento do banco](supabase/README.md)
 
 Os jobs `Gates offline`, `E2E da PWA` e `Migrations + gates SQL` estão em [`.github/workflows/ci.yml`](.github/workflows/ci.yml). Registre os resultados contra o SHA testado e use o [estado do projeto](docs/PROJECT_STATE.md) para provas externas e pendências.

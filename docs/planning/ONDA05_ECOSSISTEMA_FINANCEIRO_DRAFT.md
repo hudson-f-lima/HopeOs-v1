@@ -1,14 +1,14 @@
 # Onda 05 — Ecossistema Financeiro (M11 · M14 · M15 · M16)
 
-**STATUS: DRAFT ONLY — NÃO APLICADO**
-**Base:** `origin/main@fcc09f8` (pós-PR #155) · **Migration proposta:** `041` (`D-128`, renumerada de `D-125` após `D-125`–`D-127` nos PRs #151–#155; aguardando autorização do Platform Owner)
+**STATUS: PROMOTED — D-128**
+**Base:** `origin/main@3e718ef` (pós-PR #156) · **Migration promovida:** `041` (`D-128`, autorizada pelo Platform Owner em `2026-12-06`)
 
-> [!CAUTION]
-> Documento `DRAFT ONLY`. Nenhum arquivo foi promovido para `supabase/migrations/`, `supabase/rollback/` ou `supabase/migrations.lock`.
+> [!IMPORTANT]
+> Documento promovido sob **`D-128`**. Artefatos oficiais publicados em `supabase/migrations/041_ecossistema_financeiro_contas.sql`, `supabase/rollback/041_down.sql`, `supabase/tests/gate_041.sql` e `supabase/migrations.lock`.
 
 ---
 
-## 1. Rascunho de Decisão — `D-128` (DRAFT ONLY)
+## 1. Decisão — `D-128` (`PROMOTED`)
 
 - **Escopo:**
   - **M11 (Cashback Off-Peak / Yield):** `dynamic_pricing_rules` + `CashbackYieldService.js` respeitando piso de margem (`min_margin_floor_bps`), bloqueio de mensalidade para assinantes (liberado apenas `upsell_addon` e `retail_product_vip`), crédito somente após pagamento confirmado e expiração `avg_return_cycle_days + 10d` (fallback `30d`).
