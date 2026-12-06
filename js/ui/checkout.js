@@ -12,15 +12,24 @@ import {
   formatDDMM
 } from '../utils.js';
 import {
-  atualizarCarteiraCliente,
-  atualizarPreviewDelta,
-  sincronizarGorjetasProfissionais,
-  coletarDadosEcossistema,
-  exibirResultadoEcossistema,
-  resetarEcossistemaCheckout,
-  isOfflineCheckoutBlocked,
-  syncOfflineBanner
+  atualizarCarteiraCliente as _atualizarCarteiraCliente,
+  atualizarPreviewDelta as _atualizarPreviewDelta,
+  sincronizarGorjetasProfissionais as _sincronizarGorjetasProfissionais,
+  coletarDadosEcossistema as _coletarDadosEcossistema,
+  exibirResultadoEcossistema as _exibirResultadoEcossistema,
+  resetarEcossistemaCheckout as _resetarEcossistemaCheckout,
+  isOfflineCheckoutBlocked as _isOfflineCheckoutBlocked,
+  syncOfflineBanner as _syncOfflineBanner
 } from './contasOnda05.js';
+
+const atualizarCarteiraCliente = (...a) => (typeof _atualizarCarteiraCliente === 'function' ? _atualizarCarteiraCliente(...a) : undefined);
+const atualizarPreviewDelta = (...a) => (typeof _atualizarPreviewDelta === 'function' ? _atualizarPreviewDelta(...a) : undefined);
+const sincronizarGorjetasProfissionais = (...a) => (typeof _sincronizarGorjetasProfissionais === 'function' ? _sincronizarGorjetasProfissionais(...a) : undefined);
+const coletarDadosEcossistema = (...a) => (typeof _coletarDadosEcossistema === 'function' ? _coletarDadosEcossistema(...a) : null);
+const exibirResultadoEcossistema = (...a) => (typeof _exibirResultadoEcossistema === 'function' ? _exibirResultadoEcossistema(...a) : undefined);
+const resetarEcossistemaCheckout = (...a) => (typeof _resetarEcossistemaCheckout === 'function' ? _resetarEcossistemaCheckout(...a) : undefined);
+const isOfflineCheckoutBlocked = () => (typeof _isOfflineCheckoutBlocked === 'function' ? _isOfflineCheckoutBlocked() : false);
+const syncOfflineBanner = () => (typeof _syncOfflineBanner === 'function' ? _syncOfflineBanner() : undefined);
 
 export function getVisibleCartItems() {
   const tab = state.checkoutTab;
