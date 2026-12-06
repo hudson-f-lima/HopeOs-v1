@@ -37,6 +37,7 @@ const proxDom = add(hoje, 7 - dow); const proxSab = add(proxDom, 6);
   await irParaGestao(p);
   await p.click('#subtabBtnEscalas'); await p.waitForSelector('#escConteudo .esc-linha');
   await p.click('#btnEscNovaExcecao'); await p.waitForSelector('#modalEscExcecao:not(.hidden)');
+  await p.click('[data-esc-intencao="folga"]'); // Onda 1 (D-126): a intenção vem antes do período
   const at1 = await atalhos('#escExcPeriodo');
   confere('data especial: atalhos para frente', at1.join('|') === 'Hoje|Amanhã|Esta semana|Próxima semana|Resto do mês|Próximo mês|Personalizado', at1.join('|'));
   confere('abre em hoje (De e Até)', (await p.inputValue('#escExcDe')) === hoje && (await p.inputValue('#escExcAte')) === hoje);

@@ -28,6 +28,7 @@
 <link rel="stylesheet" href="css/painel-ritmo.css"/>
 <link rel="stylesheet" href="css/painel-periodo.css"/>
 <link rel="stylesheet" href="css/saas-conta.css"/>
+<link rel="stylesheet" href="css/escalas-intencoes.css"/>
 </head>
 <body>
 
@@ -1632,20 +1633,41 @@
 <div class="modal-backdrop hidden" id="modalEscExcecao" role="dialog" aria-modal="true" aria-labelledby="escExcTitulo">
   <div class="modal-box">
     <h2 id="escExcTitulo">Data especial</h2>
-    <div class="field"><label for="escExcAlvo">Para</label><select id="escExcAlvo"></select></div>
-    <div class="field"><label for="escExcTipo">O que acontece</label><select id="escExcTipo"></select></div>
-    <div id="escExcPeriodo" class="per-seletor" aria-label="Período da data especial"></div>
-    <input id="escExcDe" type="hidden"/><input id="escExcAte" type="hidden"/>
-    <div id="escExcPeriodosBox">
-      <p class="body-sm text-tertiary hidden" id="escExcDicaFechar">Sem período = o dia inteiro. Com período, fecha só esse trecho.</p>
-      <div id="escExcPeriodos"></div>
-      <button type="button" class="btn-link" id="btnEscExcMais">+ período</button>
+    <div id="escExcIntencoes" class="esc-intencoes" role="group" aria-labelledby="escExcIntencoesTit">
+      <p class="body-sm text-tertiary" id="escExcIntencoesTit">O que você quer fazer?</p>
+      <button type="button" class="esc-intencao" data-esc-intencao="fechar"><b>Fechar o salão</b><span>Feriado ou recesso da unidade</span></button>
+      <button type="button" class="esc-intencao" data-esc-intencao="abrir"><b>Abrir em dia especial ou estender</b><span>Abrir num dia fechado ou ficar até mais tarde, com quem vai atender</span></button>
+      <button type="button" class="esc-intencao" data-esc-intencao="folga"><b>Folga ou férias</b><span>Profissional ausente o dia inteiro</span></button>
+      <button type="button" class="esc-intencao" data-esc-intencao="bloqueio"><b>Bloqueio rápido</b><span>Fechar um horário na agenda de alguém</span></button>
     </div>
-    <div class="field"><label for="escExcMotivo">Motivo (opcional)</label><input id="escExcMotivo" maxlength="200" placeholder="Ex.: feriado, véspera de Natal, médico"/></div>
+    <div id="escExcForm" class="hidden">
+      <button type="button" class="btn-link esc-voltar" id="btnEscExcVoltar">← Trocar o que fazer</button>
+      <div class="field" id="escExcAlvoBox"><label for="escExcAlvo">Profissional</label><select id="escExcAlvo"></select></div>
+      <input id="escExcTipo" type="hidden"/>
+      <div id="escExcPeriodo" class="per-seletor" aria-label="Período da data especial"></div>
+      <input id="escExcDe" type="hidden"/><input id="escExcAte" type="hidden"/>
+      <div class="field hidden" id="escExcDiaBox"><label for="escExcDia">Dia</label><input id="escExcDia" type="date"/></div>
+      <div id="escExcPeriodosBox">
+        <p class="body-sm esc-rotulo" id="escExcPeriodosRotulo">Horário</p>
+        <p class="body-sm text-tertiary hidden" id="escExcDicaFechar">Sem período = o dia inteiro. Com período, fecha só esse trecho.</p>
+        <div id="escExcPeriodos"></div>
+        <button type="button" class="btn-link" id="btnEscExcMais">+ período</button>
+      </div>
+      <div id="escExcAbrirBox" class="hidden">
+        <div id="escExcPrevia" class="esc-impacto" aria-live="polite"></div>
+        <div id="escExcEquipeBox" class="esc-equipe">
+          <div class="esc-equipe-topo"><p class="body-sm esc-rotulo">Quem vai atender</p>
+            <button type="button" class="btn btn-secondary esc-btn" id="btnEscCopiarSabado">Copiar escala de sábado</button></div>
+          <div id="escExcEquipe"></div>
+        </div>
+        <p class="body-sm text-tertiary hidden" id="escExcEquipeSemPermissao">Para escolher quem atende, peça a quem edita a escala dos profissionais.</p>
+      </div>
+      <div class="field"><label for="escExcMotivo">Motivo (opcional)</label><input id="escExcMotivo" maxlength="200" placeholder="Ex.: feriado, véspera de Natal, médico"/></div>
+    </div>
     <div class="modal-error hidden" id="escExcErro" role="alert"></div>
-    <div style="display:flex;gap:8px;margin-top:12px;">
-      <button class="btn btn-secondary" type="button" id="btnEscExcCancelar" style="flex:1;">Cancelar</button>
-      <button class="btn btn-primary" type="button" id="btnEscExcSalvar" style="flex:1;">Salvar</button>
+    <div class="esc-modal-acoes">
+      <button class="btn btn-secondary" type="button" id="btnEscExcCancelar">Cancelar</button>
+      <button class="btn btn-primary hidden" type="button" id="btnEscExcSalvar">Salvar</button>
     </div>
   </div>
 </div>

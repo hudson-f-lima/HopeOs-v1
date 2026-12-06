@@ -608,6 +608,81 @@ test('D32 recepção autenticada segue tolerante: falha ao ler a versão da esca
   assert.strictEqual(r.status, 201, JSON.stringify(r.data));
 });
 
+// ---------- Onda 1: dia especial, prévia de impacto e status de login ----------
+test('D33 prévia do dia especial: segunda sem ninguém → equipe vazia; folga/férias preservada; escala de sábado; escopo e empresa', async () => {
+  clock.definirRelogio(() => new Date('2030-03-13T15:00:00Z')); // quarta 13/03/2030, 12:00 em SP
+  try {
+    const SEG2 = '2030-03-18';
+    const semana = (ini, fim, sab) => [2, 3, 4, 5].map(d => ({ diaSemana: d, inicio: ini, fim })).concat(sab ? [{ diaSemana: 6, ...sab }] : []);
+    assert.strictEqual((await request('PUT', '/api/disponibilidade/unidade/semanal', { body: { periodos: semana('09:00', '19:00', { inicio: '08:00', fim: '18:00' }) } })).status, 200);
+    const sabados = { [P.a]: { inicio: '08:00', fim: '14:00' }, [P.b]: { inicio: '09:00', fim: '13:00' } };
+    for (const [id, sab] of db.profissionais.filter(x => x.empresa_id === E && x.ativo !== false).map(x => [x.id, sabados[x.id] || null])) {
+      const r = await request('PUT', `/api/disponibilidade/profissionais/${id}/semanal`, { body: { periodos: semana('09:00', '18:00', sab) } });
+      assert.strictEqual(r.status, 200, JSON.stringify(r.data));
+    }
+    assert.strictEqual((await excecao({ profissionalId: P.b, tipo: 'ausencia', dataInicio: '2030-03-16', dataFim: '2030-03-22', motivo: 'Férias' })).status, 201);
+    db.profissionais.push({ id: 'a0000000-0000-4000-8000-0000000000e9', empresa_id: 'e0000000-0000-4000-8000-0000000000e9', nome: 'De outra empresa', ativo: true, horario: {} });
+
+    const r = await request('GET', `/api/disponibilidade/previa?data=${SEG2}&periodos=09:00-18:00`);
+    assert.strictEqual(r.status, 200, JSON.stringify(r.data));
+    const v = r.data.data;
+    assert.deepStrictEqual([v.diaSemana, v.equipeVazia, v.atendem, v.unidade.estado], [1, true, 0, 'especial'], JSON.stringify(v));
+    const de = id => v.profissionais.find(x => x.profissionalId === id);
+    assert.deepStrictEqual([de(P.b).ausente, de(P.b).motivoAusencia], [true, 'Férias'], 'férias preservada aparece');
+    assert.deepStrictEqual(de(P.a).sabado, [{ inicio: '08:00', fim: '14:00' }], 'escala de sábado da Ana');
+    assert.deepStrictEqual(de(P.c).sabado, [], 'Carla sem sábado');
+    assert.ok(!v.profissionais.some(x => x.nome === 'De outra empresa'), 'só a empresa do login');
+    assert.strictEqual(de(P.a).codigo, 'FOLGA');
+    const fechada = await request('GET', `/api/disponibilidade/previa?data=${SEG2}`);
+    assert.strictEqual(fechada.data.data.unidade.estado, 'sem_horario', 'sem abrir: segunda sem horário');
+    const terca = await request('GET', '/api/disponibilidade/previa?data=2030-03-19');
+    assert.strictEqual(terca.data.data.equipeVazia, false, 'terça: a equipe trabalha');
+    const proprio = await request('GET', `/api/disponibilidade/previa?data=${SEG2}`, { token: 'h.edu.s' });
+    assert.deepStrictEqual(proprio.data.data.profissionais.map(x => x.profissionalId), [P.edu], 'profissional vê só a sua linha');
+    for (const q of ['data=2030-02-30', `data=${SEG2}&periodos=18:00-09:00`, `data=${SEG2}&periodos=x`]) {
+      assert.strictEqual((await request('GET', `/api/disponibilidade/previa?${q}`)).status, 422, q);
+    }
+  } finally { clock.definirRelogio(); }
+});
+
+test('D34 dia especial: grava unidade + equipe numa vez; recusa sobrescrever férias; permissões; passado; aviso NINGUEM_ATENDE nas exceções', async () => {
+  clock.definirRelogio(() => new Date('2030-03-13T15:00:00Z'));
+  try {
+    const SEG2 = '2030-03-18';
+    const contar = () => db.disponibilidade_excecoes.filter(e => e.data_inicio === SEG2 && e.tipo === 'horario').length;
+    const dia = body => request('POST', '/api/disponibilidade/dia-especial', { body });
+    const antes = contar();
+    const comFerias = await dia({ data: SEG2, periodos: [{ inicio: '09:00', fim: '18:00' }], equipe: [{ profissionalId: P.b, periodos: [{ inicio: '09:00', fim: '13:00' }] }] });
+    assert.deepStrictEqual([comFerias.status, code(comFerias)], [409, 'PROFISSIONAL_AUSENTE'], JSON.stringify(comFerias.data));
+    assert.deepStrictEqual(comFerias.data.error.details.profissionais.map(x => x.nome), ['Bruno']);
+    assert.strictEqual(contar(), antes, 'nada gravado');
+    assert.strictEqual((await request('POST', '/api/disponibilidade/dia-especial', { token: 'h.recep.s', body: { data: SEG2, periodos: [{ inicio: '09:00', fim: '18:00' }] } })).status, 403, 'recepção não abre a unidade');
+    assert.strictEqual((await dia({ data: '2030-03-12', periodos: [{ inicio: '09:00', fim: '18:00' }] })).status, 422, 'ontem: recusado');
+    const forasteiro = await dia({ data: SEG2, periodos: [{ inicio: '09:00', fim: '18:00' }], equipe: [{ profissionalId: 'a0000000-0000-4000-8000-0000000000e9', periodos: [{ inicio: '09:00', fim: '12:00' }] }] });
+    assert.strictEqual(forasteiro.status, 404, 'profissional de outra empresa');
+
+    const ok = await dia({ data: SEG2, periodos: [{ inicio: '09:00', fim: '18:00' }], motivo: 'Véspera', equipe: [{ profissionalId: P.a, periodos: [{ inicio: '08:00', fim: '14:00' }] }] });
+    assert.strictEqual(ok.status, 201, JSON.stringify(ok.data));
+    assert.deepStrictEqual([ok.data.data.excecoes, ok.data.data.impacto.equipeVazia, ok.data.data.impacto.atendem], [2, false, 1]);
+    assert.strictEqual(contar(), antes + 2);
+    assert.ok(db.disponibilidade_excecoes.some(e => e.profissional_id === P.b && e.tipo === 'ausencia' && e.data_inicio <= SEG2 && SEG2 <= e.data_fim), 'férias intacta');
+    const depois = (await request('GET', `/api/disponibilidade/previa?data=${SEG2}`)).data.data;
+    assert.deepStrictEqual(depois.profissionais.find(x => x.profissionalId === P.a).periodos, [{ inicio: '09:00', fim: '14:00' }], 'Ana atende dentro do horário da unidade');
+
+    const vazia = await excecao({ tipo: 'horario', dataInicio: '2030-03-25', dataFim: '2030-03-25', periodos: [{ inicio: '09:00', fim: '18:00' }] });
+    assert.strictEqual(vazia.status, 201);
+    assert.deepStrictEqual(vazia.data.data.avisos, [{ codigo: 'NINGUEM_ATENDE', datas: ['2030-03-25'], mensagem: 'Em 1 data(s) a unidade abre e nenhum profissional trabalha.' }]);
+    const comGente = await excecao({ tipo: 'horario', dataInicio: '2030-03-19', dataFim: '2030-03-19', periodos: [{ inicio: '09:00', fim: '20:00' }] });
+    assert.strictEqual(comGente.data.data.avisos, undefined, 'terça com equipe: sem aviso');
+  } finally { clock.definirRelogio(); }
+});
+
+test('D35 status de login: temLogin só para profissional com acesso ativo ao app', async () => {
+  const r = await request('GET', '/api/disponibilidade');
+  const t = Object.fromEntries(r.data.data.profissionais.map(p => [p.id, p.temLogin]));
+  assert.deepStrictEqual([t[P.edu], t[P.a], t[P.b], t[P.c]], [true, false, false, false], JSON.stringify(t));
+});
+
 (async () => {
   const server = http.createServer(app);
   await new Promise(r => server.listen(0, '127.0.0.1', r));
