@@ -43,17 +43,20 @@ function periodosValidos(lista, { comDia }) {
     if (comDia) {
       if (!Number.isInteger(x.diaSemana) || x.diaSemana < 0 || x.diaSemana > 6) throw invalido('periodos', `Período ${i + 1}: diaSemana de 0 (domingo) a 6.`);
       p.diaSemana = x.diaSemana;
-      const n = x.aCadaSemanas === undefined ? 1 : x.aCadaSemanas;
-      if (![1, 2, 3, 4].includes(n)) throw invalido('periodos', `Período ${i + 1}: aCadaSemanas de 1 a 4.`);
-      if (n > 1) { p.aCadaSemanas = n; p.semanaAncora = dataValida(x.semanaAncora, 'semanaAncora'); }
+      // Semanas alternadas (a_cada_semanas > 1) seguem no banco e no motor, mas a API não as aceita:
+      // sem tela nem teste, e a âncora fora do dia da semana inverte a semana A/B. Só semanal comum.
+      for (const n of [x.aCadaSemanas, x.a_cada_semanas]) {
+        if (n === undefined) continue;
+        if (Number(n) > 1) throw createAppError('SEMANAS_ALTERNADAS_DESABILITADAS', `Período ${i + 1}: escalas em semanas alternadas ainda não estão habilitadas.`, 400, { field: 'periodos' });
+        if (n !== 1) throw invalido('periodos', `Período ${i + 1}: aCadaSemanas deve ser 1.`);
+      }
     }
     return p;
   });
   const chave = p => (comDia ? p.diaSemana : 0);
   const ord = [...out].sort((a, b) => chave(a) - chave(b) || a.inicio.localeCompare(b.inicio));
   for (let i = 1; i < ord.length; i++) {
-    // Semanas alternadas (A/B) podem repetir o horário: só períodos semanais comuns se chocam.
-    if (chave(ord[i]) === chave(ord[i - 1]) && ord[i].inicio < ord[i - 1].fim && !ord[i].aCadaSemanas && !ord[i - 1].aCadaSemanas) {
+    if (chave(ord[i]) === chave(ord[i - 1]) && ord[i].inicio < ord[i - 1].fim) {
       throw invalido('periodos', 'Há períodos sobrepostos no mesmo dia.');
     }
   }
@@ -131,6 +134,27 @@ const marcadoPeloProfissional = (e, autores) => Boolean(e.profissional_id && TIP
   && e.created_by && autores.get(e.created_by) === e.profissional_id);
 
 const publicoExcecao = (e, autores = new Map()) => ({ id: e.id, profissionalId: e.profissional_id || null, tipo: e.tipo, dataInicio: String(e.data_inicio).slice(0, 10), dataFim: String(e.data_fim).slice(0, 10), inicio: e.inicio ? hhmm(e.inicio) : null, fim: e.fim ? hhmm(e.fim) : null, motivo: e.motivo || null, marcadoPeloProfissional: marcadoPeloProfissional(e, autores) });
+
+// Dias anteriores a hoje são o denominador histórico de horas disponíveis (Ocupação, Rendimento/
+// Hora): exceção que cobre um dia passado não é removida, e encurtar não pode mudar esses dias.
+// Hoje no fuso da operação (APP_TIMEZONE; o schema não tem fuso por unidade).
+const ontemDe = d => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() - 1); return x.toISOString().slice(0, 10); };
+const excecaoPassada = msg => createAppError('EXCECAO_PASSADA', msg, 409);
+function assertNaoApagaPassado(exc) {
+  if (String(exc.data_inicio).slice(0, 10) < hoje()) {
+    throw excecaoPassada('Esta exceção cobre dias que já passaram e fica no histórico. Para encerrar antes, encurte a data final.');
+  }
+}
+function assertEncurtarPreservaPassado(exc, { dataInicio, dataFim, inicio, fim }) {
+  const h = hoje();
+  const ini = String(exc.data_inicio).slice(0, 10);
+  if (ini >= h) return;
+  if (String(exc.data_fim).slice(0, 10) < h) throw excecaoPassada('Esta exceção já passou e fica no histórico: não pode ser alterada.');
+  const horasMudam = exc.tipo === 'bloqueio' && (inicio !== hhmm(exc.inicio) || fim !== hhmm(exc.fim));
+  if (dataInicio !== ini || dataFim < ontemDe(h) || horasMudam) {
+    throw excecaoPassada('Os dias que já passaram ficam como estavam: mantenha o início e encurte só a partir de hoje.');
+  }
+}
 
 async function carregar(repo) {
   const disp = await repo.carregarDisponibilidade();
@@ -343,6 +367,7 @@ router.delete('/disponibilidade/excecoes/:id', authorize('escala:ver'), async (r
     if (marcadoPeloProfissional(exc, await autoresProfissionais(repo.empresaId)) && req.auth.profissional_id !== exc.profissional_id) {
       throw createAppError('BLOQUEIO_DO_PROFISSIONAL', 'Este bloqueio foi marcado pelo próprio profissional: só ele pode remover.', 403);
     }
+    assertNaoApagaPassado(exc);
     const depois = { semanal: disp.semanal, excecoes: disp.excecoes.filter(e => e.id !== id) };
     const alvoRem = { antes: disp, depois, profissionalIds: exc.profissional_id ? [exc.profissional_id] : null, de: String(exc.data_inicio).slice(0, 10), ate: String(exc.data_fim).slice(0, 10) };
     const decisoes = decisoesPara(req, await afetados(repo, alvoRem), b.decisoes);
@@ -378,6 +403,7 @@ router.post('/disponibilidade/excecoes/:id/encurtar', authorize('escala:ver'), a
       fim = String(b.fim === undefined ? hhmm(exc.fim) : b.fim);
       if (!HORA.test(inicio) || !HORA.test(fim)) throw invalido('fim', 'Horário deve ser HH:MM.');
     } else if (b.inicio !== undefined || b.fim !== undefined) throw invalido('inicio', 'Ausência é o dia inteiro: encurte pelas datas.');
+    assertEncurtarPreservaPassado(exc, { dataInicio, dataFim, inicio, fim });
     const r = await repo.encurtarExcecaoDisponibilidade({ id, dataInicio, dataFim, inicio, fim, actorId: req.auth.actor_id });
     res.json({ ok: true, data: { antes: publicoExcecao(r.antes, autores), depois: publicoExcecao(r.depois, autores) } });
   } catch (err) { next(err); }

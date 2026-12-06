@@ -517,6 +517,97 @@ test('D28 lote em datas não consecutivas: cria só nas datas escolhidas, prévi
   }
 });
 
+// ---------- Onda 2: hardening de borda (sem migration) ----------
+const clock = require('../src/config/clock');
+const { SupabaseRepository } = require('../src/repositories/SupabaseRepository');
+
+test('D29 semanas alternadas (a_cada_semanas > 1) recusadas com 400 em toda rota que grava semanal; nada gravado', async () => {
+  const antes = JSON.stringify(db.disponibilidade_semanal);
+  const alt = { diaSemana: 2, inicio: '09:00', fim: '12:00', aCadaSemanas: 2, semanaAncora: SEG };
+  const snake = { diaSemana: 2, inicio: '09:00', fim: '12:00', a_cada_semanas: '3' };
+  for (const [m, p, body] of [
+    ['PUT', `/api/disponibilidade/profissionais/${P.c}/semanal`, { periodos: [alt] }],
+    ['PUT', `/api/disponibilidade/profissionais/${P.c}/semanal`, { periodos: [snake] }],
+    ['PUT', '/api/disponibilidade/unidade/semanal', { periodos: [alt] }],
+    ['POST', '/api/disponibilidade/lote', { profissionalIds: [P.c], operacao: { tipo: 'semanal', periodos: [alt] } }],
+    ['POST', '/api/disponibilidade/modelos', { nome: 'Alternada', periodos: [alt] }]
+  ]) {
+    const r = await request(m, p, { body });
+    assert.deepStrictEqual([r.status, code(r)], [400, 'SEMANAS_ALTERNADAS_DESABILITADAS'], `${m} ${p}: ${JSON.stringify(r.data)}`);
+    assert.ok(/semanas alternadas ainda não estão habilitadas/.test(r.data.error.message));
+  }
+  assert.strictEqual(JSON.stringify(db.disponibilidade_semanal), antes, 'nenhuma escala gravada');
+  const invalido = await request('PUT', `/api/disponibilidade/profissionais/${P.c}/semanal`, { body: { periodos: [{ ...alt, aCadaSemanas: 0 }] } });
+  assert.strictEqual(invalido.status, 422, 'valor fora de 1 continua 422');
+});
+
+test('D30 exceção que cobre dia anterior a hoje (fuso da operação): DELETE e encurtar recusados (409); hoje e futuro seguem', async () => {
+  // Relógio fixo. Primeiro 13/03/2030 02:30 UTC = 12/03 23:30 em São Paulo: em UTC já é dia 13, no
+  // fuso da operação ainda é dia 12. Prova que "hoje" segue APP_TIMEZONE, não UTC.
+  const HOJE = '2030-03-13';
+  clock.definirRelogio(() => new Date('2030-03-13T02:30:00Z')); // 12/03 23:30 em SP: "hoje" ainda é 12/03
+  try {
+    const cria = async body => { const r = await excecao(body); assert.strictEqual(r.status, 201, JSON.stringify(r.data)); return r.data.data.ids[0]; };
+    const ontemSP = await cria({ profissionalId: P.a, tipo: 'ausencia', dataInicio: '2030-03-11', dataFim: '2030-03-11', motivo: 'Onda2' });
+    const doDia12 = await cria({ profissionalId: P.a, tipo: 'ausencia', dataInicio: '2030-03-12', dataFim: '2030-03-12', motivo: 'Onda2' });
+    // Em UTC já é dia 13; no fuso da operação, o dia 12 ainda é hoje: remover é permitido.
+    assert.strictEqual((await request('DELETE', `/api/disponibilidade/excecoes/${doDia12}`, { body: {} })).status, 200, 'hoje no fuso de SP (UTC já virou)');
+    assert.strictEqual(code(await request('DELETE', `/api/disponibilidade/excecoes/${ontemSP}`, { body: {} })), 'EXCECAO_PASSADA');
+
+    clock.definirRelogio(() => new Date('2030-03-13T15:00:00Z')); // 13/03 12:00 em SP
+    const passada = await cria({ profissionalId: P.b, tipo: 'ausencia', dataInicio: '2030-03-10', dataFim: '2030-03-12', motivo: 'Onda2' });
+    const emCurso = await cria({ profissionalId: P.b, tipo: 'ausencia', dataInicio: '2030-03-11', dataFim: '2030-03-20', motivo: 'Onda2' });
+    const blocCurso = await cria({ profissionalId: P.c, tipo: 'bloqueio', dataInicio: '2030-03-12', dataFim: '2030-03-15', periodos: [{ inicio: '10:00', fim: '12:00' }] });
+    const deHoje = await cria({ profissionalId: P.c, tipo: 'bloqueio', dataInicio: HOJE, dataFim: HOJE, periodos: [{ inicio: '14:00', fim: '15:00' }] });
+    const futura = await cria({ profissionalId: P.c, tipo: 'bloqueio', dataInicio: '2030-03-18', dataFim: '2030-03-19', periodos: [{ inicio: '14:00', fim: '16:00' }] });
+    const unidadeCurso = await cria({ tipo: 'fechamento', dataInicio: '2030-03-12', dataFim: '2030-03-14', motivo: 'Onda2' });
+    const existe = id => db.disponibilidade_excecoes.some(e => e.id === id);
+    const del = id => request('DELETE', `/api/disponibilidade/excecoes/${id}`, { body: {} });
+    const enc = (id, body) => request('POST', `/api/disponibilidade/excecoes/${id}/encurtar`, { body });
+
+    for (const id of [passada, emCurso, blocCurso, unidadeCurso]) {
+      const r = await del(id);
+      assert.deepStrictEqual([r.status, code(r)], [409, 'EXCECAO_PASSADA'], JSON.stringify(r.data));
+      assert.ok(existe(id), 'continua gravada');
+    }
+    assert.deepStrictEqual([(await enc(passada, { dataFim: '2030-03-11' })).status, code(await enc(passada, { dataFim: '2030-03-11' }))], [409, 'EXCECAO_PASSADA'], 'toda no passado');
+    for (const [id, body, msg] of [
+      [emCurso, { dataInicio: HOJE }, 'apaga dias passados pelo início'],
+      [emCurso, { dataFim: '2030-03-11' }, 'apaga o dia 12 (ontem)'],
+      [blocCurso, { inicio: '11:00' }, 'muda o horário dos dias passados']
+    ]) assert.strictEqual(code(await enc(id, body)), 'EXCECAO_PASSADA', msg);
+    const ok1 = await enc(emCurso, { dataFim: HOJE });
+    assert.strictEqual(ok1.status, 200, `encerra hoje sem tocar no passado: ${JSON.stringify(ok1.data)}`);
+    const ok2 = await enc(blocCurso, { dataFim: '2030-03-12' });
+    assert.strictEqual(ok2.status, 200, `encerra ontem, preservando o passado: ${JSON.stringify(ok2.data)}`);
+    assert.strictEqual((await enc(futura, { dataInicio: '2030-03-19', inicio: '15:00' })).status, 200, 'futuro: encurtar livre');
+    assert.strictEqual((await del(deHoje)).status, 200, 'de hoje: remove');
+    assert.strictEqual((await del(futura)).status, 200, 'futura: remove');
+    assert.ok(!existe(deHoje) && !existe(futura));
+  } finally { clock.definirRelogio(); }
+});
+
+test('D31 isolamento por empresa: exceção passada de outra empresa é 404 (não 409) no DELETE e no encurtar; nada muda', async () => {
+  const OUTRA = 'e0000000-0000-4000-8000-0000000000d9';
+  const id = '95000000-0000-4000-8000-0000000000d9';
+  db.disponibilidade_excecoes.push({ id, empresa_id: OUTRA, unidade_id: null, profissional_id: P.a, tipo: 'ausencia', data_inicio: '2020-01-01', data_fim: '2020-01-02', inicio: null, fim: null, motivo: 'Outra' });
+  const foto = JSON.stringify(db.disponibilidade_excecoes.find(e => e.id === id));
+  for (const r of [await request('DELETE', `/api/disponibilidade/excecoes/${id}`, { body: {} }), await request('POST', `/api/disponibilidade/excecoes/${id}/encurtar`, { body: { dataFim: '2020-01-01' } })]) {
+    assert.deepStrictEqual([r.status, code(r)], [404, 'NOT_FOUND'], 'não revela a exceção alheia');
+  }
+  assert.strictEqual(JSON.stringify(db.disponibilidade_excecoes.find(e => e.id === id)), foto);
+});
+
+test('D32 recepção autenticada segue tolerante: falha ao ler a versão da escala não impede agendar (só o link público falha fechado)', async () => {
+  const livre = (await slots(P.b, D)).slots.map(s => s.horario).find(h => h >= '15:00');
+  assert.ok(livre, 'há horário livre do Bruno no domingo D');
+  const proto = SupabaseRepository.prototype; const original = proto.versaoDisponibilidade;
+  proto.versaoDisponibilidade = async () => { throw Object.assign(new Error('timeout'), { code: 'ETIMEDOUT' }); };
+  let r;
+  try { r = await agendar(P.b, D, livre); } finally { proto.versaoDisponibilidade = original; }
+  assert.strictEqual(r.status, 201, JSON.stringify(r.data));
+});
+
 (async () => {
   const server = http.createServer(app);
   await new Promise(r => server.listen(0, '127.0.0.1', r));
