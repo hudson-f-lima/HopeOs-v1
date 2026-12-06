@@ -39,7 +39,8 @@ class PostgresFlowTransaction {
   }
 
   async reserveIntent(record) {
-    const { rows } = await insertRow(this.client, 'payment_intents', intentFields, record, 'idempotency_key');
+    const fields = Object.hasOwn(record, 'payment_method') ? [...intentFields, 'payment_method'] : intentFields;
+    const { rows } = await insertRow(this.client, 'payment_intents', fields, record, 'idempotency_key');
     return rows[0] || this.findIntentByKey(record.idempotency_key);
   }
 
