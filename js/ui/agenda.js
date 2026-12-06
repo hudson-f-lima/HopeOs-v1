@@ -262,6 +262,18 @@ export function iconesDoCard(codigos) {
 
 // Densidade pela duração (D-077): horário, cliente, ícones e situação sempre; o serviço a partir de
 // 30 min; o aviso (observações) a partir de 45 min. O que não cabe corta com reticências.
+const rotulosSinal = {
+  pending: 'Sinal pendente', paid: 'Sinal pago', applied_to_order: 'Sinal aplicado à comanda',
+  forfeited: 'Sinal retido', refunded_on_time: 'Sinal devolvido', late_payment_credited: 'Sinal convertido em crédito'
+};
+
+function avisosDaReserva(item) {
+  const cliente = state.catalog.clientes?.find(c => c.id === item.cliente_id);
+  const nivel = item.no_show_trust_level ?? cliente?.no_show_trust_level;
+  const avisoNivel = { 1: 'N1 · Confirmação reforçada', 2: 'N2 · Atenção às faltas', 3: 'N3 · Risco de falta' }[nivel];
+  return [avisoNivel, rotulosSinal[item.deposit_status]].filter(Boolean);
+}
+
 function renderAgBlock(item, lado = { faixa: 0, de: 1 }) {
   const top = itemStartMinutes(item) * PX_POR_MIN;
   const duracao = item.duracao_min || 30;
@@ -305,13 +317,16 @@ function renderAgBlock(item, lado = { faixa: 0, de: 1 }) {
   if (pago) cls.push('ag-pago');
   const stHtml = `<span class="ag-st" title="${escapeHtml(situacao.nome)}" role="img" aria-label="${escapeHtml(situacao.nome)}">${situacao.svg}</span>`;
   const tag = conflito ? '<span class="ag-conf-tag">⚠ ' + conflito + '</span> ' : '';
-  const line1 = `<div class="ag-line1">${tag}<span class="ag-t">${horario}</span> <span class="ag-n">${escapeHtml(estreito ? iniciais(cliente) : cliente)}</span>${compact && icones && !estreito ? `<span class="ag-icons">${icones}</span>` : ''}</div>`;
+  const avisos = avisosDaReserva(item);
+  const sinais = avisos.map(aviso => '<span class="saas-badge" title="' + escapeHtml(aviso) + '">' +
+    escapeHtml(aviso.includes(' · ') ? aviso.split(' · ')[0] : aviso) + '</span>').join('');
+  const line1 = `<div class="ag-line1">${tag}${sinais}<span class="ag-t">${horario}</span> <span class="ag-n">${escapeHtml(estreito ? iniciais(cliente) : cliente)}</span>${compact && icones && !estreito ? `<span class="ag-icons">${icones}</span>` : ''}</div>`;
   const corpo = compact || estreito ? '' : [
     duracao >= 30 ? `<div class="ag-line2">${escapeHtml(servico)}</div>` : '',
     duracao >= 45 && item.observacoes ? `<div class="ag-aviso">⚠ ${escapeHtml(item.observacoes)}</div>` : '',
     icones ? `<div class="ag-icons">${icones}</div>` : ''
   ].join('');
-  const rotulo = [`${horario}–${fim}`, cliente, servico, situacao.nome, ...nomesIcones].filter(Boolean).join(', ');
+  const rotulo = [`${horario}–${fim}`, cliente, servico, situacao.nome, ...avisos, ...nomesIcones].filter(Boolean).join(', ');
 
   return `
     <div class="${cls.join(' ')}"
@@ -485,15 +500,15 @@ export function renderWeekStats() {
   const naSemana = dates.reduce((t, d) => t + activeAgendaItemsForDate(d).length, 0);
   const noDia = activeAgendaItemsForDate(state.selectedDay).length;
   const nProfs = profsNaGrade().length;
-  const quem = nProfs === activeProfissionais().length ? 'de todos os profissionais' : (nProfs === 1 ? 'de 1 profissional' : `de ${nProfs} profissionais`);
+  const escopoProfissionais = nProfs === activeProfissionais().length ? 'de todos os profissionais' : (nProfs === 1 ? 'de 1 profissional' : `de ${nProfs} profissionais`);
   const set = (id, txt) => { const e = document.getElementById(id); if (e) e.textContent = txt; };
   set('weekRangeLabel', `${formatDDMM(dates[0])} - ${formatDDMM(dates[6])}`);
   set('agendaDateLabel', formatAgendaDate(state.selectedDay));
   // O total diz o escopo: dia escolhido e profissionais na grade.
   set('dayCountLabel', pronta ? `${noDia} agend. no dia` : '… agend.');
   const dia = document.getElementById('dayCountLabel');
-  if (dia) dia.title = `${noDia} agendamento(s) ativo(s) em ${formatDDMM(state.selectedDay)}, ${quem} na grade.`;
-  set('weekCountLabel', !pronta ? `Semana ${formatDDMM(dates[0])}–${formatDDMM(dates[6])}: carregando…` : `Semana ${formatDDMM(dates[0])}–${formatDDMM(dates[6])}: ${naSemana} agend. ${quem}.`
+  if (dia) dia.title = `${noDia} agendamento(s) ativo(s) em ${formatDDMM(state.selectedDay)}, ${escopoProfissionais} na grade.`;
+  set('weekCountLabel', !pronta ? `Semana ${formatDDMM(dates[0])}–${formatDDMM(dates[6])}: carregando…` : `Semana ${formatDDMM(dates[0])}–${formatDDMM(dates[6])}: ${naSemana} agend. ${escopoProfissionais}.`
     + (state.agendaFalhas ? ` ${state.agendaFalhas} dia(s) não carregaram: o total pode estar incompleto.` : ''));
   const hoje = document.getElementById('btnAgendaToday');
   if (hoje) hoje.classList.toggle('agx-hoje-ativo', state.selectedDay === todayStr());
@@ -663,7 +678,7 @@ function renderAgendaSlots(el, result) {
     ? `<button type="button" class="ag-slots-toggle" data-toggle="1">${verTodos ? 'Só os sugeridos' : `Ver todos (${todos.length})`}</button>`
     : '';
   const titulo = verTodos || !sugeridos.length ? 'Horários livres' : 'Sugeridos';
-  el.innerHTML = `<span class="ag-slots-msg" title="${escapeHtml(result.politicaTexto || '')}">${titulo} · ${result.duracaoMin} min</span><div class="ag-slots-list">${chips}</div>${toggle}`
+  el.innerHTML = `<span class="ag-slots-msg" title="${escapeHtml(result.politicaTexto || '')}">${escapeHtml(titulo)} · ${result.duracaoMin} min</span><div class="ag-slots-list">${chips}</div>${toggle}`
     + (result.politicaTexto ? `<p class="ag-slots-politica">${escapeHtml(result.politicaTexto)} ★ = encaixe ideal.</p>` : '');
 }
 
@@ -807,9 +822,10 @@ function openActionSheet(item) {
   const chegada = usaChegada()
     ? '<button class="btn" data-sheet-action="chegou">Cliente chegou</button>'
     : '<button class="btn" data-sheet-action="cadeira">Iniciar atendimento</button>';
+  const bloqueioConfirmacao = item.deposit_status === 'pending' ? ' disabled aria-label="Confirmação aguarda o sinal"' : '';
   if (item.status === 'agendado') {
     actionsHtml = checkout + `
-      <button class="btn" data-sheet-action="confirmar">Confirmar</button>
+      <button class="btn" data-sheet-action="confirmar"${bloqueioConfirmacao}>Confirmar</button>
       ${chegada}
       <button class="btn danger" data-sheet-action="noshow">No-show</button>
       <button class="btn danger" data-sheet-action="cancelar">Cancelar</button>`;
@@ -839,6 +855,7 @@ function openActionSheet(item) {
     </div>
     <div class="agc-sub"><span class="agc-hora">${horario}–${computeEndTime(item)}${atraso ? ` <span class="agc-atraso" role="status">⏱ atrasado ${atraso} min</span>` : ''}</span>
       <span class="agc-conf" id="reliabilityRow">Confiabilidade <b id="reliabilityValue">…</b></span></div>
+    ${avisosDaReserva(item).map(texto => '<span class="ficha-badge">' + escapeHtml(texto) + '</span>').join('')}
     ${htmlCampos(item)}
     <p class="body-sm hidden agc-plano" id="sheetPlano" role="status"></p>
     <div class="sheet-actions agc-acoes">${actionsHtml}${acoesDaSerie(item)}${acoesDoAtendimento(item)}</div>

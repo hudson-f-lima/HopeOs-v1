@@ -17,6 +17,8 @@ const {
   canalPush, relogioPublico, erroParaLog
 } = require('./publicBooking');
 
+const { perfisVinculados, saldoDasReservas } = require('../services/ReservaClienteLeituras');
+
 const router = express.Router();
 const lerCorpo = express.json({ limit: '16kb' });
 const limitador = criarLimitador();
@@ -339,6 +341,26 @@ async function montarSerieInfo(repo, ag) {
   if (!s) return { id: ag.serie_id, sequencia: ag.serie_seq || 1, total: null, frequencia: null };
   return { id: s.id, sequencia: ag.serie_seq || 1, total: Number(s.ocorrencias) || null, frequencia: s.frequencia || null };
 }
+
+router.get('/perfis-familiares', requireClienteAuth, async (req, res, next) => {
+  try {
+    limitarCliente(req, 'perfis', req.clienteAuth.user_id);
+    const slug = req.query?.slug;
+    const empresa = typeof slug === 'string' && SLUG_RE.test(slug) && await resolverEmpresaPorSlug(slug);
+    const perfis = empresa ? await perfisVinculados(new SupabaseRepository(empresa), req.clienteAuth.user_id) : [];
+    res.json({ ok: true, data: { perfis } });
+  } catch (err) { next(err); }
+});
+
+router.get('/reservas/:id/carteira', requireClienteAuth, async (req, res, next) => {
+  try {
+    const userId = req.clienteAuth.user_id;
+    limitarCliente(req, 'carteira', userId);
+    const { ctx } = await resolverContextoVinculado(userId, req.params.id);
+    const saldo = await saldoDasReservas(ctx.repo, userId, ctx.ag, relogioPublico().getTime());
+    res.json({ ok: true, data: saldo });
+  } catch (err) { next(err); }
+});
 
 router.get('/reservas', requireClienteAuth, async (req, res, next) => {
   try {

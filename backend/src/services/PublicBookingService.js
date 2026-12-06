@@ -1,3 +1,4 @@
+const { defaultPolicy } = require('../growth/NoShowGovernanceService');
 const { env } = require('../config/env');
 const { SupabaseRepository } = require('../repositories/SupabaseRepository');
 const { buildSlotsDoDia, resolveDuracaoMin, agoraNoFuso, aplicarPolitica } = require('../engines/SlotEngine');
@@ -663,7 +664,7 @@ async function gravar(repo, cat, ctx) {
 
   const clientes = await repo.list('clientes', { empresa_id: repo.empresaId });
   const { ativos, clienteId, existente, dedup, recusado } =
-    resolvePublicBookingClient(clientes, repo.empresaId, entrada.whatsapp, entrada.nome);
+    resolvePublicBookingClient(clientes, repo.empresaId, entrada.whatsapp, entrada.nome, ctx.perfilClienteId);
   if (recusado) throw agendamentoOnlineRecusado();
   let regua = 'ok';
   let reguaLegadaClienteId = null;
@@ -738,7 +739,7 @@ async function gravarGrupo(repo, cat, ctx) {
 
   const clientes = await repo.list('clientes', { empresa_id: repo.empresaId });
   const { ativos, clienteId, existente, dedup, recusado } =
-    resolvePublicBookingClient(clientes, repo.empresaId, entrada.whatsapp, entrada.nome);
+    resolvePublicBookingClient(clientes, repo.empresaId, entrada.whatsapp, entrada.nome, ctx.perfilClienteId);
   if (recusado) throw agendamentoOnlineRecusado();
   let regua = 'ok';
   if (ativos.length) {
@@ -921,9 +922,23 @@ async function opcoes(req, res, next) {
 async function reservar(req, res, next) {
   try {
     const repo = req.repoPublico;
+    let corpo = req.body;
+    let usuarioPerfil, perfilClienteId;
+    if (corpo && Object.hasOwn(corpo, 'perfil_reserva_id')) {
+      const { perfil_reserva_id: id, ...pedido } = corpo;
+      if (typeof id !== 'string' || !UUID_RE.test(id)) throw dadosInvalidos();
+      usuarioPerfil = await resolverClienteAutenticadoOpcional(req);
+      if (!usuarioPerfil) throw naoEncontrado();
+      const vinculos = await repo.listVinculosCliente(usuarioPerfil.id, repo.empresaId);
+      const vinculo = vinculos.find(v => v.agendamento_id === id);
+      const cliente = vinculo && await repo.getByIdScoped('clientes', vinculo.cliente_id);
+      if (!cliente?.shared_phone_family || !cliente.ativo || cliente.merged_into_client_id) throw naoEncontrado();
+      perfilClienteId = cliente.id;
+      corpo = { ...pedido, nome: cliente.nome, whatsapp: cliente.whatsapp };
+    }
     // Fluxo multisserviço (D-115, migration 031): quando vem `etapas[]` em vez de `servicoId`.
-    if (req.body && typeof req.body === 'object' && !Array.isArray(req.body) && Object.prototype.hasOwnProperty.call(req.body, 'etapas')) {
-      const entrada = validarEntradaMulti(req.body);
+    if (corpo && typeof corpo === 'object' && !Array.isArray(corpo) && Object.prototype.hasOwnProperty.call(corpo, 'etapas')) {
+      const entrada = validarEntradaMulti(corpo);
       if (excedeu(`numero|${repo.empresaId}|${entrada.whatsapp}`, num(env.PUBLIC_BOOKING_RATE_POST_NUMERO_MAX, 5), 3600e3)) {
         throw muitasTentativas();
       }
@@ -981,9 +996,9 @@ async function reservar(req, res, next) {
       if (entrada.versaoOferta && oferta.versaoOferta !== entrada.versaoOferta) {
         throw erroPublico('OFERTA_ALTERADA', 409, 'As condições mudaram. Revise o horário antes de confirmar.');
       }
-      const gravado = await comTrava(`${repo.empresaId}|${entrada.whatsapp}`, () => gravarGrupo(repo, cat, { entrada, etapasCalculadas, lim, req }));
+      const gravado = await comTrava(`${repo.empresaId}|${entrada.whatsapp}`, () => gravarGrupo(repo, cat, { entrada, etapasCalculadas, lim, req, perfilClienteId }));
       const primeiroAg = gravado.agendamentos[0] || { id: gravado.primeiroAgendamentoId, data: entrada.data, horario: oferta.inicio };
-      const clienteAuth = await resolverClienteAutenticadoOpcional(req);
+      const clienteAuth = usuarioPerfil || await resolverClienteAutenticadoOpcional(req);
       if (clienteAuth) {
         await vincularAgendamentosDaSessao(repo, clienteAuth, {
           nome: entrada.nome, whatsapp: entrada.whatsapp, clienteId: gravado.clienteId, agendamentos: gravado.agendamentos
@@ -1001,7 +1016,7 @@ async function reservar(req, res, next) {
       });
     }
 
-    const entrada = validarEntrada(req.body);
+    const entrada = validarEntrada(corpo);
     if (excedeu(`numero|${repo.empresaId}|${entrada.whatsapp}`, num(env.PUBLIC_BOOKING_RATE_POST_NUMERO_MAX, 5), 3600e3)) {
       throw muitasTentativas();
     }
@@ -1025,14 +1040,19 @@ async function reservar(req, res, next) {
     }
     const semPreferencia = entrada.profissionalId === SEM_PREFERENCIA;
     const resposta = { cancelamentoPrazoMin: oferta.cancelamentoPrazoMin, data: entrada.data, horario: entrada.horario, servico: servico.nome, profissional: primeiroNome(profissional.nome) };
-    const { agendamento, deposit } = await comTrava(`${repo.empresaId}|${entrada.whatsapp}`, () => gravar(repo, cat, { entrada, servico, profissional, duracaoMin, lim, req, semPreferencia }));
-    const clienteAuth = await resolverClienteAutenticadoOpcional(req);
+    const { agendamento, deposit } = await comTrava(`${repo.empresaId}|${entrada.whatsapp}`, () => gravar(repo, cat, { entrada, servico, profissional, duracaoMin, lim, req, semPreferencia, perfilClienteId }));
+    const clienteAuth = usuarioPerfil || await resolverClienteAutenticadoOpcional(req);
     if (clienteAuth) {
       await vincularAgendamentosDaSessao(repo, clienteAuth, {
         nome: entrada.nome, whatsapp: entrada.whatsapp, clienteId: agendamento.cliente_id, agendamentos: [agendamento]
       });
     }
-    if (deposit) return res.status(202).json({ ok: true, data: { ...resposta, ...deposit } });
+    if (deposit) {
+      const link = await criarAcesso(repo, agendamento, { timeZone: env.APP_TIMEZONE, agora: relogio() });
+      return res.status(202).json({ ok: true, data: { ...resposta, ...deposit, link,
+        deposit_status: 'pending', deposit_amount_required_cents: deposit.amount_cents,
+        deposit_expires_at: deposit.expires_at } });
+    }
     // Link pessoal (017): se falhar, o agendamento já existe; o cliente fica sem o link.
     let link = null;
     try {
@@ -1113,6 +1133,11 @@ async function contextoDoAgendamento(repo, agendamentoId, { acesso = null, remar
   const prazoMin = ehGrupo
     ? Math.max(...etapasDetalhes.map(d => prazoCancelamentoMin(empresa, d.servico)))
     : prazoCancelamentoMin(empresa, servico); // D-049: o do serviço ou o do salão
+  const politicas = await repo.list('no_show_governance_policies', { empresa_id: repo.empresaId, is_active: true },
+    { campos: 'unidade_id,free_cancel_cutoff_min' });
+  const politica = politicas.find(p => primeira.unidade_id && p.unidade_id === primeira.unidade_id)
+    || politicas.find(p => p.unidade_id == null);
+  const prazoGratuito = politica?.free_cancel_cutoff_min ?? defaultPolicy.free_cancel_cutoff_min;
   const limite = new Date(inicio.getTime() - prazoMin * 60e3);
   const ativo = ehGrupo ? etapasAg.every(e => STATUS_ATIVOS.includes(e.status)) : STATUS_ATIVOS.includes(ag.status);
   const todosAgendado = ehGrupo ? etapasAg.every(e => e.status === 'agendado') : ag.status === 'agendado';
@@ -1122,19 +1147,36 @@ async function contextoDoAgendamento(repo, agendamentoId, { acesso = null, remar
     : !!(servico && servico.ativo !== false && profissional && profissional.ativo !== false);
   const remarcacoesUsadas = acessoResolvido ? (Number(acessoResolvido.remarcacoes) || 0) : (Number(remarcacoes) || 0);
   const pode = {
-    confirmar: todosAgendado && agora.getTime() < inicio.getTime(),
-    cancelar: ativo && antesDoPrazo,
-    remarcar: ativo && antesDoPrazo && empresa.online_ativo === true && remarcavel && remarcacoesUsadas < MAX_REMARCACOES
+    confirmar: primeira.deposit_status !== 'pending' && todosAgendado && agora.getTime() < inicio.getTime(),
+    cancelar: (!primeira.deposit_status || primeira.deposit_status === 'none') && ativo && antesDoPrazo,
+    // A RPC de remarcação cria outra reserva e não transfere o intento vinculado pela 040.
+    remarcar: (!primeira.deposit_status || primeira.deposit_status === 'none') && ativo && antesDoPrazo && empresa.online_ativo === true && remarcavel && remarcacoesUsadas < MAX_REMARCACOES
   };
-  return { repo, acesso: acessoResolvido || { id: null, remarcacoes: remarcacoesUsadas }, ag: primeira, etapasAg, etapasDetalhes, ehGrupo, agora, empresa, servico, profissional, cfg, prazoMin, inicio, limite, pode };
+  return { repo, acesso: acessoResolvido || { id: null, remarcacoes: remarcacoesUsadas }, ag: primeira, etapasAg, etapasDetalhes, ehGrupo, agora, empresa, servico, profissional, cfg, prazoMin, prazoGratuito, inicio, limite, pode };
 }
 
-async function contextoDoToken(token) {
+async function acessoDoToken(token) {
   if (typeof token !== 'string' || !TOKEN_RE.test(token)) throw linkInvalido();
   const acesso = await new SupabaseRepository(null).acessoPorTokenHash(hashToken(token));
   const agora = relogio();
   if (!acesso || acesso.revogado_em || !(Date.parse(acesso.expira_em) > agora.getTime())) throw linkInvalido();
   const repo = new SupabaseRepository(String(acesso.empresa_id));
+  return { repo, acesso };
+}
+
+async function consultarSinal(req, res, next) {
+  try {
+    const { repo, acesso } = await acessoDoToken(extrairBearerOpcional(req));
+    const reserva = await repo.getByIdScoped('agendamentos', acesso.agendamento_id);
+    if (!reserva || !reserva.deposit_status || reserva.deposit_status === 'none') throw linkInvalido();
+    res.json({ ok: true, data: { status: reserva.status, deposit_status: reserva.deposit_status,
+      deposit_amount_required_cents: String(reserva.deposit_amount_required_cents),
+      deposit_expires_at: reserva.deposit_expires_at, expires_at: reserva.deposit_expires_at } });
+  } catch (err) { next(err); }
+}
+
+async function contextoDoToken(token) {
+  const { repo, acesso } = await acessoDoToken(token);
   const ctx = await contextoDoAgendamento(repo, acesso.agendamento_id, { acesso });
   if (!ctx) throw linkInvalido();
   return ctx;
@@ -1186,9 +1228,12 @@ function visao(c, { incluirId = false, incluirRebooking = false, serieInfo = nul
     identidade: identidadePublica(c.empresa),
     agendamento: {
       data: String(c.ag.data), horario: hhmm(c.ag.horario), duracaoMin, servico: servicoNome,
-      profissional: profNome, status: statusAg, precoCentavos
+      profissional: profNome, status: statusAg, precoCentavos,
+      ...(c.ag.deposit_status && c.ag.deposit_status !== 'none' ? { deposit_status: c.ag.deposit_status,
+        deposit_amount_required_cents: String(c.ag.deposit_amount_required_cents) } : {})
     },
-    prazo: { cancelamentoPrazoMin: c.prazoMin, limiteIso: c.limite.toISOString() },
+    prazo: { cancelamentoPrazoMin: c.prazoMin, limiteIso: c.limite.toISOString(),
+      free_cancel_cutoff_min: c.prazoGratuito, free_cancel_until: new Date(c.inicio.getTime() - c.prazoGratuito * 60e3).toISOString() },
     remarcacoesRestantes: Math.max(0, MAX_REMARCACOES - (Number(c.acesso.remarcacoes) || 0)),
     pode: c.pode,
     push: { disponivel: canalPush().ativo() && c.empresa.lembretes_push_ativo !== false && ['agendado', 'confirmado'].includes(c.ag.status), chavePublica: canalPush().chavePublica() },
@@ -1270,6 +1315,9 @@ async function executarConfirmacao(c, origem = 'link_cliente') {
 }
 
 async function executarCancelamento(c, origem = 'link_cliente') {
+  if (c.ag.deposit_status && c.ag.deposit_status !== 'none') {
+    throw erroPublico('CANCELAMENTO_COM_SINAL', 409, 'Para cancelar uma reserva com sinal, entre em contato com o salão.');
+  }
   if (!c.pode.cancelar) {
     const todosAtivos = c.etapasAg.every(e => STATUS_ATIVOS.includes(e.status));
     throw todosAtivos ? foraDoPrazo() : agendamentoMudou();
@@ -1519,7 +1567,7 @@ async function remarcar(req, res) {
 module.exports = {
   resolverSalao, limitarPorIp, naoEncontrado,
   catalogo, logo, tema, foto, slots, opcoes, reservar,
-  consultarLink, consultarLote, confirmar, cancelar, push, horarios, remarcar,
+  consultarSinal, consultarLink, consultarLote, confirmar, cancelar, push, horarios, remarcar,
   MAX_REMARCACOES, MAX_PUSH_POR_LINK, MAX_SERVICOS_PUBLICO, LIMITE_AVALIACOES_PUBLICO,
   ofertaVisitaPublica, resetRateLimitPublico, limparCacheSlug,
   linksDaEnv: linksPublicos, configOnline, SLUG_RE, setRelogioParaTestes, ipTruncado,

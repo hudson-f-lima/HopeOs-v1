@@ -1,6 +1,7 @@
 {
   "business": [
     "css/app.css",
+    "css/saas-conta.css",
     "css/painel-composicao.css",
     "css/painel-periodo.css",
     "css/painel-precisa.css",
@@ -18,6 +19,7 @@
     "js/context-storage.js",
     "js/state.js",
     "js/tema-inicial.js",
+    "js/ui/saasConta.js",
     "js/ui/agenda.js",
     "js/ui/agendaBloqueio.js",
     "js/ui/agendaCard.js",

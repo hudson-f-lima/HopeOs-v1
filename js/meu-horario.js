@@ -6,7 +6,7 @@
 //      independentes criadas no mesmo aparelho sem exigir login.
 //   3. Link pessoal legado (#t=<código>): compatibilidade 100% preservada.
 // Nada de innerHTML com dado da API: tudo entra por textContent.
-import { apiBaseDaUrl } from './api-base.js';
+import { apiBaseDaUrl, formatarCentavosBRL } from './api-base.js';
 import { aplicarIdentidadePublica } from './brand-theme.js';
 import {
   adicionarNaAgenda, baixarIcs, contatoSalaoGuardado, googleAgendaUrl,
@@ -15,7 +15,7 @@ import {
 } from './calendario-cliente.js';
 import {
   listarTokensLocais, registrarReservaLocal, removerTokenLocal, removerTokensLocais,
-  urlMeusHorarios, urlReagendar
+  lerSaldoDaReserva, urlMeusHorarios, urlReagendar
 } from './cliente-carteira.js';
 import {
   apiCliente, carregarConfigAuth, concluirCallbackAuth, iniciarDialogoConta,
@@ -45,7 +45,7 @@ const estado = {
   toastTimer: null
 };
 
-const precoFmt = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+
 const diaLongo = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
 const diaSemanaCurto = new Intl.DateTimeFormat('pt-BR', { weekday: 'short', timeZone: 'UTC' });
 const horaLocal = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' });
@@ -150,6 +150,7 @@ function totalLista() {
 }
 
 function renderListaReservas() {
+  ocultarSaldo();
   mostrar('carregando', false);
   mostrar('invalido', false);
   mostrar('secHorario', false);
@@ -227,7 +228,7 @@ function renderListaReservas() {
     if (a.precoCentavos !== null && a.precoCentavos !== undefined) {
       const c = document.createElement('span');
       c.className = 'reserva-chip';
-      c.textContent = precoFmt.format(a.precoCentavos / 100);
+      c.textContent = formatarCentavosBRL(a.precoCentavos);
       chips.append(c);
     }
 
@@ -254,7 +255,65 @@ function renderListaReservas() {
   focarPrincipal();
 }
 
+let versaoSaldo = 0;
+function ocultarSaldo() {
+  versaoSaldo++;
+  mostrar('minhaCarteira', false);
+  $('saldoCashback').textContent = '';
+  $('saldoLivre').textContent = '';
+}
+async function mostrarSaldoReserva() {
+  ocultarSaldo();
+  const conta = sessaoCliente()?.user?.id;
+  if (!conta || estado.modo !== 'conta' || !estado.reservaId) return;
+  const versao = versaoSaldo;
+  mostrar('minhaCarteira');
+  mostrar('saldosReserva', false);
+  mostrar('saldoMensagem');
+  $('saldoMensagem').textContent = 'Consultando saldo…';
+  const r = await apiCliente(estado.api, '/reservas/' + encodeURIComponent(estado.reservaId) + '/carteira');
+  const saldo = lerSaldoDaReserva(r);
+  if (versao !== versaoSaldo) return;
+  if (conta !== sessaoCliente()?.user?.id || r?.status === 403 || r?.status === 404) return ocultarSaldo();
+  if (!saldo) {
+    $('saldoMensagem').textContent = 'Saldo indisponível no momento.';
+    return;
+  }
+  mostrar('saldoMensagem', false);
+  mostrar('saldosReserva');
+  $('saldoCashback').textContent = formatarCentavosBRL(saldo.cashback_expiring);
+  $('saldoLivre').textContent = formatarCentavosBRL(saldo.free_credit_non_expiring);
+  mostrar('minhaCarteira');
+}
+
+function politicaDoSinal(d) {
+  const status = d.agendamento?.deposit_status ?? d.deposit_status;
+  if (!status || status === 'none') return '';
+  if (status === 'late_payment_credited' || status === 'refunded_on_time') return 'Sinal convertido em crédito sem expiração.';
+  if (status === 'forfeited') return 'Sinal retido.';
+  if (status === 'applied_to_order') return 'Sinal aplicado na comanda.';
+  if (status === 'pending') return 'Sinal pendente.';
+  if (status !== 'paid') return '';
+  const limite = Date.parse(d.prazo?.free_cancel_until);
+  const valor = formatarCentavosBRL(d.agendamento?.deposit_amount_required_cents);
+  const pago = valor === '—' ? 'Sinal pago.' : 'Sinal de ' + valor + ' pago.';
+  if (!Number.isFinite(limite)) return pago;
+  if (Date.now() > limite) return pago + ' Prazo de cancelamento gratuito encerrado.';
+  return pago + ' Cancelamento gratuito até ' + horaLocal.format(new Date(limite)) + '.';
+}
+let timerCutoff;
+function mostrarPolitica(d) {
+  clearTimeout(timerCutoff);
+  $('cutoffSinal').textContent = politicaDoSinal(d);
+  mostrar('cutoffSinal', Boolean($('cutoffSinal').textContent));
+  const restante = Date.parse(d.prazo?.free_cancel_until) - Date.now();
+  if (restante >= 0 && $('cutoffSinal').textContent) {
+    timerCutoff = setTimeout(() => mostrarPolitica(d), Math.min(restante + 1, 2147483647));
+  }
+}
 function renderDetalhe(d) {
+  mostrarSaldoReserva();
+  mostrarPolitica(d);
   estado.dados = d;
   if (d.salao && d.salao.slug) guardarSlugSalao(d.salao.slug);
   if (d.salao) guardarContatoSalao({ nome: d.salao.nome || '', whatsapp: d.salao.whatsapp || '' });
@@ -287,7 +346,7 @@ function renderDetalhe(d) {
   $('quando').textContent = `${diaLongo.format(utc(a.data))}, às ${a.horario} (${a.duracaoMin} min)`;
   $('oque').textContent = `${a.servico}${a.profissional ? ` com ${a.profissional}` : ''}`;
   mostrar('preco', a.precoCentavos !== null && a.precoCentavos !== undefined);
-  if (a.precoCentavos !== null && a.precoCentavos !== undefined) $('preco').textContent = precoFmt.format(a.precoCentavos / 100);
+  if (a.precoCentavos !== null && a.precoCentavos !== undefined) $('preco').textContent = formatarCentavosBRL(a.precoCentavos);
 
   if (d.serie) {
     const freq = FREQ_LABEL[d.serie.frequencia] ? ` · ${FREQ_LABEL[d.serie.frequencia]}` : '';
@@ -304,7 +363,7 @@ function renderDetalhe(d) {
   if (Array.isArray(d.etapas) && d.etapas.length > 1) {
     for (const e of d.etapas) {
       const li = document.createElement('li');
-      const pr = e.precoCentavos !== null && e.precoCentavos !== undefined ? ` · ${precoFmt.format(e.precoCentavos / 100)}` : '';
+      const pr = e.precoCentavos !== null && e.precoCentavos !== undefined ? ` · ${formatarCentavosBRL(e.precoCentavos)}` : '';
       li.textContent = `${e.horario}–${e.fim} · ${e.servico}${e.profissional ? ` com ${e.profissional}` : ''}${pr}`;
       etapasEl.append(li);
     }
@@ -315,6 +374,7 @@ function renderDetalhe(d) {
 
   const ativo = ['agendado', 'confirmado'].includes(a.status);
   $('prazo').textContent = !ativo ? ''
+    : a.deposit_status && a.deposit_status !== 'none' ? 'Para alterar ou cancelar uma reserva com sinal, fale com o salão.'
     : d.pode.cancelar || d.pode.remarcar
       ? `Pelo link, você pode mudar até ${horaLocal.format(new Date(d.prazo.limiteIso))}. Depois disso, fale com o salão.`
       : 'O prazo para mudar pelo link terminou. Para mudar, fale com o salão.';
@@ -628,6 +688,7 @@ function irParaAgendar() {
 }
 
 async function recarregarVisaoCompleta(tokenHash = '') {
+  ocultarSaldo();
   if (sessaoCliente()) {
     await vincularCarteiraLocal(estado.api, TOKEN_RE.test(tokenHash) ? [tokenHash] : []);
     const ok = await carregarReservasDaConta();
@@ -706,7 +767,10 @@ async function iniciar() {
   if (/^[a-z0-9-]{3,60}$/.test(estado.slugParam)) guardarSlugSalao(estado.slugParam);
 
   $('btnConfirmar').addEventListener('click', ev => acao('/confirmar', ev.currentTarget));
-  $('btnCancelar').addEventListener('click', ev => acao('/cancelar', ev.currentTarget, 'Cancelar este horário? Para marcar de novo, use o link do salão.'));
+  $('btnCancelar').addEventListener('click', ev => {
+    const politica = politicaDoSinal(estado.dados);
+    acao('/cancelar', ev.currentTarget, ['Cancelar este horário?', politica].filter(Boolean).join(' '));
+  });
   $('btnRemarcar').addEventListener('click', abrirRemarcar);
   $('btnVoltar').addEventListener('click', () => { mostrar('secRemarcar', false); mostrar('secHorario'); aviso(''); });
   $('btnConfirmarRemarcacao').addEventListener('click', confirmarRemarcacao);

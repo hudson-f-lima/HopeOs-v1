@@ -7,6 +7,7 @@ import {
   escapeHtml,
   openModal,
   closeModal,
+  confirmAction,
   showModalError,
   clearModalError,
   submitCadastro,
@@ -119,6 +120,49 @@ function pontosSemana(semanal) {
 }
 
 /* ==================== FICHA INTELIGENTE DO CLIENTE ==================== */
+
+function podeDesfazerMescla(merge) {
+  const instante = Date.parse(merge?.created_at);
+  return Boolean(state.session?.principal === 'user' && ['admin','gestor'].includes(state.session.role)
+    && merge?.audit_id && merge.unidade_id && !merge.undone_at && Number.isFinite(instante)
+    && Date.now() >= instante && Date.now() < instante + 24 * 60 * 60 * 1000);
+}
+
+function avisosIdentidade(identidade) {
+  if (!identidade) return '';
+  const avisos = [];
+  if (identidade.shared_phone_family) avisos.push('Telefone compartilhado na família. Confira o nome antes de agendar.');
+  if (identidade.possible_duplicate) avisos.push('Possível cadastro duplicado. Confira os dados antes de usar esta ficha.');
+  const merge = identidade.merge;
+  if (merge && !merge.undone_at) avisos.push('Este cadastro participa de uma mescla.');
+  if (!avisos.length) return '';
+  return '<section class="crm-alerta" aria-label="Identidade do cliente">' +
+    avisos.map(texto => '<p>' + texto + '</p>').join('') +
+    (podeDesfazerMescla(merge) ? '<button type="button" class="btn btn-secondary" data-ficha-cl="desfazer-mescla" id="crmDesfazerMescla">Desfazer mescla</button><small>Disponível por 24 horas após a mescla.</small>' : '') +
+    '</section>';
+}
+
+async function desfazerMescla(btn) {
+  const id = fichaClienteAtualId;
+  const merge = fichaClienteDados?.identidade?.merge;
+  if (!podeDesfazerMescla(merge)) {
+    showModalError('fichaClienteErro', 'A janela de 24 horas para desfazer a mescla encerrou.');
+    btn.disabled = true;
+    return;
+  }
+  btn.disabled = true;
+  try {
+    const confirmar = await confirmAction({ title: 'Desfazer mescla?', message: 'Os cadastros voltarão a ficar separados. As comandas históricas mantêm seus vínculos.', confirmLabel: 'Desfazer mescla' });
+    if (!confirmar || id !== fichaClienteAtualId || merge !== fichaClienteDados?.identidade?.merge) return;
+    if (!podeDesfazerMescla(merge)) throw new Error('A janela de 24 horas encerrou.');
+    await api('/clientes/merge/' + encodeURIComponent(merge.audit_id) + '/undo', { method: 'POST', body: {}, headers: { 'X-Unidade-Id': merge.unidade_id } });
+    if (id === fichaClienteAtualId) await carregarFichaClienteResumo();
+  } catch (erro) {
+    if (id === fichaClienteAtualId) showModalError('fichaClienteErro', erro.message || 'Não foi possível desfazer a mescla.');
+  } finally {
+    btn.disabled = !podeDesfazerMescla(merge);
+  }
+}
 
 function renderFichaClienteConteudo(ficha) {
   const c = ficha.cliente || {};
@@ -235,6 +279,7 @@ function renderFichaClienteConteudo(ficha) {
         <div class="ficha-badges">${badges.join('')}</div>
       </div>
     </div>
+    ${avisosIdentidade(ficha.identidade)}
     ${acoes.length ? `<div class="ficha-acoes">${acoes.join('')}</div>` : ''}
     ${proxHtml}
     <div class="ficha-kpis">${kpis.join('')}</div>
@@ -827,6 +872,7 @@ export function initFichas(opts = {}) {
   document.getElementById('fichaClienteCorpo')?.addEventListener('click', (ev) => {
     const btn = ev.target.closest('[data-ficha-cl]');
     if (!btn || !fichaClienteAtualId) return;
+    if (btn.dataset.fichaCl === 'desfazer-mescla') { void desfazerMescla(btn); return; }
     if (btn.dataset.fichaCl === 'editar' && podeEditarCliente()) {
       clearModalError('fichaClienteErro');
       fichaClienteAba = 'cadastro';

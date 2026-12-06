@@ -51,6 +51,8 @@ const CASOS = [
   { nome: 'lembretes' },
   { nome: 'presenca' },
   { nome: 'caixa' },
+  { nome: 'cliente-familia-sinal', env: { DEV_PUBLIC_SLUG: 'salao-dev', AUTH_OTP_ENABLED: 'true', AUTH_MAGIC_LINK_ENABLED: 'true', SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_e2e' } },
+  { nome: 'agenda-conta-saas' },
   { nome: 'agendar', env: { DEV_PUBLIC_SLUG: 'salao-dev' } },
   { nome: 'agendar-oferta', env: { DEV_PUBLIC_SLUG: 'salao-dev' } },
   { nome: 'agendar-multiservico', env: { DEV_PUBLIC_SLUG: 'salao-dev' } },

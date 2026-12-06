@@ -42,6 +42,7 @@ function criarRouter(booking) {
   const rotaLink = (caminho, fn) => router.post(`/meu-agendamento${caminho}`, booking.limitarPorIp('link'), lerCorpo, async (req, res, next) => {
     try { await fn(req, res); } catch (err) { next(err); }
   });
+  router.get('/meu-agendamento/sinal', booking.limitarPorIp('link'), booking.consultarSinal);
   rotaLink('', booking.consultarLink);
   rotaLink('/lote', booking.consultarLote);
   rotaLink('/confirmar', booking.confirmar);

@@ -141,7 +141,8 @@ test('M02 ver: só o próprio horário, sem ids nem dados do cliente; código in
   const d = v.data.data;
   assert.deepStrictEqual(d.agendamento, { data: AMANHA, horario: '11:00', duracaoMin: 30, servico: 'Corte', profissional: 'Ana', status: 'agendado', precoCentavos: 5000 });
   assert.deepStrictEqual(d.pode, { confirmar: true, cancelar: true, remarcar: true });
-  assert.deepStrictEqual(d.prazo, { cancelamentoPrazoMin: 120, limiteIso: '2026-11-11T12:00:00.000Z' });
+  assert.deepStrictEqual(d.prazo, { cancelamentoPrazoMin: 120, limiteIso: '2026-11-11T12:00:00.000Z',
+    free_cancel_cutoff_min: 120, free_cancel_until: '2026-11-11T12:00:00.000Z' });
   for (const proibido of ['Segredo', '77776666', ag.id, CLI, A, 'token', 'cliente']) assert.ok(!v.raw.includes(proibido), `vazou ${proibido}`);
   const ref = await link('', 'x'.repeat(43));
   assert.strictEqual(ref.status, 404); assert.strictEqual(code(ref), 'LINK_INVALIDO');

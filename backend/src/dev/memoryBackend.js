@@ -38,6 +38,10 @@ function installMemoryBackend(seed = {}) {
       if (c === 'agendamentos_checkout:snapshot->request->raw->agendamentoIds::text') {
         return [['agendamentos_checkout', JSON.stringify(r.snapshot?.request?.raw?.agendamentoIds) ?? null]];
       }
+      const centsColumn = /^([a-z_]+_cents)::text$/.exec(c)?.[1];
+      if (centsColumn && Object.hasOwn(r, centsColumn)) {
+        return [[centsColumn, r[centsColumn] == null ? null : String(r[centsColumn])]];
+      }
       return Object.hasOwn(r, c) ? [[c, r[c]]] : [];
     }));
   };

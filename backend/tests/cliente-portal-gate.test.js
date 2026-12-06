@@ -335,7 +335,55 @@ async function req(method, p, { body, token } = {}) {
     assert.strictEqual(legado.json.data.agendamento.status, 'confirmado');
     console.log('✓ C08 Red Team: isolamento B2B (403), token expirado bloqueado, anti-takeover, cross-user (404) e link legado (#t=) verdes');
 
-    console.log('\nCliente Portal Gate: 8/8 cenários verdes.');
+    const propria = db.agendamentos.find(a => a.id === '90000000-0000-4000-8000-000000000902');
+    const outro = db.agendamentos.find(a => a.id === '90000000-0000-4000-8000-000000000901');
+    const cliente = db.clientes.find(c => c.id === propria.cliente_id);
+    cliente.shared_phone_family = true;
+    db.clientes.find(c => c.id === outro.cliente_id).shared_phone_family = true;
+    propria.unidade_id = '10000000-0000-4000-8000-000000000444';
+    const perfis = await req('GET', '/cliente/perfis-familiares?slug=salao-portal', { token: jwt1 });
+    assert.ok(perfis.json.data.perfis.some(p => p.primeiro_nome === 'Maria'));
+    assert.ok(!JSON.stringify(perfis.json).includes('Pedro'));
+    assert.ok(!JSON.stringify(perfis.json).includes(cliente.whatsapp));
+    const perfil = perfis.json.data.perfis.find(p => p.primeiro_nome === 'Maria');
+    const pedidoPerfil = { servicoId: CORTE, profissionalId: ANA, data: DIA3, horario: '12:00',
+      consentimento: true, perfil_reserva_id: perfil.reserva_id };
+    const usurpado = await req('POST', '/public/agendar/salao-portal', { token: 'jwt.u2.sig', body: pedidoPerfil });
+    assert.equal(usurpado.status, 404);
+    const autorizado = await req('POST', '/public/agendar/salao-portal', { token: jwt1, body: pedidoPerfil });
+    assert.equal(autorizado.status, 201, JSON.stringify(autorizado.json));
+    assert.equal(db.agendamentos.at(-1).cliente_id, cliente.id);
+
+    db.no_show_governance_policies = [{ empresa_id: A, unidade_id: propria.unidade_id, is_active: true, free_cancel_cutoff_min: 360 }];
+    const leituras = await req('GET', '/cliente/reservas', { token: jwt1 });
+    const comRegra = leituras.json.data.proximos.find(v => v.id === propria.id);
+    assert.equal(comRegra.prazo.free_cancel_cutoff_min, 360);
+    assert.equal(Date.parse(comRegra.calendario.inicioIso) - Date.parse(comRegra.prazo.free_cancel_until), 360 * 60_000);
+    const loteCarteira = { empresa_id: A, unidade_id: propria.unidade_id, cliente_id: cliente.id,
+      agendamento_id: propria.id, bucket_type: 'cashback_expiring', expires_at: '2026-12-01T00:00:00Z', amount_cents: '500' };
+    db.client_wallet_ledger = [
+      { ...loteCarteira, id: 'credito' }, { ...loteCarteira, id: 'uso', reference_ledger_id: 'credito', agendamento_id: null, amount_cents: '-50' },
+      { ...loteCarteira, id: 'livre', bucket_type: 'free_credit_non_expiring', expires_at: null, amount_cents: '9007199254740993' },
+      { ...loteCarteira, id: 'de-outro', agendamento_id: outro.id },
+      { ...loteCarteira, id: 'expirado', expires_at: AGORA.toISOString() },
+      { ...loteCarteira, id: 'outra-unidade', unidade_id: 'outra' }
+    ];
+    const carteira = await req('GET', '/cliente/reservas/' + propria.id + '/carteira', { token: jwt1 });
+    assert.deepEqual(carteira.json.data, { cashback_expiring: '450', free_credit_non_expiring: '9007199254740993' });
+    assert.equal((await req('GET', '/cliente/reservas/' + propria.id + '/carteira', { token: 'jwt.u2.sig' })).status, 404);
+    propria.deposit_status = 'paid';
+    propria.deposit_amount_required_cents = '1000';
+    const antesStatus = propria.status;
+    const protegida = await req('POST', '/cliente/reservas/' + propria.id + '/cancelar', { token: jwt1 });
+    assert.equal(protegida.status, 409);
+    assert.equal(protegida.json.error.code, 'CANCELAMENTO_COM_SINAL');
+    assert.equal(propria.status, antesStatus);
+    const { resolvePublicBookingClient } = require('../src/growth/clientIdentityResolver');
+    const homonimos = [cliente, { ...cliente, id: 'outro' }];
+    assert.equal(resolvePublicBookingClient(homonimos, A, '5511988887777', 'Maria', cliente.id).clienteId, cliente.id);
+    assert.equal(resolvePublicBookingClient(homonimos, A, '5511988887777', 'Maria').recusado, true);
+    console.log('✓ C09 perfil familiar e carteira com lotes próprios, expiração e política da unidade');
+    console.log('\nCliente Portal Gate: 9/9 cenários verdes.');
   } finally {
     server.close();
   }

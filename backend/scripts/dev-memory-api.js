@@ -213,6 +213,25 @@ setAuthProvider({
 });
 
 const { app } = require('../src/app');
+const { MemoryFlowStore } = require('../src/repositories/FlowStore');
+const { configurarFluxoFinanceiro } = require('../src/services/configurarFluxoFinanceiro');
+const { StripeAdapter } = require('../src/flow/adapters/StripeAdapter');
+
+const planId = randomUUID();
+const cycleStart = new Date();
+const cycleEnd = new Date(cycleStart);
+cycleEnd.setUTCDate(cycleEnd.getUTCDate() + 30);
+const flowStore = new MemoryFlowStore({
+  empresas: [{ id: E, stripe_b2b_customer_id: 'cus_dev' }],
+  unidades: [{ id: UNIDADE, empresa_id: E, ativo: true }],
+  saas_plans: [{ id: planId, code: 'dev', name: 'Plano de demonstração', included_units: 1,
+    base_price_monthly_cents: 9900, extra_unit_price_cents: 2900, included_features_json: {} }],
+  tenant_subscriptions: [{ id: randomUUID(), empresa_id: E, plan_id: planId, status: 'active',
+    current_period_start: cycleStart.toISOString(), current_period_end: cycleEnd.toISOString() }]
+});
+configurarFluxoFinanceiro(app, { store: flowStore, adapters: {
+  stripe_b2b: new StripeAdapter({ createBilling: async ({ paymentId }) => ({ id: 'pi_dev_' + paymentId }) })
+} });
 app.get('/__links', (req, res) => res.json(links));
 app.get('/__contas', (req, res) => res.json(contas.map(c => ({ email: c.email, privacy: c.privacy === undefined ? 'seed' : c.privacy }))));
 app.get('/__db/:tabela', (req, res) => res.json(db[req.params.tabela] || store.db[req.params.tabela] || []));

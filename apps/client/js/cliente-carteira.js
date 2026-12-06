@@ -124,3 +124,12 @@ export function urlReagendar(slug, servicoIds = [], loc = location) {
   if (ids.length) u.searchParams.set('rebook', ids.join(','));
   return u.toString();
 }
+
+// O saldo financeiro depende da reserva autenticada e da unidade resolvida
+// pelo servidor. Nunca é gravado na carteira de links do aparelho.
+export function lerSaldoDaReserva(r) {
+  const d = r?.corpo?.data;
+  if (r?.status !== 200 || !d || !/^\d+$/.test(String(d.cashback_expiring)) ||
+      !/^\d+$/.test(String(d.free_credit_non_expiring))) return null;
+  return d;
+}

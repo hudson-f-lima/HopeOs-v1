@@ -467,8 +467,6 @@ const EXCECOES = [
   /^js\/ui\/onboarding\.js:.*<label for="onbProfEmail">/,
   // Campos acrescentados ao RT-13 na D-100 (titulo, porque, botao, quem, rotulo, detalhe, erro). Todos revisados
   // à mão: constante do código, número, texto literal ou valor já passado por escapeHtml antes de chegar aqui.
-  // agenda.js: `quem` (frase montada com contagens) só vai para textContent/title; `titulo` é uma de duas constantes.
-  /^js\/ui\/agenda\.js:496:/, /^js\/ui\/agenda\.js:666:.*\$\{titulo\}/,
   // atendimento.js: "com quem foi escolhido" é texto literal dentro do template, não um campo.
   /^js\/ui\/atendimento\.js:61:/,
   // caixa.js: `rotulo` é uma de três constantes ('Caixa confere', 'Sobra...', 'Falta...').
@@ -650,6 +648,8 @@ const ROTAS_SEM_RBAC = new Set([
   'GET /api/health/banco',
   'GET /api/auth/config', 'POST /api/auth/login', 'POST /api/auth/refresh', 'POST /api/auth/logout', 'POST /api/auth/recover', 'POST /api/auth/password', 'POST /api/auth/privacidade/aceite', 'GET /api/me',
   'GET /api/public/agendar/:slug', 'GET /api/public/agendar/:slug/profissionais/:id/foto', 'GET /api/public/agendar/:slug/logo', 'GET /api/public/agendar/:slug/tema.css', 'GET /api/public/agendar/:slug/slots', 'POST /api/public/agendar/:slug/opcoes', 'POST /api/public/agendar/:slug',
+  // Consulta PIX exige o segredo do link no cabeçalho Authorization; somente leitura.
+  'GET /api/public/meu-agendamento/sinal',
   // Link pessoal do agendamento (017, D-038; lote D-118): a credencial é o código do link, no corpo.
   'POST /api/public/meu-agendamento', 'POST /api/public/meu-agendamento/lote', 'POST /api/public/meu-agendamento/confirmar', 'POST /api/public/meu-agendamento/cancelar',
   'POST /api/public/meu-agendamento/horarios', 'POST /api/public/meu-agendamento/remarcar', 'POST /api/public/meu-agendamento/push',
