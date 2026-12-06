@@ -48,5 +48,5 @@ Procure a saída manual que entrega parte do valor hoje e documente o limite:
 1. Reler a ficha e conferir se "Já existe" continua verdadeiro.
 2. Desenho curto em `docs/planning/<NOME>_DRAFT.md` se houver migration (modelo: `ESTORNO_COMANDA_DRAFT.md`).
 3. Migration com linha no `migrations.lock`, gate SQL e rollback testado.
-4. Skill `red-team` na superfície nova antes de ligar em produção.
+4. Agendar tarefa posterior Red Team na superfície nova antes de produção; não carregar outra skill nesta tarefa.
 5. Atualizar a ficha: de "encaminhado" para a referência da decisão (D-xxx).

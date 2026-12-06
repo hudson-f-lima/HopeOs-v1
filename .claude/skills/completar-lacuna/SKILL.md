@@ -27,7 +27,7 @@ Antes de escrever, confirme a lacuna com rg -n nos arquivos do domínio identifi
 5. **PWA Business:** módulo em `apps/business/js/ui/`, `init<Nome>()` chamado em `apps/business/js/app.js`, visibilidade por `sessionRoleIn(...)`. Todo texto vindo do servidor passa por `escapeHtml`. Sem `style=` novo se der para usar classe. Cliente pertence a `apps/client/`; shared público a `packages/shared/`.
 6. **Build/service worker:** acrescentar o asset em `scripts/public-assets.json`; no Business, atualizar `SHELL_ASSETS` e `CACHE_NAME` em `apps/business/service-worker.js`. Executar `npm run compat:sync`. Nunca editar a projeção da raiz diretamente.
 7. **E2E** `backend/tests/e2e/<nome>.e2e.js` + entrada em `CASOS` de `run-all.js`.
-8. **Docs:** `DECISIONS.md` (D-xxx), `PROJECT_STATE.md`, `CHANGELOG.md`, `API_CONTRACT.md`; ADR se fechar um "desvio".
+8. **Docs:** atualizar apenas contratos/estado afetados; DECISIONS.md somente com autorização. Não gerar alterações documentais sem impacto.
 
 ## 3. O que o gate precisa provar
 - Números calculados à mão no comentário da fixture (não copie a saída do código para o `assert`).
@@ -40,7 +40,7 @@ Antes de escrever, confirme a lacuna com rg -n nos arquivos do domínio identifi
 | Sintoma | Causa |
 |---|---|
 | Recepção ou profissional recebem 403 `NO_UNIT_ACCESS` no gate | Faltou `unidades` + `membership_units` na fixture de identidade |
-| Auth Gate 8/9 local | Use `npm test` na raiz: o runner fixa o ambiente fictício e isola configurações do operador |
+| Auth Gate 8/9 local | Comece com `npm run test:ai -- test:auth`; integração completa permanece exigida no aceite aplicável |
 | RT-08 (enumeração) quebra ao adicionar cabeçalho por requisição | Cabeçalho variável precisa entrar na lista de ignorados do teste |
 | E2E "passa" com `0 === 0` | O seed de desenvolvimento tem comissão 0; exija `> 0` e valores diferentes entre os casos |
 | Tela nova gera 403 para outro papel | Capture respostas ≥ 400 no E2E (skill `usabilidade-pwa`) |
