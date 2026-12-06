@@ -432,7 +432,8 @@ async function atualizarPrevia() {
 }
 
 function statusDaPessoa(x) {
-  if (x.ausente) return { texto: `Folga ou férias marcada${x.motivoAusencia ? ` (${x.motivoAusencia})` : ''}: fica preservada`, classe: 'esc-preservado' };
+  // Texto puro: quem compõe o HTML (linhaEquipe) escapa com escapeHtml.
+  if (x.ausente) return { texto: 'Folga ou férias marcada' + (x.motivoAusencia ? ' (' + x.motivoAusencia + ')' : '') + ': fica preservada', classe: 'esc-preservado' };
   if (x.atende) return { texto: `Já trabalha ${periodosTexto(x.periodos)}`, classe: 'esc-ok' };
   if (!x.escalaPublicada) return { texto: 'Escala não publicada', classe: '' };
   return { texto: 'Não trabalha neste dia', classe: '' };
