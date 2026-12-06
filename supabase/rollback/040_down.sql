@@ -1,4 +1,4 @@
--- DRAFT ONLY — D-124. Rollback de schema validado em PostgreSQL descartável.
+-- Rollback 040 (D-124) — reversão de schema antes de haver dados operacionais.
 begin;
 lock table public.agendamentos, public.clientes, public.appointment_deposits_ledger,
   public.client_b2c_subscriptions, public.no_show_attendance_events, public.no_show_governance_policies, public.unidades

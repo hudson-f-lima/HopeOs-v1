@@ -1,4 +1,4 @@
--- DRAFT ONLY — D-124. Aplicação exclusivamente em PostgreSQL descartável.
+-- Migration 040 (D-124) — Governança anti no-show e sinais B2C.
 begin;
 
 alter table public.unidades add column pix_psp_account_id text unique check (btrim(pix_psp_account_id) <> '');
