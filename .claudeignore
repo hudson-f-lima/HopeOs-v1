@@ -1,0 +1,26 @@
+# Exclusões pretendidas de buscas amplas; suporte nativo NÃO VERIFICADO.
+# AGENTS.md exige caminhos explícitos mesmo quando este arquivo não é aplicado.
+# Documentos canônicos continuam disponíveis para rg -n e leitura dirigida.
+package-lock.json
+backend/package-lock.json
+**/node_modules/
+apps/business/js/vendor/
+CHANGELOG.md
+docs/DECISIONS.md
+dist/
+build/
+coverage/
+.git/
+**/*.png
+**/*.jpg
+**/*.jpeg
+**/*.gif
+**/*.webp
+**/*.ico
+**/*.svg
+**/*.pdf
+**/*.woff
+**/*.woff2
+**/*.ttf
+**/*.mp4
+**/*.zip

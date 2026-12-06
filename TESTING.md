@@ -1,6 +1,12 @@
 # Testes do KortexOS
 
-Use Node **22.22.0** e rode os comandos da raiz do repositório, a menos que o comando indique outro diretório. Consulte o [estado canônico](docs/PROJECT_STATE.md#m26-handoff) para os resultados da revisão M26.
+Use Node **22**, na versão definida em .node-version e rode os comandos da raiz do repositório, a menos que o comando indique outro diretório. Consulte o [estado canônico](docs/PROJECT_STATE.md#m26-handoff) para os resultados da revisão M26.
+
+## QA focal
+Use o contrato de AGENTS.md. npm run test:ai -- <alias> aceita somente aliases autorizados pelo wrapper (atualmente test:auth).
+Para spec node:test, use node --test --test-reporter=dot <spec>; scripts com runner próprio seguem seu comando real.
+Guarde saída completa e exit code; mostre até 15 linhas úteis. Duas tentativas com evidência nova no máximo.
+Os gates de integração abaixo continuam exigidos no respectivo ambiente e escopo.
 
 ## Gate local reproduzível
 

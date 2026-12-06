@@ -5,6 +5,8 @@ description: Passada de usabilidade na PWA do HOPE OS / KortexOS por papel (admi
 
 # Usabilidade da PWA — HOPE OS / KortexOS
 
+Aplique AGENTS.md para boot, Git, orçamento, QA e saída. Preserve abaixo as regras específicas desta skill.
+
 Ferramenta: os E2E de `backend/tests/e2e/` (Playwright, 390×844, CSP de produção). Modelo: `ganhos.e2e.js`.
 
 ## 1. Regra de ouro

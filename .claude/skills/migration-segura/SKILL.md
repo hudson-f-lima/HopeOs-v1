@@ -1,16 +1,18 @@
 ---
 name: migration-segura
-description: Ciclo completo e seguro de criação, validação e registro de uma migration SQL autorizada (031+) no HOPE OS / KortexOS — pré-condições de governança, regras SECURITY DEFINER / RLS / locks sem deadlock, rollback obrigatório, gate SQL, concorrência, espelho em memoryBackend.js e migrations.lock. Use sempre que o Platform Owner autorizar uma migration 031+ (como Grupo A: 031 Múltiplos Serviços e 032 Base de Clientes + Higiene P2).
+description: Ciclo completo e seguro de criação, validação e registro de uma migration SQL autorizada (mediante autorização específica) no HOPE OS / KortexOS — pré-condições de governança, regras SECURITY DEFINER / RLS / locks sem deadlock, rollback obrigatório, gate SQL, concorrência, espelho em memoryBackend.js e migrations.lock. Use sempre que o Platform Owner autorizar uma migration nova (os casos 031/032 abaixo são referência histórica).
 ---
 
-# Migration segura (`031+`) — HOPE OS / KortexOS
+# Migration segura autorizada — HOPE OS / KortexOS
 
-Siga também `steward`. **Lembrete crítico (D-010):** merge na `main` aplica `supabase/migrations/` automaticamente em produção pela integração GitHub do Supabase.
+Aplique AGENTS.md para boot, Git, orçamento, QA e saída. Preserve abaixo as regras específicas desta skill.
+
+ **Lembrete crítico (D-010):** merge na `main` aplica `supabase/migrations/` automaticamente em produção pela integração GitHub do Supabase.
 
 ## 1. Travas obrigatórias ANTES de criar qualquer arquivo `.sql`
 1. **Autorização explícita do Platform Owner** registrada como `D-xxx` em `docs/DECISIONS.md` indicando número e escopo exato da migration.
 2. **Desenho `DRAFT ONLY` revisado** em `docs/planning/<TEMA>_DRAFT.md`.
-3. **Nunca editar** migrations `001–030` já aplicadas (`check_migrations.sh` reprova qualquer alteração de hash).
+3. **Nunca editar** migrations publicadas já aplicadas (`check_migrations.sh` reprova qualquer alteração de hash).
 4. **Um tema coeso por migration:** não misturar escopos independentes (ex.: manter `031` = RPCs multisserviço separada de `032` = clientes LGPD + higiene P2).
 
 ## 2. Os 5 artefatos sincronizados de toda migration `NNN`
@@ -63,6 +65,6 @@ Siga também `steward`. **Lembrete crítico (D-010):** merge na `main` aplica `s
   - Verificar tamanho das tabelas e impacto no plano de execução (`EXPLAIN`) no Postgres local.
 
 ## 4. Atualização documental e operacional após a migration
-- Atualizar faixa de migrations autorizadas em `CLAUDE.md`, `AGENTS.md`, `docs/PROJECT_STATE.md`, `docs/DECISIONS.md` e `supabase/README.md`.
+- Registrar decisão autorizada, hash no lock e estado da frente; preservar AGENTS.md/CLAUDE.md como contratos sem inventário histórico.
 - Atualizar `backend/scripts/ops/doctor.js` para conhecer todas as tabelas até `NNN`.
 - Confirmar 3/3 checks no CI (`Gates offline`, `Migrations + gates SQL`, `E2E da PWA`) antes de mesclar.

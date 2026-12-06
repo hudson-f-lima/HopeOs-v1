@@ -21,7 +21,7 @@ Consulte exclusivamente AGENTS.md se ainda não estiver no contexto. Nesta rodad
 3. Adicione um teste negativo por falha real no arquivo mais próximo do domínio. Demonstre que falha antes do patch e passa depois; preserve evidência da base sem desfazer alterações alheias.
 4. Verifique a resposta prevista pelo contrato (401/403/400/404/409/422, conforme o caso) e ausência de efeitos indevidos em dados, ledger ou saldo. Para replay, prove unicidade do efeito.
 5. Execute somente o arquivo alvo com ambiente fictício offline. Reutilize o runner existente. npm run test:ai aceita apenas aliases realmente permitidos; nunca trate caminho como alias.
-6. Para node:test nativo use node --test --test-reporter=dot <arquivo>. Scripts próprios podem executar todos os seus casos mesmo sob node --test; respeite o comando real. Use flags Jest/Vitest apenas quando suportadas.
+6. Para node:test nativo use node --test --test-reporter=dot <arquivo>. Scripts próprios podem executar todos os seus casos mesmo sob node --test; respeite o comando real. Use somente as flags do runner real.
 7. Guarde stdout/stderr completos em mktemp privado com umask 077 e preserve o exit code antes de extrair até 15 linhas úteis. Não use pipe que masque falha.
 8. Uma rodada de patch. Sem progresso, infraestrutura indisponível ou escopo materialmente ampliado: HALT, com evidência. Testes locais focais não substituem gates obrigatórios de integração/CI.
 9. PWA: edite fontes canônicas, sincronize espelhos e revise shell/cache quando aplicável, conforme AGENTS.md. Preserve controles negativos existentes.
