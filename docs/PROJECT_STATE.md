@@ -1,7 +1,36 @@
 # PROJECT STATE — KortexOS / HOPE OS
 
-**Atualizado:** 2026-12-03 · base `a1d49f9` (PRs #129/`034`/D-118, #130/`035`/D-119, #131 skill UI/UX v1.1, #132 piloto Comanda Compacta v1.1 e #133 QA Cirúrgico mesclados na `main`) + PR atual **D-120 (Hardening AppSec Node `22.23.5`, remoção de `xlsx@0.18.5`, CORS/Cache-Control/Web Push SSRF)**. Produção permanece identificada separadamente abaixo. **Fonte canônica do estado operacional.**
-Este arquivo guarda o estado, as pendências e o handoff do ciclo atual. A cronologia das decisões (D-001 a D-120) está em [`DECISIONS.md`](DECISIONS.md); o histórico de entregas, em [`../CHANGELOG.md`](../CHANGELOG.md).
+**Atualizado:** 2026-12-06 · referência verificada `origin/main@2a00f8e5568bc0a755152bae01d6b834d8610061`. Fonte canônica do estado, pendências e handoff. Decisões autorizadas: [DECISIONS.md](DECISIONS.md); regras de trabalho: [AGENTS.md](../AGENTS.md).
+
+<a id="estado-atual"></a>
+## Estado atual e retomada — pré-Onda 05
+
+Esta seção é a entrada de retomada vigente. As seções datadas abaixo preservam evidências e contexto dos ciclos anteriores; seus bloqueios, números e próximos passos não substituem este resumo. Merge e CI não comprovam ativação de provedores, aplicação remota de SQL ou homologação humana.
+
+| Frente | Estado na referência | Evidência |
+|---|---|---|
+| Hardening AppSec | Integrado | PR #134 / D-120 |
+| Onda 01 — perímetro e identidade familiar | Integrada; migration 037 / D-121 registrada no lock | PR #136 |
+| Onda 02 — pagamentos, inbox, cinco ledgers e outbox | Fundação integrada; 038 / D-122 | [PR #138](https://github.com/hudson-f-lima/HopeOs-v1/pull/138), merge `f7bae68` |
+| Onda 03 — SaaS B2B, entitlements, carteira e dunning | Integrada; 039 / D-123 | [PR #141](https://github.com/hudson-f-lima/HopeOs-v1/pull/141), merge `d14c24a` |
+| Onda 04 — anti no-show e sinal B2C | Integrada; 040 / D-124; ativação sujeita ao aceite da decisão | [PR #142](https://github.com/hudson-f-lima/HopeOs-v1/pull/142), merge `eb31234` |
+| Onda 04.5 — acoplamento HTTP e UI | Integrada | [PR #143](https://github.com/hudson-f-lima/HopeOs-v1/pull/143), merge `23a1c9c` |
+| CI E2E | Sharding e seleção por impacto integrados; gates obrigatórios preservados | PRs #137 e #139 |
+| Governança e skills | Core centralizado, Red/Blue focais, referências sob demanda e skill UI compactada | PRs #144/#145; [#147](https://github.com/hudson-f-lima/HopeOs-v1/pull/147) (`2367ee7`); [#146](https://github.com/hudson-f-lima/HopeOs-v1/pull/146) (`2a00f8e`) |
+
+### Evidência recente e limites
+- PR #147, head `74400c6`: gates offline, SQL/PG16 e E2E/CSP aprovados no [run 47629062230](https://github.com/hudson-f-lima/HopeOs-v1/actions/runs/47629062230).
+- PR #146 atualizado com a main, head `d32a66c`: gates offline, SQL/PG16 e quatro shards E2E mais agregador CSP aprovados no [run 47629484571](https://github.com/hudson-f-lima/HopeOs-v1/actions/runs/47629484571). Supabase Preview: SKIPPED; não é evidência de aplicação em produção.
+- CI pós-merge da main: [run 47629635907](https://github.com/hudson-f-lima/HopeOs-v1/actions/runs/47629635907) estava em andamento na consulta desta atualização; consultar conclusão antes de certificar essa execução.
+- Inventário versionado: migrations até `040`, conforme [migrations.lock](../supabase/migrations.lock), com 037–040 vinculadas a D-121–D-124. Migrations publicadas são imutáveis; nova migration exige autorização específica, decisão, rollback, hash e gate.
+- A skill UI tem 4.598 bytes e referência detalhada; redução de arquivos principais não comprova economia de tokens, latência ou custo. Telemetria por runtime permanece NÃO MEDIDA.
+- Nenhuma nova verificação de produção, Supabase Auth real, PSP, celular instalado ou isolamento multi-tenant em produção foi executada nesta atualização documental.
+
+### Próxima ação e pendências
+1. Preparar o escopo autorizado da Onda 05 (M11/M14/M15/M16: cashback off-peak, PDV multi-profissional e contas correntes) em branch isolada da main atualizada. Esta documentação não autoriza nova migration ou ativação financeira.
+2. Antes da operação B2C, cumprir D-124: homologar PSP, tela PIX, conciliação/PDV e consumidores; validar cancelamento/reagendamento com sinal, visitas multisserviço e regra de rateio. Preservar preço cheio e D-013.
+3. Confirmar implantação remota e homologação humana: buckets privados, configuração Auth/SMTP/OAuth, aparelho real, fluxo fiscal e Red Team multi-tenant. Evidências históricas abaixo não encerram essas pendências.
+4. No momento da consulta, não havia PR aberto. Reconsultar GitHub ao retomar; este é um retrato datado, não um inventário permanente.
 
 ## 1. Identificação e produção (conferido em 2026-12-02)
 
@@ -15,7 +44,7 @@ Este arquivo guarda o estado, as pendências e o handoff do ciclo atual. A crono
 | Monitoramento | UptimeRobot: API (KeepAlive), app (PWA) e banco (D-059). Chave da API do UptimeRobot trocada pelo dono em 2026-11-22 | D-059 |
 | Dados reais | 1 empresa, 8 clientes ativos, 0 telefones duplicados (consulta agregada de 2026-11-22). Contagem de dados de teste: **não executada** | — |
 
-- **Fundação física:** `supabase/migrations/001–035` (rollbacks 007–035). **036+ não autorizada.** Merge na `main` aplica migrations em produção (D-010); toda migration exige linha em `supabase/migrations.lock` e decisão em `DECISIONS.md`. A lista de qual decisão autorizou cada migration está em [`../CLAUDE.md`](../CLAUDE.md).
+- **Fundação versionada atual:** migrations até `040`; autorizações e hashes em [`../supabase/migrations.lock`](../supabase/migrations.lock). Aplicação em produção deve ser comprovada separadamente. Nova migration exige autorização específica (D-010).
 - **Não misturar:** o projeto `kortex-os-v2-staging` (`hyzoocmmtmjlgdyifwhu`) é de OUTRO projeto. Nunca aplicar migrations, SQL ou configuração do HOPE OS nele (Platform Owner, 2026-10-16).
 - **V1.5 e escala global:** BLOQUEADAS. Não avançar com P0 aberto.
 - **Agendamento pelo link público e App Cliente:** aviso de privacidade operacional na versão `2026-12-01` (D-113), visual editorial orgânico (D-114, PR #118), Onda 1 de múltiplos serviços (`031`, D-115, PR #119), agenda unificada + rodapé no App Cliente (PR #121), perfil público do colaborador com foto/bio/ordem/cor (`032`, D-116, PR #125), **Kortex Client App (`034`, D-118, PR #129 mesclado em `af0cc39`)** com carteira multi-reserva e autenticação progressiva sem senha, e **Design System Multi-Tenant & White-Label (`035`, D-119)** com regra 80-15-5, extração client-side de logotipo e `tema.css` sob CSP estrita; validação humana em celular real + criação dos buckets privados `profissionais-fotos` e `empresas-logos` + ativação opcional das flags `AUTH_*_ENABLED` + Red Team formal "Link Ligado" seguem pendentes em produção.
@@ -151,7 +180,7 @@ Este arquivo guarda o estado, as pendências e o handoff do ciclo atual. A crono
 - **Risco trabalhista** de metas, ranking e indicadores por colaborador aceito pelo dono sem parecer jurídico (D-019, D-029). Prêmio em dinheiro, ligas e distribuição de clientes por desempenho seguem fora.
 - **Node (`REAL`):** `.node-version` e `render.yaml` (`NODE_VERSION`) atualizados para **`22.23.5`** na D-120 (mitiga `CVE-2026-111497` Node2Shell + Security Releases Out/Nov 2026); `engines.node` exige `>=22.23.5 <23.0.0`. Acompanhar o próximo Node.js Security Release previsto para **09/12/2026** (linha `22.x`). Runtime de produção no Render precisa refletir `22.23.5` no próximo deploy após merge.
 
-## 6. Bloqueadores e pendências
+## 6. Bloqueadores e pendências — registro do ciclo até 2026-12-03
 - **P0:** nenhum conhecido no código. O roadmap da P0 do KortexOS 6.0 (itens 0 a 7) está entregue (D-102 a D-109); o que ficou de fora de cada item está na decisão dele.
 - **P1.1 (GitHub — RESOLVIDO `REAL`, 2026-12-02):** proteção da `main` ativa com `enforce_admins: true`, `strict: true`, bloqueio de force-push/delete e os 3 checks obrigatórios (`Gates offline (sem Supabase)`, `E2E da PWA (Playwright + CSP do render.yaml)`, `Migrations + gates SQL (Postgres 16)`), validada via API.
 - **P1.2 (Supabase — `BLOQUEADO` pelo plano Free, 2026-12-02):** `Prevent use of leaked passwords` (HIBP) exige plano Pro (*"Only available on Pro plan and above"*); entra no checklist obrigatório de upgrade antes do primeiro cliente pagante. Hardening gratuito aplicado (`Secure password change` ON, `Minimum password length = 8`).
@@ -244,7 +273,7 @@ As falhas intermediárias foram registradas e corrigidas: dados locais ausentes,
 **Próxima ação recomendada:** conferir os três checks do PR da branch `feat/monorepo-waves-00-01` antes de integrar. O repositório está preparado para revisão e integração Git. Após integração autorizada, conferir o serviço realmente publicado e um aparelho instalado, preservando origem, escopo e dados locais. Separação de domínios públicos e remoção da ponte exigem rollout próprio.
 
 <a id="m26-backlog"></a>
-## 10. Backlog M26
+## 10. Backlog M26 — fotografia de 2026-12-01
 
 | Status | Tarefa | Aceite / dependência |
 |---|---|---|
