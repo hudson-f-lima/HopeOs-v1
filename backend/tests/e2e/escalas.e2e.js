@@ -47,6 +47,20 @@ async function escolherPeriodo(pg, raiz, de, ate) {
   }
 }
 
+// Onda 1 (D-126): modal por intenção.
+async function abrirModal(pg) {
+  await pg.click('#btnEscNovaExcecao'); await pg.waitForSelector('#modalEscExcecao:not(.hidden) #escExcIntencoes:not(.hidden)');
+}
+const intencoesVisiveis = pg => pg.$$eval('#escExcIntencoes [data-esc-intencao]', ns => ns.filter(n => n.offsetParent).map(n => n.dataset.escIntencao));
+async function umPeriodo(pg, ini, fim) {
+  while (await pg.locator('#escExcPeriodos .esc-periodo').count() > 1) await pg.click('#escExcPeriodos .esc-periodo:last-child [data-esc-tirar]');
+  if (!(await pg.locator('#escExcPeriodos .esc-periodo').count())) await pg.click('#btnEscExcMais');
+  await pg.fill('#escExcPeriodos .esc-ini', ini); await pg.fill('#escExcPeriodos .esc-fim', fim);
+}
+async function fecharModal(pg) {
+  await pg.click('#btnEscExcCancelar'); await pg.waitForSelector('#modalEscExcecao', { state: 'hidden' });
+}
+
 (async () => {
   const b = await chromium.launch();
 
@@ -54,16 +68,22 @@ async function escolherPeriodo(pg, raiz, de, ate) {
   const a = await entrar(b, 'admin@dev.local', ['409 /api/agenda', '409 /api/disponibilidade/excecoes']);
   await abrirEscalas(a);
   confere('escalas: unidade e profissionais com a semana padrão', await a.locator('#escConteudo .esc-linha').count() >= 3);
-  await a.click('#btnEscNovaExcecao'); await a.waitForSelector('#modalEscExcecao:not(.hidden)');
-  await a.selectOption('#escExcAlvo', ''); await a.selectOption('#escExcTipo', 'horario');
-  await escolherPeriodo(a, '#escExcPeriodo', D, D);
-  await a.fill('#escExcPeriodos .esc-ini', '08:00'); await a.fill('#escExcPeriodos .esc-fim', '18:00');
+  // Onda 1 (D-126): o modal começa pela intenção; sem "prioridade" e sem semanas alternadas na tela.
+  await abrirModal(a);
+  confere('admin vê as 4 intenções', JSON.stringify(await intencoesVisiveis(a)) === '["fechar","abrir","folga","bloqueio"]', JSON.stringify(await intencoesVisiveis(a)));
+  const textoModal = (await a.textContent('#modalEscExcecao')).toLowerCase();
+  confere('sem prioridade nem semanas alternadas no modal', !/prioridade|alternad|a cada \d+ semanas/.test(textoModal) && await a.locator('#modalEscExcecao [name*="semanas"], #modalEscExcecao [id*="Semanas"], #modalEscExcecao [id*="Prioridade"]').count() === 0);
+  const alvosIntencao = await a.$$eval('#escExcIntencoes [data-esc-intencao]', ns => ns.map(n => Math.round(n.getBoundingClientRect().height)));
+  confere('intenções com alvo de toque ≥ 44px', alvosIntencao.every(h => h >= 44), JSON.stringify(alvosIntencao));
+  await a.click('[data-esc-intencao="abrir"]'); await a.waitForSelector('#escExcDiaBox:not(.hidden)');
+  await a.fill('#escExcDia', D); await a.dispatchEvent('#escExcDia', 'change');
+  await umPeriodo(a, '08:00', '18:00');
+  await a.waitForSelector(`#escExcEquipe [data-equipe-prof="${PROF_ANA}"]`);
+  confere('prévia ao vivo mostra quem atende', /profissional\(is\) já atendem|ninguém trabalha|nenhum profissional/.test(await a.textContent('#escExcPrevia')), (await a.textContent('#escExcPrevia')).trim());
+  await a.check(`#escExcEquipe [data-equipe-prof="${PROF_ANA}"] [data-equipe-marcar]`);
+  await a.waitForSelector(`#escExcEquipe [data-equipe-prof="${PROF_ANA}"] .esc-ini`);
+  await a.fill(`#escExcEquipe [data-equipe-prof="${PROF_ANA}"] .esc-ini`, '14:00'); await a.fill(`#escExcEquipe [data-equipe-prof="${PROF_ANA}"] .esc-fim`, '18:00');
   await a.fill('#escExcMotivo', 'Mutirão');
-  await a.click('#btnEscExcSalvar'); await a.waitForSelector('#modalEscExcecao', { state: 'hidden' });
-  await a.click('#btnEscNovaExcecao'); await a.waitForSelector('#modalEscExcecao:not(.hidden)');
-  await a.selectOption('#escExcAlvo', PROF_ANA); await a.selectOption('#escExcTipo', 'horario');
-  await escolherPeriodo(a, '#escExcPeriodo', D, D);
-  await a.fill('#escExcPeriodos .esc-ini', '14:00'); await a.fill('#escExcPeriodos .esc-fim', '18:00');
   await a.click('#btnEscExcSalvar'); await a.waitForSelector('#modalEscExcecao', { state: 'hidden' });
   await a.waitForSelector('.esc-excecao');
   confere('datas especiais listadas na tela', await a.locator('.esc-excecao').count() === 2, String(await a.locator('.esc-excecao').count()));
@@ -79,8 +99,8 @@ async function escolherPeriodo(pg, raiz, de, ate) {
   confere('agendamento dentro da disponibilidade aceito', Boolean(ag && ag.id));
   const fora = await a.evaluate(async ([prof, data, serv]) => { const { api } = await import('/js/api.js'); try { await api('/agenda', { method: 'POST', body: { servicoId: serv, profissionalId: prof, data, horario: '10:00' } }); return 'gravou'; } catch (e) { return e.code; } }, [PROF_ANA, D, CORTE]);
   confere('servidor recusa fora da disponibilidade', fora === 'FORA_DA_DISPONIBILIDADE', fora);
-  await a.click('#btnEscNovaExcecao'); await a.waitForSelector('#modalEscExcecao:not(.hidden)');
-  await a.selectOption('#escExcAlvo', PROF_ANA); await a.selectOption('#escExcTipo', 'ausencia');
+  await abrirModal(a); await a.click('[data-esc-intencao="folga"]');
+  await a.selectOption('#escExcAlvo', PROF_ANA);
   await escolherPeriodo(a, '#escExcPeriodo', D, D);
   await a.click('#btnEscExcSalvar'); await a.waitForSelector('#escExcErro:not(.hidden) .esc-conflitos');
   confere('conflito mostrado com o agendamento afetado', /15:00/.test(await a.textContent('#escExcErro')));
@@ -112,6 +132,48 @@ async function escolherPeriodo(pg, raiz, de, ate) {
   await a.click('#btnEscLoteAplicar'); await a.waitForSelector('#modalEscLote', { state: 'hidden' });
   const aus = (await db('disponibilidade_excecoes')).filter(e => e.data_inicio === L && e.tipo === 'ausencia').map(e => e.profissional_id).sort();
   confere('lote aplicado aos dois', JSON.stringify(aus) === JSON.stringify([PROF_ANA, PROF_BRUNO].sort()), JSON.stringify(aus));
+  // ---- Onda 1: recesso coletivo numa linha que expande ----
+  await a.waitForSelector('details.esc-grupo');
+  const grupo = a.locator('details.esc-grupo', { hasText: 'Treinamento' });
+  confere('ausência coletiva agrupada numa linha', await grupo.count() === 1 && /2 profissionais/.test(await grupo.locator('summary').innerText()), (await grupo.locator('summary').innerText()).replace(/\s+/g, ' '));
+  const fechado = await grupo.locator('.esc-grupo-itens').isVisible();
+  await grupo.locator('summary').click();
+  const itensGrupo = await grupo.locator('.esc-grupo-itens .esc-excecao').allInnerTexts();
+  confere('grupo expande e mostra cada pessoa', !fechado && itensGrupo.length === 2 && itensGrupo.some(t => /Ana/.test(t)) && itensGrupo.some(t => /Bruno/.test(t)), JSON.stringify(itensGrupo));
+  const altGrupo = await grupo.locator('summary').evaluate(n => n.getBoundingClientRect().height);
+  confere('linha do grupo com alvo ≥ 44px', altGrupo >= 44, String(altGrupo));
+  // ---- Onda 1: aviso humano quando a unidade abre e ninguém trabalha (todos em treinamento em L) ----
+  await abrirModal(a); await a.click('[data-esc-intencao="abrir"]');
+  await a.fill('#escExcDia', L); await a.dispatchEvent('#escExcDia', 'change');
+  await a.waitForFunction(() => /Quem vai atender\?/.test(document.querySelector('#escExcPrevia').textContent), null, { timeout: 5000 }).catch(() => {});
+  const aviso = (await a.textContent('#escExcPrevia')).trim();
+  confere('aviso humano: ninguém trabalha, quem vai atender?', new RegExp(`${L.slice(8, 10)}/${L.slice(5, 7)} é .+ e nenhum profissional trabalha\\. Quem vai atender\\?`).test(aviso), aviso);
+  confere('salvar avisa que fica sem ninguém', /sem ninguém/.test(await a.textContent('#btnEscExcSalvar')));
+  await fecharModal(a);
+  // ---- Onda 1: copiar a escala de sábado preserva quem já tem folga na data ----
+  const X = add(D, 12);
+  await abrirModal(a); await a.click('[data-esc-intencao="folga"]');
+  await a.selectOption('#escExcAlvo', PROF_BRUNO);
+  await escolherPeriodo(a, '#escExcPeriodo', X, X); await a.fill('#escExcMotivo', 'Folga');
+  await a.click('#btnEscExcSalvar'); await a.waitForSelector('#modalEscExcecao', { state: 'hidden' });
+  await abrirModal(a); await a.click('[data-esc-intencao="abrir"]');
+  await a.fill('#escExcDia', X); await a.dispatchEvent('#escExcDia', 'change');
+  await a.waitForSelector(`#escExcEquipe [data-equipe-prof="${PROF_BRUNO}"][data-estado="ausente"]`);
+  await a.click('#btnEscCopiarSabado'); await a.waitForSelector('#escExcPrevia .esc-copia');
+  const nota = await a.textContent('#escExcPrevia .esc-copia');
+  const anaMarcada = await a.isChecked(`#escExcEquipe [data-equipe-prof="${PROF_ANA}"] [data-equipe-marcar]`);
+  const anaHoras = await a.$$eval(`#escExcEquipe [data-equipe-prof="${PROF_ANA}"] .esc-periodo input`, ns => ns.map(n => n.value));
+  const brunoCaixa = a.locator(`#escExcEquipe [data-equipe-prof="${PROF_BRUNO}"] [data-equipe-marcar]`);
+  confere('cópia de sábado marca quem trabalha no sábado', anaMarcada && anaHoras.length >= 2 && anaHoras.every(Boolean), JSON.stringify(anaHoras));
+  confere('cópia de sábado preserva a folga do Bruno', !(await brunoCaixa.isChecked()) && await brunoCaixa.isDisabled() && /Preservado\(s\) por folga ou férias: Bruno/.test(nota)
+    && /fica preservada/.test(await a.textContent(`#escExcEquipe [data-equipe-prof="${PROF_BRUNO}"]`)), nota);
+  const antes = (await db('disponibilidade_excecoes')).filter(e => e.data_inicio === X).length;
+  await fecharModal(a);
+  confere('cópia não grava nada sem salvar', (await db('disponibilidade_excecoes')).filter(e => e.data_inicio === X).length === antes && antes === 1, String(antes));
+  // ---- Onda 1: profissional sem login não fica "Aguardando aceite" para sempre ----
+  const linhaBruno = (await a.locator('#escConteudo .esc-linha', { hasText: 'Bruno' }).first().innerText()).replace(/\s+/g, ' ');
+  confere('Bruno sem login: status neutro, sem "Aguardando aceite"', !/Aguardando aceite/.test(linhaBruno) && /Ativo — gerido pela recepção/.test(linhaBruno), linhaBruno);
+  confere('status neutro aparece para quem não tem login', await a.locator('[data-aceite="sem_login"]').count() >= 1);
   console.log('ADMIN erros:', JSON.stringify(a.erros));
   await a.close();
 
@@ -119,10 +181,13 @@ async function escolherPeriodo(pg, raiz, de, ate) {
   const r = await entrar(b, 'recepcao@dev.local');
   await abrirEscalas(r);
   confere('recepção sem botões de horário da unidade, escala, lote e modelos', await r.locator('[data-esc-semanal], #btnEscLote, #btnEscNovoModelo').count() === 0);
-  await r.click('#btnEscNovaExcecao'); await r.waitForSelector('#modalEscExcecao:not(.hidden)');
+  await abrirModal(r);
+  const intRecep = await intencoesVisiveis(r);
+  confere('recepção não fecha nem abre a unidade: só folga e bloqueio', JSON.stringify(intRecep) === '["folga","bloqueio"]', JSON.stringify(intRecep));
+  await r.click('[data-esc-intencao="folga"]');
   const alvosRecep = await r.$$eval('#escExcAlvo option', os => os.map(o => o.value));
-  confere('recepção não fecha a unidade', !alvosRecep.includes(''), JSON.stringify(alvosRecep));
-  await r.keyboard.press('Escape').catch(() => {});
+  confere('recepção não escolhe a unidade como alvo', !alvosRecep.includes(''), JSON.stringify(alvosRecep));
+  await fecharModal(r);
   console.log('RECEPÇÃO erros:', JSON.stringify(r.erros));
   await r.close();
 
@@ -131,14 +196,14 @@ async function escolherPeriodo(pg, raiz, de, ate) {
   await abrirEscalas(p);
   const nomes = await p.$$eval('#escConteudo .esc-linha b', ns => ns.map(n => n.textContent));
   confere('profissional vê a unidade e só a própria escala', JSON.stringify(nomes) === '["Unidade","Ana"]', JSON.stringify(nomes));
-  await p.click('#btnEscNovaExcecao'); await p.waitForSelector('#modalEscExcecao:not(.hidden)');
+  await abrirModal(p);
+  const intProf = await intencoesVisiveis(p);
+  await p.click('[data-esc-intencao="bloqueio"]');
   const alvosProf = await p.$$eval('#escExcAlvo option', os => os.map(o => o.value));
-  const tiposProf = await p.$$eval('#escExcTipo option', os => os.map(o => o.value));
-  confere('profissional: só para si, só bloqueio e ausência', JSON.stringify(alvosProf) === JSON.stringify([PROF_ANA]) && !tiposProf.includes('horario'), `${alvosProf} ${tiposProf}`);
+  confere('profissional: só para si, só bloqueio e folga', JSON.stringify(alvosProf) === JSON.stringify([PROF_ANA]) && JSON.stringify(intProf) === '["folga","bloqueio"]', `${alvosProf} ${intProf}`);
   const amanha2 = add(D, 1);
   await escolherPeriodo(p, '#escExcPeriodo', amanha2, amanha2);
-  await p.selectOption('#escExcTipo', 'bloqueio');
-  await p.fill('#escExcPeriodos .esc-ini', '09:00'); await p.fill('#escExcPeriodos .esc-fim', '10:00');
+  await umPeriodo(p, '09:00', '10:00');
   await p.fill('#escExcMotivo', 'Médico');
   await p.click('#btnEscExcSalvar'); await p.waitForSelector('#modalEscExcecao', { state: 'hidden' });
   const bloq = (await slots(p, PROF_ANA, amanha2)).slots.map(s => s.horario);

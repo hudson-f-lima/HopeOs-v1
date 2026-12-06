@@ -9,7 +9,7 @@ Este índice lista **todas** as rotas registradas no Express, com a permissão q
 - Rotas depois do `requireAuth` exigem JWT de usuário, credencial de integração ou o token legado (desligado em produção).
 - Permissão com `:` e rótulo (ex.: `agenda:status`) é uma ação RBAC; a permissão efetiva por papel está na matriz.
 
-Total: **178 rotas**.
+Total: **180 rotas**.
 
 ## admin
 
@@ -188,6 +188,7 @@ Total: **178 rotas**.
 | GET | `/api/disponibilidade/bloqueios/historico` | `escala:ver` | autenticado |
 | GET | `/api/disponibilidade/cadeia` | `escala:ver` | autenticado |
 | GET | `/api/disponibilidade/dia` | `escala:ver` | autenticado |
+| POST | `/api/disponibilidade/dia-especial` | `unidade:horario` (+ `escala:editar` com equipe, D-126) | autenticado |
 | POST | `/api/disponibilidade/escala/aceitar` | `escala:ver` | autenticado |
 | POST | `/api/disponibilidade/excecoes` | `unidade:horario|escala:editar|escala:bloquear` | autenticado |
 | DELETE | `/api/disponibilidade/excecoes/:id` | `escala:ver` | autenticado |
@@ -195,6 +196,7 @@ Total: **178 rotas**.
 | GET | `/api/disponibilidade/grade` | `escala:ver` | autenticado |
 | POST | `/api/disponibilidade/lote` | `escala:lote` | autenticado |
 | GET | `/api/disponibilidade/mes` | `escala:ver` | autenticado |
+| GET | `/api/disponibilidade/previa` | `escala:ver` (próprio escopo, D-126) | autenticado |
 | GET | `/api/disponibilidade/modelos` | `escala:modelos` | autenticado |
 | POST | `/api/disponibilidade/modelos` | `escala:modelos` | autenticado |
 | PATCH | `/api/disponibilidade/modelos/:id` | `escala:modelos` | autenticado |

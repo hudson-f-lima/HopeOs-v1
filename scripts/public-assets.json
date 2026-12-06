@@ -2,6 +2,7 @@
   "business": [
     "css/app.css",
     "css/saas-conta.css",
+    "css/escalas-intencoes.css",
     "css/painel-composicao.css",
     "css/painel-periodo.css",
     "css/painel-precisa.css",
