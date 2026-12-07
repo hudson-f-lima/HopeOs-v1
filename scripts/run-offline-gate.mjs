@@ -22,6 +22,7 @@ export const flowGateTests = Object.freeze([
   'b2c-deposit-flow-gate.test.js',
   'cashback-yield-gate.test.js',
   'client-account-fifo-gate.test.js',
+  'client-account-statement-order-gate.test.js',
   'professional-account-gate.test.js'
 ]);
 

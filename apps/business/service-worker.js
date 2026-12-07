@@ -10,6 +10,7 @@ const SHELL_ASSETS = [
   './css/date-calendar.css',
   './css/hope-switch.css',
   './css/checkout-onda05.css',
+  './css/ficha-conta.css',
   './css/painel-composicao.css',
   './css/painel-precisa.css',
   './css/painel-ritmo.css',

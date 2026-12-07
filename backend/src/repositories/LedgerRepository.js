@@ -74,6 +74,13 @@ class PostgresLedgerRepository {
     }
     return (await this.client.query('select * from public.' + table + ' where ' + where.join(' and '), values)).rows;
   }
+  async recentClientEntries(scope, clienteId) {
+    const { rows } = await this.client.query(`
+      select * from public.client_wallet_ledger
+      where empresa_id=$1 and unidade_id=$2 and cliente_id=$3
+      order by created_at desc, id desc limit 20`, [scope.empresa_id, scope.unidade_id, clienteId]);
+    return rows;
+  }
   async insert(scope, table, row) {
     const names = columns(table);
     const entry = { ...row, ...scope };
@@ -123,6 +130,11 @@ class MemoryLedgerRepository {
     columns(table);
     return (this.state[table] || []).filter(r => r.empresa_id === scope.empresa_id &&
       r.unidade_id === scope.unidade_id && Object.entries(filters).every(([k, v]) => r[k] === v));
+  }
+  async recentClientEntries(scope, clienteId) {
+    const rows = await this.rows(scope, 'client_wallet_ledger', { cliente_id: clienteId });
+    return rows.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)
+      || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)).slice(0, 20);
   }
   async insert(scope, table, row) {
     columns(table);
