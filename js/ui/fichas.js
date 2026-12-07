@@ -15,6 +15,7 @@ import {
 } from '../utils.js';
 import { abrirEscalaDoProfissional } from './escalas.js';
 import { abrirPermissoesDaPessoa } from './permissoes.js';
+import { htmlContaClienteLeitura } from './contasOnda05.js';
 
 const MODELO_COMISSAO_LABEL = {
   bruto_salao: 'Bruto salão',
@@ -72,6 +73,10 @@ let fichaClienteAtualId = null;
 let fichaClienteAba = 'resumo';
 let fichaClienteDados = null;
 let fichaClienteSeq = 0;
+// Aba Conta (somente leitura): GET /contas/cliente/:id só ao abrir a aba. Estado: null (não pedido),
+// { carregando }, { dados }, { erro, status }. `fichaContaSeq` descarta respostas de outro cliente.
+let fichaContaEstado = null;
+let fichaContaSeq = 0;
 
 let fichaProfAtualId = null;
 let fichaProfAba = 'perfil';
@@ -332,12 +337,26 @@ function renderFichaClienteCadastro(c) {
     </form>`;
 }
 
+// A mesma ação que a rota exige (authorize('comanda:fechar')); a API decide de novo.
+function podeVerContaCliente() {
+  return sessionPode('comanda:fechar');
+}
+
+function abaClientePermitida(aba) {
+  if (aba === 'cadastro') return podeEditarCliente();
+  if (aba === 'conta') return podeVerContaCliente();
+  return aba === 'resumo';
+}
+
 function renderFichaClienteTabs() {
   const tabs = document.getElementById('fichaClienteTabs');
   if (!tabs) return;
-  const mostrar = podeEditarCliente();
-  tabs.classList.toggle('hidden', !mostrar);
-  if (!mostrar) fichaClienteAba = 'resumo';
+  const editar = podeEditarCliente();
+  const conta = podeVerContaCliente();
+  tabs.classList.toggle('hidden', !editar && !conta);
+  if (!abaClientePermitida(fichaClienteAba)) fichaClienteAba = 'resumo';
+  tabs.querySelector('[data-ficha-cl-tab="cadastro"]')?.classList.toggle('hidden', !editar);
+  tabs.querySelector('[data-ficha-cl-tab="conta"]')?.classList.toggle('hidden', !conta);
   tabs.querySelectorAll('[data-ficha-cl-tab]').forEach(btn => {
     const ativo = btn.dataset.fichaClTab === fichaClienteAba;
     btn.classList.toggle('active', ativo);
@@ -349,6 +368,10 @@ function renderFichaClienteAba() {
   const corpo = document.getElementById('fichaClienteCorpo');
   renderFichaClienteTabs();
   if (!corpo) return;
+  if (fichaClienteAba === 'conta') {
+    corpo.innerHTML = renderFichaClienteConta();
+    return;
+  }
   if (fichaClienteAba === 'cadastro') {
     const cliente = clienteDoCatalogo(fichaClienteAtualId);
     corpo.innerHTML = cliente
@@ -359,6 +382,34 @@ function renderFichaClienteAba() {
   corpo.innerHTML = fichaClienteDados
     ? renderFichaClienteConteudo(fichaClienteDados)
     : '<p class="body-sm text-tertiary">Carregando ficha do cliente…</p>';
+}
+
+function renderFichaClienteConta() {
+  const e = fichaContaEstado;
+  if (!e || e.carregando) return '<p class="fconta-estado" role="status" aria-busy="true">Carregando a conta do cliente…</p>';
+  if (e.erro) {
+    if (e.status === 403) return '<p class="fconta-estado" role="status">A conta deste cliente não está disponível para o seu acesso nesta unidade.</p>';
+    return `<div class="fconta-estado fconta-erro" role="alert"><p>${escapeHtml(e.erro)}</p>`
+      + '<button type="button" class="btn btn-secondary fconta-retry" data-ficha-cl="conta-retry">Tentar de novo</button></div>';
+  }
+  return htmlContaClienteLeitura(e.dados);
+}
+
+async function carregarFichaClienteConta() {
+  const clienteId = fichaClienteAtualId;
+  if (!clienteId || !podeVerContaCliente()) return;
+  const seq = ++fichaContaSeq;
+  fichaContaEstado = { carregando: true };
+  if (fichaClienteAba === 'conta') renderFichaClienteAba();
+  try {
+    const dados = await api(`/contas/cliente/${encodeURIComponent(clienteId)}`);
+    if (seq !== fichaContaSeq || clienteId !== fichaClienteAtualId) return;
+    fichaContaEstado = { dados };
+  } catch (err) {
+    if (seq !== fichaContaSeq || clienteId !== fichaClienteAtualId) return;
+    fichaContaEstado = { erro: err.message || 'Não foi possível carregar a conta do cliente.', status: err.status || null };
+  }
+  if (fichaClienteAba === 'conta') renderFichaClienteAba();
 }
 
 async function carregarFichaClienteResumo() {
@@ -383,13 +434,16 @@ export async function openFichaCliente(clienteId, abaInicial = 'resumo') {
   if (!clienteId) return;
   fichaClienteAtualId = clienteId;
   fichaClienteDados = null;
-  fichaClienteAba = abaInicial === 'cadastro' && podeEditarCliente() ? 'cadastro' : 'resumo';
+  fichaContaEstado = null;
+  fichaContaSeq++;
+  fichaClienteAba = abaClientePermitida(abaInicial) ? abaInicial : 'resumo';
   const tituloEl = document.getElementById('modalFichaClienteTitulo');
   const cached = clienteDoCatalogo(clienteId);
   if (tituloEl) tituloEl.textContent = cached ? cached.nome : 'Ficha do cliente';
   clearModalError('fichaClienteErro');
   renderFichaClienteAba();
   openModal('modalFichaCliente');
+  if (fichaClienteAba === 'conta') void carregarFichaClienteConta();
   await carregarFichaClienteResumo();
 }
 
@@ -873,6 +927,7 @@ export function initFichas(opts = {}) {
     const btn = ev.target.closest('[data-ficha-cl]');
     if (!btn || !fichaClienteAtualId) return;
     if (btn.dataset.fichaCl === 'desfazer-mescla') { void desfazerMescla(btn); return; }
+    if (btn.dataset.fichaCl === 'conta-retry') { void carregarFichaClienteConta(); return; }
     if (btn.dataset.fichaCl === 'editar' && podeEditarCliente()) {
       clearModalError('fichaClienteErro');
       fichaClienteAba = 'cadastro';
@@ -889,9 +944,10 @@ export function initFichas(opts = {}) {
     const btn = ev.target.closest('[data-ficha-cl-tab]');
     if (!btn || !fichaClienteAtualId) return;
     clearModalError('fichaClienteErro');
-    fichaClienteAba = btn.dataset.fichaClTab === 'cadastro' && podeEditarCliente() ? 'cadastro' : 'resumo';
+    fichaClienteAba = abaClientePermitida(btn.dataset.fichaClTab) ? btn.dataset.fichaClTab : 'resumo';
     renderFichaClienteAba();
     if (fichaClienteAba === 'resumo' && !fichaClienteDados) carregarFichaClienteResumo();
+    if (fichaClienteAba === 'conta' && (!fichaContaEstado || fichaContaEstado.erro)) carregarFichaClienteConta();
   });
 
   document.getElementById('fichaProfTabs')?.addEventListener('click', (ev) => {

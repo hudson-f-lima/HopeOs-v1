@@ -5,6 +5,8 @@
 //   2) Admin abre ficha unificada do colaborador com 4 abas (Perfil, Serviços, Escala, Acesso) e edita/navega;
 //   3) Recepção vê ficha do cliente SEM financeiro (Q5) e ficha do colaborador SEM aba Acesso / edição (Q7);
 //   4) Zero violações de CSP, zero erros HTTP/JS e zero rolagem lateral no celular.
+//   5) Aba Conta (somente leitura, comanda:fechar): GET /contas/cliente só ao abrir a aba; "Saldo desta unidade",
+//      3 saldos (R$ 50,00 disponível = 30,00 livre + 20,00 a expirar; fiado R$ 0,00), lote e extrato; sem ação de resgate.
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { chromium } = require('playwright');
@@ -65,6 +67,24 @@ async function entrar(browser, email) {
     itens_liquidos_centavos: 6000, total_recebido_centavos: 6000
   }]);
 
+  // Cliente novo, sem carteira no seed, com crédito livre de R$ 30,00 + cashback de R$ 20,00 (validade em 30
+  // dias) na unidade do seed: disponível 50,00, a expirar 20,00, fiado 0,00; 1 lote e 2 lançamentos.
+  const [unidade] = await db('unidades');
+  const clienteConta = { id: randomUUID(), empresa_id: empresa.id, nome: 'Conta Ficha E2E', ativo: true,
+    wallet_balance_cents: '5000', debt_balance_cents: '0', credit_limit_cents: '10000' };
+  await plantar('clientes', [clienteConta]);
+  const agora = new Date().toISOString();
+  const validade = new Date(Date.now() + 30 * 864e5).toISOString();
+  const lanc = (valor, bucket, tipo, expira, seq) => ({
+    id: randomUUID(), empresa_id: empresa.id, unidade_id: unidade.id, cliente_id: clienteConta.id, amount_cents: String(valor),
+    bucket_type: bucket, tx_type: tipo, expires_at: expira, created_at: agora, lot_sequence: String(seq),
+    idempotency_key: `e2e-ficha-conta-${seq}`, reference_ledger_id: null
+  });
+  await plantar('client_wallet_ledger', [
+    lanc(3000, 'free_credit_non_expiring', 'topup', null, 1),
+    lanc(2000, 'cashback_expiring', 'off_peak_cashback', validade, 2)
+  ]);
+
   const browser = await chromium.launch();
   try {
     // ---- 1) Admin: Ficha do Cliente + Ficha Unificada do Colaborador (4 abas) ----
@@ -107,6 +127,42 @@ async function entrar(browser, email) {
     assert.equal(await admin.inputValue('#fcApelido'), 'Clie');
     await admin.click('#fichaClienteTabs [data-ficha-cl-tab="resumo"]');
     await admin.waitForSelector('#fichaClienteCorpo .ficha-kpis');
+    await admin.click('#modalFichaCliente .modal-fechar');
+    await admin.locator(`#listClientes [data-id="${clienteConta.id}"] button[data-action="ficha-cliente"]`).click();
+    await admin.waitForSelector('#modalFichaCliente:not(.hidden)');
+    await admin.waitForSelector('#fichaClienteCorpo .ficha-kpis');
+
+    // Aba Conta: lazy (nada de /contas/cliente antes do toque), somente leitura, escopo da unidade explícito.
+    const contas = [];
+    admin.on('request', r => { if (new URL(r.url()).pathname.startsWith('/api/contas/cliente/')) contas.push(r.method()); });
+    await admin.waitForTimeout(300);
+    assert.equal(contas.length, 0, 'abrir a ficha não consulta a conta');
+    assert.equal(await admin.isVisible('#fichaClienteTabs [data-ficha-cl-tab="conta"]'), true);
+    await admin.click('#fichaClienteTabs [data-ficha-cl-tab="conta"]');
+    await admin.waitForSelector('#fichaClienteCorpo .fconta-saldos');
+    assert.deepEqual(contas, ['GET'], 'uma consulta GET ao abrir a aba');
+    const conta = await admin.evaluate(() => ({
+      badge: document.querySelector('#fichaClienteCorpo .fconta-badge')?.textContent.trim(),
+      saldos: [...document.querySelectorAll('#fichaClienteCorpo .fconta-saldo')].map(c => c.querySelector('.fconta-rotulo').textContent + '=' + c.querySelector('.fconta-valor').textContent.replace(/\s/g, ' ')),
+      lotes: document.querySelectorAll('#fichaClienteCorpo .fconta-lista')[0]?.children.length || 0,
+      extrato: document.querySelectorAll('#fichaClienteCorpo .fconta-lista')[1]?.children.length || 0,
+      acoes: document.querySelectorAll('#fichaClienteCorpo input, #fichaClienteCorpo button:not([data-ficha-cl="conta-retry"])').length,
+      tabular: getComputedStyle(document.querySelector('#fichaClienteCorpo .fconta-valor')).fontVariantNumeric,
+      alturaLinha: Math.min(...[...document.querySelectorAll('#fichaClienteCorpo .fconta-lista li')].map(li => li.getBoundingClientRect().height))
+    }));
+    console.log('CONTA:', JSON.stringify(conta));
+    assert.equal(conta.badge, 'Saldo desta unidade');
+    assert.deepEqual(conta.saldos, ['Disponível=R$ 50,00', 'A expirar=R$ 20,00', 'Devedor (fiado)=R$ 0,00']);
+    assert.equal(conta.lotes, 1, 'um lote com validade');
+    assert.equal(conta.extrato, 2, 'dois lançamentos no extrato');
+    assert.equal(conta.acoes, 0, 'aba somente leitura: sem campo nem botão de ação');
+    assert.match(conta.tabular, /tabular-nums/);
+    assert.ok(conta.alturaLinha >= 44, `linhas do extrato >= 44px (${conta.alturaLinha})`);
+    await admin.click('#fichaClienteTabs [data-ficha-cl-tab="resumo"]');
+    await admin.waitForSelector('#fichaClienteCorpo .ficha-kpis');
+    await admin.click('#fichaClienteTabs [data-ficha-cl-tab="conta"]');
+    await admin.waitForSelector('#fichaClienteCorpo .fconta-saldos');
+    assert.equal(contas.length, 1, 'voltar à aba não consulta de novo');
     await admin.click('#modalFichaCliente .modal-fechar');
     await admin.click('#btnFecharGestao');
 

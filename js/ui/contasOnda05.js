@@ -50,6 +50,62 @@ export function syncOfflineBanner() {
   banner.classList.toggle('hidden', !isOfflineCheckoutBlocked());
 }
 
+// ---- Leitura da carteira do cliente (Comanda e Ficha do Cliente) ----
+// Normaliza o resumo de GET /contas/cliente/:id. Os valores vêm em centavos (string ou número).
+export function valoresCarteira(summary) {
+  const s = summary || {};
+  return {
+    totalAvail: Number(s.total_available_cents || 0),
+    expiring: Number(s.expiring_cashback_cents || 0),
+    freeCredit: Number(s.free_credit_cents || 0),
+    debt: Number(s.debt_balance_cents || 0),
+    remLimit: Number(s.remaining_credit_limit_cents || 0),
+    entries: Array.isArray(s.entries) ? s.entries : [],
+    lots: Array.isArray(s.expiring_lots) ? s.expiring_lots : []
+  };
+}
+
+// Itens <li> dos lotes com validade (o mesmo HTML na Comanda e na Ficha).
+export function itensLotesCarteira(lots) {
+  return (lots || []).map(l =>
+    `<li><span>Expira em ${escapeHtml(formatBrDate(l.expires_at))}</span><b>${escapeHtml(centsToBRL(Number(l.available_cents || 0)))}</b></li>`
+  ).join('');
+}
+
+const TIPO_LANCAMENTO = { topup: 'Crédito', debit: 'Uso do saldo', off_peak_cashback: 'Cashback' };
+const BALDE_LANCAMENTO = { cashback_expiring: 'com validade', free_credit_non_expiring: 'sem validade' };
+
+// Conta do cliente em modo leitura (Ficha do Cliente): 3 saldos, lotes a expirar e extrato. Sem ação.
+export function htmlContaClienteLeitura(summary) {
+  const { totalAvail, expiring, debt, remLimit, entries, lots } = valoresCarteira(summary);
+  const card = (rotulo, valor, extra = '', cls = '') =>
+    `<div class="fconta-saldo${cls}"><span class="fconta-rotulo">${escapeHtml(rotulo)}</span><b class="fconta-valor">${escapeHtml(centsToBRL(valor))}</b>${extra}</div>`;
+  const lotes = itensLotesCarteira(lots);
+  const extrato = entries.map(e => {
+    const valor = Number(e.amount_cents || 0);
+    const tipo = TIPO_LANCAMENTO[e.tx_type] || e.tx_type || 'Lançamento';
+    const balde = BALDE_LANCAMENTO[e.bucket_type] || e.bucket_type || '';
+    return `<li><span><span class="fconta-data">${escapeHtml(formatBrDate(e.created_at))}</span> · ${escapeHtml(tipo)}${balde ? ` <small>(${escapeHtml(balde)})</small>` : ''}</span>`
+      + `<b class="${valor < 0 ? 'fconta-neg' : ''}">${escapeHtml(centsToBRL(valor))}</b></li>`;
+  }).join('');
+  const vazio = !entries.length && !lots.length && !totalAvail && !debt;
+  return `
+    <section class="fconta" aria-label="Conta do cliente">
+      <p class="fconta-escopo"><span class="fconta-badge">Saldo desta unidade</span> Créditos e fiado de outras unidades não aparecem aqui.</p>
+      <div class="fconta-saldos">
+        ${card('Disponível', totalAvail)}
+        ${card('A expirar', expiring, lots.length ? `<small>${lots.length} ${lots.length === 1 ? 'lote' : 'lotes'}</small>` : '')}
+        ${card('Devedor (fiado)', debt, `<small>Limite restante ${escapeHtml(centsToBRL(remLimit))}</small>`, debt > 0 ? ' fconta-alerta' : '')}
+      </div>
+      ${vazio ? '<p class="fconta-vazio">Sem movimentações nesta unidade.</p>' : `
+      <h3 class="fconta-titulo">Lotes a expirar</h3>
+      ${lotes ? `<ul class="fconta-lista">${lotes}</ul>` : '<p class="fconta-vazio">Sem cashback com validade ativa.</p>'}
+      <h3 class="fconta-titulo">Extrato (mais recentes primeiro)</h3>
+      ${extrato ? `<ul class="fconta-lista">${extrato}</ul>` : '<p class="fconta-vazio">Sem lançamentos.</p>'}`}
+      <p class="fconta-nota">Somente leitura. Resgate, troco em crédito e fiado são feitos na Comanda.</p>
+    </section>`;
+}
+
 function renderWalletBox(summary, erroMsg = '') {
   const box = el('coCarteiraBox');
   if (!box) return;
@@ -68,16 +124,8 @@ function renderWalletBox(summary, erroMsg = '') {
     return;
   }
 
-  const totalAvail = Number(summary.total_available_cents || 0);
-  const expiring = Number(summary.expiring_cashback_cents || 0);
-  const freeCredit = Number(summary.free_credit_cents || 0);
-  const debt = Number(summary.debt_balance_cents || 0);
-  const remLimit = Number(summary.remaining_credit_limit_cents || 0);
-  const entries = Array.isArray(summary.entries) ? summary.entries : [];
-  const lots = Array.isArray(summary.expiring_lots) ? summary.expiring_lots : [];
-  const lotsText = lots.map(l =>
-    `<li><span>Expira em ${escapeHtml(formatBrDate(l.expires_at))}</span><b>${escapeHtml(centsToBRL(Number(l.available_cents || 0)))}</b></li>`
-  ).join('');
+  const { totalAvail, expiring, freeCredit, debt, remLimit, entries, lots } = valoresCarteira(summary);
+  const lotsText = itensLotesCarteira(lots);
   const stmtText = entries.slice(0, 8).map(e =>
     `<li><span>${escapeHtml(formatBrDate(e.created_at))} · ${escapeHtml(e.tx_type || '')} (${escapeHtml(e.bucket_type || '')})</span><b>${escapeHtml(centsToBRL(Number(e.amount_cents || 0)))}</b></li>`
   ).join('');

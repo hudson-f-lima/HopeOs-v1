@@ -1,0 +1,33 @@
+/* Ficha do Cliente — aba Conta (somente leitura). intelligent-compact-ui-ux: Comfort, 80-15-5
+   (superfície neutra; cor de estado só no fiado em aberto, com texto e borda, não só cor),
+   valores em tabular-nums, sem backdrop-filter em dado financeiro, alvo de toque >= 44px. */
+
+.fconta{display:flex;flex-direction:column;gap:12px;}
+.fconta-escopo{margin:0;display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:13px;line-height:1.4;color:var(--text-secondary);}
+.fconta-badge{display:inline-block;padding:2px 10px;border-radius:999px;border:1px solid var(--border);
+  background:var(--bg-surface);color:var(--text-primary);font-size:12px;font-weight:700;}
+
+.fconta-saldos{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}
+@media (max-width:420px){.fconta-saldos{grid-template-columns:1fr;}}
+.fconta-saldo{min-width:0;padding:10px 12px;border-radius:14px;border:1px solid var(--border);background:var(--bg-surface);display:grid;gap:2px;}
+.fconta-rotulo{font-size:12px;font-weight:700;color:var(--text-secondary);}
+.fconta-valor{font-size:18px;font-weight:800;line-height:1.25;color:var(--text-primary);font-variant-numeric:tabular-nums;}
+.fconta-saldo small{font-size:12px;color:var(--text-secondary);font-variant-numeric:tabular-nums;}
+/* Fiado em aberto: borda de alerta + rótulo; o texto continua no tom principal (contraste AA). */
+.fconta-alerta{border-color:var(--error);box-shadow:inset 3px 0 0 var(--error);}
+
+.fconta-titulo{margin:4px 0 0;font-size:13px;font-weight:700;color:var(--text-primary);}
+.fconta-lista{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;}
+.fconta-lista li{display:flex;justify-content:space-between;align-items:baseline;gap:12px;min-height:var(--tap-min,44px);
+  padding:8px 0;border-bottom:1px solid var(--border);font-size:14px;color:var(--text-primary);}
+.fconta-lista li:last-child{border-bottom:0;}
+.fconta-lista li > span{min-width:0;}
+.fconta-lista small{color:var(--text-secondary);}
+.fconta-lista b{flex:0 0 auto;font-variant-numeric:tabular-nums;white-space:nowrap;}
+.fconta-data{font-variant-numeric:tabular-nums;}
+.fconta-neg{color:var(--text-primary);}
+
+.fconta-vazio,.fconta-nota,.fconta-estado{margin:0;font-size:13px;color:var(--text-secondary);}
+.fconta-erro{display:flex;flex-direction:column;align-items:flex-start;gap:8px;color:var(--text-primary);}
+.fconta-erro p{margin:0;}
+.fconta-retry{min-height:var(--tap-min,44px);width:auto;}
