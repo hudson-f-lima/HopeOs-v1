@@ -15,7 +15,6 @@ import { atualizarOportunidades } from './painelPrecisa.js';
 import { mesDoPainel, periodoPainel, pintarEscopos } from './painelPeriodo.js';
 import { painelRecarregou, recarregarDetalhe, registrarDetalhe } from './painelSobDemanda.js';
 import { pedirResumoDoPainel } from './painelResumo.js';
-
 const SEGMENT_COLORS = ['#7c6af7', '#14b8a6', '#3b82f6', '#f59e0b', '#ff7a68', '#b794f6', '#22c55e', '#9490a3'];
 
 function el(id) {

@@ -173,9 +173,15 @@ test('U07 acessibilidade e redução de movimento: animações das folhas e cart
   assert.ok(/id="folhaSimuladorTitulo"[^>]*>Simulador <span class="bento-selo">estimativa<\/span>/.test(INDEX));
   // Os cartões são <button> (foco e Enter/Espaço nativos); as barras decorativas do cartão Agenda saem da árvore de acessibilidade.
   assert.ok(/id="bentoAgendaDias" aria-hidden="true"/.test(INDEX));
-  // Lacuna: nenhuma região aria-live no Painel (as faces mudam de "Carregando…" para o valor sem anúncio).
+  // M24 anuncia as atualizações do rendimento. As faces legadas ainda mudam sem anúncio.
   const painel = INDEX.slice(INDEX.indexOf('id="tab-dashboard"'), INDEX.indexOf('id="tab-', INDEX.indexOf('id="tab-dashboard"') + 10));
-  assert.ok(!/aria-live/.test(painel), 'ATUAL: o Painel não tem aria-live nas faces dos cartões');
+  let facesLegadas = painel;
+  for (const id of ['painelDecisaoRendimento', 'desempenhoDecisaoRendimento']) {
+    const cardRendimento = new RegExp('<section id="' + id + '"[^>]*aria-live="polite"[^>]*></section>');
+    assert.ok(cardRendimento.test(painel), id + ' deve anunciar atualizações de rendimento');
+    facesLegadas = facesLegadas.replace(cardRendimento, '');
+  }
+  assert.ok(!/aria-live/.test(facesLegadas), 'ATUAL: as faces legadas dos cartões não têm aria-live');
   // O JS do Painel não anima nada por conta própria (sem behavior:smooth), então o CSS cobre a redução de movimento.
   for (const arq of ARQUIVOS_PAINEL) assert.ok(!/behavior:\s*'smooth'/.test(ler(arq)), arq);
 });
