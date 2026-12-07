@@ -4,6 +4,8 @@
 const { randomUUID } = require('crypto');
 const { SupabaseRepository } = require('../repositories/SupabaseRepository');
 const { findScheduleConflicts } = require('../engines/ScheduleEngine');
+const { disponibilidadeRecursoDoDia, cabe } = require('../engines/DisponibilidadeEngine');
+const { timeToMinutes } = require('../engines/ScheduleEngine');
 const { createAppError } = require('../errors');
 const { getIdentityStore } = require('../auth/identityStore');
 const clock = require('../config/clock');
@@ -94,7 +96,7 @@ function installMemoryBackend(seed = {}) {
     const { empresa_id, empresaId, ...rest } = p;
     const row = { id: p.id || randomUUID(), ...rest, empresa_id: this.empresaId };
     // Chaves únicas do banco que os gates precisam sentir (020: lembrete e endpoint de push).
-    const UNICAS = { agendamento_lembretes: ['agendamento_id', 'tipo', 'canal'], agendamento_push: ['endpoint_hash'], assinatura_cobrancas: ['assinatura_id', 'ciclo_inicio'] };
+    const UNICAS = { gap_fill_offers: ['slot_token'], agendamento_lembretes: ['agendamento_id', 'tipo', 'canal'], agendamento_push: ['endpoint_hash'], assinatura_cobrancas: ['assinatura_id', 'ciclo_inicio'] };
     if (UNICAS[t] && rows(t).some(r => UNICAS[t].every(c => r[c] === row[c]))) {
       const err = new Error(`duplicate key value violates unique constraint on ${t}`); err.code = '23505'; throw err;
     }
@@ -108,16 +110,46 @@ function installMemoryBackend(seed = {}) {
     const i = rows(t).findIndex(r => r.id === id && r.empresa_id === this.empresaId);
     if (i >= 0) rows(t).splice(i, 1);
   };
+  function validarRecursoReservado(repo, agendamento, ignorarId) {
+    if (agendamento.resource_id && !['cancelado', 'no_show', 'reagendado'].includes(agendamento.status)) {
+      const recurso = rows('unit_resources').find(r => r.id === agendamento.resource_id
+        && r.empresa_id === repo.empresaId && r.unidade_id === agendamento.unidade_id && r.ativo !== false);
+      const unidade = rows('unidades').find(u => u.id === agendamento.unidade_id
+        && u.empresa_id === repo.empresaId && u.ativo !== false);
+      if (!recurso || !unidade) throw createAppError('RESOURCE_NOT_FOUND', 'Recurso indisponível nesta unidade.', 404);
+      const inicio = timeToMinutes(agendamento.horario);
+      const duracao = Number(agendamento.duracao_min);
+      const livres = disponibilidadeRecursoDoDia({
+        data: agendamento.data, recurso, empresaId: repo.empresaId,
+        periodos: [{ start: inicio, end: inicio + duracao }],
+        agendamentos: rows('agendamentos').filter(a => a.id !== ignorarId)
+      });
+      if (!cabe(livres, inicio, duracao)) {
+        throw createAppError('SCHEDULE_CONFLICT', 'Horário não está mais disponível', 409);
+      }
+    }
+  }
+
   P.updateScoped = async function (t, id, p) {
     const row = rows(t).find(r => r.id === id && r.empresa_id === this.empresaId);
     if (!row) { const err = new Error('0 rows'); err.code = 'PGRST116'; throw err; }
     if (t === 'assinatura_cobrancas') return Object.assign(row, regra029({ ...row, ...p }, row));
+    if (t === 'agendamentos') {
+      const candidato = { ...row, ...p };
+      const mudouCapacidade = ['empresa_id', 'unidade_id', 'resource_id', 'data', 'horario', 'duracao_min', 'status']
+        .some(campo => candidato[campo] !== row[campo]);
+      if (mudouCapacidade) validarRecursoReservado(this, candidato, row.id);
+    }
     return Object.assign(row, p);
   };
   P.update = P.updateScoped;
   P.atualizarStatusSe = async function (t, id, deStatus, p) {
-    const row = rows(t).find(r => r.id === id && r.empresa_id === this.empresaId && deStatus.includes(r.status));
-    return row ? Object.assign(row, p) : null;
+    const atualizar = () => {
+      const row = rows(t).find(r => r.id === id && r.empresa_id === this.empresaId && deStatus.includes(r.status));
+      return row ? Object.assign(row, p) : null;
+    };
+    // A RPC 042 segura a linha da espera até confirmar a reserva.
+    return t === 'waitlist_entries' ? comReservaAtomica(this, atualizar) : atualizar();
   };
   P.atualizarStatusAgendamentoSe = async function (id, deStatus, p, atendimento) {
     const row = rows('agendamentos').find(r => r.id === id && r.empresa_id === this.empresaId && deStatus.includes(r.status));
@@ -223,6 +255,7 @@ function installMemoryBackend(seed = {}) {
     if (versao !== undefined && versao !== null && Number(versao) !== versaoDisp(this.empresaId)) {
       throw createAppError('ESCALA_MUDOU', 'A escala mudou enquanto o horário era gravado. Nada ficou reservado: escolha outro horário.', 409);
     }
+    validarRecursoReservado(this, agendamento, ignorarId);
     if (!permitirConflito) {
       const empresa = rows('empresas').find(e => e.id === this.empresaId) || {};
       const conflitos = findScheduleConflicts({
@@ -249,6 +282,46 @@ function installMemoryBackend(seed = {}) {
       if (reservasPendentes.get(repo.empresaId) === atual) reservasPendentes.delete(repo.empresaId);
     });
   }
+
+  P.claimGapFillOffer = async function ({ unidadeId, slotToken, createdBy = null }) {
+    return comReservaAtomica(this, async () => {
+      const falha = () => createAppError('SLOT_UNAVAILABLE', 'Horário não está mais disponível', 409);
+      const oferta = rows('gap_fill_offers').find(o => o.empresa_id === this.empresaId && o.unidade_id === unidadeId && o.slot_token === slotToken);
+      const agora = clock.agora().getTime();
+      if (!oferta || oferta.status !== 'open' || !Number.isSafeInteger(oferta.disp_versao) || oferta.disp_versao < 0
+        || !Number.isInteger(oferta.duracao_min) || oferta.duracao_min <= 0 || oferta.duracao_min > 480 || !Number.isFinite(Date.parse(oferta.expires_at)) || Date.parse(oferta.expires_at) <= agora) throw falha();
+      const espera = rows('waitlist_entries').find(e => e.id === oferta.waitlist_entry_id && e.empresa_id === this.empresaId && e.unidade_id === unidadeId);
+      const profissional = rows('profissionais').find(p => p.id === oferta.profissional_id && p.empresa_id === this.empresaId && p.ativo !== false);
+      const unidade = rows('unidades').find(u => u.id === unidadeId && u.empresa_id === this.empresaId && u.ativo !== false);
+      const recurso = oferta.resource_id && rows('unit_resources').find(r => r.id === oferta.resource_id && r.empresa_id === this.empresaId && r.unidade_id === unidadeId && r.ativo !== false);
+      const servico = espera && rows('servicos').find(s => s.id === espera.servico_id && s.empresa_id === this.empresaId && s.ativo !== false);
+      if (!espera || espera.status !== 'ativa' || !profissional || !unidade || !servico || (oferta.resource_id && !recurso)
+        || (espera.profissional_id && espera.profissional_id !== profissional.id)) throw falha();
+      const { scheduledDateTime } = require('../engines/insights/retention');
+      const inicio = scheduledDateTime(oferta, 'America/Sao_Paulo')?.getTime();
+      if (!inicio || inicio < Date.parse(espera.janela_inicio) || inicio + oferta.duracao_min * 60000 > Date.parse(espera.janela_fim)) throw falha();
+      let reserva;
+      try {
+        reserva = await this.criarAgendamento({ agendamento: {
+          cliente_id: espera.cliente_id, servico_id: espera.servico_id, profissional_id: oferta.profissional_id,
+          unidade_id: unidadeId, resource_id: oferta.resource_id || null, data: oferta.data, horario: oferta.horario,
+          duracao_min: oferta.duracao_min, valor_centavos: servico.valor_centavos || 0,
+          disp_versao: oferta.disp_versao, status: 'agendado'
+        }, createdBy });
+        if (Date.parse(oferta.expires_at) <= clock.agora().getTime()) throw falha();
+        Object.assign(oferta, { status: 'claimed', claimed_at: clock.agora().toISOString(), claimed_agendamento_id: reserva.id });
+        espera.status = 'atendida';
+        return reserva;
+      } catch (error) {
+        if (reserva) {
+          const pos = rows('agendamentos').findIndex(a => a.id === reserva.id);
+          if (pos >= 0) rows('agendamentos').splice(pos, 1);
+        }
+        if (error.statusCode === 409 || ['HS409', 'HS412', '23P01'].includes(error.code)) throw falha();
+        throw error;
+      }
+    });
+  };
 
   function desfazerReserva(clienteCriado, agendamentos) {
     for (const ag of agendamentos) {

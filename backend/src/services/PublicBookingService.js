@@ -2,6 +2,8 @@ const { defaultPolicy } = require('../growth/NoShowGovernanceService');
 const { env } = require('../config/env');
 const { SupabaseRepository } = require('../repositories/SupabaseRepository');
 const { buildSlotsDoDia, resolveDuracaoMin, agoraNoFuso, aplicarPolitica } = require('../engines/SlotEngine');
+const { carregarRecursoDaAgenda, agendaDoRecurso, camposDoRecurso } = require('./ResourceCapacityService');
+const { CascadeWaitlistService } = require('../capacity/CascadeWaitlistService');
 const { combinar, validarEtapas, livresDoProfissional, habilitadoPor, duracaoDe } = require('../engines/AtendimentoEngine');
 const { normalizarWhatsapp } = require('../engines/ReminderEngine');
 const { prazoCancelamentoMin, antecedenciaOnlineMin, violaIntervaloOnline } = require('../engines/AgendaPoliticaEngine');
@@ -87,7 +89,7 @@ const NOME_RE = /^[\p{L}\p{M}][\p{L}\p{M}' .-]*$/u;
 const MAX_SERVICOS_PUBLICO = 4;
 const LIMITE_AVALIACOES_PUBLICO = 5000;
 const MAX_OPCOES_PUBLICO = 40;
-const CAMPOS_POST = ['servicoId', 'profissionalId', 'data', 'horario', 'nome', 'whatsapp', 'consentimento', 'website', 'versaoOferta'];
+const CAMPOS_POST = ['resourceId', 'resource_id', 'unidadeId', 'unidade_id', 'servicoId', 'profissionalId', 'data', 'horario', 'nome', 'whatsapp', 'consentimento', 'website', 'versaoOferta'];
 const CAMPOS_POST_MULTI = ['data', 'etapas', 'nome', 'whatsapp', 'consentimento', 'website', 'versaoOferta'];
 const CAMPOS_ETAPA_POST = ['servicoId', 'profissionalId', 'horario'];
 const CAMPOS_OPCOES = ['data', 'itens', 'profissionalUnicoId'];
@@ -368,17 +370,27 @@ async function carregarCatalogo(repo) {
   return { empresa, servicosAtivos, profissionaisAtivos, vinculos, ofertas, cfg: configOnline(empresa), aviso: avisoDoSalao(empresa), dispVersao };
 }
 
+async function carregarRecursoPublico(repo, contexto) {
+  try { return await carregarRecursoDaAgenda(repo, contexto); }
+  catch (erro) {
+    if (erro.code === 'INVALID_UUID') throw dadosInvalidos();
+    if (erro.code === 'RESOURCE_NOT_FOUND' || erro.code === 'UNIT_NOT_AUTHORIZED') throw indisponivel();
+    throw erro;
+  }
+}
+
 // Horários livres para o público: mesmo motor do GET /agenda/slots, com "agora"
 // deslocado pela antecedência mínima e a janela máxima de dias. Só horários.
 // Na remarcação pelo link pessoal, `ignorarId` é o próprio horário (não ocupa a si mesmo) e
 // `duracaoFixa` é a duração já marcada.
-async function slotsDoProfissional(repo, cat, servico, profissional, data, lim, { ignorarId = null, duracaoFixa } = {}) {
+async function slotsDoProfissional(repo, cat, servico, profissional, data, lim, { ignorarId = null, duracaoFixa, recurso = null } = {}) {
   const duracaoMin = duracaoFixa || resolveDuracaoMin({ servico, profissional });
   if (data < lim.minimo.data || data > lim.ultimoDia) return { profissional, duracaoMin, slots: [], ocupacao: 0 };
   const agendamentos = (await repo.list('agendamentos', { empresa_id: repo.empresaId, profissional_id: profissional.id, data }))
     .filter(a => a.id !== ignorarId);
   const r = buildSlotsDoDia({
-    data, profissional, empresa: cat.empresa, servico, servicosAtivos: cat.servicosAtivos, agendamentos, agora: lim.minimo,
+    data, profissional, empresa: cat.empresa, servico, servicosAtivos: cat.servicosAtivos,
+    agendamentos: await agendaDoRecurso(repo, recurso, agendamentos, ignorarId), recurso, agora: lim.minimo,
     // D-069: no link (reserva e remarcação), a grade parte do início de cada janela livre e anda
     // pela duração efetiva do serviço para o profissional. A recepção (GET /agenda/slots) não passa isto.
     gradePorDuracao: true, duracaoMin: duracaoFixa
@@ -387,7 +399,7 @@ async function slotsDoProfissional(repo, cat, servico, profissional, data, lim, 
   // Política de sugestão (D-054): no link, só o que a política oferece (e a gravação usa a mesma lista).
   const slots = [...new Set(aplicarPolitica(r.slots, r.politica, 'online').map(s => s.horario))].filter(h => timeToMinutes(h) >= piso);
   const ocupacao = agendamentos.filter(a => STATUS_FUTUROS.includes(a.status)).length;
-  return { profissional, duracaoMin: r.duracaoMin, slots, ocupacao };
+  return { profissional, duracaoMin: r.duracaoMin, slots, ocupacao, ...(recurso ? { recurso } : {}) };
 }
 
 // Antecedência própria do serviço (D-049, 024): ex. química só com 24 h. Sem ela, a do salão.
@@ -403,7 +415,7 @@ function limiteDaVisita(cat, servicos, limSalao) {
 
 // profissionalId = SEM_PREFERENCIA: horários de qualquer profissional do serviço. Para gravar,
 // `escolhido(horario)` devolve quem atende: o de agenda mais leve no dia, depois o nome.
-async function slotsPublicos(repo, cat, { servicoId, profissionalId, data }, limSalao) {
+async function slotsPublicos(repo, cat, { servicoId, profissionalId, data, resourceId, unidadeId }, limSalao) {
   const oferta = cat.ofertas.find(o => o.servico.id === servicoId);
   if (!oferta) throw indisponivel();
   const servico = oferta.servico;
@@ -411,15 +423,18 @@ async function slotsPublicos(repo, cat, { servicoId, profissionalId, data }, lim
   if (profissionalId !== SEM_PREFERENCIA) {
     const profissional = oferta.profissionais.find(p => p.id === profissionalId);
     if (!profissional) throw indisponivel();
-    const r = await slotsDoProfissional(repo, cat, servico, profissional, data, lim);
+    const recurso = await carregarRecursoPublico(repo, { resourceId, unidadeId, profissional });
+    const r = await slotsDoProfissional(repo, cat, servico, profissional, data, lim, { recurso });
     return { servico, ...r, candidatos: oferta.profissionais, escolhido: h => (r.slots.includes(h) ? r : null) };
   }
-  const porProf = await Promise.all(oferta.profissionais.map(p => slotsDoProfissional(repo, cat, servico, p, data, lim)));
+  const recurso = await carregarRecursoPublico(repo, { resourceId, unidadeId });
+  const candidatos = recurso ? oferta.profissionais.filter(p => !p.unidade_id || p.unidade_id === recurso.unidade_id) : oferta.profissionais;
+  const porProf = await Promise.all(candidatos.map(p => slotsDoProfissional(repo, cat, servico, p, data, lim, { recurso })));
   const slots = [...new Set(porProf.flatMap(r => r.slots))].sort((a, b) => timeToMinutes(a) - timeToMinutes(b));
   const escolhido = h => porProf.filter(r => r.slots.includes(h))
     .sort((a, b) => a.ocupacao - b.ocupacao || String(a.profissional.nome || '').localeCompare(String(b.profissional.nome || ''), 'pt-BR'))[0] || null;
   const duracoes = porProf.map(r => r.duracaoMin);
-  return { servico, profissional: null, candidatos: oferta.profissionais, duracaoMin: Math.min(...duracoes), slots, escolhido };
+  return { servico, profissional: null, candidatos: oferta.profissionais, duracaoMin: duracoes.length ? Math.min(...duracoes) : resolveDuracaoMin({ servico }), slots, escolhido };
 }
 
 // Oferta revisada (D-068): o que o cliente vê antes de confirmar (fim, duração, preço e prazo de
@@ -430,7 +445,9 @@ function ofertaPublica(cat, servico, escolha, data, horario) {
   const valor = precoDe(servico, profissional);
   const prazo = prazoCancelamentoMin(cat.empresa, servico);
   const condicoes = [cat.empresa.id, servico.id, profissional.id, data, horario, duracaoMin, cat.cfg.mostrarPreco ? valor : null, prazo];
+  if (escolha.recurso) condicoes.push(escolha.recurso.unidade_id, escolha.recurso.id);
   return {
+    ...(escolha.recurso ? { resourceId: escolha.recurso.id, unidadeId: escolha.recurso.unidade_id } : {}),
     horario, fim: minutesToTime(timeToMinutes(horario) + duracaoMin),
     profissional: primeiroNome(profissional.nome), duracaoMin,
     precoCentavos: cat.cfg.mostrarPreco ? valor : null, cancelamentoPrazoMin: prazo,
@@ -619,7 +636,11 @@ function validarEntrada(body) {
   if (!numero) throw erroPublico('WHATSAPP_INVALIDO', 422, 'Informe o WhatsApp com DDD (10 ou 11 dígitos).');
   if (consentimento !== true) throw erroPublico('CONSENTIMENTO_OBRIGATORIO', 422, 'Confirme que leu o aviso de privacidade.');
   if (body.versaoOferta !== undefined && (typeof body.versaoOferta !== 'string' || !/^[0-9a-f]{64}$/.test(body.versaoOferta))) throw dadosInvalidos();
-  return { versaoOferta: body.versaoOferta, servicoId: servicoId.toLowerCase(), profissionalId: profissionalId.toLowerCase(), data, horario, nome: nomeLimpo, whatsapp: numero, website: (website || '').trim() };
+  const resourceId = body.resourceId ?? body.resource_id;
+  const unidadeId = body.unidadeId ?? body.unidade_id;
+  if (resourceId !== undefined && (typeof resourceId !== 'string' || !UUID_RE.test(resourceId))) throw dadosInvalidos();
+  if (unidadeId !== undefined && (typeof unidadeId !== 'string' || !UUID_RE.test(unidadeId))) throw dadosInvalidos();
+  return { ...(resourceId ? { resourceId: resourceId.toLowerCase(), unidadeId: unidadeId?.toLowerCase() } : {}), versaoOferta: body.versaoOferta, servicoId: servicoId.toLowerCase(), profissionalId: profissionalId.toLowerCase(), data, horario, nome: nomeLimpo, whatsapp: numero, website: (website || '').trim() };
 }
 
 function validarEntradaMulti(body) {
@@ -693,6 +714,7 @@ async function gravar(repo, cat, ctx) {
   }
 
   const dadosAgendamento = {
+    ...camposDoRecurso(ctx.recurso),
     servico_id: servico.id,
     profissional_id: profissional.id,
     data: entrada.data,
@@ -909,7 +931,8 @@ async function slots(req, res, next) {
       !(UUID_RE.test(profissionalId) || profissionalId === SEM_PREFERENCIA) || !dataValida(data)) throw dadosInvalidos();
     const cat = await carregarCatalogo(repo);
     const lim = limitesDoMomento(cat.cfg);
-    const r = await slotsPublicos(repo, cat, { servicoId: servicoId.toLowerCase(), profissionalId: profissionalId.toLowerCase(), data }, lim);
+    const r = await slotsPublicos(repo, cat, { servicoId: servicoId.toLowerCase(), profissionalId: profissionalId.toLowerCase(), data,
+      resourceId: req.query.resourceId ?? req.query.resource_id, unidadeId: req.query.unidadeId ?? req.query.unidade_id }, lim);
     const ofertas = r.slots.map(h => ofertaPublica(cat, r.servico, r.escolhido(h), data, h));
     res.json({ ok: true, data: { data, duracaoMin: r.duracaoMin, slots: r.slots, ofertas } });
   } catch (err) { next(err); }
@@ -1039,15 +1062,15 @@ async function reservar(req, res, next) {
     // Revalidação no servidor: expediente, antecedência, janela, ocupação e vínculo.
     if (!slots.includes(entrada.horario)) throw horarioIndisponivel(); // [protecao:slot]
     // Com profissional pedido, é ele; sem preferência, quem tem o horário livre.
-    const { profissional, duracaoMin } = escolhido(entrada.horario) || { profissional: pedido, duracaoMin: resolveDuracaoMin({ servico, profissional: pedido }) };
+    const { profissional, duracaoMin, recurso } = escolhido(entrada.horario) || { profissional: pedido, duracaoMin: resolveDuracaoMin({ servico, profissional: pedido }) };
     if (!profissional) throw horarioIndisponivel();
-    const oferta = ofertaPublica(cat, servico, { profissional, duracaoMin }, entrada.data, entrada.horario);
+    const oferta = ofertaPublica(cat, servico, { profissional, duracaoMin, recurso }, entrada.data, entrada.horario);
     if (entrada.versaoOferta && oferta.versaoOferta !== entrada.versaoOferta) {
       throw erroPublico('OFERTA_ALTERADA', 409, 'As condições mudaram. Revise o horário antes de confirmar.');
     }
     const semPreferencia = entrada.profissionalId === SEM_PREFERENCIA;
     const resposta = { cancelamentoPrazoMin: oferta.cancelamentoPrazoMin, data: entrada.data, horario: entrada.horario, servico: servico.nome, profissional: primeiroNome(profissional.nome) };
-    const { agendamento, deposit } = await comTrava(`${repo.empresaId}|${entrada.whatsapp}`, () => gravar(repo, cat, { entrada, servico, profissional, duracaoMin, lim, req, semPreferencia, perfilClienteId }));
+    const { agendamento, deposit } = await comTrava(`${repo.empresaId}|${entrada.whatsapp}`, () => gravar(repo, cat, { entrada, servico, profissional, duracaoMin, recurso, lim, req, semPreferencia, perfilClienteId }));
     const clienteAuth = usuarioPerfil || await resolverClienteAutenticadoOpcional(req);
     if (clienteAuth) {
       await vincularAgendamentosDaSessao(repo, clienteAuth, {
@@ -1321,6 +1344,13 @@ async function executarConfirmacao(c, origem = 'link_cliente') {
   await registrarEventoAgenda(c.repo, AUTOR_CLIENTE, { agendamentoId: c.ag.id, tipo: 'status', de: 'agendado', para: 'confirmado', origem });
 }
 
+async function ofertarVagaCancelada(repo, agendamento) {
+  if (!agendamento.unidade_id) return;
+  return new CascadeWaitlistService(repo.empresaId, { repo })
+    .dispararCascataCancelamento({ ...agendamento, status: 'cancelado' }, { unidadeId: agendamento.unidade_id })
+    .catch(() => ({ ofertas: [], motivo: 'indisponivel' }));
+}
+
 async function executarCancelamento(c, origem = 'link_cliente') {
   if (c.ag.deposit_status && c.ag.deposit_status !== 'none') {
     throw erroPublico('CANCELAMENTO_COM_SINAL', 409, 'Para cancelar uma reserva com sinal, entre em contato com o salão.');
@@ -1339,12 +1369,14 @@ async function executarCancelamento(c, origem = 'link_cliente') {
       throw err;
     }
     await registrarEventoAgenda(c.repo, AUTOR_CLIENTE, { agendamentoId: c.ag.id, tipo: 'status', de, para: 'cancelado', origem, extra: { grupo_id: c.ag.grupo_id, etapas_count: c.etapasAg.length } });
+    for (const etapa of c.etapasAg) await ofertarVagaCancelada(c.repo, etapa);
     return;
   }
   const agoraIso = c.agora.toISOString();
   const r = await c.repo.atualizarStatusAgendamentoSe(c.ag.id, STATUS_ATIVOS, { status: 'cancelado', cancelled_by: null, updated_at: agoraIso, updated_by: null });
   if (!r) throw agendamentoMudou();
   await registrarEventoAgenda(c.repo, AUTOR_CLIENTE, { agendamentoId: c.ag.id, tipo: 'status', de, para: 'cancelado', origem });
+  await ofertarVagaCancelada(c.repo, c.ag);
 }
 
 async function garantirContadorRemarcacao(repo, ag, remarcacoesAntes, agora) {
@@ -1413,6 +1445,7 @@ async function executarRemarcacao(c, { data, horario, versaoOferta }, { origem =
   }
   if (!slots.includes(horario)) throw horarioIndisponivel();
   const dados = {
+    ...(c.ag.resource_id ? { resource_id: c.ag.resource_id, unidade_id: c.ag.unidade_id } : {}),
     cliente_id: c.ag.cliente_id, servico_id: c.ag.servico_id, profissional_id: c.ag.profissional_id,
     data, horario, duracao_min: Number(c.ag.duracao_min) || 30, valor_centavos: Number(c.ag.valor_centavos) || 0, status: 'agendado',
     ...(dispVersao !== null && dispVersao !== undefined ? { disp_versao: dispVersao } : {})
@@ -1552,7 +1585,8 @@ async function slotsDaRemarcacao(c, data) {
   const profissional = oferta && oferta.profissionais.find(p => p.id === c.ag.profissional_id);
   if (!profissional) throw foraDoPrazo();
   const lim = limiteDoServico(cat, oferta.servico, limitesDoMomento(cat.cfg));
-  const r = await slotsDoProfissional(c.repo, cat, oferta.servico, profissional, data, lim, { ignorarId: c.ag.id, duracaoFixa: Number(c.ag.duracao_min) || undefined });
+  const recurso = await carregarRecursoPublico(c.repo, { resourceId: c.ag.resource_id, unidadeId: c.ag.unidade_id, profissional });
+  const r = await slotsDoProfissional(c.repo, cat, oferta.servico, profissional, data, lim, { ignorarId: c.ag.id, duracaoFixa: Number(c.ag.duracao_min) || undefined, recurso });
   // O próprio horário não é opção de "remarcar".
   const slots = r.slots.filter(h => !(data === String(c.ag.data) && h === hhmm(c.ag.horario)));
   return { slots, lim, dispVersao: cat.dispVersao };

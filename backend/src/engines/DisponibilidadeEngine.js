@@ -138,4 +138,21 @@ function estadoDaUnidade({ data, semanal = [], excecoes = [] }) {
   return { estado: especial ? 'especial' : 'aberta', motivo: especial ? especial.motivo || null : null, periodos };
 }
 
-module.exports = { disponibilidadeDoDia, cabe, normalizar, intersecao, subtrair, semanalNoDia, estadoDaUnidade };
+// Recursos físicos usam a jornada efetiva da unidade/profissional. A 042 não
+// define escala própria de recurso. O intervalo integral continua reservado,
+// inclusive quando o serviço cadastra uma pausa química.
+function disponibilidadeRecursoDoDia({ data, recurso, empresaId, periodos, agendamentos = [] }) {
+  if (!recurso) return periodos;
+  if (recurso.ativo === false || recurso.empresa_id !== empresaId || !recurso.unidade_id) return [];
+  const inicioDia = Date.parse(data + 'T00:00:00Z');
+  const ocupados = agendamentos.filter(a => a.resource_id === recurso.id
+    && a.empresa_id === empresaId && a.unidade_id === recurso.unidade_id
+    && !['cancelado', 'no_show', 'reagendado'].includes(a.status)).map(a => {
+      const dias = (Date.parse(String(a.data).slice(0, 10) + 'T00:00:00Z') - inicioDia) / 60000;
+      const start = dias + min(a.horario);
+      return { start, end: start + Number(a.duracao_min) };
+    });
+  return intersecao(periodos, subtrair(periodos, ocupados));
+}
+
+module.exports = { disponibilidadeRecursoDoDia, disponibilidadeDoDia, cabe, normalizar, intersecao, subtrair, semanalNoDia, estadoDaUnidade };

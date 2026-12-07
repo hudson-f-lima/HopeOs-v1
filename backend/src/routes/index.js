@@ -29,6 +29,7 @@ const {
   validateUpdateListaEsperaPayload
 } = require('../validators/cadastros.validator');
 const { buildSlotsDoDia, resolveDuracaoMin, agoraNoFuso, aplicarPolitica, ordenarPorRecomendacao } = require('../engines/SlotEngine');
+const { carregarRecursoDaAgenda, agendaDoRecurso, assertRecursoLivre, camposDoRecurso } = require('../services/ResourceCapacityService');
 const { disponibilidadeDoDia, cabe } = require('../engines/DisponibilidadeEngine');
 const { timeToMinutes } = require('../engines/ScheduleEngine');
 const { compativeis: esperaCompativel } = require('../engines/ListaEsperaEngine');
@@ -83,6 +84,7 @@ const { salvarFoto, lerFoto, removerFoto } = require('../services/ProfissionalFo
 const businessSaas = require('./saas');
 
 const router = express.Router();
+router.use(require('./capacity').capacityRouter);
 
 // Autoria nunca vem do cliente (ADR-005): recusa explícita em qualquer escrita.
 const AUTHORSHIP_FIELDS = ['actor_id', 'actorId', 'actor_integration_id', 'integration_id', 'integrationId',
@@ -717,6 +719,7 @@ router.get('/agenda/slots', authorize('agenda:ver'), async (req, res, next) => {
       requireActiveEntity(repo, 'profissionais', query.profissionalId, 'Profissional', 'PROFESSIONAL_NOT_FOUND'),
       requireActiveEntity(repo, 'servicos', query.servicoId, 'Serviço', 'SERVICE_NOT_FOUND')
     ]);
+    const recurso = await carregarRecursoDaAgenda(repo, { ...query, profissional, auth: req.auth });
     const [empresa, servicos, agendamentos] = await Promise.all([
       repo.empresaComDisponibilidade(),
       repo.list('servicos', { empresa_id: repo.empresaId }),
@@ -728,7 +731,8 @@ router.get('/agenda/slots', authorize('agenda:ver'), async (req, res, next) => {
       empresa: empresa || {},
       servico,
       servicosAtivos: servicos.filter(s => s.ativo !== false),
-      agendamentos,
+      agendamentos: await agendaDoRecurso(repo, recurso, agendamentos),
+      recurso,
       duracaoMin: query.duracaoMin,
       agora: agoraNoFuso(env.APP_TIMEZONE, clock.agora()),
       // D-079: a recepção e o profissional usam a mesma grade do link (D-069): de cada janela livre,
@@ -761,6 +765,8 @@ router.post('/agenda', authorize('agenda:criar'), async (req, res, next) => {
     // Versão da escala ANTES de conferir (D-058): se mudar até a gravação, o banco recusa (026).
     const dispVersao = await repo.versaoDisponibilidade().catch(() => null);
     const fora = await assertDentroDaDisponibilidade(req, repo, { profissional, data: payload.data, horario: payload.horario, duracaoMin, forcar: payload.foraDaDisponibilidade });
+    const recurso = await carregarRecursoDaAgenda(repo, { ...payload, profissional, auth: req.auth });
+    await assertRecursoLivre(repo, { recurso, data: payload.data, horario: payload.horario, duracaoMin });
     const avisos = await avisosDaAgenda(repo, { clienteId: payload.clienteId, servico, data: payload.data, horario: payload.horario, aceitar: payload.aceitarAvisos });
     // Vaga dada a alguém da lista de espera (D-054/D-055): o item é da empresa, do mesmo cliente,
     // do mesmo serviço e ainda ativo. Trocou o serviço no formulário? O pedido da espera não é
@@ -802,6 +808,7 @@ router.post('/agenda', authorize('agenda:criar'), async (req, res, next) => {
         duracao_min: duracaoMin,
         valor_centavos: servico.valor_centavos || 0,
         status: 'agendado',
+        ...camposDoRecurso(recurso),
         ...(!fora.forcado && dispVersao !== null ? { disp_versao: dispVersao } : {})
       },
       permitirConflito: payload.permitirConflito,
@@ -885,6 +892,10 @@ router.patch('/agenda/:id/status', authorizePor(permissaoDoStatus, 'agenda:atend
 
     const original = await repo.getByIdScoped('agendamentos', id);
     if (!original) throw createAppError('AGENDAMENTO_NOT_FOUND', `Agendamento não encontrado: ${id}`, 404, { id });
+    if (original.unidade_id && (!req.auth.unit_ids?.includes(original.unidade_id)
+      || (req.auth.unit_id && req.auth.unit_id !== original.unidade_id))) {
+      throw createAppError('UNIT_NOT_AUTHORIZED', 'Unidade fora do acesso do usuário.', 403);
+    }
     assertOwn(req, original.profissional_id);
     conferirAlteracaoComSinal(req, original, novoStatus);
     assertTransicaoStatus(original.status, novoStatus);
@@ -898,7 +909,18 @@ router.patch('/agenda/:id/status', authorizePor(permissaoDoStatus, 'agenda:atend
       const updated = await repo.atualizarStatusAgendamentoSe(original.id, [statusAnterior], patch);
       if (!updated) throw createAppError('AGENDAMENTO_ALTERADO', 'A reserva foi alterada. Atualize a agenda.', 409);
       await registrarEventoAgenda(repo, req.auth, { agendamentoId: original.id, tipo: 'status', de: statusAnterior, para: novoStatus });
-      return res.json({ ok: true, data: { original: updated } });
+      let cascata;
+      if (novoStatus === 'cancelado' && updated.unidade_id) {
+        try {
+          const { CascadeWaitlistService } = require('../capacity/CascadeWaitlistService');
+          cascata = await new CascadeWaitlistService(req.auth.empresa_id, { repo })
+            .dispararCascataCancelamento(updated, { unidadeId: updated.unidade_id });
+        } catch (_) {
+          // O cancelamento já confirmou. A indisponibilidade da cascata não altera seu resultado.
+          cascata = { ofertas: [], motivo: 'indisponivel' };
+        }
+      }
+      return res.json({ ok: true, data: { original: updated, ...(cascata ? { cascata } : {}) } });
     }
 
     const reagendamento = validateReagendamentoPayload(req.body);
@@ -911,7 +933,9 @@ router.patch('/agenda/:id/status', authorizePor(permissaoDoStatus, 'agenda:atend
     if (reagendamento.novoServicoId) servico = await requireActiveEntity(repo, 'servicos', novoServicoId, 'Serviço', 'SERVICE_NOT_FOUND');
     const profNovo = await requireActiveEntity(repo, 'profissionais', novoProfissionalId, 'Profissional', 'PROFESSIONAL_NOT_FOUND');
 
+    const recurso = await carregarRecursoDaAgenda(repo, { resourceId: original.resource_id, unidadeId: original.unidade_id, profissional: profNovo, auth: req.auth });
     const duracaoMinNovo = reagendamento.novaDuracaoMin || (servico ? (servico.duracao_min || original.duracao_min) : original.duracao_min);
+    await assertRecursoLivre(repo, { recurso, data: reagendamento.novaData, horario: reagendamento.novoHorario, duracaoMin: duracaoMinNovo, ignorarId: original.id });
     const dispVersaoRe = await repo.versaoDisponibilidade().catch(() => null); // D-058: antes de conferir
     const foraRe = await assertDentroDaDisponibilidade(req, repo, { profissional: profNovo, data: reagendamento.novaData, horario: reagendamento.novoHorario, duracaoMin: duracaoMinNovo, forcar: reagendamento.foraDaDisponibilidade });
     // Regras da agenda só quando o dia muda (trocar serviço ou hora no mesmo dia não cria horário novo para o cliente).
@@ -921,6 +945,7 @@ router.patch('/agenda/:id/status', authorizePor(permissaoDoStatus, 'agenda:atend
 
     // O original ainda está ativo neste momento: é ignorado na checagem de conflito.
     const dadosNovo = {
+        ...camposDoRecurso(recurso),
         cliente_id: original.cliente_id,
         servico_id: novoServicoId,
         profissional_id: novoProfissionalId,

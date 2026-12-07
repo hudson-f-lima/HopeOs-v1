@@ -5,7 +5,7 @@
 // assertNoScheduleConflict no POST /agenda; este motor só sugere.
 
 const { timeToMinutes, minutesToTime, INACTIVE_STATUSES } = require('./ScheduleEngine');
-const { disponibilidadeDoDia } = require('./DisponibilidadeEngine');
+const { disponibilidadeDoDia, disponibilidadeRecursoDoDia } = require('./DisponibilidadeEngine');
 
 const DIA_KEYS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sab'];
 
@@ -257,11 +257,15 @@ function periodosDoDia({ profissional, empresa, data }) {
   };
 }
 
-function buildSlotsDoDia({ data, profissional, empresa, servico, servicosAtivos, agendamentos, duracaoMin, agora, gradePorDuracao = false }) {
+function buildSlotsDoDia({ data, profissional, empresa, servico, servicosAtivos, agendamentos, duracaoMin, agora, gradePorDuracao = false, recurso = null }) {
   const duracao = resolveDuracaoMin({ servico, profissional, duracaoMin });
   const passoSalao = Number(empresa && empresa.slot_padrao) > 0 ? Number(empresa.slot_padrao) : 30;
   const passoMin = gradePorDuracao ? duracao : passoSalao;
   const dia = periodosDoDia({ profissional, empresa, data });
+  if (recurso) dia.periodos = disponibilidadeRecursoDoDia({
+    data, recurso, empresaId: empresa?.id || profissional?.empresa_id,
+    periodos: dia.periodos, agendamentos
+  });
   const primeiro = dia.periodos[0];
   const ultimo = dia.periodos[dia.periodos.length - 1];
   const janela = primeiro ? { inicio: primeiro.start, fim: ultimo.end } : null;

@@ -17,6 +17,8 @@ const { computeSlots } = require('../src/engines/SlotEngine');
 const { findScheduleConflicts } = require('../src/engines/ScheduleEngine');
 const { createAppError } = require('../src/errors');
 const { app } = require('../src/app');
+const clock = require('../src/config/clock');
+clock.definirRelogio(() => new Date('2026-12-01T12:00:00Z'));
 
 const E = env.DEFAULT_EMPRESA_ID;
 const EB = 'e0000000-0000-4000-8000-0000000000bb';

@@ -40,6 +40,8 @@ function validateCreateAgendamentoPayload(body) {
   }
 
   return {
+    ...(body.resourceId || body.resource_id ? { resourceId: validateUUID(body.resourceId || body.resource_id, 'resourceId'),
+      ...(body.unidadeId || body.unidade_id ? { unidadeId: validateUUID(body.unidadeId || body.unidade_id, 'unidadeId') } : {}) } : {}),
     clienteId: clienteId || null,
     servicoId,
     profissionalId,
@@ -97,7 +99,8 @@ function validateSlotsQuery(query) {
     throw createAppError('INVALID_DURATION', 'duracaoMin deve ser inteiro entre 5 e 480.', 422);
   }
   if (ordenar !== undefined && ordenar !== 'tetris') throw createAppError('INVALID_SORT', 'ordenar aceita somente tetris.', 422);
-  return { data: String(data), profissionalId: validateUUID(profissionalId, 'profissionalId'), servicoId: validateUUID(servicoId, 'servicoId'), duracaoMin: dur, ...(ordenar ? { ordenar } : {}) };
+  return { ...(query.resourceId || query.resource_id ? { resourceId: validateUUID(query.resourceId || query.resource_id, 'resourceId'),
+    ...(query.unidadeId || query.unidade_id ? { unidadeId: validateUUID(query.unidadeId || query.unidade_id, 'unidadeId') } : {}) } : {}), data: String(data), profissionalId: validateUUID(profissionalId, 'profissionalId'), servicoId: validateUUID(servicoId, 'servicoId'), duracaoMin: dur, ...(ordenar ? { ordenar } : {}) };
 }
 
 module.exports = { TRANSICOES, STATUS_TRANSITIONS, STATUS_FINAIS, assertTransicaoStatus, validateSlotsQuery, validateCreateAgendamentoPayload, validateStatusChangePayload, validateReagendamentoPayload };
