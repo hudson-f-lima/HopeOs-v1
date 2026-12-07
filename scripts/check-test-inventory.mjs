@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { flowGateTests } from './run-offline-gate.mjs';
+import { postgresIntegrationTests } from './run-onda05-postgres-gate.mjs';
 
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
 const tenantBoundary = 'tenant-boundary-gate.test.js';
@@ -24,7 +25,7 @@ function* scriptCommands(name, script) {
 /**
  * Lista os caminhos relativos a backend/tests, em ordem alfabética.
  * offline inclui test:offline e os gates Flow do runner da raiz.
- * integration vem de test:tenant-boundary. uncovered lista os arquivos fora dos dois gates.
+ * integration inclui test:tenant-boundary e o runner PostgreSQL dedicado. uncovered lista os arquivos fora dos dois gates.
  */
 export function analyzeInventory(root = repoRoot) {
   const backend = resolve(root, 'backend');
@@ -80,7 +81,11 @@ export function analyzeInventory(root = repoRoot) {
   }
   const offline = [...new Set([...collect('test:offline'), ...flow])].sort();
   const gate = [...new Set([...offline, ...collect('test:finance'), ...collect('test:product')])].sort();
-  const integration = [...collect('test:tenant-boundary')].sort();
+  const postgres = existsSync(join(root, 'scripts/run-onda05-postgres-gate.mjs')) ? postgresIntegrationTests : [];
+  for (const file of postgres) {
+    if (!files.has(file)) throw new Error(`Gate PostgreSQL inexistente: backend/tests/${file}`);
+  }
+  const integration = [...new Set([...collect('test:tenant-boundary'), ...postgres])].sort();
   collect('test:gate'); // O agregado legado também deve referenciar scripts válidos.
 
   if (!integration.includes(tenantBoundary)) {

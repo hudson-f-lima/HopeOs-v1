@@ -6,6 +6,7 @@ import { dirname, join, relative, sep } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { analyzeInventory } from '../scripts/check-test-inventory.mjs';
+import { postgresIntegrationTests } from '../scripts/run-onda05-postgres-gate.mjs';
 
 const cli = fileURLToPath(new URL('../scripts/check-test-inventory.mjs', import.meta.url));
 const tenantBoundary = 'tenant-boundary-gate.test.js';
@@ -115,7 +116,7 @@ test('a suíte local e a integração cobrem os arquivos de teste do backend', (
     .map((file) => relative(testsDir, join(file.parentPath, file.name)).split(sep).join('/'))
     .sort();
   assert.deepEqual([...gate, ...integration].sort(), tests);
-  assert.deepEqual(integration, [tenantBoundary]);
+  assert.deepEqual(integration, [...postgresIntegrationTests, tenantBoundary].sort());
   assert.deepEqual(uncovered, []);
   assert.ok(gate.includes('finance-gate-v1.test.js'));
   assert.ok(gate.includes('product-foundation-gate.test.js'));
