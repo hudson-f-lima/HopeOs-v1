@@ -65,6 +65,17 @@ async function entrar(browser, email) {
     itens_liquidos_centavos: 6000, total_recebido_centavos: 6000
   }]);
 
+  const futuro = dias => { const data = new Date(HOJE + 'T12:00:00Z'); data.setUTCDate(data.getUTCDate() + dias); return data.toISOString().slice(0, 10); };
+  const [usuarioProf] = (await db('app_users')).filter(u => u.email === 'profissional@dev.local');
+  const datasFicha = Array.from({ length: 7 }, (_, i) => ({ id: randomUUID(), empresa_id: empresa.id,
+    profissional_id: ana.id, tipo: 'bloqueio', data_inicio: futuro(10 + i), data_fim: futuro(10 + i),
+    inicio: '09:00', fim: '10:00', motivo: 'Ficha individual ' + i }));
+  const propria = { ...datasFicha[0], id: randomUUID(), data_inicio: futuro(20), data_fim: futuro(20),
+    motivo: 'Autonomia profissional', created_by: usuarioProf.id };
+  const fechamento = { id: randomUUID(), empresa_id: empresa.id, profissional_id: null,
+    tipo: 'fechamento', data_inicio: futuro(25), data_fim: futuro(25), motivo: 'Fechamento da unidade' };
+  await plantar('disponibilidade_excecoes', [...datasFicha, propria, fechamento]);
+
   const browser = await chromium.launch();
   try {
     // ---- 1) Admin: Ficha do Cliente + Ficha Unificada do Colaborador (4 abas) ----
@@ -152,6 +163,45 @@ async function entrar(browser, email) {
     await admin.click('#fichaProfPainel [data-ficha-pf="editar-escala"]');
     await admin.waitForSelector('#modalEscSemanal:not(.hidden)');
     await admin.click('#btnEscSemanalCancelar');
+    assert.ok(await admin.locator('#fichaProfPainel .ficha-escala-excecao').count() >= 9, 'todas as exceções, sem corte em seis');
+    const unidadeSomenteLeitura = admin.locator(`#fichaProfPainel .ficha-escala-excecao[data-excecao-id="${fechamento.id}"]`);
+    assert.match(await unidadeSomenteLeitura.innerText(), /Definido na unidade/);
+    assert.equal(await unidadeSomenteLeitura.locator('button').count(), 0);
+    const marcada = admin.locator(`#fichaProfPainel .ficha-escala-excecao[data-excecao-id="${propria.id}"]`);
+    for (const button of await marcada.locator('button').all()) assert.equal(await button.isDisabled(), true);
+
+    // Abrir a exceção pela ficha funciona mesmo sem a raiz da Gestão no DOM.
+    await admin.evaluate(() => { window.__escConteudo = document.getElementById('escConteudo');
+      window.__escPai = window.__escConteudo.parentElement; window.__escConteudo.remove(); });
+    await admin.click('[data-ficha-pf="nova-excecao"]');
+    await admin.waitForSelector('#modalEscExcecao:not(.hidden)');
+    const intencoes = await admin.locator('#escExcIntencoes [data-esc-intencao]:visible').evaluateAll(ns => ns.map(n => n.dataset.escIntencao));
+    assert.deepEqual(intencoes, ['folga', 'bloqueio']);
+    assert.equal(await admin.locator('#escExcAlvo').inputValue(), ana.id);
+    assert.equal(await admin.locator('#escExcAlvo').isDisabled(), true);
+    await admin.click('[data-esc-intencao="bloqueio"]');
+    await admin.click('#escExcPeriodo [data-atalho="tomorrow"]');
+    await admin.fill('#escExcPeriodos .esc-ini', '21:00');
+    await admin.fill('#escExcPeriodos .esc-fim', '22:00');
+    await admin.fill('#escExcMotivo', 'Criado pela ficha');
+    await admin.click('#btnEscExcSalvar');
+    await admin.waitForSelector('#modalEscExcecao', { state: 'hidden' });
+    await admin.locator('#fichaProfPainel .ficha-escala-excecao', { hasText: 'Criado pela ficha' }).waitFor();
+    await admin.evaluate(async () => { window.__escPai.appendChild(window.__escConteudo);
+      const { carregarEscalas } = await import('/js/ui/escalas.js'); await carregarEscalas(); });
+    await admin.locator('#escConteudo .esc-excecao', { hasText: 'Criado pela ficha' }).waitFor({ state: 'attached' });
+    const nova = admin.locator('#fichaProfPainel .ficha-escala-excecao', { hasText: 'Criado pela ficha' });
+    await nova.locator('[data-ficha-pf="remover-excecao"]').click();
+    await nova.waitFor({ state: 'detached' });
+    assert.equal(await admin.locator('#escConteudo .esc-excecao', { hasText: 'Criado pela ficha' }).count(), 0);
+    const encurtar = admin.locator(`#fichaProfPainel .ficha-escala-excecao[data-excecao-id="${datasFicha[0].id}"]`);
+    await encurtar.locator('[data-ficha-pf="encurtar-excecao"]').click();
+    await admin.waitForSelector('#modalSlot:not(.hidden)');
+    await admin.fill('#slotNovoFim', '09:30');
+    await admin.click('#btnSlotEncurtar');
+    await admin.waitForSelector('#modalSlot', { state: 'hidden' });
+    await admin.waitForFunction(id => document.querySelector(`#fichaProfPainel .ficha-escala-excecao[data-excecao-id="${id}"]`)?.textContent.includes('09:30'), datasFicha[0].id);
+
 
     // Aba Acesso: mostra conta vinculada da Ana e abre permissões individuais
     await admin.click('#fichaProfTabs [data-ficha-tab="acesso"]');
@@ -201,6 +251,15 @@ async function entrar(browser, email) {
     const cspRecep = await recep.evaluate(() => window.__csp);
     assert.deepEqual(cspRecep, []);
     assert.deepEqual(recep.erros, []);
+    const profissional = await entrar(browser, 'profissional@dev.local');
+    await profissional.click('#navGestao');
+    await profissional.click('[data-subtab="profissionais"]');
+    await profissional.locator(`#listProfissionais [data-id="${ana.id}"] button[data-action="ficha-profissional"]`).click();
+    await profissional.click('#fichaProfTabs [data-ficha-tab="escala"]');
+    const propriaNaFicha = profissional.locator(`#fichaProfPainel .ficha-escala-excecao[data-excecao-id="${propria.id}"]`);
+    await propriaNaFicha.waitFor();
+    for (const button of await propriaNaFicha.locator('button').all()) assert.equal(await button.isDisabled(), true);
+    assert.deepEqual(profissional.erros, []);
     console.log('OK fichas-cadastros: Ficha do Cliente (Q5 + 032) + Ficha Colaborador 4 abas (Q6/Q7 + foto + 032), zero CSP/overflow');
   } finally {
     await browser.close();

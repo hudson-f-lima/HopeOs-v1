@@ -547,7 +547,18 @@ test('D30 exceção que cobre dia anterior a hoje (fuso da operação): DELETE e
   const HOJE = '2030-03-13';
   clock.definirRelogio(() => new Date('2030-03-13T02:30:00Z')); // 12/03 23:30 em SP: "hoje" ainda é 12/03
   try {
-    const cria = async body => { const r = await excecao(body); assert.strictEqual(r.status, 201, JSON.stringify(r.data)); return r.data.data.ids[0]; };
+    const cria = async body => {
+      // Fixture histórica: a API agora recusa criar no passado (R01). Preserve a
+      // prova de DELETE/encurtar sobre registros já existentes, sem contornar a API.
+      if (body.dataInicio < new Intl.DateTimeFormat('en-CA', { timeZone: env.APP_TIMEZONE }).format(clock.agora())) {
+        const id = require('crypto').randomUUID();
+        const periodo = body.periodos?.[0] || {};
+        db.disponibilidade_excecoes.push({ id, empresa_id: E, profissional_id: body.profissionalId || null,
+          tipo: body.tipo, data_inicio: body.dataInicio, data_fim: body.dataFim, ...periodo, motivo: body.motivo });
+        return id;
+      }
+      const r = await excecao(body); assert.strictEqual(r.status, 201, JSON.stringify(r.data)); return r.data.data.ids[0];
+    };
     const ontemSP = await cria({ profissionalId: P.a, tipo: 'ausencia', dataInicio: '2030-03-11', dataFim: '2030-03-11', motivo: 'Onda2' });
     const doDia12 = await cria({ profissionalId: P.a, tipo: 'ausencia', dataInicio: '2030-03-12', dataFim: '2030-03-12', motivo: 'Onda2' });
     // Em UTC já é dia 13; no fuso da operação, o dia 12 ainda é hoje: remover é permitido.
@@ -681,6 +692,71 @@ test('D35 status de login: temLogin só para profissional com acesso ativo ao ap
   const r = await request('GET', '/api/disponibilidade');
   const t = Object.fromEntries(r.data.data.profissionais.map(p => [p.id, p.temLogin]));
   assert.deepStrictEqual([t[P.edu], t[P.a], t[P.b], t[P.c]], [true, false, false, false], JSON.stringify(t));
+});
+
+test('F11 dia especial grava desligados como ausência no mesmo lote, respeita autoria e tenant', async () => {
+  const data = '2035-04-01';
+  const antes = db.disponibilidade_excecoes.length;
+  const aplicar = SupabaseRepository.prototype.aplicarLoteDisponibilidade;
+  let chamadas = 0; let payload;
+  SupabaseRepository.prototype.aplicarLoteDisponibilidade = function (p) { chamadas++; payload = p; return aplicar.call(this, p); };
+  try {
+    const body = { data, periodos: [{ inicio: '08:00', fim: '20:00' }], equipe: [
+      { profissionalId: P.a, ativo: false }, { profissionalId: P.b, desligar: true },
+      { profissionalId: P.c, periodos: [{ inicio: '09:00', fim: '12:00' }, { inicio: '14:00', fim: '18:00' }] }
+    ] };
+    const r = await request('POST', '/api/disponibilidade/dia-especial', { body });
+    assert.strictEqual(r.status, 201, JSON.stringify(r.data));
+    assert.strictEqual(chamadas, 1, 'unidade + equipe na mesma transação/lote');
+    assert.deepStrictEqual(payload.excecoes.filter(x => x.tipo === 'ausencia').map(x => x.profissionalId), [P.a, P.b]);
+    assert.strictEqual(payload.excecoes.filter(x => x.profissionalId === P.c).length, 2);
+    assert.strictEqual(db.disponibilidade_excecoes.length - antes, 5);
+    assert.ok(!payload.excecoes.some(x => [P.a, P.b].includes(x.profissionalId) && x.tipo === 'horario'), 'controle negativo: desligar não grava horário');
+    const snapshot = JSON.stringify(db.disponibilidade_excecoes);
+    const foreignId = require('crypto').randomUUID();
+    db.profissionais.push({ id: foreignId, empresa_id: require('crypto').randomUUID(), nome: 'Outro tenant', ativo: true });
+    const fora = await request('POST', '/api/disponibilidade/dia-especial', { body: { ...body, equipe: [{ profissionalId: foreignId, ativo: false }] } });
+    assert.strictEqual(fora.status, 404, 'id de outra empresa ou inexistente não entra no lote');
+    const recep = await request('POST', '/api/disponibilidade/dia-especial', { token: 'h.recep.s', body });
+    assert.strictEqual(recep.status, 403);
+    assert.strictEqual(JSON.stringify(db.disponibilidade_excecoes), snapshot);
+  } finally { SupabaseRepository.prototype.aplicarLoteDisponibilidade = aplicar; }
+
+  for (const tipo of ['ausencia', 'bloqueio']) {
+    const dia = tipo === 'ausencia' ? '2035-04-02' : '2035-04-03';
+    const propria = await excecao({ profissionalId: P.edu, tipo, dataInicio: dia, ...(tipo === 'bloqueio' ? { periodos: [{ inicio: '10:00', fim: '12:00' }] } : {}) }, 'h.edu.s');
+    assert.strictEqual(propria.status, 201, JSON.stringify(propria.data));
+    const snapshot = JSON.stringify(db.disponibilidade_excecoes);
+    for (const equipe of [[{ profissionalId: P.edu, ativo: false }], [{ profissionalId: P.edu, periodos: [{ inicio: '09:00', fim: '18:00' }] }]]) {
+      const r = await request('POST', '/api/disponibilidade/dia-especial', { body: { data: dia, periodos: [{ inicio: '08:00', fim: '20:00' }], equipe } });
+      assert.deepStrictEqual([r.status, code(r)], [403, 'BLOQUEIO_DO_PROFISSIONAL'], 'autoria antes de ausência409, inclusive horário ativo');
+    }
+    assert.strictEqual(JSON.stringify(db.disponibilidade_excecoes), snapshot);
+    const previa = await request('GET', `/api/disponibilidade/previa?data=${dia}`);
+    assert.strictEqual(previa.data.data.profissionais.find(p => p.profissionalId === P.edu).marcadoPeloProfissional, true);
+  }
+});
+
+test('R01 exceções e lotes rejeitam passado com400 pelo APP_TIMEZONE, inclusive modelos/datas avulsas', async () => {
+  clock.definirRelogio(() => new Date('2030-03-13T02:30:00Z')); // hoje SP=12, UTC=13
+  const snapshot = JSON.stringify(db.disponibilidade_excecoes);
+  try {
+    const modelo = await request('POST', '/api/disponibilidade/modelos', { body: { nome: 'Modelo R01', periodos: [{ diaSemana: 1, inicio: '09:00', fim: '18:00' }] } });
+    assert.strictEqual(modelo.status, 201, JSON.stringify(modelo.data));
+    const modeloId = modelo.data.data.id;
+    for (const [path, body] of [
+      ['/api/disponibilidade/excecoes', { profissionalId: P.c, tipo: 'ausencia', dataInicio: '2030-03-11' }],
+      ['/api/disponibilidade/lote', { profissionalIds: [P.c], operacao: { tipo: 'ausencia', dataInicio: '2030-03-11' } }],
+      ['/api/disponibilidade/lote', { profissionalIds: [P.c], operacao: { tipo: 'ausencia', datas: ['2030-03-14', '2030-03-11'] }, simular: true }],
+      ['/api/disponibilidade/lote', { profissionalIds: [P.c], operacao: { modeloId, modo: 'periodo', dataInicio: '2030-03-11', dataFim: '2030-03-14' }, simular: true }]
+    ]) {
+      const r = await request('POST', path, { body });
+      assert.deepStrictEqual([r.status, code(r)], [400, 'DATA_PASSADA'], JSON.stringify(r.data));
+    }
+    assert.strictEqual(JSON.stringify(db.disponibilidade_excecoes), snapshot);
+    const hojeSP = await excecao({ profissionalId: P.c, tipo: 'ausencia', dataInicio: '2030-03-12' });
+    assert.strictEqual(hojeSP.status, 201, 'controle negativo: hoje local permitido embora UTC já seja13');
+  } finally { clock.definirRelogio(); }
 });
 
 (async () => {

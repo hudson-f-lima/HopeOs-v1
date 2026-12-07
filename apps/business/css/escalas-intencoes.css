@@ -66,3 +66,11 @@
 .esc-cal-escolha-txt{font-size:12px;color:var(--text-secondary);}
 .esc-cal-aplicar{margin-left:auto;}
 .esc-lote-alvo{border-bottom:1px solid var(--border);}
+
+/* Edição individual da ficha e períodos de cada pessoa no dia especial. */
+.esc-equipe-horas .esc-periodo{display:flex;gap:6px;align-items:center;flex-wrap:wrap;}
+.esc-equipe-horas input[type="time"]{min-height:44px;min-width:0;flex:1 1 80px;}
+.esc-equipe-horas button,.ficha-escala-excecao button{min-width:44px;min-height:44px;}
+.esc-equipe-horas button:focus-visible,.ficha-escala-excecao button:focus-visible{outline:2px solid var(--md-primary);outline-offset:2px;}
+.esc-equipe-horas button:disabled,.ficha-escala-excecao button:disabled{cursor:not-allowed;}
+.ficha-escala-excecao{margin-top:8px;overflow-wrap:anywhere;}

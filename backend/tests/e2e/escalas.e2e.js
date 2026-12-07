@@ -91,17 +91,24 @@ async function fecharModal(pg) {
   await escolherDia(a, '#escExcDiaCal', D);
   await umPeriodo(a, '08:00', '18:00');
   await a.waitForSelector(`#escExcEquipe [data-equipe-prof="${PROF_ANA}"]`);
-  // Interruptor da equipe: horas só com ele ligado; desligar tira a pessoa do envio; teclado (Espaço) funciona.
+  // Interruptor bidirecional: desligar registra folga; teclado e períodos múltiplos mantêm a edição local.
   const linhaB = `#escExcEquipe [data-equipe-prof="${PROF_BRUNO}"]`;
+  await a.uncheck(`${linhaB} [data-equipe-marcar]`);
   const horasAntes = await a.locator(`${linhaB} .esc-ini`).count();
   await a.focus(`${linhaB} [data-equipe-marcar]`); await a.keyboard.press('Space');
   await a.waitForSelector(`${linhaB} .esc-ini`);
   const horasLigado = await a.locator(`${linhaB} .esc-ini`).count();
+  await a.click(`${linhaB} [data-equipe-mais]`);
+  confere('equipe aceita dois períodos e preserva o primeiro', await a.locator(`${linhaB} .esc-periodo`).count() === 2
+    && Boolean(await a.locator(`${linhaB} .esc-ini`).first().inputValue()));
+  await a.locator(`${linhaB} [data-equipe-tirar]`).last().click();
+  confere('equipe mantém pelo menos um período ao remover', await a.locator(`${linhaB} .esc-periodo`).count() === 1
+    && await a.locator(`${linhaB} [data-equipe-tirar]`).isDisabled());
   await a.uncheck(`${linhaB} [data-equipe-marcar]`);
   const horasDesligado = await a.locator(`${linhaB} .esc-ini`).count();
   confere('equipe: horas só com o interruptor ligado (teclado liga)', horasAntes === 0 && horasLigado > 0 && horasDesligado === 0
     && await a.getAttribute(`${linhaB} [data-equipe-marcar]`, 'role') === 'switch', JSON.stringify({ horasAntes, horasLigado, horasDesligado }));
-  confere('prévia ao vivo mostra quem atende', /profissional\(is\) já atendem|ninguém trabalha|nenhum profissional/.test(await a.textContent('#escExcPrevia')), (await a.textContent('#escExcPrevia')).trim());
+  confere('prévia ao vivo mostra quem atende', /profissional\(is\) (?:já )?atendem|ninguém trabalha|nenhum profissional/.test(await a.textContent('#escExcPrevia')), (await a.textContent('#escExcPrevia')).trim());
   await a.check(`#escExcEquipe [data-equipe-prof="${PROF_ANA}"] [data-equipe-marcar]`);
   await a.waitForSelector(`#escExcEquipe [data-equipe-prof="${PROF_ANA}"] .esc-ini`);
   await a.fill(`#escExcEquipe [data-equipe-prof="${PROF_ANA}"] .esc-ini`, '14:00'); await a.fill(`#escExcEquipe [data-equipe-prof="${PROF_ANA}"] .esc-fim`, '18:00');
@@ -116,11 +123,12 @@ async function fecharModal(pg) {
   confere('dia especial com ponto "special"', await a.getAttribute(`#escCal [data-dia="${D}"]:not(.fora)`, 'data-dot') === 'special');
   const celulas = await a.$$eval('#escCal .hcal-dia', ns => ({ umPonto: ns.every(n => n.querySelectorAll('.hcal-dot').length === 1), simbolos: ns.some(n => /[✕★⚠–]/.test(n.textContent)), alturas: ns.map(n => n.getBoundingClientRect().height) }));
   confere('célula limpa: 1 ponto no máximo, sem ✕★⚠, toque ≥ 44px', celulas.umPonto && !celulas.simbolos && celulas.alturas.every(h => h >= 44), JSON.stringify({ ...celulas, alturas: Math.min(...celulas.alturas) }));
-  confere('datas especiais listadas na tela', await a.locator('.esc-excecao').count() === 2, String(await a.locator('.esc-excecao').count()));
+  confere('datas especiais listadas na tela', await a.locator('.esc-excecao').count() === 3, String(await a.locator('.esc-excecao').count()));
   const ana = (await slots(a, PROF_ANA, D)).slots.map(s => s.horario);
   const bruno = (await slots(a, PROF_BRUNO, D)).slots.map(s => s.horario);
   confere('Ana só no horário excepcional (14–18)', ana.includes('14:00') && !ana.includes('09:00') && !ana.some(h => h > '17:15'), ana.join(','));
-  confere('Bruno segue a escala dele (09–13) dentro da unidade', bruno.includes('09:00') && !bruno.includes('14:00'), bruno.join(','));
+  confere('interruptor desligado grava ausência e não oferece Bruno', bruno.length === 0
+    && (await db('disponibilidade_excecoes')).some(e => e.profissional_id === PROF_BRUNO && e.data_inicio === D && e.tipo === 'ausencia'), bruno.join(','));
   const outro = (await slots(a, PROF_ANA, add(D, 7))).slots.map(s => s.horario);
   confere('na semana seguinte a regra recorrente volta', outro.includes('09:00') && !outro.includes('14:00'), outro.join(','));
 
@@ -134,7 +142,7 @@ async function fecharModal(pg) {
   await escolherPeriodo(a, '#escExcPeriodo', D, D);
   await a.click('#btnEscExcSalvar'); await a.waitForSelector('#escExcErro:not(.hidden) .esc-conflitos');
   confere('conflito mostrado com o agendamento afetado', /15:00/.test(await a.textContent('#escExcErro')));
-  confere('nada gravado sem decisão', !(await db('disponibilidade_excecoes')).some(e => e.tipo === 'ausencia'));
+  confere('nada gravado sem decisão', !(await db('disponibilidade_excecoes')).some(e => e.tipo === 'ausencia' && e.profissional_id === PROF_ANA));
   await a.click('#btnEscManter'); await a.waitForSelector('#modalEscExcecao', { state: 'hidden' });
   confere('mantido e registrado; o agendamento continua', (await db('disponibilidade_excecoes')).some(e => e.tipo === 'ausencia') && (await db('agendamentos')).find(x => x.id === ag.id).status === 'agendado'
     && (await db('disponibilidade_eventos')).some(e => (e.decisoes || []).some(d => d.decisao === 'manter')));
@@ -201,7 +209,7 @@ async function fecharModal(pg) {
   const anaHoras = await a.$$eval(`#escExcEquipe [data-equipe-prof="${PROF_ANA}"] .esc-periodo input`, ns => ns.map(n => n.value));
   const brunoCaixa = a.locator(`#escExcEquipe [data-equipe-prof="${PROF_BRUNO}"] [data-equipe-marcar]`);
   confere('cópia de sábado marca quem trabalha no sábado', anaMarcada && anaHoras.length >= 2 && anaHoras.every(Boolean), JSON.stringify(anaHoras));
-  confere('cópia de sábado preserva a folga do Bruno', !(await brunoCaixa.isChecked()) && await brunoCaixa.isDisabled() && /Preservado\(s\) por folga ou férias: Bruno/.test(nota)
+  confere('cópia de sábado preserva a folga do Bruno', !(await brunoCaixa.isChecked()) && /Remova-a individualmente/.test(await a.textContent(`#escExcEquipe [data-equipe-prof="${PROF_BRUNO}"]`)) && /Preservado\(s\) por folga ou férias: Bruno/.test(nota)
     && /fica preservada/.test(await a.textContent(`#escExcEquipe [data-equipe-prof="${PROF_BRUNO}"]`)), nota);
   const antes = (await db('disponibilidade_excecoes')).filter(e => e.data_inicio === X).length;
   await fecharModal(a);
@@ -286,6 +294,14 @@ async function fecharModal(pg) {
     const linha = q.locator('.esc-excecao', { hasText: 'Médico' });
     const texto = (await linha.innerText()).replace(/\s+/g, ' ');
     confere(`${email}: bloqueio da Ana marcado pelo profissional e sem "Remover"`, /marcado pelo profissional/.test(texto) && await linha.locator('[data-esc-remover]').count() === 0, texto);
+    if (email === 'admin@dev.local') {
+      await abrirModal(q); await q.click('[data-esc-intencao="abrir"]');
+      await escolherDia(q, '#escExcDiaCal', amanha2);
+      const linhaPropria = q.locator(`#escExcEquipe [data-equipe-prof="${PROF_ANA}"]`);
+      await linhaPropria.getByText('Marcado pelo profissional (preservado)', { exact: true }).waitFor();
+      confere('autonomia própria desabilita interruptor com selo explícito', await linhaPropria.locator('[data-equipe-marcar]').isDisabled());
+      await fecharModal(q);
+    }
     console.log(email, 'erros:', JSON.stringify(q.erros));
     if (q.erros.length) falhas.push(`${email} com erros`);
     await q.close();

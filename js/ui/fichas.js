@@ -13,7 +13,7 @@ import {
   submitCadastro,
   waLink
 } from '../utils.js';
-import { abrirEscalaDoProfissional } from './escalas.js';
+import { abrirEscalaDoProfissional, abrirExcecao, acoesExcecao, removerExcecao, encurtarExcecao } from './escalas.js';
 import { abrirPermissoesDaPessoa } from './permissoes.js';
 
 const MODELO_COMISSAO_LABEL = {
@@ -629,6 +629,8 @@ function renderFichaProfServicos(prof) {
     </section>`;
 }
 
+let fichaProfExcecoes = [];
+
 async function carregarFichaProfEscala(prof, seq) {
   const painel = document.getElementById('fichaProfPainel');
   if (!painel) return;
@@ -651,16 +653,28 @@ async function carregarFichaProfEscala(prof, seq) {
       : aceite.situacao === 'aceita' ? `Aceita pelo colaborador em ${dataBR(aceite.aceitaEm)}`
       : aceite.situacao === 'pendente' ? 'Aguardando aceite do colaborador'
       : 'Escala anterior ao registro: salve novamente para pedir aceite';
-    const excecoes = (dados.excecoes || []).filter(e => e.profissionalId === prof.id).slice(0, 6);
+    const excecoes = (dados.excecoes || []).filter(e => e.profissionalId === prof.id || e.profissionalId == null);
+    fichaProfExcecoes = excecoes;
     const podeEditarEscala = sessionPode('escala:editar');
+    const podeNovaExcecao = sessionPode('escala:bloquear') && (sessionPode('escala:bloquear', true) || ehProprioProfissional(prof.id));
 
     const excHtml = excecoes.length
       ? excecoes.map(e => {
         const datas = e.dataInicio === e.dataFim ? dataBR(e.dataInicio) : `${dataBR(e.dataInicio)} a ${dataBR(e.dataFim)}`;
         const horas = e.inicio ? ` · ${e.inicio}–${e.fim}` : '';
-        return `<div class="ficha-item-card">
+        const unidade = e.profissionalId == null;
+        const acoes = acoesExcecao(e);
+        const encurtavel = e.tipo === 'bloqueio' || (e.tipo === 'ausencia' && e.dataFim > e.dataInicio);
+        return `<div class="ficha-item-card ficha-escala-excecao" data-excecao-id="${escapeHtml(e.id)}">
           <b>${escapeHtml(datas)}${escapeHtml(horas)}</b>
           <span class="body-sm text-tertiary">${escapeHtml(TIPO_EXCECAO[e.tipo] || e.tipo)}${e.motivo ? ' · ' + escapeHtml(e.motivo) : ''}</span>
+          ${unidade ? '<span class="ficha-badge">Definido na unidade</span>' : `
+            ${e.marcadoPeloProfissional ? '<span class="ficha-badge">Marcado pelo profissional</span>' : ''}
+            ${acoes.motivo ? `<span class="body-sm">${escapeHtml(acoes.motivo)}</span>` : ''}
+            ${acoes.exibir ? `<div class="ficha-acoes">
+              ${encurtavel ? `<button type="button" class="btn btn-secondary ficha-acao-btn" data-ficha-pf="encurtar-excecao" data-excecao-id="${escapeHtml(e.id)}"${acoes.encurtar && !e.marcadoPeloProfissional ? '' : ' disabled'}>Encurtar</button>` : ''}
+              <button type="button" class="btn btn-secondary ficha-acao-btn" data-ficha-pf="remover-excecao" data-excecao-id="${escapeHtml(e.id)}"${acoes.remover && !e.marcadoPeloProfissional ? '' : ' disabled'}>Remover</button>
+            </div>` : ''}`}
         </div>`;
       }).join('')
       : '<p class="body-sm text-tertiary">Nenhuma ausência, bloqueio ou data especial futura.</p>';
@@ -679,6 +693,7 @@ async function carregarFichaProfEscala(prof, seq) {
       </section>
       <section class="ficha-secao">
         <h3>Datas especiais e bloqueios</h3>
+        ${podeNovaExcecao ? '<button type="button" class="btn btn-primary ficha-acao-btn" data-ficha-pf="nova-excecao">+ Nova exceção</button>' : ''}
         ${excHtml}
       </section>`;
   } catch (err) {
@@ -916,6 +931,7 @@ export function initFichas(opts = {}) {
   document.getElementById('fichaProfPainel')?.addEventListener('click', (ev) => {
     const btn = ev.target.closest('[data-ficha-pf]');
     if (!btn || !fichaProfAtualId) return;
+    if (btn.disabled) return;
     const acao = btn.dataset.fichaPf;
     if (acao === 'escolher-foto') {
       document.getElementById('fpFotoInput')?.click();
@@ -924,6 +940,14 @@ export function initFichas(opts = {}) {
     } else if (acao === 'editar-servicos') {
       const prof = (state.catalog.profissionais || []).find(p => p.id === fichaProfAtualId);
       if (prof && callbacks.editarVinculos) callbacks.editarVinculos(prof);
+    } else if (acao === 'nova-excecao') {
+      abrirExcecao({ profissionalId: fichaProfAtualId });
+    } else if (acao === 'remover-excecao' || acao === 'encurtar-excecao') {
+      const excecao = fichaProfExcecoes.find(e => e.id === btn.dataset.excecaoId && e.profissionalId === fichaProfAtualId);
+      if (excecao) {
+        if (acao === 'remover-excecao') removerExcecao(excecao);
+        else encurtarExcecao(excecao);
+      }
     } else if (acao === 'editar-escala') {
       abrirEscalaDoProfissional(fichaProfAtualId);
     } else if (acao === 'editar-permissoes') {
