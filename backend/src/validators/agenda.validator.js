@@ -86,7 +86,7 @@ function validateReagendamentoPayload(body) {
 }
 
 function validateSlotsQuery(query) {
-  const { data, profissionalId, servicoId, duracaoMin } = query || {};
+  const { data, profissionalId, servicoId, duracaoMin, ordenar } = query || {};
   if (!data || !/^\d{4}-\d{2}-\d{2}$/.test(String(data)) || Number.isNaN(Date.parse(`${data}T00:00:00Z`))) {
     throw createAppError('DATE_REQUIRED', 'data obrigatória no formato YYYY-MM-DD.', 422);
   }
@@ -96,7 +96,8 @@ function validateSlotsQuery(query) {
   if (dur !== undefined && (!Number.isInteger(dur) || dur < 5 || dur > 480)) {
     throw createAppError('INVALID_DURATION', 'duracaoMin deve ser inteiro entre 5 e 480.', 422);
   }
-  return { data: String(data), profissionalId: validateUUID(profissionalId, 'profissionalId'), servicoId: validateUUID(servicoId, 'servicoId'), duracaoMin: dur };
+  if (ordenar !== undefined && ordenar !== 'tetris') throw createAppError('INVALID_SORT', 'ordenar aceita somente tetris.', 422);
+  return { data: String(data), profissionalId: validateUUID(profissionalId, 'profissionalId'), servicoId: validateUUID(servicoId, 'servicoId'), duracaoMin: dur, ...(ordenar ? { ordenar } : {}) };
 }
 
 module.exports = { TRANSICOES, STATUS_TRANSITIONS, STATUS_FINAIS, assertTransicaoStatus, validateSlotsQuery, validateCreateAgendamentoPayload, validateStatusChangePayload, validateReagendamentoPayload };

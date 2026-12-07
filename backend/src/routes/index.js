@@ -28,7 +28,7 @@ const {
   validateCreateListaEsperaPayload,
   validateUpdateListaEsperaPayload
 } = require('../validators/cadastros.validator');
-const { buildSlotsDoDia, resolveDuracaoMin, agoraNoFuso, aplicarPolitica } = require('../engines/SlotEngine');
+const { buildSlotsDoDia, resolveDuracaoMin, agoraNoFuso, aplicarPolitica, ordenarPorRecomendacao } = require('../engines/SlotEngine');
 const { disponibilidadeDoDia, cabe } = require('../engines/DisponibilidadeEngine');
 const { timeToMinutes } = require('../engines/ScheduleEngine');
 const { compativeis: esperaCompativel } = require('../engines/ListaEsperaEngine');
@@ -737,7 +737,9 @@ router.get('/agenda/slots', authorize('agenda:ver'), async (req, res, next) => {
       gradePorDuracao: true
     });
     // Política de sugestão (D-054): marca `sugerido` dentro da grade; "Ver todos" mostra a grade inteira.
-    res.json({ ok: true, data: { ...result, slots: aplicarPolitica(result.slots, result.politica, 'recepcao'), profissionalId: profissional.id, servicoId: servico.id } });
+    const slots = aplicarPolitica(result.slots, result.politica, 'recepcao');
+    const ordenados = query.ordenar === 'tetris' ? ordenarPorRecomendacao(slots) : slots;
+    res.json({ ok: true, data: { ...result, slots: ordenados, profissionalId: profissional.id, servicoId: servico.id } });
   } catch (err) { next(err); }
 });
 
