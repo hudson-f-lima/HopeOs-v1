@@ -149,10 +149,28 @@ async function getOrder(tx, empresaId, orderId, unidadeId = null) {
   if (tx.state) {
     row = (tx.state.comandos || []).find(c => c.id === orderId && c.empresa_id === empresaId) || null;
   } else {
-    const { rows } = await tx.client.query(
-      'select * from public.comandos where empresa_id=$1 and id=$2',
-      [empresaId, orderId]
-    );
+    // D-013: a comanda fechada é imutável desde a 009. Os lançamentos da
+    // Onda 05 vivem nos ledgers e nas gorjetas append-only da 038/041.
+    const { rows } = await tx.client.query(`
+      select c.*,
+        coalesce(t.tips_total, c.tips_total_cents)::text as tips_total_cents,
+        coalesce(w.cashback_total, c.cashback_generated_cents)::text as cashback_generated_cents,
+        coalesce(w.delta_total, c.balance_delta_cents)::text as balance_delta_cents,
+        (c.total_recebido_centavos + coalesce(w.delta_total, c.balance_delta_cents)
+          + coalesce(w.wallet_debits, 0))::text as received_amount_cents
+      from public.comandos c
+      left join lateral (
+        select sum(amount_cents) as tips_total from public.order_tips
+        where empresa_id=c.empresa_id and order_id=c.id
+      ) t on true
+      left join lateral (
+        select sum(amount_cents) filter (where tx_type='off_peak_cashback') as cashback_total,
+          sum(amount_cents) filter (where tx_type in ('overpayment_credit','checkout_fiado')) as delta_total,
+          sum(amount_cents) filter (where tx_type='debit') as wallet_debits
+        from public.client_wallet_ledger where empresa_id=c.empresa_id and order_id=c.id
+      ) w on true
+      where c.empresa_id=$1 and c.id=$2`,
+    [empresaId, orderId]);
     row = rows[0] || null;
   }
   if (!row) return null;
@@ -180,19 +198,16 @@ async function updateOrderOnda05Fields(tx, empresaId, orderId, patch) {
     return order;
   }
   const allowed = ['tips_total_cents', 'received_amount_cents', 'balance_delta_cents', 'cashback_generated_cents'];
-  const cols = [];
-  const vals = [empresaId, orderId];
-  for (const [k, v] of Object.entries(patch)) {
-    if (!allowed.includes(k)) continue;
-    vals.push(String(v));
-    cols.push(`${k}=$${vals.length}`);
+  const order = await getOrder(tx, empresaId, orderId);
+  if (!order) throw createAppError('ORDER_NOT_FOUND', 'Comanda não encontrada.', 404);
+  // Cada escritor persiste seu lançamento antes de chamar este método. Conferir
+  // a projeção detecta divergência e reverte a transação inteira sem editar o ledger.
+  for (const field of allowed) {
+    if (Object.hasOwn(patch, field) && String(patch[field]) !== String(order[field])) {
+      throw createAppError('ONDA05_PROJECTION_MISMATCH', 'Lançamentos financeiros divergentes da comanda.', 409);
+    }
   }
-  if (!cols.length) return getOrder(tx, empresaId, orderId);
-  const { rows } = await tx.client.query(
-    `update public.comandos set ${cols.join(', ')} where empresa_id=$1 and id=$2 returning *`,
-    vals
-  );
-  return rows[0];
+  return order;
 }
 
 async function insertOrderTip(tx, scope, tip) {
