@@ -155,6 +155,47 @@ function computeSlots({ janela, ocupados, duracaoMin, passoMin, minUtilMin, inic
   return slots.map(({ inicioMin, ...s }) => s);
 }
 
+function calcularAdjacencyScore(slot, contextoTurno = {}) {
+  const horarioValido = valor => typeof valor === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$|^24:00$/.test(valor);
+  if (!horarioValido(slot?.horario) || !horarioValido(slot?.fim)) return 50;
+  const inicioSlot = timeToMinutes(slot.horario);
+  const fimSlot = timeToMinutes(slot.fim);
+  const inicioTurno = Number(contextoTurno.inicio);
+  const fimTurno = Number(contextoTurno.fim);
+  if (![inicioSlot, fimSlot, inicioTurno, fimTurno].every(Number.isFinite) || fimSlot <= inicioSlot || inicioSlot < inicioTurno || fimSlot > fimTurno) return 50;
+  const noEscopo = agendamento => {
+    if (contextoTurno.empresa_id && agendamento.empresa_id !== contextoTurno.empresa_id) return false;
+    if (contextoTurno.unidade_id && agendamento.unidade_id !== contextoTurno.unidade_id) return false;
+    if (contextoTurno.profissional_id && (agendamento.profissional_id ?? agendamento.profissionalId) !== contextoTurno.profissional_id) return false;
+    return true;
+  };
+  const colado = (contextoTurno.agendamentos || []).filter(agendamento =>
+    noEscopo(agendamento) && agendamento.data === contextoTurno.data && !INACTIVE_STATUSES.includes(agendamento.status)
+  ).some(agendamento => {
+    const inicio = timeToMinutes(agendamento.horario);
+    const duracao = Number(agendamento.duracao_min ?? agendamento.duracaoMin ?? 30);
+    const buffer = Number(contextoTurno.bufferMin) || 0;
+    const fimAtendimento = inicio + duracao;
+    return horarioValido(agendamento.horario) && duracao > 0 && inicio >= inicioTurno && fimAtendimento <= fimTurno
+      && (fimAtendimento + buffer === inicioSlot || fimSlot + buffer === inicio);
+  });
+  if (colado) return 100;
+  if (inicioSlot === inicioTurno || fimSlot === fimTurno) return 80;
+  const menorServico = Number(contextoTurno.minUtilMin);
+  if (Number.isFinite(menorServico) && menorServico > 0) {
+    const antes = Number(slot.buracoAntesMin);
+    const depois = Number(slot.buracoDepoisMin);
+    if ((antes > 0 && antes < menorServico) || (depois > 0 && depois < menorServico)) return 20;
+  }
+  return 50;
+}
+
+function ordenarPorRecomendacao(slots) {
+  return (slots || []).map((slot, indice) => ({ slot, indice }))
+    .sort((a, b) => b.slot.adjacency_score - a.slot.adjacency_score || a.indice - b.indice)
+    .map(({ slot }) => slot);
+}
+
 // Política de sugestão (D-054, migration 025). Regras explicáveis, nada reservado:
 //   null          recepção vê primeiro os encaixes ideais; o link mostra toda a grade (D-069/D-079)
 //   'flexivel'    todo horário livre
@@ -179,7 +220,7 @@ function politicaDe(empresa) {
 function oferecidos(slots, politica, canal) {
   const regra = politica || (canal === 'online' ? 'flexivel' : 'compacta');
   if (regra === 'flexivel') return slots;
-  const ideais = slots.filter(s => s.recomendado);
+  const ideais = slots.filter(s => s.recomendado_politica ?? s.recomendado);
   if (regra === 'compacta') return ideais;
   const semSobra = slots.filter(s => s.desperdicioMin === 0);
   return semSobra.length ? semSobra : ideais;
@@ -239,7 +280,22 @@ function buildSlotsDoDia({ data, profissional, empresa, servico, servicosAtivos,
   const minUtilMin = duracoes.length ? Math.min(...duracoes) : passoMin;
 
   const bufferMin = Number(empresa && empresa.buffer_min) || 0;
-  const ocupados = [...intervalosOcupados(agendamentos, profissional.id, data, bufferMin), ...dia.bloqueios];
+  const empresaId = empresa?.id || profissional?.empresa_id;
+  const unidadeId = profissional?.unidade_id ?? empresa?.unidade_id;
+  const agendamentosDoEscopo = (agendamentos || []).filter(agendamento =>
+    (!empresaId || agendamento.empresa_id === empresaId) &&
+    (!unidadeId || agendamento.unidade_id === unidadeId)
+  );
+  const duracoesDaUnidade = (servicosAtivos || [])
+    .filter(s => s.ativo !== false && (!empresaId || !s.empresa_id || s.empresa_id === empresaId)
+      && (!unidadeId || !s.unidade_id || s.unidade_id === unidadeId))
+    .map(s => resolveDuracaoMin({ servico: s, profissional }))
+    .filter(d => d > 0);
+  const menorServicoDaUnidade = duracoesDaUnidade.length ? Math.min(...duracoesDaUnidade) : null;
+  // Leituras legadas já chegam filtradas pelo repositório. Sem tenant na linha,
+  // preserve o bloqueio conservador; outra empresa explícita fica fora do cálculo.
+  const agendaDaEmpresa = (agendamentos || []).filter(a => !empresaId || !a.empresa_id || a.empresa_id === empresaId);
+  const ocupados = [...intervalosOcupados(agendaDaEmpresa, profissional.id, data, bufferMin), ...dia.bloqueios];
   // Cada período do dia é uma janela; a grade parte do início de cada período.
   const slots = dia.periodos.flatMap(p => computeSlots({
     janela: { inicio: p.start, fim: p.end },
@@ -250,7 +306,16 @@ function buildSlotsDoDia({ data, profissional, empresa, servico, servicosAtivos,
     passoMin,
     minUtilMin,
     inicioMinimoMin: agora && data === agora.data ? agora.minuto : undefined
-  }));
+  })).map(slot => {
+    const periodo = dia.periodos.find(p => slot.horario >= minutesToTime(p.start) && slot.horario < minutesToTime(p.end));
+    const score = calcularAdjacencyScore(slot, {
+      inicio: periodo?.start, fim: periodo?.end, minUtilMin: menorServicoDaUnidade, agendamentos: agendamentosDoEscopo, data, bufferMin,
+      empresa_id: empresaId,
+      unidade_id: unidadeId,
+      profissional_id: profissional?.id
+    });
+    return { ...slot, recomendado_politica: slot.recomendado, adjacency_score: score, recomendado: score >= 80 };
+  });
   const politica = politicaDe(empresa);
   return { ...base, minUtilMin, bufferMin, politica, politicaTexto: POLITICA_TEXTO[politica || 'padrao'], slots };
 }
@@ -263,6 +328,8 @@ module.exports = {
   janelasLivres,
   intervalosOcupados,
   computeSlots,
+  calcularAdjacencyScore,
+  ordenarPorRecomendacao,
   agoraNoFuso,
   periodosDoDia,
   buildSlotsDoDia,
