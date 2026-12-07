@@ -20,6 +20,9 @@ const HORA = /^([01]\d|2[0-3]):[0-5]\d$/;
 const invalido = (field, msg) => createAppError('INVALID_FIELD', msg, 422, { field });
 const hoje = () => agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data;
 const hhmm = t => String(t).slice(0, 5);
+const exigirDataAtualOuFutura = data => {
+  if (data < hoje()) throw createAppError('DATA_PASSADA', 'A data inicial precisa ser hoje ou depois.', 400, { field: 'dataInicio' });
+};
 
 function dataValida(v, field) {
   const s = String(v || '');
@@ -238,7 +241,7 @@ router.get('/disponibilidade/grade', authorize('escala:ver'), async (req, res, n
 const cobreData = (e, data) => String(e.data_inicio).slice(0, 10) <= data && data <= String(e.data_fim).slice(0, 10);
 const comAberturaDaUnidade = (excecoes, data, periodos) => [...excecoes,
   ...periodos.map(x => ({ profissional_id: null, tipo: 'horario', data_inicio: data, data_fim: data, inicio: x.inicio, fim: x.fim }))];
-function impactoDoDia({ data, disp, profissionais, excecoes = disp.excecoes }) {
+function impactoDoDia({ data, disp, profissionais, excecoes = disp.excecoes, autores = new Map() }) {
   const equipe = profissionais.map(p => {
     const d = disponibilidadeDoDia({ data, semanal: disp.semanal, excecoes, profissional: p });
     const ausencia = disp.excecoes.find(e => e.profissional_id === p.id && e.tipo === 'ausencia' && cobreData(e, data));
@@ -246,6 +249,7 @@ function impactoDoDia({ data, disp, profissionais, excecoes = disp.excecoes }) {
       .map(r => ({ inicio: hhmm(r.inicio), fim: hhmm(r.fim) })).sort((a, b) => a.inicio.localeCompare(b.inicio));
     return {
       profissionalId: p.id, nome: p.nome, codigo: d.codigo, atende: d.codigo === 'OK', periodos: d.periodos.map(x => ({ inicio: HHMM(x.start), fim: HHMM(x.end) })),
+      marcadoPeloProfissional: disp.excecoes.some(e => e.profissional_id === p.id && cobreData(e, data) && marcadoPeloProfissional(e, autores)),
       ausente: Boolean(ausencia), motivoAusencia: ausencia ? ausencia.motivo || null : null, escalaPublicada: Boolean(p.escala_publicada_em), sabado
     };
   }).sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
@@ -265,7 +269,7 @@ router.get('/disponibilidade/previa', authorize('escala:ver'), async (req, res, 
     const repo = new SupabaseRepository(req.auth.empresa_id);
     const [disp, profissionais] = await Promise.all([carregar(repo), repo.list('profissionais', { empresa_id: repo.empresaId })]);
     const visiveis = profissionais.filter(p => p.ativo !== false && (!req.authz.own || p.id === req.authz.profissionalId));
-    res.json({ ok: true, data: impactoDoDia({ data, disp, profissionais: visiveis, excecoes: comAberturaDaUnidade(disp.excecoes, data, periodos) }) });
+    res.json({ ok: true, data: impactoDoDia({ data, disp, profissionais: visiveis, autores: await autoresProfissionais(repo.empresaId), excecoes: comAberturaDaUnidade(disp.excecoes, data, periodos) }) });
   } catch (err) { next(err); }
 });
 
@@ -285,17 +289,25 @@ router.post('/disponibilidade/dia-especial', authorize('unidade:horario'), async
     if (!Array.isArray(lista) || lista.length > 100) throw invalido('equipe', 'equipe deve ser uma lista (até 100).');
     const equipe = lista.map((x, i) => {
       if (!x || typeof x !== 'object' || typeof x.profissionalId !== 'string' || !UUID.test(x.profissionalId)) throw invalido('equipe', `Profissional ${i + 1} inválido.`);
-      const ps = periodosValidos(x.periodos, { comDia: false });
-      if (!ps.length) throw invalido('equipe', `Profissional ${i + 1}: informe o horário.`);
-      return { profissionalId: x.profissionalId, periodos: ps };
+      const desligar = x.ativo === false || x.desligar === true;
+      const ps = desligar ? [] : periodosValidos(x.periodos, { comDia: false });
+      if (!desligar && !ps.length) throw invalido('equipe', `Profissional ${i + 1}: informe o horário.`);
+      return { profissionalId: x.profissionalId, periodos: ps, desligar };
     });
     if (new Set(equipe.map(x => x.profissionalId)).size !== equipe.length) throw invalido('equipe', 'Profissional repetido na equipe.');
-    if (equipe.length) exigirTambem(req, 'escala:editar');
+    if (equipe.some(x => !x.desligar)) exigirTambem(req, 'escala:editar');
+    if (equipe.some(x => x.desligar)) exigirTambem(req, 'escala:bloquear');
+    equipe.forEach(x => assertOwn(req, x.profissionalId));
     const repo = new SupabaseRepository(req.auth.empresa_id);
     const [disp, profissionais] = await Promise.all([carregar(repo), repo.list('profissionais', { empresa_id: repo.empresaId })]);
     const porId = new Map(profissionais.filter(p => p.ativo !== false).map(p => [p.id, p]));
     const fora = equipe.filter(x => !porId.has(x.profissionalId));
     if (fora.length) throw createAppError('PROFESSIONAL_NOT_FOUND', 'Profissional não encontrado ou inativo nesta empresa.', 404);
+    const autores = await autoresProfissionais(repo.empresaId);
+    if (equipe.some(x => disp.excecoes.some(e => e.profissional_id === x.profissionalId && cobreData(e, data)
+      && marcadoPeloProfissional(e, autores) && req.auth.profissional_id !== e.profissional_id))) {
+      throw createAppError('BLOQUEIO_DO_PROFISSIONAL', 'A marcação do profissional é preservada; somente ele pode alterá-la.', 403);
+    }
     const ausentes = equipe.filter(x => disp.excecoes.some(e => e.profissional_id === x.profissionalId && e.tipo === 'ausencia' && cobreData(e, data)));
     if (ausentes.length) {
       throw createAppError('PROFISSIONAL_AUSENTE', 'Há profissional com folga ou férias nesta data: a ausência é preservada. Tire-o da equipe.', 409,
@@ -303,7 +315,9 @@ router.post('/disponibilidade/dia-especial', authorize('unidade:horario'), async
     }
     const excecoes = [
       ...periodos.map(x => ({ profissionalId: null, tipo: 'horario', dataInicio: data, dataFim: data, inicio: x.inicio, fim: x.fim, motivo })),
-      ...equipe.flatMap(m => m.periodos.map(x => ({ profissionalId: m.profissionalId, tipo: 'horario', dataInicio: data, dataFim: data, inicio: x.inicio, fim: x.fim, motivo })))
+      ...equipe.flatMap(m => m.desligar
+        ? [{ profissionalId: m.profissionalId, tipo: 'ausencia', dataInicio: data, dataFim: data, motivo }]
+        : m.periodos.map(x => ({ profissionalId: m.profissionalId, tipo: 'horario', dataInicio: data, dataFim: data, inicio: x.inicio, fim: x.fim, motivo })))
     ];
     const depois = { semanal: disp.semanal, excecoes: [...disp.excecoes, ...excecoes.map(x => ({ profissional_id: x.profissionalId, tipo: x.tipo, data_inicio: x.dataInicio, data_fim: x.dataFim, inicio: x.inicio, fim: x.fim, motivo }))] };
     const alvo = { antes: disp, depois, profissionalIds: null, de: data, ate: data };
@@ -423,6 +437,7 @@ router.post('/disponibilidade/excecoes', authorizePor(req => permissaoDaExcecao(
     const tipos = profissionalId ? ['horario', 'ausencia', 'bloqueio'] : ['horario', 'fechamento'];
     if (!tipos.includes(b.tipo)) throw invalido('tipo', `tipo deve ser ${tipos.join(', ')}.`);
     const dataInicio = dataValida(b.dataInicio, 'dataInicio');
+    exigirDataAtualOuFutura(dataInicio);
     const dataFim = dataValida(b.dataFim || b.dataInicio, 'dataFim');
     if (dataFim < dataInicio) throw invalido('dataFim', 'dataFim antes de dataInicio.');
     if ((Date.parse(dataFim) - Date.parse(dataInicio)) / 864e5 > 366) throw invalido('dataFim', 'Intervalo de no máximo 1 ano.');
@@ -747,7 +762,7 @@ router.post('/disponibilidade/lote', authorize('escala:lote'), async (req, res, 
       if (op.modo === 'semanal') { tipo = 'semanal'; periodos = conteudo; descricao = `Modelo "${m.nome}" como semana padrão`; }
       else if (op.modo === 'periodo') {
         tipo = 'horario';
-        dataInicio = dataValida(op.dataInicio, 'dataInicio'); dataFim = dataValida(op.dataFim || op.dataInicio, 'dataFim');
+        dataInicio = dataValida(op.dataInicio, 'dataInicio'); exigirDataAtualOuFutura(dataInicio); dataFim = dataValida(op.dataFim || op.dataInicio, 'dataFim');
         if (dataFim < dataInicio || datasEntre(dataInicio, dataFim).length > 62) throw invalido('dataFim', 'Período de 1 a 62 dias.');
         porData = datasEntre(dataInicio, dataFim).map(d => ({ data: d, periodos: conteudo.filter(x => x.diaSemana === new Date(`${d}T12:00:00Z`).getUTCDay()) })).filter(x => x.periodos.length);
         if (!porData.length) throw invalido('modeloId', 'O modelo não tem horário em nenhum dia desse período.');
@@ -761,12 +776,12 @@ router.post('/disponibilidade/lote', authorize('escala:lote'), async (req, res, 
         // Datas não consecutivas (D-050): cada data vira uma exceção do dia; prévia de dataInicio a dataFim.
         if (!Array.isArray(op.datas) || !op.datas.length || op.datas.length > 62) throw invalido('datas', 'Escolha de 1 a 62 datas.');
         datasAvulsas = [...new Set(op.datas.map((d, i) => dataValida(d, `datas[${i}]`)))].sort();
-        dataInicio = datasAvulsas[0]; dataFim = datasAvulsas[datasAvulsas.length - 1];
+        dataInicio = datasAvulsas[0]; exigirDataAtualOuFutura(dataInicio); dataFim = datasAvulsas[datasAvulsas.length - 1];
         periodos = op.periodos === undefined ? [] : periodosValidos(op.periodos, { comDia: false });
         if (['horario', 'bloqueio'].includes(tipo) && !periodos.length) throw invalido('periodos', 'Informe ao menos um período.');
         if (tipo === 'ausencia' && periodos.length) throw invalido('periodos', 'Ausência é o dia inteiro.');
       } else {
-        dataInicio = dataValida(op.dataInicio, 'dataInicio'); dataFim = dataValida(op.dataFim || op.dataInicio, 'dataFim');
+        dataInicio = dataValida(op.dataInicio, 'dataInicio'); exigirDataAtualOuFutura(dataInicio); dataFim = dataValida(op.dataFim || op.dataInicio, 'dataFim');
         if (dataFim < dataInicio || datasEntre(dataInicio, dataFim).length > 366) throw invalido('dataFim', 'Período de no máximo 1 ano.');
         periodos = op.periodos === undefined ? [] : periodosValidos(op.periodos, { comDia: false });
         if (['horario', 'bloqueio'].includes(tipo) && !periodos.length) throw invalido('periodos', 'Informe ao menos um período.');

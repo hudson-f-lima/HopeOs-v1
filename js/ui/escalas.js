@@ -50,18 +50,19 @@ const pontosDaSemana = semanal => '<span class="esc-dias" aria-hidden="true">' +
 let calEsc = null; let calEscMes = null; let calEscSel = null; let calDias = {}; let calSeq = 0; let calEscolhendo = false; let podeExcecaoTela = false;
 
 function render() {
+  if (!el('escConteudo')) return;
   const podeUnidade = sessionPode('unidade:horario');
   const podeEditar = sessionPode('escala:editar');
   const podeBloquear = sessionPode('escala:bloquear');
   const nomeProf = id => (dados.profissionais.find(p => p.id === id) || {}).nome || 'Profissional';
-  const linhaSemana = ({ id, nome, semanal, botao, extra = '' }) => `
+  const linhaSemana = ({ id, nome, semanal, acaoHtml, extra = '' }) => `
     <div class="esc-linha esc-semana"${id ? ` data-prof="${escapeHtml(id)}"` : ''}>
       <span class="esc-quem"><b>${escapeHtml(nome)}</b>${pontosDaSemana(semanal)}
         <span class="esc-horas" title="${escapeHtml(resumoSemanal(semanal))}">${escapeHtml(horasCompactas(semanal))}</span>${extra}</span>
-      ${botao}
+      ${acaoHtml}
     </div>`;
   const unidade = linhaSemana({ nome: 'Unidade', semanal: dados.unidade.semanal,
-    botao: podeUnidade ? '<button type="button" class="esc-mini" data-esc-semanal="" aria-label="Editar horário da unidade">Editar</button>' : '' });
+    acaoHtml: podeUnidade ? '<button type="button" class="esc-mini" data-esc-semanal="" aria-label="Editar horário da unidade">Editar</button>' : '' });
   // D-046 (023): aceite da escala pelo profissional (comum acordo, com registro).
   // Onda 1: sem login ativo no app, ninguém pode aceitar; em vez de "Aguardando aceite" para sempre,
   // status neutro e honesto (a escala vale do mesmo jeito; quem gere é a recepção/gestão).
@@ -78,7 +79,7 @@ function render() {
     const extra = (p.escalaPublicada ? '' : '<span class="esc-alerta esc-aviso">Escala não publicada: não aparece para agendar</span>')
       + (textoAceite(a, p) ? '<span class="esc-aceite" data-aceite="' + escapeHtml(situacao) + '">' + escapeHtml(textoAceite(a, p)) + '</span>' : '');
     return linhaSemana({ id: p.id, nome: p.nome, semanal: p.semanal, extra,
-      botao: aceitar + (podeEditar ? `<button type="button" class="esc-mini" data-esc-semanal="${escapeHtml(p.id)}" aria-label="Editar escala">Editar</button>` : '') });
+      acaoHtml: aceitar + (podeEditar ? `<button type="button" class="esc-mini" data-esc-semanal="${escapeHtml(p.id)}" aria-label="Editar escala">Editar</button>` : '') });
   }).join('');
   // Onda 1: exceções idênticas (mesmas datas, tipo, horário e motivo) para várias pessoas viram uma
   // linha que expande (recesso coletivo, férias da equipe). Dia já passado fica protegido (D-125):
@@ -266,7 +267,8 @@ export async function carregarEscalas() {
     render();
     stateBus.dispatchEvent(new Event('escalas:updated'));
   } catch (err) {
-    el('escConteudo').innerHTML = `<p class="body-sm" role="alert" style="color:var(--md-error)">${escapeHtml(err.message)}</p>`;
+    const conteudo = el('escConteudo');
+    if (conteudo) conteudo.innerHTML = `<p class="modal-error" role="alert">${escapeHtml(err.message)}</p>`;
   }
 }
 
@@ -415,6 +417,7 @@ function marcarInterruptor(id, ligado, textoLigado, textoDesligado) {
 }
 let intencao = null;
 let dataInicialExc = null;
+let profissionalContextoExc = null;
 let previaDia = null; // última prévia do dia especial
 const equipeSel = new Map(); // profissionalId → [{ inicio, fim }]
 let previaTimer = null;
@@ -434,13 +437,25 @@ function horarioSugerido(data) {
   return base.length ? base.map(p => ({ inicio: p.inicio, fim: p.fim })) : [{ inicio: '09:00', fim: '18:00' }];
 }
 
-function abrirExcecao(data = null) {
+export async function abrirExcecao(opcoes = null) {
+  const contexto = opcoes && typeof opcoes === 'object' ? opcoes : { data: opcoes };
+  const data = contexto.data || null;
+  const profissionalId = contexto.profissionalId || null;
+  if (profissionalId && (!sessionPode('escala:bloquear')
+      || (!sessionPode('escala:bloquear', true) && profissionalId !== proprioId()))) return;
+  try {
+    if (!dados || profissionalId) dados = await api('/disponibilidade');
+  } catch (err) { showBanner(err.message, 'error'); return; }
+  if (!dados || (profissionalId && !dados.profissionais.some(p => p.id === profissionalId))) return;
+  profissionalContextoExc = profissionalId;
   pendente = null; intencao = null; previaDia = null; equipeSel.clear();
   clearModalError('escExcErro');
   dataInicialExc = data && data >= todayStr() ? data : todayStr();
   const podeTodos = sessionPode('escala:editar') || sessionPode('escala:bloquear', true);
   const alvos = dados.profissionais.filter(p => podeTodos || p.id === proprioId()).map(p => [p.id, p.nome]);
+  el('escExcAlvo').disabled = Boolean(profissionalContextoExc);
   el('escExcAlvo').innerHTML = alvos.map(([v, t]) => `<option value="${escapeHtml(v)}">${escapeHtml(t)}</option>`).join('');
+  if (profissionalContextoExc) el('escExcAlvo').value = profissionalContextoExc;
   if (!seletorExc) seletorExc = calendarioFuturo(el('escExcPeriodo'), 'Período da data especial', preencher('escExcDe', 'escExcAte'));
   seletorExc.setSelection({ start: dataInicialExc, end: dataInicialExc });
   if (!seletorDia) {
@@ -454,7 +469,7 @@ function abrirExcecao(data = null) {
   el('escExcMotivo').value = '';
   el('escExcPeriodos').innerHTML = '';
   el('escExcPrevia').innerHTML = ''; el('escExcEquipe').innerHTML = '';
-  for (const b of el('escExcIntencoes').querySelectorAll('[data-esc-intencao]')) b.classList.toggle('hidden', !INTENCOES[b.dataset.escIntencao].pode());
+  for (const b of el('escExcIntencoes').querySelectorAll('[data-esc-intencao]')) b.classList.toggle('hidden', !INTENCOES[b.dataset.escIntencao].pode() || Boolean(profissionalContextoExc && INTENCOES[b.dataset.escIntencao].unidade));
   el('escExcIntencoes').classList.remove('hidden');
   el('escExcForm').classList.add('hidden');
   el('btnEscExcSalvar').classList.add('hidden');
@@ -464,7 +479,7 @@ function abrirExcecao(data = null) {
 
 function escolherIntencao(chave) {
   const it = INTENCOES[chave];
-  if (!it || !it.pode()) return;
+  if (!it || !it.pode() || (profissionalContextoExc && it.unidade)) return;
   intencao = chave;
   clearModalError('escExcErro');
   el('escExcTitulo').textContent = it.titulo;
@@ -532,6 +547,7 @@ async function atualizarPrevia() {
     const v = await api(`/disponibilidade/previa?${q}`);
     if (seq !== previaSeq || intencao !== 'abrir') return; // resposta velha: outra prévia já foi pedida
     previaDia = v;
+    for (const pessoa of v.profissionais) if (pessoa.marcadoPeloProfissional) equipeSel.delete(pessoa.profissionalId);
     renderPrevia();
   } catch (err) {
     if (seq !== previaSeq) return;
@@ -551,18 +567,24 @@ function statusDaPessoa(x) {
 
 function linhaEquipe(x) {
   const st = statusDaPessoa(x);
-  const sel = equipeSel.get(x.profissionalId);
+  const alterado = equipeSel.has(x.profissionalId);
+  const periodos = alterado ? equipeSel.get(x.profissionalId) : x.periodos;
+  const ligado = alterado ? periodos.length > 0 : x.atende && !x.ausente;
+  const protegido = x.marcadoPeloProfissional === true;
   const sab = x.sabado.length ? ` · sáb ${periodosTexto(x.sabado)}` : '';
-  const horas = sel ? sel.map(p => `<div class="esc-periodo">
-      <input type="time" class="esc-ini" aria-label="${escapeHtml(x.nome)}: início" value="${escapeHtml(p.inicio)}"/>
+  const horas = ligado ? periodos.map(p => `<div class="esc-periodo">
+      <input type="time" class="esc-ini" aria-label="${escapeHtml(x.nome)}: início" value="${escapeHtml(p.inicio)}"${protegido ? ' disabled' : ''}/>
       <span>às</span>
-      <input type="time" class="esc-fim" aria-label="${escapeHtml(x.nome)}: fim" value="${escapeHtml(p.fim)}"/>
+      <input type="time" class="esc-fim" aria-label="${escapeHtml(x.nome)}: fim" value="${escapeHtml(p.fim)}"${protegido ? ' disabled' : ''}/>
+      <button type="button" class="esc-mini" data-equipe-tirar aria-label="${escapeHtml(x.nome)}: remover período"${periodos.length <= 1 || protegido ? ' disabled' : ''}>−</button>
     </div>`).join('') : '';
-  return `<div class="esc-equipe-linha" data-equipe-prof="${escapeHtml(x.profissionalId)}" data-estado="${x.ausente ? 'ausente' : x.atende ? 'atende' : 'livre'}">
-    <label class="hope-switch-linha esc-equipe-quem"><span><b>${escapeHtml(x.nome)}</b><small class="esc-equipe-status ${st.classe}">${escapeHtml(st.texto + sab)}</small></span>
-      <span class="hope-switch-lado"><small>${sel ? 'Especial' : x.ausente ? 'Preservada' : 'De sempre'}</small>
-      <input type="checkbox" role="switch" class="hope-switch" data-equipe-marcar aria-label="${escapeHtml(x.nome)}: horário especial neste dia"${sel ? ' checked' : ''}${x.ausente ? ' disabled' : ''}/></span></label>
-    ${horas ? `<div class="esc-equipe-horas">${horas}</div>` : ''}
+  return `<div class="esc-equipe-linha" data-equipe-prof="${escapeHtml(x.profissionalId)}" data-estado="${x.ausente ? 'ausente' : ligado ? 'atende' : 'livre'}">
+    <label class="hope-switch-linha esc-equipe-quem"><span><b>${escapeHtml(x.nome)}</b><small class="esc-equipe-status ${st.classe}">${escapeHtml(st.texto + sab)}</small>
+      ${protegido ? '<span class="esc-protegido">Marcado pelo profissional (preservado)</span>' : ''}</span>
+      <span class="hope-switch-lado"><small>${ligado ? 'Trabalha' : 'Folga'}</small>
+      <input type="checkbox" role="switch" class="hope-switch" data-equipe-marcar aria-label="${escapeHtml(x.nome)}: trabalha neste dia"${ligado ? ' checked' : ''}${protegido ? ' disabled' : ''}/></span></label>
+    ${x.ausente && !protegido ? '<p class="body-sm text-tertiary">Ausência preservada. Remova-a individualmente na ficha antes de ligar.</p>' : ''}
+    ${horas ? `<div class="esc-equipe-horas">${horas}<button type="button" class="esc-mini" data-equipe-mais${protegido ? ' disabled' : ''}>+ Período</button></div>` : ''}
   </div>`;
 }
 
@@ -570,15 +592,16 @@ function renderPrevia(nota = '') {
   const v = previaDia;
   if (!v) return;
   const dia = `${diaMes(v.data)} é ${DIAS[v.diaSemana].toLowerCase()}`;
-  const comEquipe = [...equipeSel.keys()].filter(id => v.profissionais.some(x => x.profissionalId === id && !x.ausente)).length;
+  const comEquipe = [...equipeSel].filter(([id, ps]) => ps.length && v.profissionais.some(x => x.profissionalId === id && !x.ausente)).length;
+  const atendem = v.profissionais.filter(x => equipeSel.has(x.profissionalId) ? equipeSel.get(x.profissionalId).length : x.atende && !x.ausente).length;
   let msg; let classe = 'esc-aviso-ok';
   if (v.unidade.estado === 'fechada') { msg = `A unidade está fechada em ${diaMes(v.data)}. Remova o fechamento antes de abrir.`; classe = 'esc-aviso-erro'; }
-  else if (v.equipeVazia && !comEquipe) { msg = `${dia} e nenhum profissional trabalha. Quem vai atender?`; classe = 'esc-aviso-alerta'; }
+  else if (!atendem) { msg = `${dia} e nenhum profissional trabalha. Quem vai atender?`; classe = 'esc-aviso-alerta'; }
   else if (v.equipeVazia) msg = `${dia}: ninguém trabalha na escala de sempre; ${comEquipe} vai(ão) atender com o horário escolhido.`;
-  else msg = `${dia}: ${v.atendem} profissional(is) já atendem${comEquipe ? `; mais ${comEquipe} com o horário escolhido` : ''}.`;
+  else msg = `${dia}: ${atendem} profissional(is) atendem com a configuração escolhida.`;
   el('escExcPrevia').innerHTML = `<p class="body-sm esc-aviso ${classe}" role="status">${escapeHtml(msg)}</p>${nota ? `<p class="body-sm text-tertiary esc-copia" role="status">${escapeHtml(nota)}</p>` : ''}`;
   el('escExcEquipe').innerHTML = v.profissionais.length ? v.profissionais.map(linhaEquipe).join('') : '<p class="body-sm text-tertiary">Nenhum profissional ativo.</p>';
-  const vazio = v.equipeVazia && !comEquipe;
+  const vazio = !v.profissionais.some(x => equipeSel.has(x.profissionalId) ? equipeSel.get(x.profissionalId).length : x.atende && !x.ausente);
   el('btnEscExcSalvar').textContent = vazio ? 'Salvar sem ninguém atendendo' : 'Salvar';
   el('btnEscCopiarSabado').disabled = !v.profissionais.some(x => !x.ausente && x.sabado.length);
 }
@@ -587,7 +610,8 @@ function renderPrevia(nota = '') {
 function lerEquipeDaTela() {
   for (const linha of el('escExcEquipe').querySelectorAll('[data-equipe-prof]')) {
     const id = linha.dataset.equipeProf;
-    if (!linha.querySelector('[data-equipe-marcar]').checked) { equipeSel.delete(id); continue; }
+    if (!equipeSel.has(id) && linha.dataset.equipeAlterada !== 'true') continue;
+    if (!linha.querySelector('[data-equipe-marcar]').checked) { equipeSel.set(id, []); continue; }
     const ps = [...linha.querySelectorAll('.esc-periodo')].map(l => ({ inicio: l.querySelector('.esc-ini').value, fim: l.querySelector('.esc-fim').value }));
     if (ps.length) equipeSel.set(id, ps);
   }
@@ -600,7 +624,7 @@ function copiarSabado() {
   lerEquipeDaTela();
   const copiados = []; const preservados = []; const semSabado = [];
   for (const x of previaDia.profissionais) {
-    if (x.ausente) { preservados.push(x.nome); equipeSel.delete(x.profissionalId); continue; }
+    if (x.ausente || x.marcadoPeloProfissional) { preservados.push(x.nome); equipeSel.delete(x.profissionalId); continue; }
     if (!x.sabado.length) { semSabado.push(x.nome); continue; }
     equipeSel.set(x.profissionalId, x.sabado.map(p => ({ ...p })));
     copiados.push(x.nome);
@@ -615,12 +639,12 @@ function marcarNaEquipe(caixa) {
   const linha = caixa.closest('[data-equipe-prof]');
   const id = linha.dataset.equipeProf;
   const x = previaDia && previaDia.profissionais.find(p => p.profissionalId === id);
-  if (!x || x.ausente) { caixa.checked = false; return; }
+  if (!x || x.marcadoPeloProfissional) { caixa.checked = x?.atende && !x?.ausente; return; }
   lerEquipeDaTela();
   if (caixa.checked) {
     const unidade = periodosCompletos(periodosDe('escExcPeriodos'));
-    equipeSel.set(id, x.sabado.length ? x.sabado.map(p => ({ ...p })) : unidade.length ? unidade.map(p => ({ ...p })) : [{ inicio: '09:00', fim: '18:00' }]);
-  } else equipeSel.delete(id);
+    equipeSel.set(id, x.periodos.length ? x.periodos.map(p => ({ ...p })) : x.sabado.length ? x.sabado.map(p => ({ ...p })) : unidade.length ? unidade.map(p => ({ ...p })) : [{ inicio: '09:00', fim: '18:00' }]);
+  } else equipeSel.set(id, []);
   renderPrevia();
 }
 
@@ -628,7 +652,8 @@ async function salvarDiaEspecial() {
   const data = el('escExcDia').value;
   const periodos = periodosDe('escExcPeriodos');
   lerEquipeDaTela();
-  const equipe = [...equipeSel].map(([profissionalId, ps]) => ({ profissionalId, periodos: ps.filter(p => p.inicio || p.fim) }));
+  const equipe = [...equipeSel].map(([profissionalId, ps]) => ps.length
+    ? { profissionalId, periodos: ps.filter(p => p.inicio || p.fim) } : { profissionalId, ativo: false });
   const motivo = el('escExcMotivo').value.trim() || undefined;
   let resposta = null;
   const enviar = async decisoes => { resposta = await api('/disponibilidade/dia-especial', { method: 'POST', body: { data, periodos, equipe, motivo, decisoes } }); return resposta; };
@@ -669,7 +694,38 @@ async function salvarExcecao() {
   carregarEscalas();
 }
 
-async function removerExcecao(id) {
+export function acoesExcecao(excecao, hoje = todayStr()) {
+  const e = excecao;
+  const propria = e.profissionalId === proprioId();
+  const autoridade = !e.profissionalId ? sessionPode('unidade:horario')
+    : e.tipo === 'horario' ? sessionPode('escala:editar')
+    : sessionPode('escala:bloquear') && (sessionPode('escala:bloquear', true) || propria);
+  const autonomia = e.marcadoPeloProfissional && !propria;
+  const passada = e.dataFim < hoje;
+  const emCurso = e.dataInicio < hoje;
+  return {
+    exibir: autoridade,
+    remover: autoridade && !autonomia && !emCurso && !passada,
+    encurtar: autoridade && !autonomia && !passada
+      && (e.tipo === 'bloqueio' || (e.tipo === 'ausencia' && e.dataFim > e.dataInicio)),
+    motivo: autonomia ? 'Só o próprio profissional pode alterar.'
+      : passada ? 'Data passada protegida.' : emCurso ? 'Dias passados protegidos. Pode encurtar de hoje em diante.' : ''
+  };
+}
+
+export function encurtarExcecao(excecao) {
+  if (!excecao || !acoesExcecao(excecao).encurtar) return;
+  abrirBloqueio(excecao);
+  const minimo = addDays(todayStr(), -1);
+  const input = el('slotNovaData');
+  if (input && input.min < minimo) input.min = minimo;
+}
+
+export async function removerExcecao(excecaoOuId) {
+  const excecao = typeof excecaoOuId === 'object' ? excecaoOuId
+    : dados?.excecoes.find(e => e.id === excecaoOuId);
+  if (!excecao || !acoesExcecao(excecao).remover) return;
+  const id = excecao.id;
   const enviar = decisoes => api(`/disponibilidade/excecoes/${id}`, { method: 'DELETE', body: { decisoes } });
   try {
     const r = await enviar(undefined);
@@ -859,7 +915,7 @@ export function initEscalas() {
   // Ao abrir a aba, sempre a escala atual (o aceite precisa ser da última versão).
   el('subtabBtnEscalas')?.addEventListener('click', () => { if (dados) carregarEscalas(); });
   el('subtabBtnEscalas')?.classList.remove('hidden');
-  el('escConteudo').addEventListener('click', ev => {
+  el('escConteudo')?.addEventListener('click', ev => {
     const s = ev.target.closest('[data-esc-semanal]');
     if (s) return abrirSemanal(s.dataset.escSemanal || null);
     const r = ev.target.closest('[data-esc-remover]');
@@ -867,7 +923,7 @@ export function initEscalas() {
     if (ev.target.closest('#btnEscNovaExcecao')) return abrirExcecao();
     if (ev.target.closest('#btnEscHistorico')) return verHistorico();
     const enc = ev.target.closest('[data-esc-encurtar]');
-    if (enc) { const x = dados.excecoes.find(e => e.id === enc.dataset.escEncurtar); if (x) abrirBloqueio(x); return; }
+    if (enc) { const x = dados.excecoes.find(e => e.id === enc.dataset.escEncurtar); if (x) encurtarExcecao(x); return; }
     const ac = ev.target.closest('[data-esc-aceitar]');
     if (ac) return aceitarEscala(ac.dataset.escAceitar, ac);
     if (ev.target.closest('#btnEscHistBaixar')) return baixarHistorico();
@@ -930,7 +986,24 @@ export function initEscalas() {
   el('escExcPeriodos').addEventListener('click', ev => { if (intencao === 'abrir' && ev.target.closest('[data-esc-tirar]')) agendarPrevia(); });
   el('btnEscExcMais').addEventListener('click', () => { if (intencao === 'abrir') agendarPrevia(); });
   el('escExcEquipe').addEventListener('change', ev => { const c = ev.target.closest('[data-equipe-marcar]'); if (c) marcarNaEquipe(c); });
-  el('escExcEquipe').addEventListener('input', ev => { if (ev.target.matches('.esc-ini, .esc-fim')) lerEquipeDaTela(); });
+  el('escExcEquipe').addEventListener('input', ev => {
+    if (!ev.target.matches('.esc-ini, .esc-fim')) return;
+    ev.target.closest('[data-equipe-prof]').dataset.equipeAlterada = 'true';
+    lerEquipeDaTela();
+  });
+  el('escExcEquipe').addEventListener('click', ev => {
+    const botao = ev.target.closest('[data-equipe-mais], [data-equipe-tirar]');
+    if (!botao || botao.disabled) return;
+    const linha = botao.closest('[data-equipe-prof]');
+    const pessoa = previaDia?.profissionais.find(p => p.profissionalId === linha.dataset.equipeProf);
+    if (!pessoa || pessoa.marcadoPeloProfissional) return;
+    linha.dataset.equipeAlterada = 'true';
+    lerEquipeDaTela();
+    const periodos = equipeSel.get(pessoa.profissionalId);
+    if (botao.hasAttribute('data-equipe-mais')) periodos.push({ inicio: '', fim: '' });
+    else if (periodos.length > 1) periodos.splice([...linha.querySelectorAll('.esc-periodo')].indexOf(botao.closest('.esc-periodo')), 1);
+    renderPrevia();
+  });
   el('btnEscCopiarSabado').addEventListener('click', copiarSabado);
   el('btnEscExcSalvar').addEventListener('click', salvarExcecao);
   el('btnEscExcCancelar').addEventListener('click', () => closeModal('modalEscExcecao'));
