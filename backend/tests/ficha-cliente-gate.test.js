@@ -251,3 +251,32 @@ test('032 ProfissionalFotoStorage: valida magic bytes (PNG/JPEG/WebP) e bloqueia
   assert.throws(() => detectarFormatoFoto(Buffer.alloc(MAX_FOTO_BYTES + 1)), { statusCode: 413 });
 });
 
+
+test('Conta da ficha distingue créditos da unidade de fiado e limite compartilhados na empresa', async () => {
+  const { htmlContaClienteLeitura } = await import('../../apps/business/js/ui/contasOnda05.js');
+  const carteira = unidade_id => ({
+    unidade_id, total_available_cents: '5000', expiring_cashback_cents: '2000', free_credit_cents: '3000',
+    debt_balance_cents: '1500', remaining_credit_limit_cents: '8500',
+    expiring_lots: [{ available_cents: '2000', expires_at: '2030-06-30T12:00:00Z' }],
+    entries: [{ amount_cents: '3000', tx_type: '<script>ataque</script>',
+      bucket_type: 'free_credit_non_expiring', created_at: '2030-06-01T12:00:00Z' }]
+  });
+  const primeira = htmlContaClienteLeitura(carteira('unidade-a'));
+  const segunda = htmlContaClienteLeitura({ ...carteira('unidade-b'),
+    total_available_cents: '1000', expiring_cashback_cents: '0', expiring_lots: [], entries: [] });
+  for (const html of [primeira, segunda]) {
+    assert.match(html, /Créditos desta unidade/);
+    assert.match(html, /Lotes a expirar nesta unidade/);
+    assert.match(html, /Extrato desta unidade/);
+    assert.match(html, /Fiado da empresa/);
+    assert.match(html, /Limite restante da empresa R\$ 85,00/);
+    assert.match(html, /Fiado e limite são compartilhados entre as unidades da empresa/);
+    assert.match(html, /R\$ 15,00/);
+    assert.doesNotMatch(html, /Créditos e fiado de outras unidades não aparecem aqui/);
+    assert.doesNotMatch(html, /<(?:input|button|form)\b/);
+  }
+  assert.match(primeira, /R\$ 50,00/);
+  assert.match(segunda, /R\$ 10,00/);
+  assert.doesNotMatch(primeira, /<script>/);
+  assert.match(primeira, /&lt;script&gt;ataque&lt;\/script&gt;/);
+});

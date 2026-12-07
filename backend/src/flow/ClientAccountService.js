@@ -37,7 +37,7 @@ class ClientAccountService {
 
     const refDate = new Date(now ?? this.clock());
     const credits = await tx.ledger.availableCredits(scope, clienteId, refDate);
-    const allRows = await tx.ledger.rows(scope, 'client_wallet_ledger', { cliente_id: clienteId });
+    const entries = await tx.ledger.recentClientEntries(scope, clienteId);
 
     let expiringTotal = 0n;
     let freeTotal = 0n;
@@ -68,7 +68,7 @@ class ClientAccountService {
       remaining_credit_limit_cents: remainingLimit.toString(),
       avg_return_cycle_days: client.avg_return_cycle_days ?? null,
       expiring_lots: expiringLots,
-      entries: allRows.slice(-20).reverse()
+      entries
     };
   }
 
