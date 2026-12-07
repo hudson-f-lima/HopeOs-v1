@@ -1,0 +1,30 @@
+.rendimento-card {
+  margin: 12px 0;
+  padding: 16px;
+  border: 1px solid var(--outline);
+  border-radius: 20px;
+  background: var(--surface);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.rendimento-card[hidden], .rendimento-card [hidden] { display: none; }
+.rendimento-card h3 { margin: 0 0 8px; font-size: 18px; }
+.rendimento-card p { margin: 8px 0; line-height: 1.5; }
+.rendimento-card .rendimento-valor { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.rendimento-card .rendimento-periodo { font-size: 14px; }
+.rendimento-card button {
+  min-height: 48px;
+  min-width: 48px;
+  padding: 10px 12px;
+  margin: 4px 8px 4px 0;
+  border: 1px solid currentColor;
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+}
+.rendimento-card button:focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
+.rendimento-card dl { margin: 12px 0 0; }
+.rendimento-card dl div { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; }
+.rendimento-card dd { margin: 0; font-variant-numeric: tabular-nums; }

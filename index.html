@@ -27,6 +27,7 @@
 <link rel="stylesheet" href="css/painel-precisa.css"/>
 <link rel="stylesheet" href="css/painel-ritmo.css"/>
 <link rel="stylesheet" href="css/painel-periodo.css"/>
+<link rel="stylesheet" href="css/decisao-rendimento.css"/>
 <link rel="stylesheet" href="css/saas-conta.css"/>
 <link rel="stylesheet" href="css/escalas-intencoes.css"/>
 <link rel="stylesheet" href="css/date-calendar.css"/>
@@ -464,6 +465,8 @@
         <p class="painel-periodo-nota" id="painelPeriodoNota"></p>
       </section>
 
+      <section id="painelDecisaoRendimento" class="rendimento-card" hidden aria-label="Rendimento por hora" aria-live="polite"></section>
+
       <!-- D-089: grade bento por intenção. Cada cartão abre uma folha com os blocos de antes (ids preservados). -->
       <div class="bento" id="painelBento">
         <button type="button" class="bento-card bento-largo bento-roxo" id="bentoPrecisa" data-folha="folhaPrecisa" aria-haspopup="dialog" aria-controls="folhaPrecisa">
@@ -537,6 +540,7 @@
           </select>
         </div>
         <p class="dash-desempenho-periodo" id="desempenhoPeriodo"></p>
+        <section id="desempenhoDecisaoRendimento" class="rendimento-card" hidden aria-label="Rendimento por hora" aria-live="polite"></section>
         <p class="dash-desempenho-status" id="desempenhoStatus" role="status"></p>
         <button type="button" class="btn btn-secondary hidden" id="btnRecarregarDesempenho">Tentar novamente</button>
         <div id="desempenhoIndicadores" class="hidden">

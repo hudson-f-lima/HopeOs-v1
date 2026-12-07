@@ -1,3 +1,4 @@
+import { atualizarDecisaoRendimento } from './decisaoRendimento.js';
 import {
   api,
   StaleContextError,
@@ -548,7 +549,7 @@ async function atualizarPeloPeriodo() {
   // D-093: margem, cota-parte e indicadores de clientes ficam para quando a folha abrir (a chave mudou).
   state.insights.occupancy = null; state.insights.occupancyErro = null;
   renderFaces();
-  await loadOccupancy(from, to);
+  await Promise.all([loadOccupancy(from, to), atualizarDecisaoRendimento('painelDecisaoRendimento', '/painel/metricas', from, to)]);
   if (mesmoPeriodo(from, to)) renderFaces();
 }
 
@@ -584,6 +585,7 @@ export async function atualizarDashboard() {
   const resumo = sessionPode('painel:operacional') ? pedirResumoDoPainel() : null;
   await Promise.all([
     atualizarInsights(atual, resumo),
+    atualizarDecisaoRendimento('painelDecisaoRendimento', '/painel/metricas', periodoPainel().inicio, periodoPainel().fim),
     atualizarOportunidades(atual, resumo && resumo.oportunidades)
   ]);
 }
