@@ -91,16 +91,17 @@ export function htmlContaClienteLeitura(summary) {
   const vazio = !entries.length && !lots.length && !totalAvail && !debt;
   return `
     <section class="fconta" aria-label="Conta do cliente">
-      <p class="fconta-escopo"><span class="fconta-badge">Saldo desta unidade</span> Créditos e fiado de outras unidades não aparecem aqui.</p>
+      <p class="fconta-escopo"><span class="fconta-badge">Créditos desta unidade</span> Lotes e extrato desta unidade.</p>
       <div class="fconta-saldos">
         ${card('Disponível', totalAvail)}
         ${card('A expirar', expiring, lots.length ? `<small>${lots.length} ${lots.length === 1 ? 'lote' : 'lotes'}</small>` : '')}
-        ${card('Devedor (fiado)', debt, `<small>Limite restante ${escapeHtml(centsToBRL(remLimit))}</small>`, debt > 0 ? ' fconta-alerta' : '')}
+        ${card('Fiado da empresa', debt, `<small>Limite restante da empresa ${escapeHtml(centsToBRL(remLimit))}</small>`, debt > 0 ? ' fconta-alerta' : '')}
       </div>
+      <p class="fconta-nota">Fiado e limite são compartilhados entre as unidades da empresa.</p>
       ${vazio ? '<p class="fconta-vazio">Sem movimentações nesta unidade.</p>' : `
-      <h3 class="fconta-titulo">Lotes a expirar</h3>
+      <h3 class="fconta-titulo">Lotes a expirar nesta unidade</h3>
       ${lotes ? `<ul class="fconta-lista">${lotes}</ul>` : '<p class="fconta-vazio">Sem cashback com validade ativa.</p>'}
-      <h3 class="fconta-titulo">Extrato (mais recentes primeiro)</h3>
+      <h3 class="fconta-titulo">Extrato desta unidade (mais recentes primeiro)</h3>
       ${extrato ? `<ul class="fconta-lista">${extrato}</ul>` : '<p class="fconta-vazio">Sem lançamentos.</p>'}`}
       <p class="fconta-nota">Somente leitura. Resgate, troco em crédito e fiado são feitos na Comanda.</p>
     </section>`;

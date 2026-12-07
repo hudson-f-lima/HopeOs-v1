@@ -4,9 +4,9 @@
 //   1) Admin vê ficha completa do cliente (próximo horário, faltas, total gasto/ticket) e edita com refresh ao vivo;
 //   2) Admin abre ficha unificada do colaborador com 4 abas (Perfil, Serviços, Escala, Acesso) e edita/navega;
 //   3) Recepção vê ficha do cliente SEM financeiro (Q5) e ficha do colaborador SEM aba Acesso / edição (Q7);
-//   4) Zero violações de CSP, zero erros HTTP/JS e zero rolagem lateral no celular.
-//   5) Aba Conta (somente leitura, comanda:fechar): GET /contas/cliente só ao abrir a aba; "Saldo desta unidade",
-//      3 saldos (R$ 50,00 disponível = 30,00 livre + 20,00 a expirar; fiado R$ 0,00), lote e extrato; sem ação de resgate.
+//   4) Zero violações de CSP, zero erros HTTP/JS inesperados e zero rolagem lateral no celular.
+//   5) Aba Conta (somente leitura, comanda:fechar): GET /contas/cliente só ao abrir a aba; "Créditos desta unidade",
+//      3 saldos (R$ 50,00 disponível = 30,00 livre + 20,00 a expirar; fiado da empresa R$ 15,00), lote e extrato; sem ação de resgate.
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { chromium } = require('playwright');
@@ -31,7 +31,7 @@ const plantar = async (t, linhas) => {
   assert.equal(r.status, 200);
 };
 
-async function entrar(browser, email) {
+async function entrar(browser, email, { semConta = false } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, timezoneId: 'America/Sao_Paulo' });
   await ctx.addInitScript(() => {
     window.__csp = [];
@@ -40,9 +40,21 @@ async function entrar(browser, email) {
   const p = await ctx.newPage();
   p.setDefaultTimeout(12000);
   p.erros = [];
+  p.errosEsperados = new Set();
+  if (semConta) {
+    await p.route(`${API}/api/me`, async route => {
+      const response = await route.fetch();
+      const json = await response.json();
+      for (const empresa of json.data.empresas) {
+        empresa.permissoes = { ...empresa.permissoes, 'comanda:fechar': null };
+      }
+      await route.fulfill({ response, json });
+    });
+  }
   p.on('pageerror', e => p.erros.push(e.message));
   p.on('response', r => {
-    if (r.status() >= 400 && r.url().startsWith(API)) p.erros.push(`${r.status()} ${new URL(r.url()).pathname}`);
+    const falha = `${r.status()} ${new URL(r.url()).pathname}`;
+    if (r.status() >= 400 && r.url().startsWith(API) && !p.errosEsperados.has(falha)) p.erros.push(falha);
   });
   await p.goto(BASE);
   await p.waitForSelector('#loginScreen:not(.hidden)');
@@ -71,7 +83,7 @@ async function entrar(browser, email) {
   // dias) na unidade do seed: disponível 50,00, a expirar 20,00, fiado 0,00; 1 lote e 2 lançamentos.
   const [unidade] = await db('unidades');
   const clienteConta = { id: randomUUID(), empresa_id: empresa.id, nome: 'Conta Ficha E2E', ativo: true,
-    wallet_balance_cents: '5000', debt_balance_cents: '0', credit_limit_cents: '10000' };
+    wallet_balance_cents: '5000', debt_balance_cents: '1500', credit_limit_cents: '10000' };
   await plantar('clientes', [clienteConta]);
   const agora = new Date().toISOString();
   const validade = new Date(Date.now() + 30 * 864e5).toISOString();
@@ -151,8 +163,8 @@ async function entrar(browser, email) {
       alturaLinha: Math.min(...[...document.querySelectorAll('#fichaClienteCorpo .fconta-lista li')].map(li => li.getBoundingClientRect().height))
     }));
     console.log('CONTA:', JSON.stringify(conta));
-    assert.equal(conta.badge, 'Saldo desta unidade');
-    assert.deepEqual(conta.saldos, ['Disponível=R$ 50,00', 'A expirar=R$ 20,00', 'Devedor (fiado)=R$ 0,00']);
+    assert.equal(conta.badge, 'Créditos desta unidade');
+    assert.deepEqual(conta.saldos, ['Disponível=R$ 50,00', 'A expirar=R$ 20,00', 'Fiado da empresa=R$ 15,00']);
     assert.equal(conta.lotes, 1, 'um lote com validade');
     assert.equal(conta.extrato, 2, 'dois lançamentos no extrato');
     assert.equal(conta.acoes, 0, 'aba somente leitura: sem campo nem botão de ação');
@@ -163,6 +175,45 @@ async function entrar(browser, email) {
     await admin.click('#fichaClienteTabs [data-ficha-cl-tab="conta"]');
     await admin.waitForSelector('#fichaClienteCorpo .fconta-saldos');
     assert.equal(contas.length, 1, 'voltar à aba não consulta de novo');
+    const escopoConta = await admin.locator('#fichaClienteCorpo').innerText();
+    assert.match(escopoConta, /Lotes a expirar nesta unidade/);
+    assert.match(escopoConta, /Extrato desta unidade/);
+    assert.match(escopoConta, /Limite restante da empresa R\$ 85,00/);
+    assert.match(escopoConta, /Fiado e limite são compartilhados entre as unidades da empresa/);
+
+    // Falhas deliberadas da API cobrem recuperação e negação sem mostrar saldos anteriores.
+    const contaUrl = `${API}/api/contas/cliente/${clienteConta.id}`;
+    await admin.click('#modalFichaCliente .modal-fechar');
+    admin.errosEsperados.add(`503 /api/contas/cliente/${clienteConta.id}`);
+    await admin.route(contaUrl, route => route.fulfill({ status: 503,
+      json: { ok: false, error: { code: 'ONDA05_UNAVAILABLE', message: 'Conta temporariamente indisponível.' } }
+    }), { times: 1 });
+    await admin.locator(`#listClientes [data-id="${clienteConta.id}"] button[data-action="ficha-cliente"]`).click();
+    await admin.waitForSelector('#fichaClienteCorpo .ficha-kpis');
+    await admin.click('#fichaClienteTabs [data-ficha-cl-tab="conta"]');
+    await admin.waitForSelector('#fichaClienteCorpo .fconta-erro');
+    assert.equal(await admin.locator('#fichaClienteCorpo .fconta-saldos').count(), 0);
+    const retry = admin.locator('[data-ficha-cl="conta-retry"]');
+    const alvoRetry = await retry.boundingBox();
+    assert.ok(alvoRetry.height >= 44 && alvoRetry.width >= 44, 'recuperação tem alvo mínimo de 44px');
+    await retry.focus();
+    await admin.keyboard.press('Enter');
+    await admin.waitForSelector('#fichaClienteCorpo .fconta-saldos');
+    assert.match(await admin.locator('#fichaClienteCorpo').innerText(), /R\$ 50,00/);
+    await admin.click('#modalFichaCliente .modal-fechar');
+
+    admin.errosEsperados.add(`403 /api/contas/cliente/${clienteConta.id}`);
+    await admin.route(contaUrl, route => route.fulfill({ status: 403,
+      json: { ok: false, error: { code: 'FORBIDDEN', message: 'Detalhe privado que não deve aparecer.' } }
+    }), { times: 1 });
+    await admin.locator(`#listClientes [data-id="${clienteConta.id}"] button[data-action="ficha-cliente"]`).click();
+    await admin.waitForSelector('#fichaClienteCorpo .ficha-kpis');
+    await admin.click('#fichaClienteTabs [data-ficha-cl-tab="conta"]');
+    await admin.waitForFunction(() => document.querySelector('#fichaClienteCorpo .fconta-estado')
+      ?.textContent.includes('não está disponível para o seu acesso nesta unidade'));
+    const negacao = await admin.locator('#fichaClienteCorpo').innerText();
+    assert.doesNotMatch(negacao, /R\$|Detalhe privado/);
+    assert.equal(await admin.locator('#fichaClienteCorpo .fconta-saldos, [data-ficha-cl="conta-retry"]').count(), 0);
     await admin.click('#modalFichaCliente .modal-fechar');
     await admin.click('#btnFecharGestao');
 
@@ -257,7 +308,24 @@ async function entrar(browser, email) {
     const cspRecep = await recep.evaluate(() => window.__csp);
     assert.deepEqual(cspRecep, []);
     assert.deepEqual(recep.erros, []);
-    console.log('OK fichas-cadastros: Ficha do Cliente (Q5 + 032) + Ficha Colaborador 4 abas (Q6/Q7 + foto + 032), zero CSP/overflow');
+    // O contrato /me pode negar comanda:fechar sem trocar a identidade do profissional.
+    // A aba não aparece nem dispara a consulta financeira quando falta essa permissão.
+    const profissional = await entrar(browser, 'profissional@dev.local', { semConta: true });
+    const consultasSemPermissao = [];
+    profissional.on('request', request => {
+      if (new URL(request.url()).pathname.startsWith('/api/contas/cliente/')) consultasSemPermissao.push(request.method());
+    });
+    await profissional.click('#navGestao');
+    await profissional.click('[data-subtab="clientes"]');
+    await profissional.locator(`#listClientes [data-id="${cliente.id}"] button[data-action="ficha-cliente"]`).click();
+    await profissional.waitForSelector('#fichaClienteCorpo .ficha-kpis');
+    assert.equal(await profissional.isVisible('#fichaClienteTabs [data-ficha-cl-tab="conta"]'), false);
+    assert.deepEqual(consultasSemPermissao, []);
+    assert.doesNotMatch(await profissional.locator('#fichaClienteCorpo').innerText(), /R\$/);
+    assert.equal(await profissional.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true);
+    assert.deepEqual(await profissional.evaluate(() => window.__csp), []);
+    assert.deepEqual(profissional.erros, []);
+    console.log('OK fichas-cadastros: Cliente e Colaborador, Conta por unidade/empresa, 503 com recuperação, 403 neutro e ausência de permissão');
   } finally {
     await browser.close();
   }
