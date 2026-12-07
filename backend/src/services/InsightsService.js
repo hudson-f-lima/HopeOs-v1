@@ -21,7 +21,9 @@ class InsightsService {
     ]);
     const { metricasDoPeriodo } = require('../engines/insights/metricasPeriodo');
     const { env } = require('../config/env');
-    return metricasDoPeriodo({ comandos, comandoItens, estornos, estornoItens, agendamentos, profissionais, empresa: empresa || {} }, inicio, fim, env.APP_TIMEZONE);
+    const metricas = metricasDoPeriodo({ comandos, comandoItens, estornos, estornoItens, agendamentos, profissionais, empresa: empresa || {} }, inicio, fim, env.APP_TIMEZONE);
+    const { decisionCardM24 } = require('../engines/insights/decisionCardM24');
+    return { ...metricas, decisao_rendimento: decisionCardM24(metricas) };
   }
 
   constructor(empresaId) {

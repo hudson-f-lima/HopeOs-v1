@@ -1,3 +1,4 @@
+import { atualizarDecisaoRendimento, ocultarDecisaoRendimento } from './decisaoRendimento.js';
 import { api, StaleContextError } from '../api.js';
 import { state, sessionPode } from '../state.js';
 import { centsToBRL } from '../utils.js';
@@ -148,6 +149,7 @@ async function carregar(painel) {
   const atual = ++pedido;
   const ativo = () => pedido === atual && painel.isConnected && !painel.classList.contains('hidden') && podeVer();
   limpar();
+  ocultarDecisaoRendimento('desempenhoDecisaoRendimento');
   setText('desempenhoStatus', 'Carregando desempenho…');
   try {
     const periodo = el('desempenhoMes')?.value || 'atual';
@@ -157,6 +159,7 @@ async function carregar(painel) {
       throw new Error('O período anterior está indisponível.');
     }
     render(dados);
+    atualizarDecisaoRendimento('desempenhoDecisaoRendimento', '/desempenho/metricas', dados.inicio, dados.fim);
     el('desempenhoFiltro')?.classList.toggle('hidden', dados.periodoPredefinido !== periodo);
     el('desempenhoIndicadores').classList.remove('hidden');
     el('desempenhoStatus').classList.add('carregado');
@@ -171,6 +174,10 @@ async function carregar(painel) {
 }
 
 export function atualizarAcessoDesempenho() {
+  if (!podeVer()) {
+    ocultarDecisaoRendimento('painelDecisaoRendimento');
+    ocultarDecisaoRendimento('desempenhoDecisaoRendimento');
+  }
   el('btnAbrirDesempenho').classList.toggle('hidden', !podeVer());
 }
 
