@@ -1,6 +1,8 @@
 # Onda 06 — capacidade e lista de espera
 
-> **DRAFT ONLY — NÃO APLICADO.** O SQL abaixo é uma proposta para revisão. A migration 042 depende de autorização específica do Platform Owner, decisão e promoção posteriores. Nenhum SQL deste documento foi executado. `supabase/migrations/`, `supabase/migrations.lock` e decisões publicadas permanecem no contrato vigente 001–041.
+> **PROMOTED — D-129 (06/12/2026).** O Platform Owner autorizou a promoção da migration 042 com rollback, hashes e gates em PostgreSQL 16 descartável. As fontes executáveis são [migration 042](../../supabase/migrations/042_capacity_waitlist_resources.sql) e [rollback](../../supabase/rollback/042_down.sql). A aplicação em produção acompanha o merge futuro na `main`, conforme D-010. Split-Time e lista de espera automática continuam desligados na aplicação.
+
+> O conteúdo SQL abaixo preserva o desenho anterior à promoção como referência histórica **DRAFT ONLY**. Para executar gates autorizados, use [gate 042](../../supabase/tests/gate_042.sql) e [concorrência 042](../../supabase/tests/concorrencia_042.sh) da revisão promovida. O contrato promovido usa o fuso global `America/Sao_Paulo` e inclui confirmação de oferta transacional, trigger de capacidade e exclusão de recurso. Os três cenários de concorrência promovidos são espera × espera, espera × link público comum e dois profissionais disputando o mesmo recurso. As provas marcadas como pendentes neste desenho devem ser verificadas contra esses arquivos e seus resultados.
 
 ## Pré-condições e limites da proposta
 
