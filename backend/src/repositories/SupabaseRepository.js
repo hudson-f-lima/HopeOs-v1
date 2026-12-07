@@ -636,6 +636,20 @@ class SupabaseRepository {
     return data;
   }
 
+  async claimGapFillOffer({ unidadeId, slotToken, createdBy = null }) {
+    const { data, error } = await this.supabase.rpc('gap_fill_offer_claim', {
+      p_empresa_id: this.empresaId, p_unidade_id: unidadeId, p_slot_token: slotToken, p_created_by: createdBy
+    });
+    if (error) {
+      if (['HS409', 'HS412', '23P01', '23505'].includes(error.code)) {
+        throw createAppError('SLOT_UNAVAILABLE', 'Horário não está mais disponível', 409);
+      }
+      if (RPC_AUSENTE.includes(error.code)) throw createAppError('CAPACITY_UNAVAILABLE', 'Capacidade temporariamente indisponível.', 503);
+      throw error;
+    }
+    return data;
+  }
+
   async criarAgendamento({ agendamento, permitirConflito = false, ignorarId = null, createdBy = null }) {
     const { data, error } = await this.supabase.rpc('agendamento_criar', {
       p_empresa_id: this.empresaId,
