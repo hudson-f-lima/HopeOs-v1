@@ -142,17 +142,26 @@ export function abrirMetas() {
 // Mês (D-088, parte 4; HopeDateCalendar modo mês, D-127): "Este mês", "Mês anterior" ou a grade do ano. O mês vai para o campo oculto
 // `ganhosMes`, que a consulta e o pagamento de comissão (referenciaMes) já usam.
 let seletorMes = null;
+let profissionalPendente = null;
+
+// Atalho da Ficha do Colaborador: abre Ganhos já com a pessoa escolhida (quem vê a equipe toda).
+export function abrirGanhosDoProfissional(profissionalId) {
+  profissionalPendente = profissionalId || null;
+  if (state.activeTab === 'metas') abrirMetas();
+  else stateBus.dispatchEvent(new CustomEvent('tab:change', { detail: 'metas' }));
+}
 
 function abrir() {
   if (!el('ganhosMes').value) el('ganhosMes').value = todayStr().slice(0, 7);
   seletorMes?.setSelection({ month: el('ganhosMes').value });
   if (podeVerMetasGanhos(true)) {
     const select = el('ganhosProfissional');
-    const atual = select.value;
+    const atual = profissionalPendente || select.value;
     const profs = (state.catalog.profissionais || []).filter(p => p.ativo !== false);
     select.innerHTML = '<option value="">Profissional…</option>' + profs.map(p => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.nome)}</option>`).join('');
     select.value = profs.some(p => p.id === atual) ? atual : '';
   }
+  profissionalPendente = null;
   atualizarGanhos();
 }
 

@@ -1,4 +1,4 @@
-/* Ficha do Cliente — aba Conta (somente leitura). intelligent-compact-ui-ux: Comfort, 80-15-5
+/* Fichas do Cliente e do Colaborador — aba Conta (somente leitura). intelligent-compact-ui-ux: Comfort, 80-15-5
    (superfície neutra; cor de estado só no fiado em aberto, com texto e borda, não só cor),
    valores em tabular-nums, sem backdrop-filter em dado financeiro, alvo de toque >= 44px. */
 
@@ -31,3 +31,13 @@
 .fconta-erro{display:flex;flex-direction:column;align-items:flex-start;gap:8px;color:var(--text-primary);}
 .fconta-erro p{margin:0;}
 .fconta-retry{min-height:var(--tap-min,44px);width:auto;}
+
+/* Ficha do Colaborador — aba Conta (Onda 07A, PR 2). Saldo negativo usa a mesma borda de alerta; vale em
+   aberto é estado normal e fica neutro. O atalho para Ganhos é a única ação da aba. */
+.fconta-ir{min-height:var(--tap-min,44px);width:auto;align-self:flex-start;}
+/* Com a aba Conta, a ficha do colaborador tem até 5 abas: numa linha só, cada uma com a largura do texto;
+   se não couber (texto ampliado), a faixa rola por dentro, sem rolagem lateral da página. */
+#fichaProfTabs{display:flex;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;}
+#fichaProfTabs::-webkit-scrollbar{display:none;}
+#fichaProfTabs .ficha-tab{flex:1 0 auto;}
+#fichaProfTabs .ficha-tab.hidden{display:none;}

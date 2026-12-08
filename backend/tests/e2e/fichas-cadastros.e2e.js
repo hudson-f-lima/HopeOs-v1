@@ -5,6 +5,8 @@
 //   2) Admin abre ficha unificada do colaborador com 4 abas (Perfil, Serviços, Escala, Acesso) e edita/navega;
 //   3) Recepção vê ficha do cliente SEM financeiro (Q5) e ficha do colaborador SEM aba Acesso / edição (Q7);
 //   4) Zero violações de CSP, zero erros HTTP/JS inesperados e zero rolagem lateral no celular.
+//   6) Aba Conta da Ficha do Colaborador (Onda 07A PR 2, ganhos:ver): só ao abrir a aba, saldo/vales/limite da
+//      unidade, só leitura com atalho que abre Ganhos já na pessoa; recepção não vê; o profissional vê a própria.
 //   5) Aba Conta (somente leitura, comanda:fechar): GET /contas/cliente só ao abrir a aba; "Créditos desta unidade",
 //      3 saldos (R$ 50,00 disponível = 30,00 livre + 20,00 a expirar; fiado da empresa R$ 15,00), lote e extrato; sem ação de resgate.
 const assert = require('node:assert/strict');
@@ -107,6 +109,23 @@ async function entrar(browser, email, { semConta = false } = {}) {
     lanc(3000, 'free_credit_non_expiring', 'topup', null, 1),
     lanc(2000, 'cashback_expiring', 'off_peak_cashback', validade, 2)
   ]);
+
+  // Conta da Ana (seed: R$ 100,00, sem vale): um vale de R$ 20,00 em 2 parcelas pela rota real e um vale
+  // quitado plantado, que não deve aparecer. A tela tem de mostrar exatamente o que a API devolve.
+  const login = await (await fetch(`${API}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: 'admin@dev.local', password: 'dev12345' }) })).json();
+  const admH = { 'content-type': 'application/json', authorization: `Bearer ${login.data.access_token || login.data.session.access_token}` };
+  const novoVale = await fetch(`${API}/api/contas/colaborador/${ana.id}/vales`, { method: 'POST', headers: admH,
+    body: JSON.stringify({ valorCentavos: 2000, parcelas: 2, idempotencyKey: 'e2e-ficha-vale-aberto-' + randomUUID() }) });
+  assert.equal(novoVale.status, 201, 'vale de teste criado pela rota real');
+  await plantar('professional_advances', [{ id: randomUUID(), empresa_id: empresa.id, unidade_id: unidade.id, professional_id: ana.id,
+    total_amount_cents: '1000', remaining_amount_cents: '0', installments_total: 1, installments_paid: 1, status: 'settled',
+    idempotency_key: 'e2e-ficha-vale-quitado', created_at: agora }]);
+  const resumoAna = (await (await fetch(`${API}/api/contas/colaborador/${ana.id}`, { headers: admH })).json()).data;
+  const brl = c => 'R$ ' + (Number(c) / 100).toFixed(2).replace('.', ',');
+  const saldosAna = [`Saldo disponível=${brl(resumoAna.account.available_balance_cents)}`, `Vales em aberto=${brl(resumoAna.account.open_vales_balance_cents)}`,
+    `Pode adiantar=${brl(resumoAna.remaining_advance_allowance_cents)}`];
+  assert.equal(saldosAna[1], 'Vales em aberto=R$ 20,00', 'o vale entrou na conta');
 
   const browser = await chromium.launch();
   try {
@@ -324,6 +343,39 @@ async function entrar(browser, email, { semConta = false } = {}) {
     await admin.waitForSelector('#modalPermissoes:not(.hidden)');
     await admin.click('#btnPermCancelar');
 
+    // Aba Conta do colaborador: lazy, só leitura, escopo da unidade e atalho para Ganhos já na Ana.
+    const contasProf = [];
+    admin.on('request', rq => { const u = new URL(rq.url()).pathname; if (u.startsWith('/api/contas/colaborador/')) contasProf.push(u); });
+    assert.equal(contasProf.length, 0, 'abrir a ficha não consulta a conta do colaborador');
+    await admin.click('#fichaProfTabs [data-ficha-tab="conta"]');
+    await admin.waitForSelector('#fichaProfPainel .fconta-saldos');
+    assert.deepEqual(contasProf, [`/api/contas/colaborador/${ana.id}`]);
+    const contaProf = await admin.evaluate(() => ({
+      badge: document.querySelector('#fichaProfPainel .fconta-badge')?.textContent.trim(),
+      saldos: [...document.querySelectorAll('#fichaProfPainel .fconta-saldo')].map(c => c.querySelector('.fconta-rotulo').textContent + '=' + c.querySelector('.fconta-valor').textContent.replace(/\s/g, ' ')),
+      vales: document.querySelectorAll('#fichaProfPainel .fconta-lista li').length,
+      acoes: [...document.querySelectorAll('#fichaProfPainel input, #fichaProfPainel button')].map(b => b.dataset.fichaPf || b.tagName),
+      alvo: (() => { const b = document.querySelector('[data-ficha-pf="abrir-ganhos"]').getBoundingClientRect(); return Math.min(b.width, b.height); })(),
+      linhasAbas: new Set([...document.querySelectorAll('#fichaProfTabs .ficha-tab:not(.hidden)')].map(t => Math.round(t.getBoundingClientRect().top))).size,
+      abas: document.querySelectorAll('#fichaProfTabs .ficha-tab:not(.hidden)').length
+    }));
+    console.log('CONTA COLABORADOR:', JSON.stringify(contaProf));
+    assert.equal(contaProf.badge, 'Saldo desta unidade');
+    assert.deepEqual(contaProf.saldos, saldosAna, 'a tela mostra o que a API calcula');
+    assert.equal(contaProf.vales, 1, 'só o vale em aberto aparece');
+    assert.deepEqual(contaProf.acoes, ['abrir-ganhos'], 'só leitura: a única ação é ir para Ganhos');
+    assert.ok(contaProf.alvo >= 44, `atalho com alvo >= 44px (${contaProf.alvo})`);
+    assert.equal(contaProf.abas, 5); assert.equal(contaProf.linhasAbas, 1, 'as 5 abas cabem numa linha em 390px');
+    await admin.click('#fichaProfTabs [data-ficha-tab="perfil"]');
+    await admin.click('#fichaProfTabs [data-ficha-tab="conta"]');
+    await admin.waitForSelector('#fichaProfPainel .fconta-saldos');
+    assert.equal(contasProf.length, 1, 'voltar à aba não consulta de novo');
+    await admin.click('[data-ficha-pf="abrir-ganhos"]');
+    await admin.waitForSelector('#modalFichaProfissional', { state: 'hidden' });
+    await admin.waitForSelector('#tab-metas:not(.hidden)');
+    await admin.waitForFunction(v => document.getElementById('o5ProfDisponivel')?.textContent.replace(/\s/g, ' ') === v, saldosAna[0].split('=')[1]);
+    assert.equal(await admin.inputValue('#ganhosProfissional'), ana.id, 'Ganhos abre já na Ana');
+
     assert.equal(await admin.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true);
     const cspAdmin = await admin.evaluate(() => window.__csp);
     assert.deepEqual(cspAdmin, []);
@@ -359,6 +411,7 @@ async function entrar(browser, email, { semConta = false } = {}) {
 
     await recep.click('#fichaProfTabs [data-ficha-tab="escala"]');
     await recep.waitForSelector('#fichaProfPainel .ficha-escala-semana');
+    assert.equal(await recep.isVisible('#fichaProfTabs [data-ficha-tab="conta"]'), false, 'recepção (sem ganhos:ver) não vê a conta do colaborador');
 
     assert.equal(await recep.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true);
     const cspRecep = await recep.evaluate(() => window.__csp);
@@ -385,10 +438,21 @@ async function entrar(browser, email, { semConta = false } = {}) {
     await profissional.click('#btnFecharGestao');
     await profissional.click('[data-subtab="profissionais"]');
     await profissional.locator(`#listProfissionais [data-id="${ana.id}"] button[data-action="ficha-profissional"]`).click();
+    // A profissional vê a própria conta pela rota "eu".
+    await profissional.click('#fichaProfTabs [data-ficha-tab="conta"]');
+    await profissional.waitForSelector('#fichaProfPainel .fconta-saldos');
+    assert.ok((await profissional.locator('#fichaProfPainel').innerText()).replace(/\s/g, ' ').includes(saldosAna[0].split('=')[1]), 'a profissional vê o próprio saldo');
     await profissional.click('#fichaProfTabs [data-ficha-tab="escala"]');
     const propriaNaFicha = profissional.locator(`#fichaProfPainel .ficha-escala-excecao[data-excecao-id="${propria.id}"]`);
     await propriaNaFicha.waitFor();
     for (const button of await propriaNaFicha.locator('button').all()) assert.equal(await button.isDisabled(), true);
+    const bruno = profs.find(p => p.nome === 'Bruno');
+    if (bruno && await profissional.locator(`#listProfissionais [data-id="${bruno.id}"] button[data-action="ficha-profissional"]`).count()) {
+      await profissional.click('#modalFichaProfissional .modal-fechar');
+      await profissional.locator(`#listProfissionais [data-id="${bruno.id}"] button[data-action="ficha-profissional"]`).click();
+      await profissional.waitForSelector('#modalFichaProfissional:not(.hidden)');
+      assert.equal(await profissional.isVisible('#fichaProfTabs [data-ficha-tab="conta"]'), false, 'profissional não vê a conta de outro colaborador');
+    }
     assert.deepEqual(profissional.erros, []);
     console.log('OK fichas-cadastros: Conta preservada e Escalas bidirecionais, sem CSP/overflow');
   } finally {
