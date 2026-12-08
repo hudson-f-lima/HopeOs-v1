@@ -15,7 +15,7 @@ import {
 } from './calendario-cliente.js';
 import {
   listarTokensLocais, registrarReservaLocal, removerTokenLocal, removerTokensLocais,
-  lerSaldoDaReserva, urlMeusHorarios, urlReagendar
+  lerSaldoDaReserva, lotesDaReserva, urlMeusHorarios, urlReagendar
 } from './cliente-carteira.js';
 import {
   apiCliente, carregarConfigAuth, concluirCallbackAuth, iniciarDialogoConta,
@@ -48,6 +48,7 @@ const estado = {
 
 const diaLongo = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
 const diaSemanaCurto = new Intl.DateTimeFormat('pt-BR', { weekday: 'short', timeZone: 'UTC' });
+const dataValidade = new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'America/Sao_Paulo' });
 const horaLocal = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'America/Sao_Paulo' });
 const MSG_CONEXAO = 'Não foi possível falar com o salão agora. Verifique sua conexão e tente de novo.';
 const STATUS = {
@@ -261,6 +262,28 @@ function ocultarSaldo() {
   mostrar('minhaCarteira', false);
   $('saldoCashback').textContent = '';
   $('saldoLivre').textContent = '';
+  $('lotesCashback').replaceChildren();
+  mostrar('lotesCashbackBox', false);
+}
+
+// Um item por lote: data de validade e valor; até 7 dias ganha o aviso em texto ("vence em N dias"),
+// não só cor. Montado com textContent (CSP, nada de HTML vindo da API).
+function mostrarLotes(saldo) {
+  const lotes = lotesDaReserva(saldo);
+  const lista = $('lotesCashback');
+  lista.replaceChildren(...lotes.map(l => {
+    const li = document.createElement('li');
+    const perto = l.dias <= 7;
+    if (perto) li.className = 'lote-perto';
+    const quando = document.createElement('span');
+    quando.textContent = 'Vence em ' + dataValidade.format(new Date(l.expira))
+      + (perto ? (l.dias === 1 ? ' · falta 1 dia' : ' · faltam ' + l.dias + ' dias') : '');
+    const valor = document.createElement('strong');
+    valor.textContent = formatarCentavosBRL(l.valorCentavos);
+    li.append(quando, valor);
+    return li;
+  }));
+  mostrar('lotesCashbackBox', lotes.length > 0);
 }
 async function mostrarSaldoReserva() {
   ocultarSaldo();
@@ -283,6 +306,7 @@ async function mostrarSaldoReserva() {
   mostrar('saldosReserva');
   $('saldoCashback').textContent = formatarCentavosBRL(saldo.cashback_expiring);
   $('saldoLivre').textContent = formatarCentavosBRL(saldo.free_credit_non_expiring);
+  mostrarLotes(saldo);
   mostrar('minhaCarteira');
 }
 

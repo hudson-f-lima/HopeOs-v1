@@ -369,7 +369,8 @@ async function req(method, p, { body, token } = {}) {
       { ...loteCarteira, id: 'outra-unidade', unidade_id: 'outra' }
     ];
     const carteira = await req('GET', '/cliente/reservas/' + propria.id + '/carteira', { token: jwt1 });
-    assert.deepEqual(carteira.json.data, { cashback_expiring: '450', free_credit_non_expiring: '9007199254740993' });
+    assert.deepEqual(carteira.json.data, { cashback_expiring: '450', free_credit_non_expiring: '9007199254740993',
+      lotes: [{ valor_centavos: '450', expira_em: '2026-12-01T00:00:00.000Z' }] });
     assert.equal((await req('GET', '/cliente/reservas/' + propria.id + '/carteira', { token: 'jwt.u2.sig' })).status, 404);
     propria.deposit_status = 'paid';
     propria.deposit_amount_required_cents = '1000';

@@ -129,8 +129,29 @@ async function prepararPagina(ctx) {
     assert.equal(await p1.locator('#listaReservas .reserva-card').count(), 2, '2 reservas vinculadas após login');
 
     // 5) Gerenciamento autenticado: confirmar 1ª visita (multi-serviço)
+    // Carteira com 2 lotes de cashback fora de ordem na resposta: a tela ordena pelo vencimento, avisa em
+    // texto o que vence em até 7 dias e ignora lote expirado ou zerado (Onda 07A PR 3).
+    const em = d => new Date(Date.now() + d * 864e5 - 60_000).toISOString();
+    await p1.route('**/api/cliente/reservas/*/carteira', rota => rota.fulfill({ json: { ok: true, data: {
+      cashback_expiring: '1500', free_credit_non_expiring: '250', lotes: [
+        { valor_centavos: '1000', expira_em: em(30) }, { valor_centavos: '500', expira_em: em(3) },
+        { valor_centavos: '0', expira_em: em(5) }, { valor_centavos: '700', expira_em: em(-1) }
+      ] } } }));
     await p1.locator('#listaReservas .reserva-card').nth(0).click();
     await p1.waitForSelector('#secHorario:not([hidden])');
+    await p1.waitForSelector('#lotesCashbackBox:not([hidden])');
+    const lotes = await p1.evaluate(() => [...document.querySelectorAll('#lotesCashback li')].map(li => ({
+      texto: li.textContent.replace(/\s+/g, ' ').trim(), perto: li.classList.contains('lote-perto'),
+      altura: li.getBoundingClientRect().height, tabular: getComputedStyle(li).fontVariantNumeric })));
+    console.log('LOTES:', JSON.stringify(lotes));
+    assert.equal(lotes.length, 2, 'só os 2 lotes ativos com saldo');
+    assert.match(lotes[0].texto, /^Vence em \d{2}\/\d{2}\/\d{4} · faltam 3 dias\s?R\$\s?5,00$/);
+    assert.equal(lotes[0].perto, true);
+    assert.match(lotes[1].texto, /^Vence em \d{2}\/\d{2}\/\d{4}\s?R\$\s?10,00$/);
+    assert.equal(lotes[1].perto, false);
+    assert.ok(lotes.every(l => l.altura >= 44 && /tabular-nums/.test(l.tabular)), 'linhas >= 44px e tabular-nums');
+    assert.match(await p1.locator('#minhaCarteira').innerText(), /balcão desta unidade/);
+    await p1.unroute('**/api/cliente/reservas/*/carteira');
     assert.equal(await p1.locator('#etapasLista li').count(), 2, 'detalhe exibe as 2 etapas');
     await p1.click('#btnConfirmar');
     await p1.waitForFunction(() => document.getElementById('status').textContent.trim() === 'Confirmado');

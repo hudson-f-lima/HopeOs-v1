@@ -5,7 +5,7 @@ import {
   adicionarNaAgenda, prefereGoogleAgenda, urlAgendar, whatsappDeContato
 } from '../apps/client/js/calendario-cliente.js';
 import {
-  limparCarteiraLocal, listarTokensLocais, registrarReservaLocal,
+  limparCarteiraLocal, listarTokensLocais, lotesDaReserva, registrarReservaLocal,
   removerTokenLocal, urlMeusHorarios, urlReagendar
 } from '../apps/client/js/cliente-carteira.js';
 
@@ -114,4 +114,20 @@ test('páginas do App Cliente têm agenda unificada, menu de rodapé 4 abas, Con
   }
   const agendar = readFileSync('apps/client/agendar.html', 'utf8');
   assert.equal(agendar.indexOf('<details'), agendar.indexOf('<details class="privacidade">'), 'privacidade deve ser o primeiro <details> (RT-11)');
+});
+
+test('lotes de cashback: só válidos e futuros, do vencimento mais próximo, com dias arredondados para cima', () => {
+  const agora = Date.parse('2026-07-15T12:00:00Z');
+  const lotes = lotesDaReserva({ lotes: [
+    { valor_centavos: '1000', expira_em: '2026-08-14T12:00:00Z' },
+    { valor_centavos: '500', expira_em: '2026-07-18T11:00:00Z' },
+    { valor_centavos: '0', expira_em: '2026-07-16T00:00:00Z' },
+    { valor_centavos: '700', expira_em: '2026-07-15T12:00:00Z' },
+    { valor_centavos: '-1', expira_em: '2026-07-20T00:00:00Z' },
+    { valor_centavos: '300', expira_em: 'data-ruim' },
+    null
+  ] }, agora);
+  assert.deepEqual(lotes.map(l => [l.valorCentavos, l.dias]), [['500', 3], ['1000', 30]]);
+  assert.deepEqual(lotesDaReserva({ cashback_expiring: '0', free_credit_non_expiring: '0' }, agora), [], 'resposta antiga sem lotes');
+  assert.deepEqual(lotesDaReserva(null, agora), []);
 });
