@@ -76,6 +76,35 @@ const TIPO_LANCAMENTO = { topup: 'Crédito', debit: 'Uso do saldo', off_peak_cas
 const BALDE_LANCAMENTO = { cashback_expiring: 'com validade', free_credit_non_expiring: 'sem validade' };
 
 // Conta do cliente em modo leitura (Ficha do Cliente): 3 saldos, lotes a expirar e extrato. Sem ação.
+// Conta do colaborador na Ficha (Onda 07A, PR 2): somente leitura, da unidade da sessão. Vale e fechamento
+// continuam em Ganhos, que é para onde o atalho leva.
+export function htmlContaColaboradorLeitura(summary, nome) {
+  const acc = (summary && summary.account) || {};
+  const disponivel = Number(acc.available_balance_cents || 0);
+  const vales = Number(acc.open_vales_balance_cents || 0);
+  const limite = Number((summary && summary.remaining_advance_allowance_cents) || 0);
+  const maxPct = Number(acc.max_advance_pct ?? 80);
+  const abertos = ((summary && summary.advances) || []).filter(a => a.status === 'open');
+  const card = (rotulo, valor, extra = '', cls = '') =>
+    '<div class="fconta-saldo' + cls + '"><span class="fconta-rotulo">' + escapeHtml(rotulo) + '</span><b class="fconta-valor">' + escapeHtml(centsToBRL(valor)) + '</b>' + extra + '</div>';
+  const itens = abertos.slice(0, 5).map(a =>
+    '<li><span><span class="fconta-data">' + escapeHtml(formatBrDate(a.created_at)) + '</span> · '
+    + escapeHtml(String(a.installments_paid || 0)) + ' de ' + escapeHtml(String(a.installments_total || 1)) + ' parcelas descontadas</span>'
+    + '<b>' + escapeHtml(centsToBRL(Number(a.remaining_amount_cents || 0))) + '</b></li>').join('');
+  return '<section class="fconta" aria-label="Conta do colaborador">'
+    + '<p class="fconta-escopo"><span class="fconta-badge">Saldo desta unidade</span> Valores da unidade em uso.</p>'
+    + '<div class="fconta-saldos">'
+    + card('Saldo disponível', disponivel, '', disponivel < 0 ? ' fconta-alerta' : '')
+    + card('Vales em aberto', vales, abertos.length ? '<small>' + abertos.length + ' ' + (abertos.length === 1 ? 'vale' : 'vales') + '</small>' : '')
+    + card('Pode adiantar', limite, '<small>Até ' + escapeHtml(String(maxPct)) + '% do produzido</small>')
+    + '</div>'
+    + (itens ? '<h3 class="fconta-titulo">Vales em aberto nesta unidade</h3><ul class="fconta-lista">' + itens + '</ul>' + (abertos.length > 5 ? '<p class="fconta-nota">Mostrando 5 de ' + abertos.length + '. A lista completa está em Ganhos.</p>' : '')
+      : '<p class="fconta-vazio">Sem vale em aberto nesta unidade.</p>')
+    + '<button type="button" class="btn btn-secondary fconta-ir" data-ficha-pf="abrir-ganhos">Abrir ganhos de ' + escapeHtml(nome || 'colaborador') + '</button>'
+    + '<p class="fconta-nota">Somente leitura. Vale, pagamento e fechamento são feitos em Ganhos.</p>'
+    + '</section>';
+}
+
 export function htmlContaClienteLeitura(summary) {
   const { totalAvail, expiring, debt, remLimit, entries, lots } = valoresCarteira(summary);
   const card = (rotulo, valor, extra = '', cls = '') =>

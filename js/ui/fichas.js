@@ -16,7 +16,8 @@ import {
 } from '../utils.js';
 import { abrirEscalaDoProfissional, abrirFolhaDia, acoesExcecao, removerExcecao, encurtarExcecao } from './escalas.js';
 import { abrirPermissoesDaPessoa } from './permissoes.js';
-import { htmlContaClienteLeitura } from './contasOnda05.js';
+import { htmlContaClienteLeitura, htmlContaColaboradorLeitura } from './contasOnda05.js';
+import { abrirGanhosDoProfissional } from './ganhos.js';
 
 const MODELO_COMISSAO_LABEL = {
   bruto_salao: 'Bruto salão',
@@ -81,6 +82,10 @@ let fichaContaSeq = 0;
 
 let fichaProfAtualId = null;
 let fichaProfAba = 'perfil';
+// Aba Conta do colaborador: GET /contas/colaborador/:id só ao abrir a aba (a leitura cria a conta da
+// unidade se faltar, então não roda a cada ficha aberta). Mesmo ciclo de estado da aba Conta do cliente.
+let fichaProfContaEstado = null;
+let fichaProfContaSeq = 0;
 let fichaProfSeq = 0;
 let fotoBlobUrlAtiva = null;
 
@@ -501,6 +506,42 @@ function ehProprioProfissional(profId) {
   return Boolean(state.session && state.session.profissional_id && state.session.profissional_id === profId);
 }
 
+// Mesma regra da rota: ganhos:ver total vê qualquer colaborador; alcance próprio só a si.
+function podeVerContaProf(profId) {
+  return sessionPode('ganhos:ver', true) || (sessionPode('ganhos:ver') && ehProprioProfissional(profId));
+}
+
+function renderFichaProfConta(prof) {
+  const e = fichaProfContaEstado;
+  if (!e || e.carregando) return '<p class="fconta-estado" role="status" aria-busy="true">Carregando a conta do colaborador…</p>';
+  if (e.erro) {
+    if (e.status === 403) return '<p class="fconta-estado" role="status">A conta deste colaborador não está disponível para o seu acesso nesta unidade.</p>';
+    return '<div class="fconta-estado fconta-erro" role="alert"><p>' + escapeHtml(e.erro) + '</p>'
+      + '<button type="button" class="btn btn-secondary fconta-retry" data-ficha-pf="conta-retry">Tentar de novo</button></div>';
+  }
+  return htmlContaColaboradorLeitura(e.dados, prof.apelido || prof.nome);
+}
+
+async function carregarFichaProfConta(prof) {
+  const profId = prof.id;
+  if (!podeVerContaProf(profId)) return;
+  const seq = ++fichaProfContaSeq;
+  fichaProfContaEstado = { carregando: true };
+  const alvo = sessionPode('ganhos:ver', true) ? encodeURIComponent(profId) : 'eu';
+  try {
+    const dados = await api('/contas/colaborador/' + alvo);
+    if (seq !== fichaProfContaSeq || profId !== fichaProfAtualId) return;
+    fichaProfContaEstado = { dados, profId };
+  } catch (err) {
+    if (seq !== fichaProfContaSeq || profId !== fichaProfAtualId) return;
+    fichaProfContaEstado = { erro: err.message || 'Não foi possível carregar a conta do colaborador.', status: err.status || null, profId };
+  }
+  if (fichaProfAba === 'conta' && profId === fichaProfAtualId) {
+    const painel = document.getElementById('fichaProfPainel');
+    if (painel) painel.innerHTML = renderFichaProfConta(prof);
+  }
+}
+
 function limparFotoBlobUrl() {
   if (fotoBlobUrlAtiva) {
     URL.revokeObjectURL(fotoBlobUrlAtiva);
@@ -826,6 +867,10 @@ function renderFichaProfAba() {
   const mostrarAcesso = podeVerAbaAcesso();
   if (tabAcesso) tabAcesso.classList.toggle('hidden', !mostrarAcesso);
   if (fichaProfAba === 'acesso' && !mostrarAcesso) fichaProfAba = 'perfil';
+  const tabConta = document.querySelector('#fichaProfTabs [data-ficha-tab="conta"]');
+  const mostrarConta = podeVerContaProf(prof.id);
+  if (tabConta) tabConta.classList.toggle('hidden', !mostrarConta);
+  if (fichaProfAba === 'conta' && !mostrarConta) fichaProfAba = 'perfil';
 
   document.querySelectorAll('#fichaProfTabs [data-ficha-tab]').forEach(btn => {
     const ativo = btn.dataset.fichaTab === fichaProfAba;
@@ -843,12 +888,18 @@ function renderFichaProfAba() {
     carregarFichaProfEscala(prof, seq);
   } else if (fichaProfAba === 'acesso') {
     carregarFichaProfAcesso(prof, seq);
+  } else if (fichaProfAba === 'conta') {
+    if (!fichaProfContaEstado || fichaProfContaEstado.profId !== prof.id) {
+      if (!(fichaProfContaEstado && fichaProfContaEstado.carregando)) carregarFichaProfConta(prof);
+    }
+    painel.innerHTML = renderFichaProfConta(prof);
   }
 }
 
 export function openFichaProfissional(profissionalId, abaInicial = 'perfil') {
   const prof = (state.catalog.profissionais || []).find(p => p.id === profissionalId);
   if (!prof) return;
+  if (fichaProfAtualId !== prof.id) fichaProfContaEstado = null;
   fichaProfAtualId = prof.id;
   fichaProfAba = abaInicial;
   const tituloEl = document.getElementById('modalFichaProfTitulo');
@@ -1008,6 +1059,13 @@ export function initFichas(opts = {}) {
         if (acao === 'remover-excecao') removerExcecao(excecao);
         else encurtarExcecao(excecao);
       }
+    } else if (acao === 'conta-retry') {
+      const prof = (state.catalog.profissionais || []).find(p => p.id === fichaProfAtualId);
+      if (prof) { fichaProfContaEstado = null; renderFichaProfAba(); }
+    } else if (acao === 'abrir-ganhos') {
+      const id = fichaProfAtualId;
+      closeModal('modalFichaProfissional');
+      abrirGanhosDoProfissional(id);
     } else if (acao === 'editar-escala') {
       abrirEscalaDoProfissional(fichaProfAtualId);
     } else if (acao === 'editar-permissoes') {
