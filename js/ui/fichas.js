@@ -11,9 +11,10 @@ import {
   showModalError,
   clearModalError,
   submitCadastro,
-  waLink
+  waLink,
+  todayStr
 } from '../utils.js';
-import { abrirEscalaDoProfissional, abrirExcecao, acoesExcecao, removerExcecao, encurtarExcecao } from './escalas.js';
+import { abrirEscalaDoProfissional, abrirFolhaDia, acoesExcecao, removerExcecao, encurtarExcecao } from './escalas.js';
 import { abrirPermissoesDaPessoa } from './permissoes.js';
 import { htmlContaClienteLeitura } from './contasOnda05.js';
 
@@ -747,7 +748,7 @@ async function carregarFichaProfEscala(prof, seq) {
       </section>
       <section class="ficha-secao">
         <h3>Datas especiais e bloqueios</h3>
-        ${podeNovaExcecao ? '<button type="button" class="btn btn-primary ficha-acao-btn" data-ficha-pf="nova-excecao">+ Nova exceção</button>' : ''}
+        ${podeNovaExcecao ? '<button type="button" class="btn btn-secondary ficha-acao-btn" data-ficha-pf="nova-excecao">Configurar datas</button>' : ''}
         ${excHtml}
       </section>`;
   } catch (err) {
@@ -997,7 +998,7 @@ export function initFichas(opts = {}) {
       const prof = (state.catalog.profissionais || []).find(p => p.id === fichaProfAtualId);
       if (prof && callbacks.editarVinculos) callbacks.editarVinculos(prof);
     } else if (acao === 'nova-excecao') {
-      abrirExcecao({ profissionalId: fichaProfAtualId });
+      abrirFolhaDia([todayStr()], { profissionalId: fichaProfAtualId });
     } else if (acao === 'remover-excecao' || acao === 'encurtar-excecao') {
       const excecao = fichaProfExcecoes.find(e => e.id === btn.dataset.excecaoId && e.profissionalId === fichaProfAtualId);
       if (excecao) {
