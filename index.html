@@ -1669,6 +1669,14 @@
   <div class="modal-box esc-folha">
     <h2 id="escDiaTitulo">Configurar data</h2>
     <p class="body-sm text-tertiary esc-folha-sub" id="escDiaSub">Nada é gravado até tocar em Salvar.</p>
+    <div id="escDiaDatas" class="esc-folha-datas hidden">
+      <div class="esc-modos" role="group" aria-label="Como escolher as datas">
+        <button type="button" class="esc-modo" data-folha-modo="single" aria-pressed="true">Dia único</button>
+        <button type="button" class="esc-modo" data-folha-modo="range" aria-pressed="false">Sequência</button>
+        <button type="button" class="esc-modo" data-folha-modo="multi" aria-pressed="false">Alternados</button>
+      </div>
+      <div id="escDiaCal" aria-label="Datas"></div>
+    </div>
     <div id="escDiaCorpo"></div>
     <div class="modal-error hidden" id="escDiaErro" role="alert"></div>
     <div class="esc-modal-acoes">

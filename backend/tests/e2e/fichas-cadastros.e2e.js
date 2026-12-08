@@ -280,7 +280,12 @@ async function entrar(browser, email, { semConta = false } = {}) {
     // Abrir a exceção pela ficha funciona mesmo sem a raiz da Gestão no DOM.
     await admin.evaluate(() => { window.__escConteudo = document.getElementById('escConteudo');
       window.__escPai = window.__escConteudo.parentElement; window.__escConteudo.remove(); });
+    // PR C: "Configurar datas" abre a folha já no profissional (calendário dentro); intenções em "Mais opções".
     await admin.click('[data-ficha-pf="nova-excecao"]');
+    await admin.waitForSelector('#modalEscDia:not(.hidden) #escDiaCal [data-dia]');
+    assert.equal(await admin.locator(`#modalEscDia [data-folha-prof="${ana.id}"]`).count(), 1, 'folha só com a profissional da ficha');
+    assert.equal(await admin.locator('#modalEscDia [data-folha-switch="unidade"]').count(), 0, 'unidade só leitura na ficha');
+    await admin.click('#modalEscDia [data-folha-mais]');
     await admin.waitForSelector('#modalEscExcecao:not(.hidden)');
     const intencoes = await admin.locator('#escExcIntencoes [data-esc-intencao]:visible').evaluateAll(ns => ns.map(n => n.dataset.escIntencao));
     assert.deepEqual(intencoes, ['folga', 'bloqueio']);

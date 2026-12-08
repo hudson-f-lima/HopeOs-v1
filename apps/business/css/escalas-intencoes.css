@@ -85,7 +85,8 @@
 /* Folha única do dia (D-130): um bloco da unidade e um da equipe; liga/desliga com o estado em texto ao lado;
    horas só para quem pode editar. Preservado (D-046) aparece travado e dito em texto. */
 .esc-folha-sub{margin:0 0 8px;}
-.esc-folha-bloco{padding:12px;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--md-surface);margin-bottom:10px;}
+.esc-folha-datas,.esc-folha-bloco{padding:12px;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--md-surface);margin-bottom:10px;}
+.esc-folha-datas.hidden{display:none;}
 .esc-folha-bloco h3{margin:0 0 4px;font-size:13px;font-weight:700;color:var(--text-secondary);}
 .esc-folha-linha{border-top:1px solid var(--border);padding-top:4px;margin-top:4px;}
 .esc-folha-linha:first-of-type{border-top:0;margin-top:0;}

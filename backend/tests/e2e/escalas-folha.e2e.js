@@ -7,7 +7,9 @@
 //   6) várias datas diferentes: a folha avisa e aplica a mudança a todas, preservando o resto;
 //   7) folga marcada pela própria profissional (D-046) aparece travada para a gestão;
 //   8) recepção: unidade só leitura, sem horas, mas dá folga pela folha;
-//   9) sem violação de CSP, sem erro inesperado, alvos ≥ 44px, sem rolagem lateral.
+//   9) sem violação de CSP, sem erro inesperado, alvos ≥ 44px, sem rolagem lateral;
+//  10) Ficha do Profissional (PR C): "Configurar datas" abre a folha só com ele, unidade só leitura e
+//      calendário de 3 modos dentro; uma sequência de 2 dias vira folga só dele, e a ficha mostra.
 const { chromium } = require('playwright');
 const { irParaGestao } = require('./navegacao');
 const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
@@ -21,7 +23,7 @@ const falhas = [];
 const confere = (rotulo, ok, detalhe = '') => { console.log(`${ok ? 'OK ' : 'FALHOU'} ${rotulo}${detalhe ? ' | ' + detalhe : ''}`); if (!ok) falhas.push(rotulo); };
 const add = (d, n) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 const hoje = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
-const [D1, D2, D3, D4, D5, D6] = [4, 5, 6, 8, 9, 10].map(n => add(hoje, n));
+const [D1, D2, D3, D4, D5, D6, D7, D8] = [4, 5, 6, 8, 9, 10, 11, 12].map(n => add(hoje, n));
 const ddmm = d => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
 
 async function token(email) {
@@ -145,6 +147,33 @@ const doDia = async d => (await db('disponibilidade_excecoes')).filter(e => e.da
   confere('folga marcada pela profissional: travada e dita em texto', trav.dis && /marcada pelo profissional.*preservada/.test(trav.txt), JSON.stringify(trav));
   await a.click('#btnEscDiaCancelar');
   confere('admin: sem rolagem lateral', await a.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+
+  // 10) Ficha do Bruno: folha só com ele, calendário dentro, sequência D7–D8 vira folga dele.
+  await a.click('#btnFecharGestao').catch(() => {});
+  await irParaGestao(a);
+  await a.click('[data-subtab="profissionais"]');
+  await a.locator(`#listProfissionais [data-id="${BRUNO}"] button[data-action="ficha-profissional"]`).click();
+  await a.waitForSelector('#modalFichaProfissional:not(.hidden)');
+  await a.click('#fichaProfTabs [data-ficha-tab="escala"]');
+  await a.waitForSelector('#fichaProfPainel [data-ficha-pf="nova-excecao"]');
+  const botoes = await a.$$eval('#fichaProfPainel .ficha-acao-btn', bs => bs.map(b => [b.dataset.fichaPf, b.className.includes('btn-primary')]));
+  confere('ficha: "Editar escala semanal" é o primário e "Configurar datas" o secundário', JSON.stringify(botoes.filter(([k]) => ['editar-escala', 'nova-excecao'].includes(k))) === JSON.stringify([['editar-escala', true], ['nova-excecao', false]]), JSON.stringify(botoes));
+  await a.click('#fichaProfPainel [data-ficha-pf="nova-excecao"]');
+  await a.waitForSelector('#modalEscDia:not(.hidden) #escDiaCal [data-dia]');
+  const fp = await a.evaluate(id => ({ titulo: document.getElementById('escDiaTitulo').textContent, linhas: [...document.querySelectorAll('[data-folha-prof]')].map(l => l.dataset.folhaProf),
+    unidade: document.querySelectorAll('[data-folha-switch="unidade"]').length, leitura: (document.querySelector('.esc-folha-leitura') || {}).textContent || '' }), BRUNO);
+  confere('folha da ficha: só o Bruno, unidade só leitura, título com o nome', /^Bruno · /.test(fp.titulo) && fp.linhas.join() === BRUNO && fp.unidade === 0 && /Aberto/.test(fp.leitura), JSON.stringify(fp));
+  await a.click('#escDiaDatas [data-folha-modo="range"]');
+  for (const d of [D7, D8]) {
+    for (let i = 0; i < 3 && !(await a.locator(`#escDiaCal [data-dia="${d}"]:not(.fora)`).count()); i++) await a.click('#escDiaCal [data-cal-nav="1"]');
+    await a.click(`#escDiaCal [data-dia="${d}"]:not(.fora)`);
+  }
+  await a.waitForFunction(() => /2 datas/.test(document.getElementById('escDiaTitulo').textContent));
+  await a.click(`[data-folha-switch="${BRUNO}"]`); await a.fill('#escDiaMotivo', 'Viagem'); await salvar(a);
+  const r10 = [...await doDia(D7), ...await doDia(D8)];
+  confere('sequência pela ficha: folga do Bruno nas 2 datas e nada mais', r10.length === 2 && r10.every(e => e.profissional_id === BRUNO && e.tipo === 'ausencia' && e.motivo === 'Viagem'), JSON.stringify(r10.map(e => [e.profissional_id, e.tipo])));
+  await a.locator('#fichaProfPainel .ficha-escala-excecao', { hasText: 'Viagem' }).first().waitFor({ timeout: 8000 });
+  confere('a ficha mostra as folgas novas sem recarregar', await a.locator('#fichaProfPainel .ficha-escala-excecao', { hasText: 'Viagem' }).count() === 2);
 
   // 8) Recepção: unidade só leitura e sem horas; dá folga pela folha.
   const r = await entrar(b, 'recepcao@dev.local');

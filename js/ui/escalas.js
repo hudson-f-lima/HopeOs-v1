@@ -334,29 +334,84 @@ const copiaPeriodos = ps => ps.map(p => ({ inicio: p.inicio, fim: p.fim }));
 const horasTxt = ps => ps.map(p => `${p.inicio}–${p.fim}`).join(', ');
 const PADRAO_VAZIO = [{ inicio: '09:00', fim: '18:00' }];
 
-export async function abrirFolhaDia(datas) {
-  if (!dados) await carregarEscalas();
+// opcoes.profissionalId (Ficha do Profissional, PR C): só a linha dele, unidade só leitura, calendário com
+// 3 modos dentro da folha (na Ficha não há calendário por fora). A escala é lida de novo da API, para
+// funcionar mesmo sem a tela de Gestão montada.
+export async function abrirFolhaDia(datas, opcoes = {}) {
+  const profissionalId = opcoes.profissionalId || null;
+  try {
+    if (profissionalId) dados = await api('/disponibilidade');
+    else if (!dados) await carregarEscalas();
+  } catch (err) { showBanner(err.message, 'error'); return; }
   if (!dados || !datas || !datas.length) return;
+  if (profissionalId && !dados.profissionais.some(p => p.id === profissionalId)) return;
+  montarFolha(datas, { profissionalId, motivo: '' });
+  clearModalError('escDiaErro');
+  const box = el('escDiaDatas');
+  if (box) {
+    box.classList.toggle('hidden', !profissionalId);
+    if (profissionalId) prepararCalendarioFolha(folha.datas);
+  }
+  renderFolha();
+  openModal('modalEscDia');
+}
+
+function montarFolha(datas, { profissionalId = null, motivo = '' } = {}) {
   const ds = [...new Set(datas)].sort();
-  const estados = ds.map(d => estadoDoDia(dados, d));
+  const estados = ds.map(d => {
+    const e = estadoDoDia(dados, d);
+    return profissionalId ? { ...e, profissionais: e.profissionais.filter(p => p.id === profissionalId) } : e;
+  });
   const antes = estados[0];
   const inicial = (atual, padrao) => copiaPeriodos(atual.length ? atual : padrao.length ? padrao : PADRAO_VAZIO);
   folha = {
-    datas: ds, antes, motivo: '', diferentes: estados.some(e => assinatura(e) !== assinatura(antes)),
+    datas: ds, antes, motivo, profissionalId, diferentes: estados.some(e => assinatura(e) !== assinatura(antes)),
     rasc: {
       unidade: { aberta: antes.unidade.aberta, periodos: inicial(antes.unidade.periodos, antes.unidade.padrao), mudou: false, editouHoras: false, voltarPadrao: false },
       profissionais: Object.fromEntries(antes.profissionais.map(p => [p.id,
         { atende: p.atende, periodos: inicial(p.periodos, p.padrao), mudou: false, editouHoras: false, voltarPadrao: false }]))
     }
   };
-  clearModalError('escDiaErro');
   const dia1 = ds[0];
-  const nome = WEEKDAY_NAMES[new Date(dia1 + 'T12:00:00Z').getUTCDay()].replace(/^./, c => c.toUpperCase());
-  el('escDiaTitulo').textContent = ds.length === 1 ? `${nome}, ${dataBR(dia1)}` : `${ds.length} datas`;
+  const nomeDia = WEEKDAY_NAMES[new Date(dia1 + 'T12:00:00Z').getUTCDay()].replace(/^./, c => c.toUpperCase());
+  const quem = profissionalId ? (antes.profissionais[0] || {}).nome : '';
+  el('escDiaTitulo').textContent = (quem ? quem + ' · ' : '') + (ds.length === 1 ? `${nomeDia}, ${dataBR(dia1)}` : `${ds.length} datas`);
   el('escDiaSub').textContent = (ds.length > 1 ? ds.slice(0, 6).map(d => dataBR(d).slice(0, 5)).join(', ') + (ds.length > 6 ? ` +${ds.length - 6}` : '') + ' · ' : '')
     + 'Nada é gravado até tocar em Salvar.';
+}
+
+// Calendário de 3 modos dentro da folha (Ficha). Trocar as datas refaz a folha pelo estado delas.
+let folhaCal = null; let folhaModo = 'single';
+function prepararCalendarioFolha(datas) {
+  folhaModo = 'single';
+  for (const b of el('escDiaDatas').querySelectorAll('[data-folha-modo]')) b.setAttribute('aria-pressed', String(b.dataset.folhaModo === 'single'));
+  if (!folhaCal) {
+    folhaCal = createHopeDateCalendar(el('escDiaCal'), {
+      mode: 'single', today: todayStr, minDate: todayStr, label: 'Datas', hint: false, summary: false,
+      selection: { date: datas[0] },
+      onSelect: sel => trocarDatasFolha(folhaModo === 'single' ? [sel.date] : folhaModo === 'multi' ? sel.dates : datasDoIntervalo(sel.start, sel.end)),
+      onPartial: () => {}
+    });
+  } else {
+    folhaCal.setMode('single');
+    folhaCal.setSelection({ date: datas[0] });
+  }
+}
+function trocarDatasFolha(datas) {
+  if (!folha || !datas || !datas.length) return;
+  const motivo = el('escDiaMotivo') ? el('escDiaMotivo').value : folha.motivo;
+  montarFolha(datas, { profissionalId: folha.profissionalId, motivo });
+  clearModalError('escDiaErro');
   renderFolha();
-  openModal('modalEscDia');
+}
+function trocarModoFolha(modo) {
+  if (!folhaCal || !MODOS_CAL.some(([k]) => k === modo) || modo === folhaModo) return;
+  folhaModo = modo;
+  folhaCal.setMode(modo, { preserve: true });
+  for (const b of el('escDiaDatas').querySelectorAll('[data-folha-modo]')) b.setAttribute('aria-pressed', String(b.dataset.folhaModo === modo));
+  const sel = folhaCal.getSelection();
+  const ds = modo === 'multi' ? sel.dates || [] : modo === 'range' ? (sel.start ? datasDoIntervalo(sel.start, sel.end || sel.start) : []) : (sel.date ? [sel.date] : []);
+  if (ds.length) trocarDatasFolha(ds);
 }
 
 function editorHoras(alvo, periodos) {
@@ -382,7 +437,8 @@ function renderFolha() {
   const comMotivo = (base, motivo) => base + (motivo ? ': ' + motivo : '');
   const origemU = u.origem === 'fechada' ? comMotivo('Fechado', u.motivo) : u.origem === 'especial' ? comMotivo('Horário especial', u.motivo)
     : u.aberta ? 'Padrão da semana: ' + horasTxt(u.padrao) : 'Sem expediente no padrão da semana';
-  const blocoU = podeU ? `
+  const unidadeLeitura = !podeU || Boolean(folha.profissionalId);
+  const blocoU = !unidadeLeitura ? `
     <section class="esc-folha-bloco" aria-labelledby="escDiaUnidTit"><h3 id="escDiaUnidTit">Unidade</h3>
       <label class="hope-switch-linha"><span><b>Salão abre</b><small class="esc-folha-origem">${escapeHtml(origemU)}</small></span>
         <span class="hope-switch-lado"><small>${ru.aberta ? 'Abre' : 'Fechado'}</small><input type="checkbox" role="switch" class="hope-switch" data-folha-switch="unidade"${ru.aberta ? ' checked' : ''} aria-label="Salão abre"/></span></label>
@@ -390,7 +446,7 @@ function renderFolha() {
         ${u.origem !== 'padrao' && u.padrao.length ? '<button type="button" class="btn-link" data-folha-padrao="unidade">Usar o horário padrão</button>' : ''}</div>` : ''}
     </section>`
     : `<section class="esc-folha-bloco"><h3>Unidade</h3><p class="esc-folha-leitura">${escapeHtml(u.aberta ? `Aberto ${horasTxt(u.periodos)}` : 'Fechado')}</p>
-       <small class="esc-folha-origem">Horário da unidade: só a gestão muda.</small></section>`;
+       <small class="esc-folha-origem">${folha.profissionalId ? 'Definido na unidade (Gestão › Horários e escalas).' : 'Horário da unidade: só a gestão muda.'}</small></section>`;
   const linhas = antes.profissionais.map(p => {
     const r = rasc.profissionais[p.id];
     const soEditaPadrao = !podeEd && p.origem === 'especial';
@@ -407,8 +463,8 @@ function renderFolha() {
         <span class="hope-switch-lado"><small>${r.atende ? 'Atende' : 'Folga'}</small><input type="checkbox" role="switch" class="hope-switch" data-folha-switch="${escapeHtml(p.id)}"${r.atende ? ' checked' : ''}${travado ? ' disabled' : ''} aria-label="${escapeHtml(p.nome)} atende"/></span></label>
       ${horas}</div>`;
   }).join('');
-  const blocoE = !ru.aberta ? '<p class="body-sm text-tertiary">Com o salão fechado, ninguém atende nestas datas.</p>'
-    : (podeEd || podeBl) && antes.profissionais.length ? `<section class="esc-folha-bloco" aria-labelledby="escDiaEquipeTit"><h3 id="escDiaEquipeTit">Quem atende</h3>${linhas}</section>` : '';
+  const blocoE = !ru.aberta && !folha.profissionalId ? '<p class="body-sm text-tertiary">Com o salão fechado, ninguém atende nestas datas.</p>'
+    : (podeEd || podeBl) && antes.profissionais.length ? `<section class="esc-folha-bloco" aria-labelledby="escDiaEquipeTit"><h3 id="escDiaEquipeTit">${folha.profissionalId ? 'Atendimento' : 'Quem atende'}</h3>${!ru.aberta ? '<p class="body-sm text-tertiary">Salão fechado nesta data: só a folga muda alguma coisa.</p>' : ''}${linhas}</section>` : '';
   el('escDiaCorpo').innerHTML = aviso + blocoU + blocoE + `
     <div class="field"><label for="escDiaMotivo">Motivo (opcional)</label><input id="escDiaMotivo" maxlength="200" placeholder="Ex.: feriado, mutirão, treinamento" value="${escapeHtml(folha.motivo || '')}"/></div>
     ${folha.datas.length === 1 ? '<button type="button" class="btn-link esc-folha-mais" data-folha-mais>Bloquear só um trecho ou outras opções…</button>' : ''}`;
@@ -420,7 +476,7 @@ async function salvarFolha() {
   if (!folha) return;
   clearModalError('escDiaErro');
   folha.motivo = el('escDiaMotivo') ? el('escDiaMotivo').value : '';
-  const alvos = alvosDaFolha(folha.antes, folha.rasc);
+  const alvos = alvosDaFolha(folha.antes, folha.profissionalId ? { ...folha.rasc, unidade: null } : folha.rasc);
   if (!alvos.length) { closeModal('modalEscDia'); showBanner('Nada mudou.', 'ok'); folha = null; return; }
   for (const a of alvos) {
     if (a.tipo !== 'horario') continue;
@@ -440,6 +496,7 @@ function concluirFolha() {
   closeModal('modalEscDia');
   if (folha) showBanner(folha.datas.length === 1 ? `Escala de ${dataBR(folha.datas[0])} salva.` : `Escala de ${folha.datas.length} datas salva.`, 'ok');
   folha = null;
+  stateBus.dispatchEvent(new Event('escalas:updated'));
   carregarEscalas(); loadWeekAgenda().catch(() => {}); document.dispatchEvent(new CustomEvent('escala:mudou'));
 }
 
@@ -484,12 +541,14 @@ function initFolha() {
       return;
     }
     if (ev.target.closest('[data-folha-mais]')) {
-      const dia = folha.datas[0];
+      const dia = folha.datas[0]; const profissionalId = folha.profissionalId;
       folha = null;
       closeModal('modalEscDia');
-      abrirExcecao(dia);
+      abrirExcecao(profissionalId ? { data: dia, profissionalId } : dia);
       return;
     }
+    const modo = ev.target.closest('[data-folha-modo]');
+    if (modo) { trocarModoFolha(modo.dataset.folhaModo); return; }
     if (ev.target.closest('#btnEscManter') && pendente) {
       const { enviar, decisoes } = pendente;
       enviarComConflitos('escDiaErro', enviar, decisoes).then(ok => { if (ok) concluirFolha(); });
