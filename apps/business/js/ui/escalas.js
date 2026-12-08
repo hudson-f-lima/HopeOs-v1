@@ -8,7 +8,7 @@ import { createHopeDateCalendar, FUTURE_PRESETS, DOT_SHORT_LABELS } from './comp
 import { pickDot, addDays, WEEKDAY_NAMES } from '../calendar-grid.js';
 import { estadoDoDia, assinatura, alvosDaFolha, periodosValidos as validarPeriodos } from './escalasDia.js';
 import { state, stateBus, sessionPode, loadWeekAgenda } from '../state.js';
-import { escapeHtml, showBanner, openModal, closeModal, showModalError, clearModalError, todayStr, baixarArquivo } from '../utils.js';
+import { escapeHtml, showBanner, openModal, closeModal, showModalError, clearModalError, todayStr, baixarArquivo, confirmAction } from '../utils.js';
 
 const el = id => document.getElementById(id);
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
@@ -90,20 +90,29 @@ function render() {
   // linha que expande (recesso coletivo, férias da equipe). Dia já passado fica protegido (D-125):
   // sem "Remover"; encurtar só de hoje em diante.
   const hojeLista = todayStr();
+  const podeRemoverExc = e => {
+    const doProfissional = e.marcadoPeloProfissional && e.profissionalId !== proprioId();
+    return !e.profissionalId ? podeUnidade : e.tipo === 'horario' ? podeEditar : (!doProfissional && podeBloquear && (sessionPode('escala:bloquear', true) || e.profissionalId === proprioId()));
+  };
   const linhaExcecao = (e, emGrupo = false) => {
     const quem = e.profissionalId ? nomeProf(e.profissionalId) : 'Unidade';
     const datas = e.dataInicio === e.dataFim ? dataBR(e.dataInicio) : `${dataBR(e.dataInicio)} a ${dataBR(e.dataFim)}`;
     const horas = e.inicio ? ` ${e.inicio}–${e.fim}` : (e.tipo === 'fechamento' ? ' (dia inteiro)' : '');
     // D-046: o que o próprio profissional marcou só ele remove (o servidor também recusa).
-    const doProfissional = e.marcadoPeloProfissional && e.profissionalId !== proprioId();
-    const podeRemover = !e.profissionalId ? podeUnidade : e.tipo === 'horario' ? podeEditar : (!doProfissional && podeBloquear && (sessionPode('escala:bloquear', true) || e.profissionalId === proprioId()));
+    const podeRemover = podeRemoverExc(e);
     const emCurso = e.dataInicio < hojeLista;
-    const texto = emGrupo ? `<b>${escapeHtml(quem)}</b>` : `<b>${escapeHtml(datas)}</b> · ${escapeHtml(quem)} · ${escapeHtml(TIPO[e.tipo] || e.tipo)}${escapeHtml(horas)}${e.motivo ? ` · ${escapeHtml(e.motivo)}` : ''}`;
+    const selo = e.marcadoPeloProfissional ? '<span class="esc-chip esc-chip-preservado">Preservado</span>' : '';
+    const topo = emGrupo ? `<b>${escapeHtml(quem)}</b>${selo}`
+      : `<b class="esc-exc-datas">${escapeHtml(datas)}</b><span class="esc-chip">${escapeHtml(quem)}</span>${selo}`;
+    const desc = escapeHtml(TIPO[e.tipo] || e.tipo) + escapeHtml(horas) + (e.motivo ? ' · ' + escapeHtml(e.motivo) : '')
+      + (e.marcadoPeloProfissional ? ' · <span class="text-tertiary">marcado pelo profissional</span>' : '');
+    const rotuloRemover = emGrupo ? 'Remover só para ' + quem : 'Remover';
     return `<div class="esc-excecao" data-tipo="${escapeHtml(e.tipo)}"${emCurso ? ' data-protegida' : ''}>
-      <span>${texto}${e.marcadoPeloProfissional ? ' · <span class="text-tertiary">marcado pelo profissional</span>' : ''}${emCurso ? ' <span class="esc-protegido">Em curso · dias passados protegidos</span>' : ''}</span>
+      <span class="esc-exc-info"><span class="esc-exc-topo">${topo}</span>
+        <span class="esc-exc-desc">${desc}${emCurso ? ' <span class="esc-protegido">Em curso · dias passados protegidos</span>' : ''}</span></span>
       <span class="esc-acoes-mini">
       ${podeRemover && (e.tipo === 'bloqueio' || (e.tipo === 'ausencia' && e.dataFim > e.dataInicio)) ? `<button type="button" class="esc-mini" data-esc-encurtar="${escapeHtml(e.id)}" aria-label="Encurtar">Encurtar</button>` : ''}
-      ${podeRemover && !emCurso ? `<button type="button" class="esc-mini" data-esc-remover="${escapeHtml(e.id)}" aria-label="Remover exceção">Remover</button>` : ''}
+      ${podeRemover && !emCurso ? `<button type="button" class="esc-mini" data-esc-remover="${escapeHtml(e.id)}" aria-label="${escapeHtml(emGrupo ? rotuloRemover : 'Remover exceção')}">${escapeHtml(rotuloRemover)}</button>` : ''}
       </span>
     </div>`;
   };
@@ -112,6 +121,14 @@ function render() {
     const k = [e.dataInicio, e.dataFim, e.tipo, e.inicio || '', e.fim || '', e.motivo || ''].join('|');
     grupos.set(k, [...(grupos.get(k) || []), e]);
   }
+  const acaoDoGrupo = itens => {
+    const saem = itens.filter(x => podeRemoverExc(x) && x.dataInicio >= hojeLista);
+    if (saem.length < 2) return '';
+    const ficam = itens.length - saem.length;
+    const rotulo = ficam ? 'Remover dos outros ' + saem.length : 'Remover de todos (' + saem.length + ')';
+    const nota = ficam ? '<small class="esc-grupo-nomes">' + ficam + ' fica(m): marcado pelo profissional ou já em curso.</small>' : '';
+    return '<div class="esc-grupo-acao"><button type="button" class="esc-mini" data-esc-remover-grupo="' + escapeHtml(saem.map(x => x.id).join(',')) + '">' + escapeHtml(rotulo) + '</button>' + nota + '</div>';
+  };
   const excecoes = [...grupos.values()].map(itens => {
     if (itens.length === 1) return linhaExcecao(itens[0]);
     const e = itens[0];
@@ -123,7 +140,7 @@ function render() {
     return `<details class="esc-grupo" data-tipo="${escapeHtml(e.tipo)}">
       <summary class="esc-grupo-topo"><span><b>${escapeHtml(datas)}</b> · ${escapeHtml(resumo)} · ${escapeHtml(TIPO[e.tipo] || e.tipo)}${escapeHtml(horas)}${e.motivo ? ` · ${escapeHtml(e.motivo)}` : ''}
         <small class="esc-grupo-nomes">${escapeHtml(nomes.join(', '))}</small></span></summary>
-      <div class="esc-grupo-itens">${itens.map(x => linhaExcecao(x, true)).join('')}</div>
+      <div class="esc-grupo-itens">${itens.map(x => linhaExcecao(x, true)).join('')}${acaoDoGrupo(itens)}</div>
     </details>`;
   });
   const listaExcecoes = excecoes.join('') || '<p class="body-sm text-tertiary">Nenhuma data especial daqui para a frente.</p>';
@@ -467,7 +484,7 @@ function renderFolha() {
     : (podeEd || podeBl) && antes.profissionais.length ? `<section class="esc-folha-bloco" aria-labelledby="escDiaEquipeTit"><h3 id="escDiaEquipeTit">${folha.profissionalId ? 'Atendimento' : 'Quem atende'}</h3>${!ru.aberta ? '<p class="body-sm text-tertiary">Salão fechado nesta data: só a folga muda alguma coisa.</p>' : ''}${linhas}</section>` : '';
   el('escDiaCorpo').innerHTML = aviso + blocoU + blocoE + `
     <div class="field"><label for="escDiaMotivo">Motivo (opcional)</label><input id="escDiaMotivo" maxlength="200" placeholder="Ex.: feriado, mutirão, treinamento" value="${escapeHtml(folha.motivo || '')}"/></div>
-    ${folha.datas.length === 1 ? '<button type="button" class="btn-link esc-folha-mais" data-folha-mais>Bloquear só um trecho ou outras opções…</button>' : ''}`;
+    ${folha.datas.length === 1 && podeBl ? '<button type="button" class="btn-link esc-folha-mais" data-folha-mais>Bloquear um trecho do dia…</button>' : ''}`;
 }
 
 function alvoDaFolha(id) { return id === 'unidade' ? folha.rasc.unidade : folha.rasc.profissionais[id]; }
@@ -544,7 +561,7 @@ function initFolha() {
       const dia = folha.datas[0]; const profissionalId = folha.profissionalId;
       folha = null;
       closeModal('modalEscDia');
-      abrirExcecao(profissionalId ? { data: dia, profissionalId } : dia);
+      abrirExcecao({ data: dia, intencao: 'bloqueio', ...(profissionalId ? { profissionalId } : {}) });
       return;
     }
     const modo = ev.target.closest('[data-folha-modo]');
@@ -727,6 +744,7 @@ export async function abrirExcecao(opcoes = null) {
   el('btnEscExcSalvar').classList.add('hidden');
   el('escExcTitulo').textContent = data ? `Data especial · ${dataBR(dataInicialExc)}` : 'Data especial';
   openModal('modalEscExcecao');
+  if (contexto.intencao) escolherIntencao(contexto.intencao);
 }
 
 function escolherIntencao(chave) {
@@ -991,6 +1009,25 @@ export async function removerExcecao(excecaoOuId) {
   }
 }
 
+// Remover de todos do grupo (recesso coletivo, férias da equipe). Cada exceção sai pela mesma rota de
+// sempre (com a defesa D-046 e o passado protegido no servidor); o resumo diz quantas saíram.
+async function removerGrupo(ids) {
+  const lista = ids.map(id => dados && dados.excecoes.find(e => e.id === id)).filter(e => e && acoesExcecao(e).remover);
+  if (!lista.length) return;
+  const e = lista[0];
+  const datas = e.dataInicio === e.dataFim ? dataBR(e.dataInicio) : `${dataBR(e.dataInicio)} a ${dataBR(e.dataFim)}`;
+  const ok = await confirmAction({ title: 'Remover de todos?', message: `${TIPO[e.tipo] || e.tipo} de ${lista.length} ${lista.length === 1 ? 'pessoa' : 'pessoas'} em ${datas} sai da escala.`, confirmLabel: 'Remover', danger: true });
+  if (!ok) return;
+  let saiu = 0; const falhas = [];
+  for (const x of lista) {
+    try { avisarAfetadosDepois(await api(`/disponibilidade/excecoes/${x.id}`, { method: 'DELETE', body: {} })); saiu++; }
+    catch (err) { falhas.push(err.code === 'CONFLITOS_PENDENTES' ? 'agendamentos afetados' : err.message); }
+  }
+  if (falhas.length) showBanner(`${saiu} removida(s); ${falhas.length} não: ${falhas[0]}.`, 'error');
+  else showBanner(`Removida de ${saiu} ${saiu === 1 ? 'pessoa' : 'pessoas'}.`, 'ok');
+  carregarEscalas(); loadWeekAgenda().catch(() => {}); document.dispatchEvent(new CustomEvent('escala:mudou'));
+}
+
 // ---------- Histórico de bloqueios (D-046) ----------
 // Da trilha imutável do servidor. "Baixar cópia" salva o CSV; o código SHA-256 confere que o
 // arquivo guardado é o mesmo que o sistema gerou.
@@ -1172,6 +1209,8 @@ export function initEscalas() {
     if (s) return abrirSemanal(s.dataset.escSemanal || null);
     const r = ev.target.closest('[data-esc-remover]');
     if (r) return removerExcecao(r.dataset.escRemover);
+    const rg = ev.target.closest('[data-esc-remover-grupo]');
+    if (rg) return removerGrupo(rg.dataset.escRemoverGrupo.split(','));
     if (ev.target.closest('#btnEscHistorico')) return verHistorico();
     const enc = ev.target.closest('[data-esc-encurtar]');
     if (enc) { const x = dados.excecoes.find(e => e.id === enc.dataset.escEncurtar); if (x) encurtarExcecao(x); return; }

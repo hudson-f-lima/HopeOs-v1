@@ -8,6 +8,8 @@
 //   7) folga marcada pela própria profissional (D-046) aparece travada para a gestão;
 //   8) recepção: unidade só leitura, sem horas, mas dá folga pela folha;
 //   9) sem violação de CSP, sem erro inesperado, alvos ≥ 44px, sem rolagem lateral;
+//  11) PR D: lista em cartões; grupo coletivo com "Remover só para fulano" e "Remover de todos" (com
+//      confirmação); a ficha diz "Remover só para Bruno"; "Bloquear um trecho do dia" abre direto o bloqueio.
 //  10) Ficha do Profissional (PR C): "Configurar datas" abre a folha só com ele, unidade só leitura e
 //      calendário de 3 modos dentro; uma sequência de 2 dias vira folga só dele, e a ficha mostra.
 const { chromium } = require('playwright');
@@ -23,7 +25,7 @@ const falhas = [];
 const confere = (rotulo, ok, detalhe = '') => { console.log(`${ok ? 'OK ' : 'FALHOU'} ${rotulo}${detalhe ? ' | ' + detalhe : ''}`); if (!ok) falhas.push(rotulo); };
 const add = (d, n) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
 const hoje = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
-const [D1, D2, D3, D4, D5, D6, D7, D8] = [4, 5, 6, 8, 9, 10, 11, 12].map(n => add(hoje, n));
+const [D1, D2, D3, D4, D5, D6, D7, D8, D9] = [4, 5, 6, 8, 9, 10, 11, 12, 13].map(n => add(hoje, n));
 const ddmm = d => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
 
 async function token(email) {
@@ -71,6 +73,9 @@ const doDia = async d => (await db('disponibilidade_excecoes')).filter(e => e.da
   // D-046: a Ana (login de profissional) marca a própria folga em D5.
   const propria = await (await fetch(`${API}/api/disponibilidade/excecoes`, { method: 'POST', headers: await token('profissional@dev.local'), body: JSON.stringify({ profissionalId: ANA, tipo: 'ausencia', dataInicio: D5, motivo: 'Consulta' }) })).json();
   console.log('FOLGA DA ANA:', propria.ok);
+  // Recesso coletivo em D9 (Ana e Bruno, mesmo motivo): vira um grupo na lista.
+  const coletiva = await (await fetch(`${API}/api/disponibilidade/lote`, { method: 'POST', headers: adm, body: JSON.stringify({ profissionalIds: [ANA, BRUNO], operacao: { tipo: 'ausencia', dataInicio: D9, dataFim: D9, motivo: 'Recesso' } }) })).json();
+  console.log('RECESSO COLETIVO:', coletiva.ok, coletiva.ok ? '' : JSON.stringify(coletiva).slice(0, 200));
 
   const a = await entrar(b, 'admin@dev.local', ['409 /api/disponibilidade/dias']);
 
@@ -174,6 +179,35 @@ const doDia = async d => (await db('disponibilidade_excecoes')).filter(e => e.da
   confere('sequência pela ficha: folga do Bruno nas 2 datas e nada mais', r10.length === 2 && r10.every(e => e.profissional_id === BRUNO && e.tipo === 'ausencia' && e.motivo === 'Viagem'), JSON.stringify(r10.map(e => [e.profissional_id, e.tipo])));
   await a.locator('#fichaProfPainel .ficha-escala-excecao', { hasText: 'Viagem' }).first().waitFor({ timeout: 8000 });
   confere('a ficha mostra as folgas novas sem recarregar', await a.locator('#fichaProfPainel .ficha-escala-excecao', { hasText: 'Viagem' }).count() === 2);
+  const recessoFicha = a.locator('#fichaProfPainel .ficha-escala-excecao', { hasText: 'Recesso' });
+  confere('ficha: exceção coletiva diz "Remover só para Bruno"', (await recessoFicha.locator('[data-ficha-pf="remover-excecao"]').innerText()).trim() === 'Remover só para Bruno');
+
+  // 11) Lista da Gestão (PR D): grupo do recesso com rótulos claros e "Remover de todos" com confirmação.
+  await a.click('#modalFichaProfissional .modal-fechar').catch(() => {});
+  await a.click('#btnFecharGestao').catch(() => {});
+  await irParaGestao(a);
+  await a.click('#subtabBtnEscalas'); await a.waitForSelector('#escExcecoes details.esc-grupo', { timeout: 8000 });
+  const grupo = a.locator('#escExcecoes details.esc-grupo', { hasText: 'Recesso' });
+  await grupo.locator('summary').click();
+  const rotulos = await grupo.locator('[data-esc-remover]').allInnerTexts();
+  confere('grupo: cada pessoa com "Remover só para …"', rotulos.map(t => t.trim()).sort().join('|') === 'Remover só para Ana|Remover só para Bruno', JSON.stringify(rotulos));
+  confere('grupo: "Remover de todos (2)"', (await grupo.locator('[data-esc-remover-grupo]').innerText()).trim() === 'Remover de todos (2)');
+  const cartao = await a.$eval('#escExcecoes > .esc-excecao, #escExcecoes .esc-excecao', n => ({ topo: !!n.querySelector('.esc-exc-topo .esc-chip'), desc: !!n.querySelector('.esc-exc-desc') }));
+  confere('lista em cartões: alvo em selo e descrição embaixo', cartao.topo && cartao.desc, JSON.stringify(cartao));
+  await grupo.locator('[data-esc-remover-grupo]').click();
+  await a.waitForSelector('#confirm-action-ok', { timeout: 5000 });
+  confere('remover de todos pede confirmação e nada sai antes', (await doDia(D9)).length === 2);
+  await a.click('#confirm-action-ok');
+  await a.waitForFunction(() => !document.querySelector('#escExcecoes details.esc-grupo') || ![...document.querySelectorAll('#escExcecoes details.esc-grupo')].some(g => /Recesso/.test(g.textContent)), null, { timeout: 8000 });
+  confere('recesso removido das duas pessoas', (await doDia(D9)).length === 0);
+
+  // "Bloquear um trecho do dia…" abre direto o bloqueio (sem escolher intenção).
+  await abrirFolha(a, D1);
+  confere('atalho com o nome do que faz', (await a.innerText('#modalEscDia [data-folha-mais]')).trim() === 'Bloquear um trecho do dia…');
+  await a.click('#modalEscDia [data-folha-mais]');
+  await a.waitForSelector('#modalEscExcecao:not(.hidden) #escExcForm:not(.hidden)');
+  confere('abre direto no bloqueio', /Bloqueio/.test(await a.textContent('#escExcTitulo')) && await a.isHidden('#escExcIntencoes'), await a.textContent('#escExcTitulo'));
+  await a.click('#btnEscExcCancelar');
 
   // 8) Recepção: unidade só leitura e sem horas; dá folga pela folha.
   const r = await entrar(b, 'recepcao@dev.local');
