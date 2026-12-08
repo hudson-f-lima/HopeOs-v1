@@ -6,6 +6,7 @@ import { api } from '../api.js';
 import { abrirBloqueio, avisarAfetadosDepois } from './agendaBloqueio.js';
 import { createHopeDateCalendar, FUTURE_PRESETS, DOT_SHORT_LABELS } from './components/dateCalendar.js';
 import { pickDot, addDays, WEEKDAY_NAMES } from '../calendar-grid.js';
+import { estadoDoDia, assinatura, alvosDaFolha, periodosValidos as validarPeriodos } from './escalasDia.js';
 import { state, stateBus, sessionPode, loadWeekAgenda } from '../state.js';
 import { escapeHtml, showBanner, openModal, closeModal, showModalError, clearModalError, todayStr, baixarArquivo } from '../utils.js';
 
@@ -321,6 +322,181 @@ async function enviarComConflitos(erroId, enviar, decisoes) {
     showModalError(erroId, err.message);
     return false;
   }
+}
+
+// ---------- Folha única do dia (auditoria de 07/12, D-130) ----------
+// Uma folha para uma ou várias datas: o salão abre ou fecha, com 1..N períodos; cada profissional atende
+// (1..N períodos) ou folga. Abre preenchida com o estado do dia (semana padrão + exceções já gravadas) e
+// grava só o que mudou, numa transação (PUT /disponibilidade/dias, migration 043). Bloqueio de um trecho e
+// período longo seguem em "Mais opções" (a data especial de antes).
+let folha = null;
+const copiaPeriodos = ps => ps.map(p => ({ inicio: p.inicio, fim: p.fim }));
+const horasTxt = ps => ps.map(p => `${p.inicio}–${p.fim}`).join(', ');
+const PADRAO_VAZIO = [{ inicio: '09:00', fim: '18:00' }];
+
+export async function abrirFolhaDia(datas) {
+  if (!dados) await carregarEscalas();
+  if (!dados || !datas || !datas.length) return;
+  const ds = [...new Set(datas)].sort();
+  const estados = ds.map(d => estadoDoDia(dados, d));
+  const antes = estados[0];
+  const inicial = (atual, padrao) => copiaPeriodos(atual.length ? atual : padrao.length ? padrao : PADRAO_VAZIO);
+  folha = {
+    datas: ds, antes, motivo: '', diferentes: estados.some(e => assinatura(e) !== assinatura(antes)),
+    rasc: {
+      unidade: { aberta: antes.unidade.aberta, periodos: inicial(antes.unidade.periodos, antes.unidade.padrao), mudou: false, editouHoras: false, voltarPadrao: false },
+      profissionais: Object.fromEntries(antes.profissionais.map(p => [p.id,
+        { atende: p.atende, periodos: inicial(p.periodos, p.padrao), mudou: false, editouHoras: false, voltarPadrao: false }]))
+    }
+  };
+  clearModalError('escDiaErro');
+  const dia1 = ds[0];
+  const nome = WEEKDAY_NAMES[new Date(dia1 + 'T12:00:00Z').getUTCDay()].replace(/^./, c => c.toUpperCase());
+  el('escDiaTitulo').textContent = ds.length === 1 ? `${nome}, ${dataBR(dia1)}` : `${ds.length} datas`;
+  el('escDiaSub').textContent = (ds.length > 1 ? ds.slice(0, 6).map(d => dataBR(d).slice(0, 5)).join(', ') + (ds.length > 6 ? ` +${ds.length - 6}` : '') + ' · ' : '')
+    + 'Nada é gravado até tocar em Salvar.';
+  renderFolha();
+  openModal('modalEscDia');
+}
+
+function editorHoras(alvo, periodos) {
+  return `<div class="esc-folha-horas" data-folha-horas="${escapeHtml(alvo)}">${periodos.map((p, i) => `
+    <div class="esc-periodo"><input type="time" data-folha-hora="${escapeHtml(alvo)}" data-i="${i}" data-campo="inicio" value="${escapeHtml(p.inicio)}" aria-label="Período ${i + 1}: início"/>
+      <span aria-hidden="true">às</span>
+      <input type="time" data-folha-hora="${escapeHtml(alvo)}" data-i="${i}" data-campo="fim" value="${escapeHtml(p.fim)}" aria-label="Período ${i + 1}: fim"/>
+      ${periodos.length > 1 ? `<button type="button" class="btn btn-secondary" data-folha-tirar="${escapeHtml(alvo)}" data-i="${i}" aria-label="Tirar o período ${i + 1}">−</button>` : ''}</div>`).join('')}
+  </div>`;
+}
+
+function renderFolha() {
+  if (!folha) return;
+  const { antes, rasc } = folha;
+  const podeU = sessionPode('unidade:horario');
+  const podeEd = sessionPode('escala:editar');
+  const podeBl = sessionPode('escala:bloquear');
+  const ref = folha.datas.length > 1 ? ` (mostrando ${dataBR(folha.datas[0]).slice(0, 5)})` : '';
+  const aviso = folha.diferentes
+    ? `<p class="esc-aviso esc-aviso-alerta" role="status">As datas escolhidas não estão iguais hoje${escapeHtml(ref)}. O que você mudar aqui vale para todas.</p>` : '';
+  const u = antes.unidade; const ru = rasc.unidade;
+  // Texto livre (motivo) só por concatenação e sempre escapado na saída (RT-13).
+  const comMotivo = (base, motivo) => base + (motivo ? ': ' + motivo : '');
+  const origemU = u.origem === 'fechada' ? comMotivo('Fechado', u.motivo) : u.origem === 'especial' ? comMotivo('Horário especial', u.motivo)
+    : u.aberta ? 'Padrão da semana: ' + horasTxt(u.padrao) : 'Sem expediente no padrão da semana';
+  const blocoU = podeU ? `
+    <section class="esc-folha-bloco" aria-labelledby="escDiaUnidTit"><h3 id="escDiaUnidTit">Unidade</h3>
+      <label class="hope-switch-linha"><span><b>Salão abre</b><small class="esc-folha-origem">${escapeHtml(origemU)}</small></span>
+        <span class="hope-switch-lado"><small>${ru.aberta ? 'Abre' : 'Fechado'}</small><input type="checkbox" role="switch" class="hope-switch" data-folha-switch="unidade"${ru.aberta ? ' checked' : ''} aria-label="Salão abre"/></span></label>
+      ${ru.aberta ? editorHoras('unidade', ru.periodos) + `<div class="esc-folha-acoes"><button type="button" class="btn-link" data-folha-mais-periodo="unidade">+ período</button>
+        ${u.origem !== 'padrao' && u.padrao.length ? '<button type="button" class="btn-link" data-folha-padrao="unidade">Usar o horário padrão</button>' : ''}</div>` : ''}
+    </section>`
+    : `<section class="esc-folha-bloco"><h3>Unidade</h3><p class="esc-folha-leitura">${escapeHtml(u.aberta ? `Aberto ${horasTxt(u.periodos)}` : 'Fechado')}</p>
+       <small class="esc-folha-origem">Horário da unidade: só a gestão muda.</small></section>`;
+  const linhas = antes.profissionais.map(p => {
+    const r = rasc.profissionais[p.id];
+    const soEditaPadrao = !podeEd && p.origem === 'especial';
+    const travado = p.preservado || !podeBl || soEditaPadrao || (p.id !== proprioId() && !sessionPode('escala:bloquear', true));
+    const origem = p.preservado ? comMotivo('Folga marcada pelo profissional', p.motivo) + ' (preservada)'
+      : p.origem === 'ausencia' ? comMotivo('Folga', p.motivo) + (p.intervalo ? ' (período maior: só esta data muda)' : '')
+      : p.origem === 'especial' ? `Horário especial: ${horasTxt(p.periodos)}`
+      : p.padrao.length ? `Escala padrão: ${horasTxt(p.padrao)}` : 'Não trabalha neste dia da semana';
+    const bloq = p.bloqueios.length ? `<small class="esc-folha-origem">Bloqueio ${escapeHtml(horasTxt(p.bloqueios))} continua</small>` : '';
+    const horas = r.atende && podeEd && !p.preservado ? editorHoras(p.id, r.periodos) + `<div class="esc-folha-acoes"><button type="button" class="btn-link" data-folha-mais-periodo="${escapeHtml(p.id)}">+ período</button>
+        ${p.origem === 'especial' && p.padrao.length ? `<button type="button" class="btn-link" data-folha-padrao="${escapeHtml(p.id)}">Usar a escala padrão</button>` : ''}</div>` : '';
+    return `<div class="esc-folha-linha" data-folha-prof="${escapeHtml(p.id)}">
+      <label class="hope-switch-linha"><span><b>${escapeHtml(p.nome)}</b><small class="esc-folha-origem${p.preservado ? ' esc-preservado' : ''}">${escapeHtml(origem)}</small>${bloq}</span>
+        <span class="hope-switch-lado"><small>${r.atende ? 'Atende' : 'Folga'}</small><input type="checkbox" role="switch" class="hope-switch" data-folha-switch="${escapeHtml(p.id)}"${r.atende ? ' checked' : ''}${travado ? ' disabled' : ''} aria-label="${escapeHtml(p.nome)} atende"/></span></label>
+      ${horas}</div>`;
+  }).join('');
+  const blocoE = !ru.aberta ? '<p class="body-sm text-tertiary">Com o salão fechado, ninguém atende nestas datas.</p>'
+    : (podeEd || podeBl) && antes.profissionais.length ? `<section class="esc-folha-bloco" aria-labelledby="escDiaEquipeTit"><h3 id="escDiaEquipeTit">Quem atende</h3>${linhas}</section>` : '';
+  el('escDiaCorpo').innerHTML = aviso + blocoU + blocoE + `
+    <div class="field"><label for="escDiaMotivo">Motivo (opcional)</label><input id="escDiaMotivo" maxlength="200" placeholder="Ex.: feriado, mutirão, treinamento" value="${escapeHtml(folha.motivo || '')}"/></div>
+    ${folha.datas.length === 1 ? '<button type="button" class="btn-link esc-folha-mais" data-folha-mais>Bloquear só um trecho ou outras opções…</button>' : ''}`;
+}
+
+function alvoDaFolha(id) { return id === 'unidade' ? folha.rasc.unidade : folha.rasc.profissionais[id]; }
+
+async function salvarFolha() {
+  if (!folha) return;
+  clearModalError('escDiaErro');
+  folha.motivo = el('escDiaMotivo') ? el('escDiaMotivo').value : '';
+  const alvos = alvosDaFolha(folha.antes, folha.rasc);
+  if (!alvos.length) { closeModal('modalEscDia'); showBanner('Nada mudou.', 'ok'); folha = null; return; }
+  for (const a of alvos) {
+    if (a.tipo !== 'horario') continue;
+    const erro = validarPeriodos(a.periodos);
+    if (erro) return showModalError('escDiaErro', erro);
+  }
+  const datas = folha.datas;
+  const motivo = folha.motivo.trim() || undefined;
+  const enviar = decisoes => api('/disponibilidade/dias', { method: 'PUT', body: { datas, alvos, motivo, ...(decisoes ? { decisoes } : {}) } });
+  const botao = el('btnEscDiaSalvar');
+  botao.disabled = true;
+  const ok = await enviarComConflitos('escDiaErro', enviar, undefined);
+  botao.disabled = false;
+  if (ok) concluirFolha();
+}
+function concluirFolha() {
+  closeModal('modalEscDia');
+  if (folha) showBanner(folha.datas.length === 1 ? `Escala de ${dataBR(folha.datas[0])} salva.` : `Escala de ${folha.datas.length} datas salva.`, 'ok');
+  folha = null;
+  carregarEscalas(); loadWeekAgenda().catch(() => {}); document.dispatchEvent(new CustomEvent('escala:mudou'));
+}
+
+function initFolha() {
+  const modal = el('modalEscDia');
+  if (!modal) return;
+  modal.addEventListener('change', ev => {
+    const sw = ev.target.closest('[data-folha-switch]');
+    if (!sw || !folha) return;
+    const r = alvoDaFolha(sw.dataset.folhaSwitch);
+    if (!r) return;
+    folha.motivo = el('escDiaMotivo').value;
+    if (sw.dataset.folhaSwitch === 'unidade') r.aberta = sw.checked; else r.atende = sw.checked;
+    r.mudou = true;
+    renderFolha();
+    modal.querySelector(`[data-folha-switch="${CSS.escape(sw.dataset.folhaSwitch)}"]`)?.focus();
+  });
+  modal.addEventListener('input', ev => {
+    const h = ev.target.closest('[data-folha-hora]');
+    if (!h || !folha) return;
+    const r = alvoDaFolha(h.dataset.folhaHora);
+    if (!r || !r.periodos[Number(h.dataset.i)]) return;
+    r.periodos[Number(h.dataset.i)][h.dataset.campo] = h.value;
+    r.mudou = true; r.editouHoras = true; r.voltarPadrao = false;
+  });
+  modal.addEventListener('click', ev => {
+    if (!folha) return;
+    const botao = ev.target.closest('[data-folha-mais-periodo], [data-folha-tirar], [data-folha-padrao]');
+    if (botao) {
+      folha.motivo = el('escDiaMotivo').value;
+      const id = botao.dataset.folhaMaisPeriodo || botao.dataset.folhaTirar || botao.dataset.folhaPadrao;
+      const r = alvoDaFolha(id);
+      if (!r) return;
+      if (botao.dataset.folhaMaisPeriodo) { const ult = r.periodos[r.periodos.length - 1]; r.periodos.push({ inicio: ult ? ult.fim : '', fim: '' }); r.editouHoras = true; r.voltarPadrao = false; }
+      if (botao.dataset.folhaTirar) { r.periodos.splice(Number(botao.dataset.i), 1); r.editouHoras = true; r.voltarPadrao = false; }
+      if (botao.dataset.folhaPadrao) {
+        const base = id === 'unidade' ? folha.antes.unidade.padrao : (folha.antes.profissionais.find(p => p.id === id) || {}).padrao || [];
+        r.periodos = copiaPeriodos(base); r.voltarPadrao = true; r.editouHoras = false;
+      }
+      r.mudou = true;
+      renderFolha();
+      return;
+    }
+    if (ev.target.closest('[data-folha-mais]')) {
+      const dia = folha.datas[0];
+      folha = null;
+      closeModal('modalEscDia');
+      abrirExcecao(dia);
+      return;
+    }
+    if (ev.target.closest('#btnEscManter') && pendente) {
+      const { enviar, decisoes } = pendente;
+      enviarComConflitos('escDiaErro', enviar, decisoes).then(ok => { if (ok) concluirFolha(); });
+    }
+  });
+  el('btnEscDiaSalvar').addEventListener('click', salvarFolha);
+  el('btnEscDiaCancelar').addEventListener('click', () => { folha = null; closeModal('modalEscDia'); });
 }
 
 // ---------- Semana padrão ----------
@@ -945,12 +1121,11 @@ export function initEscalas() {
     if (ev.target.closest('#btnEscHistBaixar')) return baixarHistorico();
     if (ev.target.closest('#btnEscLote')) return abrirLote();
     const alt = ev.target.closest('[data-esc-dia-alterar]');
-    if (alt) return abrirExcecao(alt.dataset.escDiaAlterar);
+    if (alt) return abrirFolhaDia([alt.dataset.escDiaAlterar]);
     const modo = ev.target.closest('[data-esc-modo]');
     if (modo) return trocarModoEsc(modo.dataset.escModo);
     if (ev.target.closest('[data-esc-configurar-datas]')) {
-      if (calEscDatas.length === 1) return abrirExcecao(calEscDatas[0]);
-      if (calEscDatas.length) return abrirLote([...calEscDatas]);
+      if (calEscDatas.length) return abrirFolhaDia([...calEscDatas]);
       return;
     }
     if (ev.target.closest('#btnEscNovoModelo')) return abrirModelo(null);
@@ -1038,5 +1213,6 @@ export function initEscalas() {
       if (ok) { closeModal(modal); showBanner('Salvo. Os agendamentos afetados foram mantidos e isso ficou registrado.', 'ok'); carregarEscalas(); }
     });
   }
+  initFolha();
   carregarEscalas();
 }

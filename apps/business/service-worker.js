@@ -1,5 +1,5 @@
 // HOPE OS PWA — cache do app shell só. Nunca cacheia /api/* (dados sempre do backend real).
-const CACHE_NAME = 'hope-os-shell-v1-128-escalas-tres-modos';
+const CACHE_NAME = 'hope-os-shell-v1-129-escalas-folha-unica';
 const SHELL_ASSETS = [
   './index.html',
   './manifest.json',
@@ -76,6 +76,7 @@ const SHELL_ASSETS = [
   './js/ui/permissoes.js',
   './js/ui/clienteRapido.js',
   './js/ui/escalas.js',
+  './js/ui/escalasDia.js',
   './js/ui/agendamentoOnline.js',
   './js/ui/identidadeMarca.js',
   './js/ui/planos.js',

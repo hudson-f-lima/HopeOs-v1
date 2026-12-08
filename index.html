@@ -1664,6 +1664,19 @@
   </div>
 </div>
 
+<!-- Folha única do dia (auditoria de Escalas, D-130): unidade e equipe liga/desliga, preenchida com o estado do dia. -->
+<div class="modal-backdrop hidden" id="modalEscDia" role="dialog" aria-modal="true" aria-labelledby="escDiaTitulo">
+  <div class="modal-box esc-folha">
+    <h2 id="escDiaTitulo">Configurar data</h2>
+    <p class="body-sm text-tertiary esc-folha-sub" id="escDiaSub">Nada é gravado até tocar em Salvar.</p>
+    <div id="escDiaCorpo"></div>
+    <div class="modal-error hidden" id="escDiaErro" role="alert"></div>
+    <div class="esc-modal-acoes">
+      <button class="btn btn-secondary" type="button" id="btnEscDiaCancelar">Cancelar</button>
+      <button class="btn btn-primary" type="button" id="btnEscDiaSalvar">Salvar</button>
+    </div>
+  </div>
+</div>
 <div class="modal-backdrop hidden" id="modalEscExcecao" role="dialog" aria-modal="true" aria-labelledby="escExcTitulo">
   <div class="modal-box">
     <h2 id="escExcTitulo">Data especial</h2>

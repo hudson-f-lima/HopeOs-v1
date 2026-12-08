@@ -90,6 +90,7 @@ const CASOS = [
   { nome: 'split' },
   { nome: 'permissoes' },
   { nome: 'escalas' },
+  { nome: 'escalas-folha' },
   { nome: 'agenda-bloqueio' },
   { nome: 'agenda-grade-dinamica' },
   { nome: 'agenda-cards' },
