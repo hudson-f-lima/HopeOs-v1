@@ -1011,19 +1011,35 @@ export async function removerExcecao(excecaoOuId) {
 
 // Remover de todos do grupo (recesso coletivo, férias da equipe). Cada exceção sai pela mesma rota de
 // sempre (com a defesa D-046 e o passado protegido no servidor); o resumo diz quantas saíram.
+// "Remover de todos": uma remoção por pessoa pela rota de sempre (mesma permissão e trilha). Não é
+// atômico; por isso é recuperável: 404 conta como já removida (repetir é seguro), sem conexão ou
+// troca de contexto para na hora e diz quem ficou; o grupo continua na lista para tentar o resto.
+let removendoGrupo = false;
 async function removerGrupo(ids) {
+  if (removendoGrupo) return;
   const lista = ids.map(id => dados && dados.excecoes.find(e => e.id === id)).filter(e => e && acoesExcecao(e).remover);
   if (!lista.length) return;
   const e = lista[0];
   const datas = e.dataInicio === e.dataFim ? dataBR(e.dataInicio) : `${dataBR(e.dataInicio)} a ${dataBR(e.dataFim)}`;
   const ok = await confirmAction({ title: 'Remover de todos?', message: `${TIPO[e.tipo] || e.tipo} de ${lista.length} ${lista.length === 1 ? 'pessoa' : 'pessoas'} em ${datas} sai da escala.`, confirmLabel: 'Remover', danger: true });
   if (!ok) return;
-  let saiu = 0; const falhas = [];
-  for (const x of lista) {
-    try { avisarAfetadosDepois(await api(`/disponibilidade/excecoes/${x.id}`, { method: 'DELETE', body: {} })); saiu++; }
-    catch (err) { falhas.push(err.code === 'CONFLITOS_PENDENTES' ? 'agendamentos afetados' : err.message); }
-  }
-  if (falhas.length) showBanner(`${saiu} removida(s); ${falhas.length} não: ${falhas[0]}.`, 'error');
+  removendoGrupo = true;
+  document.querySelectorAll('[data-esc-remover-grupo]').forEach(b => { b.disabled = true; });
+  let saiu = 0; const ficaram = []; let parou = null;
+  try {
+    for (const x of lista) {
+      const nome = x.profissionalId ? ((dados.profissionais.find(p => p.id === x.profissionalId) || {}).nome || 'Profissional') : 'Unidade';
+      if (parou) { ficaram.push(nome); continue; }
+      try { avisarAfetadosDepois(await api(`/disponibilidade/excecoes/${x.id}`, { method: 'DELETE', body: {} })); saiu++; }
+      catch (err) {
+        if (err && err.status === 404) { saiu++; continue; }
+        // Com agendamentos afetados, a remoção individual mostra a lista e pede a decisão.
+        ficaram.push(err && err.code === 'CONFLITOS_PENDENTES' ? nome + ' (tem agendamentos: use "Remover só para")' : nome);
+        if (err && (err.code === 'NETWORK_ERROR' || err.status === 503 || err.name === 'StaleContextError')) parou = 'sem conexão';
+      }
+    }
+  } finally { removendoGrupo = false; }
+  if (ficaram.length) showBanner(saiu + ' removida(s). Ficou para ' + ficaram.join(', ') + (parou ? ' (' + parou + ')' : '') + '. Tente de novo pela lista; repetir é seguro.', 'error');
   else showBanner(`Removida de ${saiu} ${saiu === 1 ? 'pessoa' : 'pessoas'}.`, 'ok');
   carregarEscalas(); loadWeekAgenda().catch(() => {}); document.dispatchEvent(new CustomEvent('escala:mudou'));
 }
