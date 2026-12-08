@@ -58,7 +58,9 @@ async function escolherDia(pg, raiz, dia) {
 // Onda 1 (D-126): modal por intenção.
 async function abrirModal(pg) {
   // Auditoria de 07/12: a entrada é o cartão do dia (hoje vem escolhido), não um botão solto.
+  // PR B: o cartão abre a folha única; as intenções (bloqueio de trecho, período longo) ficam em "Mais opções".
   await pg.waitForSelector('#escCalDia [data-esc-dia-alterar]'); await pg.click('#escCalDia [data-esc-dia-alterar]');
+  await pg.waitForSelector('#modalEscDia:not(.hidden) [data-folha-mais]'); await pg.click('#modalEscDia [data-folha-mais]');
   await pg.waitForSelector('#modalEscExcecao:not(.hidden) #escExcIntencoes:not(.hidden)');
 }
 const intencoesVisiveis = pg => pg.$$eval('#escExcIntencoes [data-esc-intencao]', ns => ns.filter(n => n.offsetParent).map(n => n.dataset.escIntencao));

@@ -81,3 +81,24 @@
 .esc-equipe-horas button:focus-visible,.ficha-escala-excecao button:focus-visible{outline:2px solid var(--md-primary);outline-offset:2px;}
 .esc-equipe-horas button:disabled,.ficha-escala-excecao button:disabled{cursor:not-allowed;}
 .ficha-escala-excecao{margin-top:8px;overflow-wrap:anywhere;}
+
+/* Folha única do dia (D-130): um bloco da unidade e um da equipe; liga/desliga com o estado em texto ao lado;
+   horas só para quem pode editar. Preservado (D-046) aparece travado e dito em texto. */
+.esc-folha-sub{margin:0 0 8px;}
+.esc-folha-bloco{padding:12px;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--md-surface);margin-bottom:10px;}
+.esc-folha-bloco h3{margin:0 0 4px;font-size:13px;font-weight:700;color:var(--text-secondary);}
+.esc-folha-linha{border-top:1px solid var(--border);padding-top:4px;margin-top:4px;}
+.esc-folha-linha:first-of-type{border-top:0;margin-top:0;}
+.esc-folha-origem{display:block;font-size:12px;color:var(--text-tertiary);font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
+.esc-folha-origem.esc-preservado{color:var(--warning);font-weight:600;}
+.esc-folha-horas{display:flex;flex-direction:column;gap:6px;padding:4px 0 6px;}
+.esc-folha-horas .esc-periodo{display:flex;align-items:center;gap:6px;}
+.esc-folha-horas input[type="time"]{flex:1 1 90px;min-width:0;min-height:44px;font-variant-numeric:tabular-nums;}
+.esc-folha-horas button,.esc-folha-acoes button{min-height:44px;min-width:44px;}
+/* O "−" de cada período tem largura fixa: o .btn padrão ocupa 100% e esmagava os campos de hora. */
+.esc-folha-horas .esc-periodo > button{flex:0 0 44px;width:44px;padding:0;}
+.esc-folha-horas .esc-periodo > span{flex:none;}
+.esc-folha-acoes{display:flex;flex-wrap:wrap;gap:8px;}
+.esc-folha-leitura{margin:0;font-size:14px;color:var(--text-primary);font-variant-numeric:tabular-nums;}
+.esc-folha-mais{min-height:44px;padding:0;margin:4px 0 0;}
+.esc-folha .field{margin-top:8px;}

@@ -32,7 +32,7 @@ const domains = [
   },
   {
     paths: /^(?:apps\/business\/js\/ui\/agenda|backend\/src\/routes\/(?:disponibilidade|series)\.js$)/,
-    suites: ['agenda-*', 'card-agendamento', 'regras-agenda', 'encaixe-*', 'series', 'slots', 'escalas']
+    suites: ['agenda-*', 'card-agendamento', 'regras-agenda', 'encaixe-*', 'series', 'slots', 'escalas', 'escalas-folha']
   },
   {
     paths: /^apps\/business\/js\/ui\/(?:checkout|caixa|estorno|comandas)/,

@@ -100,6 +100,7 @@ async function mostrarMes(p, mes, raiz = '#agMes') {
   await celula(p, dia(15), '#escCal').click();
   await p.waitForSelector(`#escCalDia [data-esc-dia-alterar="${dia(15)}"]`);
   await p.click(`#escCalDia [data-esc-dia-alterar="${dia(15)}"]`);
+  await p.waitForSelector('#modalEscDia:not(.hidden) [data-folha-mais]'); await p.click('#modalEscDia [data-folha-mais]');
   await p.waitForSelector('#modalEscExcecao:not(.hidden)');
   confere('tocar no dia e em "Configurar esta data" abre a data especial já na data', await p.inputValue('#escExcDe') === dia(15) && await p.inputValue('#escExcAte') === dia(15));
   await p.click('#btnEscExcCancelar');
@@ -111,17 +112,14 @@ async function mostrarMes(p, mes, raiz = '#agMes') {
   await celula(p, dia(10), '#escCal').click(); await celula(p, dia(12), '#escCal').click();
   confere('duas datas marcadas (aria-pressed) e o cartão diz "2 dias alternados"', await celula(p, dia(10), '#escCal').getAttribute('aria-pressed') === 'true'
     && /2 dias alternados/.test(await p.textContent('#escCalDia')) && /Configurar 2 datas/.test(await p.textContent('#escCalDia [data-esc-configurar-datas]')));
+  // PR B: várias datas vão para a folha única; desligar a Ana grava folga só nas datas escolhidas.
   await p.click('#escCalDia [data-esc-configurar-datas]');
-  await p.waitForSelector('#modalEscLote:not(.hidden)');
-  const datasTxt = await p.textContent('#escLoteDatasAvulsas');
-  confere('lote mostra as datas escolhidas e esconde De/Até', /10\/.*12\//.test(datasTxt) && await p.isHidden('#escLoteDatasBox'), datasTxt);
-  await p.check(`#escLoteAlvos input[data-lote-alvo="${ANA}"]`);
-  await p.selectOption('#escLoteAcao', 'ausencia');
-  await p.fill('#escLoteMotivo', 'Congresso');
-  await p.click('#btnEscLotePrevia'); await p.waitForSelector('#btnEscLoteAplicar:not([disabled])', { timeout: 8000 });
-  const previa = (await p.textContent('#escLotePrevia')).replace(/\s+/g, ' ');
-  confere('prévia diz "em 2 data(s)" antes de aplicar', /em 2 data\(s\)/.test(previa), previa.slice(0, 160));
-  await p.click('#btnEscLoteAplicar'); await p.waitForSelector('#modalEscLote', { state: 'hidden', timeout: 8000 });
+  await p.waitForSelector('#modalEscDia:not(.hidden)');
+  const tituloFolha = await p.textContent('#escDiaTitulo'); const subFolha = await p.textContent('#escDiaSub');
+  confere('folha mostra "2 datas" e quais são', /2 datas/.test(tituloFolha) && /10\/.*12\//.test(subFolha), `${tituloFolha} | ${subFolha}`);
+  await p.click(`#modalEscDia [data-folha-switch="${ANA}"]`);
+  await p.fill('#escDiaMotivo', 'Congresso');
+  await p.click('#btnEscDiaSalvar'); await p.waitForSelector('#modalEscDia', { state: 'hidden', timeout: 8000 });
   await p.waitForTimeout(600);
   const aus = (await db('disponibilidade_excecoes')).filter(e => e.profissional_id === ANA && e.motivo === 'Congresso').map(e => e.data_inicio).sort();
   confere('ausência criada só no dia 10 e no 12 (o 11 intacto)', JSON.stringify(aus) === JSON.stringify([dia(10), dia(12)]), JSON.stringify(aus));
