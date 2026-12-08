@@ -759,6 +759,95 @@ test('R01 exceções e lotes rejeitam passado com400 pelo APP_TIMEZONE, inclusiv
   } finally { clock.definirRelogio(); }
 });
 
+// D-130 (migration 043): PUT /disponibilidade/dias troca o dia inteiro numa chamada só ao banco.
+// Valores esperados contados à mão: ver cada passo.
+test('D43 dia inteiro: troca atômica, volta ao padrão, nada-mudou sem evento, fatia férias, bloqueio intocado, D-046, conflito, permissões e passado', async () => {
+  const put = (body, token = 'h.admin.s') => request('PUT', '/api/disponibilidade/dias', { token, body });
+  const SEG3 = '2035-05-07'; // segunda
+  const daUnidade = d => db.disponibilidade_excecoes.filter(e => !e.profissional_id && e.data_inicio <= d && e.data_fim >= d);
+  const doProf = (p, d) => db.disponibilidade_excecoes.filter(e => e.profissional_id === p && e.data_inicio <= d && e.data_fim >= d);
+  const eventos = () => db.disponibilidade_eventos.filter(e => e.empresa_id === E).length;
+  const substituir = SupabaseRepository.prototype.substituirDiasDisponibilidade;
+  let chamadas = 0;
+  SupabaseRepository.prototype.substituirDiasDisponibilidade = function (x) { chamadas++; return substituir.call(this, x); };
+  try {
+    // 1) Unidade com 2 períodos + Ana com 1: 3 linhas, 1 chamada, 1 evento de criação.
+    let ev = eventos();
+    let r = await put({ datas: [SEG3], motivo: 'Mutirão', alvos: [
+      { profissionalId: null, tipo: 'horario', periodos: [{ inicio: '08:00', fim: '12:00' }, { inicio: '13:00', fim: '20:00' }] },
+      { profissionalId: P.a, tipo: 'horario', periodos: [{ inicio: '08:00', fim: '12:00' }] }] });
+    assert.strictEqual(r.status, 200, JSON.stringify(r.data));
+    assert.deepStrictEqual([chamadas, r.data.data.mudou, r.data.data.gravadas, daUnidade(SEG3).length, doProf(P.a, SEG3).length, eventos() - ev], [1, true, 3, 2, 1, 1]);
+    // 2) Fecha o dia: os 2 horários da unidade saem e entra 1 fechamento (remover + criar = 2 eventos); Ana não muda.
+    ev = eventos();
+    r = await put({ datas: [SEG3], motivo: 'Feriado', alvos: [{ profissionalId: null, tipo: 'fechamento' }] });
+    assert.strictEqual(r.status, 200, JSON.stringify(r.data));
+    assert.deepStrictEqual([r.data.data.removidas, daUnidade(SEG3).map(e => e.tipo), doProf(P.a, SEG3).length, eventos() - ev], [2, ['fechamento'], 1, 2]);
+    // 3) Volta ao padrão; repetir não grava evento e devolve a mesma versão.
+    r = await put({ datas: [SEG3], alvos: [{ profissionalId: null, tipo: 'padrao' }] });
+    assert.deepStrictEqual([r.status, daUnidade(SEG3).length], [200, 0]);
+    ev = eventos(); const versao = r.data.data.versao;
+    r = await put({ datas: [SEG3], alvos: [{ profissionalId: null, tipo: 'padrao' }] });
+    assert.deepStrictEqual([r.status, r.data.data.mudou, r.data.data.versao, eventos() - ev], [200, false, versao, 0], 'controle: nada mudou, nada grava');
+    // 4) Férias do Bruno de 10 a 15/05 e um bloqueio no dia 12: trocar 12 e 13 por horário fatia em 10–11 e 14–15.
+    assert.strictEqual((await excecao({ profissionalId: P.b, tipo: 'ausencia', dataInicio: '2035-05-10', dataFim: '2035-05-15', motivo: 'Férias' })).status, 201);
+    assert.strictEqual((await excecao({ profissionalId: P.b, tipo: 'bloqueio', dataInicio: '2035-05-12', periodos: [{ inicio: '08:00', fim: '09:00' }] })).status, 201);
+    r = await put({ datas: ['2035-05-13', '2035-05-12'], alvos: [{ profissionalId: P.b, tipo: 'horario', periodos: [{ inicio: '09:00', fim: '12:00' }] }] });
+    assert.strictEqual(r.status, 200, JSON.stringify(r.data));
+    const ferias = db.disponibilidade_excecoes.filter(e => e.profissional_id === P.b && e.tipo === 'ausencia' && e.motivo === 'Férias' && e.data_inicio >= '2035-05-01').map(e => `${e.data_inicio}..${e.data_fim}`).sort();
+    assert.deepStrictEqual(ferias, ['2035-05-10..2035-05-11', '2035-05-14..2035-05-15']);
+    assert.deepStrictEqual(doProf(P.b, '2035-05-12').map(e => e.tipo).sort(), ['bloqueio', 'horario'], 'bloqueio nunca é tocado');
+    // 5) D-046: folga que o Eduardo marcou só ele muda; nada é gravado.
+    assert.strictEqual((await excecao({ profissionalId: P.edu, tipo: 'ausencia', dataInicio: '2035-05-20' }, 'h.edu.s')).status, 201);
+    let snap = JSON.stringify(db.disponibilidade_excecoes);
+    r = await put({ datas: ['2035-05-20'], alvos: [{ profissionalId: P.edu, tipo: 'padrao' }] });
+    assert.deepStrictEqual([r.status, code(r)], [403, 'BLOQUEIO_DO_PROFISSIONAL']);
+    assert.strictEqual(JSON.stringify(db.disponibilidade_excecoes), snap);
+    // 6) Conflito: agendamento da Carla numa terça; fechar a unidade pede decisão; com "manter" grava.
+    const TER = '2035-05-08';
+    db.agendamentos.push({ id: require('crypto').randomUUID(), empresa_id: E, profissional_id: P.c, servico_id: S60, cliente_id: null, data: TER, horario: '10:00', duracao_min: 60, status: 'agendado' });
+    r = await put({ datas: [TER], alvos: [{ profissionalId: null, tipo: 'fechamento' }] });
+    assert.deepStrictEqual([r.status, code(r), r.data.error.details.afetados.length], [409, 'CONFLITOS_PENDENTES', 1]);
+    assert.strictEqual(daUnidade(TER).length, 0, 'sem decisão nada é gravado');
+    const decisoes = r.data.error.details.afetados.map(a => ({ agendamentoId: a.agendamentoId, decisao: 'manter' }));
+    r = await put({ datas: [TER], alvos: [{ profissionalId: null, tipo: 'fechamento' }], decisoes });
+    assert.deepStrictEqual([r.status, daUnidade(TER).map(e => e.tipo)], [200, ['fechamento']]);
+    // 7) Recusas antes do banco: passado, tipo do alvo, repetidos, outra empresa, sem login, recepção.
+    snap = JSON.stringify(db.disponibilidade_excecoes); chamadas = 0;
+    for (const [body, st, c, token] of [
+      [{ datas: [add(hoje, -1)], alvos: [{ profissionalId: null, tipo: 'padrao' }] }, 400, 'DATA_PASSADA'],
+      [{ datas: [SEG3], alvos: [{ profissionalId: null, tipo: 'ausencia' }] }, 422, 'INVALID_FIELD'],
+      [{ datas: [SEG3], alvos: [{ profissionalId: P.a, tipo: 'fechamento' }] }, 422, 'INVALID_FIELD'],
+      [{ datas: [SEG3], alvos: [{ profissionalId: P.a, tipo: 'bloqueio', periodos: [{ inicio: '09:00', fim: '10:00' }] }] }, 422, 'INVALID_FIELD'],
+      [{ datas: [SEG3], alvos: [{ profissionalId: null, tipo: 'horario', periodos: [{ inicio: '09:00', fim: '12:00' }, { inicio: '11:00', fim: '13:00' }] }] }, 422, 'INVALID_FIELD'],
+      [{ datas: [SEG3, SEG3], alvos: [{ profissionalId: null, tipo: 'padrao' }] }, 422, 'INVALID_FIELD'],
+      [{ datas: [SEG3], alvos: [{ profissionalId: null, tipo: 'padrao' }, { profissionalId: null, tipo: 'fechamento' }] }, 422, 'INVALID_FIELD'],
+      [{ datas: Array.from({ length: 93 }, (_, i) => add('2035-06-01', i)), alvos: [{ profissionalId: null, tipo: 'padrao' }] }, 422, 'INVALID_FIELD'],
+      [{ datas: [SEG3], alvos: [{ profissionalId: require('crypto').randomUUID(), tipo: 'padrao' }] }, 404, 'PROFESSIONAL_NOT_FOUND'],
+      [{ datas: [SEG3], alvos: [{ profissionalId: null, tipo: 'padrao' }] }, 401, undefined, null],
+      [{ datas: [SEG3], alvos: [{ profissionalId: null, tipo: 'fechamento' }] }, 403, undefined, 'h.recep.s']
+    ]) {
+      const x = await put(body, token === undefined ? 'h.admin.s' : token);
+      assert.strictEqual(x.status, st, `${JSON.stringify(body).slice(0, 80)} → ${JSON.stringify(x.data)}`);
+      if (c) assert.strictEqual(code(x), c);
+    }
+    assert.deepStrictEqual([chamadas, JSON.stringify(db.disponibilidade_excecoes) === snap], [0, true], 'nenhuma recusa chega ao banco');
+    // 8) Recepção usa a folha só para folga (escala:bloquear): dá e tira folga; horário e unidade são recusados.
+    const QUA = '2035-05-09';
+    r = await put({ datas: [QUA], alvos: [{ profissionalId: P.a, tipo: 'ausencia' }] }, 'h.recep.s');
+    assert.deepStrictEqual([r.status, doProf(P.a, QUA).map(e => e.tipo)], [200, ['ausencia']], JSON.stringify(r.data));
+    r = await put({ datas: [QUA], alvos: [{ profissionalId: P.a, tipo: 'padrao' }] }, 'h.recep.s');
+    assert.deepStrictEqual([r.status, doProf(P.a, QUA).length], [200, 0], 'recepção tira a folga que deu');
+    snap = JSON.stringify(db.disponibilidade_excecoes);
+    r = await put({ datas: [QUA], alvos: [{ profissionalId: P.a, tipo: 'horario', periodos: [{ inicio: '09:00', fim: '12:00' }] }] }, 'h.recep.s');
+    assert.strictEqual(r.status, 403, 'recepção não define horário de profissional');
+    assert.strictEqual((await put({ datas: [SEG3], alvos: [{ profissionalId: P.a, tipo: 'padrao' }] }, 'h.recep.s')).status, 403, 'nem tira o horário especial que a gestão deu (Ana em SEG3)');
+    assert.strictEqual(JSON.stringify(db.disponibilidade_excecoes), snap);
+    // 9) A trilha encadeada (023) continua íntegra depois de tudo.
+    assert.strictEqual((await new SupabaseRepository(E).conferirCadeiaDisponibilidade()).ok, true);
+  } finally { SupabaseRepository.prototype.substituirDiasDisponibilidade = substituir; }
+});
+
 (async () => {
   const server = http.createServer(app);
   await new Promise(r => server.listen(0, '127.0.0.1', r));

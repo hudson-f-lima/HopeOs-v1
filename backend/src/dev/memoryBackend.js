@@ -951,6 +951,88 @@ function installMemoryBackend(seed = {}) {
     return { semanais: semanais.length, excecoes: excecoes.length };
   };
 
+  // Espelho da disponibilidade_dias_substituir (043, D-130): mesmas recusas, mesma fatia e o mesmo
+  // "nada mudou, nada grava". A defesa do D-046 por autoria fica na rota (aqui não há vínculos).
+  P.substituirDiasDisponibilidade = async function ({ hoje, datas, alvos, actorId, decisoes = [] }) {
+    const erro = (m, code = '22023') => Object.assign(new Error(m), { code });
+    if (!actorId) throw erro('disponibilidade: ator sem vínculo ativo na empresa', 'P0001');
+    const hojeReal = clock.agora().toISOString().slice(0, 10);
+    const somar = (d, n) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+    if (!hoje || hoje < somar(hojeReal, -1) || hoje > somar(hojeReal, 1)) throw erro('disponibilidade: data de hoje inválida');
+    if (!Array.isArray(datas) || !datas.length || datas.length > 92) throw erro('disponibilidade: escolha de 1 a 92 datas');
+    const ds = [...new Set(datas)].sort();
+    if (ds.length !== datas.length) throw erro('disponibilidade: data repetida');
+    if (ds[0] < hoje) throw erro('Não dá para mudar a escala de um dia que já passou.', 'P0001');
+    if (!Array.isArray(alvos) || !alvos.length || alvos.length > 50) throw erro('disponibilidade: escolha de 1 a 50 alvos');
+    const vistos = new Set();
+    let linhas = 0;
+    for (const a of alvos) {
+      const prof = a.profissionalId || null;
+      if (vistos.has(prof || 'unidade')) throw erro('disponibilidade: alvo repetido');
+      vistos.add(prof || 'unidade');
+      if (prof) profDaEmpresa(this.empresaId, prof);
+      const xs = a.excecoes || [];
+      const tipos = [...new Set(xs.map(x => x.tipo))];
+      const permitidos = prof ? ['horario', 'ausencia'] : ['horario', 'fechamento'];
+      if (!Array.isArray(a.excecoes) || tipos.some(t => !permitidos.includes(t)) || tipos.length > 1 || (['fechamento', 'ausencia'].includes(tipos[0]) && xs.length > 1) || xs.length > 12) {
+        throw erro('disponibilidade: exceções do alvo inválidas');
+      }
+      for (const x of xs) {
+        if (x.tipo === 'horario' && !(horaValida(x.inicio) && horaValida(x.fim) && x.fim > x.inicio)) throw erro('disponibilidade: horário inválido');
+        if (x.tipo === 'ausencia' && (x.inicio || x.fim)) throw erro('disponibilidade: horário inválido');
+      }
+      const hs = xs.filter(x => x.tipo === 'horario').sort((p, q) => p.inicio.localeCompare(q.inicio));
+      for (let i = 1; i < hs.length; i++) if (hs[i].inicio < hs[i - 1].fim) throw erro('disponibilidade: períodos sobrepostos');
+      linhas += xs.length * ds.length;
+    }
+    if (linhas > 2000) throw erro('disponibilidade: alteração grande demais');
+
+    const gerencia = (e, prof) => (e.profissional_id || null) === prof && (prof ? ['horario', 'ausencia'] : ['horario', 'fechamento']).includes(e.tipo);
+    const cobre = (e, d) => String(e.data_inicio).slice(0, 10) <= d && d <= String(e.data_fim).slice(0, 10);
+    const todas = rows('disponibilidade_excecoes');
+    const minhas = todas.filter(e => e.empresa_id === this.empresaId);
+    const antes = [];
+    for (const a of alvos) for (const e of minhas) if (gerencia(e, a.profissionalId || null) && ds.some(d => cobre(e, d))) antes.push({ ...e });
+    const snapshot = JSON.parse(JSON.stringify(todas));
+
+    const novosIds = new Set();
+    for (const a of alvos) {
+      const prof = a.profissionalId || null;
+      for (const d of ds) {
+        for (const e of rows('disponibilidade_excecoes').filter(x => x.empresa_id === this.empresaId && gerencia(x, prof) && cobre(x, d) && !novosIds.has(x.id))) {
+          const ini = String(e.data_inicio).slice(0, 10); const fim = String(e.data_fim).slice(0, 10);
+          if (ini < d && fim > d) {
+            e.data_fim = somar(d, -1);
+            rows('disponibilidade_excecoes').push({ ...e, id: randomUUID(), data_inicio: somar(d, 1), data_fim: fim, created_at: clock.agora().toISOString() });
+          } else if (ini < d) e.data_fim = somar(d, -1);
+          else if (fim > d) e.data_inicio = somar(d, 1);
+          else db.disponibilidade_excecoes = rows('disponibilidade_excecoes').filter(x => x.id !== e.id);
+        }
+        for (const x of a.excecoes) {
+          const nova = { id: randomUUID(), empresa_id: this.empresaId, profissional_id: prof, tipo: x.tipo, data_inicio: d, data_fim: d, inicio: x.inicio || null, fim: x.fim || null,
+            motivo: (x.motivo && String(x.motivo).trim()) || null, created_by: actorId, created_at: clock.agora().toISOString() };
+          rows('disponibilidade_excecoes').push(nova);
+          novosIds.add(nova.id);
+        }
+      }
+    }
+
+    const chaves = lista => lista.flatMap(e => ds.filter(d => cobre(e, d)).map(d => [e.profissional_id || '', e.tipo, d, e.inicio ? hhmm(e.inicio) : '', e.fim ? hhmm(e.fim) : '', e.motivo || ''].join('|'))).sort();
+    const depoisLinhas = rows('disponibilidade_excecoes').filter(e => e.empresa_id === this.empresaId && alvos.some(a => gerencia(e, a.profissionalId || null)) && ds.some(d => cobre(e, d)));
+    const versao = () => rows('disponibilidade_eventos').filter(e => e.empresa_id === this.empresaId && e.seq).length;
+    if (JSON.stringify(chaves(antes)) === JSON.stringify(chaves(depoisLinhas))) {
+      db.disponibilidade_excecoes = snapshot;
+      return { removidas: [], criadas: [], mudou: false, versao: versao() };
+    }
+    const idsAntes = new Set(antes.map(e => e.id));
+    const tocadas = rows('disponibilidade_excecoes').filter(e => e.empresa_id === this.empresaId && (idsAntes.has(e.id) || novosIds.has(e.id) || !snapshot.some(s => s.id === e.id)));
+    const semEmpresa = ({ empresa_id, ...r }) => r;
+    const profEvento = alvos.length === 1 && alvos[0].profissionalId ? alvos[0].profissionalId : null;
+    if (antes.length) evento(this.empresaId, { actor_id: actorId, acao: 'excecao_remover', profissional_id: profEvento, antes: antes.map(semEmpresa), decisoes });
+    if (tocadas.length) evento(this.empresaId, { actor_id: actorId, acao: 'excecao_criar', profissional_id: profEvento, depois: tocadas.map(semEmpresa), decisoes });
+    return { removidas: antes.map(semEmpresa), criadas: tocadas.map(semEmpresa), mudou: true, versao: versao() };
+  };
+
   P.removerExcecaoDisponibilidade = async function ({ id, actorId, decisoes = [] }) {
     if (!actorId) throw new Error('disponibilidade: ator obrigatório');
     const i = rows('disponibilidade_excecoes').findIndex(r => r.id === id && r.empresa_id === this.empresaId);
