@@ -61,6 +61,8 @@ async function abrirModal(pg) {
   // PR B: o cartão abre a folha única; as intenções (bloqueio de trecho, período longo) ficam em "Mais opções".
   await pg.waitForSelector('#escCalDia [data-esc-dia-alterar]'); await pg.click('#escCalDia [data-esc-dia-alterar]');
   await pg.waitForSelector('#modalEscDia:not(.hidden) [data-folha-mais]'); await pg.click('#modalEscDia [data-folha-mais]');
+  // PR D: o atalho abre direto o bloqueio; "← Trocar o que fazer" leva às outras intenções.
+  await pg.waitForSelector('#modalEscExcecao:not(.hidden) #escExcForm:not(.hidden)'); await pg.click('#btnEscExcVoltar');
   await pg.waitForSelector('#modalEscExcecao:not(.hidden) #escExcIntencoes:not(.hidden)');
 }
 const intencoesVisiveis = pg => pg.$$eval('#escExcIntencoes [data-esc-intencao]', ns => ns.filter(n => n.offsetParent).map(n => n.dataset.escIntencao));

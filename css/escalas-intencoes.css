@@ -103,3 +103,13 @@
 .esc-folha-leitura{margin:0;font-size:14px;color:var(--text-primary);font-variant-numeric:tabular-nums;}
 .esc-folha-mais{min-height:44px;padding:0;margin:4px 0 0;}
 .esc-folha .field{margin-top:8px;}
+
+/* Lista de datas especiais em cartões (PR D): datas e alvo em cima, tipo/horas/motivo embaixo, ações ao
+   lado; selo "Preservado" em texto (D-046), não só cor. */
+.esc-exc-info{display:flex;flex-direction:column;gap:2px;min-width:0;}
+.esc-exc-topo{display:flex;flex-wrap:wrap;align-items:center;gap:6px;}
+.esc-exc-datas{font-variant-numeric:tabular-nums;}
+.esc-exc-desc{font-size:13px;color:var(--text-secondary);font-variant-numeric:tabular-nums;overflow-wrap:anywhere;}
+.esc-chip{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600;background:var(--md-surface-variant);color:var(--text-primary);}
+.esc-chip-preservado{background:var(--warning-light);color:var(--warning);}
+.esc-grupo-acao{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:8px 0 4px;}

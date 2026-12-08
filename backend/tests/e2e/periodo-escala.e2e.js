@@ -39,6 +39,7 @@ const proxDom = add(hoje, 7 - dow); const proxSab = add(proxDom, 6);
   // Sem botão solto de "Nova data especial": o dia de hoje já vem escolhido e o cartão tem "Configurar esta data".
   await p.waitForSelector(`#escCalDia [data-esc-dia-alterar="${hoje}"]`); await p.click(`#escCalDia [data-esc-dia-alterar="${hoje}"]`);
   await p.waitForSelector('#modalEscDia:not(.hidden) [data-folha-mais]'); await p.click('#modalEscDia [data-folha-mais]');
+  await p.waitForSelector('#modalEscExcecao:not(.hidden) #escExcForm:not(.hidden)'); await p.click('#btnEscExcVoltar');
   await p.waitForSelector('#modalEscExcecao:not(.hidden)');
   await p.click('[data-esc-intencao="folga"]'); // Onda 1 (D-126): a intenção vem antes do período
   const at1 = await atalhos('#escExcPeriodo');

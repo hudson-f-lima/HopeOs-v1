@@ -286,7 +286,8 @@ async function entrar(browser, email, { semConta = false } = {}) {
     assert.equal(await admin.locator(`#modalEscDia [data-folha-prof="${ana.id}"]`).count(), 1, 'folha só com a profissional da ficha');
     assert.equal(await admin.locator('#modalEscDia [data-folha-switch="unidade"]').count(), 0, 'unidade só leitura na ficha');
     await admin.click('#modalEscDia [data-folha-mais]');
-    await admin.waitForSelector('#modalEscExcecao:not(.hidden)');
+    await admin.waitForSelector('#modalEscExcecao:not(.hidden) #escExcForm:not(.hidden)');
+    await admin.click('#btnEscExcVoltar');
     const intencoes = await admin.locator('#escExcIntencoes [data-esc-intencao]:visible').evaluateAll(ns => ns.map(n => n.dataset.escIntencao));
     assert.deepEqual(intencoes, ['folga', 'bloqueio']);
     assert.equal(await admin.locator('#escExcAlvo').inputValue(), ana.id);

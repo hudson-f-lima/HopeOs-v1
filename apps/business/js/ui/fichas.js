@@ -709,6 +709,9 @@ async function carregarFichaProfEscala(prof, seq) {
       : aceite.situacao === 'pendente' ? 'Aguardando aceite do colaborador'
       : 'Escala anterior ao registro: salve novamente para pedir aceite';
     const excecoes = (dados.excecoes || []).filter(e => e.profissionalId === prof.id || e.profissionalId == null);
+    // Exceção igual para outras pessoas (recesso, férias da equipe): o botão diz que sai só desta pessoa.
+    const chaveGrupo = e => [e.dataInicio, e.dataFim, e.tipo, e.inicio || '', e.fim || '', e.motivo || ''].join('|');
+    const coletiva = e => (dados.excecoes || []).some(x => x.profissionalId && x.profissionalId !== e.profissionalId && chaveGrupo(x) === chaveGrupo(e));
     fichaProfExcecoes = excecoes;
     const podeEditarEscala = sessionPode('escala:editar');
     const podeNovaExcecao = sessionPode('escala:bloquear') && (sessionPode('escala:bloquear', true) || ehProprioProfissional(prof.id));
@@ -728,7 +731,7 @@ async function carregarFichaProfEscala(prof, seq) {
             ${acoes.motivo ? `<span class="body-sm">${escapeHtml(acoes.motivo)}</span>` : ''}
             ${acoes.exibir ? `<div class="ficha-acoes">
               ${encurtavel ? `<button type="button" class="btn btn-secondary ficha-acao-btn" data-ficha-pf="encurtar-excecao" data-excecao-id="${escapeHtml(e.id)}"${acoes.encurtar && !e.marcadoPeloProfissional ? '' : ' disabled'}>Encurtar</button>` : ''}
-              <button type="button" class="btn btn-secondary ficha-acao-btn" data-ficha-pf="remover-excecao" data-excecao-id="${escapeHtml(e.id)}"${acoes.remover && !e.marcadoPeloProfissional ? '' : ' disabled'}>Remover</button>
+              <button type="button" class="btn btn-secondary ficha-acao-btn" data-ficha-pf="remover-excecao" data-excecao-id="${escapeHtml(e.id)}"${acoes.remover && !e.marcadoPeloProfissional ? '' : ' disabled'}>${coletiva(e) ? 'Remover só para ' + escapeHtml(prof.nome) : 'Remover'}</button>
             </div>` : ''}`}
         </div>`;
       }).join('')
