@@ -99,6 +99,19 @@ async function getClientForUpdate(tx, empresaId, clienteId) {
   return rows[0] || null;
 }
 
+// Leitura pura do cliente para os GET de resumo: sem FOR UPDATE (não disputa a trava do checkout).
+async function getClientReadOnly(tx, empresaId, clienteId) {
+  if (!clienteId) return null;
+  if (tx.state) {
+    return (tx.state.clientes || []).find(c => c.id === clienteId && sameCompany(c, empresaId)) || null;
+  }
+  const { rows } = await tx.client.query(
+    'select * from public.clientes where empresa_id=$1 and id=$2',
+    [empresaId, clienteId]
+  );
+  return rows[0] || null;
+}
+
 async function updateClientWalletState(tx, empresaId, clienteId, patch) {
   if (tx.state) {
     const client = await getClientForUpdate(tx, empresaId, clienteId);
@@ -324,6 +337,39 @@ async function getOrCreateProfessionalAccountForUpdate(tx, scope, professionalId
   return rows[0];
 }
 
+// Leitura pura da conta do colaborador para o GET de resumo: sem INSERT e sem FOR UPDATE. Conta que ainda
+// não existe volta null; quem chama monta o resumo zerado (a conta só nasce num fluxo de escrita).
+async function getProfessionalAccountReadOnly(tx, scope, professionalId) {
+  if (tx.state) {
+    assertUnitInMemory(tx, scope);
+    assertExistsInMemory(tx, 'profissionais', professionalId, scope.empresa_id, 'PROFESSIONAL_NOT_FOUND');
+    return memRows(tx, 'professional_wallet_accounts')
+      .find(a => sameUnitScope(a, scope) && a.professional_id === professionalId) || null;
+  }
+  const { rows } = await tx.client.query(
+    'select * from public.professional_wallet_accounts where empresa_id=$1 and unidade_id=$2 and professional_id=$3',
+    [scope.empresa_id, scope.unidade_id, professionalId]
+  );
+  return rows[0] || null;
+}
+
+// Mesmos valores-padrão da criação (041 e getOrCreateProfessionalAccountForUpdate), sem gravar nada.
+function emptyProfessionalAccount(scope, professionalId) {
+  return {
+    id: null,
+    empresa_id: scope.empresa_id,
+    unidade_id: scope.unidade_id,
+    professional_id: professionalId,
+    available_balance_cents: '0',
+    pending_balance_cents: '0',
+    open_vales_balance_cents: '0',
+    min_guarantee_monthly_cents: '0',
+    max_advance_pct: 80,
+    tax_regime: 'salao_parceiro_cnpj',
+    updated_at: null
+  };
+}
+
 async function updateProfessionalAccount(tx, scope, professionalId, patch) {
   if (tx.state) {
     const acc = await getOrCreateProfessionalAccountForUpdate(tx, scope, professionalId);
@@ -491,6 +537,7 @@ module.exports = {
   findActivePricingRules,
   savePricingRule,
   getClientForUpdate,
+  getClientReadOnly,
   updateClientWalletState,
   hasActiveB2cSubscription,
   getOrder,
@@ -499,6 +546,8 @@ module.exports = {
   insertOrderTip,
   listOrderTips,
   getOrCreateProfessionalAccountForUpdate,
+  getProfessionalAccountReadOnly,
+  emptyProfessionalAccount,
   updateProfessionalAccount,
   findAdvanceByKey,
   insertAdvance,

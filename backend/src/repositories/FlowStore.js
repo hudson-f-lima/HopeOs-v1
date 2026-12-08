@@ -96,6 +96,24 @@ class PostgresFlowStore {
     this.pool = pool;
   }
 
+  // Consultas de resumo: transação READ ONLY em REPEATABLE READ. Lotes, extrato e saldos saem do mesmo
+  // retrato, e o próprio Postgres recusa INSERT/UPDATE/DELETE e FOR UPDATE aqui dentro.
+  async readOnly(work) {
+    const client = await this.pool.connect();
+    let broken;
+    try {
+      await client.query('start transaction isolation level repeatable read, read only');
+      const result = await work(new PostgresFlowTransaction(client));
+      await client.query('rollback');
+      return result;
+    } catch (error) {
+      try { await client.query('rollback'); } catch (rollbackError) { broken = rollbackError; }
+      throw error;
+    } finally {
+      client.release(broken);
+    }
+  }
+
   async transaction(work) {
     const client = await this.pool.connect();
     let broken;
@@ -192,6 +210,17 @@ class MemoryFlowStore {
     };
     this.clock = clock;
     this.pending = Promise.resolve();
+  }
+
+  // Espelho do READ ONLY: trabalha numa cópia e a descarta; nada do que a consulta fizer chega ao estado.
+  readOnly(work) {
+    const operation = this.pending.then(async () => {
+      const draft = structuredClone(this.state);
+      const result = await work(new MemoryFlowTransaction(draft, new Date(this.clock()).toISOString()));
+      return structuredClone(result);
+    });
+    this.pending = operation.catch(() => {});
+    return operation;
   }
 
   transaction(work) {

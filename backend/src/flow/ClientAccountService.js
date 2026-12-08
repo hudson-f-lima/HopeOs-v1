@@ -30,9 +30,13 @@ class ClientAccountService {
   async getAccountSummary(scope, clienteId, { now, tx } = {}) {
     requireScope(scope);
     if (!clienteId) throw createAppError('CLIENT_REQUIRED', 'clienteId obrigatório.', 422);
-    if (!tx) return this.store.transaction(t => this.getAccountSummary(scope, clienteId, { now, tx: t }));
+    // Consulta: leitura pura (sem FOR UPDATE), em transação somente leitura quando o store oferece.
+    if (!tx) {
+      const run = t => this.getAccountSummary(scope, clienteId, { now, tx: t });
+      return typeof this.store.readOnly === 'function' ? this.store.readOnly(run) : this.store.transaction(run);
+    }
 
-    const client = await repo.getClientForUpdate(tx, scope.empresa_id, clienteId);
+    const client = await repo.getClientReadOnly(tx, scope.empresa_id, clienteId);
     if (!client) throw createAppError('CLIENT_NOT_FOUND', 'Cliente não encontrado.', 404);
 
     const refDate = new Date(now ?? this.clock());
