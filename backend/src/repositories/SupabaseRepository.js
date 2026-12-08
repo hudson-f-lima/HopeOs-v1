@@ -400,6 +400,15 @@ class SupabaseRepository {
     return data;
   }
 
+  // D-130, migration 043: o dia de escala (unidade e/ou profissionais) trocado numa transação só.
+  async substituirDiasDisponibilidade({ hoje, datas, alvos, actorId, decisoes = [] }) {
+    const { data, error } = await this.supabase.rpc('disponibilidade_dias_substituir', {
+      p_empresa_id: this.empresaId, p_actor_id: actorId, p_hoje: hoje, p_datas: datas, p_alvos: alvos, p_decisoes: decisoes
+    });
+    if (error) throw error;
+    return data;
+  }
+
   async removerExcecaoDisponibilidade({ id, actorId, decisoes = [] }) {
     const { data, error } = await this.supabase.rpc('disponibilidade_excecao_remover', {
       p_empresa_id: this.empresaId, p_id: id, p_actor_id: actorId, p_decisoes: decisoes

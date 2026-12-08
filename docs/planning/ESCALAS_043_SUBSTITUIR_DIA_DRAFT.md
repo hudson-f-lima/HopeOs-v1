@@ -1,7 +1,7 @@
 # Migration 043 — substituir o dia de escala numa transação (DRAFT ONLY)
 
-> **DRAFT ONLY.** Nada aqui é migration. O `.sql`, o rollback, o gate e o lock só são escritos depois da revisão
-> deste desenho pelo Platform Owner (D-130). Pela D-010, o merge na `main` aplica a 043 em produção.
+> **Desenho aprovado pelo Owner em 2026-12-08 (D-130).** Implementado em `supabase/migrations/043_escala_dias_substituir.sql`
+> com rollback, gate, concorrência e lock. Pela D-010, o merge na `main` aplica a 043 em produção.
 
 ## 1. Problema
 O redesenho de Escalas (auditoria de 2026-12-07, mockup "Bidirecional Booksy + Ficha") troca as 4 intenções e o

@@ -188,6 +188,7 @@ Total: **180 rotas**.
 | GET | `/api/disponibilidade/bloqueios/historico` | `escala:ver` | autenticado |
 | GET | `/api/disponibilidade/cadeia` | `escala:ver` | autenticado |
 | GET | `/api/disponibilidade/dia` | `escala:ver` | autenticado |
+| PUT | `/api/disponibilidade/dias` | `escala:editar` (+ `unidade:horario` com alvo unidade; + `escala:bloquear` quando cria ou tira ausência; D-130) | autenticado |
 | POST | `/api/disponibilidade/dia-especial` | `unidade:horario` (+ `escala:editar` com equipe, D-126) | autenticado |
 | POST | `/api/disponibilidade/escala/aceitar` | `escala:ver` | autenticado |
 | POST | `/api/disponibilidade/excecoes` | `unidade:horario|escala:editar|escala:bloquear` | autenticado |

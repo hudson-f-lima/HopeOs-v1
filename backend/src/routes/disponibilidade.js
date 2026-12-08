@@ -328,6 +328,99 @@ router.post('/disponibilidade/dia-especial', authorize('unidade:horario'), async
   } catch (err) { next(err); }
 });
 
+// ---------- Dia de escala inteiro (D-130, migration 043) ----------
+// A folha única do dia: para 1–92 datas, o estado da unidade e/ou de cada profissional passa a ser o
+// enviado, numa transação só. Por alvo: 'padrao' (volta à escala semanal), 'horario' (1..N períodos),
+// 'fechamento' (só unidade) ou 'ausencia' (só profissional). 'bloqueio' não passa por aqui. O banco
+// fatia intervalos que atravessam a data, recusa o passado e preserva o que o profissional marcou.
+const TIPOS_DIA = { unidade: ['padrao', 'horario', 'fechamento'], profissional: ['padrao', 'horario', 'ausencia'] };
+const GERENCIADOS_DIA = { unidade: ['horario', 'fechamento'], profissional: ['horario', 'ausencia'] };
+const somarDia = (d, n) => { const x = new Date(`${d}T12:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+
+// Como o banco deixa as exceções gerenciadas depois de tirar as datas escolhidas (para o cálculo de conflitos).
+function fatiarForaDasDatas(excecoes, alvos, datas) {
+  const escolhidas = new Set(datas);
+  const gerencia = e => alvos.some(a => (e.profissional_id || null) === a.profissionalId
+    && GERENCIADOS_DIA[a.profissionalId ? 'profissional' : 'unidade'].includes(e.tipo));
+  const out = [];
+  for (const e of excecoes) {
+    const ini = String(e.data_inicio).slice(0, 10); const fim = String(e.data_fim).slice(0, 10);
+    if (!gerencia(e) || !datas.some(d => ini <= d && d <= fim)) { out.push(e); continue; }
+    let pedacoIni = null;
+    for (let d = ini; d <= fim; d = somarDia(d, 1)) {
+      if (escolhidas.has(d)) { if (pedacoIni) out.push({ ...e, data_inicio: pedacoIni, data_fim: somarDia(d, -1) }); pedacoIni = null; }
+      else if (!pedacoIni) pedacoIni = d;
+    }
+    if (pedacoIni) out.push({ ...e, data_inicio: pedacoIni, data_fim: fim });
+  }
+  return out;
+}
+
+router.put('/disponibilidade/dias', authorize('escala:editar'), async (req, res, next) => {
+  try {
+    exigirUsuario(req);
+    const b = corpo(req, ['datas', 'alvos', 'motivo', 'decisoes']);
+    if (!Array.isArray(b.datas) || !b.datas.length || b.datas.length > 92) throw invalido('datas', 'Escolha de 1 a 92 datas.');
+    const datas = b.datas.map((d, i) => dataValida(d, `datas[${i}]`)).sort();
+    if (new Set(datas).size !== datas.length) throw invalido('datas', 'Data repetida.');
+    if (datas[0] < hoje()) throw createAppError('DATA_PASSADA', 'Não dá para mudar a escala de um dia que já passou.', 400, { field: 'datas' });
+    const motivo = b.motivo === undefined || b.motivo === null ? null : String(b.motivo).trim().slice(0, 200) || null;
+    if (!Array.isArray(b.alvos) || !b.alvos.length || b.alvos.length > 50) throw invalido('alvos', 'Informe de 1 a 50 alvos.');
+    const alvos = b.alvos.map((x, i) => {
+      if (!x || typeof x !== 'object') throw invalido('alvos', `Alvo ${i + 1} inválido.`);
+      if (x.profissionalId !== undefined && x.profissionalId !== null && (typeof x.profissionalId !== 'string' || !UUID.test(x.profissionalId))) {
+        throw invalido('alvos', `Alvo ${i + 1}: profissionalId inválido.`);
+      }
+      const profissionalId = x.profissionalId || null;
+      const qual = profissionalId ? 'profissional' : 'unidade';
+      if (!TIPOS_DIA[qual].includes(x.tipo)) throw invalido('alvos', `Alvo ${i + 1}: tipo deve ser ${TIPOS_DIA[qual].join(', ')}.`);
+      const periodos = x.tipo === 'horario' ? periodosValidos(x.periodos, { comDia: false }) : [];
+      if (x.tipo === 'horario' && (!periodos.length || periodos.length > 12)) throw invalido('alvos', `Alvo ${i + 1}: informe de 1 a 12 períodos.`);
+      if (x.tipo !== 'horario' && x.periodos !== undefined && (!Array.isArray(x.periodos) || x.periodos.length)) throw invalido('alvos', `Alvo ${i + 1}: ${x.tipo} não tem períodos.`);
+      return { profissionalId, tipo: x.tipo, periodos };
+    });
+    if (new Set(alvos.map(a => a.profissionalId || 'unidade')).size !== alvos.length) throw invalido('alvos', 'Alvo repetido.');
+
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    const [disp, profissionais, autores] = await Promise.all([carregar(repo), repo.list('profissionais', { empresa_id: repo.empresaId }), autoresProfissionais(repo.empresaId)]);
+    const porId = new Map(profissionais.map(p => [p.id, p]));
+    if (alvos.some(a => a.profissionalId && !porId.has(a.profissionalId))) throw createAppError('PROFESSIONAL_NOT_FOUND', 'Profissional não encontrado nesta empresa.', 404);
+    // Permissão pelo que muda: unidade → unidade:horario; ausência nova ou tirada → escala:bloquear; o profissional, só o seu.
+    if (alvos.some(a => !a.profissionalId)) exigirTambem(req, 'unidade:horario');
+    const cobreAlguma = e => datas.some(d => cobreData(e, d));
+    const mexeEmAusencia = alvos.some(a => a.profissionalId && (a.tipo === 'ausencia'
+      || disp.excecoes.some(e => e.profissional_id === a.profissionalId && e.tipo === 'ausencia' && cobreAlguma(e))));
+    if (mexeEmAusencia) exigirTambem(req, 'escala:bloquear');
+    alvos.forEach(a => { if (a.profissionalId) assertOwn(req, a.profissionalId); });
+    // D-046: ausência que o próprio profissional marcou só ele muda (o banco confere de novo).
+    if (alvos.some(a => a.profissionalId && req.auth.profissional_id !== a.profissionalId && disp.excecoes.some(e => e.profissional_id === a.profissionalId
+      && e.tipo === 'ausencia' && cobreAlguma(e) && marcadoPeloProfissional(e, autores)))) {
+      throw createAppError('BLOQUEIO_DO_PROFISSIONAL', 'Há folga marcada pelo próprio profissional numa dessas datas: só ele pode alterá-la.', 403);
+    }
+
+    const paraBanco = alvos.map(a => ({
+      profissionalId: a.profissionalId,
+      excecoes: a.tipo === 'padrao' ? []
+        : a.tipo === 'horario' ? a.periodos.map(p => ({ tipo: 'horario', inicio: p.inicio, fim: p.fim, motivo }))
+        : [{ tipo: a.tipo, motivo }]
+    }));
+    const novas = datas.flatMap(d => paraBanco.flatMap(a => a.excecoes.map(x => ({ profissional_id: a.profissionalId, tipo: x.tipo, data_inicio: d, data_fim: d, inicio: x.inicio || null, fim: x.fim || null, motivo }))));
+    const depois = { semanal: disp.semanal, excecoes: [...fatiarForaDasDatas(disp.excecoes, paraBanco, datas), ...novas] };
+    const alvo = { antes: disp, depois, profissionalIds: alvos.some(a => !a.profissionalId) ? null : alvos.map(a => a.profissionalId), de: datas[0], ate: datas[datas.length - 1] };
+    const decisoes = decisoesPara(req, await afetados(repo, alvo), b.decisoes);
+    const r = await repo.substituirDiasDisponibilidade({ hoje: hoje(), datas, alvos: paraBanco, actorId: req.auth.actor_id, decisoes });
+    const ativos = profissionais.filter(p => p.ativo !== false);
+    const ninguem = alvos.some(a => !a.profissionalId && a.tipo === 'horario')
+      ? datas.filter(data => impactoDoDia({ data, disp: depois, profissionais: ativos }).equipeVazia) : [];
+    res.json({ ok: true, data: {
+      datas, mudou: Boolean(r && r.mudou), versao: Number((r && r.versao) || 0),
+      removidas: ((r && r.removidas) || []).length, gravadas: ((r && r.criadas) || []).length, decisoes,
+      ...(ninguem.length ? { avisos: [{ codigo: 'NINGUEM_ATENDE', datas: ninguem, mensagem: `Em ${ninguem.length} data(s) a unidade abre e nenhum profissional trabalha.` }] } : {}),
+      ...comDepois(await afetadosDepois(repo, alvo, decisoes))
+    } });
+  } catch (err) { next(err); }
+});
+
 // Calendário do mês (D-050): por dia, o estado da unidade (aberta, fechada, especial, sem horário),
 // quantos agendamentos ativos e quantos estão em CONFLITO (fora da disponibilidade do profissional,
 // inclusive sobre bloqueio: ficaram por decisão "manter" ou encaixe). Respeita o escopo: o
