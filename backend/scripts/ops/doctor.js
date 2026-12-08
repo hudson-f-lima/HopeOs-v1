@@ -66,7 +66,8 @@ const RPCS = [
   'agendamento_grupo_remarcar',
   'meta_definir',
   'comandas_por_agendamentos',
-  'cliente_vincular_acesso_por_token'
+  'cliente_vincular_acesso_por_token',
+  'disponibilidade_dias_substituir'
 ];
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,58}[a-z0-9]$/;
 const REPO_ROOT = path.resolve(__dirname, '../../..');
