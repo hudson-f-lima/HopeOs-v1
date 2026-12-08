@@ -25,7 +25,7 @@ Esta seção é a entrada de retomada vigente. As seções datadas abaixo preser
 
 ### Evidência recente e limites
 - PRs #169 e #170: gates offline, SQL/PG16 e quatro shards E2E mais agregador CSP verdes nos heads `4aa533d` e `55b0eb8`. A árvore da `main` em `4acb7e9` é idêntica ao head testado do #170 (diff vazio).
-- CI pós-merge da `main` em `4acb7e9` ([run 48066659137](https://github.com/hudson-f-lima/HopeOs-v1/actions/runs/48066659137)): gates offline, SQL/PG16, build e Pages verdes; shards E2E em andamento na consulta desta atualização. Consultar a conclusão antes de certificar essa execução.
+- CI pós-merge da `main` em `4acb7e9` ([run 48066659137](https://github.com/hudson-f-lima/HopeOs-v1/actions/runs/48066659137)): concluído com sucesso (gates offline, SQL/PG16, quatro shards E2E mais agregador CSP); build e Pages verdes. Não é evidência de aplicação remota de SQL.
 - Inventário versionado: migrations até `043`, conforme [migrations.lock](../supabase/migrations.lock), com 041–043 vinculadas a D-128–D-130. Migrations publicadas são imutáveis; nova migration exige autorização específica, decisão, rollback, hash e gate.
 - Pela D-010, o merge aplica as migrations autorizadas em produção. **Aplicação remota de 041–043: NÃO VERIFICADA** nesta atualização; confirmar com o `doctor` no ambiente.
 - A skill UI tem 4.598 bytes e referência detalhada; redução de arquivos principais não comprova economia de tokens, latência ou custo. Telemetria por runtime permanece NÃO MEDIDA.
