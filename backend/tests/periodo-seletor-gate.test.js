@@ -9,7 +9,8 @@
 //   P04 período: começa em "Hoje" sem consultar; o primeiro toque do Personalizado não consulta; o segundo
 //       consulta o intervalo em ordem; acima de 92 dias corta em 92;
 //   P05 período para frente: sem atalhos para trás e "Próxima semana" consulta dom–sáb;
-//   P06 um dia (Lembretes) ±30 dias; P07 setSelection/reset; P08 mês (Ganhos, Assinantes).
+//   P06 um dia (Lembretes) ±30 dias; P07 setSelection/reset; P08 mês (Ganhos, Assinantes);
+//   P15 troca de modo preservando a data (calendário de Escalas com 3 modos).
 //   P09–P14 (D-127): motor puro do HopeDateCalendar (grade, seleção, limites, atalhos com paridade D-088,
 //       ponto do dia) e o componente com DOM mínimo.
 const assert = require('assert');
@@ -259,6 +260,26 @@ function raizFalsa() {
     assert.strictEqual(avisos.length, 0, 'primeiro toque não avisa');
     raizCal.clicar({ dia: '2026-12-02' });
     assert.deepStrictEqual(avisos.pop()[0], { start: '2026-12-02', end: '2026-12-10' });
+  });
+
+  test('P15 setMode com preserve: a data escolhida vira o início do novo modo; sem preserve, zera; passado não vira âncora', () => {
+    const parciais = [];
+    const { r, cal, chamadas } = montar({ mode: 'single', selection: { date: '2026-12-02' }, minDate: () => null, onPartial: s => parciais.push(s) });
+    cal.setMode('range', { preserve: true });
+    assert.deepStrictEqual(cal.getSelection(), { start: '2026-12-02', end: '2026-12-02' });
+    cal.setMode('multi', { preserve: true });
+    assert.deepStrictEqual(cal.getSelection(), { dates: ['2026-12-02'] });
+    assert.match(r.innerHTML, /data-dia="2026-12-02"[^>]*aria-pressed="true"/);
+    cal.setMode('single', { preserve: true });
+    assert.deepStrictEqual(cal.getSelection(), { date: '2026-12-02' });
+    cal.setMode('range');
+    assert.deepStrictEqual(cal.getSelection(), { start: null, end: null }, 'sem preserve, como antes: zera');
+    r.clicar({ dia: '2026-12-05' });
+    assert.deepStrictEqual(parciais.pop(), { start: '2026-12-05', end: null }, 'onPartial avisa o primeiro toque do período');
+    assert.strictEqual(chamadas.length, 0, 'trocar de modo e o primeiro toque não chamam onSelect');
+    const p = montar({ mode: 'single', selection: { date: '2026-11-20' }, minDate: () => HOJE });
+    p.cal.setMode('multi', { preserve: true });
+    assert.deepStrictEqual(p.cal.getSelection(), { dates: [] }, 'dia antes de minDate não vira âncora');
   });
 
   let ok = 0;

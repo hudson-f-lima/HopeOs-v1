@@ -47,7 +47,11 @@ function horasCompactas(semanal) {
 }
 const pontosDaSemana = semanal => '<span class="esc-dias" aria-hidden="true">' + LETRA.map((l, d) =>
   '<i class="esc-d' + (semanal.some(p => p.diaSemana === d) ? ' on' : '') + '">' + l + '</i>').join('') + '</span>';
-let calEsc = null; let calEscMes = null; let calEscSel = null; let calDias = {}; let calSeq = 0; let calEscolhendo = false; let podeExcecaoTela = false;
+let calEsc = null; let calEscMes = null; let calEscSel = null; let calDias = {}; let calSeq = 0; let podeExcecaoTela = false;
+// Calendário com 3 modos (auditoria de 07/12, mockup Booksy): um dia, uma sequência ou dias alternados,
+// no mesmo calendário. A seleção vira o cartão do dia com um botão só ("Configurar").
+let calEscModo = 'single'; let calEscDatas = []; let podeVariasTela = false;
+const MODOS_CAL = [['single', 'Dia único'], ['range', 'Sequência'], ['multi', 'Alternados']];
 
 function render() {
   if (!el('escConteudo')) return;
@@ -123,6 +127,7 @@ function render() {
   });
   const listaExcecoes = excecoes.join('') || '<p class="body-sm text-tertiary">Nenhuma data especial daqui para a frente.</p>';
   const podeExcecao = podeUnidade || podeEditar || podeBloquear;
+  const podeVarias = podeExcecao && sessionPode('escala:lote');
   const pendentes = dados.profissionais.filter(p => !semLogin(p) && p.aceite && p.aceite.situacao === 'pendente').length;
   const semRegistro = dados.profissionais.filter(p => !semLogin(p) && p.aceite && p.aceite.situacao === 'sem_registro').length;
   const listaModelos = sessionPode('escala:modelos') ? `
@@ -138,27 +143,22 @@ function render() {
     </section>` : '';
   el('escConteudo').innerHTML = `
     <div class="bento">
-      ${sessionPode('escala:lote') || podeExcecao ? `<div class="bento-tile bento-2 bento-acoes">
-        ${sessionPode('escala:lote') ? '<button type="button" class="btn btn-primary" id="btnEscLote">Alterar vários</button>' : ''}
-        ${podeExcecao ? '<button type="button" class="btn btn-secondary" id="btnEscNovaExcecao">Nova data especial</button>' : ''}
-      </div>` : ''}
       <section class="bento-tile bento-2" aria-labelledby="escCalTit">
-        <div class="bento-topo"><h3 class="bento-tit" id="escCalTit">Calendário</h3><span class="bento-dica">toque num dia para ver o resumo</span></div>
+        <h3 class="bento-tit esc-titulo-oculto" id="escCalTit">Calendário</h3>
+        ${podeVarias ? `<div class="esc-modos" role="group" aria-label="Como escolher as datas">${MODOS_CAL.map(([k, t]) =>
+          `<button type="button" class="esc-modo" data-esc-modo="${k}" aria-pressed="${k === calEscModo}">${t}</button>`).join('')}</div>` : ''}
         <div id="escCal" aria-label="Calendário de escalas"></div>
         <p class="hcal-legenda">${['conflict', 'closed', 'special', 'normal'].map(k => '<span data-dot="' + k + '"><i aria-hidden="true"></i>' + DOT_SHORT_LABELS[k] + '</span>').join('')}</p>
         <div id="escCalDia" class="esc-cal-dia" aria-live="polite"></div>
-        ${sessionPode('escala:lote') ? `<div class="esc-cal-rodape" id="escCalRodape"><button type="button" class="hcal-chip" data-cal="escolher" aria-pressed="false">Escolher datas</button>
-          <span class="esc-cal-escolha-txt" aria-live="polite"></span>
-          <button type="button" class="hcal-chip esc-cal-aplicar hidden" data-cal="aplicar">Aplicar às datas…</button></div>` : ''}
       </section>
       <section class="bento-tile bento-2" aria-labelledby="escSemanaTit">
-        <div class="bento-topo"><h3 class="bento-tit" id="escSemanaTit">Semana padrão</h3></div>
+        <div class="bento-topo"><h3 class="bento-tit" id="escSemanaTit">Semana padrão</h3>
+          ${sessionPode('escala:lote') ? '<button type="button" class="esc-mini" id="btnEscLote">Aplicar a vários</button>' : ''}</div>
+        ${pendentes || semRegistro ? `<p class="bento-dica" data-bento="aceites">${pendentes} aguardando aceite${semRegistro ? ` · ${semRegistro} sem registro` : ''}</p>` : ''}
         ${unidade}${profs}
       </section>
-      <div class="bento-tile bento-num" data-bento="aceites"><b>${pendentes}</b><span>aguardando aceite${semRegistro ? ` · ${semRegistro} sem registro` : ''}</span></div>
-      <div class="bento-tile bento-num" data-bento="datas"><b>${excecoes.length}</b><span>datas especiais à frente</span></div>
       <section class="bento-tile bento-2" aria-labelledby="escDatasTit">
-        <div class="bento-topo"><h3 class="bento-tit" id="escDatasTit">Datas especiais</h3></div>
+        <div class="bento-topo"><h3 class="bento-tit" id="escDatasTit">Datas especiais</h3><span class="bento-dica" data-bento="datas">${excecoes.length} à frente</span></div>
         <div id="escExcecoes">${listaExcecoes}</div>
       </section>
       <section class="bento-tile bento-2" aria-labelledby="escHistTit">
@@ -169,19 +169,25 @@ function render() {
       </section>
       ${listaModelos}
     </div>`;
-  // Calendário de gestão (D-127): tocar num dia mostra o resumo dele na faixa (e "Alterar este dia");
-  // "Escolher datas" liga a seleção de várias datas e abre o lote (com prévia dos agendamentos afetados).
+  // Calendário de gestão (D-127 + auditoria de 07/12): o modo escolhe um dia, uma sequência ou dias
+  // alternados; o cartão abaixo resume a seleção e tem um botão só para configurá-la. Várias datas vão
+  // para o lote (escala:lote); um dia, para a data especial. Passado: só leitura.
   podeExcecaoTela = podeExcecao;
-  calEscolhendo = false;
+  podeVariasTela = podeVarias;
+  if (!podeVarias) calEscModo = 'single';
+  if (!calEscSel) calEscSel = todayStr();
+  calEscDatas = [];
   calEsc = createHopeDateCalendar(el('escCal'), {
-    mode: 'single', today: todayStr, label: 'Calendário de escalas', hint: false,
-    minDate: () => (calEscolhendo ? todayStr() : null),
+    mode: calEscModo, today: todayStr, label: 'Calendário de escalas', hint: false, summary: false,
+    minDate: () => (calEscModo === 'single' ? null : todayStr()),
     month: calEscMes || todayStr().slice(0, 7),
-    selection: { date: calEscSel },
+    selection: calEscModo === 'single' ? { date: calEscSel } : undefined,
     onSelect: sel => {
-      if (calEscolhendo) return atualizarEscolhaEsc(sel.dates);
-      calEscSel = sel.date; renderDiaEsc();
+      if (calEscModo === 'single') calEscSel = sel.date;
+      else calEscDatas = calEscModo === 'multi' ? sel.dates : datasDoIntervalo(sel.start, sel.end);
+      renderDiaEsc();
     },
+    onPartial: () => { calEscDatas = []; renderDiaEsc(); },
     onMonthChange: (ano, mes) => carregarMesEsc(ano, mes)
   });
   const [ano, mes] = calEsc.month().split('-').map(Number);
@@ -219,10 +225,37 @@ async function carregarMesEsc(ano, mes) {
     if (n === calSeq) calEsc.setStatus({ tipo: 'error', mensagem: 'Não deu para carregar o mês: ' + err.message + '.' });
   }
 }
+const datasDoIntervalo = (de, ate) => { const out = []; for (let d = de; d && d <= ate && out.length < 92; d = addDays(d, 1)) out.push(d); return out; };
+function trocarModoEsc(modo) {
+  if (!calEsc || !podeVariasTela || modo === calEscModo || !MODOS_CAL.some(([k]) => k === modo)) return;
+  calEscModo = modo;
+  calEsc.setMode(modo, { preserve: true });
+  const sel = calEsc.getSelection();
+  calEscDatas = modo === 'multi' ? sel.dates || [] : modo === 'range' && sel.start ? datasDoIntervalo(sel.start, sel.end || sel.start) : [];
+  if (modo === 'single' && sel.date) calEscSel = sel.date;
+  for (const b of el('escConteudo').querySelectorAll('[data-esc-modo]')) b.setAttribute('aria-pressed', String(b.dataset.escModo === modo));
+  renderDiaEsc();
+}
+// Cartão de várias datas: quantas, quais e um botão só. Sequência longa mostra o intervalo.
+function renderVariasEsc(caixa) {
+  const ds = calEscDatas;
+  if (!ds.length) {
+    caixa.innerHTML = '<p class="body-sm text-tertiary">' + (calEscModo === 'range' ? 'Toque no primeiro dia e depois no último.' : 'Toque nos dias que quer configurar.') + '</p>';
+    return;
+  }
+  const titulo = calEscModo === 'range' && ds.length > 1 ? `${dataBR(ds[0])} a ${dataBR(ds[ds.length - 1])} · ${ds.length} dias`
+    : ds.length === 1 ? dataBR(ds[0]) : `${ds.length} dias alternados`;
+  const lista = calEscModo === 'multi' && ds.length > 1 ? ds.slice(0, 6).map(d => dataBR(d).slice(0, 5)).join(', ') + (ds.length > 6 ? ` +${ds.length - 6}` : '') : '';
+  const comConflito = ds.filter(d => calDias[d] && calDias[d].conflitos).length;
+  caixa.innerHTML = '<div class="esc-cal-dia-topo"><b>' + escapeHtml(titulo) + '</b></div>'
+    + '<ul class="esc-cal-dia-itens">' + (lista ? '<li>' + escapeHtml(lista) + '</li>' : '')
+    + (comConflito ? '<li class="esc-cal-conflito">' + comConflito + ' dia(s) com conflito</li>' : '') + '</ul>'
+    + '<button type="button" class="btn btn-primary esc-btn esc-configurar" data-esc-configurar-datas>Configurar ' + (ds.length === 1 ? 'esta data' : ds.length + ' datas') + '</button>';
+}
 function renderDiaEsc() {
   const caixa = el('escCalDia');
   if (!caixa) return;
-  if (calEscolhendo) { caixa.innerHTML = ''; return; }
+  if (calEscModo !== 'single') { renderVariasEsc(caixa); return; }
   const iso = calEscSel;
   if (!iso) { caixa.innerHTML = '<p class="body-sm text-tertiary">Toque num dia para ver o resumo.</p>'; return; }
   const d = calDias[iso];
@@ -236,26 +269,10 @@ function renderDiaEsc() {
   } else itens.push({ t: 'Carregando o dia…', c: 'text-tertiary' });
   const acao = !podeExcecaoTela ? ''
     : iso < todayStr() ? '<span class="esc-protegido">Dia passado: protegido</span>'
-    : '<button type="button" class="btn btn-secondary esc-btn" data-esc-dia-alterar="' + escapeHtml(iso) + '">Alterar este dia</button>';
-  caixa.innerHTML = '<div class="esc-cal-dia-topo"><b>' + escapeHtml(titulo) + '</b>' + acao + '</div>'
-    + '<ul class="esc-cal-dia-itens">' + itens.map(x => '<li' + (x.c ? ' class="' + x.c + '"' : '') + '>' + escapeHtml(x.t) + '</li>').join('') + '</ul>';
+    : '<button type="button" class="btn btn-primary esc-btn esc-configurar" data-esc-dia-alterar="' + escapeHtml(iso) + '">Configurar esta data</button>';
+  caixa.innerHTML = '<div class="esc-cal-dia-topo"><b>' + escapeHtml(titulo) + '</b></div>'
+    + '<ul class="esc-cal-dia-itens">' + itens.map(x => '<li' + (x.c ? ' class="' + x.c + '"' : '') + '>' + escapeHtml(x.t) + '</li>').join('') + '</ul>' + acao;
 }
-function alternarEscolhaEsc() {
-  calEscolhendo = !calEscolhendo;
-  calEsc.setMode(calEscolhendo ? 'multi' : 'single');
-  if (!calEscolhendo && calEscSel) calEsc.setSelection({ date: calEscSel });
-  const b = el('escConteudo').querySelector('[data-cal="escolher"]');
-  if (b) { b.textContent = calEscolhendo ? 'Cancelar escolha' : 'Escolher datas'; b.setAttribute('aria-pressed', String(calEscolhendo)); }
-  atualizarEscolhaEsc([]);
-  renderDiaEsc();
-}
-function atualizarEscolhaEsc(datas) {
-  const txt = el('escConteudo').querySelector('.esc-cal-escolha-txt');
-  const aplicar = el('escConteudo').querySelector('[data-cal="aplicar"]');
-  if (txt) txt.textContent = calEscolhendo ? (datas.length ? datas.length + ' data(s)' : 'toque nas datas') : '';
-  if (aplicar) aplicar.classList.toggle('hidden', !calEscolhendo || !datas.length);
-}
-
 export async function carregarEscalas() {
   if (!sessionPode('escala:ver')) return;
   if (calEsc) calEscMes = calEsc.month();
@@ -920,7 +937,6 @@ export function initEscalas() {
     if (s) return abrirSemanal(s.dataset.escSemanal || null);
     const r = ev.target.closest('[data-esc-remover]');
     if (r) return removerExcecao(r.dataset.escRemover);
-    if (ev.target.closest('#btnEscNovaExcecao')) return abrirExcecao();
     if (ev.target.closest('#btnEscHistorico')) return verHistorico();
     const enc = ev.target.closest('[data-esc-encurtar]');
     if (enc) { const x = dados.excecoes.find(e => e.id === enc.dataset.escEncurtar); if (x) encurtarExcecao(x); return; }
@@ -930,8 +946,13 @@ export function initEscalas() {
     if (ev.target.closest('#btnEscLote')) return abrirLote();
     const alt = ev.target.closest('[data-esc-dia-alterar]');
     if (alt) return abrirExcecao(alt.dataset.escDiaAlterar);
-    if (ev.target.closest('[data-cal="escolher"]')) return alternarEscolhaEsc();
-    if (ev.target.closest('[data-cal="aplicar"]')) { const datas = calEsc.getSelection().dates || []; if (datas.length) abrirLote(datas); return; }
+    const modo = ev.target.closest('[data-esc-modo]');
+    if (modo) return trocarModoEsc(modo.dataset.escModo);
+    if (ev.target.closest('[data-esc-configurar-datas]')) {
+      if (calEscDatas.length === 1) return abrirExcecao(calEscDatas[0]);
+      if (calEscDatas.length) return abrirLote([...calEscDatas]);
+      return;
+    }
     if (ev.target.closest('#btnEscNovoModelo')) return abrirModelo(null);
     const me = ev.target.closest('[data-esc-modelo-editar]');
     if (me) return abrirModelo(me.dataset.escModeloEditar);

@@ -7,7 +7,7 @@
 // options: { mode: 'single'|'range'|'multi'|'month', presets: ['today', …, 'custom'] | null, initialPreset,
 //            minDate, maxDate, maxRangeDays, today: () => 'AAAA-MM-DD', dayMeta: { iso: { dot, label,
 //            appointmentsCount, muted } }, label, month: 'AAAA-MM', onSelect(selection, meta),
-//            onMonthChange(year, month), presetLabels: { chave: 'Rótulo' }, hint: false }
+//            onMonthChange(year, month), onPartial(selection, meta), summary: false (sem o resumo próprio), presetLabels: { chave: 'Rótulo' }, hint: false }
 // mode 'month' (Ganhos, Assinantes): a grade é a do ano (12 meses, um toque); seleção { month: 'AAAA-MM' };
 // o Personalizado ("Escolher mês") abre e fecha a grade; data-cal-nav troca o ano; meses com data-mes.
 // API: getSelection, setSelection, update({ dayMeta, selection }), setDayMeta, setStatus, setMode, reset,
@@ -121,7 +121,7 @@ export function createHopeDateCalendar(container, options = {}) {
         + '</div>';
     }
     const r = resumo();
-    if (presets || mode === 'range') html += '<p class="hcal-resumo" role="status">' + escapeHtml(r) + '</p>';
+    if ((presets || mode === 'range') && options.summary !== false) html += '<p class="hcal-resumo" role="status">' + escapeHtml(r) + '</p>';
     if (gridVisible() && mode === 'month') html += gradeDoAno(a, rotulo, min, max);
     else if (gridVisible()) {
       const prevOff = min && addMonths(month, -1) < ymOf(min);
@@ -163,7 +163,8 @@ export function createHopeDateCalendar(container, options = {}) {
   }
 
   function emit(meta = {}) {
-    if (!isSelectionComplete(mode, selection) && mode !== 'multi') return;
+    // onPartial (opcional): o primeiro toque de um período, para quem mostra um resumo limpar o anterior.
+    if (!isSelectionComplete(mode, selection) && mode !== 'multi') { if (options.onPartial) options.onPartial(api.getSelection(), meta); return; }
     if (options.onSelect) options.onSelect(api.getSelection(), meta);
   }
 
@@ -233,7 +234,17 @@ export function createHopeDateCalendar(container, options = {}) {
       if (presets && preset !== 'custom') applyPresetSelection(preset);
       render();
     },
-    setMode(m) { if (m === mode) return; mode = m; selection = emptySelection(mode); render(); },
+    // Troca de modo (um dia, período, várias datas). Com { preserve: true }, a data já escolhida vira o
+    // ponto de partida do novo modo, em vez de zerar a seleção (calendário de Escalas com 3 modos).
+    // Não chama onSelect.
+    setMode(m, { preserve = false } = {}) {
+      if (m === mode) return;
+      const ancora = preserve ? (selection.date || selection.start || (selection.dates || [])[0] || null) : null;
+      mode = m;
+      selection = !ancora || (minDate() && ancora < minDate()) ? emptySelection(mode)
+        : mode === 'range' ? { start: ancora, end: ancora } : mode === 'multi' ? { dates: [ancora] } : { date: ancora };
+      render();
+    },
     setDayMeta(map) { dayMeta = map || {}; status = null; render(); },
     // Atualiza pontos e/ou seleção numa vez só (um render). Não chama onSelect.
     update({ dayMeta: map, selection: sel } = {}) {

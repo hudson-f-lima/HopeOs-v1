@@ -101,12 +101,17 @@ async function mostrarMes(p, mes, raiz = '#agMes') {
   await p.waitForSelector(`#escCalDia [data-esc-dia-alterar="${dia(15)}"]`);
   await p.click(`#escCalDia [data-esc-dia-alterar="${dia(15)}"]`);
   await p.waitForSelector('#modalEscExcecao:not(.hidden)');
-  confere('tocar no dia e em "Alterar este dia" abre "Nova data especial" já na data', await p.inputValue('#escExcDe') === dia(15) && await p.inputValue('#escExcAte') === dia(15));
+  confere('tocar no dia e em "Configurar esta data" abre a data especial já na data', await p.inputValue('#escExcDe') === dia(15) && await p.inputValue('#escExcAte') === dia(15));
   await p.click('#btnEscExcCancelar');
-  await p.click('#escCalRodape [data-cal="escolher"]');
+  // Modo "Alternados": o dia que estava escolhido (15) vira o ponto de partida; tocar de novo tira.
+  await p.click('#escConteudo [data-esc-modo="multi"]');
+  confere('modo Alternados marcado (aria-pressed) e o dia 15 mantido', await p.getAttribute('#escConteudo [data-esc-modo="multi"]', 'aria-pressed') === 'true'
+    && await celula(p, dia(15), '#escCal').getAttribute('aria-pressed') === 'true');
+  await celula(p, dia(15), '#escCal').click();
   await celula(p, dia(10), '#escCal').click(); await celula(p, dia(12), '#escCal').click();
-  confere('duas datas marcadas (aria-pressed)', await celula(p, dia(10), '#escCal').getAttribute('aria-pressed') === 'true' && /2 data/.test(await p.textContent('#escCalRodape .esc-cal-escolha-txt')));
-  await p.click('#escCalRodape [data-cal="aplicar"]');
+  confere('duas datas marcadas (aria-pressed) e o cartão diz "2 dias alternados"', await celula(p, dia(10), '#escCal').getAttribute('aria-pressed') === 'true'
+    && /2 dias alternados/.test(await p.textContent('#escCalDia')) && /Configurar 2 datas/.test(await p.textContent('#escCalDia [data-esc-configurar-datas]')));
+  await p.click('#escCalDia [data-esc-configurar-datas]');
   await p.waitForSelector('#modalEscLote:not(.hidden)');
   const datasTxt = await p.textContent('#escLoteDatasAvulsas');
   confere('lote mostra as datas escolhidas e esconde De/Até', /10\/.*12\//.test(datasTxt) && await p.isHidden('#escLoteDatasBox'), datasTxt);
@@ -120,6 +125,18 @@ async function mostrarMes(p, mes, raiz = '#agMes') {
   await p.waitForTimeout(600);
   const aus = (await db('disponibilidade_excecoes')).filter(e => e.profissional_id === ANA && e.motivo === 'Congresso').map(e => e.data_inicio).sort();
   confere('ausência criada só no dia 10 e no 12 (o 11 intacto)', JSON.stringify(aus) === JSON.stringify([dia(10), dia(12)]), JSON.stringify(aus));
+  // Modo "Sequência": primeiro e último dia → cartão com o intervalo e "Configurar 3 datas"; voltar a
+  // "Dia único" mantém o começo do intervalo como dia escolhido.
+  await p.click('#escConteudo [data-esc-modo="range"]');
+  await celula(p, dia(20), '#escCal').click();
+  confere('sequência: primeiro toque pede o último dia', /último/.test(await p.textContent('#escCalDia')));
+  await celula(p, dia(22), '#escCal').click();
+  const seq = (await p.textContent('#escCalDia')).replace(/\s+/g, ' ');
+  confere('sequência: "20/.. a 22/.. · 3 dias" e "Configurar 3 datas"', /20\/\d\d\/\d{4} a 22\/\d\d\/\d{4} · 3 dias/.test(seq) && /Configurar 3 datas/.test(seq), seq);
+  await p.click('#escConteudo [data-esc-modo="single"]');
+  confere('voltar a "Dia único" mantém o dia 20', await p.locator(`#escCalDia [data-esc-dia-alterar="${dia(20)}"]`).count() === 1);
+  const modos = await p.$$eval('#escConteudo [data-esc-modo]', bs => bs.map(b => Math.round(b.getBoundingClientRect().height)));
+  confere('controle de modos com 3 opções e alvo ≥ 44px', modos.length === 3 && modos.every(h => h >= 44), JSON.stringify(modos));
   await p.screenshot({ path: require('path').join(require('os').tmpdir(), 'hopeos-escalas-bento.png'), fullPage: true });
 
   const viol = await p.evaluate(() => window.__csp);

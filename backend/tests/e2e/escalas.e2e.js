@@ -57,7 +57,9 @@ async function escolherDia(pg, raiz, dia) {
 
 // Onda 1 (D-126): modal por intenção.
 async function abrirModal(pg) {
-  await pg.click('#btnEscNovaExcecao'); await pg.waitForSelector('#modalEscExcecao:not(.hidden) #escExcIntencoes:not(.hidden)');
+  // Auditoria de 07/12: a entrada é o cartão do dia (hoje vem escolhido), não um botão solto.
+  await pg.waitForSelector('#escCalDia [data-esc-dia-alterar]'); await pg.click('#escCalDia [data-esc-dia-alterar]');
+  await pg.waitForSelector('#modalEscExcecao:not(.hidden) #escExcIntencoes:not(.hidden)');
 }
 const intencoesVisiveis = pg => pg.$$eval('#escExcIntencoes [data-esc-intencao]', ns => ns.filter(n => n.offsetParent).map(n => n.dataset.escIntencao));
 async function umPeriodo(pg, ini, fim) {
@@ -151,7 +153,7 @@ async function fecharModal(pg) {
   confere('conflito vence no ponto do dia', await a.getAttribute(`#escCal [data-dia="${D}"]:not(.fora)`, 'data-dot') === 'conflict');
   await a.click(`#escCal [data-dia="${D}"]:not(.fora)`); await a.waitForSelector('#escCalDia .esc-cal-dia-itens');
   const faixa = (await a.textContent('#escCalDia')).replace(/\s+/g, ' ');
-  confere('faixa do dia: agendamentos, conflito e "Alterar este dia"', /1 agendamento\(s\)/.test(faixa) && /conflito/.test(faixa) && /Horário especial/.test(faixa) && await a.locator('#escCalDia [data-esc-dia-alterar]').count() === 1, faixa);
+  confere('faixa do dia: agendamentos, conflito e "Configurar esta data"', /1 agendamento\(s\)/.test(faixa) && /conflito/.test(faixa) && /Horário especial/.test(faixa) && await a.locator('#escCalDia [data-esc-dia-alterar]').count() === 1, faixa);
   const origem = await slots(a, PROF_ANA, D);
   confere('origem da regra explicada na agenda', origem.slots.length === 0 && /ausente/i.test(origem.disponibilidade.origem), origem.disponibilidade.origem);
   const alvos = await a.$$eval('#escConteudo button, .esc-excecao button', ns => ns.filter(n => n.offsetParent).map(n => Math.round(n.getBoundingClientRect().height)));
@@ -189,7 +191,9 @@ async function fecharModal(pg) {
   // ---- Onda 1: aviso humano quando a unidade abre e ninguém trabalha (todos em treinamento em L) ----
   await abrirModal(a); await a.click('[data-esc-intencao="abrir"]');
   await escolherDia(a, '#escExcDiaCal', L);
-  await a.waitForFunction(() => /Quem vai atender\?/.test(document.querySelector('#escExcPrevia').textContent), null, { timeout: 5000 }).catch(() => {});
+  // Espera a prévia de L (não a do dia em que o modal abriu, que também pode não ter ninguém).
+  await a.waitForFunction(ddmm => new RegExp(ddmm + ' é .+Quem vai atender\\?').test(document.querySelector('#escExcPrevia').textContent),
+    `${L.slice(8, 10)}/${L.slice(5, 7)}`, { timeout: 5000 }).catch(() => {});
   const aviso = (await a.textContent('#escExcPrevia')).trim();
   confere('aviso humano: ninguém trabalha, quem vai atender?', new RegExp(`${L.slice(8, 10)}/${L.slice(5, 7)} é .+ e nenhum profissional trabalha\\. Quem vai atender\\?`).test(aviso), aviso);
   confere('salvar avisa que fica sem ninguém', /sem ninguém/.test(await a.textContent('#btnEscExcSalvar')));
