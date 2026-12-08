@@ -2536,7 +2536,7 @@ Pedido do Platform Owner na missão Kortex Intelligence Dashboard. Implementaç�
 - **Produção e PR** — abrir PR em modo rascunho. Pela D-010, o merge futuro na `main` aplica a 042 em produção e depende da autorização específica para essa integração. A execução local dos gates e a abertura do PR não aplicam a migration em produção.
 - **Hashes SHA-256 finais** — upgrade `c1a9ae4842df9e3014ee4ba26fde566c478e2786aa57db4e2d57c7f39e01fd2c` e rollback `d153082e45fad9914c3afd43726b7fcd5e2174e9c21f01d193c925348dc5107a`, registrados na linha 042 de `supabase/migrations.lock`.
 
-## D-130 — Substituição atômica do dia de escala (migration 043, desenho em revisão)
+## D-130 — Substituição atômica do dia de escala (migration 043, desenho aprovado em 2026-12-08)
 
 - **Autorização do Platform Owner, 2026-12-07** — na auditoria do fluxo de Horários e escalas, o Owner escolheu autorizar a migration 043 antes do redesenho da folha única liga/desliga (opção 3), em vez de remover e recriar exceções em chamadas separadas ou bloquear a edição de dias que já têm exceção.
 - **Escopo** — uma RPC `disponibilidade_dias_substituir` que, numa transação, tira de 1–92 datas as exceções gerenciadas pela folha (unidade: horário/fechamento; profissional: horário/ausência), fatia intervalos que atravessam a data e grava o novo estado. Sem tabela, coluna ou constraint nova; funções 013/015/023 intactas; `bloqueio` fora. Desenho: [ESCALAS_043_SUBSTITUIR_DIA_DRAFT.md](planning/ESCALAS_043_SUBSTITUIR_DIA_DRAFT.md).
