@@ -390,10 +390,14 @@ class ProfessionalAccountService {
   async getAccountSummary(scope, professionalId, { period_start = null, period_end = null } = {}, { tx } = {}) {
     requireScope(scope);
     if (!professionalId) throw createAppError('PROFESSIONAL_REQUIRED', 'professional_id obrigatório.', 422);
+    // Consulta: não cria a conta nem trava a linha. Sem conta ainda, o resumo sai zerado com os padrões da
+    // criação; a conta só nasce num fluxo de escrita (comissão, vale, fechamento).
     if (!tx) {
-      return this.store.transaction(t => this.getAccountSummary(scope, professionalId, { period_start, period_end }, { tx: t }));
+      const run = t => this.getAccountSummary(scope, professionalId, { period_start, period_end }, { tx: t });
+      return typeof this.store.readOnly === 'function' ? this.store.readOnly(run) : this.store.transaction(run);
     }
-    const acc = await repo.getOrCreateProfessionalAccountForUpdate(tx, scope, professionalId);
+    const acc = (await repo.getProfessionalAccountReadOnly(tx, scope, professionalId))
+      || repo.emptyProfessionalAccount(scope, professionalId);
     const entries = await tx.ledger.rows(scope, 'professional_wallet_ledger', { professional_id: professionalId });
     const filtered = (period_start && period_end)
       ? entries.filter(e => {
