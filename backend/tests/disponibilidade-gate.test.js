@@ -832,7 +832,18 @@ test('D43 dia inteiro: troca atômica, volta ao padrão, nada-mudou sem evento, 
       if (c) assert.strictEqual(code(x), c);
     }
     assert.deepStrictEqual([chamadas, JSON.stringify(db.disponibilidade_excecoes) === snap], [0, true], 'nenhuma recusa chega ao banco');
-    // 8) A trilha encadeada (023) continua íntegra depois de tudo.
+    // 8) Recepção usa a folha só para folga (escala:bloquear): dá e tira folga; horário e unidade são recusados.
+    const QUA = '2035-05-09';
+    r = await put({ datas: [QUA], alvos: [{ profissionalId: P.a, tipo: 'ausencia' }] }, 'h.recep.s');
+    assert.deepStrictEqual([r.status, doProf(P.a, QUA).map(e => e.tipo)], [200, ['ausencia']], JSON.stringify(r.data));
+    r = await put({ datas: [QUA], alvos: [{ profissionalId: P.a, tipo: 'padrao' }] }, 'h.recep.s');
+    assert.deepStrictEqual([r.status, doProf(P.a, QUA).length], [200, 0], 'recepção tira a folga que deu');
+    snap = JSON.stringify(db.disponibilidade_excecoes);
+    r = await put({ datas: [QUA], alvos: [{ profissionalId: P.a, tipo: 'horario', periodos: [{ inicio: '09:00', fim: '12:00' }] }] }, 'h.recep.s');
+    assert.strictEqual(r.status, 403, 'recepção não define horário de profissional');
+    assert.strictEqual((await put({ datas: [SEG3], alvos: [{ profissionalId: P.a, tipo: 'padrao' }] }, 'h.recep.s')).status, 403, 'nem tira o horário especial que a gestão deu (Ana em SEG3)');
+    assert.strictEqual(JSON.stringify(db.disponibilidade_excecoes), snap);
+    // 9) A trilha encadeada (023) continua íntegra depois de tudo.
     assert.strictEqual((await new SupabaseRepository(E).conferirCadeiaDisponibilidade()).ok, true);
   } finally { SupabaseRepository.prototype.substituirDiasDisponibilidade = substituir; }
 });

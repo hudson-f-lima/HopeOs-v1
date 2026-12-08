@@ -356,7 +356,17 @@ function fatiarForaDasDatas(excecoes, alvos, datas) {
   return out;
 }
 
-router.put('/disponibilidade/dias', authorize('escala:editar'), async (req, res, next) => {
+// Permissão pelo que muda (como nas exceções): alvo unidade → unidade:horario; horário de profissional →
+// escala:editar; folga/ausência → escala:bloquear (a recepção usa a folha só para isso). Corpo
+// malformado cai na permissão mais forte e é recusado no handler.
+const permissaoDosDias = body => {
+  const alvos = body && Array.isArray(body.alvos) ? body.alvos : null;
+  if (!alvos || alvos.some(a => !a || typeof a !== 'object' || (a.profissionalId !== undefined && a.profissionalId !== null && typeof a.profissionalId !== 'string'))) return 'unidade:horario';
+  if (alvos.some(a => !a.profissionalId)) return 'unidade:horario';
+  return alvos.some(a => a.tipo === 'horario') ? 'escala:editar' : 'escala:bloquear';
+};
+
+router.put('/disponibilidade/dias', authorizePor(req => permissaoDosDias(req.body), 'unidade:horario|escala:editar|escala:bloquear'), async (req, res, next) => {
   try {
     exigirUsuario(req);
     const b = corpo(req, ['datas', 'alvos', 'motivo', 'decisoes']);
@@ -385,12 +395,14 @@ router.put('/disponibilidade/dias', authorize('escala:editar'), async (req, res,
     const [disp, profissionais, autores] = await Promise.all([carregar(repo), repo.list('profissionais', { empresa_id: repo.empresaId }), autoresProfissionais(repo.empresaId)]);
     const porId = new Map(profissionais.map(p => [p.id, p]));
     if (alvos.some(a => a.profissionalId && !porId.has(a.profissionalId))) throw createAppError('PROFESSIONAL_NOT_FOUND', 'Profissional não encontrado nesta empresa.', 404);
-    // Permissão pelo que muda: unidade → unidade:horario; ausência nova ou tirada → escala:bloquear; o profissional, só o seu.
+    // Permissão por tudo que muda, inclusive o que sai: tirar horário de profissional exige escala:editar;
+    // criar ou tirar folga exige escala:bloquear; unidade, unidade:horario. O profissional, só o seu.
     if (alvos.some(a => !a.profissionalId)) exigirTambem(req, 'unidade:horario');
     const cobreAlguma = e => datas.some(d => cobreData(e, d));
-    const mexeEmAusencia = alvos.some(a => a.profissionalId && (a.tipo === 'ausencia'
-      || disp.excecoes.some(e => e.profissional_id === a.profissionalId && e.tipo === 'ausencia' && cobreAlguma(e))));
-    if (mexeEmAusencia) exigirTambem(req, 'escala:bloquear');
+    const existe = (a, tipo) => disp.excecoes.some(e => e.profissional_id === a.profissionalId && e.tipo === tipo && cobreAlguma(e));
+    const profs = alvos.filter(a => a.profissionalId);
+    if (profs.some(a => a.tipo === 'horario' || existe(a, 'horario'))) exigirTambem(req, 'escala:editar');
+    if (profs.some(a => a.tipo === 'ausencia' || existe(a, 'ausencia'))) exigirTambem(req, 'escala:bloquear');
     alvos.forEach(a => { if (a.profissionalId) assertOwn(req, a.profissionalId); });
     // D-046: ausência que o próprio profissional marcou só ele muda (o banco confere de novo).
     if (alvos.some(a => a.profissionalId && req.auth.profissional_id !== a.profissionalId && disp.excecoes.some(e => e.profissional_id === a.profissionalId
