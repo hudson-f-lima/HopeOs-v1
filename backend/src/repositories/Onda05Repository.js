@@ -415,6 +415,72 @@ async function listCashReceiptsReadOnly(tx, { empresa_id, unidade_id = null }, {
   return rows;
 }
 
+// ---------- Alertas financeiros do Cockpit (Onda 07A PR 5): leituras puras em lote ----------
+// Fiado da empresa (o fiado é compartilhado entre as unidades): totais e os 3 maiores numa consulta só.
+async function debtorsSummaryReadOnly(tx, empresaId) {
+  if (tx.state) {
+    const lista = (tx.state.clientes || [])
+      .filter(c => sameCompany(c, empresaId) && c.ativo !== false && !c.merged_into_client_id && BigInt(c.debt_balance_cents || 0) > 0n)
+      .map(c => ({ cliente_id: c.id, nome: c.nome || null, debt: BigInt(c.debt_balance_cents), limit: BigInt(c.credit_limit_cents || 0) }))
+      .sort((a, b) => (a.debt === b.debt ? (a.cliente_id < b.cliente_id ? -1 : 1) : (a.debt > b.debt ? -1 : 1)));
+    return {
+      total_clientes: lista.length,
+      total_centavos: lista.reduce((s, c) => s + c.debt, 0n).toString(),
+      acima_limite_count: lista.filter(c => c.limit > 0n && c.debt >= c.limit).length,
+      top: lista.slice(0, 3).map(c => ({ cliente_id: c.cliente_id, nome: c.nome, debt_balance_cents: c.debt.toString(), credit_limit_cents: c.limit.toString() }))
+    };
+  }
+  const { rows } = await tx.client.query(
+    `select id as cliente_id, nome, debt_balance_cents::text as debt_balance_cents, credit_limit_cents::text as credit_limit_cents,
+            count(*) over () as total_clientes, (sum(debt_balance_cents) over ())::text as total_centavos,
+            count(*) filter (where credit_limit_cents > 0 and debt_balance_cents >= credit_limit_cents) over () as acima_limite_count
+       from public.clientes
+      where empresa_id = $1 and debt_balance_cents > 0 and ativo is not false and merged_into_client_id is null
+      order by debt_balance_cents desc, id
+      limit 3`,
+    [empresaId]
+  );
+  const r0 = rows[0];
+  return {
+    total_clientes: r0 ? Number(r0.total_clientes) : 0,
+    total_centavos: r0 ? String(r0.total_centavos) : '0',
+    acima_limite_count: r0 ? Number(r0.acima_limite_count) : 0,
+    top: rows.map(r => ({ cliente_id: r.cliente_id, nome: r.nome, debt_balance_cents: r.debt_balance_cents, credit_limit_cents: r.credit_limit_cents }))
+  };
+}
+
+// Lotes de cashback com validade ainda com saldo, vencendo em (de, ate], na unidade. Uma consulta (saldo do lote
+// = crédito + débitos que o referenciam), com o nome do cliente; a soma por cliente é feita por quem chama.
+async function expiringCashbackLotsReadOnly(tx, scope, deIso, ateIso) {
+  if (tx.state) {
+    const linhas = (tx.state.client_wallet_ledger || []).filter(r => r.empresa_id === scope.empresa_id && r.unidade_id === scope.unidade_id);
+    const debitos = new Map();
+    for (const r of linhas) if (r.reference_ledger_id) debitos.set(r.reference_ledger_id, (debitos.get(r.reference_ledger_id) || 0n) + BigInt(r.amount_cents));
+    const nomes = new Map((tx.state.clientes || []).filter(c => sameCompany(c, scope.empresa_id)).map(c => [c.id, c.nome || null]));
+    const de = Date.parse(deIso); const ate = Date.parse(ateIso);
+    return linhas
+      .filter(r => r.bucket_type === 'cashback_expiring' && !r.reference_ledger_id && BigInt(r.amount_cents) > 0n
+        && Date.parse(r.expires_at) > de && Date.parse(r.expires_at) <= ate)
+      .map(r => ({ lote_id: r.id, cliente_id: r.cliente_id, nome: nomes.get(r.cliente_id) ?? null,
+        expires_at: new Date(r.expires_at).toISOString(), available: (BigInt(r.amount_cents) + (debitos.get(r.id) || 0n)).toString() }))
+      .filter(r => BigInt(r.available) > 0n);
+  }
+  const { rows } = await tx.client.query(
+    `select c.id as lote_id, c.cliente_id, cl.nome, c.expires_at,
+            (c.amount_cents + coalesce(sum(d.amount_cents), 0))::text as available
+       from public.client_wallet_ledger c
+       join public.clientes cl on cl.empresa_id = c.empresa_id and cl.id = c.cliente_id
+       left join public.client_wallet_ledger d
+         on d.empresa_id = c.empresa_id and d.unidade_id = c.unidade_id and d.cliente_id = c.cliente_id and d.reference_ledger_id = c.id
+      where c.empresa_id = $1 and c.unidade_id = $2 and c.bucket_type = 'cashback_expiring' and c.amount_cents > 0
+        and c.reference_ledger_id is null and c.expires_at > $3 and c.expires_at <= $4
+      group by c.id, cl.nome
+     having c.amount_cents + coalesce(sum(d.amount_cents), 0) > 0`,
+    [scope.empresa_id, scope.unidade_id, deIso, ateIso]
+  );
+  return rows.map(r => ({ ...r, expires_at: new Date(r.expires_at).toISOString() }));
+}
+
 // Consolidado da equipe numa consulta só: profissionais ativos da empresa com a conta desta unidade
 // (LEFT JOIN). Quem ainda não tem conta volta com a coluna da conta nula. Sem FOR UPDATE, sem INSERT.
 // O isolamento por unidade vem da conta (unidade_id); profissionais não têm unidade efetiva (F4).
@@ -641,6 +707,8 @@ module.exports = {
   getOrCreateProfessionalAccountForUpdate,
   getProfessionalAccountReadOnly,
   listTeamAccountsReadOnly,
+  debtorsSummaryReadOnly,
+  expiringCashbackLotsReadOnly,
   findCashReceiptByKey,
   insertCashReceipt,
   listCashReceiptsReadOnly,
