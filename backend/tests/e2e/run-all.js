@@ -125,6 +125,7 @@ const CASOS = [
   { nome: 'assinatura-comanda' },
   { nome: 'fichas-cadastros' },
   { nome: 'checkout-onda05' },
+  { nome: 'caixa-carteira-d131' },
   { nome: 'push-cliente', env: { DEV_PUBLIC_SLUG: 'salao-dev', VAPID_PUBLIC_KEY: 'BPUBLICAdeTESTEe2e'.padEnd(87, 'x'), VAPID_PRIVATE_KEY: 'privada-de-teste-e2e', VAPID_SUBJECT: 'mailto:e2e@example.test' } }
 ];
 // Linha "ROTULO erros: [...]" / "ERROS: [...]" / "ERRS: [...]" / "VIOLAÇÕES CSP: [...]" com conteúdo.
