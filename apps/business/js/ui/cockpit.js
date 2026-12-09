@@ -10,7 +10,9 @@ import { escapeHtml, centsToBRL, startOfWeek, todayStr, addDays, showBanner } fr
 import {
   atualizandoOcupacao, detalheOcupacao, minutosTxt, notaEscalaHistorica, ocupacaoPctTxt, resumoOcupacao, temOcupacaoRealizada
 } from './ocupacao.js';
-import { abrirFolha } from './painelBento.js';
+import { abrirFolha, fecharFolhas } from './painelBento.js';
+import { openFichaCliente } from './fichas.js';
+import { abrirGanhosDoProfissional } from './ganhos.js';
 import { mesAtual, mesDoPainel } from './painelPeriodo.js';
 
 const el = id => document.getElementById(id);
@@ -219,12 +221,93 @@ function juntarHoje(doMes, deHoje) {
   };
 }
 
+// ---------- Alertas financeiros acionáveis (Onda 07A, PR 5) ----------
+// Só exceções reais (total > 0). Cada linha abre a tela dona em 1 toque: Ficha do Cliente > Conta ou Ganhos.
+// Pedido próprio (GET /cockpit/alertas-financeiros): se falhar, o resto do Cockpit continua.
+let alertasFin = null;
+let pedidoFin = 0;
+const dataSP = iso => new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', timeZone: 'America/Sao_Paulo' }).format(new Date(iso));
+const TAG = { empresa: 'Rede', unidade: 'Unidade' };
+
+function blocoFin(id, titulo, total, linhas, escopo, itens) {
+  return '<article class="ckf-bloco" data-ckf-bloco="' + escapeHtml(id) + '">'
+    + '<div class="ckf-topo"><h4>' + escapeHtml(titulo) + '</h4><span class="ckf-tag">' + escapeHtml(TAG[escopo] || escopo) + '</span></div>'
+    + '<div class="ckf-valor">' + escapeHtml(centsToBRL(Number(total))) + '</div>'
+    + linhas.filter(Boolean).map(l => '<p class="ckf-linha">' + escapeHtml(l) + '</p>').join('')
+    + '<ul class="ckf-lista">' + itens.join('') + '</ul></article>';
+}
+function itemFin(atributo, id, nome, valor, extra = '') {
+  return '<li><button type="button" class="ckf-item" ' + atributo + '="' + escapeHtml(id) + '">'
+    + '<span class="ckf-nome">' + escapeHtml(nome || '—') + (extra ? ' <small>' + escapeHtml(extra) + '</small>' : '') + '</span>'
+    + '<b>' + escapeHtml(centsToBRL(Number(valor))) + '</b></button></li>';
+}
+function renderAlertasFinanceiros() {
+  const box = el('ckAlertasFinanceiros');
+  if (!box) return;
+  const e = alertasFin;
+  if (!e || e.oculto) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+  if (e.erro) {
+    box.classList.remove('hidden');
+    box.innerHTML = '<h3 class="ck-secao" id="ckfTitulo">Atenção financeira</h3><div class="ckf-erro" role="alert"><p>Não foi possível carregar os alertas agora.</p>'
+      + '<button type="button" class="btn-secondary ckf-retry" data-ckf-retry>Tentar de novo</button></div>';
+    return;
+  }
+  const a = e.dados || {};
+  const blocos = [];
+  const f = a.fiado_alto;
+  if (f && Number(f.total_centavos) > 0) {
+    blocos.push(blocoFin('fiado', 'Fiado em aberto', f.total_centavos, [
+      f.total_clientes + (f.total_clientes === 1 ? ' cliente' : ' clientes'),
+      f.acima_limite_count ? f.acima_limite_count + ' no limite ou acima dele' : null
+    ], f.escopo, f.top.map(c => itemFin('data-ckf-cliente', c.cliente_id, c.nome, c.debt_balance_cents,
+      Number(c.credit_limit_cents) > 0 && Number(c.debt_balance_cents) >= Number(c.credit_limit_cents) ? 'no limite' : ''))));
+  }
+  const c = a.cashback_expirando;
+  if (c && Number(c.total_centavos) > 0) {
+    blocos.push(blocoFin('cashback', 'Cashback vencendo em até ' + c.janela_dias + ' dias', c.total_centavos, [
+      c.total_clientes + (c.total_clientes === 1 ? ' cliente' : ' clientes'),
+      c.proximo_vencimento ? 'O primeiro vence em ' + dataSP(c.proximo_vencimento) : null
+    ], c.escopo, c.top.map(x => itemFin('data-ckf-cliente', x.cliente_id, x.nome, x.valor_centavos, 'vence ' + dataSP(x.expires_at)))));
+  }
+  const r = a.passivo_repasse;
+  if (r && Number(r.total_centavos) > 0) {
+    blocos.push(blocoFin('repasse', 'Repasse a pagar à equipe', r.total_centavos, [
+      r.total_profissionais + (r.total_profissionais === 1 ? ' profissional' : ' profissionais')
+    ], r.escopo, r.top.map(p => itemFin('data-ckf-prof', p.professional_id, p.nome, p.available_balance_cents))));
+  }
+  if (!blocos.length) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+  box.classList.remove('hidden');
+  box.innerHTML = '<h3 class="ck-secao" id="ckfTitulo">Atenção financeira</h3><p class="ckf-nota">Toque num nome para abrir onde se resolve.</p>'
+    + '<div class="ckf-blocos">' + blocos.join('') + '</div>';
+}
+async function atualizarAlertasFinanceiros() {
+  const meu = ++pedidoFin;
+  if (!state.session || !sessionPode('painel:financeiro')) { alertasFin = { oculto: true }; renderAlertasFinanceiros(); return; }
+  try {
+    const r = await api('/cockpit/alertas-financeiros');
+    if (meu !== pedidoFin) return;
+    alertasFin = r && r.alertas_financeiros ? { dados: r.alertas_financeiros } : { oculto: true };
+  } catch (err) {
+    if (meu !== pedidoFin) return;
+    alertasFin = err.status === 403 ? { oculto: true } : { erro: true };
+  }
+  renderAlertasFinanceiros();
+}
+function abrirDestinoFinanceiro(ev) {
+  if (ev.target.closest('[data-ckf-retry]')) { void atualizarAlertasFinanceiros(); return; }
+  const cliente = ev.target.closest('[data-ckf-cliente]');
+  if (cliente) { void openFichaCliente(cliente.dataset.ckfCliente, 'conta'); return; }
+  const prof = ev.target.closest('[data-ckf-prof]');
+  if (prof) { fecharFolhas({ devolverFoco: false }); abrirGanhosDoProfissional(prof.dataset.ckfProf); }
+}
+
 export async function atualizarCockpit() {
   const sec = el('cockpit');
   if (!sec) return;
   const meu = ++pedido;
   if (!state.session || !sessionPode('painel:financeiro')) { mostrarPartes(false); return; }
   mostrarPartes(true);
+  void atualizarAlertasFinanceiros();
   el('ckStatus').textContent = 'Calculando…';
   const mes = mesDoPainel();
   mesPedido = mes;
@@ -256,6 +339,7 @@ export async function atualizarCockpit() {
 export function initCockpit() {
   if (!el('cockpit')) return;
   stateBus.addEventListener('painel:periodo', () => { if (state.activeTab === 'dashboard' && mesDoPainel() !== mesPedido) atualizarCockpit(); });
+  el('ckAlertasFinanceiros')?.addEventListener('click', abrirDestinoFinanceiro);
   el('ckAlertas').addEventListener('click', ev => {
     const b = ev.target.closest('[data-ck-acao]');
     if (b && dados) executar(dados.alertas[Number(b.dataset.ckAcao)].acao);

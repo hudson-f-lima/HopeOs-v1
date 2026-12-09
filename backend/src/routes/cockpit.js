@@ -2,7 +2,8 @@
 // simulador. Só leitura, calculado na hora a partir do que está gravado; nada é gravado aqui.
 // Gestão (painel:financeiro): mostra receita, margem e valores de assinatura.
 const express = require('express');
-const { authorize } = require('../auth/rbac');
+const { authorize, pode } = require('../auth/rbac');
+const { carregarAlertasFinanceiros } = require('../services/alertasFinanceiros');
 const { env } = require('../config/env');
 const clock = require('../config/clock');
 const { agoraNoFuso } = require('../engines/SlotEngine');
@@ -69,6 +70,28 @@ function hojeDoCockpit(query) {
   const ultimo = new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 0)).toISOString().slice(0, 10);
   return { hoje: ultimo, minutoAtual: 1440 };
 }
+
+// Alertas financeiros acionáveis (Onda 07A, PR 5): só leitura, em lote, pelo FlowStore.readOnly. Recorte por
+// permissão no servidor: fiado e cashback para quem fecha comanda (alcance total) ou vê o financeiro;
+// repasse da equipe para quem paga comissão ou vê o financeiro. Profissional: 403 (sem painel operacional).
+router.get('/cockpit/alertas-financeiros', authorize('painel:operacional'), async (req, res, next) => {
+  try {
+    for (const k of Object.keys(req.query || {})) throw createAppError('INVALID_FIELD', `Parâmetro desconhecido: ${k}.`, 422, { field: k });
+    const financeiro = pode(req.auth, 'painel:financeiro');
+    const verFiadoCashback = financeiro || pode(req.auth, 'comanda:fechar');
+    const verRepasse = financeiro || pode(req.auth, 'comissoes:pagar');
+    const svc = req.app && req.app.locals && req.app.locals.onda05;
+    if (!svc || !svc.store || (!verFiadoCashback && !verRepasse)) {
+      return res.set('Cache-Control', 'no-store').json({ ok: true, data: { alertas_financeiros: null } });
+    }
+    const permitidas = Array.isArray(req.auth.unit_ids) ? req.auth.unit_ids : [];
+    const emUso = req.auth.unit_id || (permitidas.length === 1 ? permitidas[0] : null);
+    const unidadeId = emUso && permitidas.includes(emUso) ? emUso : null;
+    const alertas = await carregarAlertasFinanceiros(svc.store, { empresa_id: req.auth.empresa_id, unidade_id: unidadeId },
+      { agora: clock.agora().getTime(), verFiadoCashback, verRepasse });
+    res.set('Cache-Control', 'no-store').json({ ok: true, data: { unidade_id: unidadeId, alertas_financeiros: alertas } });
+  } catch (err) { next(err); }
+});
 
 router.get('/cockpit', authorize('painel:financeiro'), async (req, res, next) => {
   try {
