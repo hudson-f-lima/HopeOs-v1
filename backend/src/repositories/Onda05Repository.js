@@ -353,6 +353,37 @@ async function getProfessionalAccountReadOnly(tx, scope, professionalId) {
   return rows[0] || null;
 }
 
+// Consolidado da equipe numa consulta só: profissionais ativos da empresa com a conta desta unidade
+// (LEFT JOIN). Quem ainda não tem conta volta com a coluna da conta nula. Sem FOR UPDATE, sem INSERT.
+// O isolamento por unidade vem da conta (unidade_id); profissionais não têm unidade efetiva (F4).
+async function listTeamAccountsReadOnly(tx, scope) {
+  if (tx.state) {
+    assertUnitInMemory(tx, scope);
+    const contas = memRows(tx, 'professional_wallet_accounts').filter(a => sameUnitScope(a, scope));
+    return (tx.state.profissionais || [])
+      .filter(p => sameCompany(p, scope.empresa_id) && p.ativo !== false)
+      .map(p => {
+        const a = contas.find(c => c.professional_id === p.id) || null;
+        return { professional_id: p.id, nome: p.nome || null, account_id: a ? a.id : null,
+          available_balance_cents: a ? String(a.available_balance_cents) : null,
+          open_vales_balance_cents: a ? String(a.open_vales_balance_cents) : null };
+      })
+      .sort((x, y) => String(x.nome || '').localeCompare(String(y.nome || ''), 'pt-BR') || (x.professional_id < y.professional_id ? -1 : 1));
+  }
+  const { rows } = await tx.client.query(
+    `select p.id as professional_id, p.nome, a.id as account_id,
+            a.available_balance_cents::text as available_balance_cents,
+            a.open_vales_balance_cents::text as open_vales_balance_cents
+       from public.profissionais p
+       left join public.professional_wallet_accounts a
+         on a.empresa_id = p.empresa_id and a.unidade_id = $2 and a.professional_id = p.id
+      where p.empresa_id = $1 and p.ativo is not false
+      order by p.nome, p.id`,
+    [scope.empresa_id, scope.unidade_id]
+  );
+  return rows;
+}
+
 // Mesmos valores-padrão da criação (041 e getOrCreateProfessionalAccountForUpdate), sem gravar nada.
 function emptyProfessionalAccount(scope, professionalId) {
   return {
@@ -547,6 +578,7 @@ module.exports = {
   listOrderTips,
   getOrCreateProfessionalAccountForUpdate,
   getProfessionalAccountReadOnly,
+  listTeamAccountsReadOnly,
   emptyProfessionalAccount,
   updateProfessionalAccount,
   findAdvanceByKey,

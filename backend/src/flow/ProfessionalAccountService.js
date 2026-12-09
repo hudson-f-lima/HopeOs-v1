@@ -387,6 +387,43 @@ class ProfessionalAccountService {
     };
   }
 
+  // Consolidado da unidade (Ganhos, gestão): uma leitura só, sem trava e sem criar conta.
+  // O vale já sai do disponível quando é lançado (requestAdvance), então o líquido a pagar é o próprio
+  // disponível; "produzido" = disponível + vales em aberto (a mesma base do limite de vale).
+  async getTeamSummary(scope, { tx } = {}) {
+    requireScope(scope);
+    if (!tx) {
+      const run = t => this.getTeamSummary(scope, { tx: t });
+      return typeof this.store.readOnly === 'function' ? this.store.readOnly(run) : this.store.transaction(run);
+    }
+    const rows = await repo.listTeamAccountsReadOnly(tx, scope);
+    let totDisp = 0n; let totVales = 0n;
+    const colaboradores = rows.map(r => {
+      const disp = cents(r.available_balance_cents ?? 0, 'available_balance_cents');
+      const vales = nonNeg(r.open_vales_balance_cents ?? 0, 'open_vales_balance_cents');
+      totDisp += disp; totVales += vales;
+      return {
+        profissional_id: r.professional_id,
+        nome: r.nome || null,
+        tem_conta: Boolean(r.account_id),
+        disponivel_centavos: disp.toString(),
+        vales_aberto_centavos: vales.toString(),
+        liquido_centavos: disp.toString(),
+        produzido_centavos: (disp + vales).toString()
+      };
+    });
+    return {
+      unidade_id: scope.unidade_id,
+      colaboradores,
+      totais: {
+        total_disponivel_centavos: totDisp.toString(),
+        total_vales_aberto_centavos: totVales.toString(),
+        total_liquido_centavos: totDisp.toString(),
+        total_produzido_centavos: (totDisp + totVales).toString()
+      }
+    };
+  }
+
   async getAccountSummary(scope, professionalId, { period_start = null, period_end = null } = {}, { tx } = {}) {
     requireScope(scope);
     if (!professionalId) throw createAppError('PROFESSIONAL_REQUIRED', 'professional_id obrigatório.', 422);

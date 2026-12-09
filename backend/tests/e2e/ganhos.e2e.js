@@ -41,10 +41,12 @@ async function entrar(b, email) {
 
   // Profissional: vê a aba, não vê seletor de colega, total = só o dela.
   const prof = await entrar(b, 'profissional@dev.local');
+  const equipeProf = []; prof.on('request', rq => { if (new URL(rq.url()).pathname === '/api/contas/equipe') equipeProf.push(rq.method()); });
   await prof.click('#navAvatar');
   confere('profissional: "Meu mês" visível em Minha conta', await prof.isVisible('#navMetas') && await prof.textContent('#navMetasLabel') === 'Meu mês');
   await prof.click('#navMetas'); await prof.waitForSelector('#ganhosTotal');
   confere('profissional: sem seletor de profissional', !(await prof.isVisible('#ganhosProfissional')));
+  confere('profissional: sem consolidado da equipe e sem consulta', !(await prof.isVisible('#ganhosEquipeConsolidado')) && equipeProf.length === 0, JSON.stringify(equipeProf));
   const totalProf = Number(await prof.getAttribute('#ganhosTotal', 'data-total'));
   confere('profissional: total = comissão + gorjeta dela', totalProf === esperadoAna && esperadoAna > 0, `tela ${totalProf} × banco ${esperadoAna}`);
   // D-095: lista por linha, 3 meses e etapas; as linhas do ganho somam o total e a gorjeta é a dela.
@@ -78,7 +80,22 @@ async function entrar(b, email) {
   // Admin: escolhe o profissional; exporta o CSV.
   const admin = await entrar(b, 'admin@dev.local');
   await admin.click('#navGestao'); await admin.click('#navMetas'); await admin.waitForSelector('#ganhosProfissional');
-  await admin.selectOption('#ganhosProfissional', outro.id); await admin.waitForSelector('#ganhosTotal');
+  // Consolidado da equipe (Onda 07A, PR 4a): o que a API calcula, linhas de 44 px; um toque escolhe o profissional.
+  await admin.waitForSelector('#ganhosEquipeConsolidado .gequipe-lista', { timeout: 10000 });
+  const api = await preparar('/contas/equipe');
+  const brl = c => 'R$ ' + (Number(c) / 100).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  const tela = await admin.$$eval('#ganhosEquipeConsolidado [data-gequipe-prof]', bs => bs.map(x => ({ id: x.dataset.gequipeProf,
+    textos: [...x.querySelectorAll('span')].map(s => s.textContent.replace(/\s/g, ' ').trim()), h: x.getBoundingClientRect().height,
+    tab: getComputedStyle(x.querySelector('.gequipe-num')).fontVariantNumeric })));
+  const esperado = api.data.colaboradores.map(c => ({ id: c.profissional_id, textos: [c.nome, brl(c.disponivel_centavos), brl(c.vales_aberto_centavos)] }));
+  confere('admin: consolidado mostra o que a API calcula', JSON.stringify(tela.map(({ id, textos }) => ({ id, textos }))) === JSON.stringify(esperado), JSON.stringify(tela));
+  confere('admin: linhas do consolidado >= 44px e tabular-nums', tela.length >= 2 && tela.every(t => t.h >= 44 && /tabular-nums/.test(t.tab)));
+  const totalTela = (await admin.textContent('#ganhosEquipeConsolidado .gequipe-totais')).replace(/\s/g, ' ');
+  confere('admin: total líquido da unidade', totalTela.includes(brl(api.data.totais.total_liquido_centavos)), totalTela);
+  await admin.click(`#ganhosEquipeConsolidado [data-gequipe-prof="${outro.id}"]`);
+  await admin.waitForSelector(`#ganhosEquipeConsolidado [data-gequipe-prof="${outro.id}"][aria-pressed="true"]`);
+  confere('admin: um toque escolhe o profissional', await admin.inputValue('#ganhosProfissional') === outro.id);
+  await admin.waitForSelector('#ganhosTotal');
   const totalOutro = Number(await admin.getAttribute('#ganhosTotal', 'data-total'));
   confere('admin: ganhos do profissional escolhido', totalOutro === esperadoOutro && esperadoOutro > 0 && esperadoOutro !== esperadoAna, `tela ${totalOutro} × banco ${esperadoOutro}`);
   const linhasAdmin = await admin.$$eval('#ganhosLinhas [data-linha]', ls => ls.reduce((t, l) => t + Number(l.dataset.valor), 0));

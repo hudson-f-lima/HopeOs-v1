@@ -80,9 +80,13 @@ class ClientAccountService {
     requireScope(scope);
     if (!cliente_id) throw createAppError('CLIENT_REQUIRED', 'clienteId obrigatório.', 422);
     const requested = nonNeg(amount_cents, 'amount_cents');
-    if (!tx) return this.store.transaction(t => this.simulateRedemption(scope, { cliente_id, amount_cents, order_total_cents, now }, { tx: t }));
+    // Simulação: leitura pura (sem FOR UPDATE), em transação somente leitura quando o store oferece.
+    if (!tx) {
+      const run = t => this.simulateRedemption(scope, { cliente_id, amount_cents, order_total_cents, now }, { tx: t });
+      return typeof this.store.readOnly === 'function' ? this.store.readOnly(run) : this.store.transaction(run);
+    }
 
-    const client = await repo.getClientForUpdate(tx, scope.empresa_id, cliente_id);
+    const client = await repo.getClientReadOnly(tx, scope.empresa_id, cliente_id);
     if (!client) throw createAppError('CLIENT_NOT_FOUND', 'Cliente não encontrado.', 404);
 
     const credits = await tx.ledger.availableCredits(scope, cliente_id, new Date(now ?? this.clock()));
