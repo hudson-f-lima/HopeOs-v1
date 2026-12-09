@@ -1,8 +1,9 @@
 # Migration 044 — auditoria da carteira e recebimentos avulsos no caixa (DRAFT ONLY)
 
-> **DRAFT ONLY.** Nada aqui é migration. O `.sql`, o rollback, o gate, a concorrência e o lock só são escritos
-> depois da revisão deste desenho pelo Platform Owner (D-131). Pela D-010, o merge na `main` aplica a 044 em produção.
-> O SQL abaixo foi exercitado em PostgreSQL 16 local descartável (seção 9), sem nenhum arquivo em `supabase/`.
+> **Aprovado pelo Platform Owner em 2026-12-09** (as 4 recomendações da seção 10). Promovido para
+> `supabase/migrations/044_carteira_auditoria_e_caixa.sql`, `supabase/rollback/044_down.sql` e
+> `supabase/tests/gate_044.sql`, com hash no `migrations.lock` (D-131). Este documento fica como registro do desenho.
+> Pela D-010, o merge na `main` aplica a 044 em produção.
 
 ## 1. Problema
 A Onda 07A precisa de três operações financeiras fora da comanda (roteiro PR 4b):
