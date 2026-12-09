@@ -146,13 +146,27 @@ router.post('/comissoes/pagamentos/:id/estorno', authorize('comissoes:pagar'), a
 });
 
 // ---------- Caixa ----------
-async function resumoDoDia(repo, data, { fundoTrocoCentavos = 0, contadoDinheiroCentavos } = {}) {
+// Recebimentos de carteira (D-131) do caixa, pelo FlowStore em leitura pura. Unidade em uso, se houver
+// (decisão 4 da D-131); sem unidade em uso, as da empresa, como o resto do caixa. Sem fluxo financeiro
+// configurado não há como gravar recebimento, então a lista é vazia.
+async function recebimentosCarteiraDoPeriodo(req, inicio, fim) {
+  const svc = req.app && req.app.locals && req.app.locals.onda05;
+  if (!svc || !svc.store) return [];
+  const empresaId = req.auth && req.auth.empresa_id;
+  const permitidas = Array.isArray(req.auth && req.auth.unit_ids) ? req.auth.unit_ids : [];
+  const unidadeEmUso = (req.auth && req.auth.unit_id) || (permitidas.length === 1 ? permitidas[0] : null);
+  const filtro = { empresa_id: empresaId, unidade_id: unidadeEmUso && permitidas.includes(unidadeEmUso) ? unidadeEmUso : null };
+  const run = tx => onda05Repo.listCashReceiptsReadOnly(tx, filtro, { inicio, fim });
+  return typeof svc.store.readOnly === 'function' ? svc.store.readOnly(run) : svc.store.transaction(run);
+}
+
+async function resumoDoDia(repo, data, { fundoTrocoCentavos = 0, contadoDinheiroCentavos, recebimentos = [] } = {}) {
   const filtro = { empresa_id: repo.empresaId, data };
   const [comandos, movimentos, formasPagamento, ajustes] = await Promise.all([
     repo.list('comandos', filtro), repo.list('caixa_movimentos', filtro), repo.list('formas_pagamento', { empresa_id: repo.empresaId }), repo.list('caixa_ajustes', filtro)
   ]);
   const pagamentos = await repo.listPagamentosDasComandas(comandos.map(c => c.id));
-  return aplicarAjustesCaixa(buildFechamentoCaixa({ data, comandos, pagamentos, movimentos, formasPagamento }), { ajustes, fundoTrocoCentavos, contadoDinheiroCentavos });
+  return aplicarAjustesCaixa(buildFechamentoCaixa({ data, comandos, pagamentos, movimentos, formasPagamento }), { ajustes, fundoTrocoCentavos, contadoDinheiroCentavos, recebimentos, formasPagamento });
 }
 
 router.post('/caixa/ajustes', authorize('caixa:movimentar'), async (req, res, next) => {
@@ -203,7 +217,7 @@ router.post('/caixa/fechamentos', authorize('caixa:fechar'), async (req, res, ne
     const ja = await idempotente(repo, 'caixa_fechamentos', key, igual);
     if (ja) return res.json({ ok: true, data: { ...saida(ja), idempotente: true } });
     // O esperado é calculado AQUI, na hora: o cliente só informa o contado e o fundo.
-    const r = await resumoDoDia(repo, data, { fundoTrocoCentavos: fundo, contadoDinheiroCentavos: contado });
+    const r = await resumoDoDia(repo, data, { fundoTrocoCentavos: fundo, contadoDinheiroCentavos: contado, recebimentos: await recebimentosCarteiraDoPeriodo(req, data, data) });
     const chaveRecusa = `${repo.empresaId}|${req.auth.actor_id}|${data}`;
     const semJustificativa = !observacao || observacao.length < JUSTIFICATIVA_MIN;
     if (semJustificativa && cego && (recusasCegas.get(chaveRecusa) || 0) >= MAX_RECUSAS_CEGAS) throw exigirJustificativa();
@@ -277,6 +291,66 @@ router.get('/contas/cliente/:clienteId', authorize('comanda:fechar'), async (req
     res.set('Cache-Control', 'no-store').json({ ok: true, data });
   } catch (err) { next(err); }
 });
+
+// ---------- D-131 (044): ajuste compensatório e recebimentos de carteira ----------
+const BALDES = { livre: 'free_credit_non_expiring', cashback: 'cashback_expiring' };
+function semAlcanceProprio(req) {
+  // Profissional (alcance "próprio" de comanda:fechar) não recebe dinheiro de cliente nem ajusta carteira.
+  if (req.authz && req.authz.own) throw createAppError('INSUFFICIENT_ROLE', 'Sem permissão para esta ação.', 403);
+  if (!req.auth || !req.auth.actor_id) throw createAppError('ACTOR_REQUIRED', 'Operação manual exige usuário autenticado.', 403);
+}
+function publicoReceb(r) {
+  return { id: r.id, data: String(r.data).slice(0, 10), operacao: r.operation_type, formaCode: r.forma_code,
+    valorCentavos: String(r.amount_cents), fiadoQuitadoCentavos: String(r.debt_settled_cents), creditoCentavos: String(r.credit_added_cents) };
+}
+
+// Ajuste compensatório auditado: só a gestão (comissoes:pagar). Não movimenta o caixa.
+router.post('/contas/cliente/:clienteId/ajustes', authorize('comissoes:pagar'), async (req, res, next) => {
+  try {
+    semAlcanceProprio(req);
+    const scope = resolverEscopoUnidade(req);
+    const clienteId = validateUUID(req.params.clienteId, 'clienteId');
+    const b = corpo(req, ['valorCentavos', 'bucket', 'validade', 'loteId', 'motivo', 'idempotencyKey']);
+    if (!Number.isInteger(b.valorCentavos) || b.valorCentavos === 0 || Math.abs(b.valorCentavos) > VALOR_MAX_CENTAVOS) {
+      throw invalido('valorCentavos', `valorCentavos deve ser inteiro diferente de zero, até ${VALOR_MAX_CENTAVOS} em módulo.`);
+    }
+    if (!Object.hasOwn(BALDES, b.bucket)) throw invalido('bucket', 'bucket deve ser livre ou cashback.');
+    const loteId = b.loteId === undefined || b.loteId === null ? null : validateUUID(b.loteId, 'loteId');
+    const svc = getOnda05(req).clientAccount;
+    const out = await svc.manualAdjust(scope, {
+      cliente_id: clienteId, amount_cents: b.valorCentavos, bucket_type: BALDES[b.bucket],
+      expires_at: b.validade === undefined ? null : b.validade, reference_ledger_id: loteId,
+      reason: b.motivo, idempotency_key: chave(b.idempotencyKey), actor_id: req.auth.actor_id
+    });
+    const conta = await svc.getAccountSummary(scope, clienteId);
+    res.set('Cache-Control', 'no-store').status(out.idempotent ? 200 : 201)
+      .json({ ok: true, data: { idempotente: out.idempotent, valorCentavos: out.amount_cents, lancamentos: out.entries.length, conta } });
+  } catch (err) { next(err); }
+});
+
+// Crédito avulso e quitação de fiado: recepção e gestão (comanda:fechar, alcance total). Entram no caixa do dia.
+function rotaRecebimento(operacao) {
+  return async (req, res, next) => {
+    try {
+      semAlcanceProprio(req);
+      const scope = resolverEscopoUnidade(req);
+      const clienteId = validateUUID(req.params.clienteId, 'clienteId');
+      const b = corpo(req, ['valorCentavos', 'formaCode', 'motivo', 'idempotencyKey']);
+      const valor = centavos(b.valorCentavos, 'valorCentavos');
+      if (typeof b.formaCode !== 'string' || !/^[a-z0-9_-]{1,40}$/i.test(b.formaCode)) throw invalido('formaCode', 'formaCode é obrigatória.');
+      const svc = getOnda05(req).clientAccount;
+      const out = await svc.receiveCash(scope, {
+        cliente_id: clienteId, operation_type: operacao, amount_cents: valor, forma_code: b.formaCode, data: hoje(),
+        reason: b.motivo, idempotency_key: chave(b.idempotencyKey), actor_id: req.auth.actor_id
+      });
+      const conta = await svc.getAccountSummary(scope, clienteId);
+      res.set('Cache-Control', 'no-store').status(out.idempotent ? 200 : 201)
+        .json({ ok: true, data: { idempotente: out.idempotent, recebimento: publicoReceb(out.receipt), conta } });
+    } catch (err) { next(err); }
+  };
+}
+router.post('/contas/cliente/:clienteId/creditos', authorize('comanda:fechar'), rotaRecebimento('credit_deposit'));
+router.post('/contas/cliente/:clienteId/quitar-fiado', authorize('comanda:fechar'), rotaRecebimento('debt_settlement'));
 
 router.post('/contas/cliente/:clienteId/simular-resgate', authorize('comanda:fechar'), async (req, res, next) => {
   try {
@@ -525,4 +599,4 @@ router.post('/contas/colaborador/:profissionalId/fechamentos', authorize('comiss
   } catch (err) { next(err); }
 });
 
-module.exports = { financeiroOpsRouter: router, resumoDoDia, fechamentoPublico, dataValida, resetRecusasCegas, MAX_RECUSAS_CEGAS };
+module.exports = { financeiroOpsRouter: router, resumoDoDia, recebimentosCarteiraDoPeriodo, fechamentoPublico, dataValida, resetRecusasCegas, MAX_RECUSAS_CEGAS };

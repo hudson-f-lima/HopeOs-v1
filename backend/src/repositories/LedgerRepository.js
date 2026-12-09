@@ -1,8 +1,11 @@
 const { randomUUID } = require('node:crypto');
 
+const MANUAIS_044 = ['manual_adjust', 'manual_credit_deposit', 'debt_settled_manual'];
+
 const fields = Object.freeze({
   tenant_credit_ledger: ['channel', 'tx_type', 'amount_cents', 'unit_cost_snapshot_cents', 'reference_id'],
-  client_wallet_ledger: ['cliente_id', 'order_id', 'agendamento_id', 'tx_type', 'bucket_type', 'amount_cents', 'balance_after_cents', 'expires_at', 'reference_ledger_id'],
+  client_wallet_ledger: ['cliente_id', 'order_id', 'agendamento_id', 'tx_type', 'bucket_type', 'amount_cents', 'balance_after_cents', 'expires_at', 'reference_ledger_id',
+    'created_by_user_id', 'reason', 'cash_receipt_id'],
   professional_wallet_ledger: ['professional_id', 'source_type', 'source_id', 'reference_ledger_id', 'gross_cents', 'gateway_fee_cents', 'supply_cost_cents', 'net_cents', 'balance_after_cents', 'status', 'tax_classification'],
   cash_flow_ledger: ['payment_intent_id', 'order_id', 'settlement_date', 'direction', 'gross_cents', 'mdr_fee_cents', 'net_cents', 'status'],
   reconciliation_ledger: ['payment_intent_id', 'order_id', 'expected_cents', 'settled_cents', 'divergence_cents', 'status']
@@ -147,6 +150,19 @@ class MemoryLedgerRepository {
         p.empresa_id === scope.empresa_id && p.unidade_id === scope.unidade_id)) throw new Error('REFERENCIA_FORA_DO_ESCOPO');
     const rows = this.state[table] ??= [];
     if (rows.some(r => r.idempotency_key === row.idempotency_key)) throw new Error('IDEMPOTENCIA_CONFLITANTE');
+    // Espelho dos CHECK/FK da 044 (D-131): tipo manual exige autor e motivo; recebimento só do mesmo cliente,
+    // unidade e empresa, e só para os tipos que o recebimento gera.
+    if (table === 'client_wallet_ledger') {
+      if (row.reason != null && !String(row.reason).trim()) throw new Error('MOTIVO_INVALIDO');
+      if (MANUAIS_044.includes(row.tx_type) && (!row.created_by_user_id || row.reason == null)) throw new Error('AUDITORIA_OBRIGATORIA');
+      if (row.cash_receipt_id) {
+        const receipt = (this.state.caixa_recebimentos_carteira || []).find(r => r.id === row.cash_receipt_id);
+        if (!receipt || receipt.empresa_id !== scope.empresa_id || receipt.unidade_id !== scope.unidade_id || receipt.cliente_id !== row.cliente_id) {
+          throw new Error('REFERENCIA_FORA_DO_ESCOPO');
+        }
+        if (!['manual_credit_deposit', 'debt_settled_manual'].includes(row.tx_type)) throw new Error('RECEBIMENTO_TIPO_INVALIDO');
+      }
+    }
     if (row.reference_ledger_id && !rows.some(r => r.id === row.reference_ledger_id && r.empresa_id === scope.empresa_id &&
         r.unidade_id === scope.unidade_id && r.cliente_id === row.cliente_id && r.professional_id === row.professional_id)) {
       throw new Error('REFERENCIA_FORA_DO_ESCOPO');

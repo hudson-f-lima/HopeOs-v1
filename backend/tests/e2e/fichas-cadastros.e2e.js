@@ -14,6 +14,8 @@ const { randomUUID } = require('node:crypto');
 const { chromium } = require('playwright');
 
 const API = process.env.E2E_API || 'http://127.0.0.1:3399';
+const { autorizacaoAdmin } = require('./sessao-fixture');
+const hojeCaixa = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
 const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
 const BASE = `${WEB}/index.html?apiBase=${API}/api`;
 const HOJE = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
@@ -188,7 +190,8 @@ async function entrar(browser, email, { semConta = false } = {}) {
       saldos: [...document.querySelectorAll('#fichaClienteCorpo .fconta-saldo')].map(c => c.querySelector('.fconta-rotulo').textContent + '=' + c.querySelector('.fconta-valor').textContent.replace(/\s/g, ' ')),
       lotes: document.querySelectorAll('#fichaClienteCorpo .fconta-lista')[0]?.children.length || 0,
       extrato: document.querySelectorAll('#fichaClienteCorpo .fconta-lista')[1]?.children.length || 0,
-      acoes: document.querySelectorAll('#fichaClienteCorpo input, #fichaClienteCorpo button:not([data-ficha-cl="conta-retry"])').length,
+      acoes: document.querySelectorAll('#fichaClienteCorpo input, #fichaClienteCorpo button:not([data-ficha-cl="conta-retry"]):not([data-ficha-cl="conta-acao"])').length,
+      botoesCarteira: [...document.querySelectorAll('#fichaClienteCorpo [data-ficha-cl="conta-acao"]')].map(b => b.dataset.contaAcao),
       tabular: getComputedStyle(document.querySelector('#fichaClienteCorpo .fconta-valor')).fontVariantNumeric,
       alturaLinha: Math.min(...[...document.querySelectorAll('#fichaClienteCorpo .fconta-lista li')].map(li => li.getBoundingClientRect().height))
     }));
@@ -197,7 +200,8 @@ async function entrar(browser, email, { semConta = false } = {}) {
     assert.deepEqual(conta.saldos, ['Disponível=R$ 50,00', 'A expirar=R$ 20,00', 'Fiado da empresa=R$ 15,00']);
     assert.equal(conta.lotes, 1, 'um lote com validade');
     assert.equal(conta.extrato, 2, 'dois lançamentos no extrato');
-    assert.equal(conta.acoes, 0, 'aba somente leitura: sem campo nem botão de ação');
+    assert.equal(conta.acoes, 0, 'fora as ações da carteira, sem campo nem botão');
+    assert.deepEqual(conta.botoesCarteira, ['credito', 'quitacao', 'ajuste'], 'admin: crédito avulso, quitar fiado (há fiado) e ajuste');
     assert.match(conta.tabular, /tabular-nums/);
     assert.ok(conta.alturaLinha >= 44, `linhas do extrato >= 44px (${conta.alturaLinha})`);
     await admin.click('#fichaClienteTabs [data-ficha-cl-tab="resumo"]');
@@ -210,6 +214,48 @@ async function entrar(browser, email, { semConta = false } = {}) {
     assert.match(escopoConta, /Extrato desta unidade/);
     assert.match(escopoConta, /Limite restante da empresa R\$ 85,00/);
     assert.match(escopoConta, /Fiado e limite são compartilhados entre as unidades da empresa/);
+
+    // D-131: quitar fiado com compensação cruzada (R$ 20,00 pagos, fiado R$ 15,00 → R$ 5,00 de crédito livre),
+    // prévia antes de confirmar, saldo e extrato atualizados na hora, caixa do dia com o recebimento.
+    await admin.click('#fichaClienteCorpo [data-conta-acao="quitacao"]');
+    await admin.waitForSelector('#fcontaForm');
+    await admin.fill('#fcontaValor', '20,00');
+    await admin.waitForFunction(() => /Abate R\$\s?15,00 do fiado e adiciona R\$\s?5,00 em crédito livre nesta unidade/.test(document.getElementById('fcontaPrevia').textContent));
+    await admin.selectOption('#fcontaForma', 'pix');
+    await admin.fill('#fcontaMotivo', 'Pagou o fiado no balcão');
+    await admin.click('#fcontaEnviar');
+    await admin.waitForFunction(() => !document.getElementById('fcontaForm') && /Fiado da empresa\s*R\$\s?0,00/.test(document.querySelector('#fichaClienteCorpo .fconta-saldos').textContent));
+    const posQuitacao = (await admin.locator('#fichaClienteCorpo').innerText()).replace(/\s+/g, ' ');
+    assert.match(posQuitacao, /Disponível R\$ 55,00/);
+    assert.match(posQuitacao, /Quitação de fiado/);
+    assert.match(posQuitacao, /Pagou o fiado no balcão/, 'motivo no extrato');
+    assert.equal(await admin.locator('#fichaClienteCorpo [data-conta-acao="quitacao"]').count(), 0, 'sem fiado, sem botão de quitar');
+    const caixa = await (await fetch(`${API}/api/caixa/fechamento?data=${hojeCaixa}`, { headers: { authorization: await autorizacaoAdmin(API) } })).json();
+    assert.equal(caixa.data.recebimentosCarteira.porForma.find(f => f.formaCode === 'pix')?.valorCentavos, 2000, 'recebimento no caixa do dia, por forma');
+    assert.equal(caixa.data.recebimentosCarteira.quitacaoFiadoCentavos, 1500);
+
+    // Motivo curto: erro em texto, formulário e valor preservados.
+    await admin.click('#fichaClienteCorpo [data-conta-acao="credito"]');
+    await admin.fill('#fcontaValor', '1,00');
+    await admin.fill('#fcontaMotivo', 'ab');
+    await admin.click('#fcontaEnviar');
+    await admin.waitForSelector('#fcontaErro:not(.hidden)');
+    assert.match(await admin.textContent('#fcontaErro'), /motivo/i);
+    assert.match(await admin.inputValue('#fcontaValor'), /^(R\$\s?)?1,00$/, 'valor preservado');
+    await admin.click('#fichaClienteCorpo [data-ficha-cl="conta-cancelar"]');
+
+    // Ajuste compensatório (débito de R$ 5,00 no crédito livre): aviso de que não mexe no caixa.
+    await admin.click('#fichaClienteCorpo [data-conta-acao="ajuste"]');
+    assert.match(await admin.textContent('#fcontaForm .fconta-aviso'), /não movimenta o caixa do dia/);
+    await admin.check('#fcontaForm input[name="fcontaDirecao"][value="-"]');
+    await admin.fill('#fcontaValor', '5,00');
+    await admin.fill('#fcontaMotivo', 'Crédito lançado em dobro');
+    await admin.click('#fcontaEnviar');
+    await admin.waitForFunction(() => !document.getElementById('fcontaForm') && /Disponível\s*R\$\s?50,00/.test(document.querySelector('#fichaClienteCorpo .fconta-saldos').textContent));
+    const caixaDepois = await (await fetch(`${API}/api/caixa/fechamento?data=${hojeCaixa}`, { headers: { authorization: await autorizacaoAdmin(API) } })).json();
+    assert.equal(caixaDepois.data.recebimentosCarteira.totalCentavos, caixa.data.recebimentosCarteira.totalCentavos, 'ajuste fora do caixa');
+    const alvoAcao = await admin.locator('#fichaClienteCorpo [data-conta-acao="credito"]').boundingBox();
+    assert.ok(alvoAcao.height >= 44, `ações da carteira com alvo >= 44px (${alvoAcao.height})`);
 
     // Falhas deliberadas da API cobrem recuperação e negação sem mostrar saldos anteriores.
     const contaUrl = `${API}/api/contas/cliente/${clienteConta.id}`;
@@ -392,6 +438,14 @@ async function entrar(browser, email, { semConta = false } = {}) {
     assert.match(textoFichaRecep, /11 98888-7777/);
     assert.doesNotMatch(textoFichaRecep, /Total gasto/i, 'recepção não pode ver total gasto (Q5)');
     assert.doesNotMatch(textoFichaRecep, /Ticket médio/i, 'recepção não pode ver ticket médio (Q5)');
+    await recep.click('#modalFichaCliente .modal-fechar');
+    // D-131: a recepção recebe crédito avulso (e quitaria fiado, se houvesse), mas não faz ajuste compensatório.
+    await recep.locator(`#listClientes [data-id="${clienteConta.id}"] button[data-action="ficha-cliente"]`).click();
+    await recep.waitForSelector('#fichaClienteCorpo .ficha-kpis');
+    await recep.click('#fichaClienteTabs [data-ficha-cl-tab="conta"]');
+    await recep.waitForSelector('#fichaClienteCorpo .fconta-saldos');
+    const botoesRecep = await recep.$$eval('#fichaClienteCorpo [data-ficha-cl="conta-acao"]', bs => bs.map(b => b.dataset.contaAcao));
+    assert.deepEqual(botoesRecep, ['credito'], 'recepção: só crédito avulso (sem fiado em aberto, sem ajuste)');
     await recep.click('#modalFichaCliente .modal-fechar');
     await recep.click('#btnFecharGestao');
 

@@ -299,9 +299,9 @@ const flowStore = new MemoryFlowStore({
   professional_settlement_batches: []
 });
 
-const originalFlowTx = flowStore.transaction.bind(flowStore);
-flowStore.transaction = function syncedFlowTransaction(work) {
-  return originalFlowTx(async (tx) => {
+// Traz para o estado do fluxo financeiro o que a API em memória criou depois da subida (clientes, comandas,
+// formas de pagamento...). A leitura pura (readOnly, #173) precisa do mesmo retrato que a escrita.
+function sincronizarComDb(tx) {
     const mergeById = (table, defaultsFn) => {
       const prevMap = new Map((tx.state[table] || []).map(r => [r.id, r]));
       const seen = new Set();
@@ -324,7 +324,18 @@ flowStore.transaction = function syncedFlowTransaction(work) {
     mergeById('comando_itens');
     mergeById('agendamentos');
     if (Array.isArray(db.assinaturas)) mergeById('assinaturas');
+    // Formas de pagamento (044: recebimento de carteira com FK em formas_pagamento).
+    tx.state.formas_pagamento = structuredClone(db.formas_pagamento || []);
+}
 
+const originalFlowTx = flowStore.transaction.bind(flowStore);
+const originalFlowReadOnly = flowStore.readOnly.bind(flowStore);
+flowStore.readOnly = function syncedFlowReadOnly(work) {
+  return originalFlowReadOnly(async (tx) => { sincronizarComDb(tx); return work(tx); });
+};
+flowStore.transaction = function syncedFlowTransaction(work) {
+  return originalFlowTx(async (tx) => {
+    sincronizarComDb(tx);
     const result = await work(tx);
 
     // Só reflete no db se a transação completou sem erro (rollback preserva estado original).
@@ -361,7 +372,7 @@ app.get('/__db/:tabela', (req, res) => res.json(db[req.params.tabela] || store.d
 const FLOW_DB_TABLES = new Set([
   'dynamic_pricing_rules', 'client_b2c_subscriptions', 'client_wallet_ledger',
   'professional_wallet_accounts', 'professional_wallet_ledger', 'order_tips',
-  'professional_advances', 'professional_settlement_batches'
+  'professional_advances', 'professional_settlement_batches', 'caixa_recebimentos_carteira'
 ]);
 app.post('/__db/:tabela', require('express').json(), (req, res) => {
   const name = req.params.tabela;

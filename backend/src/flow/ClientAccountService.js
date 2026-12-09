@@ -336,6 +336,174 @@ class ClientAccountService {
       ledger_entry: entry
     };
   }
+
+  // Ajuste compensatório (D-131): sem caixa. Crédito (+) cria lote novo; débito (−) consome lotes FIFO do
+  // balde escolhido (ou só o lote de reference_ledger_id). Autor e motivo em cada lançamento.
+  async manualAdjust(scope, { cliente_id, amount_cents, bucket_type, expires_at = null, reference_ledger_id = null,
+    reason, idempotency_key, actor_id, now }, { tx } = {}) {
+    requireScope(scope);
+    if (!cliente_id) throw createAppError('CLIENT_REQUIRED', 'clienteId obrigatório.', 422);
+    const amount = cents(amount_cents, 'valorCentavos');
+    if (amount === 0n) throw createAppError('INVALID_ADJUST_AMOUNT', 'O ajuste não pode ser zero.', 422, { field: 'valorCentavos' });
+    if (!['free_credit_non_expiring', 'cashback_expiring'].includes(bucket_type)) {
+      throw createAppError('INVALID_BUCKET', 'Escolha crédito livre ou cashback com validade.', 422, { field: 'bucket' });
+    }
+    const motivo = motivoValido(reason);
+    const chave = chaveValida(idempotency_key);
+    const autor = exigirAutor(actor_id);
+    const agora = new Date(now ?? this.clock());
+    let validade = null;
+    if (amount > 0n) {
+      if (reference_ledger_id) throw createAppError('INVALID_REFERENCE', 'Lote de referência vale só para débito.', 422, { field: 'loteId' });
+      if (bucket_type === 'cashback_expiring') {
+        const ms = Date.parse(expires_at);
+        if (!Number.isFinite(ms) || ms <= agora.getTime()) {
+          throw createAppError('INVALID_EXPIRATION', 'Cashback com validade exige data futura.', 422, { field: 'validade' });
+        }
+        validade = new Date(ms).toISOString();
+      } else if (expires_at) {
+        throw createAppError('INVALID_EXPIRATION', 'Crédito livre não tem validade.', 422, { field: 'validade' });
+      }
+    }
+    if (!tx) {
+      const req = { cliente_id, amount_cents, bucket_type, expires_at, reference_ledger_id, reason, idempotency_key, actor_id, now };
+      return this.store.transaction(t => this.manualAdjust(scope, req, { tx: t }));
+    }
+
+    await repo.lockScope(tx, scope);
+    const client = await repo.getClientForUpdate(tx, scope.empresa_id, cliente_id);
+    if (!client) throw createAppError('CLIENT_NOT_FOUND', 'Cliente não encontrado.', 404);
+    const ledgerKey = 'manual-adjust/' + chave;
+
+    // Replay: mesma chave e mesmo pedido devolve o lançamento original sem mexer no saldo.
+    const creditoAnterior = (await tx.ledger.rows(scope, 'client_wallet_ledger', { idempotency_key: ledgerKey }))[0];
+    const prefixoDebito = `wallet-spend/${ledgerKey.length}/${ledgerKey}/`;
+    const debitosAnteriores = await tx.ledger.walletReplay(scope, cliente_id, prefixoDebito);
+    if (creditoAnterior || debitosAnteriores.length) {
+      const linhas = creditoAnterior ? [creditoAnterior] : debitosAnteriores;
+      const soma = linhas.reduce((acc, r) => acc + cents(r.amount_cents, 'amount_cents'), 0n);
+      if (soma !== amount || linhas.some(r => r.cliente_id !== cliente_id || (r.reason ?? null) !== motivo || r.bucket_type !== bucket_type)) {
+        throw createAppError('IDEMPOTENCY_CONFLICT', 'Chave de ajuste já usada com outro pedido.', 409);
+      }
+      return { idempotent: true, kind: 'manual_adjust', amount_cents: amount.toString(), entries: linhas };
+    }
+
+    const carteira = nonNeg(client.wallet_balance_cents ?? 0, 'wallet_balance_cents');
+    let entries;
+    try {
+      if (amount > 0n) {
+        entries = await this.ledger.append(scope, [{ table: 'client_wallet_ledger', record: {
+          cliente_id, order_id: null, agendamento_id: null, tx_type: 'manual_adjust', bucket_type,
+          amount_cents: amount.toString(), expires_at: validade, reference_ledger_id: null,
+          created_by_user_id: autor, reason: motivo, cash_receipt_id: null, idempotency_key: ledgerKey
+        } }], { tx });
+      } else {
+        if (carteira < -amount) {
+          throw createAppError('WALLET_WOULD_BE_NEGATIVE', 'O débito deixaria a carteira do cliente negativa.', 409,
+            { wallet_balance_cents: carteira.toString(), requested_debit_cents: (-amount).toString() });
+        }
+        entries = await this.ledger.spendWallet(scope, {
+          cliente_id, amount_cents: (-amount).toString(), idempotency_key: ledgerKey,
+          tx_type: 'manual_adjust', created_by_user_id: autor, reason: motivo, bucket_type, reference_ledger_id
+        }, { tx });
+      }
+    } catch (err) {
+      if (err.message === 'SALDO_INSUFICIENTE') {
+        throw createAppError('INSUFFICIENT_WALLET_BALANCE', 'Saldo insuficiente nesse tipo de crédito, nesta unidade.', 422);
+      }
+      if (err.message === 'IDEMPOTENCIA_CONFLITANTE') throw createAppError('IDEMPOTENCY_CONFLICT', 'Chave de ajuste já usada com outro pedido.', 409);
+      throw err;
+    }
+    await repo.updateClientWalletState(tx, scope.empresa_id, cliente_id, { wallet_balance_cents: (carteira + amount).toString() });
+    return { idempotent: false, kind: 'manual_adjust', amount_cents: amount.toString(), entries };
+  }
+
+  // Recebimento no caixa (D-131): crédito avulso (só crédito) ou quitação de fiado (abate o fiado primeiro;
+  // o excedente vira crédito livre). Uma linha em caixa_recebimentos_carteira e os lançamentos ligados a ela.
+  async receiveCash(scope, { cliente_id, operation_type, amount_cents, forma_code, data, reason, idempotency_key, actor_id }, { tx } = {}) {
+    requireScope(scope);
+    if (!cliente_id) throw createAppError('CLIENT_REQUIRED', 'clienteId obrigatório.', 422);
+    if (!['credit_deposit', 'debt_settlement'].includes(operation_type)) throw createAppError('INVALID_OPERATION', 'Operação inválida.', 422);
+    const amount = cents(amount_cents, 'valorCentavos');
+    if (amount <= 0n) throw createAppError('INVALID_RECEIPT_AMOUNT', 'O valor recebido deve ser positivo.', 422, { field: 'valorCentavos' });
+    if (typeof forma_code !== 'string' || !/^[a-z0-9_-]{1,40}$/i.test(forma_code)) {
+      throw createAppError('PAYMENT_METHOD_INVALID', 'Forma de pagamento inválida.', 422, { field: 'formaCode' });
+    }
+    if (typeof data !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(data)) throw createAppError('INVALID_DATE', 'Data do caixa inválida.', 422);
+    const motivo = motivoValido(reason);
+    const chave = chaveValida(idempotency_key);
+    const autor = exigirAutor(actor_id);
+    if (!tx) {
+      const req = { cliente_id, operation_type, amount_cents, forma_code, data, reason, idempotency_key, actor_id };
+      return this.store.transaction(t => this.receiveCash(scope, req, { tx: t }));
+    }
+
+    await repo.lockScope(tx, scope);
+    const client = await repo.getClientForUpdate(tx, scope.empresa_id, cliente_id);
+    if (!client) throw createAppError('CLIENT_NOT_FOUND', 'Cliente não encontrado.', 404);
+    const receiptKey = 'carteira-receb/' + chave;
+
+    const anterior = await repo.findCashReceiptByKey(tx, receiptKey);
+    if (anterior) {
+      const igual = anterior.empresa_id === scope.empresa_id && anterior.unidade_id === scope.unidade_id && anterior.cliente_id === cliente_id &&
+        anterior.operation_type === operation_type && anterior.forma_code === forma_code &&
+        String(anterior.amount_cents) === amount.toString() && anterior.reason === motivo;
+      if (!igual) throw createAppError('IDEMPOTENCY_CONFLICT', 'Chave de recebimento já usada com outro pedido.', 409);
+      const entries = (await tx.ledger.rows(scope, 'client_wallet_ledger', { cliente_id }))
+        .filter(r => r.cash_receipt_id === anterior.id);
+      return { idempotent: true, receipt: anterior, entries };
+    }
+
+    const fiado = nonNeg(client.debt_balance_cents ?? 0, 'debt_balance_cents');
+    const carteira = nonNeg(client.wallet_balance_cents ?? 0, 'wallet_balance_cents');
+    let quitado = 0n;
+    if (operation_type === 'debt_settlement') {
+      if (fiado === 0n) throw createAppError('NO_OPEN_DEBT', 'Este cliente não tem fiado em aberto.', 409);
+      quitado = fiado < amount ? fiado : amount;
+    }
+    const credito = amount - quitado;
+
+    const receipt = await repo.insertCashReceipt(tx, scope, {
+      cliente_id, data, operation_type, forma_code, amount_cents: amount.toString(),
+      debt_settled_cents: quitado.toString(), credit_added_cents: credito.toString(),
+      idempotency_key: receiptKey, created_by_user_id: autor, reason: motivo
+    });
+    const base = { cliente_id, order_id: null, agendamento_id: null, expires_at: null, reference_ledger_id: null,
+      created_by_user_id: autor, reason: motivo, cash_receipt_id: receipt.id };
+    const lancamentos = [];
+    if (quitado > 0n) lancamentos.push({ table: 'client_wallet_ledger', record: { ...base, tx_type: 'debt_settled_manual',
+      bucket_type: 'debt_ledger', amount_cents: quitado.toString(), idempotency_key: receiptKey + '/quitacao' } });
+    if (credito > 0n) lancamentos.push({ table: 'client_wallet_ledger', record: { ...base, tx_type: 'manual_credit_deposit',
+      bucket_type: 'free_credit_non_expiring', amount_cents: credito.toString(), idempotency_key: receiptKey + '/credito' } });
+    const entries = await this.ledger.append(scope, lancamentos, { tx });
+    await repo.updateClientWalletState(tx, scope.empresa_id, cliente_id, {
+      debt_balance_cents: (fiado - quitado).toString(),
+      wallet_balance_cents: (carteira + credito).toString()
+    });
+    return { idempotent: false, receipt, entries };
+  }
+}
+
+
+// ---------- D-131 (migration 044): operações manuais auditadas ----------
+const MOTIVO_MIN = 5;
+const MOTIVO_MAX = 300;
+function motivoValido(reason) {
+  const r = typeof reason === 'string' ? reason.trim() : '';
+  if (r.length < MOTIVO_MIN || r.length > MOTIVO_MAX) {
+    throw createAppError('REASON_REQUIRED', `Motivo obrigatório (${MOTIVO_MIN} a ${MOTIVO_MAX} caracteres).`, 422, { field: 'motivo' });
+  }
+  return r;
+}
+function chaveValida(idempotency_key) {
+  if (typeof idempotency_key !== 'string' || !idempotency_key.trim() || idempotency_key.length > 200) {
+    throw createAppError('IDEMPOTENCY_REQUIRED', 'idempotency_key obrigatório.', 422);
+  }
+  return idempotency_key.trim();
+}
+function exigirAutor(actor) {
+  if (!actor) throw createAppError('ACTOR_REQUIRED', 'Operação manual exige usuário autenticado.', 403);
+  return actor;
 }
 
 module.exports = { ClientAccountService };

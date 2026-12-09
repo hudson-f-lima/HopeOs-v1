@@ -42,6 +42,18 @@ function renderUltimoFechamento(f) {
 
 const gestaoDoCaixa = () => sessionPode('painel:financeiro');
 
+// D-131: crédito avulso e quitação de fiado recebidos no dia (desta unidade). Não são venda: ficam numa
+// seção própria, por forma; o que entrou em dinheiro já está no esperado da gaveta.
+function linhasRecebimentosCarteira(f) {
+  const r = f.recebimentosCarteira;
+  if (!r || !r.quantidade) return '';
+  const formas = r.porForma.map(p => '<div class="row" data-receb-forma="' + escapeHtml(p.formaCode) + '"><span>' + escapeHtml(p.label || p.formaCode)
+    + ' (' + Number(p.quantidade) + 'x)</span><b>' + escapeHtml(centsToBRL(p.valorCentavos)) + '</b></div>').join('');
+  return '<h3 class="body-sm text-tertiary caixa-receb-titulo">Recebimentos de carteira (fora das vendas)</h3>' + formas
+    + '<div class="row" id="caixaRecebCarteira" data-total="' + Number(r.totalCentavos) + '"><span>Quitação de fiado / crédito avulso</span><b>'
+    + escapeHtml(centsToBRL(r.quitacaoFiadoCentavos)) + ' / ' + escapeHtml(centsToBRL(r.creditoAvulsoCentavos)) + '</b></div>';
+}
+
 function linhasAjustes(f) {
   return f.ajustes && f.ajustes.itens.length ? f.ajustes.itens.map(a => `<div class="row" data-ajuste="${escapeHtml(a.tipo)}"><span>${a.tipo === 'sangria' ? 'Sangria' : 'Suprimento'} · ${escapeHtml(a.motivo)}</span><b>${escapeHtml(centsToBRL(a.tipo === 'sangria' ? -a.valorCentavos : a.valorCentavos))}</b></div>`).join('') : '';
 }
@@ -84,6 +96,7 @@ function render(f) {
     ${f.estornos && f.estornos.quantidadeMovimentos ? `
     <div class="row" id="caixaEstornos" data-estornos="${f.estornos.valorCentavos}"><span style="color:var(--md-error)">Estornos lançados no dia (${f.estornos.porForma.map(p => escapeHtml(p.formaCode)).join(', ')})</span><b style="color:var(--md-error)">${centsToBRL(f.estornos.valorCentavos)}</b></div>
     <div class="row"><span>Saldo do dia (vendas − estornos)</span><b id="caixaSaldoDia">${centsToBRL(f.saldoDoDiaCentavos)}</b></div>` : ''}
+    ${linhasRecebimentosCarteira(f)}
     ${f.fundoTrocoCentavos ? `<div class="row"><span>Fundo de troco</span><b>${centsToBRL(f.fundoTrocoCentavos)}</b></div>` : ''}
     ${linhasAjustes(f)}
     <div class="row total"><span>Dinheiro esperado na gaveta</span><b id="caixaEsperado" data-esperado="${f.dinheiro.esperadoCentavos}">${centsToBRL(f.dinheiro.esperadoCentavos)}</b></div>
@@ -127,6 +140,7 @@ function renderPeriodo(r) {
     ${t.estornosCentavos ? `<div class="row"><span style="color:var(--md-error)">Estornos lançados</span><b style="color:var(--md-error)">${centsToBRL(t.estornosCentavos)}</b></div>` : ''}
     <div class="row total"><span>Saldo do período (vendas − estornos)</span><b id="caixaSaldoPeriodo">${centsToBRL(t.saldoCentavos)}</b></div>
     ${t.sangriasCentavos || t.suprimentosCentavos ? `<div class="row"><span>Sangrias / suprimentos</span><b>${centsToBRL(-t.sangriasCentavos)} / ${centsToBRL(t.suprimentosCentavos)}</b></div>` : ''}
+    ${t.recebimentosCarteiraCentavos ? `<div class="row" id="caixaPeriodoReceb"><span>Recebimentos de carteira (fora das vendas)</span><b>${centsToBRL(t.recebimentosCarteiraCentavos)}</b></div>` : ''}
     <h3 class="body-sm text-tertiary" style="margin:10px 0 4px">Por forma de pagamento</h3>
     ${formas}
     <h3 class="body-sm text-tertiary" style="margin:10px 0 4px">Dia a dia</h3>
