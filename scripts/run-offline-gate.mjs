@@ -24,7 +24,8 @@ export const flowGateTests = Object.freeze([
   'client-account-fifo-gate.test.js',
   'client-account-statement-order-gate.test.js',
   'professional-account-gate.test.js',
-  'contas-get-read-only-gate.test.js'
+  'contas-get-read-only-gate.test.js',
+  'client-app-carteira-lotes-gate.test.js'
 ]);
 
 export function offlineEnv(input) {

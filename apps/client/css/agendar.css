@@ -1043,3 +1043,16 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .saldo-lista div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 8px 0; }
 .saldo-lista dd { margin: 0; font-weight: 700; }
 .sinal-badge { padding: 8px 12px; background: var(--superficie); border-radius: 8px; }
+
+/* Cashback por validade (Onda 07A PR 3): data e valor em tabular-nums; o lote que vence em até 7 dias
+   diz isso em texto e ganha só uma barra lateral (o texto segue no tom principal, contraste AA). */
+.lotes-titulo { margin: 12px 0 4px; font-size: 15px; }
+.lotes-lista { list-style: none; margin: 0; padding: 0; }
+.lotes-lista li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px;
+  min-height: 44px; box-sizing: border-box; padding: 10px 0; border-bottom: 1px solid var(--borda);
+  color: var(--texto); font-variant-numeric: tabular-nums; }
+.lotes-lista li:last-child { border-bottom: 0; }
+.lotes-lista strong { font-weight: 700; white-space: nowrap; margin-left: auto; }
+.lotes-lista li.lote-perto { padding-left: 10px; box-shadow: inset 3px 0 0 var(--status-pending); }
+.lotes-lista li.lote-perto span { font-weight: 600; }
+.lotes-nota { color: var(--texto-2); font-size: 13px; margin: 8px 0 0; }

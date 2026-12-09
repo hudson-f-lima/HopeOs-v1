@@ -127,6 +127,21 @@ export function urlReagendar(slug, servicoIds = [], loc = location) {
 
 // O saldo financeiro depende da reserva autenticada e da unidade resolvida
 // pelo servidor. Nunca é gravado na carteira de links do aparelho.
+// Lotes de cashback com validade (aditivo na rota da carteira). Aceita só o que tem valor positivo e
+// data válida ainda futura; ordena do vencimento mais próximo ao mais distante (ordem do resgate).
+// `dias` arredonda para cima: 0,2 dia restante ainda é "vence hoje/amanhã" para o cliente.
+export function lotesDaReserva(d, agoraMs = Date.now()) {
+  const lista = Array.isArray(d?.lotes) ? d.lotes : [];
+  return lista
+    .filter(l => /^\d+$/.test(String(l?.valor_centavos)) && BigInt(l.valor_centavos) > 0n && Number.isFinite(Date.parse(l?.expira_em)))
+    .map(l => {
+      const expira = Date.parse(l.expira_em);
+      return { valorCentavos: String(l.valor_centavos), expira, dias: Math.ceil((expira - agoraMs) / 86_400_000) };
+    })
+    .filter(l => l.expira > agoraMs)
+    .sort((a, b) => a.expira - b.expira);
+}
+
 export function lerSaldoDaReserva(r) {
   const d = r?.corpo?.data;
   if (r?.status !== 200 || !d || !/^\d+$/.test(String(d.cashback_expiring)) ||
