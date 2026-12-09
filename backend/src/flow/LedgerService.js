@@ -6,7 +6,8 @@ const wallet = 'client_wallet_ledger';
 const professional = 'professional_wallet_ledger';
 const spendPrefix = 'wallet-spend/';
 const min = -(1n << 63n), max = (1n << 63n) - 1n;
-const optional = new Set(['unidade_id', 'order_id', 'payment_intent_id', 'agendamento_id', 'expires_at', 'reference_ledger_id']);
+const optional = new Set(['unidade_id', 'order_id', 'payment_intent_id', 'agendamento_id', 'expires_at', 'reference_ledger_id',
+  'created_by_user_id', 'reason', 'cash_receipt_id']);
 const choices = {
   bucket_type: ['cashback_expiring', 'free_credit_non_expiring', 'debt_ledger'],
   tax_classification: ['partner_quota', 'tip_exempt', 'indemnity_no_show', 'advance_offset', 'bonus'],
@@ -91,8 +92,11 @@ class LedgerService {
     return result;
   }
 
-  async spendWallet(scope, { cliente_id, amount_cents, idempotency_key, order_id = null, agendamento_id = null }, { tx } = {}) {
-    const request = { cliente_id, amount_cents, idempotency_key, order_id, agendamento_id };
+  // Débito FIFO nos lotes. Opcional (D-131, ajuste compensatório): tx_type, autor e motivo gravados em cada
+  // débito; bucket_type restringe aos lotes daquele balde; reference_ledger_id consome só aquele lote.
+  async spendWallet(scope, { cliente_id, amount_cents, idempotency_key, order_id = null, agendamento_id = null,
+    tx_type = 'debit', created_by_user_id = null, reason = null, bucket_type = null, reference_ledger_id = null }, { tx } = {}) {
+    const request = { cliente_id, amount_cents, idempotency_key, order_id, agendamento_id, tx_type, created_by_user_id, reason, bucket_type, reference_ledger_id };
     if (!tx) return this.store.transaction(t => this.spendWallet(scope, request, { tx: t }));
     const tenant = scopeFor(scope, wallet);
     const requested = cents(amount_cents), operation = key(idempotency_key);
@@ -102,17 +106,19 @@ class LedgerService {
     const replay = await tx.ledger.walletReplay(tenant, cliente_id, prefix);
     if (replay.length) {
       if (remainingBalance(replay, 'amount_cents') !== -requested ||
-          replay.some(r => r.order_id !== order_id || r.agendamento_id !== agendamento_id)) throw new Error('IDEMPOTENCIA_CONFLITANTE');
+          replay.some(r => r.order_id !== order_id || r.agendamento_id !== agendamento_id || r.tx_type !== tx_type ||
+            (r.created_by_user_id ?? null) !== created_by_user_id || (r.reason ?? null) !== reason)) throw new Error('IDEMPOTENCIA_CONFLITANTE');
       return structuredClone(replay.sort((a,b) => Number(a.idempotency_key.slice(prefix.length)) - Number(b.idempotency_key.slice(prefix.length))));
     }
-    const credits = await tx.ledger.availableCredits(tenant, cliente_id, clock.agora());
+    const credits = (await tx.ledger.availableCredits(tenant, cliente_id, clock.agora()))
+      .filter(c => (!bucket_type || c.bucket_type === bucket_type) && (!reference_ledger_id || c.id === reference_ledger_id));
     let needed = requested, balance = await tx.ledger.balance(tenant, wallet, cliente_id);
     const debits = [];
     for (const credit of credits) {
       const available = cents(credit.available);
       const amount = available < needed ? available : needed;
       balance -= amount;
-      debits.push({ cliente_id, order_id, agendamento_id, tx_type: 'debit', bucket_type: credit.bucket_type,
+      debits.push({ cliente_id, order_id, agendamento_id, tx_type, created_by_user_id, reason, cash_receipt_id: null, bucket_type: credit.bucket_type,
         amount_cents: (-amount).toString(), expires_at: credit.expires_at, reference_ledger_id: credit.id,
         balance_after_cents: cents(balance).toString(), idempotency_key: prefix + debits.length });
       needed -= amount;

@@ -64,7 +64,7 @@ function visaoCega({ resumo, ultimo, desatualizado, quantidadeFechamentos, actor
 
 router.get('/caixa/fechamento', authorize('caixa:conferir'), async (req, res, next) => {
   try {
-    const { resumoDoDia, fechamentoPublico } = require('./financeiroOps');
+    const { resumoDoDia, fechamentoPublico, recebimentosCarteiraDoPeriodo } = require('./financeiroOps');
     const data = validarData(req.query.data);
     const gestao = pode(req.auth, GESTAO_CAIXA);
     // Sem a gestão, o contado da query é ignorado: a diferença só sai do fechamento gravado.
@@ -72,8 +72,9 @@ router.get('/caixa/fechamento', authorize('caixa:conferir'), async (req, res, ne
     const fundoTrocoCentavos = validarFundo(req.query.fundoTrocoCentavos);
     // Tenant só do req.auth; empresa_id de query/body é ignorado.
     const repo = new SupabaseRepository(req.auth.empresa_id);
+    const recebimentos = await recebimentosCarteiraDoPeriodo(req, data, data);
     const [resumo, fechamentos] = await Promise.all([
-      resumoDoDia(repo, data, { fundoTrocoCentavos, contadoDinheiroCentavos }),
+      resumoDoDia(repo, data, { fundoTrocoCentavos, contadoDinheiroCentavos, recebimentos }),
       repo.list('caixa_fechamentos', { empresa_id: repo.empresaId, data })
     ]);
     // Vale o fechamento mais recente do dia (em empate de horário, o último gravado).
@@ -81,7 +82,7 @@ router.get('/caixa/fechamento', authorize('caixa:conferir'), async (req, res, ne
     // Movimento depois do fechamento: o esperado de agora (com o fundo do fechamento) difere do gravado.
     let desatualizado = false;
     if (ultimo) {
-      const agora = await resumoDoDia(repo, data, { fundoTrocoCentavos: ultimo.fundo_troco_centavos });
+      const agora = await resumoDoDia(repo, data, { fundoTrocoCentavos: ultimo.fundo_troco_centavos, recebimentos });
       desatualizado = agora.dinheiro.esperadoCentavos !== ultimo.esperado_dinheiro_centavos || agora.totalBrutoCentavos !== ultimo.total_bruto_centavos;
     }
     if (!gestao) return res.json({ ok: true, data: visaoCega({ resumo, ultimo, desatualizado, quantidadeFechamentos: fechamentos.length, actorId: req.auth.actor_id }) });
@@ -113,7 +114,9 @@ router.get('/caixa/periodo', authorize(GESTAO_CAIXA), async (req, res, next) => 
       repo.list('comandos', f, p), repo.list('caixa_movimentos', f, p), repo.list('formas_pagamento', f), repo.list('caixa_ajustes', f, p), repo.list('caixa_fechamentos', f, p)
     ]);
     const pagamentos = await repo.listPagamentosDasComandas(comandos.map(c => c.id));
-    res.json({ ok: true, data: resumoCaixaPeriodo({ inicio, fim, comandos, pagamentos, movimentos, formasPagamento, ajustes, fechamentos }) });
+    const { recebimentosCarteiraDoPeriodo } = require('./financeiroOps');
+    const recebimentos = await recebimentosCarteiraDoPeriodo(req, inicio, fim);
+    res.json({ ok: true, data: resumoCaixaPeriodo({ inicio, fim, comandos, pagamentos, movimentos, formasPagamento, ajustes, fechamentos, recebimentos }) });
   } catch (err) { next(err); }
 });
 

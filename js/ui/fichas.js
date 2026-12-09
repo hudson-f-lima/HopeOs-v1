@@ -12,11 +12,14 @@ import {
   clearModalError,
   submitCadastro,
   waLink,
-  todayStr
+  todayStr,
+  showBanner,
+  genIdempotencyKey
 } from '../utils.js';
 import { abrirEscalaDoProfissional, abrirFolhaDia, acoesExcecao, removerExcecao, encurtarExcecao } from './escalas.js';
 import { abrirPermissoesDaPessoa } from './permissoes.js';
-import { htmlContaClienteLeitura, htmlContaColaboradorLeitura } from './contasOnda05.js';
+import { htmlContaClienteLeitura, htmlContaColaboradorLeitura, htmlAcoesCarteira, htmlFormCarteira, textoPreviaQuitacao } from './contasOnda05.js';
+import { readCents } from '../components/number-mask.js';
 import { abrirGanhosDoProfissional } from './ganhos.js';
 
 const MODELO_COMISSAO_LABEL = {
@@ -398,7 +401,98 @@ function renderFichaClienteConta() {
     return `<div class="fconta-estado fconta-erro" role="alert"><p>${escapeHtml(e.erro)}</p>`
       + '<button type="button" class="btn btn-secondary fconta-retry" data-ficha-cl="conta-retry">Tentar de novo</button></div>';
   }
-  return htmlContaClienteLeitura(e.dados);
+  return htmlContaClienteLeitura(e.dados) + htmlAcoesCarteira(e.dados, permissoesCarteira());
+}
+
+// ---------- Ações da carteira (D-131) ----------
+// Recepção e gestão (comanda:fechar total) recebem crédito avulso e quitam fiado; só a gestão ajusta.
+function permissoesCarteira() {
+  return { podeReceber: sessionPode('comanda:fechar', true), podeAjustar: sessionPode('comissoes:pagar') };
+}
+// Uma chave por intenção: nasce ao abrir o formulário, vale para "tentar de novo" com os mesmos dados e
+// é trocada quando o formulário muda (outra intenção) ou depois do sucesso.
+let contaAcao = null;
+const novaChave = () => (globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') ? globalThis.crypto.randomUUID() : genIdempotencyKey();
+function formasAtivas() {
+  return (state.catalog.formas_pagamento || []).filter(f => f.ativo !== false);
+}
+function abrirAcaoCarteira(tipo) {
+  const painel = document.getElementById('fcontaPainel');
+  if (!painel || !fichaContaEstado || !fichaContaEstado.dados) return;
+  contaAcao = { tipo, chave: novaChave(), enviando: false };
+  painel.innerHTML = htmlFormCarteira(tipo, fichaContaEstado.dados, formasAtivas());
+  document.getElementById('fcontaValor')?.focus();
+}
+function fecharAcaoCarteira() {
+  contaAcao = null;
+  const painel = document.getElementById('fcontaPainel');
+  if (painel) painel.innerHTML = '';
+}
+function erroAcao(msg) {
+  const p = document.getElementById('fcontaErro');
+  if (!p) return;
+  p.textContent = msg;
+  p.classList.toggle('hidden', !msg);
+}
+function aoMudarFormCarteira(ev) {
+  if (!contaAcao || !ev.target.closest('#fcontaForm')) return;
+  contaAcao.chave = novaChave();
+  erroAcao('');
+  if (ev.target.id === 'fcontaBucket') {
+    document.getElementById('fcontaValidadeWrap')?.classList.toggle('hidden', ev.target.value !== 'cashback');
+  }
+  if (contaAcao.tipo === 'quitacao') {
+    const previa = document.getElementById('fcontaPrevia');
+    const valor = readCents(document.getElementById('fcontaValor')) || 0;
+    if (previa) previa.textContent = textoPreviaQuitacao(Number(fichaContaEstado?.dados?.debt_balance_cents || 0), valor);
+  }
+}
+async function enviarAcaoCarteira(ev) {
+  ev.preventDefault();
+  if (!contaAcao || contaAcao.enviando) return;
+  const clienteId = fichaClienteAtualId;
+  const tipo = contaAcao.tipo;
+  const valor = readCents(document.getElementById('fcontaValor')) || 0;
+  const motivo = (document.getElementById('fcontaMotivo')?.value || '').trim();
+  if (valor <= 0) return erroAcao('Informe um valor maior que zero.');
+  if (motivo.length < 5) return erroAcao('Escreva o motivo (pelo menos 5 caracteres).');
+  let rota; let corpo;
+  if (tipo === 'ajuste') {
+    const direcao = document.querySelector('#fcontaForm input[name="fcontaDirecao"]:checked')?.value === '-' ? -1 : 1;
+    const bucket = document.getElementById('fcontaBucket')?.value === 'cashback' ? 'cashback' : 'livre';
+    corpo = { valorCentavos: direcao * valor, bucket, motivo, idempotencyKey: contaAcao.chave };
+    if (bucket === 'cashback' && direcao > 0) {
+      const dia = document.getElementById('fcontaValidade')?.value || '';
+      if (!/^\d{4}-\d\d-\d\d$/.test(dia) || dia <= todayStr()) return erroAcao('Escolha uma validade futura para o cashback.');
+      corpo.validade = dia + 'T23:59:59-03:00';
+    }
+    rota = 'ajustes';
+  } else {
+    const formaCode = document.getElementById('fcontaForma')?.value || '';
+    if (!formaCode) return erroAcao('Escolha a forma de pagamento.');
+    corpo = { valorCentavos: valor, formaCode, motivo, idempotencyKey: contaAcao.chave };
+    rota = tipo === 'quitacao' ? 'quitar-fiado' : 'creditos';
+  }
+  const botao = document.getElementById('fcontaEnviar');
+  contaAcao.enviando = true;
+  if (botao) { botao.disabled = true; botao.textContent = 'Enviando…'; }
+  erroAcao('');
+  try {
+    const r = await api(`/contas/cliente/${encodeURIComponent(clienteId)}/${rota}`, { method: 'POST', body: corpo });
+    if (clienteId !== fichaClienteAtualId) return;
+    contaAcao = null;
+    fichaContaEstado = { dados: r.conta };
+    if (fichaClienteAba === 'conta') renderFichaClienteAba();
+    showBanner(tipo === 'ajuste' ? 'Ajuste registrado.' : tipo === 'quitacao' ? 'Fiado quitado.' : 'Crédito registrado.', 'ok');
+  } catch (err) {
+    if (!contaAcao) return;
+    contaAcao.enviando = false;
+    if (err.code === 'IDEMPOTENCY_CONFLICT') contaAcao.chave = novaChave();
+    if (botao) { botao.disabled = false; botao.textContent = 'Confirmar'; }
+    erroAcao(err.status === 403 ? 'Sem permissão para esta ação nesta unidade.'
+      : (err.status >= 500 || !err.status) ? 'Não foi possível concluir agora. Os dados continuam no formulário; tente de novo.'
+        : (err.message || 'Não foi possível concluir.'));
+  }
 }
 
 async function carregarFichaClienteConta() {
@@ -441,6 +535,7 @@ export async function openFichaCliente(clienteId, abaInicial = 'resumo') {
   fichaClienteAtualId = clienteId;
   fichaClienteDados = null;
   fichaContaEstado = null;
+  contaAcao = null;
   fichaContaSeq++;
   fichaClienteAba = abaClientePermitida(abaInicial) ? abaInicial : 'resumo';
   const tituloEl = document.getElementById('modalFichaClienteTitulo');
@@ -998,6 +1093,8 @@ export function initFichas(opts = {}) {
     if (!btn || !fichaClienteAtualId) return;
     if (btn.dataset.fichaCl === 'desfazer-mescla') { void desfazerMescla(btn); return; }
     if (btn.dataset.fichaCl === 'conta-retry') { void carregarFichaClienteConta(); return; }
+    if (btn.dataset.fichaCl === 'conta-acao') { abrirAcaoCarteira(btn.dataset.contaAcao); return; }
+    if (btn.dataset.fichaCl === 'conta-cancelar') { fecharAcaoCarteira(); return; }
     if (btn.dataset.fichaCl === 'editar' && podeEditarCliente()) {
       clearModalError('fichaClienteErro');
       fichaClienteAba = 'cadastro';
@@ -1008,7 +1105,10 @@ export function initFichas(opts = {}) {
 
   document.getElementById('fichaClienteCorpo')?.addEventListener('submit', (ev) => {
     if (ev.target && ev.target.id === 'fichaClienteForm') salvarCadastroNaFicha(ev);
+    if (ev.target && ev.target.id === 'fcontaForm') void enviarAcaoCarteira(ev);
   });
+  document.getElementById('fichaClienteCorpo')?.addEventListener('input', aoMudarFormCarteira);
+  document.getElementById('fichaClienteCorpo')?.addEventListener('change', aoMudarFormCarteira);
 
   document.getElementById('fichaClienteTabs')?.addEventListener('click', (ev) => {
     const btn = ev.target.closest('[data-ficha-cl-tab]');

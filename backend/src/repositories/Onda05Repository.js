@@ -353,6 +353,68 @@ async function getProfessionalAccountReadOnly(tx, scope, professionalId) {
   return rows[0] || null;
 }
 
+// ---------- Recebimentos de carteira no caixa (044, D-131) ----------
+// Append-only. A chave de idempotência é única na tabela; o replay é decidido pelo serviço.
+async function findCashReceiptByKey(tx, key) {
+  if (tx.state) return (tx.state.caixa_recebimentos_carteira || []).find(r => r.idempotency_key === key) || null;
+  const { rows } = await tx.client.query('select * from public.caixa_recebimentos_carteira where idempotency_key=$1', [key]);
+  return rows[0] || null;
+}
+
+const COLUNAS_RECEBIMENTO = ['empresa_id', 'unidade_id', 'cliente_id', 'data', 'operation_type', 'forma_code', 'amount_cents',
+  'debt_settled_cents', 'credit_added_cents', 'idempotency_key', 'created_by_user_id', 'reason'];
+
+async function insertCashReceipt(tx, scope, receipt) {
+  const row = { ...receipt, empresa_id: scope.empresa_id, unidade_id: scope.unidade_id };
+  if (tx.state) {
+    assertUnitInMemory(tx, scope);
+    assertExistsInMemory(tx, 'clientes', row.cliente_id, scope.empresa_id, 'CLIENT_NOT_FOUND');
+    // Espelho dos CHECK/FK da 044.
+    const forma = (tx.state.formas_pagamento || []).find(f => sameCompany(f, scope.empresa_id) && f.code === row.forma_code);
+    if (!forma) throw createAppError('PAYMENT_METHOD_INVALID', 'Forma de pagamento não cadastrada nesta empresa.', 422);
+    const amount = BigInt(row.amount_cents); const debt = BigInt(row.debt_settled_cents); const credit = BigInt(row.credit_added_cents);
+    if (amount <= 0n || debt < 0n || credit < 0n || debt + credit !== amount ||
+        (row.operation_type === 'credit_deposit') !== (debt === 0n) || !['credit_deposit', 'debt_settlement'].includes(row.operation_type) ||
+        !row.created_by_user_id || !String(row.reason || '').trim()) {
+      throw createAppError('CASH_RECEIPT_INVALID', 'Recebimento inconsistente.', 422);
+    }
+    const lista = memRows(tx, 'caixa_recebimentos_carteira');
+    if (lista.some(r => r.idempotency_key === row.idempotency_key)) throw createAppError('IDEMPOTENCY_CONFLICT', 'Chave de recebimento já usada.', 409);
+    const linha = { ...row, id: randomUUID(), created_at: tx.now || new Date().toISOString() };
+    lista.push(linha);
+    return { ...linha };
+  }
+  const values = COLUNAS_RECEBIMENTO.map(c => row[c] ?? null);
+  try {
+    const { rows } = await tx.client.query(
+      `insert into public.caixa_recebimentos_carteira (${COLUNAS_RECEBIMENTO.join(', ')})
+       values (${COLUNAS_RECEBIMENTO.map((_, i) => '$' + (i + 1)).join(', ')}) returning *`, values);
+    return rows[0];
+  } catch (err) {
+    if (err && err.code === '23503') throw createAppError('PAYMENT_METHOD_INVALID', 'Forma de pagamento não cadastrada nesta empresa.', 422);
+    if (err && err.code === '23505') throw createAppError('IDEMPOTENCY_CONFLICT', 'Chave de recebimento já usada.', 409);
+    throw err;
+  }
+}
+
+// Leitura pura para o caixa: por empresa, dias [inicio, fim] e, se houver, a unidade em uso.
+async function listCashReceiptsReadOnly(tx, { empresa_id, unidade_id = null }, { inicio, fim }) {
+  if (tx.state) {
+    return (tx.state.caixa_recebimentos_carteira || [])
+      .filter(r => r.empresa_id === empresa_id && (!unidade_id || r.unidade_id === unidade_id) && String(r.data) >= inicio && String(r.data) <= fim)
+      .map(r => ({ ...r, data: String(r.data).slice(0, 10) }));
+  }
+  const { rows } = await tx.client.query(
+    `select id, unidade_id, cliente_id, to_char(data, 'YYYY-MM-DD') as data, operation_type, forma_code,
+            amount_cents::text as amount_cents, debt_settled_cents::text as debt_settled_cents, credit_added_cents::text as credit_added_cents
+       from public.caixa_recebimentos_carteira
+      where empresa_id = $1 and ($2::uuid is null or unidade_id = $2) and data between $3 and $4
+      order by data, created_at, id`,
+    [empresa_id, unidade_id, inicio, fim]
+  );
+  return rows;
+}
+
 // Consolidado da equipe numa consulta só: profissionais ativos da empresa com a conta desta unidade
 // (LEFT JOIN). Quem ainda não tem conta volta com a coluna da conta nula. Sem FOR UPDATE, sem INSERT.
 // O isolamento por unidade vem da conta (unidade_id); profissionais não têm unidade efetiva (F4).
@@ -579,6 +641,9 @@ module.exports = {
   getOrCreateProfessionalAccountForUpdate,
   getProfessionalAccountReadOnly,
   listTeamAccountsReadOnly,
+  findCashReceiptByKey,
+  insertCashReceipt,
+  listCashReceiptsReadOnly,
   emptyProfessionalAccount,
   updateProfessionalAccount,
   findAdvanceByKey,

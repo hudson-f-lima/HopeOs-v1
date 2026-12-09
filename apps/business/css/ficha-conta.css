@@ -63,3 +63,19 @@
 .gequipe-nome{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .gequipe-num{font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right;}
 .gequipe-vale{color:var(--text-secondary);}
+
+/* Ações da carteira na Ficha do Cliente (D-131): botões de 44 px; painel dentro da aba (a Ficha já é um
+   modal). O aviso diz em texto se a ação entra ou não no caixa; erro com role=alert, sem perder o formulário. */
+.fconta-acoes{display:flex;flex-wrap:wrap;gap:8px;}
+.fconta-acao{min-height:var(--tap-min,44px);width:auto;}
+.fconta-form{display:flex;flex-direction:column;gap:10px;padding:12px;border:1px solid var(--border);border-radius:14px;background:var(--bg-surface);}
+.fconta-form .field{margin:0;}
+.fconta-direcao{display:flex;flex-wrap:wrap;gap:8px 16px;margin:0;padding:0;border:0;}
+.fconta-direcao legend{font-size:12px;font-weight:700;color:var(--text-secondary);margin-bottom:4px;}
+.fconta-direcao label{display:flex;align-items:center;gap:6px;min-height:var(--tap-min,44px);color:var(--text-primary);}
+.fconta-aviso{margin:0;padding:8px 10px;border-radius:10px;border:1px solid var(--border);font-size:13px;line-height:1.4;color:var(--text-primary);font-variant-numeric:tabular-nums;}
+.fconta-erro-msg{margin:0;font-size:13px;color:var(--text-primary);border-left:3px solid var(--error);padding-left:8px;}
+.fconta-form-botoes{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;}
+.fconta-form-botoes .btn{min-height:var(--tap-min,44px);width:auto;}
+.fconta-motivo{display:block;margin-top:2px;font-size:12px;color:var(--text-secondary);overflow-wrap:anywhere;}
+.caixa-receb-titulo{margin:10px 0 4px;}

@@ -72,7 +72,9 @@ export function itensLotesCarteira(lots) {
   ).join('');
 }
 
-const TIPO_LANCAMENTO = { topup: 'Crédito', debit: 'Uso do saldo', off_peak_cashback: 'Cashback' };
+const TIPO_LANCAMENTO = { topup: 'Crédito', debit: 'Uso do saldo', off_peak_cashback: 'Cashback',
+  overpayment_credit: 'Troco em crédito', checkout_fiado: 'Fiado', manual_adjust: 'Ajuste',
+  manual_credit_deposit: 'Crédito avulso', debt_settled_manual: 'Quitação de fiado' };
 const BALDE_LANCAMENTO = { cashback_expiring: 'com validade', free_credit_non_expiring: 'sem validade' };
 
 // Conta do cliente em modo leitura (Ficha do Cliente): 3 saldos, lotes a expirar e extrato. Sem ação.
@@ -139,8 +141,10 @@ export function htmlContaClienteLeitura(summary) {
     const valor = Number(e.amount_cents || 0);
     const tipo = TIPO_LANCAMENTO[e.tx_type] || e.tx_type || 'Lançamento';
     const balde = BALDE_LANCAMENTO[e.bucket_type] || e.bucket_type || '';
-    return `<li><span><span class="fconta-data">${escapeHtml(formatBrDate(e.created_at))}</span> · ${escapeHtml(tipo)}${balde ? ` <small>(${escapeHtml(balde)})</small>` : ''}</span>`
-      + `<b class="${valor < 0 ? 'fconta-neg' : ''}">${escapeHtml(centsToBRL(valor))}</b></li>`;
+    // D-131: o motivo do lançamento manual aparece embaixo (texto livre: sempre escapado).
+    const motivo = e.reason ? '<small class="fconta-motivo">' + escapeHtml(e.reason) + '</small>' : '';
+    return `<li><span><span class="fconta-data">${escapeHtml(formatBrDate(e.created_at))}</span> · ${escapeHtml(tipo)}${balde ? ` <small>(${escapeHtml(balde)})</small>` : ''}`
+      + motivo + `</span><b class="${valor < 0 ? 'fconta-neg' : ''}">${escapeHtml(centsToBRL(valor))}</b></li>`;
   }).join('');
   const vazio = !entries.length && !lots.length && !totalAvail && !debt;
   return `
@@ -157,8 +161,60 @@ export function htmlContaClienteLeitura(summary) {
       ${lotes ? `<ul class="fconta-lista">${lotes}</ul>` : '<p class="fconta-vazio">Sem cashback com validade ativa.</p>'}
       <h3 class="fconta-titulo">Extrato desta unidade (mais recentes primeiro)</h3>
       ${extrato ? `<ul class="fconta-lista">${extrato}</ul>` : '<p class="fconta-vazio">Sem lançamentos.</p>'}`}
-      <p class="fconta-nota">Somente leitura. Resgate, troco em crédito e fiado são feitos na Comanda.</p>
+      <p class="fconta-nota">Resgate, troco em crédito e fiado de atendimento são feitos na Comanda.</p>
     </section>`;
+}
+
+// Ações da carteira na Ficha do Cliente (D-131). Cada botão aparece só para quem pode: recepção/gestão
+// (comanda:fechar total) recebem crédito avulso e quitação; só a gestão (comissoes:pagar) ajusta.
+export function htmlAcoesCarteira(summary, { podeReceber = false, podeAjustar = false } = {}) {
+  const { debt } = valoresCarteira(summary);
+  const botoes = [];
+  if (podeReceber) botoes.push('<button type="button" class="btn btn-secondary fconta-acao" data-ficha-cl="conta-acao" data-conta-acao="credito">+ Crédito avulso</button>');
+  if (podeReceber && debt > 0) botoes.push('<button type="button" class="btn btn-secondary fconta-acao" data-ficha-cl="conta-acao" data-conta-acao="quitacao">Quitar fiado</button>');
+  if (podeAjustar) botoes.push('<button type="button" class="btn btn-secondary fconta-acao" data-ficha-cl="conta-acao" data-conta-acao="ajuste">Ajuste / Estorno</button>');
+  if (!botoes.length) return '';
+  return '<div class="fconta-acoes" role="group" aria-label="Ações da carteira">' + botoes.join('') + '</div><div id="fcontaPainel"></div>';
+}
+
+// Formulário de uma ação (painel dentro da aba; a Ficha já é um modal). O texto do aviso diz se mexe no caixa.
+export function htmlFormCarteira(tipo, summary, formas = []) {
+  const { debt } = valoresCarteira(summary);
+  const titulo = { credito: 'Crédito avulso', quitacao: 'Quitar fiado', ajuste: 'Ajuste / Estorno' }[tipo];
+  const opcoesForma = formas.map(f => '<option value="' + escapeHtml(f.code) + '">' + escapeHtml(f.label || f.code) + '</option>').join('');
+  const valor = '<div class="field"><label for="fcontaValor">Valor (R$)</label><input id="fcontaValor" class="input-light" ' + maskAttrs('currency', 0) + ' /></div>';
+  const forma = '<div class="field"><label for="fcontaForma">Forma de pagamento</label><select id="fcontaForma">' + opcoesForma + '</select></div>';
+  const motivo = '<div class="field"><label for="fcontaMotivo">Motivo (obrigatório)</label><input id="fcontaMotivo" type="text" maxlength="300" autocomplete="off" /></div>';
+  let corpo;
+  if (tipo === 'ajuste') {
+    corpo = '<fieldset class="fconta-direcao"><legend>Direção</legend>'
+      + '<label><input type="radio" name="fcontaDirecao" value="+" checked> + Crédito</label>'
+      + '<label><input type="radio" name="fcontaDirecao" value="-"> − Débito</label></fieldset>'
+      + valor
+      + '<div class="field"><label for="fcontaBucket">Tipo</label><select id="fcontaBucket"><option value="livre">Crédito livre</option><option value="cashback">Cashback com validade</option></select></div>'
+      + '<div class="field hidden" id="fcontaValidadeWrap"><label for="fcontaValidade">Validade do cashback</label><input id="fcontaValidade" type="date" /></div>'
+      + motivo
+      + '<p class="fconta-aviso" role="note">Ajuste compensatório auditado — não movimenta o caixa do dia.</p>';
+  } else {
+    corpo = valor + forma + motivo
+      + (tipo === 'quitacao'
+        ? '<p class="fconta-aviso" role="status" id="fcontaPrevia">Fiado em aberto: ' + escapeHtml(centsToBRL(debt)) + '. Informe o valor recebido.</p>'
+        : '<p class="fconta-aviso" role="note">Entra como crédito livre nesta unidade e no caixa do dia.</p>');
+  }
+  return '<form class="fconta-form" id="fcontaForm" data-conta-tipo="' + escapeHtml(tipo) + '" novalidate>'
+    + '<h3 class="fconta-titulo">' + escapeHtml(titulo) + '</h3>' + corpo
+    + '<p class="fconta-erro-msg hidden" id="fcontaErro" role="alert"></p>'
+    + '<div class="fconta-form-botoes"><button type="button" class="btn btn-secondary" data-ficha-cl="conta-cancelar">Cancelar</button>'
+    + '<button type="submit" class="btn btn-primary" id="fcontaEnviar">Confirmar</button></div></form>';
+}
+
+// Prévia da compensação cruzada (o servidor é quem decide; isto só antecipa a mesma conta).
+export function textoPreviaQuitacao(debtCentavos, valorCentavos) {
+  if (!valorCentavos || valorCentavos <= 0) return 'Fiado em aberto: ' + centsToBRL(debtCentavos) + '. Informe o valor recebido.';
+  const quita = Math.min(debtCentavos, valorCentavos);
+  const credito = valorCentavos - quita;
+  return 'Abate ' + centsToBRL(quita) + ' do fiado' + (credito > 0 ? ' e adiciona ' + centsToBRL(credito) + ' em crédito livre nesta unidade' : '')
+    + ' — entra no caixa do dia.';
 }
 
 function renderWalletBox(summary, erroMsg = '') {

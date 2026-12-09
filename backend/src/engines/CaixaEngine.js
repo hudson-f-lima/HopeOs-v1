@@ -97,16 +97,44 @@ function buildFechamentoCaixa({ data, comandos = [], pagamentos = [], movimentos
   };
 }
 
+// Recebimentos de carteira fora da comanda (D-131, migration 044): crédito avulso e quitação de fiado.
+// Não são venda: ficam fora de totalBruto/porForma/cota-parte e aparecem numa seção própria, por forma.
+// O que entra em dinheiro vai para a gaveta (esperado); as demais formas só se somam no total recebido.
+function resumoRecebimentosCarteira(recebimentos, data, formasPagamento = []) {
+  const doDia = recebimentos.filter(r => String(r.data).slice(0, 10) === data);
+  const labels = new Map(formasPagamento.map(f => [f.code, f.label]));
+  const porForma = new Map();
+  let quitado = 0; let credito = 0;
+  for (const r of doDia) {
+    const valor = roundCents(Number(r.amount_cents));
+    const g = porForma.get(r.forma_code) || { formaCode: r.forma_code, label: labels.get(r.forma_code) || r.forma_code, quantidade: 0, valorCentavos: 0 };
+    g.quantidade += 1; g.valorCentavos += valor;
+    porForma.set(r.forma_code, g);
+    quitado += roundCents(Number(r.debt_settled_cents || 0));
+    credito += roundCents(Number(r.credit_added_cents || 0));
+  }
+  const lista = [...porForma.values()].sort((a, b) => b.valorCentavos - a.valorCentavos || String(a.formaCode).localeCompare(String(b.formaCode)));
+  return {
+    quantidade: doDia.length,
+    totalCentavos: lista.reduce((s, g) => s + g.valorCentavos, 0),
+    quitacaoFiadoCentavos: quitado,
+    creditoAvulsoCentavos: credito,
+    dinheiroCentavos: (porForma.get(FORMA_DINHEIRO) || { valorCentavos: 0 }).valorCentavos,
+    porForma: lista
+  };
+}
+
 // Gaveta do dia com fundo de troco, suprimentos e sangrias (D-017, migration 010).
 // Recebe o resultado de buildFechamentoCaixa (sem contado) e devolve o esperado real:
-// fundo + vendas em dinheiro − estornos em dinheiro + suprimentos − sangrias.
-function aplicarAjustesCaixa(fechamento, { ajustes = [], fundoTrocoCentavos = 0, contadoDinheiroCentavos } = {}) {
+// fundo + vendas em dinheiro − estornos em dinheiro + suprimentos − sangrias + recebimentos de carteira em dinheiro.
+function aplicarAjustesCaixa(fechamento, { ajustes = [], fundoTrocoCentavos = 0, contadoDinheiroCentavos, recebimentos = [], formasPagamento = [] } = {}) {
   const doDia = ajustes.filter(a => String(a.data) === fechamento.data);
   const soma = tipo => doDia.filter(a => a.tipo === tipo).reduce((s, a) => s + roundCents(a.valor_centavos), 0);
   const sangrias = soma('sangria');
   const suprimentos = soma('suprimento');
   const vendas = fechamento.dinheiro.esperadoCentavos;
-  const esperado = fundoTrocoCentavos + vendas + suprimentos - sangrias;
+  const recebimentosCarteira = resumoRecebimentosCarteira(recebimentos, fechamento.data, formasPagamento);
+  const esperado = fundoTrocoCentavos + vendas + suprimentos - sangrias + recebimentosCarteira.dinheiroCentavos;
   const dinheiro = { formaCode: FORMA_DINHEIRO, vendasCentavos: vendas, esperadoCentavos: esperado };
   if (contadoDinheiroCentavos !== undefined && contadoDinheiroCentavos !== null) {
     dinheiro.contadoCentavos = contadoDinheiroCentavos;
@@ -120,6 +148,7 @@ function aplicarAjustesCaixa(fechamento, { ajustes = [], fundoTrocoCentavos = 0,
       suprimentosCentavos: suprimentos,
       itens: doDia.map(a => ({ id: a.id, tipo: a.tipo, valorCentavos: roundCents(a.valor_centavos), motivo: a.motivo, criadoEm: a.created_at || null, autorId: a.actor_id || null })).sort((a, b) => String(a.criadoEm).localeCompare(String(b.criadoEm)))
     },
+    recebimentosCarteira,
     dinheiro
   };
 }
@@ -128,8 +157,8 @@ function aplicarAjustesCaixa(fechamento, { ajustes = [], fundoTrocoCentavos = 0,
 // (buildFechamentoCaixa + aplicarAjustesCaixa); o período soma os dias. Fechar continua sendo de um dia.
 // `fechamentos` = caixa_fechamentos do período; vale o mais recente de cada dia, e ele fica
 // "desatualizado" se houve movimento depois (mesma regra de GET /caixa/fechamento).
-function resumoCaixaPeriodo({ inicio, fim, comandos = [], pagamentos = [], movimentos = [], formasPagamento = [], ajustes = [], fechamentos = [] }) {
-  const datas = new Set([...comandos, ...movimentos, ...ajustes, ...fechamentos].map(x => String(x.data).slice(0, 10)).filter(d => d >= inicio && d <= fim));
+function resumoCaixaPeriodo({ inicio, fim, comandos = [], pagamentos = [], movimentos = [], formasPagamento = [], ajustes = [], fechamentos = [], recebimentos = [] }) {
+  const datas = new Set([...comandos, ...movimentos, ...ajustes, ...fechamentos, ...recebimentos].map(x => String(x.data).slice(0, 10)).filter(d => d >= inicio && d <= fim));
   const ultimoDoDia = new Map();
   for (const f of fechamentos) {
     const d = String(f.data).slice(0, 10);
@@ -141,13 +170,13 @@ function resumoCaixaPeriodo({ inicio, fim, comandos = [], pagamentos = [], movim
     const u = ultimoDoDia.get(data);
     let fechamento = null;
     if (u) {
-      const agora = aplicarAjustesCaixa(base, { ajustes, fundoTrocoCentavos: u.fundo_troco_centavos || 0 });
+      const agora = aplicarAjustesCaixa(base, { ajustes, fundoTrocoCentavos: u.fundo_troco_centavos || 0, recebimentos, formasPagamento });
       fechamento = {
         diferencaCentavos: u.diferenca_centavos,
         desatualizado: agora.dinheiro.esperadoCentavos !== u.esperado_dinheiro_centavos || base.totalBrutoCentavos !== u.total_bruto_centavos
       };
     }
-    const comAjustes = aplicarAjustesCaixa(base, { ajustes });
+    const comAjustes = aplicarAjustesCaixa(base, { ajustes, recebimentos, formasPagamento });
     return {
       data,
       quantidadeComandas: base.quantidadeComandas,
@@ -157,6 +186,7 @@ function resumoCaixaPeriodo({ inicio, fim, comandos = [], pagamentos = [], movim
       saldoDoDiaCentavos: base.saldoDoDiaCentavos,
       sangriasCentavos: comAjustes.ajustes.sangriasCentavos,
       suprimentosCentavos: comAjustes.ajustes.suprimentosCentavos,
+      recebimentosCarteiraCentavos: comAjustes.recebimentosCarteira.totalCentavos,
       ledgerConsistente: base.ledger.consistente,
       porForma: base.porForma,
       gorjetaBrutaCentavos: base.gorjetas.brutaCentavos,
@@ -184,6 +214,7 @@ function resumoCaixaPeriodo({ inicio, fim, comandos = [], pagamentos = [], movim
       saldoCentavos: soma('saldoDoDiaCentavos'),
       sangriasCentavos: soma('sangriasCentavos'),
       suprimentosCentavos: soma('suprimentosCentavos'),
+      recebimentosCarteiraCentavos: soma('recebimentosCarteiraCentavos'),
       porForma: [...formas.values()].map(g => ({ ...g, liquidoEsperadoCentavos: g.valorCentavos - g.taxaCentavos }))
         .sort((a, b) => b.valorCentavos - a.valorCentavos || String(a.formaCode).localeCompare(String(b.formaCode))),
       diasComVenda: comVenda.length,
@@ -195,4 +226,4 @@ function resumoCaixaPeriodo({ inicio, fim, comandos = [], pagamentos = [], movim
   };
 }
 
-module.exports = { buildFechamentoCaixa, aplicarAjustesCaixa, resumoCaixaPeriodo, FORMA_DINHEIRO };
+module.exports = { buildFechamentoCaixa, aplicarAjustesCaixa, resumoCaixaPeriodo, resumoRecebimentosCarteira, FORMA_DINHEIRO };
