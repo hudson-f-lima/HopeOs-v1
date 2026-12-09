@@ -76,6 +76,31 @@ const TIPO_LANCAMENTO = { topup: 'Crédito', debit: 'Uso do saldo', off_peak_cas
 const BALDE_LANCAMENTO = { cashback_expiring: 'com validade', free_credit_non_expiring: 'sem validade' };
 
 // Conta do cliente em modo leitura (Ficha do Cliente): 3 saldos, lotes a expirar e extrato. Sem ação.
+// Consolidado da equipe em Ganhos (Onda 07A, PR 4a): somente leitura, da unidade em uso. Cada linha é um
+// botão (>= 44 px) que escolhe o colaborador; a linha escolhida fica marcada (aria-pressed), não só pela cor.
+export function htmlConsolidadoEquipe(dados, selecionadoId) {
+  const lista = (dados && dados.colaboradores) || [];
+  const t = (dados && dados.totais) || {};
+  const brl = v => escapeHtml(centsToBRL(Number(v || 0)));
+  const total = (rotulo, valor) => '<div class="gequipe-total"><span>' + escapeHtml(rotulo) + '</span><b>' + brl(valor) + '</b></div>';
+  const linhas = lista.map(c => {
+    const ativo = c.profissional_id === selecionadoId;
+    return '<li><button type="button" class="gequipe-linha' + (ativo ? ' gequipe-ativa' : '') + '" data-gequipe-prof="' + escapeHtml(c.profissional_id)
+      + '" aria-pressed="' + (ativo ? 'true' : 'false') + '" aria-label="' + escapeHtml((c.nome || 'Profissional') + ': disponível ' + centsToBRL(Number(c.disponivel_centavos || 0))
+        + ', vales em aberto ' + centsToBRL(Number(c.vales_aberto_centavos || 0))) + '">'
+      + '<span class="gequipe-nome">' + escapeHtml(c.nome || 'Profissional') + '</span>'
+      + '<span class="gequipe-num">' + brl(c.disponivel_centavos) + '</span>'
+      + '<span class="gequipe-num gequipe-vale">' + brl(c.vales_aberto_centavos) + '</span>'
+      + '</button></li>';
+  }).join('');
+  return '<div class="gequipe-topo"><h3 class="gequipe-titulo">Consolidado da equipe</h3><span class="fconta-badge">Desta unidade</span></div>'
+    + '<div class="gequipe-totais">' + total('A pagar (líquido)', t.total_liquido_centavos) + total('Vales em aberto', t.total_vales_aberto_centavos) + '</div>'
+    + (lista.length
+      ? '<div class="gequipe-cab" aria-hidden="true"><span>Profissional</span><span>Disponível</span><span>Vales</span></div><ul class="gequipe-lista">' + linhas + '</ul>'
+      : '<p class="fconta-vazio">Nenhum profissional ativo nesta empresa.</p>')
+    + '<p class="fconta-nota">Toque num nome para ver os ganhos. O vale já sai do disponível quando é lançado.</p>';
+}
+
 // Conta do colaborador na Ficha (Onda 07A, PR 2): somente leitura, da unidade da sessão. Vale e fechamento
 // continuam em Ganhos, que é para onde o atalho leva.
 export function htmlContaColaboradorLeitura(summary, nome) {

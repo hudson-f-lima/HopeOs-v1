@@ -11,6 +11,7 @@ import { atualizarDesempenho } from './desempenho.js';
 import { carregarEquipe, initEquipe } from './metasEquipe.js';
 import { createHopeDateCalendar, MONTH_PRESETS } from './components/dateCalendar.js';
 import { htmlGanhosLinhas } from './ganhosLinhas.js';
+import { htmlConsolidadoEquipe } from './contasOnda05.js';
 
 const el = id => document.getElementById(id);
 const fmtData = d => { const [, m, dd] = String(d).split('-'); return `${dd}/${m}`; };
@@ -144,6 +145,41 @@ export function abrirMetas() {
 let seletorMes = null;
 let profissionalPendente = null;
 
+// Consolidado da equipe (Onda 07A, PR 4a): GET /contas/equipe ao abrir Ganhos, só para quem paga comissão.
+// Estados: carregando, vazio, erro com "Tentar de novo"; 403 esconde o bloco sem aviso.
+let consolidado = null;
+let consolidadoSeq = 0;
+function podeVerConsolidado() { return sessionPode('comissoes:pagar') && podeVerMetasGanhos(true); }
+function renderConsolidado() {
+  const box = el('ganhosEquipeConsolidado');
+  if (!box) return;
+  const e = consolidado;
+  if (!e || e.oculto) { box.classList.add('hidden'); box.innerHTML = ''; return; }
+  box.classList.remove('hidden');
+  if (e.carregando) { box.innerHTML = '<p class="fconta-estado" role="status" aria-busy="true">Carregando o consolidado da equipe…</p>'; return; }
+  if (e.erro) {
+    box.innerHTML = '<div class="fconta-estado fconta-erro" role="alert"><p>' + escapeHtml(e.erro) + '</p>'
+      + '<button type="button" class="btn btn-secondary fconta-retry" data-gequipe-retry>Tentar de novo</button></div>';
+    return;
+  }
+  box.innerHTML = htmlConsolidadoEquipe(e.dados, el('ganhosProfissional').value || null);
+}
+async function carregarConsolidado() {
+  if (!podeVerConsolidado()) { consolidado = { oculto: true }; renderConsolidado(); return; }
+  const seq = ++consolidadoSeq;
+  consolidado = { carregando: true };
+  renderConsolidado();
+  try {
+    const dados = await api('/contas/equipe');
+    if (seq !== consolidadoSeq) return;
+    consolidado = { dados };
+  } catch (err) {
+    if (seq !== consolidadoSeq) return;
+    consolidado = err.status === 403 ? { oculto: true } : { erro: err.message || 'Não foi possível carregar o consolidado da equipe.' };
+  }
+  renderConsolidado();
+}
+
 // Atalho da Ficha do Colaborador: abre Ganhos já com a pessoa escolhida (quem vê a equipe toda).
 export function abrirGanhosDoProfissional(profissionalId) {
   profissionalPendente = profissionalId || null;
@@ -162,6 +198,7 @@ function abrir() {
     select.value = profs.some(p => p.id === atual) ? atual : '';
   }
   profissionalPendente = null;
+  carregarConsolidado();
   atualizarGanhos();
 }
 
@@ -192,7 +229,18 @@ export function initGanhos() {
     mode: 'month', presets: MONTH_PRESETS, today: todayStr, maxDate: todayStr, label: 'Mês dos ganhos',
     onSelect: s => { el('ganhosMes').value = s.month; el('ganhosMes').dispatchEvent(new Event('change')); }
   });
-  el('ganhosProfissional').addEventListener('change', atualizarGanhos);
+  el('ganhosProfissional').addEventListener('change', () => { renderConsolidado(); atualizarGanhos(); });
+  el('ganhosEquipeConsolidado')?.addEventListener('click', ev => {
+    if (ev.target.closest('[data-gequipe-retry]')) return carregarConsolidado();
+    const linha = ev.target.closest('[data-gequipe-prof]');
+    if (!linha) return;
+    const select = el('ganhosProfissional');
+    if (![...select.options].some(o => o.value === linha.dataset.gequipeProf)) return;
+    select.value = linha.dataset.gequipeProf;
+    renderConsolidado();
+    atualizarGanhos();
+    el('ganhosResultado')?.scrollIntoView({ block: 'nearest' });
+  });
   initMetas();
   el('ganhosPagarForm').addEventListener('submit', ev => { ev.preventDefault(); registrarPagamento(); });
   el('ganhosSaldo').addEventListener('click', ev => {

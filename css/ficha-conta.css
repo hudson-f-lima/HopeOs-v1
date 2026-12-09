@@ -41,3 +41,25 @@
 #fichaProfTabs::-webkit-scrollbar{display:none;}
 #fichaProfTabs .ficha-tab{flex:1 0 auto;}
 #fichaProfTabs .ficha-tab.hidden{display:none;}
+
+/* Consolidado da equipe em Ganhos (Onda 07A, PR 4a). Superfície neutra, valores em tabular-nums, linha
+   inteira como alvo de 44 px; a linha escolhida tem borda e aria-pressed (não só cor). */
+.gequipe{display:flex;flex-direction:column;gap:10px;margin:8px 0 12px;padding:12px;border:1px solid var(--border);border-radius:14px;background:var(--bg-surface);}
+.gequipe-topo{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;}
+.gequipe-titulo{margin:0;font-size:14px;font-weight:700;color:var(--text-primary);}
+.gequipe-totais{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}
+.gequipe-total{display:grid;gap:2px;padding:8px 10px;border:1px solid var(--border);border-radius:12px;}
+.gequipe-total span{font-size:12px;font-weight:700;color:var(--text-secondary);}
+.gequipe-total b{font-size:17px;font-weight:800;color:var(--text-primary);font-variant-numeric:tabular-nums;}
+.gequipe-cab,.gequipe-linha{display:grid;grid-template-columns:minmax(0,1fr) 7.5em 6.5em;gap:8px;align-items:center;}
+.gequipe-cab{padding:0 10px;font-size:12px;font-weight:700;color:var(--text-secondary);}
+.gequipe-cab span:not(:first-child){text-align:right;}
+.gequipe-lista{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;}
+.gequipe-linha{width:100%;min-height:var(--tap-min,44px);padding:8px 10px;border:1px solid transparent;border-radius:10px;background:transparent;
+  color:var(--text-primary);font:inherit;font-size:14px;text-align:left;cursor:pointer;}
+.gequipe-linha:hover{border-color:var(--border);}
+.gequipe-linha:focus-visible{outline:2px solid var(--primary);outline-offset:2px;}
+.gequipe-ativa{border-color:var(--primary);box-shadow:inset 3px 0 0 var(--primary);font-weight:700;}
+.gequipe-nome{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.gequipe-num{font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right;}
+.gequipe-vale{color:var(--text-secondary);}

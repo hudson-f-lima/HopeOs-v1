@@ -457,6 +457,17 @@ router.get('/contas/colaborador/:profissionalId', authorize('ganhos:ver'), async
   } catch (err) { next(err); }
 });
 
+// Consolidado da equipe na unidade em uso (Onda 07A, PR 4a): somente leitura, uma consulta, sem trava.
+// Gestão (comissoes:pagar); o profissional comum recebe 403 do authorize.
+router.get('/contas/equipe', authorize('comissoes:pagar'), async (req, res, next) => {
+  try {
+    queryPermitida(req, []);
+    const scope = resolverEscopoUnidade(req);
+    const data = await getOnda05(req).professionalAccount.getTeamSummary(scope);
+    res.set('Cache-Control', 'no-store').json({ ok: true, data });
+  } catch (err) { next(err); }
+});
+
 router.post('/contas/colaborador/:profissionalId/vales', authorize('comissoes:pagar'), async (req, res, next) => {
   try {
     const scope = resolverEscopoUnidade(req);
