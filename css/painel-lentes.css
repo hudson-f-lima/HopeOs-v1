@@ -1,0 +1,17 @@
+/* P1 (M28): lentes do Painel sobre o Bento (painelBento.js). Só a barra e o filtro: cartões, folhas e
+   tokens de cor continuam os do app.css. Sem transparência ou vidro sobre dados financeiros. */
+.bento-lentes{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 8px;max-width:100%}
+.bento-lente{
+  min-height:48px;min-width:48px;padding:0 18px;border-radius:24px;
+  border:1px solid var(--border);background:var(--surface);color:var(--on-surface);
+  font:inherit;font-weight:600;line-height:1.2;cursor:pointer;touch-action:manipulation;
+}
+.bento-lente[aria-selected="true"]{background:var(--primary);border-color:var(--primary);color:var(--on-primary)}
+.bento-lente[hidden]{display:none}
+.bento-lente:focus-visible{outline:3px solid var(--primary);outline-offset:2px}
+.bento-lente[aria-selected="true"]:focus-visible{outline-color:var(--on-surface)}
+.bento-lente-vazia{margin:8px 0;color:var(--text-secondary)}
+/* Filtro da lente: classe própria, independente da regra de acesso (`hidden`) e das preferências (`bento-oculto`). */
+.fora-da-lente{display:none !important}
+#painelBento .bento-valor,#painelDecisaoRendimento{font-variant-numeric:tabular-nums}
+@media (prefers-reduced-motion:no-preference){.bento-lente{transition:background-color .15s ease,color .15s ease}}

@@ -31,7 +31,8 @@ export const flowGateTests = Object.freeze([
   'onda07a-pr5-cockpit-alertas-gate.test.js',
   'agenda-unidade-isolation-gate.test.js',
   'p0-agenda-context-gate.test.js',
-  'perf-pwa-waterfall-gate.test.js'
+  'perf-pwa-waterfall-gate.test.js',
+  'painel-lentes-m28-gate.test.js'
 ]);
 
 export function offlineEnv(input) {

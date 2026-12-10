@@ -23,6 +23,65 @@ const CARTAO_DA_FOLHA = {
 };
 const FOLHAS = Object.keys(CARTAO_DA_FOLHA);
 
+// P1 (M28): lentes do Painel. Só filtram o que aparece (classe própria, sem tocar na `hidden` da regra de
+// acesso nem na de preferências). "Precisa de você" está em todas: alerta ativo nunca some por lente.
+// Nenhum número é calculado aqui; o rendimento por hora (M13/M24) segue vindo de decisaoRendimento.js.
+const SEMPRE_VISIVEL = 'bentoPrecisa';
+export const LENTES = Object.freeze({
+  hoje: Object.freeze(['bentoPrecisa', 'bentoDinheiro', 'bentoCaixa', 'bentoAgenda', 'bentoComandas']),
+  financeiro: Object.freeze(['bentoPrecisa', 'bentoDinheiro', 'bentoCaixa', 'bentoEquipe', 'bentoSimulador', 'painelDecisaoRendimento']),
+  'equipe-clientes': Object.freeze(['bentoPrecisa', 'bentoClientes', 'bentoEquipe', 'bentoAgenda'])
+});
+const FORA = 'fora-da-lente';
+const CHAVE_LENTE = 'hope.painel.lente';
+const ALVOS_LENTE = ['painelDecisaoRendimento', ...Object.values(CARTAO_DA_FOLHA)];
+let lenteAtual = 'hoje';
+
+const lentePermitida = nome => Object.hasOwn(LENTES, nome) && (nome !== 'financeiro' || sessionPode('painel:financeiro'));
+export const lenteAtiva = () => lenteAtual;
+const abas = () => [...document.querySelectorAll('#painelLentes [role="tab"]')];
+
+export function aplicarLente(nome = lenteAtual, { focar = false } = {}) {
+  if (!lentePermitida(nome)) nome = 'hoje'; // perdeu a permissão (ou valor estranho guardado): volta para Hoje
+  lenteAtual = nome;
+  for (const aba of abas()) {
+    const pode = lentePermitida(aba.dataset.lente);
+    const ativa = aba.dataset.lente === nome;
+    aba.hidden = !pode;
+    aba.setAttribute('aria-selected', String(ativa));
+    aba.tabIndex = ativa ? 0 : -1;
+    if (ativa) {
+      el('painelBento')?.setAttribute('aria-labelledby', aba.id);
+      if (focar) aba.focus();
+    }
+  }
+  const dentro = new Set(LENTES[nome]);
+  for (const id of ALVOS_LENTE) el(id)?.classList.toggle(FORA, id !== SEMPRE_VISIVEL && !dentro.has(id));
+  const algum = [...(el('painelBento')?.querySelectorAll('.bento-card') || [])]
+    .some(c => !['hidden', FORA, 'bento-oculto'].some(k => c.classList.contains(k))); // bento-oculto: preferência (D-109)
+  const vazia = el('painelLenteVazia');
+  if (vazia) vazia.hidden = algum;
+  try { localStorage.setItem(CHAVE_LENTE, nome); } catch { /* sem armazenamento: vale só nesta tela */ }
+  return nome;
+}
+
+// Teclado do tablist: setas, Home e End entre as lentes disponíveis (ativação automática).
+function teclaDaLente(ev) {
+  const disponiveis = abas().filter(a => !a.hidden);
+  const i = disponiveis.indexOf(document.activeElement);
+  if (i < 0) return;
+  const destino = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: disponiveis.length - 1 }[ev.key];
+  if (destino === undefined) return;
+  ev.preventDefault();
+  const n = disponiveis.length;
+  aplicarLente(disponiveis[(destino + n) % n].dataset.lente, { focar: true });
+}
+
+function lenteDoCartao(id) {
+  if (LENTES[lenteAtual].includes(id)) return lenteAtual;
+  return Object.keys(LENTES).find(n => lentePermitida(n) && LENTES[n].includes(id)) || null;
+}
+
 // Dados já carregados por outras partes do Painel.
 let cockpit;              // undefined = ainda não veio; null = falhou
 let cockpitErro = '';
@@ -42,6 +101,7 @@ export function abrirFolha(id, { foco } = {}) {
   const folha = el(id);
   const cartao = el(CARTAO_DA_FOLHA[id]);
   if (!folha || !cartao || cartao.classList.contains('hidden')) return false; // papel sem acesso
+  if (cartao.classList.contains(FORA)) { const l = lenteDoCartao(cartao.id); if (l) aplicarLente(l); } // atalho para um cartão de outra lente
   if (!algumaAberta()) {
     const ativo = document.activeElement;
     retorno = ativo && ativo.classList && ativo.classList.contains('bento-card') && !ativo.classList.contains('hidden') ? ativo : cartao;
@@ -81,6 +141,7 @@ export function atualizarCartoes() {
     if (!pode && folhaAberta(folha)) fecharFolhas();
   }
   aplicarPreferencias(); // P6 (D-109): ordem e cartões escondidos desta pessoa neste aparelho
+  aplicarLente();
   renderFaces();
 }
 
@@ -224,6 +285,16 @@ function prenderFoco(ev) {
 export function initPainelBento() {
   const grade = el('painelBento');
   if (!grade) return;
+  let guardada = null;
+  try { guardada = localStorage.getItem(CHAVE_LENTE); } catch { /* sem armazenamento */ }
+  if (guardada && Object.hasOwn(LENTES, guardada)) lenteAtual = guardada;
+  const barra = el('painelLentes');
+  barra?.addEventListener('click', ev => {
+    const aba = ev.target.closest('[role="tab"][data-lente]');
+    if (aba && !aba.hidden) aplicarLente(aba.dataset.lente, { focar: true });
+  });
+  barra?.addEventListener('keydown', teclaDaLente);
+  aplicarLente();
   grade.addEventListener('click', ev => {
     const cartao = ev.target.closest('.bento-card[data-folha]');
     if (cartao) abrirFolha(cartao.dataset.folha);

@@ -313,6 +313,8 @@ test('agendar.html + service-worker.js: skeleton CSP-safe sem inline e SW v1-140
   assert.equal(/fonts\.googleapis\.com|fonts\.gstatic\.com/i.test(agendarHtml), false, 'sem Google Fonts em agendar.html');
 
   const swSrc = fs.readFileSync(path.join(ROOT, 'apps/business/service-worker.js'), 'utf8');
-  assert.match(swSrc, /CACHE_NAME\s*=\s*'hope-os-shell-v1-140-/);
+  // v1-140 ou posterior: versões seguintes (ex.: P1, v1-141) mantêm o runtime-config.js no shell.
+  const versaoSw = Number((swSrc.match(/CACHE_NAME\s*=\s*'hope-os-shell-v1-(\d+)-/) || [])[1]);
+  assert.ok(versaoSw >= 140, `CACHE_NAME v1-${versaoSw} deve ser >= v1-140`);
   assert.match(swSrc, /'\.\/js\/runtime-config\.js'/);
 });
