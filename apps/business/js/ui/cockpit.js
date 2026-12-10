@@ -11,7 +11,7 @@ import {
   atualizandoOcupacao, detalheOcupacao, minutosTxt, notaEscalaHistorica, ocupacaoPctTxt, resumoOcupacao, temOcupacaoRealizada
 } from './ocupacao.js';
 import { abrirFolha, fecharFolhas } from './painelBento.js';
-import { openFichaCliente } from './fichas.js';
+import { abrirFicha } from './cadastros.js';
 import { abrirGanhosDoProfissional } from './ganhos.js';
 import { mesAtual, mesDoPainel } from './painelPeriodo.js';
 
@@ -296,7 +296,7 @@ async function atualizarAlertasFinanceiros() {
 function abrirDestinoFinanceiro(ev) {
   if (ev.target.closest('[data-ckf-retry]')) { void atualizarAlertasFinanceiros(); return; }
   const cliente = ev.target.closest('[data-ckf-cliente]');
-  if (cliente) { void openFichaCliente(cliente.dataset.ckfCliente, 'conta'); return; }
+  if (cliente) { const id = cliente.dataset.ckfCliente; void abrirFicha(m => m.openFichaCliente(id, 'conta')); return; }
   const prof = ev.target.closest('[data-ckf-prof]');
   if (prof) { fecharFolhas({ devolverFoco: false }); abrirGanhosDoProfissional(prof.dataset.ckfProf); }
 }

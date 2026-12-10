@@ -89,3 +89,24 @@ function renderToast(toastObj, container) {
     }, toastObj.duration);
   }
 }
+
+// Tela sob demanda (Onda 2 de desempenho): carregar() traz o módulo da tela com import(). Passando de
+// 150 ms, avisa que está carregando; sem rede, explica e oferece tentar de novo. Erro de dentro de
+// abrir() segue para quem chamou, como antes.
+export async function abrirSobDemanda(carregar, abrir) {
+  const aviso = setTimeout(() => showToast({ type: 'info', message: 'Carregando…', duration: 2000 }), 150);
+  let modulo;
+  try {
+    modulo = await carregar();
+  } catch (_) {
+    showToast({
+      type: 'error',
+      message: 'Não foi possível abrir agora. Verifique a conexão.',
+      action: { label: 'Tentar de novo', onClick: () => { abrirSobDemanda(carregar, abrir); } }
+    });
+    return undefined;
+  } finally {
+    clearTimeout(aviso);
+  }
+  return abrir(modulo);
+}

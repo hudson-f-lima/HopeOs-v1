@@ -1,7 +1,7 @@
 import { api, getListaEspera, createListaEspera, updateListaEspera } from '../api.js';
 import { state, stateBus, sessionRoleIn, sessionPode } from '../state.js';
 import { readCents, readNumber, setMasked, resetMasked, maskAttrs } from '../components/number-mask.js';
-import { initFichas, openFichaCliente, openFichaProfissional } from './fichas.js';
+import { abrirSobDemanda } from './toast.js';
 import {
   centsToBRL,
   escapeHtml,
@@ -258,7 +258,7 @@ async function submitProfissionalForm() {
   );
   if (data) closeModal('modalProfissional');
   // Cadastro novo continua na ficha unificada: sem serviço vinculado o colaborador não aparece na agenda.
-  if (data && !id && data.id) openFichaProfissional(data.id, 'servicos');
+  if (data && !id && data.id) abrirFicha(m => m.openFichaProfissional(data.id, 'servicos'));
 }
 
 /* ---------- Vínculos & Overrides ---------- */
@@ -706,6 +706,22 @@ async function updateListaEsperaStatus(id, status) {
   }
 }
 
+// Fichas (60 KB) sob demanda (Onda 2): o módulo desce na primeira ficha aberta, daqui ou do Painel, e
+// recebe sempre os mesmos callbacks das listas de Cadastros.
+async function carregarFichas() {
+  const fichas = await import('./fichas.js');
+  fichas.initFichas({
+    atualizarClientes: renderClientesList,
+    editarVinculos: openVinculosModal,
+    atualizarProfissionais: renderProfissionaisList
+  });
+  return fichas;
+}
+
+export function abrirFicha(abrir) {
+  return abrirSobDemanda(carregarFichas, abrir);
+}
+
 export function initCadastros() {
   /* Clientes */
   document.getElementById('chkClientesInativos').addEventListener('change', renderClientesList);
@@ -720,7 +736,7 @@ export function initCadastros() {
     const row = alvo.closest('[data-id]');
     const cliente = row && (state.catalog.clientes || []).find(c => c.id === row.dataset.id);
     if (!cliente) return;
-    if (alvo.dataset.action === 'ficha-cliente') openFichaCliente(cliente.id);
+    if (alvo.dataset.action === 'ficha-cliente') abrirFicha(m => m.openFichaCliente(cliente.id));
   });
 
   /* Serviços */
@@ -748,14 +764,9 @@ export function initCadastros() {
     const row = alvo.closest('[data-id]');
     const profissional = row && state.catalog.profissionais.find(p => p.id === row.dataset.id);
     if (!profissional) return;
-    if (alvo.dataset.action === 'ficha-profissional') openFichaProfissional(profissional.id);
+    if (alvo.dataset.action === 'ficha-profissional') abrirFicha(m => m.openFichaProfissional(profissional.id));
   });
 
-  initFichas({
-    atualizarClientes: renderClientesList,
-    editarVinculos: openVinculosModal,
-    atualizarProfissionais: renderProfissionaisList
-  });
 
   /* Vínculos & Overrides */
   document.getElementById('btnSalvarVinculos').addEventListener('click', salvarVinculos);
