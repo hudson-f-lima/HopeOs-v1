@@ -1,6 +1,6 @@
 // Saúde do banco (D-059): GET /api/health/banco, público, para o monitor externo (UptimeRobot)
 // perceber queda do Supabase — o /api/health só diz que o servidor Node está no ar.
-// - Consulta mínima (HEAD com contagem de empresas): não devolve linha nem dado nenhum.
+// - Consulta mínima (P2a: um id de empresa, sem count exato): o resultado não sai da rota.
 // - Limite de tempo (5 s): banco lento conta como indisponível.
 // - Resultado guardado 30 s: chamadas repetidas à rota pública não viram carga no banco.
 // - Falha responde 503 sem o detalhe do erro (nada de mensagem do driver para fora).
@@ -10,7 +10,7 @@ const TTL_MS = 30000;
 const LIMITE_MS = 5000;
 
 async function consultaPadrao() {
-  const { error } = await getSupabase().from('empresas').select('id', { count: 'exact', head: true }).limit(1);
+  const { error } = await getSupabase().from('empresas').select('id').limit(1);
   if (error) throw error;
 }
 
