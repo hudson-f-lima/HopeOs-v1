@@ -61,7 +61,7 @@ async function irPara(p, data) {
   const erros = []; const pedidos = [];
   p.on('pageerror', e => erros.push(e.message));
   p.on('response', r => { if (r.status() >= 500) erros.push(`${r.status()} ${new URL(r.url()).pathname}`); });
-  p.on('request', r => { const u = new URL(r.url()); if (u.pathname === '/api/agenda' && r.method() === 'GET') pedidos.push(u.search); });
+  p.on('request', r => { const u = new URL(r.url()); if ((u.pathname === '/api/agenda' || u.pathname === '/api/agenda/semana') && r.method() === 'GET') pedidos.push(u.search); }); // semana num pedido só (Onda 2)
   await p.goto(APP); await p.waitForSelector('#loginScreen:not(.hidden)');
   await p.fill('#loginEmail', 'recepcao@dev.local'); await p.fill('#loginSenha', 'dev12345'); await p.click('#btnLogin');
   await p.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 }); await p.waitForTimeout(800);

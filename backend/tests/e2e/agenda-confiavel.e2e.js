@@ -8,6 +8,8 @@
 //   4) Dia sem resposta: aviso de que os agendamentos do dia não carregaram.
 //   5) Filtro com profissional que foi desativado: a grade volta a mostrar quem está ativo.
 //   6) Três profissionais cabem no celular sem rolar de lado.
+//   7) Onda 2: o boot do admin lê a semana num pedido só (GET /api/agenda/semana) e nenhum
+//      GET /api/agenda?data= por dia.
 const { chromium } = require('playwright');
 const API = 'http://127.0.0.1:3399';
 const APP = `http://127.0.0.1:5599/index.html?apiBase=${API}/api`;
@@ -37,9 +39,12 @@ async function entrar(b, email, viewport = { width: 390, height: 844 }) {
   p.erros = [];
   p.on('pageerror', e => p.erros.push(e.message));
   p.on('response', r => { if (r.status() >= 500) p.erros.push(`${r.status()} ${new URL(r.url()).pathname}`); });
+  p.pedidosAgenda = [];
+  p.on('request', r => { const u = new URL(r.url()); if (r.method() === 'GET' && u.pathname.startsWith('/api/agenda')) p.pedidosAgenda.push(u.pathname + u.search); });
   await p.goto(APP); await p.waitForSelector('#loginScreen:not(.hidden)');
   await p.fill('#loginEmail', email); await p.fill('#loginSenha', 'dev12345'); await p.click('#btnLogin');
   await p.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 }); await p.waitForTimeout(900);
+  p.agendaNoBoot = [...p.pedidosAgenda];
   await p.click('#navAgenda'); await p.waitForTimeout(500);
   return p;
 }
@@ -56,8 +61,8 @@ async function entrar(b, email, viewport = { width: 390, height: 844 }) {
   // 1) Respostas fora de ordem.
   const r = await entrar(b, 'recepcao@dev.local');
   const atrasar = new Set(diasDa(semana1));
-  await r.route('**/api/agenda?data=*', async route => {
-    const d = new URL(route.request().url()).searchParams.get('data');
+  await r.route('**/api/agenda/semana?*', async route => {
+    const d = new URL(route.request().url()).searchParams.get('de');
     if (atrasar.has(d)) await new Promise(res => setTimeout(res, 1800));
     await route.continue();
   });
@@ -67,7 +72,7 @@ async function entrar(b, email, viewport = { width: 390, height: 844 }) {
   await r.waitForTimeout(500);
   confere('enquanto a semana pedida não chega, a grade diz "carregando" (sem dados de outra semana)', await r.locator('#agendaGrid .ag-carregando').count() === 1 || await r.locator(`#agendaGrid [data-id="${naSemana2.id}"]`).count() === 1);
   await r.waitForTimeout(2600); // a resposta antiga (semana +1) chega por último
-  await r.unroute('**/api/agenda?data=*');
+  await r.unroute('**/api/agenda/semana?*');
   const estado = await r.evaluate(() => ({ dias: [...document.querySelectorAll('.day-pill')].map(e => e.dataset.day) }));
   confere('depois da resposta antiga, os dias mostrados são da semana +2', JSON.stringify(estado.dias) === JSON.stringify(diasDa(semana2)), JSON.stringify(estado.dias));
   await r.locator(`.day-pill[data-day="${alvo2}"]`).click(); await r.waitForTimeout(500);
@@ -126,18 +131,22 @@ async function entrar(b, email, viewport = { width: 390, height: 844 }) {
 
   // 4) Dia sem resposta.
   const diaFalho = await r.evaluate(() => document.querySelector('.day-pill.selected').dataset.day);
-  await r.route(`**/api/agenda?data=${diaFalho}*`, route => route.abort());
+  // Onda 2: a semana vem num pedido só; sem resposta, os 7 dias (inclusive este) ficam marcados.
+  await r.route('**/api/agenda/semana?*', route => route.abort());
   await r.click('#btnAgTentar').catch(() => {});
   await r.evaluate(() => document.getElementById('btnNextWeekMobile').click()); await r.waitForTimeout(800);
   await r.evaluate(() => document.getElementById('btnPrevWeekMobile').click()); await r.waitForTimeout(1500);
   await r.locator(`.day-pill[data-day="${diaFalho}"]`).click(); await r.waitForTimeout(800);
   confere('dia sem resposta: aviso de que os agendamentos não carregaram e nada parece livre', /agendamentos deste dia não carregaram/i.test(await r.textContent('#agStatus')) && await r.locator('#agendaGrid .slot-vazio:not(.incerto)').count() === 0);
-  await r.unroute(`**/api/agenda?data=${diaFalho}*`);
+  await r.unroute('**/api/agenda/semana?*');
   console.log('RECEPÇÃO erros:', JSON.stringify(r.erros.filter(e => !/ERR_FAILED|net::/.test(e)))); falhas.push(...r.erros.filter(e => !/ERR_FAILED|net::/.test(e)));
 
   // 5) e 6) Três profissionais; filtro com quem foi desativado.
   const caio = (await (await fetch(`${API}/api/profissionais`, { method: 'POST', headers: adm, body: JSON.stringify({ nome: 'Caio Terceiro' }) })).json()).data;
   const g = await entrar(b, 'admin@dev.local');
+  const semanaNoBoot = g.agendaNoBoot.filter(u => u.startsWith('/api/agenda/semana?'));
+  const diaNoBoot = g.agendaNoBoot.filter(u => u.startsWith('/api/agenda?data='));
+  confere('boot do admin: 1 pedido da semana e nenhum por dia', semanaNoBoot.length === 1 && diaNoBoot.length === 0, JSON.stringify(g.agendaNoBoot));
   // D-080 (substitui a regra da D-055 de 3 colunas no celular): 2 por vez, o resto ao deslizar de lado.
   const lado = await g.evaluate(() => { const c = document.getElementById('timelineContainer'); const h = document.querySelector('.agenda-grid-header').getBoundingClientRect().width;
     return { cols: document.querySelectorAll('.agenda-grid-col').length, visiveis: Math.round((c.clientWidth - 44) / h), rola: c.scrollWidth > c.clientWidth + 1 }; });

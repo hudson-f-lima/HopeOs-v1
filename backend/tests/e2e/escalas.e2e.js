@@ -19,6 +19,8 @@ const D = add(hoje, 3);
 async function entrar(b, email, esperados = []) {
   const p = await (await b.newContext({ viewport: { width: 390, height: 844 } })).newPage();
   p.erros = [];
+  p.pedidos = [];
+  p.on('request', r => p.pedidos.push(new URL(r.url()).pathname));
   p.on('pageerror', e => p.erros.push(e.message));
   p.on('response', r => { const rota = `${r.status()} ${new URL(r.url()).pathname}`; if (r.status() >= 400 && !esperados.some(x => rota.startsWith(x))) p.erros.push(rota); });
   await p.goto(BASE); await p.waitForSelector('#loginScreen:not(.hidden)');
@@ -80,7 +82,13 @@ async function fecharModal(pg) {
 
   // ---- Proprietário: unidade abre mais cedo e mais tarde em D; Ana só à tarde em D ----
   const a = await entrar(b, 'admin@dev.local', ['409 /api/agenda', '409 /api/disponibilidade/excecoes']);
+  // Onda 2 de desempenho: escalas, fichas e o estilo das escalas ficam fora do boot e descem ao abrir a tela.
+  const sobDemanda = ['/js/ui/escalas.js', '/js/ui/fichas.js', '/css/escalas-intencoes.css'];
+  const noBoot = a.pedidos.filter(u => sobDemanda.includes(u));
+  confere('boot sem escalas.js, fichas.js nem escalas-intencoes.css', noBoot.length === 0, JSON.stringify(noBoot));
   await abrirEscalas(a);
+  confere('abrir Horários e escalas baixa o módulo e o estilo da tela',
+    a.pedidos.includes('/js/ui/escalas.js') && a.pedidos.includes('/css/escalas-intencoes.css') && !a.pedidos.includes('/js/ui/fichas.js'));
   confere('escalas: unidade e profissionais com a semana padrão', await a.locator('#escConteudo .esc-linha').count() >= 3);
   // Onda 1 (D-126): o modal começa pela intenção; sem "prioridade" e sem semanas alternadas na tela.
   await abrirModal(a);

@@ -16,7 +16,8 @@ import {
   showBanner,
   genIdempotencyKey
 } from '../utils.js';
-import { abrirEscalaDoProfissional, abrirFolhaDia, acoesExcecao, removerExcecao, encurtarExcecao } from './escalas.js';
+// Escalas (85 KB) sob demanda (Onda 2): só desce quando a aba Escala da ficha ou uma ação dela é usada.
+import { abrirSobDemanda } from './toast.js';
 import { abrirPermissoesDaPessoa } from './permissoes.js';
 import { htmlContaClienteLeitura, htmlContaColaboradorLeitura, htmlAcoesCarteira, htmlFormCarteira, textoPreviaQuitacao } from './contasOnda05.js';
 import { readCents } from '../components/number-mask.js';
@@ -822,6 +823,13 @@ function renderFichaProfServicos(prof) {
 
 let fichaProfExcecoes = [];
 
+// Só a lista (regras de exceção) não precisa do init; as ações abrem os modais da escala, que precisam.
+async function carregarEscalasDaFicha({ iniciar = true } = {}) {
+  const escalas = await import('./escalas.js');
+  await escalas.prepararEscalas({ iniciar });
+  return escalas;
+}
+
 async function carregarFichaProfEscala(prof, seq) {
   const painel = document.getElementById('fichaProfPainel');
   if (!painel) return;
@@ -832,7 +840,10 @@ async function carregarFichaProfEscala(prof, seq) {
   }
   painel.innerHTML = '<p class="body-sm text-tertiary">Carregando escala…</p>';
   try {
-    const dados = await api('/disponibilidade');
+    const [dados, { acoesExcecao }] = await Promise.all([
+      api('/disponibilidade'),
+      carregarEscalasDaFicha({ iniciar: false }).catch(() => { throw new Error('Não foi possível abrir a escala. Verifique a conexão e toque na aba de novo.'); })
+    ]);
     if (seq !== fichaProfSeq || fichaProfAba !== 'escala') return;
     const item = (dados.profissionais || []).find(p => p.id === prof.id);
     if (!item) {
@@ -1085,8 +1096,12 @@ function irParaConviteEquipe(profId) {
   document.getElementById('eqEmail')?.focus();
 }
 
+// Onda 2: o módulo desce sob demanda e cada abertura chama initFichas; os ouvintes entram uma vez só.
+let fichasIniciadas = false;
 export function initFichas(opts = {}) {
   callbacks = { ...callbacks, ...opts };
+  if (fichasIniciadas) return;
+  fichasIniciadas = true;
 
   document.getElementById('fichaClienteCorpo')?.addEventListener('click', (ev) => {
     const btn = ev.target.closest('[data-ficha-cl]');
@@ -1152,12 +1167,13 @@ export function initFichas(opts = {}) {
       const prof = (state.catalog.profissionais || []).find(p => p.id === fichaProfAtualId);
       if (prof && callbacks.editarVinculos) callbacks.editarVinculos(prof);
     } else if (acao === 'nova-excecao') {
-      abrirFolhaDia([todayStr()], { profissionalId: fichaProfAtualId });
+      const profissionalId = fichaProfAtualId;
+      abrirSobDemanda(carregarEscalasDaFicha, m => m.abrirFolhaDia([todayStr()], { profissionalId }));
     } else if (acao === 'remover-excecao' || acao === 'encurtar-excecao') {
       const excecao = fichaProfExcecoes.find(e => e.id === btn.dataset.excecaoId && e.profissionalId === fichaProfAtualId);
       if (excecao) {
-        if (acao === 'remover-excecao') removerExcecao(excecao);
-        else encurtarExcecao(excecao);
+        if (acao === 'remover-excecao') abrirSobDemanda(carregarEscalasDaFicha, m => m.removerExcecao(excecao));
+        else abrirSobDemanda(carregarEscalasDaFicha, m => m.encurtarExcecao(excecao));
       }
     } else if (acao === 'conta-retry') {
       const prof = (state.catalog.profissionais || []).find(p => p.id === fichaProfAtualId);
@@ -1167,7 +1183,8 @@ export function initFichas(opts = {}) {
       closeModal('modalFichaProfissional');
       abrirGanhosDoProfissional(id);
     } else if (acao === 'editar-escala') {
-      abrirEscalaDoProfissional(fichaProfAtualId);
+      const profissionalId = fichaProfAtualId;
+      abrirSobDemanda(carregarEscalasDaFicha, m => m.abrirEscalaDoProfissional(profissionalId));
     } else if (acao === 'editar-permissoes') {
       abrirPermissoesDaPessoa(btn.dataset.membershipId);
     } else if (acao === 'convidar-acesso') {
