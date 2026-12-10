@@ -11,7 +11,38 @@ import { state, stateBus, sessionPode, loadWeekAgenda } from '../state.js';
 import { escapeHtml, showBanner, openModal, closeModal, showModalError, clearModalError, todayStr, baixarArquivo, confirmAction } from '../utils.js';
 
 const el = id => document.getElementById(id);
-const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
+
+// Onda 2 de desempenho: este módulo e o estilo dele descem sob demanda (Gestão → Horários e escalas e a
+// aba Escala da ficha), com import(). Quem carrega chama prepararEscalas(): o estilo entra antes de a tela
+// aparecer e o init roda uma vez só, como rodava no boot.
+let estiloPronto = null;
+let escalasIniciadas = false;
+function estiloEscalas() {
+  if (!estiloPronto) {
+    const href = new URL('../../css/escalas-intencoes.css', import.meta.url).href;
+    estiloPronto = [...document.querySelectorAll('link[rel="stylesheet"]')].some(l => l.href === href)
+      ? Promise.resolve()
+      : new Promise((resolve, reject) => {
+        const link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.href = href;
+        link.addEventListener('load', () => resolve(), { once: true });
+        link.addEventListener('error', () => { link.remove(); reject(new Error('Estilo das escalas indisponível.')); }, { once: true });
+        document.head.append(link);
+      });
+    estiloPronto.catch(() => { estiloPronto = null; });
+  }
+  return estiloPronto;
+}
+export async function prepararEscalas({ iniciar = true } = {}) {
+  await estiloEscalas();
+  if (iniciar && !escalasIniciadas) {
+    escalasIniciadas = true;
+    initEscalas();
+  }
+}
+
+const DIAS =['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const TIPO = { horario: 'Horário excepcional', fechamento: 'Fechado', ausencia: 'Ausência', bloqueio: 'Bloqueio' };
 let dados = null;
 let alvoSemanal = null; // { profissionalId|null } ou { modeloId|null, modelo: true }

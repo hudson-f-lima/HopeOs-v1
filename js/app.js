@@ -47,7 +47,6 @@ import { initComissoes } from './ui/comissoes.js';
 import { initGanhos, abrirMetas, podeVerMetasGanhos } from './ui/ganhos.js';
 import { initTema, aplicarTemaEmpresa, limparTemaEmpresa } from './ui/tema.js';
 import { initPermissoes } from './ui/permissoes.js';
-import { initEscalas } from './ui/escalas.js';
 import { initSaasConta } from './ui/saasConta.js';
 import { initAgendamentoOnline } from './ui/agendamentoOnline.js';
 import { initIdentidadeMarca } from './ui/identidadeMarca.js';
@@ -97,6 +96,33 @@ export function showTab(name, { abrirLista = true } = {}) {
   const fab = document.getElementById('fab');
   if (fab) fab.classList.toggle('hidden', name !== 'agenda');
   if (anterior !== name) window.scrollTo(0, tabScroll.get(name) || 0);
+}
+
+// Horários e escalas (Onda 2): o atalho aparece com a permissão, como antes; o módulo e o estilo da tela
+// só descem no primeiro toque. O init roda então uma vez e já assume os próximos toques (recarregar).
+function iniciarEscalasSobDemanda() {
+  if (!sessionPode('escala:ver')) return;
+  const botao = document.getElementById('subtabBtnEscalas');
+  if (!botao) return;
+  botao.classList.remove('hidden');
+  botao.addEventListener('click', abrirEscalas);
+}
+
+// "Carregando…" já está no HTML do painel. Sem rede, o painel mostra o erro e um botão para tentar de novo.
+async function abrirEscalas() {
+  try {
+    const escalas = await import('./ui/escalas.js');
+    await escalas.prepararEscalas();
+  } catch (_) {
+    const conteudo = document.getElementById('escConteudo');
+    if (!conteudo || conteudo.querySelector('[data-escalas-tentar]')) return;
+    conteudo.innerHTML = '<p class="modal-error" role="alert">Não foi possível abrir os horários agora. Verifique a conexão.</p>'
+      + '<button type="button" class="btn btn-secondary" data-escalas-tentar>Tentar de novo</button>';
+    conteudo.querySelector('[data-escalas-tentar]').addEventListener('click', () => {
+      conteudo.innerHTML = '<p class="body-sm text-tertiary">Carregando…</p>';
+      abrirEscalas();
+    }, { once: true });
+  }
 }
 
 function filtrarGestao() {
@@ -814,7 +840,7 @@ async function init() {
 
     initEquipe();
     initPermissoes();
-  initEscalas();
+  iniciarEscalasSobDemanda();
   initAgendamentoOnline();
   initSaasConta();
   initIdentidadeMarca();
