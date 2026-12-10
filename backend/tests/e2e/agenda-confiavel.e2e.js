@@ -143,8 +143,19 @@ async function entrar(b, email, viewport = { width: 390, height: 844 }) {
   await r.waitForFunction(() => /Os bloqueios não carregaram/.test(document.querySelector('#agStatus').textContent));
   confere('falha dos bloqueios oferece retry sem liberar horários', await r.isVisible('#btnAgTentar') && await r.locator('#agendaGrid .slot-vazio:not(.incerto)').count() === 0);
   await r.unroute('**/api/disponibilidade?*');
+  // O retry também invalida a grade diária. Retê-la prova que o fim do aviso de
+  // bloqueios não significa que a escala já terminou de carregar.
+  let liberarGrade;
+  const gradeRetida = new Promise(resolve => { liberarGrade = resolve; });
+  await r.route('**/api/disponibilidade/grade?*', async route => { await gradeRetida; await route.continue(); });
+  const pedidoGrade = r.waitForRequest(req => new URL(req.url()).pathname === '/api/disponibilidade/grade');
   await r.click('#btnAgTentar');
+  await pedidoGrade;
   await r.waitForFunction(() => !/bloqueios/.test(document.querySelector('#agStatus').textContent));
+  confere('retry mantém horários sem confirmação enquanto a grade diária está pendente', await r.locator('#agendaGrid .slot-vazio.incerto').count() > 0 && await r.locator('#agendaGrid .slot-vazio:not(.incerto)').count() === 0);
+  liberarGrade();
+  await r.waitForFunction(() => !document.querySelector('#agendaGrid .slot-vazio.incerto') && document.querySelector('#agendaGrid .slot-vazio'));
+  await r.unroute('**/api/disponibilidade/grade?*');
   confere('retry dos bloqueios devolve disponibilidade confirmada', await r.locator('#agendaGrid .slot-vazio.incerto').count() === 0 && await r.locator('#agendaGrid .slot-vazio').count() > 0);
 
   // 4) Dia sem resposta.
