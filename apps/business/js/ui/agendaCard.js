@@ -6,7 +6,7 @@
 //   duração → PATCH /agenda/:id/duracao.
 // Fora da escala e horário ocupado: quem pode encaixar decide, como no resto da agenda.
 import { api, getAgendaSlots, getListaEspera } from '../api.js';
-import { state, stateBus, sessionPode, loadWeekAgenda, findServicoNome, findProfissionalNome, findAgendaItemById, findClienteNome } from '../state.js';
+import { state, stateBus, sessionPode, loadWeekAgenda, lerEmpresa, findServicoNome, findProfissionalNome, findAgendaItemById, findClienteNome } from '../state.js';
 import { escapeHtml, showBanner, closeModal, confirmAction } from '../utils.js';
 
 const el = id => document.getElementById(id);
@@ -29,7 +29,7 @@ export async function confirmarRegras(err) {
 let regras = null;
 export async function carregarRegras(forcar = false) {
   if (regras && !forcar) return regras;
-  try { regras = await api('/empresa'); } catch (_) { return regras || {}; }
+  try { regras = await lerEmpresa({ forcar }); } catch (_) { return regras || {}; }
   return regras;
 }
 const agoraSP = () => {
@@ -294,6 +294,8 @@ export function initCardAgendamento() {
   if (!raiz) return;
   carregarRegras();
   stateBus.addEventListener('agenda:updated', () => { if (!regras) carregarRegras(); });
+  // Gravação ou leitura nova da empresa (Regras da agenda, assistente): o card passa a usar.
+  stateBus.addEventListener('empresa:atualizada', ev => { regras = ev.detail; });
   raiz.addEventListener('click', ev => {
     const c = ev.target.closest('[data-editar]');
     if (c) {

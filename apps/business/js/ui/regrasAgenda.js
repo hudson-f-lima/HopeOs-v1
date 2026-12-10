@@ -2,10 +2,8 @@
 // na recepção a regra AVISA e deixa seguir (a exceção vai para o histórico do horário); no link
 // online ela BLOQUEIA. O prazo de cancelamento é um só: vale para o link, para o aviso ao cancelar
 // e para a confiabilidade do cliente. Serviços podem ter prazo e antecedência próprios (Cadastros).
-import { api } from '../api.js';
-import { sessionPode } from '../state.js';
+import { sessionPode, lerEmpresa, salvarEmpresa } from '../state.js';
 import { escapeHtml, showBanner } from '../utils.js';
-import { carregarRegras } from './agendaCard.js';
 
 const el = id => document.getElementById(id);
 const horas = m => (m === 0 ? 'Até o horário' : m % 60 === 0 ? `${m / 60} h antes` : `${m} min antes`);
@@ -72,8 +70,8 @@ async function salvar(ev) {
   };
   const b = el('btnRegrasSalvar'); b.disabled = true;
   try {
-    render(await api('/empresa', { method: 'PATCH', body }));
-    await carregarRegras(true);
+    // A resposta é a empresa gravada: vale para o card e o Agora (evento empresa:atualizada).
+    render(await salvarEmpresa(body));
     showBanner('Regras da agenda salvas.', 'ok');
   } catch (err) {
     el('rgMsg').textContent = err.message;
@@ -84,7 +82,7 @@ export async function carregarRegrasAgenda() {
   if (!sessionPode('empresa:configurar')) return;
   // Sem formulário velho enquanto busca (D-084): mexer nele e a resposta chegar depois apagava a escolha.
   el('regrasConteudo').innerHTML = '<p class="body-sm text-tertiary" role="status">Carregando as regras…</p>';
-  try { render(await api('/empresa')); } catch (err) { el('regrasConteudo').textContent = err.message; }
+  try { render(await lerEmpresa({ forcar: true })); } catch (err) { el('regrasConteudo').textContent = err.message; }
 }
 
 export function initRegrasAgenda() {

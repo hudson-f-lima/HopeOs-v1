@@ -4,7 +4,7 @@
 // No card de uma etapa: ver todas as etapas e cancelar só esta ou todas, com o impacto mostrado
 // antes. Preço, duração e disponibilidade são sempre do servidor.
 import { api } from '../api.js';
-import { state, sessionPode, loadWeekAgenda } from '../state.js';
+import { state, sessionPode, loadWeekAgenda, lerEmpresa, salvarEmpresa } from '../state.js';
 import { escapeHtml, showBanner, centsToBRL, formatDDMM } from '../utils.js';
 
 const el = id => document.getElementById(id);
@@ -150,12 +150,12 @@ async function cancelar(escopo) {
 async function initEspera() {
   if (!sessionPode('empresa:configurar') || !el('esperaBox')) return;
   try {
-    const emp = await api('/empresa');
+    const emp = await lerEmpresa();
     el('esperaMax').value = String(emp.atendimento_espera_max_min ?? 30);
     el('esperaBox').classList.remove('hidden');
     el('esperaMax').addEventListener('change', async ev => {
       try {
-        await api('/empresa', { method: 'PATCH', body: { atendimentoEsperaMaxMin: Number(ev.target.value) } });
+        await salvarEmpresa({ atendimentoEsperaMaxMin: Number(ev.target.value) });
         showBanner('Espera máxima entre etapas salva.', 'ok');
       } catch (err) { showBanner(err.message, 'error'); }
     });
