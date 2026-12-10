@@ -133,5 +133,7 @@ export function initPermissoes() {
   el('btnPermSalvar').addEventListener('click', salvar);
   el('btnPermCancelar').addEventListener('click', () => closeModal('modalPermissoes'));
   el('permHistorico').closest('details').addEventListener('toggle', ev => { if (ev.target.open) carregarHistorico(); });
-  carregarPermissoes();
+  // Pedidas ao abrir o atalho Equipe pela primeira vez (antes: no boot, para uma tela escondida).
+  // A ficha do profissional carrega sob demanda (abrirPermissoesDaPessoa).
+  el('subtabBtnEquipe')?.addEventListener('click', () => { if (!dados) carregarPermissoes(); });
 }
