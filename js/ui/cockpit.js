@@ -160,20 +160,22 @@ function renderEquipe(d) {
 
 // Simulador: só multiplica as bases que o servidor mandou. Rótulo de estimativa sempre visível.
 function simular() {
-  if (!dados) return;
-  const s = dados.simulador;
+  const s = dados?.simulador || {};
+  const positivo = valor => Number.isFinite(valor) && valor > 0;
   const v = id => Number(el(id).value) / 100;
   const rpm = s.receitaPorMinutoCentavos;
   const linhas = [
-    ['ckSimConverter', s.avulsosFrequentes && s.planoMaisBaratoMensalCentavos ? s.avulsosFrequentes * v('ckSimConverter') * s.planoMaisBaratoMensalCentavos : null, 'sem avulsos frequentes ou sem plano à venda'],
-    ['ckSimPreencher', temOcupacaoRealizada(dados.ocupacao) && rpm && s.minutosOciosos28d ? (s.minutosOciosos28d * 30 / 28) * v('ckSimPreencher') * rpm : null, temOcupacaoRealizada(dados.ocupacao) ? 'sem horas livres ou sem receita por minuto' : atualizandoOcupacao],
-    ['ckSimFaltas', rpm && s.minutosFalta30d ? s.minutosFalta30d * v('ckSimFaltas') * rpm : null, 'sem faltas nos últimos 30 dias']
+    ['ckSimConverter', positivo(s.avulsosFrequentes) && Number.isSafeInteger(s.planoMaisBaratoMensalCentavos) && s.planoMaisBaratoMensalCentavos > 0 ? s.avulsosFrequentes * v('ckSimConverter') * s.planoMaisBaratoMensalCentavos : null, 'sem avulsos frequentes ou sem plano à venda'],
+    ['ckSimPreencher', temOcupacaoRealizada(dados?.ocupacao) && positivo(rpm) && positivo(s.minutosOciosos28d) ? (s.minutosOciosos28d * 30 / 28) * v('ckSimPreencher') * rpm : null, temOcupacaoRealizada(dados?.ocupacao) ? 'sem horas livres ou sem receita por minuto' : atualizandoOcupacao],
+    ['ckSimFaltas', positivo(rpm) && positivo(s.minutosFalta30d) ? s.minutosFalta30d * v('ckSimFaltas') * rpm : null, 'sem faltas nos últimos 30 dias']
   ];
   for (const [id, valor, semBase] of linhas) {
-    el(id).disabled = valor === null;
+    const centavos = valor === null ? null : Math.round(valor);
+    const disponivel = Number.isSafeInteger(centavos) && centavos >= 0;
+    el(id).disabled = !disponivel;
     el(id + 'Val').textContent = el(id).value + '%';
     const prefixo = id === 'ckSimConverter' ? 'Receita recorrente bruta estimada de ' : '+';
-    el(id + 'Res').textContent = valor === null ? semBase : prefixo + centsToBRL(Math.round(valor)) + '/mês';
+    el(id + 'Res').textContent = !disponivel ? 'Dados insuficientes: ' + (!dados ? 'atualize o Painel para tentar novamente' : semBase) : prefixo + centsToBRL(centavos) + '/mês';
   }
 }
 
@@ -307,6 +309,8 @@ export async function atualizarCockpit() {
   const meu = ++pedido;
   if (!state.session || !sessionPode('painel:financeiro')) { mostrarPartes(false); return; }
   mostrarPartes(true);
+  dados = null;
+  simular();
   void atualizarAlertasFinanceiros();
   el('ckStatus').textContent = 'Calculando…';
   const mes = mesDoPainel();
@@ -329,6 +333,8 @@ export async function atualizarCockpit() {
     avisarPainel({ dados });
   } catch (err) {
     if (meu !== pedido) return;
+    dados = null;
+    simular();
     avisarPainel({ erro: true });
     el('ckStatus').textContent = 'Não foi possível calcular agora';
     el('ckStatus').className = 'ck-saude ck-saude-atencao';
@@ -351,4 +357,5 @@ export function initCockpit() {
     if (dia?.proximaDataLivre) executar({ destino: 'agenda', data: dia.proximaDataLivre });
   });
   for (const id of ['ckSimConverter', 'ckSimPreencher', 'ckSimFaltas']) el(id).addEventListener('input', simular);
+  simular();
 }

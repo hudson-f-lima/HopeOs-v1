@@ -50,13 +50,20 @@ function installMemoryBackend(seed = {}) {
   // `raw->>agendamentoId ilike '*id*'` do SupabaseRepository (D-097): substring sem diferença de caixa sobre o
   // texto do `->>`; JSON null e campo ausente não casam.
   const textoIlike = (v, agendaId) => v != null && (typeof v === 'string' ? v : JSON.stringify(v)).toLowerCase().includes(String(agendaId).toLowerCase());
-  P.list = async function (t, f = {}, { campos, inicio, fim, comandoIds, ids, clienteIds, agendamentoIds, vinculosAgenda, foraPeriodo, duracaoMaiorQue, limite, unidadeIds, incluirSemUnidade } = {}) {
+  P.list = async function (t, f = {}, { campos, inicio, fim, comandoIds, ids, clienteIds, agendamentoIds, vinculosAgenda, foraPeriodo, duracaoMaiorQue, limite, ordem, unidadeIds, incluirSemUnidade } = {}) {
     return rows(t).filter(r => match(r, f) && (!unidadeIds || (r.unidade_id ? unidadeIds.includes(r.unidade_id) : !!incluirSemUnidade)) && (!inicio || r.data >= inicio) && (!fim || r.data <= fim)
       && (!comandoIds || comandoIds.includes(r.comando_id)) && (!ids || ids.includes(r.id))
       && (!clienteIds || clienteIds.includes(r.cliente_id)) && (!agendamentoIds || agendamentoIds.includes(r.agendamento_id))
       && (duracaoMaiorQue === undefined || r.duracao_min > duracaoMaiorQue)
       && (!foraPeriodo || r.data < foraPeriodo.inicio || r.data > foraPeriodo.fim)
-      && (!vinculosAgenda || vinculosAgenda.some(v => v.comandaId === r.id || textoIlike(r.snapshot?.request?.raw?.agendamentoId, v.agendaId) || textoIlike(r.snapshot?.request?.raw?.agendamentoIds, v.agendaId)))).slice(0, limite).map(projetar(campos));
+      && (!vinculosAgenda || vinculosAgenda.some(v => v.comandaId === r.id || textoIlike(r.snapshot?.request?.raw?.agendamentoId, v.agendaId) || textoIlike(r.snapshot?.request?.raw?.agendamentoIds, v.agendaId)))).sort((a, b) => {
+        for (const item of (Array.isArray(ordem) ? ordem : ordem ? [ordem] : [])) {
+          const coluna = typeof item === 'string' ? item : item.coluna;
+          const comparacao = String(a[coluna] || '').localeCompare(String(b[coluna] || ''));
+          if (comparacao) return typeof item === 'object' && item.ascending === false ? -comparacao : comparacao;
+        }
+        return 0;
+      }).slice(0, limite).map(projetar(campos));
   };
   P.contarDesde = async function (t, f = {}, coluna, desde) {
     const limite = new Date(desde).getTime();

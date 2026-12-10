@@ -512,6 +512,13 @@ test('D03 o repositório pagina mais de 1000 itens do mesmo lote, em ordem e com
   assert.deepStrictEqual(resultado, itens);
 });
 
+test('K UI listeners reais: resultado em centavos ou dados insuficientes', async () => {
+  await require('./helpers/simuladores-ui').painel();
+});
+test('K UI controle negativo: remover feedback é detectado', async () => {
+  await assert.rejects(() => require('./helpers/simuladores-ui').painel(s => s.replace('  simular();\n}', '  // listener sem estado inicial\n}')), { name: 'AssertionError' });
+});
+
 (async () => {
   const server = http.createServer(app);
   await new Promise(r => server.listen(0, '127.0.0.1', r));

@@ -389,7 +389,7 @@ test('U14 simulador: só multiplica as bases do servidor por 3 controles de 0–
   assert.deepStrictEqual([cockpit.simulador.avulsosFrequentes, cockpit.simulador.planoMaisBaratoMensalCentavos, cockpit.simulador.minutosFalta30d, cockpit.simulador.receitaPorMinutoCentavos], [2, 9000, 60, null]);
   const simular = /function simular\(\) \{[\s\S]*?\n\}/.exec(COCKPIT_UI)[0];
   assert.ok(!/api\(|fetch\(|localStorage|method:/.test(simular), 'o simulador é só conta na tela, sem persistência nem chamada');
-  assert.ok(/el\(id\)\.disabled = valor === null/.test(simular), 'sem base o controle desliga');
+  assert.ok(/const disponivel = Number\.isSafeInteger\(centavos\) && centavos >= 0/.test(simular) && /el\(id\)\.disabled = !disponivel/.test(simular), 'sem base ou centavos inválidos o controle desliga');
   assert.ok(/'Receita recorrente bruta estimada de '/.test(simular), 'o texto diz "bruta estimada"');
   // 3 cenários fixos, sem faixa de confiança nem intervalo.
   assert.deepStrictEqual([...simular.matchAll(/\['(ckSim\w+)'/g)].map(m => m[1]), ['ckSimConverter', 'ckSimPreencher', 'ckSimFaltas']);

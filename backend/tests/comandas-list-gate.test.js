@@ -5,7 +5,7 @@ const { pathToFileURL } = require('node:url');
 const { test } = require('node:test');
 
 const raiz = resolve(__dirname, '../..');
-const source = readFileSync(resolve(raiz, 'js/ui/comandas.js'), 'utf8').replace(/^import .*;\n/gm, '');
+const source = readFileSync(resolve(raiz, 'apps/business/js/ui/comandas.js'), 'utf8').replace(/^import .*;\n/gm, '');
 const DATA = '2026-11-18';
 const agenda = (status, horario, profissional_id = 'prof-a') => ({
   id: status, status, horario, profissional_id, data: DATA, cliente_id: 'cli-a', servico_id: 'serv-a'
@@ -29,6 +29,7 @@ function elemento(aoFocar) {
       toggle: (c, on) => (on ? classes.add(c) : classes.delete(c))
     },
     setAttribute: (chave, valor) => atributos.set(chave, valor),
+    getAttribute: chave => atributos.get(chave),
     addEventListener: (tipo, fn) => listeners.set(tipo, fn),
     focus(opcoes) { aoFocar(this); this.opcoesDeFoco = opcoes; },
     replaceChildren() { this.innerHTML = ''; },
@@ -240,4 +241,41 @@ test('atalho direto consulta a fila apenas ao exibi-la e retorna ao registro na 
   await fixture.el('btnVoltarCheckoutComandas').click();
   assert.deepEqual(fixture.chamadas, ['/agenda?data=2026-11-20']);
   assert.equal(fixture.document.activeElement, fixture.el('linha-confirmado'));
+});
+
+
+test('Histórico pendente encerra loading, permite retry e ignora a resposta antiga', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let concluirAntiga;
+  let chamadas = 0;
+  const antiga = new Promise(resolve => { concluirAntiga = resolve; });
+  const fixture = await montar({ 'comanda:historico': 'total' }, () => ++chamadas === 1 ? antiga : { comandas: [fechada] });
+  const { el } = fixture;
+  const primeira = fixture.abrirComandas();
+  assert.equal(el('comandasRegistros').getAttribute('aria-busy'), 'true');
+  t.mock.timers.tick(15000);
+  await primeira;
+  assert.equal(el('comandasRegistros').getAttribute('aria-busy'), 'false');
+  assert.match(el('comandasStatus').textContent, /Tempo de espera esgotado/);
+  await el('btnAtualizarComandas').click();
+  assert.match(el('comandasRegistros').innerHTML, /comanda-a/);
+  concluirAntiga({ comandas: [{ ...fechada, id: 'resposta-antiga' }] });
+  await Promise.resolve();
+  assert.doesNotMatch(el('comandasRegistros').innerHTML, /resposta-antiga/);
+  assert.equal(el('comandasRegistros').getAttribute('aria-busy'), 'false');
+});
+
+test('Erro de resposta libera loading e atualizar tenta o mesmo dia novamente', async () => {
+  let falha = true;
+  const fixture = await montar({ 'comanda:historico': 'total' }, () => {
+    if (falha) throw new Error('indisponível');
+    return { comandas: [] };
+  });
+  await fixture.abrirComandas();
+  assert.equal(fixture.el('comandasRegistros').getAttribute('aria-busy'), 'false');
+  assert.match(fixture.el('comandasStatus').textContent, /indisponível/);
+  falha = false;
+  await fixture.el('btnAtualizarComandas').click();
+  assert.deepEqual(fixture.chamadas, [`/comandas?data=${DATA}`, `/comandas?data=${DATA}`]);
+  assert.match(fixture.el('comandasStatus').textContent, /Nenhuma comanda/);
 });

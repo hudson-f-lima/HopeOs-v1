@@ -85,6 +85,11 @@ before(async () => {
       lote('l-u2', C_SEM, U2, 9900, dia(2)),
       lote('l-livre', C_SEM, U1, 3000, null, { bucket_type: 'free_credit_non_expiring', tx_type: 'overpayment_credit' })
     ],
+    professional_wallet_ledger: [
+      { empresa_id: E1, unidade_id: U1, professional_id: ANA, net_cents: '12000' },
+      { empresa_id: E1, unidade_id: U1, professional_id: CARLA, net_cents: '3000' },
+      { empresa_id: E1, unidade_id: U2, professional_id: BRUNO, net_cents: '88800' }
+    ],
     professional_wallet_accounts: [conta(ANA, U1, 12000), conta(BRUNO, U1, 0), conta(CARLA, U1, 3000), conta(BRUNO, U2, 88800)],
     comandos: [], comando_itens: []
   }, () => NOW);
@@ -99,7 +104,7 @@ after(async () => {
   clock.definirRelogio(null); setIdentityStore(null); setAuthProvider(null);
 });
 
-test('Postgres: os três alertas saem de 3 consultas em lote, em READ ONLY, sem FOR UPDATE nem escrita', async () => {
+test('Postgres: os três alertas saem de 4 consultas em lote, em READ ONLY, sem FOR UPDATE nem escrita', async () => {
   const sql = [];
   const client = { async query(text) { const t = String(text).replace(/\s+/g, ' ').trim(); sql.push(t); return { rows: [] }; }, release() {} };
   const store = new PostgresFlowStore({ async connect() { return client; } });
@@ -107,7 +112,7 @@ test('Postgres: os três alertas saem de 3 consultas em lote, em READ ONLY, sem 
   assert.match(sql[0], /^start transaction isolation level repeatable read, read only$/i);
   assert.equal(sql[sql.length - 1], 'rollback');
   assert.deepEqual(sql.filter(s => ESCRITA_OU_TRAVA.test(s)), []);
-  assert.equal(sql.length - 2, 3, 'três consultas, sem N+1');
+  assert.equal(sql.length - 2, 4, 'quatro consultas em lote, sem N+1');
   assert.ok(sql.some(s => /from public\.clientes where empresa_id = \$1 and debt_balance_cents > 0/.test(s)));
   assert.ok(sql.some(s => /c\.bucket_type = 'cashback_expiring'.*c\.expires_at > \$3 and c\.expires_at <= \$4/.test(s)));
   assert.ok(sql.some(s => /left join public\.professional_wallet_accounts a/.test(s)));

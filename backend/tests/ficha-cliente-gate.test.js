@@ -280,3 +280,18 @@ test('Conta da ficha distingue créditos da unidade de fiado e limite compartilh
   assert.doesNotMatch(primeira, /<script>/);
   assert.match(primeira, /&lt;script&gt;ataque&lt;\/script&gt;/);
 });
+
+test('retorno médio usa dias distintos concluídos; compra e fechamento posterior não criam retorno', () => {
+  const base = fixtureBase();
+  const medir = dados => buildFichaCliente({ ...dados, verFinanceiro: true, verContato: true }).resumo.cicloMedioDias;
+  const esperado = medir(base);
+  const alterada = structuredClone(base);
+  alterada.agendamentos.push({ ...base.agendamentos[0], id: 'mesmo-dia' },
+    { ...base.agendamentos[0], id: 'cancelado', data: '2026-10-10', status: 'cancelado' },
+    { ...base.agendamentos[0], id: 'futuro', data: '2027-01-01' });
+  alterada.comandos.push({ id: 'produto', cliente_id: CLI, data: '2026-11-28', status: 'fechado' });
+  assert.equal(medir(alterada), esperado);
+  // Controle negativo: um dia realmente concluído precisa mudar o intervalo.
+  alterada.agendamentos.push({ ...base.agendamentos[0], id: 'visita-real', data: '2026-11-28' });
+  assert.notEqual(medir(alterada), esperado);
+});

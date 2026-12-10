@@ -64,7 +64,7 @@ function semente() {
       { id: randomUUID(), empresa_id: E1, unidade_id: U2, professional_id: ANA, available_balance_cents: '99900', pending_balance_cents: '0',
         open_vales_balance_cents: '0', min_guarantee_monthly_cents: '0', max_advance_pct: 80, tax_regime: 'salao_parceiro_cnpj', updated_at: '2026-07-01T00:00:00Z' }
     ],
-    professional_wallet_ledger: [], professional_advances: [], professional_settlement_batches: [], comandos: [], comando_itens: []
+    professional_wallet_ledger: [{ empresa_id: E1, unidade_id: U1, professional_id: ANA, net_cents: '8000' }], professional_advances: [], professional_settlement_batches: [], comandos: [], comando_itens: []
   };
 }
 
@@ -125,13 +125,14 @@ function conferirSomenteLeitura(sql) {
   assert.deepEqual(sql.filter(s => ESCRITA_OU_TRAVA.test(s)), []);
 }
 
-test('Postgres: consolidado da equipe é uma consulta READ ONLY, com LEFT JOIN e escopo de empresa e unidade', async () => {
+test('Postgres: consolidado da equipe usa duas consultas em lote READ ONLY, com LEFT JOIN e escopo de empresa e unidade', async () => {
   let valores;
   const { sql, pool } = poolEspiao((t, v) => {
     if (/from public\.profissionais/.test(t)) { valores = v; return [
       { professional_id: ANA, nome: 'Ana', account_id: 'acc', available_balance_cents: '8000', open_vales_balance_cents: '2000' },
       { professional_id: BRUNO, nome: 'Bruno', account_id: null, available_balance_cents: null, open_vales_balance_cents: null }
     ]; }
+    if (/from public\.professional_wallet_ledger/.test(t)) return [{ professional_id: ANA, net_cents: '8000' }];
     return [];
   });
   const store = new PostgresFlowStore(pool);
@@ -139,7 +140,7 @@ test('Postgres: consolidado da equipe é uma consulta READ ONLY, com LEFT JOIN e
   const r = await svc.getTeamSummary({ empresa_id: E1, unidade_id: U1 });
   conferirSomenteLeitura(sql);
   const consultas = sql.slice(1, -1);
-  assert.equal(consultas.length, 1, 'uma consulta só (sem N+1)');
+  assert.equal(consultas.length, 2, 'duas consultas em lote (sem N+1)');
   assert.match(consultas[0], /left join public\.professional_wallet_accounts a on a\.empresa_id = p\.empresa_id and a\.unidade_id = \$2/);
   assert.match(consultas[0], /where p\.empresa_id = \$1 and p\.ativo is not false/);
   assert.deepEqual(valores, [E1, U1]);
@@ -200,4 +201,26 @@ test('HTTP: simular-resgate segue respondendo e não muda o estado', async () =>
   assert.equal(r.json.data.expiring_used_cents, '1000');
   assert.equal(r.json.data.free_used_cents, '500');
   assert.equal(JSON.stringify(flowStore.state), antes);
+});
+
+test('líquido reconcilia ledger assinado: comissão, vale, pagamento, estorno e unidade isolada', async () => {
+  const seed = semente();
+  seed.professional_wallet_accounts[0].available_balance_cents = '999999';
+  seed.professional_wallet_ledger = [10000, -2000, -3000, 500].map((net, i) => ({
+    id: 'ledger-' + i, empresa_id: E1, unidade_id: U1, professional_id: ANA,
+    source_type: ['commission', 'professional_advance', 'payment', 'reversal'][i], net_cents: String(net)
+  }));
+  seed.professional_wallet_ledger.push({ empresa_id: E1, unidade_id: U2, professional_id: ANA, net_cents: '888888' },
+    { empresa_id: E2, unidade_id: U1, professional_id: ANA, net_cents: '777777' });
+  const store = new MemoryFlowStore(seed, () => NOW);
+  const svc = new ProfessionalAccountService({ store, ledger: new LedgerService(store) });
+  const scope = { empresa_id: E1, unidade_id: U1 };
+  const original = JSON.stringify(store.state);
+  const r = await svc.getTeamSummary(scope);
+  assert.equal(r.totais.total_liquido_centavos, '5500');
+  assert.equal(r.totais.total_produzido_centavos, '7500', 'vale não é debitado duas vezes');
+  assert.equal(JSON.stringify(store.state), original, 'somente leitura');
+  // Controle negativo: alterar um débito no ledger muda o valor, mesmo sem alterar a conta.
+  store.state.professional_wallet_ledger[2].net_cents = '-4000';
+  assert.equal((await svc.getTeamSummary(scope)).totais.total_liquido_centavos, '4500');
 });

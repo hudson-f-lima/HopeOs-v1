@@ -3,6 +3,7 @@
 // por ciclo), simula sábado e quarta, edita o preço e arquiva outro plano. A recepção vê e simula,
 // sem criar nem editar. O profissional não vê a aba.
 const { chromium } = require('playwright');
+const assert = require('node:assert/strict');
 const { irParaGestao } = require('./navegacao');
 const API = 'http://127.0.0.1:3399';
 const APP = `http://127.0.0.1:5599/index.html?apiBase=${API}/api`;
@@ -85,8 +86,23 @@ function proximo(diaSemana) {
     await card.locator('[data-s="profissionalId"]').selectOption({ label: 'Bruno' });
     await card.locator('[data-s="data"]').fill(data);
     await card.locator('[data-s="usosNoCiclo"]').fill('1');
+    const responsePromise = p.waitForResponse(response =>
+      new URL(response.url()).pathname === `/api/assinaturas/planos/${salvo.id}/simular`
+      && response.request().method() === 'POST');
     await card.locator('.plano-sim button[type="submit"]').click();
-    await p.waitForFunction(() => (document.querySelector('.plano-sim-resultado') || {}).textContent, null, { timeout: 8000 });
+    const response = await responsePromise;
+    assert.equal(response.status(), 200, 'simulação deve responder HTTP 200');
+    const resultado = (await response.json()).data;
+    assert.ok(resultado && Number.isSafeInteger(resultado.cobrarCentavos)
+      && Number.isSafeInteger(resultado.precoTabelaCentavos), 'resposta real contém centavos inteiros');
+    assert.equal(resultado.cobrarCentavos, new Date(data + 'T12:00:00Z').getUTCDay() === 6 ? 3000 : 0);
+    assert.equal(resultado.precoTabelaCentavos, 6000);
+    assert.equal(response.request().postDataJSON().data, data, 'data do cenário chega à API');
+    await p.waitForFunction(() => {
+      const form = document.querySelector('.plano-sim');
+      const text = form?.querySelector('.plano-sim-resultado')?.textContent?.trim();
+      return text && text !== 'Simulando…' && !form.querySelector('button[type="submit"]').disabled;
+    }, null, { timeout: 8000 });
     const t = (await card.locator('.plano-sim-resultado').innerText()).trim();
     await p.evaluate(() => { document.querySelector('.plano-sim-resultado').textContent = ''; });
     return t;

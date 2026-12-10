@@ -26,27 +26,31 @@ const { app } = require('../src/app');
 const E = env.DEFAULT_EMPRESA_ID;
 const EB = 'e0000000-0000-4000-8000-0000000000fb';
 const ADMIN = 'c0000000-0000-4000-8000-0000000000f1';
+const GESTOR = 'c0000000-0000-4000-8000-0000000000f4';
 const PROFU = 'c0000000-0000-4000-8000-0000000000f3';
+const UNIT2 = 'f0000000-0000-4000-8000-0000000000f2';
 const UNIT = 'f0000000-0000-4000-8000-0000000000f1';
 const ANA = 'a0000000-0000-4000-8000-0000000000f2';
 
 setIdentityStore(createMemoryIdentityStore({
-  app_users: [{ id: ADMIN, email: 'admin@p.test', nome: 'Admin', ativo: true }, { id: PROFU, email: 'ana@p.test', nome: 'Ana', ativo: true }],
-  unidades: [{ id: UNIT, empresa_id: E, nome: 'U', ativo: true }],
+  app_users: [{ id: GESTOR, email: 'gestor@p.test', nome: 'Gestor', ativo: true }, { id: ADMIN, email: 'admin@p.test', nome: 'Admin', ativo: true }, { id: PROFU, email: 'ana@p.test', nome: 'Ana', ativo: true }],
+  unidades: [{ id: UNIT, empresa_id: E, nome: 'U', ativo: true }, { id: UNIT2, empresa_id: E, nome: 'U2', ativo: true }],
   empresa_memberships: [
+    { id: 'm4', empresa_id: E, user_id: GESTOR, role: 'gestor', status: 'ativo' },
     { id: 'm1', empresa_id: E, user_id: ADMIN, role: 'admin', status: 'ativo' },
     { id: 'm3', empresa_id: E, user_id: PROFU, role: 'profissional', status: 'ativo', profissional_id: ANA }
   ],
-  membership_units: [{ membership_id: 'm3', unit_id: UNIT }]
+  membership_units: [{ membership_id: 'm4', unit_id: UNIT }, { membership_id: 'm3', unit_id: UNIT }]
 }));
-const tokens = { 'p.admin.s': ADMIN, 'p.prof.s': PROFU };
+const tokens = { 'p.gestor.s': GESTOR, 'p.admin.s': ADMIN, 'p.prof.s': PROFU };
 setAuthProvider({ async getUser(t) { if (!tokens[t]) throw createAppError('UNAUTHENTICATED', 'x', 401); return { id: tokens[t] }; } });
 
-const com = (id, data, hora, recebido, empresa_id = E) => ({ id, empresa_id, data, hora, status: 'fechado', cliente_id: null, total_recebido_centavos: recebido, itens_liquidos_centavos: recebido });
-installMemoryBackend({
+let memoria;
+const com = (id, data, hora, recebido, empresa_id = E) => ({ id, empresa_id, data, hora, status: 'fechado', cliente_id: null, created_at: `${data}T${hora}Z`, total_recebido_centavos: recebido, itens_liquidos_centavos: recebido });
+memoria = installMemoryBackend({
   empresas: [{ id: E, nome: 'A', horario_por_dia: {} }, { id: EB, nome: 'B', horario_por_dia: {} }],
   profissionais: [{ id: ANA, empresa_id: E, nome: 'Ana', ativo: true }],
-  clientes: [],
+  clientes: [], agendamentos: [],
   comandos: [com('k1', '2026-11-03', '10:00:00', 5000), com('k2', '2026-11-20', '09:00:00', 8000), com('k3', '2026-11-20', '15:00:00', 3000), com('k4', '2026-10-31', '18:00:00', 9999), com('kb', '2026-11-20', '12:00:00', 7777, EB)],
   comando_itens: [], comando_pagamentos: [],
   comanda_estornos: [{ id: 'e2', empresa_id: E, comando_id: 'k2', tipo: 'parcial', data: '2026-11-21', reembolso_centavos: 2000, itens_centavos: 2000 }],
@@ -54,9 +58,9 @@ installMemoryBackend({
 });
 
 let base;
-function request(p, token = 'p.admin.s') {
+function request(p, token = 'p.admin.s', unidadeId) {
   return new Promise((resolve, reject) => {
-    const req = http.request(base + p, { headers: token ? { authorization: `Bearer ${token}` } : {} }, res => {
+    const req = http.request(base + p, { headers: token ? { authorization: `Bearer ${token}`, ...(unidadeId ? { 'X-Unidade-Id': unidadeId } : {}) } : {} }, res => {
       let raw = ''; res.on('data', c => { raw += c; });
       res.on('end', () => { let data = null; try { data = JSON.parse(raw); } catch (_) {} resolve({ status: res.statusCode, data }); });
     });
@@ -95,6 +99,38 @@ test('CP03 intervalo inválido: invertido, mais de 92 dias, data inválida, só 
 test('CP04 permissão: profissional sem comanda:historico → 403; sem token → 401', async () => {
   assert.strictEqual((await request('/api/comandas?inicio=2026-11-01&fim=2026-11-26', 'p.prof.s')).status, 403);
   assert.strictEqual((await request('/api/comandas?inicio=2026-11-01&fim=2026-11-26', null)).status, 401);
+});
+
+test('CP05 unidade selecionada: vínculo da agenda decide; sem vínculo não atravessa unidade e resumo acompanha filtro', async () => {
+  const db = memoria.db || memoria;
+  const linhas = db.comandos;
+  const agendamentos = db.agendamentos;
+  const aid = 'b0000000-0000-4000-8000-000000000001';
+  const bid = 'b0000000-0000-4000-8000-000000000002';
+  agendamentos.push({ id: aid, empresa_id: E, unidade_id: UNIT }, { id: bid, empresa_id: E, unidade_id: UNIT2 });
+  const vendaA = 'd0000000-0000-4000-8000-000000000001';
+  const vendaB = 'd0000000-0000-4000-8000-000000000002';
+  const vendas = [
+    { ...com(vendaA, '2026-11-20', '09:00:00', 100), snapshot: { request: { raw: { agendamentoId: aid } } } },
+    { ...com(vendaB, '2026-11-20', '09:00:00', 200), snapshot: { request: { raw: { agendamentoId: bid } } } }
+  ];
+  linhas.push(...vendas);
+  try {
+    const r = await request('/api/comandas?data=2026-11-20', 'p.admin.s', UNIT);
+    assert.strictEqual(r.status, 200, JSON.stringify(r.data));
+    assert.deepStrictEqual(r.data.data.comandas.map(c => c.id), [vendaA]);
+    assert.strictEqual(r.data.data.resumo.recebidoCentavos, 100);
+    const parcial = await request('/api/comandas?data=2026-11-20', 'p.gestor.s', UNIT);
+    assert.strictEqual(parcial.status, 200);
+    assert.deepStrictEqual(parcial.data.data.comandas.map(c => c.id), [vendaA]);
+    assert.strictEqual((await request(`/api/comandas/${vendaB}/estornos`, 'p.gestor.s', UNIT)).status, 404);
+    assert.strictEqual((await request(`/api/comandas/${vendaA}/estornos`, 'p.gestor.s', UNIT)).status, 200);
+    const todas = await request('/api/comandas?data=2026-11-20');
+    assert.deepStrictEqual(todas.data.data.comandas.map(c => c.id), ['k3', 'k2', vendaB, vendaA]);
+  } finally {
+    linhas.splice(linhas.length - vendas.length);
+    agendamentos.splice(agendamentos.length - 2);
+  }
 });
 
 (async () => {
