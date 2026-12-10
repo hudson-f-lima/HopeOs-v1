@@ -9,6 +9,13 @@ const ROLES = [
 ];
 const el = id => document.getElementById(id);
 let unidades = [];
+// Equipe e unidades só são pedidas ao abrir o atalho Equipe pela primeira vez (antes: no boot,
+// para uma tela escondida). Depois disso a lista se atualiza a cada mudança, como antes.
+let primeiraCarga = null;
+function carregarAoAbrir() {
+  if (!primeiraCarga) primeiraCarga = renderEquipe();
+  return primeiraCarga;
+}
 
 function roleOptions(selected) {
   return ROLES.map(([v, l]) => `<option value="${v}"${v === selected ? ' selected' : ''}>${l}</option>`).join('');
@@ -61,6 +68,7 @@ async function atualizar(id, body) {
 
 async function adicionar(ev) {
   ev.preventDefault();
+  await carregarAoAbrir(); // as unidades do convite vêm dessa carga
   const role = el('eqRole').value;
   const body = {
     email: el('eqEmail').value.trim(),
@@ -85,6 +93,7 @@ async function adicionar(ev) {
 export function initEquipe() {
   if (!state.session || state.session.role !== 'admin') return;
   el('subtabBtnEquipe')?.classList.remove('hidden');
+  el('subtabBtnEquipe')?.addEventListener('click', carregarAoAbrir);
   el('eqProfissional').innerHTML = profOptions(null);
   el('eqRole').addEventListener('change', () => {
     el('eqProfField').classList.toggle('hidden', el('eqRole').value !== 'profissional');
@@ -100,5 +109,4 @@ export function initEquipe() {
     const btn = ev.target.closest('button[data-campo="status"]');
     if (btn) atualizar(btn.closest('[data-id]').dataset.id, { status: btn.dataset.valor });
   });
-  renderEquipe();
 }
