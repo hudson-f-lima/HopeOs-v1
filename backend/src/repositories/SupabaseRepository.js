@@ -103,14 +103,10 @@ class SupabaseRepository {
   // pagamentos, estornos...), sempre filtradas pela empresa do repositório.
   async listDasComandas(table, comandoIds, campos = '*') {
     const ids = [...new Set((comandoIds || []).filter(Boolean))];
-    const rows = [];
-    for (let i = 0; i < ids.length; i += 100) {
-      const lote = await this.list(table, { empresa_id: this.empresaId }, {
-        campos, comandoIds: ids.slice(i, i + 100), ordem: 'id'
-      });
-      rows.push(...lote);
-    }
-    return rows;
+    const lotes = Array.from({ length: Math.ceil(ids.length / 100) }, (_, i) => ids.slice(i * 100, (i + 1) * 100));
+    return (await require('../utils/mapLimit').mapLimit(lotes, 4, lote => this.list(table, { empresa_id: this.empresaId }, {
+      campos, comandoIds: lote, ordem: 'id'
+    }))).flat();
   }
 
   async getById(table, id) {

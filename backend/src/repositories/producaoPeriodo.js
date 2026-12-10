@@ -5,14 +5,10 @@ const { addDays, daysBetween } = require('../engines/insights/retention');
 const { idsAgendaDoRecibo, CAMPOS_AGENDA_PRODUCAO, CAMPOS_COMANDA_PRODUCAO } = require('../engines/insights/eventosProducao');
 
 async function porLotes(repo, tabela, campos, opcao, valores, extra = {}) {
-  const linhas = [];
-  // Os IDs vão na URL. O vínculo inclui a PK e o caminho do snapshot por agenda.
-  for (let i = 0; i < valores.length; i += 40) {
-    linhas.push(...await repo.list(tabela, { empresa_id: repo.empresaId }, {
-      campos, [opcao]: valores.slice(i, i + 40), ordem: 'id', ...extra
-    }));
-  }
-  return linhas;
+  const lotes = Array.from({ length: Math.ceil(valores.length / 40) }, (_, i) => valores.slice(i * 40, (i + 1) * 40));
+  return (await require('../utils/mapLimit').mapLimit(lotes, 4, lote => repo.list(tabela, { empresa_id: repo.empresaId }, {
+    campos, [opcao]: lote, ordem: 'id', ...extra
+  }))).flat();
 }
 
 async function agendamentosLongosAnteriores(repo, vespera, bufferMin = 0) {

@@ -20,6 +20,8 @@ const canonico = v => Array.isArray(v) ? `[${v.map(canonico).join(',')}]`
   : JSON.stringify(v);
 
 function installMemoryBackend(seed = {}) {
+  // Trocar a base de memória equivale a uma mutação; não reutilize respostas da base anterior.
+  for (const empresa of seed.empresas || []) require('../middleware/painelCache').cachePainel.invalidar(empresa.id);
   const db = { autoria_eventos: [], ...seed };
   setMemoryFotoStore(new Map());
   setMemoryLogoStore(new Map());

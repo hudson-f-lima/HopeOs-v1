@@ -68,11 +68,12 @@ async function rejectActiveAdminReduction(store, empresaId, membershipId) {
 router.get('/admin/memberships', async (req, res, next) => {
   try {
     const store = getIdentityStore();
-    const rows = await store.listMembershipsByEmpresa(req.auth.empresa_id);
-    const data = await Promise.all(rows.map(async m => {
-      const u = await store.getAppUser(m.user_id);
-      return { ...m, user: u && { id: u.id, email: u.email, nome: u.nome, ativo: u.ativo }, unit_ids: (await store.listMembershipUnits(m.id)).map(x => x.unit_id) };
-    }));
+    const data = store.listMembershipDetailsByEmpresa
+      ? await store.listMembershipDetailsByEmpresa(req.auth.empresa_id)
+      : await require('../utils/mapLimit').mapLimit(await store.listMembershipsByEmpresa(req.auth.empresa_id), 4, async m => {
+        const [u, unidades] = await Promise.all([store.getAppUser(m.user_id), store.listMembershipUnits(m.id)]);
+        return { ...m, user: u && { id: u.id, email: u.email, nome: u.nome, ativo: u.ativo }, unit_ids: unidades.map(x => x.unit_id) };
+      });
     res.json({ ok: true, data });
   } catch (err) { next(err); }
 });

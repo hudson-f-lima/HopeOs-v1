@@ -857,7 +857,7 @@ function openActionSheet(item) {
       <span class="${escapeHtml(meta.cls)}">${escapeHtml(meta.label)}</span>
     </div>
     <div class="agc-sub"><span class="agc-hora">${horario}–${computeEndTime(item)}${atraso ? ` <span class="agc-atraso" role="status">⏱ atrasado ${atraso} min</span>` : ''}</span>
-      <span class="agc-conf" id="reliabilityRow">Confiabilidade <b id="reliabilityValue">…</b></span></div>
+      <span class="agc-conf" id="reliabilityRow">Confiabilidade: <b id="reliabilityValue" role="status">Consultando</b></span></div>
     ${avisosDaReserva(item).map(texto => '<span class="ficha-badge">' + escapeHtml(texto) + '</span>').join('')}
     ${htmlCampos(item)}
     <p class="body-sm hidden agc-plano" id="sheetPlano" role="status"></p>
@@ -982,13 +982,14 @@ async function loadReliabilityBadge(clienteId) {
   try {
     const r = await getClientReliability(clienteId);
     if (document.getElementById('reliabilityValue') !== valueEl) return; // sheet trocou de item enquanto carregava
+    if (!r || !Number.isFinite(r.score) || !r.fatores) { valueEl.textContent = 'Dados insuficientes'; return; }
     const label = RELIABILITY_LABEL[r.faixa] || r.faixa;
     valueEl.textContent = `${r.score} · ${label}`;
-    valueEl.style.color = reliabilityColor(r.faixa);
+    valueEl.dataset.faixa = r.faixa; // texto explícito e cor de texto do tema (AA), sem laranja claro sobre branco
     valueEl.title = `No-shows (365d): ${r.fatores.noShows365d} · Cancelamentos tardios: ${r.fatores.cancelTardios365d} · Sequência de comparecimentos: ${r.fatores.streakConcluidos}`;
     if (r.regua && ['alerta', 'exigir_sinal'].includes(r.regua.nivel)) valueEl.textContent += ` · ⚠ ${r.regua.faltasSeguidas === 1 ? '1 falta seguida' : r.regua.faltasSeguidas + ' faltas seguidas'}`;
   } catch (err) {
-    rowEl.classList.add('hidden');
+    if (document.getElementById('reliabilityValue') === valueEl) valueEl.textContent = 'Indisponível agora';
   }
 }
 

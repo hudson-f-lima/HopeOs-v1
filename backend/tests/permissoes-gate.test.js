@@ -435,7 +435,7 @@ test('G23 ficha do cliente (/clientes/:id/ficha): RBAC Q5 (admin vê financeiro,
   assert.strictEqual(outroTenant.status, 404, 'cliente de outra empresa retorna 404');
 });
 
-test('G24 cadastros profundos 032 (Q7 + foto binária + LGPD): admin edita gestão/foto, recepção não vê campos sensíveis, profissional só vê própria chave Pix, opt-out gerido pelo servidor', async () => {
+test('G24 cadastros profundos 032 (Q7 + foto binária + LGPD): admin edita gestão/foto, recepção não vê campos sensíveis, titular vê CPF/Pix e colegas recebem máscara, opt-out gerido pelo servidor', async () => {
   // Admin preenche dados de gestão/Salão-Parceiro em Ana (P1) e Bruno (P2).
   const patchP1 = await request('PATCH', `/api/profissionais/${P1}`, {
     token: 'h.admin.s',
@@ -462,19 +462,21 @@ test('G24 cadastros profundos 032 (Q7 + foto binária + LGPD): admin edita gest�
     const lista = rota === '/api/catalog' ? r.data.data.profissionais : r.data.data;
     const p1 = lista.find(p => p.id === P1);
     assert.strictEqual(p1.apelido, 'Aninha');
-    for (const segredo of ['email', 'cpf_cnpj', 'chave_pix', 'tipo_vinculo', 'data_nascimento', 'data_admissao', 'observacoes']) {
+    assert.strictEqual(p1.cpf_cnpj, '***.***.***-25');
+    assert.strictEqual(p1.chave_pix, '****test');
+    for (const segredo of ['email', 'tipo_vinculo', 'data_nascimento', 'data_admissao', 'observacoes']) {
       assert.strictEqual(segredo in p1, false, `${rota} vazou ${segredo} para recepção`);
     }
   }
 
-  // Profissional (Ana = P1): vê a própria chave_pix em leitura, mas nunca CPF/obs nem chave_pix de colega (Bruno = P2).
+  // Profissional (Ana = P1): vê próprios CPF/Pix; colega tem máscara e notas internas não aparecem.
   const profLista = (await request('GET', '/api/profissionais', { token: 'h.prof.s' })).data.data;
   const selfP1 = profLista.find(p => p.id === P1);
   const colP2 = profLista.find(p => p.id === P2);
   assert.strictEqual(selfP1.chave_pix, 'ana@pix.test', 'profissional vê própria chave Pix');
-  assert.strictEqual('cpf_cnpj' in selfP1, false);
+  assert.strictEqual(selfP1.cpf_cnpj, '52998224725');
   assert.strictEqual('observacoes' in selfP1, false);
-  assert.strictEqual('chave_pix' in colP2, false, 'chave Pix de colega nunca vaza');
+  assert.ok(!colP2.chave_pix || colP2.chave_pix.startsWith('****'), 'chave Pix de colega nunca vaza integral');
 
   // Upload/leitura/remoção de foto binária (magic bytes + CORS/CORP + RBAC + cross-tenant).
   const rawReq = (method, p, { token = 'h.admin.s', contentType, buf } = {}) => new Promise((resolve, reject) => {

@@ -1,3 +1,4 @@
+const { cachePainel } = require('../middleware/painelCache');
 // Cockpit do gestor (D-064): indicadores, alertas com o porquê e a próxima ação, equipe e bases do
 // simulador. Só leitura, calculado na hora a partir do que está gravado; nada é gravado aqui.
 // Gestão (painel:financeiro): mostra receita, margem e valores de assinatura.
@@ -25,7 +26,7 @@ const { getIdentityStore } = require('../auth/identityStore');
 
 const router = express.Router();
 
-router.get(['/painel/metricas', '/cockpit/metricas', '/cockpit', '/cockpit/desempenho'], authorize('painel:financeiro'), async (req, res, next) => {
+router.get(['/painel/metricas', '/cockpit/metricas', '/cockpit', '/cockpit/desempenho'], authorize('painel:financeiro'), cachePainel.leitura, async (req, res, next) => {
   if (req.path === '/cockpit' || req.path === '/cockpit/desempenho') {
     if (req.query.start_date === undefined && req.query.end_date === undefined) return next();
   }
@@ -49,10 +50,10 @@ router.get(['/painel/metricas', '/cockpit/metricas', '/cockpit', '/cockpit/desem
 async function nomesDosAutores(ids) {
   const store = getIdentityStore();
   const out = {};
-  for (const id of [...new Set(ids.filter(Boolean))].slice(0, 20)) {
+  await require('../utils/mapLimit').mapLimit([...new Set(ids.filter(Boolean))].slice(0, 20), 4, async id => {
     const u = await store.getAppUser(id).catch(() => null);
     if (u) out[id] = u.nome || u.email || 'alguém da equipe';
-  }
+  });
   return out;
 }
 
@@ -93,7 +94,7 @@ router.get('/cockpit/alertas-financeiros', authorize('painel:operacional'), asyn
   } catch (err) { next(err); }
 });
 
-router.get('/cockpit', authorize('painel:financeiro'), async (req, res, next) => {
+router.get('/cockpit', authorize('painel:financeiro'), cachePainel.leitura, async (req, res, next) => {
   try {
     const { hoje, minutoAtual } = hojeDoCockpit(req.query);
     // Tenant só do token; empresa_id de query ou corpo é ignorado.
@@ -102,7 +103,7 @@ router.get('/cockpit', authorize('painel:financeiro'), async (req, res, next) =>
     const [comandos, estornos, metas, agendamentos, profissionais, empresa, assinaturas, planos, cobrancas, clientes, listaEspera, comandoItens, estornoItens] = await Promise.all([
       repo.list('comandos', f), repo.list('comanda_estornos', f), repo.list('metas', f), repo.list('agendamentos', f),
       repo.list('profissionais', f), repo.empresaComEscalaHistorica(), repo.list('assinaturas', f), repo.list('assinatura_planos', f),
-      repo.list('assinatura_cobrancas', f), repo.list('clientes', f), repo.list('lista_espera', f), repo.list('comando_itens', f),
+      repo.list('assinatura_cobrancas', f), repo.list('clientes', f, { campos: 'id,nome' }), repo.list('lista_espera', f, { campos: 'id,profissional_id,status' }), repo.list('comando_itens', f),
       repo.list('comanda_estorno_itens', f)
     ]);
     // D-099: fechamentos de caixa dos últimos 7 dias e o nome de quem fechou com diferença.
@@ -115,7 +116,7 @@ router.get('/cockpit', authorize('painel:financeiro'), async (req, res, next) =>
   } catch (err) { next(err); }
 });
 
-router.get('/cockpit/desempenho', authorize('painel:financeiro'), async (req, res, next) => {
+router.get('/cockpit/desempenho', authorize('painel:financeiro'), cachePainel.leitura, async (req, res, next) => {
   try {
     const hoje = agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data;
     const { mes } = req.query;
@@ -155,7 +156,7 @@ router.get('/cockpit/desempenho', authorize('painel:financeiro'), async (req, re
 
 // Composição da receita do mês (assinatura / avulso / produtos) e ticket médio contra o alvo (D-091).
 // O alvo vem do mês anterior, então a consulta pega os dois meses; só as colunas que o motor lê.
-router.get('/cockpit/composicao', authorize('painel:financeiro'), async (req, res, next) => {
+router.get('/cockpit/composicao', authorize('painel:financeiro'), cachePainel.leitura, async (req, res, next) => {
   try {
     const hoje = agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data;
     const mes = req.query.mes === undefined ? hoje.slice(0, 7) : String(req.query.mes);
@@ -195,7 +196,7 @@ router.get('/cockpit/composicao', authorize('painel:financeiro'), async (req, re
 
 // Dinheiro do mês (P1, D-102): série diária do faturamento, realizado acumulado × meta acumulada pela
 // escala, categorias que somam e o que fica ao lado. Só leitura; mês corrente até hoje, mês passado inteiro.
-router.get('/cockpit/dinheiro', authorize('painel:financeiro'), async (req, res, next) => {
+router.get('/cockpit/dinheiro', authorize('painel:financeiro'), cachePainel.leitura, async (req, res, next) => {
   try {
     const { hoje } = hojeDoCockpit(req.query);
     const mes = hoje.slice(0, 7);
@@ -234,7 +235,7 @@ router.get('/cockpit/dinheiro', authorize('painel:financeiro'), async (req, res,
 
 // Saúde financeira do mês (P2, D-105): do faturamento à contribuição antes de despesas, com a assinatura
 // pela cobrança paga, taxas por pagador e despesas/tributos indisponíveis. Só leitura.
-router.get('/cockpit/saude', authorize('painel:financeiro'), async (req, res, next) => {
+router.get('/cockpit/saude', authorize('painel:financeiro'), cachePainel.leitura, async (req, res, next) => {
   try {
     const { hoje } = hojeDoCockpit(req.query);
     const inicio = `${hoje.slice(0, 7)}-01`;
@@ -265,7 +266,7 @@ router.get('/cockpit/saude', authorize('painel:financeiro'), async (req, res, ne
 
 // Ritmo do dia (D-094): meta do dia derivada da meta do mês, o que já foi feito e o que já está na
 // agenda. Só leitura; só o mês da data e o dia da agenda são lidos. Padrão: hoje no fuso do salão.
-router.get('/cockpit/ritmo', authorize('painel:financeiro'), async (req, res, next) => {
+router.get('/cockpit/ritmo', authorize('painel:financeiro'), cachePainel.leitura, async (req, res, next) => {
   try {
     const agora = agoraNoFuso(env.APP_TIMEZONE, clock.agora());
     const data = dataValida(req.query.data ?? agora.data, 'data');

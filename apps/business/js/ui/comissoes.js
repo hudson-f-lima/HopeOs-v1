@@ -24,7 +24,7 @@ function render() {
       <p class="body-sm text-tertiary">Comissão e taxa da maquininha padrão de cada função.</p>
       ${dados.cargos.map(c => `
         <div class="eq-row" data-tipo="cargo" data-id="${c.id}">
-          <div class="eq-quem"><b>${escapeHtml(c.nome)}</b></div>
+          <div class="eq-quem"><b>${escapeHtml(c.nome || 'Cadastro indisponível')}</b></div>
           <div class="eq-ctrl">
             <label class="onb-mini">comissão % <input data-campo="comissaoPct" ${maskAttrs('percent', Number(c.comissao_pct))}/></label>
             <select data-campo="modeloComissao" aria-label="Taxa da maquininha">${opcoes(MODELOS_TAXA, c.modelo_comissao)}</select>
@@ -41,7 +41,7 @@ function render() {
       <p class="body-sm text-tertiary">Comissão opcional, usada pelos serviços com herança "Pela categoria".</p>
       ${dados.categorias.map(c => `
         <div class="eq-row" data-tipo="categoria" data-id="${c.id}">
-          <div class="eq-quem"><b>${escapeHtml(c.nome)}</b></div>
+          <div class="eq-quem"><b>${escapeHtml(c.nome || 'Cadastro indisponível')}</b></div>
           <div class="eq-ctrl"><label class="onb-mini">comissão % <input data-campo="comissaoPct" ${maskAttrs('percent', c.comissao_pct, { optional: true })}/></label></div>
         </div>`).join('') || '<p class="body-sm text-tertiary">Nenhuma categoria ainda.</p>'}
       <form class="onb-linha" data-novo="categoria">
@@ -54,8 +54,8 @@ function render() {
       <h2 class="m-0">Cargo de cada profissional</h2>
       ${(state.catalog.profissionais || []).filter(p => p.ativo !== false).map(p => `
         <div class="eq-row" data-tipo="profissional" data-id="${p.id}">
-          <div class="eq-quem"><b>${escapeHtml(p.nome)}</b></div>
-          <div class="eq-ctrl"><select data-campo="cargoId" aria-label="Cargo de ${escapeHtml(p.nome)}">${opcoes(cargosOpt, p.cargo_id || '', 'Sem cargo')}</select></div>
+          <div class="eq-quem"><b>${escapeHtml(p.nome || p.apelido || 'Profissional indisponível')}</b></div>
+          <div class="eq-ctrl"><select data-campo="cargoId" aria-label="Cargo de ${escapeHtml(p.nome || p.apelido || 'Profissional indisponível')}">${opcoes(cargosOpt, p.cargo_id || '', 'Sem cargo')}</select></div>
         </div>`).join('')}
     </section>
     <section class="card">
@@ -63,7 +63,7 @@ function render() {
       <p class="body-sm text-tertiary">Sem cargo/categoria definidos, vale a comissão do próprio serviço. Ajustes por profissional sempre têm prioridade.</p>
       ${(state.catalog.servicos || []).filter(s => s.ativo !== false).map(s => `
         <div class="eq-row" data-tipo="servico" data-id="${s.id}">
-          <div class="eq-quem"><b>${escapeHtml(s.nome)}</b><span>serviço: ${Number(s.comissao_pct)}%</span></div>
+          <div class="eq-quem"><b>${escapeHtml(s.nome || 'Serviço indisponível')}</b><span>serviço: ${Number(s.comissao_pct)}%</span></div>
           <div class="eq-ctrl">
             <select data-campo="modeloHeranca" aria-label="Herança da comissão">${opcoes(HERANCA, s.modelo_heranca || 'FIXED_SERVICE')}</select>
             <select data-campo="categoriaId" aria-label="Categoria">${opcoes(catsOpt, s.categoria_id || '', 'Sem categoria')}</select>

@@ -78,6 +78,11 @@ function proximo(diaSemana) {
   if (!salvo || salvo.preco_centavos !== 9490 || salvo.fora_regra_acao !== 'cobrar_percentual_consumir' || Number(salvo.fora_regra_percentual) !== 50 || salvo.fora_regra_teto_ciclo !== 2) errs.push('plano gravado errado');
   if (itens.length !== 1 || itens[0].limite_por_ciclo !== 4 || JSON.stringify(itens[0].dias_semana) !== '[2,3,4]' || profs.length !== 1) errs.push('itens/profissionais gravados errado');
   console.log('CARD:', (await p.locator('.plano-card').first().innerText()).replace(/\s+/g, ' ').slice(0, 220));
+  const alvos = await p.locator('.plano-card').first().locator('.plano-acoes button').evaluateAll(bs => bs.map(b => { const r=b.getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height}; }));
+  if (alvos.length !== 3 || alvos.some(r => r.h < 44 || r.w < 44)) errs.push('alvos do plano menores que 44px');
+  if (new Set(alvos.map(r => Math.round(r.y))).size === 3) errs.push('ações do plano empilhadas sem necessidade em 390px');
+  console.log('S02 ALVOS:', JSON.stringify(alvos));
+
 
   // 2) Simular sábado (fora da regra) e quarta (coberto), com o Bruno.
   const simular = async data => {

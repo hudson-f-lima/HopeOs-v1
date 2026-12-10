@@ -146,6 +146,19 @@ async function entrar(browser, email, { semConta = false } = {}) {
     assert.match(textoFichaAdmin, /60,00/);
     assert.equal(await admin.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true);
 
+    // S0.2: reabertura hidratada não espera outra consulta; cache é só da sessão/unidade.
+    await admin.click('#modalFichaCliente .modal-fechar');
+    let leiturasFicha = 0;
+    const contarFicha = r => { if (new URL(r.url()).pathname === `/api/clientes/${cliente.id}/ficha`) leiturasFicha++; };
+    admin.on('request', contarFicha);
+    const inicioDialogo = performance.now();
+    await admin.locator(`#listClientes [data-id="${cliente.id}"] button[data-action="ficha-cliente"]`).click();
+    await admin.waitForSelector('#fichaClienteCorpo .ficha-kpis');
+    const dialogoMs = Math.round(performance.now() - inicioDialogo);
+    assert.equal(leiturasFicha, 0, 'reabertura em 30s usa resumo da mesma sessão/unidade');
+    admin.off('request', contarFicha);
+    console.log('[fichas] S02 diálogo cache (fixture local, não produção):', dialogoMs, 'ms');
+
     // Ficha e edição unificadas: a linha tem uma só entrada e a edição acontece na aba Cadastro
     // da própria ficha (campos 032: apelido, aniversário, opt-in LGPD), sem modal por cima.
     const linhaCliente = admin.locator(`#listClientes [data-id="${cliente.id}"]`);
@@ -306,6 +319,7 @@ async function entrar(browser, email, { semConta = false } = {}) {
     await admin.fill('#fpApelido', 'Aninha');
     await admin.fill('#fpBio', 'Especialista em corte e coloração');
     await admin.fill('#fpChavePix', 'ana@pix.dev.local');
+    await admin.fill('#fpCpfCnpj', '529.982.247-25');
     await admin.selectOption('#fpTipoVinculo', 'parceiro');
     await admin.click('#btnFichaProfSalvar');
     await admin.waitForFunction(() => {
@@ -456,6 +470,8 @@ async function entrar(browser, email, { semConta = false } = {}) {
     assert.equal(await recep.locator('#fichaProfPerfilForm').count(), 0, 'perfil de colaborador é somente leitura para recepção');
     const textoPerfilRecep = await recep.locator('#fichaProfPainel').innerText();
     assert.match(textoPerfilRecep, /Especialista em corte/);
+    assert.ok(textoPerfilRecep.includes('***.***.***-25'), 'CPF aparece mascarado para recepção');
+    assert.ok(textoPerfilRecep.includes('****ocal'), 'Pix aparece mascarado para recepção');
     assert.doesNotMatch(textoPerfilRecep, /ana@pix\.dev\.local/, 'chave Pix não pode vazar para recepção (Q7)');
 
     await recep.click('#fichaProfTabs [data-ficha-tab="servicos"]');
@@ -492,6 +508,10 @@ async function entrar(browser, email, { semConta = false } = {}) {
     await profissional.click('#btnFecharGestao');
     await profissional.click('[data-subtab="profissionais"]');
     await profissional.locator(`#listProfissionais [data-id="${ana.id}"] button[data-action="ficha-profissional"]`).click();
+    await profissional.waitForSelector('#modalFichaProfissional:not(.hidden)');
+    const perfilTitular = await profissional.locator('#fichaProfPainel').innerText();
+    assert.ok(perfilTitular.includes('52998224725'), 'titular vê seu próprio CPF integral');
+    assert.ok(perfilTitular.includes('ana@pix.dev.local'), 'titular vê sua própria chave Pix integral');
     // A profissional vê a própria conta pela rota "eu".
     await profissional.click('#fichaProfTabs [data-ficha-tab="conta"]');
     await profissional.waitForSelector('#fichaProfPainel .fconta-saldos');

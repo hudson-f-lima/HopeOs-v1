@@ -48,14 +48,14 @@ function resumoFora(f) {
 function cardPlano(p) {
   const pode = sessionPode('planos:editar');
   const profs = p.profissionais.length ? p.profissionais.map(id => { const x = (state.catalog.profissionais || []).find(y => y.id === id); return x ? x.nome : '?'; }).join(', ') : 'todos';
-  return '<article class="card plano-card" data-plano="' + escapeHtml(p.id) + '" style="margin-bottom:10px;">' +
+  return '<article class="card plano-card" data-plano="' + escapeHtml(p.id) + '">' +
     '<h3 class="m-0">' + escapeHtml(p.nome) + (p.arquivado ? ' <span class="badge">arquivado</span>' : '') + '</h3>' +
     '<p class="body-sm">' + escapeHtml(centsToBRL(p.precoCentavos) + ' · ' + PERIODO[p.periodicidade] + ' · ' + (p.cobranca === 'recorrente' ? 'cobrança recorrente' : 'cobrança manual')) + '</p>' +
     '<ul class="body-sm" style="margin:4px 0 4px 18px;">' + p.itens.map(i => '<li>' + escapeHtml(resumoItem(i)) + '</li>').join('') + '</ul>' +
     '<p class="body-sm text-tertiary">' + escapeHtml('Profissionais: ' + profs) + '</p>' +
     '<p class="body-sm text-tertiary">' + escapeHtml(resumoFora(p.foraDaRegra)) + '</p>' +
     '<p class="body-sm text-tertiary">' + escapeHtml('Comissão: ' + (p.comissao.regra === 'rateio' ? 'rateio de ' + p.comissao.percentual + '% do valor do plano' : p.comissao.regra === 'fixo_por_uso' ? centsToBRL(p.comissao.fixaCentavos) + ' por atendimento' : 'tabela do serviço')) + '</p>' +
-    '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">' +
+    '<div class="plano-acoes">' +
       '<button class="btn" type="button" data-plano-acao="simular">Simular</button>' +
       (pode && !p.arquivado ? '<button class="btn" type="button" data-plano-acao="editar">Editar</button><button class="btn danger" type="button" data-plano-acao="arquivar">Arquivar</button>' : '') +
     '</div><div class="plano-simulador hidden"></div></article>';
