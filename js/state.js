@@ -194,7 +194,16 @@ export async function loadWeekAgenda() {
   const excecoes = sessionPode('escala:ver')
     ? api('/disponibilidade?de=' + encodeURIComponent(dates[0])).then(d => (d && d.excecoes) || []).catch(() => null)
     : Promise.resolve([]);
-  const results = await Promise.all(dates.map(d => api('/agenda?data=' + encodeURIComponent(d) + '&marcadores=1').catch(() => { falhasDias.push(d); return []; })));
+  // A semana num pedido só (Onda 2): por dia, o mesmo que GET /agenda?data=D&marcadores=1. Falha
+  // marca os 7 dias. Backend antigo sem a rota (404, deploys separados): cai nos pedidos por dia.
+  const porDia = () => Promise.all(dates.map(d => api('/agenda?data=' + encodeURIComponent(d) + '&marcadores=1').catch(() => { falhasDias.push(d); return []; })));
+  const results = await api('/agenda/semana?de=' + encodeURIComponent(dates[0]) + '&ate=' + encodeURIComponent(dates[dates.length - 1]) + '&marcadores=1')
+    .then(semana => dates.map(d => (semana && semana[d]) || []))
+    .catch(err => {
+      if (err && err.status === 404) return porDia();
+      falhasDias.push(...dates);
+      return dates.map(() => []);
+    });
   const exc = await excecoes;
   if (meu !== seqSemana) return false; // resposta antiga: outra semana já foi pedida
   state.agendaCarregando = false;
