@@ -51,8 +51,13 @@ test('a CLI cria três artefatos e mantém o app cliente livre de módulos Busin
   assert.deepEqual(await files('client'), [
     '.nojekyll',
     'agendar.html',
+    // Ícones PNG da instalação (Android e iOS), servidos pelos dois apps a partir de packages/shared.
+    'apple-touch-icon.png',
     'config.json',
     'css/agendar.css',
+    'icon-192.png',
+    'icon-512.png',
+    'icon-maskable-512.png',
     'icon.svg',
     'js/agendar.js',
     'js/api-base.js',
