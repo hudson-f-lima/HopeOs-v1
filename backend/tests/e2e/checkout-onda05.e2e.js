@@ -277,6 +277,7 @@ async function entrar(b, email, esperados = []) {
   const { p: prof } = await entrar(b, 'profissional@dev.local');
   await prof.click('#navAvatar');
   await prof.click('#navMetas');
+  await prof.locator('#metasEquipe [data-equipe-prof]').click();
   await prof.waitForSelector('#o5ProfDisponivel');
   confere('profissional: vê conta corrente M16 somente leitura',
     await prof.isVisible('#ganhosContaOnda05') && (await prof.locator('#o5ValeForm').count()) === 0 && (await prof.locator('#o5LoteForm').count()) === 0);
@@ -286,8 +287,7 @@ async function entrar(b, email, esperados = []) {
   const { p: adm } = await entrar(b, 'admin@dev.local', [`422 /api/contas/colaborador/${ana.id}/vales`]);
   await adm.click('#navGestao');
   await adm.click('#navMetas');
-  await adm.waitForSelector('#ganhosProfissional');
-  await adm.selectOption('#ganhosProfissional', ana.id);
+  await adm.locator(`#metasEquipe [data-equipe-prof="${ana.id}"]`).click();
   await adm.waitForSelector('#o5ProfDisponivel');
 
   // Tentar vale acima de 80% (saldo Ana >= 110,00 -> tentar 500,00 falha 422 ADVANCE_LIMIT_EXCEEDED)

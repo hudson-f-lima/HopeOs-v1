@@ -84,7 +84,8 @@
     "js/vendor/supabase-2.109.0.js",
     "manifest.json",
     "service-worker.js",
-    "css/s02-polimento.css"
+    "css/s02-polimento.css",
+    "css/metas-ganhos.css"
   ],
   "client": [
     "agendar.html",

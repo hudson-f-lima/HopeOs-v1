@@ -1,0 +1,113 @@
+const {before,after,test}=require('node:test');
+const assert=require('node:assert/strict');
+const {randomUUID}=require('crypto');
+const {once}=require('events');
+const fs=require('fs'),path=require('path');
+process.env.SUPABASE_URL='https://example.invalid';process.env.SUPABASE_SECRET_KEY='fixture-ganhos';
+const {app}=require('../src/app');
+const {installMemoryBackend}=require('../src/dev/memoryBackend');
+const {createMemoryIdentityStore,setIdentityStore}=require('../src/auth/identityStore');
+const {setAuthProvider}=require('../src/auth/provider');
+const {MemoryFlowStore}=require('../src/repositories/FlowStore');
+const {configurarFluxoFinanceiro}=require('../src/services/configurarFluxoFinanceiro');
+const clock=require('../src/config/clock');
+const E=randomUUID(),OUT=randomUUID(),U=randomUUID(),U2=randomUUID(),P=randomUUID(),P2=randomUUID();
+const users={admin:randomUUID(),profissional:randomUUID(),recepcao:randomUUID()};
+let server,base,db,identidade,flowStore;
+const hoje='2026-11-20',week=Object.fromEntries(['dom','seg','ter','qua','qui','sex','sab'].map(d=>[d,{ativo:true,inicio:'09:00',fim:'10:00'}]));
+before(async()=>{
+  clock.definirRelogio(()=>new Date(hoje+'T12:00:00Z'));
+  setAuthProvider({async getUser(token){return{id:users[token.split('.')[1]]};}});
+  const memberships=Object.entries(users).map(([role,user_id])=>({id:randomUUID(),empresa_id:E,user_id,role,status:'ativo',profissional_id:role==='profissional'?P:null}));
+  identidade=createMemoryIdentityStore({app_users:Object.values(users).map(id=>({id,ativo:true})),empresas:[{id:E}],unidades:[{id:U,empresa_id:E,nome:'Matriz',ativo:true},{id:U2,empresa_id:E,nome:'Filial',ativo:true}],empresa_memberships:memberships,membership_units:memberships.flatMap(m=>[{membership_id:m.id,unit_id:U},...(m.role==='admin'?[{membership_id:m.id,unit_id:U2}]:[])])});setIdentityStore(identidade);
+  const a=randomUUID(),b=randomUUID(),c=randomUUID(),c2=randomUUID(),i=randomUUID(),i2=randomUUID();
+  const empresa={id:E,nome:'Teste',horario_por_dia:week,intervalo_almoco:false,buffer_min:0};
+  db=installMemoryBackend({empresas:[empresa],unidades:[{id:U,empresa_id:E,nome:'Matriz',ativo:true},{id:U2,empresa_id:E,nome:'Filial',ativo:true}],profissionais:[{id:P,empresa_id:E,nome:'Ana',ativo:true,horario:week,escala_publicada_em:'2026-10-01T12:00:00Z'},{id:P2,empresa_id:E,nome:'Bruno',ativo:true,horario:week,escala_publicada_em:'2026-10-01T12:00:00Z'}],
+    agendamentos:[{id:a,empresa_id:E,unidade_id:U,profissional_id:P,data:hoje,horario:'09:00',duracao_min:60,status:'concluido'},{id:b,empresa_id:E,unidade_id:U2,profissional_id:P2,data:hoje,horario:'09:00',duracao_min:60,status:'concluido'}],
+    comandos:[{id:c,empresa_id:E,data:hoje,status:'fechado',snapshot:{request:{raw:{agendamentoId:a}}},itens_liquidos_centavos:6000,receita_empresa_centavos:3000},{id:c2,empresa_id:E,data:hoje,status:'fechado',snapshot:{request:{raw:{agendamentoId:b}}},itens_liquidos_centavos:999999,receita_empresa_centavos:999999}],
+    comando_itens:[{id:i,empresa_id:E,comando_id:c,profissional_id:P,tipo:'servico',duracao_min:60,quantidade:1,valor_liquido_centavos:6000,receita_empresa_centavos:3000},{id:i2,empresa_id:E,comando_id:c2,profissional_id:P2,tipo:'servico',quantidade:1,valor_liquido_centavos:999999,receita_empresa_centavos:999999}],
+    metas:[{id:randomUUID(),empresa_id:E,mes:'2026-11',profissional_id:P,tipo:'faturamento',valor_alvo:10000}],
+    disponibilidade_semanal:[null,P].flatMap(profissional_id=>Array.from({length:7},(_,dia_semana)=>({id:randomUUID(),empresa_id:E,profissional_id,dia_semana,inicio:'09:00',fim:'10:00',a_cada_semanas:1})))
+  });
+  const ledger=(prof,unidade,net,tax)=>({id:randomUUID(),empresa_id:E,unidade_id:unidade,professional_id:prof,net_cents:net,gross_cents:net,tax_classification:tax,created_at:hoje+'T12:00:00Z'});
+  const store=flowStore=new MemoryFlowStore({empresas:[empresa],unidades:db.unidades,profissionais:db.profissionais,
+    professional_wallet_accounts:[{id:randomUUID(),empresa_id:E,unidade_id:U,professional_id:P,available_balance_cents:'3000',pending_balance_cents:'0',open_vales_balance_cents:'500',max_advance_pct:80,min_guarantee_monthly_cents:'0',tax_regime:'salao_parceiro_cnpj'}],
+    professional_wallet_ledger:[ledger(P,U,'3000','partner_quota'),ledger(P,U,'500','tip_exempt'),ledger(P,U,'-500','advance_offset'),ledger(P,U2,'88888','partner_quota'),{...ledger(P,U,'777777','partner_quota'),empresa_id:OUT}]
+  });configurarFluxoFinanceiro(app,{store});
+  server=app.listen(0,'127.0.0.1');await once(server,'listening');base='http://127.0.0.1:'+server.address().port;
+});
+after(async()=>{await new Promise(r=>server.close(r));setAuthProvider(null);setIdentityStore(null);clock.definirRelogio(null);delete app.locals.onda05;});
+async function req(url,actor='admin',method='GET',body){const r=await fetch(base+'/api'+url,{method,headers:{authorization:`Bearer h.${actor}.s`,'x-unidade-id':U,'content-type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});return{status:r.status,body:await r.json()};}
+test('unidade e fonte única: meta, produção e saldo isolados; escala ambígua sem base',async()=>{
+  const r=await req('/metas/visao?mes=2026-11');assert.equal(r.status,200,JSON.stringify(r.body));
+  const d=r.body.data;assert.equal(d.periodo.escopo,'unidade');assert.equal(d.periodo.unidade_id,U);assert.ok(d.periodo.label);
+  const ana=d.linhas.find(p=>p.profissional_id===P),bruno=d.linhas.find(p=>p.profissional_id===P2);
+  assert.equal(ana.meta.percentual,60);assert.equal(ana.producao_centavos,6000);assert.equal(ana.liquido_centavos,'3000');
+  assert.equal(bruno.producao_centavos,0);assert.equal(bruno.liquido_centavos,'0');assert.equal(ana.rendimento_hora_cents,null);assert.equal(ana.status_base,'sem_base');
+  assert.ok(!JSON.stringify(d).includes('999999'));assert.ok(!JSON.stringify(d).includes('88888'));assert.ok(!JSON.stringify(d).includes('777777'));
+});
+test('barbeiro recebe somente própria linha e extrato; vale/fechamento de terceiros bloqueados',async()=>{
+  const r=await req('/metas/visao?mes=2026-11','profissional');assert.equal(r.status,200);assert.deepEqual(r.body.data.linhas.map(p=>p.profissional_id),[P]);assert.ok(!JSON.stringify(r.body).includes(P2));assert.equal(r.body.data.pode_extrato,true);assert.equal(r.body.data.linhas[0].liquido_centavos,'3000');assert.equal(r.body.data.linhas[0].meta.percentual,60);
+  assert.equal((await req('/contas/colaborador/'+P2,'profissional')).status,403);
+  assert.equal((await req('/contas/colaborador/'+P+'/vales','profissional','POST',{valorCentavos:100})).status,403);
+  assert.equal((await req('/contas/colaborador/'+P+'/fechamentos','profissional','POST',{})).status,403);
+  assert.equal((await req('/metas/visao?mes=2026-11','recepcao')).status,403);
+});
+test('M16 extrato separa gorjeta isenta, comissão e vale; líquido é ledger e limite não é recalculado na UI',async()=>{
+  const r=await req('/contas/colaborador/eu?inicio=2026-11-01&fim=2026-11-30','profissional');assert.equal(r.status,200,JSON.stringify(r.body));
+  const d=r.body.data;assert.equal(d.account.available_balance_cents,'3000');assert.equal(d.totals_cents.partner_quota,'3000');assert.equal(d.totals_cents.tip_exempt,'500');assert.equal(d.totals_cents.advance_offset,'-500');assert.equal(d.remaining_advance_allowance_cents,'2300');
+});
+test('M13 atribuível à unidade única mantém paridade com o motor oficial',async()=>{
+  db.unidades.splice(1,1);db.agendamentos.splice(1,1);db.comandos.splice(1,1);db.comando_itens.splice(1,1);require('../src/middleware/painelCache').cachePainel.invalidar(E);identidade.db.unidades.splice(1,1);identidade.db.membership_units=identidade.db.membership_units.filter(x=>x.unit_id!==U2);
+  const r=await req('/metas/visao?mes=2026-11');assert.equal(r.status,200);
+  const {SupabaseRepository}=require('../src/repositories/SupabaseRepository');const empresa=await new SupabaseRepository(E).empresaComEscalaHistorica();
+  const expected=require('../src/engines/insights/metricasPeriodo').metricasDoPeriodo({comandos:db.comandos.slice(0,1),comandoItens:db.comando_itens.slice(0,1),estornos:[],estornoItens:[],agendamentos:db.agendamentos.slice(0,1),profissionais:db.profissionais.slice(0,1),empresa},'2026-11-01',hoje,'America/Sao_Paulo');
+  assert.notEqual(expected.rendimento_hora_cents,null,'fixture possui escala publicada e base positiva');
+  assert.equal(r.body.data.linhas[0].rendimento_hora_cents,expected.rendimento_hora_cents);
+});
+test('registro modular e CSP: período/escopo/saldo visíveis e quatro colunas, sem escrita fora do drawer',()=>{
+  const root=path.resolve(__dirname,'../..');const read=p=>fs.readFileSync(path.join(root,p),'utf8');
+  const html=read('apps/business/index.html'), trecho=html.slice(html.indexOf('<section id="tab-metas"'),html.indexOf('<section id="tab-gestao"'));
+  assert.ok(html.includes('css/metas-ganhos.css'));assert.ok(read('scripts/public-assets.json').includes('css/metas-ganhos.css'));assert.ok(read('apps/business/service-worker.js').includes('./css/metas-ganhos.css'));
+  assert.doesNotMatch(trecho,/<script|<style|\son\w+=|\sstyle=/i);assert.ok(trecho.includes('id="mgPeriodo"'));assert.ok(trecho.includes('id="mgEscopo"'));assert.ok(trecho.includes('id="mgDrawerSaldo"'));
+  const ui=read('apps/business/js/ui/ganhos.js');assert.equal((ui.match(/<th>/g)||[]).length,4);assert.ok(ui.includes("'checkout:closed'"));assert.ok(ui.includes('rendimento_hora_cents'));assert.doesNotMatch(ui,/fetch\(|onclick=|eval\(/);
+});
+
+
+test('M16 usa APP_TIMEZONE na virada do mês, sem mover ou reescrever o ledger',async()=>{
+  flowStore.state.professional_wallet_ledger.push({id:randomUUID(),empresa_id:E,unidade_id:U,professional_id:P,net_cents:'100',gross_cents:'100',tax_classification:'tip_exempt',created_at:'2026-12-01T01:00:00Z'});
+  const antes=JSON.stringify(flowStore.state.professional_wallet_ledger);
+  const nov=await req('/contas/colaborador/eu?inicio=2026-11-01&fim=2026-11-30','profissional');
+  const dez=await req('/contas/colaborador/eu?inicio=2026-12-01&fim=2026-12-31','profissional');
+  assert.equal(nov.status,200);assert.equal(nov.body.data.totals_cents.tip_exempt,'600');assert.equal(dez.body.data.totals_cents.tip_exempt,'0');assert.equal(nov.body.data.account.available_balance_cents,'3100');assert.equal(JSON.stringify(flowStore.state.professional_wallet_ledger),antes);
+});
+test('extrato M16 ordena antes de cortar 25; snapshot divergente não sobrescreve ledger',async()=>{
+  const entries=Array.from({length:30},(_,n)=>({id:`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`,empresa_id:E,unidade_id:U,professional_id:P,net_cents:'100',tax_classification:'partner_quota',created_at:`2026-11-${String(1+n%15).padStart(2,'0')}T12:00:00Z`}));
+  const store=new MemoryFlowStore({empresas:[{id:E}],unidades:[{id:U,empresa_id:E}],profissionais:[{id:P,empresa_id:E}],professional_wallet_accounts:[{empresa_id:E,unidade_id:U,professional_id:P,available_balance_cents:'999999',open_vales_balance_cents:'0'}],professional_wallet_ledger:entries});
+  const {ProfessionalAccountService}=require('../src/flow/ProfessionalAccountService');
+  const service=new ProfessionalAccountService({store});const before=JSON.stringify(store.state);
+  const r=await service.getAccountSummary({empresa_id:E,unidade_id:U},P,{period_start:'2026-11-01',period_end:'2026-11-30'});
+  const expected=Array.from({length:15},(_,i)=>[29-i,14-i]).flat().slice(0,25).map(i=>entries[i].id);
+  assert.deepEqual(r.entries.map(e=>e.id),expected);assert.equal(r.account.available_balance_cents,'3000');assert.equal(r.totals_cents.partner_quota,'3000');assert.equal(JSON.stringify(store.state),before);
+});
+test('formatação em centavos bigint preserva precisão e ausência explícita de base',()=>{
+  const source=fs.readFileSync(path.resolve(__dirname,'../../apps/business/js/ui/contasOnda05.js'),'utf8');
+  const fn=source.match(/export function moedaM16\(valor\) \{[\s\S]*?\n\}/)[0].replace('export ','');
+  const format=require('node:vm').runInNewContext(fn+';moedaM16');
+  assert.equal(format('9007199254740993'),'R$ 90.071.992.547.409,93');assert.equal(format('-1'),'-R$ 0,01');assert.equal(format(null),'Sem base');assert.equal(format(''),'Sem base');assert.equal(format(Number.MAX_SAFE_INTEGER+1),'Sem base');
+});
+
+test('CTA financeiro preserva próprio dinheiro do gestor e permissão comissoes:pagar',()=>{
+  const source=fs.readFileSync(path.resolve(__dirname,'../../apps/business/js/ui/contasOnda05.js'),'utf8');
+  const fn=source.match(/export function canManageCollaborator\(targetProfId\) \{[\s\S]*?\n\}/)[0].replace('export ','');
+  const state={session:{principal:'user',role:'gestor',profissional_id:P}};const grants=new Set(['comissoes:pagar']);
+  const can=require('node:vm').runInNewContext(fn+';canManageCollaborator',{state,sessionPode:p=>grants.has(p)});
+  assert.equal(can(P),false);assert.equal(can(P2),true);grants.add('financeiro:proprio');assert.equal(can(P),true);grants.clear();assert.equal(can(P2),false);
+});
+test('mês corrente respeita o fim civil exibido, sem somar venda futura ao pulso/produção',async()=>{
+  const id=randomUUID(),item=randomUUID();db.comandos.push({...db.comandos[0],id,data:'2026-11-21',itens_liquidos_centavos:999999,receita_empresa_centavos:999999});
+  db.comando_itens.push({...db.comando_itens[0],id:item,comando_id:id,valor_liquido_centavos:999999});
+  require('../src/middleware/painelCache').cachePainel.invalidar(E);
+  try{const r=await req('/metas/visao?mes=2026-11');assert.equal(r.status,200);assert.equal(r.body.data.periodo.fim,hoje);assert.equal(r.body.data.linhas.find(x=>x.profissional_id===P).producao_centavos,6000);assert.equal(r.body.data.pulso.realizadoCentavos,6000);}
+  finally{db.comandos.pop();db.comando_itens.pop();require('../src/middleware/painelCache').cachePainel.invalidar(E);}
+});

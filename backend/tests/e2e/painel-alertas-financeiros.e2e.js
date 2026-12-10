@@ -102,6 +102,9 @@ async function entrar(browser, email) {
     await admin.waitForSelector('#tab-metas:not(.hidden)');
     await admin.waitForFunction(id => document.getElementById('ganhosProfissional')?.value === id, topProf);
 
+    await admin.waitForSelector('#mgDrawer[open]');
+    await admin.click('[data-mg-close]');
+
     // Falha de rede só nos alertas: o resto do Cockpit segue; "Tentar de novo" recupera.
     admin.esperados.add('503 /api/cockpit/alertas-financeiros');
     await admin.route('**/api/cockpit/alertas-financeiros', rota => rota.fulfill({ status: 503,

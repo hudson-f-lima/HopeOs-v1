@@ -58,32 +58,30 @@ const num = async (p, sel, attr) => Number(await p.getAttribute(sel, attr));
   await r.locator('#cardCaixa').screenshot({ path: require('path').join(require('os').tmpdir(), 'hopeos-finops-caixa.png') });
   console.log('CAIXA (admin) erros:', JSON.stringify(r.erros));
 
-  // ---- Admin: comissão ----
-  const a = await entrar(b, 'admin@dev.local', ['422 /api/comissoes/pagamentos']);
-  await a.click('#navGestao'); await a.click('#navMetas'); await a.waitForSelector('#tab-metas:not(.hidden)');
-  await a.selectOption('#ganhosProfissional', ana.id); await a.waitForSelector('#ganhosSaldoValor');
-  confere('comissão: saldo inicial = ganho', await num(a, '#ganhosSaldoValor', 'data-saldo') === ganhoAna && ganhoAna > 0, `tela × banco ${ganhoAna}`);
-  await a.selectOption('#ganhosPagarTipo', 'vale'); await a.fill('#ganhosPagarValor', '5,00'); await a.fill('#ganhosPagarObs', 'Adiantamento');
-  await a.click('#btnGanhosPagar'); await a.click('#confirm-action-ok'); await a.waitForSelector('[data-tipo="vale"]');
-  confere('comissão: vale reduz o saldo', await num(a, '#ganhosSaldoValor', 'data-saldo') === ganhoAna - 500);
-  await a.click('[data-estornar-pagamento]'); await a.click('#confirm-action-ok'); await a.waitForSelector('[data-tipo="estorno"]');
-  confere('comissão: estorno devolve o saldo e some o botão do lançamento estornado', await num(a, '#ganhosSaldoValor', 'data-saldo') === ganhoAna && await a.locator('[data-estornar-pagamento]').count() === 0);
-  await a.selectOption('#ganhosPagarTipo', 'pagamento'); await a.fill('#ganhosPagarValor', '999,00');
-  await a.click('#btnGanhosPagar'); await a.click('#confirm-action-ok'); await a.waitForFunction(() => /maior que o saldo/.test(document.getElementById('ganhosPagarMsg').textContent));
-  confere('comissão: pagamento acima do saldo é recusado com mensagem', (await db('comissao_pagamentos')).length === 2);
-  await a.fill('#ganhosPagarValor', '10,00'); await a.click('#btnGanhosPagar'); await a.click('#confirm-action-ok');
-  await a.waitForFunction(v => Number(document.getElementById('ganhosSaldoValor')?.dataset.saldo) === v, ganhoAna - 1000);
-  const pagos = await db('comissao_pagamentos');
-  confere('comissão: pagamento gravado com autor e mês de referência', pagos.length === 3 && pagos[2].tipo === 'pagamento' && pagos[2].valor_centavos === 1000 && Boolean(pagos[2].actor_id) && pagos[2].referencia_mes === hojeSP.slice(0, 7));
-  await a.locator('#tab-metas').screenshot({ path: require('path').join(require('os').tmpdir(), 'hopeos-finops-comissao.png') });
-  console.log('ADMIN erros:', JSON.stringify(a.erros));
-
-  // ---- Profissional: só leitura ----
-  const p = await entrar(b, 'profissional@dev.local');
-  await p.click('#navAvatar'); await p.click('#navMetas'); await p.waitForSelector('#ganhosSaldoValor');
-  confere('profissional: vê o próprio saldo', await num(p, '#ganhosSaldoValor', 'data-saldo') === ganhoAna - 1000);
-  confere('profissional: sem formulário de pagamento nem botão de estorno', !(await p.isVisible('#ganhosPagarForm')) && await p.locator('[data-estornar-pagamento]').count() === 0);
-  console.log('PROFISSIONAL erros:', JSON.stringify(p.erros));
+  // ---- M16: escrita exclusiva no drawer, vale limitado e fechamento auditável ----
+  const unidade=(await db('unidades'))[0].id;
+  const saldo=async()=> (await db('professional_wallet_ledger')).filter(l=>l.professional_id===ana.id&&l.unidade_id===unidade).reduce((n,l)=>n+BigInt(l.net_cents),0n);
+  const brl=n=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(Number(n)/100).replace(/\s/g,'');
+  const inicial=await saldo();
+  const a=await entrar(b,'admin@dev.local',[`422 /api/contas/colaborador/${ana.id}/vales`]);
+  await a.click('#navGestao');await a.click('#navMetas');await a.locator(`#metasEquipe [data-equipe-prof="${ana.id}"]`).click();await a.waitForSelector('#o5ProfDisponivel');
+  confere('M16: saldo inicial do ledger',(await a.innerText('#o5ProfDisponivel')).replace(/\s/g,'')===brl(inicial));
+  await a.click('#mgVale');await a.fill('#o5ValeValor','20,00');
+  const refresh=a.waitForResponse(r=>new URL(r.url()).pathname==='/api/contas/colaborador/'+ana.id&&r.request().method()==='GET');
+  await a.click('#btnO5LancarVale');await refresh;
+  await a.waitForFunction(()=>document.querySelector('#o5ValeMsg')?.textContent.includes('registrado'));
+  confere('M16: vale reduz saldo real',await saldo()===inicial-2000n);
+  confere('M16: vale persistido',(await db('professional_advances')).some(v=>v.professional_id===ana.id&&v.total_amount_cents==='2000'));
+  await a.click('#mgVale');await a.fill('#o5ValeValor','999999,00');await a.click('#btnO5LancarVale');await a.waitForSelector('#o5ValeMsg.co5-status-err');
+  confere('M16: teto de 80% recusado sem gravar',await saldo()===inicial-2000n);
+  await a.click('#mgLote');await a.fill('#o5LoteNfse','E2E-REF-SEM-ENVIO');await a.click('#btnO5GerarLote');await a.waitForFunction(()=>document.querySelector('#o5LoteMsg')?.textContent.includes('Lote'));
+  confere('M16: lote e referência fiscal persistidos',(await db('professional_settlement_batches')).some(x=>x.professional_id===ana.id&&x.nfse_reference==='E2E-REF-SEM-ENVIO'));
+  confere('M16: sem overflow móvel',await a.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  confere('M16: sem erro inesperado',a.erros.length===0,JSON.stringify(a.erros));
+  const p=await entrar(b,'profissional@dev.local');await p.click('#navAvatar');await p.click('#navMetas');await p.locator('#metasEquipe [data-equipe-prof]').click();await p.waitForSelector('#o5ProfDisponivel');
+  confere('profissional: próprio saldo do ledger',(await p.innerText('#o5ProfDisponivel')).replace(/\s/g,'')===brl(await saldo()));
+  confere('profissional: sem escrita',await p.locator('#o5ValeForm').count()===0&&!(await p.isVisible('#mgLote')));
+  confere('profissional: sem erro',p.erros.length===0,JSON.stringify(p.erros));
 
   await b.close();
   console.log('ERROS:', JSON.stringify(falhas));

@@ -434,12 +434,17 @@ class ProfessionalAccountService {
       const run = t => this.getAccountSummary(scope, professionalId, { period_start, period_end }, { tx: t });
       return typeof this.store.readOnly === 'function' ? this.store.readOnly(run) : this.store.transaction(run);
     }
-    const acc = (await repo.getProfessionalAccountReadOnly(tx, scope, professionalId))
+    const armazenada = (await repo.getProfessionalAccountReadOnly(tx, scope, professionalId))
       || repo.emptyProfessionalAccount(scope, professionalId);
     const entries = await tx.ledger.rows(scope, 'professional_wallet_ledger', { professional_id: professionalId });
+    const acc = { ...armazenada, available_balance_cents: entries.reduce((total, e) => total + cents(e.net_cents), 0n).toString() };
+    const formatDay = new Intl.DateTimeFormat('en-CA', { timeZone: require('../config/env').env.APP_TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' });
     const filtered = (period_start && period_end)
       ? entries.filter(e => {
-          const day = (e.created_at instanceof Date ? e.created_at.toISOString() : String(e.created_at)).slice(0, 10);
+          const raw = e.created_at instanceof Date ? e.created_at.toISOString() : String(e.created_at);
+          const date = new Date(raw);
+          const day = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : Number.isFinite(date.getTime())
+            ? formatDay.format(date) : '';
           return day >= period_start && day <= period_end;
         })
       : entries;
@@ -470,7 +475,7 @@ class ProfessionalAccountService {
       totals_cents: Object.fromEntries(Object.entries(totals).map(([k, v]) => [k, v.toString()])),
       advances,
       batches,
-      entries: filtered.slice(-25).reverse()
+      entries: filtered.slice().sort((a,b) => new Date(b.created_at).getTime()-new Date(a.created_at).getTime() || String(b.id).localeCompare(String(a.id))).slice(0,25)
     };
   }
 }

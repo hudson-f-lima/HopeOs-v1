@@ -110,6 +110,7 @@ app.use('/api', caixaRouter);
 app.use('/api', pilotoRouter);
 app.use('/api', relatoriosRouter);
 app.use('/api', financeiroOpsRouter);
+app.use('/api', require('./routes/metasGanhos').metasGanhosRouter);
 app.use('/api', gamificacaoRouter);
 app.use('/api', desempenhoRouter);
 app.use('/api', cockpitRouter);
