@@ -19,10 +19,12 @@ class SupabaseRepository {
     this.empresaId = empresaId;
   }
 
-  async list(table, filters = {}, { campos = '*', inicio, fim, comandoIds, ids, clienteIds, agendamentoIds, vinculosAgenda, foraPeriodo, duracaoMaiorQue, limite, ordem } = {}) {
+  async list(table, filters = {}, { campos = '*', inicio, fim, comandoIds, ids, clienteIds, agendamentoIds, vinculosAgenda, foraPeriodo, duracaoMaiorQue, limite, ordem, unidadeIds, incluirSemUnidade } = {}) {
     // PostgREST limita a 1000 linhas por chamada por padrao. Sem paginacao aqui,
     // qualquer tabela que cresca alem disso (ex: clientes) silenciosamente perde
     // registros em toda leitura (snapshot, export, GET /catalog, etc), sem erro.
+    // Recorte por unidade (isolamento da agenda): sem unidade autorizada e sem legado, nada a ler.
+    if (unidadeIds && !unidadeIds.length && !incluirSemUnidade) return [];
     const PAGE_SIZE = 1000;
     const rows = [];
     let from = 0;
@@ -47,6 +49,11 @@ class SupabaseRepository {
         ]);
         termos.push(`id.in.(${vinculosAgenda.map(v => v.comandaId).join(',')})`);
         query = query.or(termos.join(','));
+      }
+      if (unidadeIds) {
+        const lista = unidadeIds.filter(id => /^[0-9a-f-]{36}$/i.test(String(id)));
+        if (!lista.length) query = query.is('unidade_id', null);
+        else query = incluirSemUnidade ? query.or(`unidade_id.in.(${lista.join(',')}),unidade_id.is.null`) : query.in('unidade_id', lista);
       }
       if (foraPeriodo) query = query.or(`data.lt.${foraPeriodo.inicio},data.gt.${foraPeriodo.fim}`);
       // Ordem explícita nas leituras paginadas de indicadores. Outras tabelas têm PK composta.

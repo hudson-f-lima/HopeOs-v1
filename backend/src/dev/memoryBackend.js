@@ -50,8 +50,8 @@ function installMemoryBackend(seed = {}) {
   // `raw->>agendamentoId ilike '*id*'` do SupabaseRepository (D-097): substring sem diferença de caixa sobre o
   // texto do `->>`; JSON null e campo ausente não casam.
   const textoIlike = (v, agendaId) => v != null && (typeof v === 'string' ? v : JSON.stringify(v)).toLowerCase().includes(String(agendaId).toLowerCase());
-  P.list = async function (t, f = {}, { campos, inicio, fim, comandoIds, ids, clienteIds, agendamentoIds, vinculosAgenda, foraPeriodo, duracaoMaiorQue, limite } = {}) {
-    return rows(t).filter(r => match(r, f) && (!inicio || r.data >= inicio) && (!fim || r.data <= fim)
+  P.list = async function (t, f = {}, { campos, inicio, fim, comandoIds, ids, clienteIds, agendamentoIds, vinculosAgenda, foraPeriodo, duracaoMaiorQue, limite, unidadeIds, incluirSemUnidade } = {}) {
+    return rows(t).filter(r => match(r, f) && (!unidadeIds || (r.unidade_id ? unidadeIds.includes(r.unidade_id) : !!incluirSemUnidade)) && (!inicio || r.data >= inicio) && (!fim || r.data <= fim)
       && (!comandoIds || comandoIds.includes(r.comando_id)) && (!ids || ids.includes(r.id))
       && (!clienteIds || clienteIds.includes(r.cliente_id)) && (!agendamentoIds || agendamentoIds.includes(r.agendamento_id))
       && (duracaoMaiorQue === undefined || r.duracao_min > duracaoMaiorQue)

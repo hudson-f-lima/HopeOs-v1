@@ -30,6 +30,7 @@ const {
 } = require('../validators/cadastros.validator');
 const { buildSlotsDoDia, resolveDuracaoMin, agoraNoFuso, aplicarPolitica, ordenarPorRecomendacao } = require('../engines/SlotEngine');
 const { carregarRecursoDaAgenda, agendaDoRecurso, assertRecursoLivre, camposDoRecurso } = require('../services/ResourceCapacityService');
+const { assertUnidadeDoAgendamento, podeUnidadeDoAgendamento, filtroUnidadeAgenda, unidadeDoNovoAgendamento } = require('../security/agendaUnidade');
 const { disponibilidadeDoDia, cabe } = require('../engines/DisponibilidadeEngine');
 const { timeToMinutes } = require('../engines/ScheduleEngine');
 const { compativeis: esperaCompativel } = require('../engines/ListaEsperaEngine');
@@ -656,7 +657,8 @@ async function marcadoresDaAgenda(repo, agendamentos, verAssinatura) {
 async function agendaVisivel(req, repo, filtros = {}, opcoes = {}) {
   const filters = { empresa_id: req.auth.empresa_id, ...filtros };
   if (req.authz.own) filters.profissional_id = req.authz.profissionalId;
-  const lista = await repo.list('agendamentos', filters, opcoes);
+  // Isolamento por unidade (Red Team 2026-12-10): só as unidades autorizadas da sessão.
+  const lista = await repo.list('agendamentos', filters, { ...opcoes, ...filtroUnidadeAgenda(req.auth) });
   const proprio = req.auth.profissional_id || null;
   return pode(req.auth, 'clientes:contato') ? lista : lista.map(a => (a.profissional_id === proprio ? a : { ...a, observacoes: undefined }));
 }
@@ -730,7 +732,7 @@ router.get('/agenda/lembretes', authorize('agenda:ver'), async (req, res, next) 
     if (req.authz.own || !porWhatsapp) filtroAgenda.profissional_id = req.authz.profissionalId || req.auth.profissional_id;
     const [empresas, agendamentos, clientes, servicos, profissionais] = await Promise.all([
       repo.list('empresas', { id: repo.empresaId }),
-      repo.list('agendamentos', filtroAgenda),
+      repo.list('agendamentos', filtroAgenda, filtroUnidadeAgenda(req.auth)),
       repo.list('clientes', { empresa_id: repo.empresaId }),
       repo.list('servicos', { empresa_id: repo.empresaId }),
       repo.list('profissionais', { empresa_id: repo.empresaId })
@@ -802,6 +804,8 @@ router.post('/agenda', authorize('agenda:criar'), async (req, res, next) => {
     const dispVersao = await repo.versaoDisponibilidade().catch(() => null);
     const fora = await assertDentroDaDisponibilidade(req, repo, { profissional, data: payload.data, horario: payload.horario, duracaoMin, forcar: payload.foraDaDisponibilidade });
     const recurso = await carregarRecursoDaAgenda(repo, { ...payload, profissional, auth: req.auth });
+    // Unidade sempre resolvida no servidor (nunca do body): recurso, profissional, seleção ou a única.
+    const unidadeId = unidadeDoNovoAgendamento(req.auth, { profissional, recursoUnidadeId: recurso && recurso.unidade_id });
     await assertRecursoLivre(repo, { recurso, data: payload.data, horario: payload.horario, duracaoMin });
     const avisos = await avisosDaAgenda(repo, { clienteId: payload.clienteId, servico, data: payload.data, horario: payload.horario, aceitar: payload.aceitarAvisos });
     // Vaga dada a alguém da lista de espera (D-054/D-055): o item é da empresa, do mesmo cliente,
@@ -844,6 +848,7 @@ router.post('/agenda', authorize('agenda:criar'), async (req, res, next) => {
         duracao_min: duracaoMin,
         valor_centavos: servico.valor_centavos || 0,
         status: 'agendado',
+        ...(unidadeId ? { unidade_id: unidadeId } : {}),
         ...camposDoRecurso(recurso),
         ...(!fora.forcado && dispVersao !== null ? { disp_versao: dispVersao } : {})
       },
@@ -928,10 +933,8 @@ router.patch('/agenda/:id/status', authorizePor(permissaoDoStatus, 'agenda:atend
 
     const original = await repo.getByIdScoped('agendamentos', id);
     if (!original) throw createAppError('AGENDAMENTO_NOT_FOUND', `Agendamento não encontrado: ${id}`, 404, { id });
-    if (original.unidade_id && (!req.auth.unit_ids?.includes(original.unidade_id)
-      || (req.auth.unit_id && req.auth.unit_id !== original.unidade_id))) {
-      throw createAppError('UNIT_NOT_AUTHORIZED', 'Unidade fora do acesso do usuário.', 403);
-    }
+    // Inclui o legado sem unidade: só quem cobre todas as unidades (ou empresa de uma unidade).
+    assertUnidadeDoAgendamento(req.auth, original);
     assertOwn(req, original.profissional_id);
     conferirAlteracaoComSinal(req, original, novoStatus);
     assertTransicaoStatus(original.status, novoStatus);
@@ -1052,6 +1055,7 @@ router.post('/agenda/:id/trocar-cliente', authorize('agenda:editar'), async (req
     const repo = new SupabaseRepository(req.auth.empresa_id);
     const original = await repo.getByIdScoped('agendamentos', id);
     if (!original) throw createAppError('AGENDAMENTO_NOT_FOUND', `Agendamento não encontrado: ${id}`, 404, { id });
+    assertUnidadeDoAgendamento(req.auth, original);
     conferirAlteracaoComSinal(req, original, 'trocar_cliente');
     if (!['agendado', 'confirmado'].includes(original.status)) throw createAppError('INVALID_STATUS', 'Só dá para trocar o cliente de um horário agendado ou confirmado.', 422);
     const agora = agoraNoFuso(env.APP_TIMEZONE, clock.agora());
@@ -1112,7 +1116,7 @@ router.get('/agenda/online-novos', authorize('agenda:ver'), async (req, res, nex
     const proprio = req.authz && req.authz.own ? (req.authz.profissionalId || req.auth.profissional_id) : null;
     const nome = (lista, id) => ((lista.find(x => x.id === id) || {}).nome) || null;
     const criadoEm = new Map(eventos.map(e => [e.agendamento_id, e.created_at]));
-    const itens = agendamentos.filter(Boolean).filter(a => !proprio || a.profissional_id === proprio).map(a => ({
+    const itens = agendamentos.filter(Boolean).filter(a => podeUnidadeDoAgendamento(req.auth, a)).filter(a => !proprio || a.profissional_id === proprio).map(a => ({
       agendamentoId: a.id, data: String(a.data), horario: String(a.horario).slice(0, 5), status: a.status,
       clienteNome: nome(clientes, a.cliente_id), servicoNome: nome(servicos, a.servico_id), profissionalNome: nome(profissionais, a.profissional_id),
       criadoEm: criadoEm.get(a.id) || null
@@ -1129,6 +1133,7 @@ router.post('/agenda/:id/link-cliente', authorize('agenda:lembretes'), async (re
     const id = validateUUID(req.params.id, 'id');
     const repo = new SupabaseRepository(req.auth.empresa_id);
     const ag = await requireScopedEntity(repo, 'agendamentos', id, 'Agendamento', 'AGENDAMENTO_NOT_FOUND');
+    assertUnidadeDoAgendamento(req.auth, ag);
     if (!['agendado', 'confirmado'].includes(ag.status)) {
       throw createAppError('AGENDAMENTO_ENCERRADO', 'Só dá para gerar o link de um horário agendado ou confirmado.', 409, { status: ag.status });
     }
@@ -1145,6 +1150,7 @@ router.get('/agenda/:id/historico', authorize('agenda:ver'), async (req, res, ne
     const id = validateUUID(req.params.id, 'id');
     const repo = new SupabaseRepository(req.auth.empresa_id);
     const agendamento = await requireScopedEntity(repo, 'agendamentos', id, 'Agendamento', 'AGENDAMENTO_NOT_FOUND');
+    assertUnidadeDoAgendamento(req.auth, agendamento);
     assertOwn(req, agendamento.profissional_id);
     res.json({ ok: true, data: { agendamentoId: id, statusAtual: agendamento.status, eventos: await montarHistorico(repo, id) } });
   } catch (err) { next(err); }
@@ -1159,6 +1165,7 @@ router.patch('/agenda/:id/duracao', authorize('agenda:editar'), async (req, res,
     const repo = new SupabaseRepository(req.auth.empresa_id);
     const id = validateUUID(req.params.id, 'id');
     const agendamento = await requireScopedEntity(repo, 'agendamentos', id, 'Agendamento', 'AGENDAMENTO_NOT_FOUND');
+    assertUnidadeDoAgendamento(req.auth, agendamento);
     assertOwn(req, agendamento.profissional_id);
     conferirAlteracaoComSinal(req, agendamento, 'duracao');
     const { actorId } = autoriaDe(req.auth);

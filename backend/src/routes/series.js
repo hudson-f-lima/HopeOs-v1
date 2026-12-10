@@ -23,6 +23,7 @@ const { resolveDuracaoMin, agoraNoFuso } = require('../engines/SlotEngine');
 const { findScheduleConflicts, timeToMinutes } = require('../engines/ScheduleEngine');
 const { disponibilidadeDoDia, cabe } = require('../engines/DisponibilidadeEngine');
 const { registrarEventoAgenda } = require('../services/AgendaEventosService');
+const { assertUnidadeDoAgendamento, unidadeDoNovoAgendamento } = require('../security/agendaUnidade');
 const { moverAcessos } = require('../services/AcessoAgendamento');
 const { sincronizarVinculoAposRemarcacao } = require('./publicBooking');
 
@@ -209,6 +210,8 @@ router.post('/agenda/series', authorize('agenda:recorrencia'), async (req, res, 
 async function criarSerie(req, pedido) {
   const { s, repo, servico, profissional, duracaoMin, ocorrencias, dispVersao } = await prepararSerie(req);
   void pedido;
+  // Isolamento por unidade: profissional fora das unidades da sessão é 403; a unidade vai para cada ocorrência.
+  const unidadeId = unidadeDoNovoAgendamento(req.auth, { profissional });
   const igual = await serieIgualAtiva(repo, s);
   if (igual) {
     throw createAppError('SERIE_DUPLICADA', 'Esta série já foi criada (mesmo cliente, serviço, profissional, dia e horário). Veja as datas dela pelo card do horário.', 409, { serieId: igual.id });
@@ -241,6 +244,7 @@ async function criarSerie(req, pedido) {
           agendamento: {
             cliente_id: s.clienteId, servico_id: s.servicoId, profissional_id: s.profissionalId, data: o.data, horario: s.horario,
             duracao_min: duracaoMin, valor_centavos: precoDe(servico, profissional), status: 'agendado',
+            ...(unidadeId ? { unidade_id: unidadeId } : {}),
             ...(!forcado && dispVersao !== null && dispVersao !== undefined ? { disp_versao: dispVersao } : {})
           },
           permitirConflito: false, createdBy: actorId || null
@@ -292,6 +296,8 @@ async function carregarSerie(req, id) {
   if (!serie) throw createAppError('SERIE_NOT_FOUND', 'Série não encontrada.', 404);
   const ocorrencias = (await repo.list('agendamentos', { empresa_id: repo.empresaId, serie_id: serie.id }))
     .sort((a, b) => (a.serie_seq || 0) - (b.serie_seq || 0) || String(a.data).localeCompare(String(b.data)));
+  // Série com ocorrência de unidade fora do acesso (ou legado sem unidade para quem é restrito): 403.
+  ocorrencias.forEach(a => assertUnidadeDoAgendamento(req.auth, a));
   return { repo, serie, ocorrencias };
 }
 
@@ -418,6 +424,7 @@ router.post('/agenda/series/:id/alterar', authorize('agenda:editar'), async (req
           agendamento: {
             cliente_id: a.cliente_id, servico_id: a.servico_id, profissional_id: profissional.id, data: String(a.data), horario: h,
             duracao_min: Number(a.duracao_min) || 30, valor_centavos: Number(a.valor_centavos) || 0, status: 'agendado',
+            ...((unidadeDoNovoAgendamento(req.auth, { profissional }) || a.unidade_id) ? { unidade_id: unidadeDoNovoAgendamento(req.auth, { profissional }) || a.unidade_id } : {}),
             ...(dispVersaoAlt !== null ? { disp_versao: dispVersaoAlt } : {})
           },
           permitirConflito: false, ignorarId: a.id, createdBy: actorId || null

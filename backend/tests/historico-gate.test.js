@@ -254,10 +254,15 @@ test('H08 isolamento: empresa B não lê histórico de A (404); A não vê event
     assert.ok(vazado.data.data.eventos.every(e => e.ator.nome !== 'Admin da B'), 'nome de quem não é membro da empresa nunca é resolvido');
   } finally { P.listEventosAgenda = orig; }
   // Controle negativo: leitura do agendamento sem escopo deixa B ler o histórico de A.
+  // O agendamento novo já nasce com unidade, e o isolamento por unidade também barraria B; sem a
+  // unidade (como um legado), só o escopo de empresa decide, que é o que este controle mede.
   const origGet = P.getByIdScoped;
+  const linhaA = db.agendamentos.find(x => x.id === id);
+  const unidadeA = linhaA.unidade_id;
+  linhaA.unidade_id = null;
   P.getByIdScoped = async function (t, agId) { return (await this.list(t, { id: agId }))[0] || null; };
   try { assert.strictEqual((await historico(id, 'h.adminb.s')).status, 200, 'sem escopo, B leria A'); }
-  finally { P.getByIdScoped = origGet; }
+  finally { P.getByIdScoped = origGet; linhaA.unidade_id = unidadeA; }
   assert.strictEqual((await historico(id, 'h.adminb.s')).status, 404);
 });
 
