@@ -8,7 +8,7 @@
 //     servidor não manda os horários dos colegas, então a coluna deles pareceria livre sem estar.
 //   - Busca: só nos agendamentos da semana carregada, e a tela diz isso.
 //   - Painéis (mês, busca, informações, profissionais) abrem um por vez.
-import { state, loadWeekAgenda, activeProfissionais, sessionPode, findClienteNome, findServicoNome, findProfissionalNome } from '../state.js';
+import { state, loadWeekAgenda, activeProfissionais, sessionPode, findClienteNome, findServicoNome, findProfissionalNome, capturarContextoAgenda } from '../state.js';
 import { escapeHtml, startOfWeek, showBanner, weekDates, formatDDMM, WEEKDAY_LABELS, todayStr } from '../utils.js';
 import { api } from '../api.js';
 import { createHopeDateCalendar, DOT_SHORT_LABELS } from './components/dateCalendar.js';
@@ -93,16 +93,17 @@ function metaDoDia(d) {
 async function carregarMes(ym) {
   if (!cal) return;
   const n = ++calSeq;
+  const contextoValido = capturarContextoAgenda();
   const filtro = profsFiltrados();
   cal.setStatus({ tipo: 'loading' });
   try {
     const r = await api('/disponibilidade/mes?mes=' + ym + (filtro ? '&profissionalIds=' + encodeURIComponent(filtro.join(',')) : ''));
-    if (n !== calSeq) return;
+    if (n !== calSeq || !contextoValido()) return;
     const meta = {};
     for (const d of r.dias || []) meta[d.data] = metaDoDia(d);
     cal.setDayMeta(meta);
   } catch (err) {
-    if (n === calSeq) cal.setStatus({ tipo: 'error', mensagem: 'Não deu para carregar o mês: ' + err.message + '.' });
+    if (n === calSeq && contextoValido()) cal.setStatus({ tipo: 'error', mensagem: 'Não deu para carregar o mês: ' + err.message + '.' });
   }
 }
 

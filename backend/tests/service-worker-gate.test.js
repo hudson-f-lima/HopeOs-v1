@@ -11,16 +11,16 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const SRC = fs.readFileSync(path.join(__dirname, '../../service-worker.js'), 'utf8');
+const SRC = fs.readFileSync(path.join(__dirname, '../../apps/business/service-worker.js'), 'utf8');
 
-function criarAmbiente({ rede }) {
+function criarAmbiente({ rede, preload, relogio, source = SRC }) {
   const lojas = new Map();
   const handlers = {};
   const guardar = nome => { if (!lojas.has(nome)) lojas.set(nome, new Map()); return lojas.get(nome); };
   const caches = {
     async open(nome) {
       const l = guardar(nome);
-      return { async addAll(urls) { for (const u of urls) l.set(String(u), { corpo: `precache:${u}` }); }, async put(req, res) { l.set(req.url, res); }, async match(req) { return l.get(req.url); } };
+      return { async addAll(urls) { for (const u of urls) l.set(String(u), { corpo: `precache:${u}` }); }, async put(req, res) { l.set(req.url, res); }, async match(req) { return l.get(typeof req === 'string' ? req : req.url); } };
     },
     async match(req) { for (const l of lojas.values()) if (l.has(req.url)) return l.get(req.url); return undefined; },
     async keys() { return [...lojas.keys()]; },
@@ -29,10 +29,11 @@ function criarAmbiente({ rede }) {
   const mensagens = [];
   const self = {
     addEventListener: (t, f) => { handlers[t] = f; }, location: { origin: 'https://app.test' }, skipWaiting: async () => {},
+    registration: { scope: 'https://app.test/repo/', ...(preload ? { navigationPreload: { enable: preload } } : {}) },
     clients: { claim: async () => {}, matchAll: async () => [{ postMessage: m => mensagens.push(m) }] }
   };
-  const fetchFalso = async req => rede(req);
-  vm.runInNewContext(SRC, { self, caches, fetch: fetchFalso, URL, Promise, console });
+  const fetchFalso = async (req, options) => rede(req, options);
+  vm.runInNewContext(source, { self, caches, fetch: fetchFalso, URL, Promise, Response, console, setTimeout: relogio ? relogio.setTimeout : setTimeout, clearTimeout: relogio ? relogio.clearTimeout : clearTimeout });
   return { handlers, lojas, caches, self, mensagens };
 }
 
@@ -125,7 +126,7 @@ test('SW9 fallback offline nunca retorna documento de cache vizinho', async () =
   const r = req('index.html', { mode: 'navigate' });
   await amb.caches.open('outro-app-v1');
   amb.lojas.get('outro-app-v1').set(r.url, { corpo: 'documento-vizinho' });
-  assert.equal((await pedir(amb, r)).res, undefined);
+  assert.equal((await pedir(amb, r)).res.type, 'error', 'sem cache próprio devolve erro de rede controlado');
 });
 
 test('SW10 callback de autenticação nunca lê nem grava o cache', async () => {
@@ -142,6 +143,172 @@ test('SW7 a página pergunta a versão e recebe a do cache ativo', async () => {
   assert.ok(/^hope-os-shell-/.test(recebidas[0].versao));
   amb.handlers.message({ data: { tipo: 'outra' }, source: { postMessage: m => recebidas.push(m) } });
   assert.strictEqual(recebidas.length, 1, 'mensagem desconhecida é ignorada');
+});
+
+// Relógio e rede controlados: nenhuma espera real de três segundos no gate.
+function diferida() {
+  let resolve, reject;
+  const promise = new Promise((sim, nao) => { resolve = sim; reject = nao; });
+  return { promise, resolve, reject };
+}
+const drenar = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
+function relogioFalso() {
+  let agora = 0, proximo = 0;
+  const timers = new Map();
+  return {
+    setTimeout(fn, ms) { const id = ++proximo; timers.set(id, { fn, em: agora + ms }); return id; },
+    clearTimeout(id) { timers.delete(id); },
+    async avancar(ms) { agora += ms; for (const [id, t] of timers) if (t.em <= agora) { timers.delete(id); t.fn(); } await drenar(); },
+    get pendentes() { return timers.size; }
+  };
+}
+function iniciar(amb, request, preloadResponse) {
+  const trabalhos = [];
+  let promise;
+  amb.handlers.fetch({ request, preloadResponse, respondWith: p => { promise = p; }, waitUntil: p => trabalhos.push(p) });
+  return { promise, trabalhos, async terminar() { await Promise.all(trabalhos); } };
+}
+async function guardar(amb, request, res) {
+  const versoes = [];
+  amb.handlers.message({ data: { tipo: 'versao' }, source: { postMessage: m => versoes.push(m.versao) } });
+  await amb.caches.open(versoes[0]);
+  amb.lojas.get(versoes[0]).set(request.url || request, res);
+  return versoes[0];
+}
+
+test('SW11 v140 habilita navigation preload quando suportado, tolerando indisponibilidade', async () => {
+  let habilitou = 0;
+  for (const preload of [async () => { habilitou++; }, async () => { throw new Error('indisponível'); }, undefined]) {
+    const amb = criarAmbiente({ rede: async () => resposta('x'), preload });
+    let fim; amb.handlers.activate({ waitUntil: p => { fim = p; } }); await fim;
+    const versoes = []; amb.handlers.message({ data: { tipo: 'versao' }, source: { postMessage: m => versoes.push(m.versao) } });
+    assert.match(versoes[0], /v1-140-/);
+  }
+  assert.equal(habilitou, 1);
+});
+
+test('SW12 rede rápida vence cache, libera relógio e atualiza cache', async () => {
+  const relogio = relogioFalso();
+  const amb = criarAmbiente({ rede: async () => resposta('novo'), relogio });
+  const r = req('index.html', { mode: 'navigate' });
+  const nome = await guardar(amb, r, resposta('velho'));
+  const evento = iniciar(amb, r);
+  assert.equal((await evento.promise).corpo, 'novo'); await evento.terminar();
+  assert.equal(relogio.pendentes, 0);
+  assert.equal(amb.lojas.get(nome).get(r.url).corpo, 'novo');
+});
+
+test('SW13 navegação lenta entrega shell em 3000ms e guarda resposta tardia', async () => {
+  const relogio = relogioFalso(), rede = diferida();
+  const amb = criarAmbiente({ rede: () => rede.promise, relogio });
+  const r = req('index.html?entrada=1', { mode: 'navigate' });
+  const nome = await guardar(amb, 'https://app.test/repo/index.html', resposta('shell'));
+  const evento = iniciar(amb, r); let terminou = false; evento.promise.then(() => { terminou = true; });
+  await drenar(); await relogio.avancar(2999); assert.equal(terminou, false);
+  await relogio.avancar(1); assert.equal(terminou, true, 'fallback deve resolver exatamente aos 3000ms'); assert.equal((await evento.promise).corpo, 'shell');
+  rede.resolve(resposta('tardio')); await evento.terminar();
+  assert.equal(amb.lojas.get(nome).get(r.url).corpo, 'tardio');
+});
+
+test('SW14 sem cache aguarda a única resposta útil além de 3000ms; offline gera erro controlado', async () => {
+  const relogio = relogioFalso(), rede = diferida();
+  const amb = criarAmbiente({ rede: () => rede.promise, relogio });
+  const evento = iniciar(amb, req('index.html', { mode: 'navigate' }));
+  let terminou = false; evento.promise.then(() => { terminou = true; });
+  await drenar(); await relogio.avancar(9000); assert.equal(terminou, false); assert.equal(relogio.pendentes, 0);
+  rede.resolve(resposta('tardio')); assert.equal((await evento.promise).corpo, 'tardio'); await evento.terminar();
+  const offline = criarAmbiente({ rede: async () => { throw new Error('offline'); }, relogio });
+  assert.equal((await pedir(offline, req('index.html', { mode: 'navigate' }))).res.type, 'error');
+});
+
+test('SW15 preload pendente não inicia fetch concorrente e sua resposta tardia atualiza cache', async () => {
+  const relogio = relogioFalso(), preload = diferida(); let chamadas = 0;
+  const amb = criarAmbiente({ rede: async () => { chamadas++; return resposta('duplicado'); }, relogio });
+  const r = req('index.html', { mode: 'navigate' }); const nome = await guardar(amb, r, resposta('cache'));
+  const evento = iniciar(amb, r, preload.promise); let terminou = false; evento.promise.then(() => { terminou = true; });
+  await drenar(); await relogio.avancar(3000); assert.equal(terminou, true, 'preload lento também usa limite de 3000ms');
+  assert.equal((await evento.promise).corpo, 'cache'); assert.equal(chamadas, 0);
+  preload.resolve(resposta('preload')); await evento.terminar();
+  assert.equal(chamadas, 0); assert.equal(amb.lojas.get(nome).get(r.url).corpo, 'preload');
+});
+
+test('SW16 preload imediato evita fetch; ausente, rejeitado ou Response.error usa uma única rede', async () => {
+  for (const [valor, esperado] of [[Promise.resolve(resposta('preload')), 0], [Promise.resolve(undefined), 1], [Promise.reject(new Error('preload')), 1], [Promise.resolve(Response.error()), 1]]) {
+    let chamadas = 0; const amb = criarAmbiente({ rede: async () => { chamadas++; return resposta('rede'); } });
+    const evento = iniciar(amb, req('index.html', { mode: 'navigate' }), valor);
+    assert.equal((await evento.promise).corpo, esperado ? 'rede' : 'preload'); await evento.terminar(); assert.equal(chamadas, esperado);
+  }
+});
+
+test('SW17 resposta tardia do worker aposentado não ressuscita cache removido por v141', async () => {
+  const relogio = relogioFalso(), rede = diferida(); const amb = criarAmbiente({ rede: () => rede.promise, relogio });
+  const r = req('index.html', { mode: 'navigate' }); const nome = await guardar(amb, r, resposta('cache'));
+  const evento = iniciar(amb, r); let terminou = false; evento.promise.then(() => { terminou = true; });
+  await drenar(); await relogio.avancar(3000); assert.equal(terminou, true); await evento.promise;
+  await amb.caches.delete(nome); await amb.caches.open('hope-os-shell-v1-141-futuro');
+  rede.resolve(resposta('tardio')); await evento.terminar();
+  assert.equal(amb.lojas.has(nome), false); assert.equal(amb.lojas.get('hope-os-shell-v1-141-futuro').size, 0);
+});
+
+test('SW18 cache de outra versão não serve offline; erro com cache atual usa cópia imediatamente', async () => {
+  const amb = criarAmbiente({ rede: async () => { throw new Error('offline'); } }); const r = req('index.html', { mode: 'navigate' });
+  await amb.caches.open('hope-os-shell-v1-139-antigo'); amb.lojas.get('hope-os-shell-v1-139-antigo').set(r.url, resposta('antigo'));
+  assert.equal((await pedir(amb, r)).res.type, 'error'); await guardar(amb, r, resposta('atual'));
+  assert.equal((await pedir(amb, r)).res.corpo, 'atual');
+});
+
+test('SW19 nunca serve shell para JS, CSS, API, cliente ou rota arbitrária', async () => {
+  const relogio = relogioFalso();
+  const amb = criarAmbiente({ rede: async () => { throw new Error('offline'); }, relogio });
+  await guardar(amb, 'https://app.test/repo/index.html', resposta('shell'));
+  for (const caminho of ['js/ausente.js', 'css/ausente.css', 'desconhecido.html']) {
+    assert.equal((await pedir(amb, req(caminho))).res.type, 'error', caminho);
+  }
+  for (const caminho of ['api', 'api/health', 'agendar', 'meuhorario', 'meu-horario', 'agendar.html', 'js/agendar.js', 'css/agendar.css', 'meu-horario.html', 'js/meu-horario.js', 'js/calendario-cliente.js', 'js/cliente-auth.js', 'js/cliente-carteira.js', 'js/push-cliente.js', 'sw-cliente.js', 'manifest-cliente.json', 'apps/client/index.html']) {
+    assert.equal((await pedir(amb, req(caminho, { mode: 'navigate' }))).interceptou, false, caminho);
+  }
+  const html = criarAmbiente({ rede: async () => new Response('<html>shell</html>', { headers: { 'content-type': 'text/html' } }) });
+  for (const caminho of ['js/app.js', 'css/app.css']) assert.equal((await pedir(html, req(caminho))).res.type, 'error', caminho);
+});
+
+test('SW21 JS/CSS lentos continuam network-first após 3000ms e nunca recebem shell', async () => {
+  for (const caminho of ['js/app.js', 'css/app.css', 'outro.html']) {
+    const relogio = relogioFalso(), rede = diferida(); const amb = criarAmbiente({ rede: () => rede.promise, relogio });
+    const r = req(caminho); await guardar(amb, r, resposta('velho'));
+    const evento = iniciar(amb, r); let terminou = false; evento.promise.then(() => { terminou = true; });
+    await drenar(); await relogio.avancar(9000); assert.equal(terminou, false); assert.equal(relogio.pendentes, 0);
+    rede.resolve(resposta('novo')); assert.equal((await evento.promise).corpo, 'novo'); await evento.terminar();
+  }
+});
+
+test('SW22 preload sem cache pode chegar após 3000ms sem fetch duplicado', async () => {
+  const relogio = relogioFalso(), preload = diferida(); let chamadas = 0;
+  const amb = criarAmbiente({ rede: async () => { chamadas++; return resposta('duplicado'); }, relogio });
+  const evento = iniciar(amb, req('index.html', { mode: 'navigate' }), preload.promise);
+  let terminou = false; evento.promise.then(() => { terminou = true; });
+  await drenar(); await relogio.avancar(9000); assert.equal(terminou, false); assert.equal(chamadas, 0);
+  preload.resolve(resposta('preload-tardio')); assert.equal((await evento.promise).corpo, 'preload-tardio'); await evento.terminar();
+  assert.equal(chamadas, 0); assert.equal(relogio.pendentes, 0);
+});
+
+test('SW23 cache lento resolvido depois da rede não deixa timer órfão', async () => {
+  const relogio = relogioFalso(), abertura = diferida();
+  const amb = criarAmbiente({ rede: async () => resposta('rápido'), relogio });
+  const r = req('index.html', { mode: 'navigate' });
+  amb.caches.open = () => abertura.promise;
+  const evento = iniciar(amb, r);
+  assert.equal((await evento.promise).corpo, 'rápido');
+  abertura.resolve({ match: async () => resposta('cache'), put: async () => {} });
+  await evento.terminar(); await drenar(); assert.equal(relogio.pendentes, 0);
+});
+
+test('SW20 callbacks OAuth preservam no-store sem tocar cache nem preload', async () => {
+  const opcoes = []; const amb = criarAmbiente({ rede: async (_, opts) => { opcoes.push(opts); return resposta('auth'); } });
+  for (const key of ['auth_callback', 'auth_tx', 'code', 'token_hash', 'error', 'error_code', 'apiToken', 'access_token', 'refresh_token']) {
+    const evento = iniciar(amb, req(`index.html?${key}=ficticio`, { mode: 'navigate' }), Promise.resolve(resposta('preload')));
+    assert.equal((await evento.promise).corpo, 'auth');
+  }
+  assert.equal(amb.lojas.size, 0); assert.equal(opcoes.length, 9); assert.ok(opcoes.every(opts => opts.cache === 'no-store'));
 });
 
 (async () => {

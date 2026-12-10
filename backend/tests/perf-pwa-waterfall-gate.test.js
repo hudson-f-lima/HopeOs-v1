@@ -303,7 +303,7 @@ test('number-mask: evento paste nao chama preventDefault() e formata valor colad
   }
 });
 
-test('agendar.html + service-worker.js: skeleton CSP-safe sem inline e SW v1-139 com runtime-config.js', () => {
+test('agendar.html + service-worker.js: skeleton CSP-safe sem inline e SW v1-140 com runtime-config.js', () => {
   const agendarHtml = fs.readFileSync(path.join(ROOT, 'apps/client/agendar.html'), 'utf8');
   assert.match(agendarHtml, /<section id="carregando" class="skeleton-inicio" aria-busy="true"/);
   assert.equal(/<style\b/i.test(agendarHtml), false, 'sem <style> inline em agendar.html');
@@ -313,6 +313,6 @@ test('agendar.html + service-worker.js: skeleton CSP-safe sem inline e SW v1-139
   assert.equal(/fonts\.googleapis\.com|fonts\.gstatic\.com/i.test(agendarHtml), false, 'sem Google Fonts em agendar.html');
 
   const swSrc = fs.readFileSync(path.join(ROOT, 'apps/business/service-worker.js'), 'utf8');
-  assert.match(swSrc, /CACHE_NAME\s*=\s*'hope-os-shell-v1-139-/);
+  assert.match(swSrc, /CACHE_NAME\s*=\s*'hope-os-shell-v1-140-/);
   assert.match(swSrc, /'\.\/js\/runtime-config\.js'/);
 });

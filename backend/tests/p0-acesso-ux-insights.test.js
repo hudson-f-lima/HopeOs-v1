@@ -221,7 +221,7 @@ test('U09 [INCONSISTENTE] "última sincronização": só existe um selo com a ho
   assert.ok(/navigator\.onLine/.test(ler('js/ui/desempenhoSalao.js')), 'controle: o detector acha o único uso existente');
   // O service worker guarda só o app shell: offline não há dado nenhum a mostrar, então "última sincronização" teria de ser do servidor.
   const sw = ler('service-worker.js');
-  assert.ok(/Nunca cacheia \/api\/\*/.test(sw) && /if \(url\.pathname\.includes\('\/api\/'\)\) return;/.test(sw));
+  assert.ok(/Nunca cacheia \/api\/\*/.test(sw) && sw.includes('if (/\\/api(?:\\/|$)/.test(url.pathname) ||'), 'o perímetro exclui /api e /api/ antes de qualquer cache');
   // Nenhuma resposta dos motores carrega instante de cálculo (o servidor só devolve "hoje" ou o mês).
   const c = computeCockpit(ENTRADA_COCKPIT());
   assert.ok(!Object.keys(c).some(k => /gerado|calculado|atualizado|updated|sync/i.test(k)));
