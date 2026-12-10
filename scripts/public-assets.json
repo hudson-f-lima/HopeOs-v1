@@ -108,6 +108,7 @@
     "js/api-base.js": "src/api-base.js",
     "js/brand-theme.js": "src/brand-theme.js",
     "js/calendar-grid.js": "src/calendarGrid.js",
-    "js/public-links.js": "src/public-links.js"
+    "js/public-links.js": "src/public-links.js",
+    "js/runtime-config.js": "src/runtime-config.js"
   }
 }

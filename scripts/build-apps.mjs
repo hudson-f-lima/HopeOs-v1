@@ -108,6 +108,18 @@ async function collectShared(root, contract) {
     }
     files.set(path, await readAsset(root, `packages/shared/${source}`));
   }
+  if (files.has('js/runtime-config.js') && files.has('config.json')) {
+    const cfg = JSON.parse(files.get('config.json').toString('utf8'));
+    if (typeof cfg?.apiBase === 'string' && cfg.apiBase.trim()) {
+      const apiBase = cfg.apiBase.trim().replace(/\/+$/, '');
+      const current = files.get('js/runtime-config.js').toString('utf8');
+      const updated = current.replace(
+        /^export const DEFAULT_API_BASE = .*?;$/m,
+        `export const DEFAULT_API_BASE = ${JSON.stringify(apiBase)};`,
+      );
+      files.set('js/runtime-config.js', Buffer.from(updated, 'utf8'));
+    }
+  }
   return files;
 }
 

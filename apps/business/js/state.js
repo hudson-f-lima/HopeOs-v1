@@ -173,8 +173,13 @@ export async function salvarEmpresa(body) {
 // leitura busca de novo.
 export function invalidarEmpresa() { limparEmpresa(); }
 
-export async function loadCatalog() {
+export async function loadCatalog({ silent = false } = {}) {
   state.catalog = await api('/catalog');
+  if (!silent) stateBus.dispatchEvent(new CustomEvent('catalog:updated', { detail: state.catalog }));
+  return state.catalog;
+}
+
+export function notifyCatalogUpdated() {
   stateBus.dispatchEvent(new CustomEvent('catalog:updated', { detail: state.catalog }));
 }
 
@@ -183,15 +188,36 @@ export async function loadCatalog() {
 // `semanaCarregada` diz de que semana são os dados em weekAgenda; a tela compara com a pedida.
 let seqSemana = 0;
 export function semanaPronta() { return state.semanaCarregada === state.currentWeekStart; }
-export async function loadWeekAgenda() {
+
+export function notifyAgendaUpdated() {
+  stateBus.dispatchEvent(new CustomEvent('agenda:updated', { detail: state.weekAgenda }));
+}
+
+export async function loadWeekExcecoes(inicio = state.currentWeekStart) {
+  if (!sessionPode('escala:ver') || !inicio) return false;
+  const meu = seqSemana;
+  const dates = weekDates(inicio);
+  const exc = await api('/disponibilidade?de=' + encodeURIComponent(dates[0]))
+    .then(d => (d && d.excecoes) || [])
+    .catch(() => null);
+  if (meu !== seqSemana || state.currentWeekStart !== inicio) return false;
+  state.weekExcecoes = exc || [];
+  state.excecoesFalharam = exc === null; // sem os bloqueios, a grade não pode afirmar que está livre
+  stateBus.dispatchEvent(new CustomEvent('agenda:updated', { detail: state.weekAgenda }));
+  return true;
+}
+
+export async function loadWeekAgenda(opts = {}) {
+  const { deferExcecoes = false, silent = false } = opts && !(typeof Event !== 'undefined' && opts instanceof Event) ? opts : {};
   const meu = ++seqSemana;
   const inicio = state.currentWeekStart;
   const dates = weekDates(inicio);
   state.agendaCarregando = true;
-  stateBus.dispatchEvent(new CustomEvent('agenda:carregando'));
+  if (!silent) stateBus.dispatchEvent(new CustomEvent('agenda:carregando'));
   const falhasDias = [];
   // Bloqueios e ausências da semana (D-046): a grade mostra e não oferece o horário bloqueado.
-  const excecoes = sessionPode('escala:ver')
+  // No boot (`deferExcecoes: true`), busca depois do primeiro paint via `loadWeekExcecoes`.
+  const excecoes = (!deferExcecoes && sessionPode('escala:ver'))
     ? api('/disponibilidade?de=' + encodeURIComponent(dates[0])).then(d => (d && d.excecoes) || []).catch(() => null)
     : Promise.resolve([]);
   // A semana num pedido só (Onda 2): por dia, o mesmo que GET /agenda?data=D&marcadores=1. Falha
@@ -217,6 +243,6 @@ export async function loadWeekAgenda() {
   dates.forEach((d, i) => { state.weekAgenda[d] = results[i]; });
   state.semanaCarregada = inicio;
   if (falhasDias.length < dates.length) state.agendaAtualizadaEm = new Date();
-  stateBus.dispatchEvent(new CustomEvent('agenda:updated', { detail: state.weekAgenda }));
+  if (!silent) stateBus.dispatchEvent(new CustomEvent('agenda:updated', { detail: state.weekAgenda }));
   return true;
 }

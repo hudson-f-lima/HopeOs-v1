@@ -70,6 +70,7 @@ test('a CLI cria três artefatos e mantém o app cliente livre de módulos Busin
     'js/meu-horario.js',
     'js/public-links.js',
     'js/push-cliente.js',
+    'js/runtime-config.js',
     'manifest-cliente.json',
     'meu-horario.html',
     'sw-cliente.js',

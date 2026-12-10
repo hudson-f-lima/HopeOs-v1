@@ -131,11 +131,22 @@ let iniciado = false;
 export function initNumberMasks() {
   if (iniciado || typeof document === 'undefined') return;
   iniciado = true;
+  const pendingPaste = new WeakMap();
   // Captura: a máscara roda antes dos handlers do próprio campo, que já leem o texto formatado.
   document.addEventListener('input', ev => {
     const el = ev.target;
     if (!isMasked(el)) return;
     hydratedNumbers.delete(el);
+    if (pendingPaste.has(el)) {
+      const pasted = pendingPaste.get(el);
+      pendingPaste.delete(el);
+      const { type, allowNegative } = optsOf(el);
+      const h = parseDecimalText(pasted);
+      el.dataset.maskTouched = '1';
+      el.value = formatHundredths(allowNegative ? h : Math.abs(h), type, allowNegative);
+      if (document.activeElement === el) caretToEnd(el);
+      return;
+    }
     if (/\d/.test(el.value)) el.dataset.maskTouched = '1';
     else delete el.dataset.maskTouched;
     const f = maskRTL(el.value, optsOf(el));
@@ -163,9 +174,10 @@ export function initNumberMasks() {
   document.addEventListener('paste', ev => {
     const el = ev.target;
     if (!isMasked(el)) return;
-    ev.preventDefault();
-    const h = parseDecimalText(ev.clipboardData ? ev.clipboardData.getData('text') : '');
-    aplicar(el, optsOf(el).allowNegative ? h : Math.abs(h));
+    const text = ev.clipboardData ? ev.clipboardData.getData('text') : '';
+    if (!text) return;
+    pendingPaste.set(el, text);
+    setTimeout(() => { if (pendingPaste.get(el) === text) pendingPaste.delete(el); }, 0);
   }, true);
   document.addEventListener('focusin', ev => {
     const el = ev.target;

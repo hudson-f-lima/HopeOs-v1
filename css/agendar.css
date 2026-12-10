@@ -1019,8 +1019,73 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .bento-grid { grid-template-columns: 1fr; }
 }
 
+/* Skeleton inicial do fluxo de agendamento: visível no primeiro paint (LCP)
+   com alturas reservadas equivalentes ao hero e aos cards .opcao (CLS 0.00). */
+.skeleton-inicio {
+  display: grid;
+  gap: 12px;
+}
+.skeleton-hero {
+  min-height: 186px;
+}
+.skeleton-cartao {
+  margin: 2px 0 14px;
+  min-height: 318px;
+}
+.skeleton-pill {
+  display: inline-block;
+  height: 46px;
+  border-radius: 18px;
+  animation: skeletonPulse 1.4s ease-in-out infinite;
+}
+.skeleton-pill-prim {
+  width: 152px;
+  background: rgba(255, 255, 255, .28);
+}
+.skeleton-pill-sec {
+  width: 138px;
+  background: rgba(255, 255, 255, .14);
+  border: 1px solid rgba(255, 255, 255, .28);
+}
+.skeleton-opcao {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 58px;
+  padding: 13px 16px;
+  border: 1px solid var(--borda);
+  border-radius: var(--raio-item);
+  background: var(--cartao);
+}
+.skeleton-opcao-txt {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+.skeleton-linha {
+  display: block;
+  border-radius: 8px;
+  background: var(--superficie);
+  animation: skeletonPulse 1.4s ease-in-out infinite;
+}
+.skeleton-nome { width: 64%; height: 15px; }
+.skeleton-nome-m { width: 52%; }
+.skeleton-nome-c { width: 72%; }
+.skeleton-meta { width: 34%; height: 12px; }
+.skeleton-preco { width: 64px; height: 16px; flex-shrink: 0; }
+
+@keyframes skeletonPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .52; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .opcao, .dia, .horario, .btn-principal, .btn-secundario, .nav-rodape-item, .bento-tile, .reserva-card { transition: none; }
+  .skeleton-linha, .skeleton-pill { animation: none; }
 }
 
 
