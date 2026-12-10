@@ -112,7 +112,8 @@ test('Postgres: os três alertas saem de 4 consultas em lote, em READ ONLY, sem 
   assert.match(sql[0], /^start transaction isolation level repeatable read, read only$/i);
   assert.equal(sql[sql.length - 1], 'rollback');
   assert.deepEqual(sql.filter(s => ESCRITA_OU_TRAVA.test(s)), []);
-  assert.equal(sql.length - 2, 4, 'quatro consultas em lote, sem N+1');
+  assert.match(sql[1], /^set local statement_timeout = \d+; set local lock_timeout = \d+$/);
+  assert.equal(sql.filter(s => !/^set local /.test(s)).length - 2, 4, 'quatro consultas em lote, sem N+1');
   assert.ok(sql.some(s => /from public\.clientes where empresa_id = \$1 and debt_balance_cents > 0/.test(s)));
   assert.ok(sql.some(s => /c\.bucket_type = 'cashback_expiring'.*c\.expires_at > \$3 and c\.expires_at <= \$4/.test(s)));
   assert.ok(sql.some(s => /left join public\.professional_wallet_accounts a/.test(s)));

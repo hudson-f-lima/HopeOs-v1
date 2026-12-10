@@ -139,7 +139,7 @@ test('Postgres: consolidado da equipe usa duas consultas em lote READ ONLY, com 
   const svc = new ProfessionalAccountService({ store, ledger: new LedgerService(store) });
   const r = await svc.getTeamSummary({ empresa_id: E1, unidade_id: U1 });
   conferirSomenteLeitura(sql);
-  const consultas = sql.slice(1, -1);
+  const consultas = sql.slice(1, -1).filter(s => !/^set local /.test(s)); // SET LOCAL não é consulta de dados
   assert.equal(consultas.length, 2, 'duas consultas em lote (sem N+1)');
   assert.match(consultas[0], /left join public\.professional_wallet_accounts a on a\.empresa_id = p\.empresa_id and a\.unidade_id = \$2/);
   assert.match(consultas[0], /where p\.empresa_id = \$1 and p\.ativo is not false/);

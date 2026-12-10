@@ -121,6 +121,9 @@ app.use('/api', assinantesRouter);
 app.use('/api', routes);
 
 app.use((err, req, res, next) => {
+  // P2a: resposta já começou (streaming, timeout de cliente): o Express encerra a conexão; reescrever
+  // status/corpo daria ERR_HTTP_HEADERS_SENT.
+  if (res.headersSent) return next(err);
   const { statusCode, body } = mapErrorForResponse(err);
   // 4xx e esperado (sem token, validacao): uma linha, sem pilha, para nao afogar os erros reais.
   if (statusCode >= 500) {

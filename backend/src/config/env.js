@@ -23,6 +23,10 @@ const nodeEnv = process.env.NODE_ENV || 'development';
 const env = {
   PORT: Number(process.env.PORT || 3333),
   DATABASE_URL: process.env.DATABASE_URL || '',
+  // P2a: limites do Postgres em ms (inteiro positivo; inválido ou ausente usa o padrão em db/postgresPool.js).
+  PG_STATEMENT_TIMEOUT_MS: process.env.PG_STATEMENT_TIMEOUT_MS || '',
+  PG_LOCK_TIMEOUT_MS: process.env.PG_LOCK_TIMEOUT_MS || '',
+  PG_CONNECTION_TIMEOUT_MS: process.env.PG_CONNECTION_TIMEOUT_MS || '',
   NODE_ENV: nodeEnv,
   DATA_DIR: path.resolve(__dirname, '../../', process.env.DATA_DIR || '../data'),
   SUPABASE_URL: process.env.SUPABASE_URL || '',

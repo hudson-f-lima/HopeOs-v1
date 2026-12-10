@@ -50,7 +50,9 @@ test('configuração local usa SSL false e mantém limites do pool', () => {
     assert.equal(options.ssl, false);
     assert.equal(options.max, 10);
     assert.equal(options.idleTimeoutMillis, 30000);
-    assert.equal(options.connectionTimeoutMillis, 10000);
+    // P2a: conexão em 5 s por padrão (PG_CONNECTION_TIMEOUT_MS) e limite do cliente acima do statement_timeout.
+    assert.equal(options.connectionTimeoutMillis, 5000);
+    assert.equal(options.query_timeout, 15000);
     assert.equal(new URL(options.connectionString).searchParams.has('sslmode'), false);
   }
 });

@@ -2578,3 +2578,25 @@ Pedido do Platform Owner na missão Kortex Intelligence Dashboard. Implementaç�
 - **Testes** — `marcadores-gate` M09–M12 (paridade semana × dia para recepção, admin e profissional; isolamento de empresa e unidade; período e data inválidos), com 4 controles negativos; asserção em `agenda-confiavel` (boot com 1 pedido semanal e nenhum por dia); asserção em `escalas` (boot sem `escalas.js`, `fichas.js` e o CSS; abrir a tela os pede), com controle negativo; E2E completo 83/83.
 - **Aberto** — nenhuma das duas rotas de agenda filtra por unidade (comportamento anterior mantido; isolamento entre unidades da mesma empresa sem prova). O tempo absoluto em 4G depende de compressão em produção, que não foi verificada.
 - **Próxima onda** — versionamento por hash antes de qualquer cache imutável (decisão de build); dividir checkout e painel exige desacoplar ouvintes do boot.
+
+
+## D-134 — Isolamento obrigatório por unidade na agenda (Red Team P1, sem migration)
+
+- **Origem, 2026-12-10** — Red Team só leitura sobre `main@54e40c2`: a recepção vinculada só à unidade A lia (`/agenda`, `/agenda/semana`, `/agenda/lembretes`, `/agenda/online-novos`, histórico) e alterava (duração, troca de cliente, link do cliente, status de legado) agendamentos da unidade B; `POST /agenda` aceitava profissional de outra unidade e gravava `unidade_id` nulo.
+- **Escopo** — `security/agendaUnidade.js` como defesa única: escopo a partir de `req.auth.unit_ids` e do seletor `X-Unidade-Id`; leituras recortadas no `list()` (Supabase e memória, com paridade); rotas por id, séries e atendimentos com 403 `UNIT_NOT_AUTHORIZED`; criação grava a unidade resolvida no servidor (recurso, profissional, seleção ou a única) e recusa profissional fora do escopo. `req.auth.unit_total` diz quantas unidades ativas a empresa tem.
+- **Legado sem unidade** — visível e alterável só por quem cobre todas as unidades ativas (sem seletor) ou na empresa com até uma unidade ativa. Nenhum registro antigo é alterado (D-013).
+- **Aberto** — `atendimento_criar` (019) não grava `unidade_id`: gravar exige migration autorizada, pré-requisito para liberar multiunidade (hoje sem tela para criar a 2ª unidade). Integrações seguem sem recorte de unidade.
+- **Entrega** — PR #182 (`7772501`). Gate `agenda-unidade-isolation` (7 casos; sem o patch 2/7; regra do legado desligada 4/7).
+
+## D-135 — Lentes do Painel (M28) e acessibilidade (M14), onda P1 do PRD (sem migration)
+
+- **Escopo** — lentes Hoje (Precisa, Dinheiro, Caixa, Agenda, Comandas), Financeiro (Precisa, Dinheiro, Caixa, Equipe, Simulador e o cartão M24; só com `painel:financeiro`) e Equipe & Clientes (Precisa, Clientes, Equipe, Agenda) sobre o Bento existente, com tablist/tab/tabpanel e roving tabindex. Filtro por classe própria (`fora-da-lente`), separado da regra de acesso (`hidden`) e das preferências D-109 (`bento-oculto`); "Precisa de você" em todas. Nenhuma métrica recalculada. Lente guardada no aparelho; sem permissão, volta para Hoje.
+- **Medição** — CLS 0 (boot e troca); contraste ≥ 4,5:1 calculado nas lentes e cartões em claro, escuro e white-label `#F59E0B`; lentes com 48 px de altura; sem rolagem horizontal em 390 px.
+- **Fora** — hero 2x2 novo (a lente Financeiro reusa o cartão M24), contraste do App Cliente.
+- **Entrega** — PR #186 (`6fe39ce`). Gate `painel-lentes-m28` + E2E `painel-lentes`; E2E completo 84/84.
+
+## D-136 — Hardening de backend, onda P2a do PRD (sem migration)
+
+- **Escopo** — (1) `getSupabase()` reaproveita um cliente por configuração (cache por SHA-256 de URL, chave e opções; nunca a chave em texto). Os clientes de `auth/provider.js` continuam efêmeros: `signIn`, `refreshSession` e `verifyOtp` guardam sessão em memória e não podem ser compartilhados. (2) `PostgresFlowStore.transaction` e `readOnly` fazem `SET LOCAL statement_timeout` e `lock_timeout` logo após abrir a transação (padrões 10 s e 3 s; `PG_STATEMENT_TIMEOUT_MS` e `PG_LOCK_TIMEOUT_MS`, inteiro positivo, inválido volta ao padrão). `SET LOCAL` termina com a transação, por isso funciona no Transaction Pooler. Pool com `connectionTimeoutMillis` 5 s (`PG_CONNECTION_TIMEOUT_MS`) e `query_timeout` = statement + 5 s (limite do cliente; não cancela no servidor). (3) Tratador global e routers do agendar e do portal do cliente delegam a `next(err)` quando `res.headersSent`. (4) `/api/health/banco` consulta `select('id').limit(1)` sem `count: 'exact'`; resposta `{ ok, banco, time }` igual.
+- **Verificado** — gate `p2a-backend-hardening` (9 casos; sem o patch 8 falham), `onda05-boot-producao` atualizado para 5 s.
+- **Não verificado** — lock real com `FOR UPDATE` e cancelamento em PostgreSQL 16 (o gate usa pool simulado); impacto de latência medido em produção.
