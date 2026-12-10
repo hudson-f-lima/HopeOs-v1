@@ -1,5 +1,6 @@
 const { createAppError } = require('../errors');
 const repo = require('../repositories/Onda05Repository');
+const { equipeComSaldoDoLedger } = require('../services/alertasFinanceiros');
 
 function cents(value, field = 'valor') {
   if (typeof value === 'bigint') return value;
@@ -387,7 +388,7 @@ class ProfessionalAccountService {
     };
   }
 
-  // Consolidado da unidade (Ganhos, gestão): uma leitura só, sem trava e sem criar conta.
+  // Consolidado da unidade (Ganhos, gestão): duas leituras em lote, sem trava e sem criar conta.
   // O vale já sai do disponível quando é lançado (requestAdvance), então o líquido a pagar é o próprio
   // disponível; "produzido" = disponível + vales em aberto (a mesma base do limite de vale).
   async getTeamSummary(scope, { tx } = {}) {
@@ -396,7 +397,7 @@ class ProfessionalAccountService {
       const run = t => this.getTeamSummary(scope, { tx: t });
       return typeof this.store.readOnly === 'function' ? this.store.readOnly(run) : this.store.transaction(run);
     }
-    const rows = await repo.listTeamAccountsReadOnly(tx, scope);
+    const rows = await equipeComSaldoDoLedger(tx, scope);
     let totDisp = 0n; let totVales = 0n;
     const colaboradores = rows.map(r => {
       const disp = cents(r.available_balance_cents ?? 0, 'available_balance_cents');

@@ -137,7 +137,7 @@ function computeRebookingRate(comandos, agendamentos) {
 
 // Cálculo da retenção sobre o que lerBaseRetencao leu (D-096: separado da leitura). Sem I/O.
 // `limiteQuemChamar` só corta a lista já ordenada.
-function calcularRetencao({ clientes, comandos, comandoItens, agendamentos }, { financeiro = false, contato = false, hoje, limiteQuemChamar = LIMITE_QUEM_CHAMAR } = {}) {
+function calcularRetencao({ clientes, comandos, comandoItens, agendamentos }, { financeiro = false, contato = false, hoje, limiteQuemChamar = LIMITE_QUEM_CHAMAR, agendaScope = null } = {}) {
   const clientesById = byId(clientes);
   const comandosByCliente = groupByCliente(comandos);
   const rfm = retention.computeRfm(comandos, hoje);
@@ -147,6 +147,10 @@ function calcularRetencao({ clientes, comandos, comandoItens, agendamentos }, { 
     { nome: segment.nome, label: segment.label, n: 0, valor180dCentavos: 0 }
   ]));
 
+  const comHorario = new Set((agendamentos || []).filter(a =>
+    a.cliente_id && agendaScope && (a.unidade_id ? agendaScope.unidadeIds?.includes(a.unidade_id) : agendaScope.incluirSemUnidade) &&
+    ['agendado', 'confirmado', 'aguardando', 'em_atendimento'].includes(a.status) &&
+    String(a.data || '').slice(0, 10) >= hoje).map(a => a.cliente_id));
   const quemChamar = [];
   const assinaturaCandidatos = [];
 
@@ -165,7 +169,7 @@ function calcularRetencao({ clientes, comandos, comandoItens, agendamentos }, { 
       valor180dCentavos: entry.valor180dCentavos
     });
 
-    if (churn.risco !== 'ok' && (!financeiro || churn.prioridade > 0)) {
+    if (!comHorario.has(entry.clienteId) && churn.risco !== 'ok' && (!financeiro || churn.prioridade > 0)) {
       quemChamar.push({
         clienteId: entry.clienteId,
         nome: cliente.nome || 'Cliente',
@@ -219,14 +223,15 @@ function calcularOportunidades({ agendamentos, clientes, produtos, profissionais
 }
 
 class RetentionService {
-  constructor(empresaId) {
+  constructor(empresaId, agendaScope = null) {
     if (!empresaId) throw new Error('RetentionService exige empresaId');
     this.repo = new SupabaseRepository(empresaId);
+    this.agendaScope = typeof agendaScope === 'string' ? { unidadeIds: [agendaScope], incluirSemUnidade: false } : agendaScope;
   }
 
   async loadRetentionInsights({ financeiro = false, contato = false, hoje = todaySaoPaulo(), limiteQuemChamar = LIMITE_QUEM_CHAMAR } = {}) {
     const base = await this.lerBaseRetencao({ financeiro, contato });
-    return calcularRetencao(base, { financeiro, contato, hoje, limiteQuemChamar });
+    return calcularRetencao(base, { financeiro, contato, hoje, limiteQuemChamar, agendaScope: this.agendaScope });
   }
 
   // Leitura da retenção (D-096: separada do cálculo para o resumo do Painel ler uma vez só).
@@ -238,7 +243,7 @@ class RetentionService {
       ler('clientes', contato ? 'id,nome,whatsapp' : 'id,nome'),
       ler('comandos', financeiro ? `${camposComanda},total_recebido_centavos` : camposComanda),
       ler('comando_itens', 'comando_id,tipo,servico_id'),
-      ler('agendamentos', 'cliente_id,created_at')
+      ler('agendamentos', 'cliente_id,created_at,data,status,unidade_id')
     ]);
     return { clientes, comandos, comandoItens, agendamentos };
   }
@@ -261,7 +266,7 @@ class RetentionService {
     const filtro = { empresa_id: this.repo.empresaId };
     const ler = (tabela, campos, extra = {}) => this.repo.list(tabela, filtro, { campos, ordem: 'id', ...extra });
     const [agendamentos, clientes, produtos, profissionais, comandos, comandoItens, estornoItens] = await Promise.all([
-      ler('agendamentos', 'id,cliente_id,profissional_id,data,horario,status', { inicio: hoje }),
+      ler('agendamentos', 'id,cliente_id,profissional_id,data,horario,status', { inicio: hoje, ...(this.agendaScope || {}) }),
       semClientesNemComandas ? null : ler('clientes', contato ? 'id,nome,whatsapp' : 'id,nome'),
       ler('produtos', financeiro ? 'id,nome,ativo,preco_venda_centavos' : 'id,nome,ativo'),
       ler('profissionais', 'id,nome'),
@@ -285,7 +290,7 @@ class RetentionService {
       this.lerBaseRetencao({ financeiro, contato }),
       this.lerBaseOportunidades({ financeiro, contato, hoje, semClientesNemComandas: true }).then(b => ({ b }), erro => ({ erro }))
     ]);
-    const retencao = calcularRetencao(base, { financeiro, contato, hoje, limiteQuemChamar: LIMITE_QUEM_CHAMAR_OPORTUNIDADES });
+    const retencao = calcularRetencao(base, { financeiro, contato, hoje, limiteQuemChamar: LIMITE_QUEM_CHAMAR_OPORTUNIDADES, agendaScope: this.agendaScope });
     let oportunidades = null;
     let erroOportunidades = extra.erro || null;
     if (!erroOportunidades) {

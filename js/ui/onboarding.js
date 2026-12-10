@@ -17,6 +17,7 @@ const MODELOS = [
 const ORIGEM = { override_profissional: 'ajuste do profissional', cargo: 'do cargo', categoria: 'da categoria', servico: 'do serviço' };
 const DIAS = [['seg', 'Segunda'], ['ter', 'Terça'], ['qua', 'Quarta'], ['qui', 'Quinta'], ['sex', 'Sexta'], ['sab', 'Sábado'], ['dom', 'Domingo']];
 
+let abertura = null;
 let ctx = null; // { status, presets, empresa, catalogo, fase, resolver }
 
 
@@ -337,30 +338,45 @@ async function avancar() {
 function fechar() {
   el('onboardingScreen').classList.add('hidden');
   const resolver = ctx.resolver;
+  if (ctx.appVisivel) el('appRoot')?.classList.remove('hidden');
   ctx = null;
   resolver();
 }
 
 // Abre o assistente e resolve quando o gestor conclui ou adia.
-export async function abrirOnboarding(fase) {
-  if (ctx) return;
-  ctx = { presets: await api('/onboarding/presets') };
-  await recarregar();
-  ctx.fase = fase || ctx.status.proximaFase || 'simulacao';
-  el('loadingScreen')?.classList.add('hidden');
-  el('onboardingScreen').classList.remove('hidden');
-  return new Promise(resolve => {
-    ctx.resolver = resolve;
-    el('onbProgresso').onclick = ev => { const b = ev.target.closest('[data-fase]'); if (b) irPara(b.dataset.fase); };
-    el('onbBody').onclick = ev => {
-      const n = ev.target.closest('[data-nicho]');
-      if (n) { ctx.nicho = n.dataset.nicho; renderCatalogo(); }
-    };
-    el('btnOnbProximo').onclick = avancar;
-    el('btnOnbVoltar').onclick = () => { const ids = ctx.status.fases.map(f => f.id); irPara(ids[Math.max(ids.indexOf(ctx.fase) - 1, 0)]); };
-    el('btnOnbDepois').onclick = () => { try { sessionStorage.setItem(ADIADO_KEY, '1'); } catch { /* sem storage */ } fechar(); };
-    render();
-  });
+export function abrirOnboarding(fase) {
+  if (abertura) return abertura;
+  abertura = iniciarOnboarding(fase).finally(() => { abertura = null; });
+  return abertura;
+}
+
+async function iniciarOnboarding(fase) {
+  ctx = {};
+  try {
+    ctx.presets = await api('/onboarding/presets');
+    await recarregar();
+    ctx.fase = fase || ctx.status.proximaFase || 'simulacao';
+    return await new Promise(resolve => {
+      ctx.resolver = resolve;
+      el('onbProgresso').onclick = ev => { const b = ev.target.closest('[data-fase]'); if (b) irPara(b.dataset.fase); };
+      el('onbBody').onclick = ev => {
+        const n = ev.target.closest('[data-nicho]');
+        if (n) { ctx.nicho = n.dataset.nicho; renderCatalogo(); }
+      };
+      el('btnOnbProximo').onclick = avancar;
+      el('btnOnbVoltar').onclick = () => { const ids = ctx.status.fases.map(f => f.id); irPara(ids[Math.max(ids.indexOf(ctx.fase) - 1, 0)]); };
+      el('btnOnbDepois').onclick = () => { try { sessionStorage.setItem(ADIADO_KEY, '1'); } catch { /* sem storage */ } fechar(); };
+      render();
+      ctx.appVisivel = el('appRoot') && !el('appRoot').classList.contains('hidden');
+      el('appRoot')?.classList.add('hidden');
+      el('loadingScreen')?.classList.add('hidden');
+      el('onboardingScreen').classList.remove('hidden');
+    });
+  } catch (error) {
+    el('onboardingScreen')?.classList.add('hidden');
+    ctx = null;
+    throw error;
+  }
 }
 
 // No boot: só para quem configura (admin/gestão ou legado) e só se faltar algo.

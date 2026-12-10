@@ -266,6 +266,13 @@ test('NC1 controle negativo: sem a checagem de teto, o P08 deixaria cobrar 50% p
   assert.strictEqual(r.cobrarCentavos, 2750, 'o mutante cobra 50% acima do teto');
 });
 
+test('P UI listeners reais: resultado em centavos ou dados insuficientes', async () => {
+  await require('./helpers/simuladores-ui').planos();
+});
+test('P UI controle negativo: remover feedback é detectado', async () => {
+  await assert.rejects(() => require('./helpers/simuladores-ui').planos(s => s.replace("  out.textContent = 'Simulando…';", "  out.textContent = ''; ")), { name: 'AssertionError' });
+});
+
 (async () => {
   const origErr = console.error; console.error = () => {};
   clock.definirRelogio(() => new Date('2026-11-16T12:00:00Z'));

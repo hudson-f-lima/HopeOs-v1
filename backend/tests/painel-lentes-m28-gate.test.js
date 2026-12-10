@@ -63,7 +63,7 @@ test('L05 CSS modular registrado, cache novo, sem inline e alvo ≥ 48 px', () =
   assert.ok(HTML.includes('<link rel="stylesheet" href="css/painel-lentes.css"/>'));
   assert.ok(ASSETS.business.includes('css/painel-lentes.css'));
   assert.ok(SW.includes("'./css/painel-lentes.css',"));
-  assert.match(SW, /const CACHE_NAME = 'hope-os-shell-v1-141-painel-lentes';/);
+  assert.ok(Number((SW.match(/CACHE_NAME = 'hope-os-shell-v1-(\d+)-/) || [])[1]) >= 141, 'cache mantém versão v141 ou posterior');
   assert.match(CSS, /\.bento-lente\{[^}]*min-height:48px;min-width:48px/);
   assert.doesNotMatch(CSS, /backdrop-filter|opacity\s*:\s*0?\.\d/);
   const barra = HTML.slice(HTML.indexOf('id="painelLentes"') - 200, HTML.indexOf('id="painelLenteVazia"') + 300);

@@ -330,3 +330,21 @@ test('R06 parte que falha não derruba a outra; falha na leitura da retenção m
   const ok = await get('admin', '/painel/resumo');
   assert.ok(ok.data.retencao.ok && ok.data.oportunidades.ok);
 });
+
+test('Precisa de você exclui cliente com agenda ativa futura na unidade em uso', async () => {
+  semear();
+  const unidade = '11111111-1111-4111-8111-111111111119';
+  const svc = new RetentionService(EMPRESA, unidade);
+  const base = await svc.lerBaseRetencao({});
+  const antes = await svc.loadRetentionInsights({ hoje: HOJE });
+  assert.ok(antes.quemChamar.length > 0);
+  const alvo = antes.quemChamar[0].clienteId;
+  const agenda = { cliente_id: alvo, data: HOJE, status: 'confirmado', unidade_id: unidade };
+  const ler = svc.lerBaseRetencao.bind(svc);
+  svc.lerBaseRetencao = async () => ({ ...await ler({}), agendamentos: [...base.agendamentos, agenda] });
+  assert.ok(!(await svc.loadRetentionInsights({ hoje: HOJE })).quemChamar.some(c => c.clienteId === alvo));
+  for (const controle of [{ status: 'cancelado' }, { status: 'concluido' }, { unidade_id: 'outra-unidade' }, { data: '2000-01-01' }]) {
+    Object.assign(agenda, { data: HOJE, status: 'confirmado', unidade_id: unidade }, controle);
+    assert.ok((await svc.loadRetentionInsights({ hoje: HOJE })).quemChamar.some(c => c.clienteId === alvo), JSON.stringify(controle));
+  }
+});

@@ -86,7 +86,10 @@ function renderLista() {
   const agenda = modo === 'agenda';
   const porDia = !agenda && periodo;
   let diaAtual = null;
-  el('comandasRegistros').innerHTML = registros.map(item => {
+  // A ordem de criação pode intercalar datas de venda retroativas. Agrupe por dia
+  // sem alterar a ordem determinística recebida dentro de cada grupo.
+  const linhas = porDia ? [...registros].sort((a, b) => String(b.data).localeCompare(String(a.data))) : registros;
+  el('comandasRegistros').innerHTML = linhas.map(item => {
     const cabecalho = porDia && item.data !== diaAtual ? `<li class="comandas-dia" role="presentation">${escapeHtml(dataBR(item.data))}</li>` : '';
     if (porDia) diaAtual = item.data;
     const cliente = agenda ? findClienteNome(item.cliente_id) : item.clienteNome || 'Sem cliente';
@@ -132,24 +135,31 @@ async function carregarLista() {
   const data = (el('comandasData').value ||= todayStr());
   const status = el('comandasStatus');
   const lista = el('comandasRegistros');
-  registros = [];
-  resumoDoPeriodo = null;
-  renderLista();
-  renderResumo();
-  if (!aplicarPermissoes()) {
-    lista.setAttribute('aria-busy', 'false');
-    status.textContent = 'Seu acesso não inclui as listas de atendimentos e comandas.';
-    return;
-  }
-  const agenda = modo === 'agenda';
   const contexto = state.session;
+  let prazo;
   lista.setAttribute('aria-busy', 'true');
   status.textContent = 'Carregando…';
   try {
+    registros = [];
+    resumoDoPeriodo = null;
+    renderLista();
+    renderResumo();
+    if (!aplicarPermissoes()) {
+      status.textContent = 'Seu acesso não inclui as listas de atendimentos e comandas.';
+      return;
+    }
+    const agenda = modo === 'agenda';
     const consulta = !agenda && periodo
       ? `/comandas?inicio=${encodeURIComponent(periodo.inicio)}&fim=${encodeURIComponent(periodo.fim)}`
       : `/${agenda ? 'agenda' : 'comandas'}?data=${encodeURIComponent(data)}`;
-    const resposta = await api(consulta);
+    // Inclui a espera de sessão/refresh anterior ao fetch. Uma resposta tardia
+    // não pode recuperar esta busca depois que o operador recebeu a opção de tentar de novo.
+    const resposta = await Promise.race([
+      api(consulta),
+      new Promise((_, reject) => {
+        prazo = setTimeout(() => reject(new Error('Tempo de espera esgotado. Tente atualizar novamente.')), 15000);
+      })
+    ]);
     if (atual !== busca || contexto !== state.session) return;
     const itens = agenda ? resposta : resposta?.comandas;
     if (!Array.isArray(itens)) throw new Error('Resposta inesperada do servidor.');
@@ -162,8 +172,10 @@ async function carregarLista() {
       : periodo ? 'Nenhuma comanda fechada neste período.' : 'Nenhuma comanda fechada nesta data.';
   } catch (erro) {
     if (atual !== busca || contexto !== state.session) return;
+    listaDesatualizada = true;
     status.textContent = `Não foi possível carregar a lista. ${erro.message}`;
   } finally {
+    clearTimeout(prazo);
     if (atual === busca) lista.setAttribute('aria-busy', 'false');
   }
 }

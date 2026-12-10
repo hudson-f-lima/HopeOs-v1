@@ -1,5 +1,5 @@
 // Alertas financeiros do Cockpit (Onda 07A, PR 5): só exceções reais, prontas para 1 toque.
-// Leitura pura (FlowStore.readOnly: sem FOR UPDATE, sem escrita), três consultas em lote, sem N+1.
+// Leitura pura (FlowStore.readOnly: sem FOR UPDATE, sem escrita), quatro consultas em lote, sem N+1.
 //  - fiado_alto: clientes com fiado em aberto (escopo empresa: o fiado é da empresa).
 //  - cashback_expirando: lotes com validade em até 7 dias e saldo (escopo unidade).
 //  - passivo_repasse: saldo disponível da equipe a repassar (escopo unidade).
@@ -7,6 +7,18 @@
 const repo = require('../repositories/Onda05Repository');
 
 const JANELA_CASHBACK_DIAS = 7;
+
+// O ledger é a fonte do líquido: créditos e débitos assinados, inclusive vales e estornos.
+// A conta mantém apenas os metadados/vales em aberto; não subtraímos o vale novamente.
+async function equipeComSaldoDoLedger(tx, scope) {
+  const [equipe, lancamentos] = await Promise.all([
+    repo.listTeamAccountsReadOnly(tx, scope),
+    tx.ledger.rows(scope, 'professional_wallet_ledger')
+  ]);
+  const saldos = new Map();
+  for (const l of lancamentos) saldos.set(l.professional_id, (saldos.get(l.professional_id) || 0n) + BigInt(l.net_cents));
+  return equipe.map(r => ({ ...r, available_balance_cents: String(saldos.get(r.professional_id) || 0n) }));
+}
 
 async function carregarAlertasFinanceiros(store, { empresa_id, unidade_id = null }, { agora, verFiadoCashback, verRepasse }) {
   const run = async tx => {
@@ -36,7 +48,7 @@ async function carregarAlertasFinanceiros(store, { empresa_id, unidade_id = null
       };
     }
     if (verRepasse && unidade_id) {
-      const equipe = (await repo.listTeamAccountsReadOnly(tx, { empresa_id, unidade_id }))
+      const equipe = (await equipeComSaldoDoLedger(tx, { empresa_id, unidade_id }))
         .map(r => ({ professional_id: r.professional_id, nome: r.nome, disp: BigInt(r.available_balance_cents ?? 0) }))
         .filter(r => r.disp > 0n)
         .sort((a, b) => (a.disp === b.disp ? String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR') : (a.disp > b.disp ? -1 : 1)));
@@ -52,4 +64,4 @@ async function carregarAlertasFinanceiros(store, { empresa_id, unidade_id = null
   return typeof store.readOnly === 'function' ? store.readOnly(run) : store.transaction(run);
 }
 
-module.exports = { carregarAlertasFinanceiros, JANELA_CASHBACK_DIAS };
+module.exports = { carregarAlertasFinanceiros, JANELA_CASHBACK_DIAS, equipeComSaldoDoLedger };

@@ -57,7 +57,9 @@ class SupabaseRepository {
       }
       if (foraPeriodo) query = query.or(`data.lt.${foraPeriodo.inicio},data.gt.${foraPeriodo.fim}`);
       // Ordem explícita nas leituras paginadas de indicadores. Outras tabelas têm PK composta.
-      if (ordem) query = query.order(ordem);
+      for (const item of (Array.isArray(ordem) ? ordem : ordem ? [ordem] : [])) {
+        query = typeof item === 'string' ? query.order(item) : query.order(item.coluna, { ascending: item.ascending });
+      }
       const tamanho = limite ? Math.min(PAGE_SIZE, limite - from) : PAGE_SIZE;
       const { data, error } = await query.range(from, from + tamanho - 1);
       if (error) throw error;

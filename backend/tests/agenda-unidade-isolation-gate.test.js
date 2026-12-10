@@ -2,6 +2,7 @@
 // banco e identidade em memória; relógio fixo. Empresa A com unidades UA e UB: a recepção vinculada só
 // à UA não lê nem altera agendamentos da UB nem o legado sem unidade; o admin (todas as unidades) lê e
 // opera tudo; X-Unidade-Id restringe o admin; a empresa B (uma unidade só) continua vendo o legado.
+process.env.APP_TIMEZONE = 'America/Sao_Paulo';
 process.env.API_ACCESS_TOKEN = process.env.API_ACCESS_TOKEN || 'legacy-unidade-token';
 process.env.SUPABASE_URL = process.env.SUPABASE_URL || 'https://example.invalid';
 process.env.SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || 'gate';
@@ -174,6 +175,46 @@ test('U07 empresa de uma unidade: recepção continua vendo e operando o legado 
   assert.deepStrictEqual(r.data.data.map(a => a.id), [AGEB]);
   const st = await req('PATCH', `/api/agenda/${AGEB}/status`, { token: 'u.recepeb.s', body: { novoStatus: 'confirmado' } });
   assert.strictEqual(st.status, 200, `legado na empresa de uma unidade: ${st.status}`);
+});
+
+
+// Comandas no modo Agenda consulta a mesma /agenda?data, e só depois aplica os status de checkout.
+test('U08 Agenda e Comandas preservam dia local e unidade perto da meia-noite', async () => {
+  const { readFileSync } = require('node:fs');
+  const { agoraNoFuso } = require('../src/engines/SlotEngine');
+  const ui = readFileSync(require.resolve('../../apps/business/js/ui/comandas.js'), 'utf8');
+  assert.ok(ui.includes("agenda ? 'agenda' : 'comandas'"), 'modo Agenda usa /agenda?data');
+  assert.ok(ui.includes('atendimentosParaCheckout(itens)'), 'filtro de checkout aplicado na mesma resposta');
+  const statusLiteral = /const ESTADOS_AGENDA = (\{[^;]+\});/.exec(ui);
+  assert.ok(statusLiteral);
+  const estados = Function('return (' + statusLiteral[1] + ')')();
+  const snapshot = structuredClone(db.agendamentos);
+  try {
+    db.agendamentos.push(
+      ag('meia-ua', E, CA, PA, UA, { data: '2026-12-01', horario: '23:55:00', status: 'em_atendimento' }),
+      ag('meia-concluido', E, CA, PA, UA, { data: '2026-12-01', horario: '22:00:00', status: 'concluido' }),
+      ag('meia-cancelado', E, CA, PA, UA, { data: '2026-12-01', status: 'cancelado' }),
+      ag('meia-ub', E, CB, PB, UB, { data: '2026-12-01', status: 'concluido' }),
+      ag('outro-dia', E, CA, PA, UA, { data: '2026-12-02', status: 'concluido' }));
+    for (const instante of ['2026-12-02T02:59:00Z', '2026-12-02T03:01:00Z']) {
+      clock.definirRelogio(() => new Date(instante));
+      const diaLocal = agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data;
+      assert.strictEqual(diaLocal, instante.includes('02:59') ? '2026-12-01' : '2026-12-02');
+      const r = await req('GET', '/api/agenda?data=2026-12-01', { token: 'u.admin.s', headers: { 'x-unidade-id': UA } });
+      assert.strictEqual(r.status, 200);
+      assert.deepStrictEqual(r.data.data.map(a => a.id).sort(), ['meia-cancelado', 'meia-concluido', 'meia-ua']);
+      const checkout = r.data.data.filter(a => Object.hasOwn(estados, a.status));
+      assert.deepStrictEqual(checkout.map(a => a.id).sort(), ['meia-ua'], 'checkout inclui pendentes; concluído/cancelado só na agenda ou histórico financeiro');
+      // Controles negativos: outra unidade e outro dia não podem repetir a lista da UA/dia 01.
+      const outra = await req('GET', '/api/agenda?data=2026-12-01', { token: 'u.admin.s', headers: { 'x-unidade-id': UB } });
+      assert.deepStrictEqual(outra.data.data.map(a => a.id), ['meia-ub']);
+      const seguinte = await req('GET', '/api/agenda?data=2026-12-02');
+      assert.deepStrictEqual(seguinte.data.data.map(a => a.id), ['outro-dia']);
+    }
+  } finally {
+    db.agendamentos.splice(0, db.agendamentos.length, ...snapshot);
+    clock.definirRelogio(() => new Date('2026-11-23T15:00:00Z'));
+  }
 });
 
 (async () => {

@@ -147,6 +147,27 @@ function filtrarGestao() {
   if (!termos.length) document.getElementById('navGestao').classList.toggle('hidden', total === 0);
 }
 
+// Isola falhas de montagem da Gestão sem remover os nós usados pelos outros módulos.
+function montarModuloGestao(containers, iniciar) {
+  const falhou = () => {
+    for (const id of containers) {
+      const container = document.getElementById('subtab-' + id);
+      if (!container || container.querySelector('[data-gestao-falha]')) continue;
+      for (const child of container.children) { child.hidden = true; child.inert = true; child.classList?.add('hidden'); }
+      const aviso = document.createElement('p');
+      aviso.dataset.gestaoFalha = 'true';
+      aviso.className = 'modal-error';
+      aviso.setAttribute('role', 'alert');
+      aviso.textContent = 'Não foi possível carregar este recurso. As outras áreas continuam disponíveis.';
+      container.append(aviso);
+    }
+  };
+  try {
+    const pending = iniciar();
+    if (pending?.catch) pending.catch(falhou);
+  } catch (_) { falhou(); }
+}
+
 function initNavegacao() {
   const conta = document.getElementById('sheetConta');
   const avatar = document.getElementById('navAvatar');
@@ -218,6 +239,10 @@ function initNavegacao() {
     const btn = ev.target.closest('[data-subtab]');
     if (!btn || btn.hidden || btn.classList.contains('hidden')) return;
     const alvo = document.getElementById('subtab-' + btn.dataset.subtab);
+    if (!alvo) {
+      showBanner('Este recurso não pôde ser aberto. Atualize a página e tente novamente.');
+      return;
+    }
     document.querySelectorAll('.subtab-content').forEach(el => el.classList.toggle('hidden', el !== alvo));
     atalhoDetalhe = btn;
     tituloDetalhe.textContent = btn.textContent;
@@ -283,6 +308,9 @@ function runLogin(mensagem) {
   let mode = alternate ? 'email' : 'password';
   let reenable;
   let busy = false;
+  let completed = false;
+  let authenticated = false;
+  for (const input of [emailInput, senhaInput, codeInput]) input.oninput = () => { authenticated = false; };
 
   function render() {
     get('loginSocial').classList.toggle('hidden', !(authFeatures.google || authFeatures.apple));
@@ -311,18 +339,21 @@ function runLogin(mensagem) {
   }
 
   async function perform(operation) {
-    if (busy) return;
+    if (busy || completed) return;
     busy = true;
     for (const button of buttons) button.disabled = true;
+    for (const input of [emailInput, senhaInput, codeInput]) input.disabled = true;
     erro.textContent = '';
     report('');
     try {
       await operation();
     } catch (error) {
+      if (['NO_ACTIVE_MEMBERSHIP', 'USER_INACTIVE'].includes(error.code)) authenticated = false;
       erro.textContent = error.message || 'Não foi possível continuar. Tente novamente.';
     } finally {
       busy = false;
-      for (const button of buttons) button.disabled = false;
+      for (const button of buttons) button.disabled = completed;
+      for (const input of [emailInput, senhaInput, codeInput]) input.disabled = completed;
       if (reenable > Date.now()) get('btnLinkAcesso').disabled = true;
     }
   }
@@ -373,7 +404,12 @@ function runLogin(mensagem) {
         return;
       }
       perform(async () => {
-        await verifyEmailCode(email, code);
+        if (!authenticated) {
+          await verifyEmailCode(email, code);
+          authenticated = true;
+        }
+        await carregarSessao();
+        completed = true;
         codeInput.value = '';
         resolve();
       });
@@ -389,7 +425,13 @@ function runLogin(mensagem) {
       if (!password) { erro.textContent = 'Informe sua senha.'; senhaInput.focus(); return; }
       perform(async () => {
         try {
-          await login(email, password);
+          if (!authenticated) {
+            await login(email, password);
+            authenticated = true;
+          }
+          report('Confirmando acesso…');
+          await carregarSessao();
+          completed = true;
           senhaInput.value = '';
           resolve();
         } catch (error) {
@@ -660,59 +702,59 @@ async function init() {
     if (loadingMessage) loadingMessage.textContent = 'Conectando ao servidor... isso pode levar alguns segundos.';
   }, 3500);
 
-  initNavegacao();
-  initTema();
-  document.getElementById('btnAbrirListaEspera')?.addEventListener('click', openListaEsperaModal);
-  // Abrir a folha Comandas consulta as comandas (antes: abrir a dobra).
-  stateBus.addEventListener('painel:folha', ev => {
-    if (ev.detail === 'folhaComandas' && state.activeTab === 'dashboard' && podeEstornar()) atualizarComandasEstorno();
-  });
-  
-  // FAB (New Appointment)
-  const fab = document.getElementById('fab');
-  if (fab) {
-    fab.addEventListener('click', () => {
-      // Trigger new agendamento modal opening via stateBus or custom event
-      const date = state.selectedDay || new Date().toISOString().slice(0, 10);
-      state.agListaEspera = null;
-      state.fuzzyAgCliente.clear();
-      avisarReguaCliente(null);
-      state.fuzzyAgServico.setItems(state.catalog.servicos.filter(s => s.ativo !== false));
-      state.fuzzyAgServico.clear();
-      state.fuzzyAgProfissional.setItems(state.catalog.profissionais.filter(p => p.ativo !== false));
-      state.fuzzyAgProfissional.clear();
-      
-      document.getElementById('agData').value = date;
-      const defaultTime = String(new Date().getHours()).padStart(2, '0') + ':00';
-      document.getElementById('agHorario').value = defaultTime;
-      updateNovoAgendamentoPreview();
-      refreshAgendaSlots();
-      openModal('modalNovoAgendamento');
-    });
-  }
-
-  // Initialize UI sub-modules
-  initAgenda();
-  initLembretes();
-  initCheckout();
-  initContasOnda05();
-  initComandas(() => showTab('checkout', { abrirLista: false }));
-  initDashboard();
-  initCockpit();
-  initPainelBento();
-  initPainelComposicao();
-  initPainelDinheiro();
-  initPainelSaude();
-  initPainelPreferencias();
-  initPainelPrecisa();
-  initPainelPeriodo();
-  initPainelSobDemanda();
-  initDesempenho();
-  initCadastros();
-
-  document.getElementById('btnLogout')?.addEventListener('click', () => { limparTemaEmpresa(); logout(); });
-
   try {
+    initNavegacao();
+    initTema();
+    document.getElementById('btnAbrirListaEspera')?.addEventListener('click', openListaEsperaModal);
+    // Abrir a folha Comandas consulta as comandas (antes: abrir a dobra).
+    stateBus.addEventListener('painel:folha', ev => {
+      if (ev.detail === 'folhaComandas' && state.activeTab === 'dashboard' && podeEstornar()) atualizarComandasEstorno();
+    });
+  
+    // FAB (New Appointment)
+    const fab = document.getElementById('fab');
+    if (fab) {
+      fab.addEventListener('click', () => {
+        // Trigger new agendamento modal opening via stateBus or custom event
+        const date = state.selectedDay || new Date().toISOString().slice(0, 10);
+        state.agListaEspera = null;
+        state.fuzzyAgCliente.clear();
+        avisarReguaCliente(null);
+        state.fuzzyAgServico.setItems(state.catalog.servicos.filter(s => s.ativo !== false));
+        state.fuzzyAgServico.clear();
+        state.fuzzyAgProfissional.setItems(state.catalog.profissionais.filter(p => p.ativo !== false));
+        state.fuzzyAgProfissional.clear();
+      
+        document.getElementById('agData').value = date;
+        const defaultTime = String(new Date().getHours()).padStart(2, '0') + ':00';
+        document.getElementById('agHorario').value = defaultTime;
+        updateNovoAgendamentoPreview();
+        refreshAgendaSlots();
+        openModal('modalNovoAgendamento');
+      });
+    }
+
+    // Initialize UI sub-modules
+    initAgenda();
+    initLembretes();
+    initCheckout();
+    initContasOnda05();
+    initComandas(() => showTab('checkout', { abrirLista: false }));
+    initDashboard();
+    initCockpit();
+    initPainelBento();
+    initPainelComposicao();
+    initPainelDinheiro();
+    initPainelSaude();
+    initPainelPreferencias();
+    initPainelPrecisa();
+    initPainelPeriodo();
+    initPainelSobDemanda();
+    initDesempenho();
+    montarModuloGestao(['clientes', 'profissionais', 'servicos', 'produtos', 'formas', 'espera'], initCadastros);
+
+    document.getElementById('btnLogout')?.addEventListener('click', () => { limparTemaEmpresa(); logout(); });
+
     await prepararAcesso();
     let notice = getAuthNotice();
     try {
@@ -728,9 +770,10 @@ async function init() {
       return;
     }
     if (!getSession()) await runLogin(notice);
-    else if (notice) showBanner(notice);
-    if (contextChanged()) return;
-    await carregarSessao();
+    else {
+      if (notice) showBanner(notice);
+      await carregarSessao();
+    }
     if (contextChanged()) return;
     aplicarSessaoNaUI();
     // Pós-/me: empresa e sessão confirmadas. Dispara onboarding, catálogo e agenda em paralelo
@@ -858,17 +901,17 @@ async function init() {
       onSelect: () => {}
     });
 
-    initEquipe();
-    initPermissoes();
-  iniciarEscalasSobDemanda();
-  initAgendamentoOnline();
-  initIdentidadeMarca();
-  initRegrasAgenda();
-  initPlanos();
-  initAssinantes();
-  initSeries();
-  initAtendimento();
-    initComissoes();
+    montarModuloGestao(['equipe'], initEquipe);
+    montarModuloGestao(['equipe'], initPermissoes);
+    montarModuloGestao(['escalas'], iniciarEscalasSobDemanda);
+    montarModuloGestao(['online'], initAgendamentoOnline);
+    montarModuloGestao(['identidade'], initIdentidadeMarca);
+    montarModuloGestao(['regras'], initRegrasAgenda);
+    montarModuloGestao(['planos'], initPlanos);
+    montarModuloGestao(['assinantes'], initAssinantes);
+    initSeries();
+    initAtendimento();
+    montarModuloGestao(['comissoes'], initComissoes);
     initGanhos();
     initAgora();
     initCaixa();
@@ -876,11 +919,21 @@ async function init() {
     atualizarCartoes();
     if (sessionPode('empresa:configurar')) {
       const btnAssistente = document.getElementById('btnAbrirAssistente');
-      btnAssistente.classList.remove('hidden');
-      btnAssistente.addEventListener('click', async () => {
-        document.getElementById('appRoot').classList.add('hidden');
-        await abrirOnboarding();
-        window.location.reload();
+      btnAssistente?.classList.remove('hidden');
+      btnAssistente?.addEventListener('click', async () => {
+        if (btnAssistente.disabled) return;
+        btnAssistente.disabled = true;
+        try {
+          await abrirOnboarding();
+          if (!contextChanged()) {
+            await Promise.all([loadCatalog({ silent: true }), loadWeekAgenda({ silent: true })]);
+            if (!contextChanged()) { notifyCatalogUpdated(); notifyAgendaUpdated(); atualizarCartoes(); }
+          }
+        } catch (error) {
+          if (!contextChanged()) showBanner(error.message || 'Não foi possível abrir o assistente. Tente novamente.');
+        } finally {
+          btnAssistente.disabled = false;
+        }
       });
     }
     filtrarGestao();

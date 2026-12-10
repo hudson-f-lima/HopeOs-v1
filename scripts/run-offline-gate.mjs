@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 export const flowGateTests = Object.freeze([
+  'comandas-pagination-gate.test.js',
   'escalas-ficha-ui-gate.test.js',
   'onda05-boot-producao-gate.test.js',
   'm21-recursos-waitlist-gate.test.js',

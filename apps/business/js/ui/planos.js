@@ -164,24 +164,40 @@ function simuladorHtml(p) {
     '<div class="field"><label>Hora</label><input type="time" data-s="horario" value="10:00"/></div>' +
     '<div class="field"><label>Usos já feitos no ciclo</label><input data-s="usosNoCiclo" inputmode="numeric" value="0" style="width:70px"/></div>' +
     '<div class="field"><label>Fora da regra no ciclo</label><input data-s="foraDaRegraNoCiclo" inputmode="numeric" value="0" style="width:70px"/></div></div>' +
-    '<button class="btn btn-primary" type="submit">Simular</button><p class="body-sm plano-sim-resultado" role="status"></p></form>';
+    '<button class="btn btn-primary" type="submit">Simular</button><p class="body-sm plano-sim-resultado" role="status" style="font-variant-numeric:tabular-nums"></p></form>';
 }
 
 async function simular(form, id) {
   const v = c => form.querySelector('[data-s="' + c + '"]').value;
   const out = form.querySelector('.plano-sim-resultado');
+  const botao = form.querySelector('[type="submit"]');
+  if (botao.disabled) return;
+  const contadores = ['usosNoCiclo', 'foraDaRegraNoCiclo'].map(c => v(c).trim());
+  if (!v('servicoId') || !v('profissionalId') || !v('data') || !v('horario')
+      || contadores.some(n => n === '' || !Number.isSafeInteger(Number(n)) || Number(n) < 0)) {
+    out.textContent = 'Dados insuficientes: escolha serviço, profissional, dia e hora e informe usos inteiros a partir de zero.';
+    return;
+  }
+  botao.disabled = true;
+  out.textContent = 'Simulando…';
   try {
     const r = await api('/assinaturas/planos/' + encodeURIComponent(id) + '/simular', { method: 'POST', body: {
       servicoId: v('servicoId'), profissionalId: v('profissionalId'), data: v('data'), horario: v('horario'),
-      usosNoCiclo: Number(v('usosNoCiclo')) || 0, foraDaRegraNoCiclo: Number(v('foraDaRegraNoCiclo')) || 0 } });
+      usosNoCiclo: Number(v('usosNoCiclo')), foraDaRegraNoCiclo: Number(v('foraDaRegraNoCiclo')) } });
+    if (!r || !SITUACAO[r.situacao] || !Number.isSafeInteger(r.cobrarCentavos) || r.cobrarCentavos < 0
+        || !Number.isSafeInteger(r.precoTabelaCentavos) || r.precoTabelaCentavos < 0 || !Array.isArray(r.motivos)) {
+      out.textContent = 'Dados insuficientes para exibir a simulação. Tente novamente.';
+      return;
+    }
     out.textContent = (SITUACAO[r.situacao] || r.situacao) + ': cobra ' + centsToBRL(r.cobrarCentavos) + ' de ' + centsToBRL(r.precoTabelaCentavos) +
       (r.consomeUso ? ', gasta 1 uso' : ', não gasta uso') + (r.exigeAprovacao ? ', exige liberação' : '') + '.' +
       (r.motivos.length ? ' ' + r.motivos.map(m => m.texto).join(' ') : '');
-  } catch (err) { out.textContent = err.message; }
+  } catch (err) { out.textContent = err.message || 'Não foi possível simular agora. Tente novamente.'; }
+  finally { botao.disabled = false; }
 }
 
 async function onClick(ev) {
-  const t = ev.target;
+  const t = ev.target.closest('button') || ev.target;
   if (t.id === 'btnPlanoNovo') { editando = {}; render(); return; }
   if (t.id === 'btnPlanoCancelar') { editando = null; render(); return; }
   if (t.id === 'btnPlanoItem') {

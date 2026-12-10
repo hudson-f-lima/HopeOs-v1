@@ -1565,18 +1565,37 @@ function periodoDaQuery(query, hoje) {
   return { inicio, fim };
 }
 
+// O ledger legado não tem unidade_id. Somente vínculos persistidos com a agenda
+// permitem resolver a unidade; ausência de vínculo segue a política de legado da agenda.
+async function comandasVisiveis(req, repo, comandos) {
+  const vinculos = new Map(comandos.map(c => [c.id, agendamentosDoCheckout(c.snapshot?.request?.raw)]));
+  const ids = [...new Set([...vinculos.values()].flat())].filter(id => typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id));
+  const agendas = await emLotes(ids, lote => repo.list('agendamentos', { empresa_id: repo.empresaId }, { ids: lote, campos: 'id,unidade_id', ordem: 'id' }));
+  const porId = new Map(agendas.map(a => [a.id, a]));
+  return comandos.filter(c => {
+    const vinculados = vinculos.get(c.id);
+    return vinculados.length
+      ? vinculados.every(id => podeUnidadeDoAgendamento(req.auth, porId.get(id) || { unidade_id: null }))
+      : podeUnidadeDoAgendamento(req.auth, { unidade_id: null });
+  });
+}
+
 router.get('/comandas', authorize('comanda:historico'), async (req, res, next) => {
   try {
     const hoje = agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data;
     const { inicio, fim } = periodoDaQuery(req.query, hoje);
     const repo = new SupabaseRepository(req.auth.empresa_id);
-    const comandos = inicio === fim
-      ? await repo.list('comandos', { empresa_id: repo.empresaId, data: inicio })
-      : await repo.list('comandos', { empresa_id: repo.empresaId }, { inicio, fim });
-    const [ledger, clientes] = await Promise.all([carregarLedgerDasComandas(repo, comandos.map(c => c.id)), repo.list('clientes', { empresa_id: repo.empresaId })]);
+    const encontrados = await repo.list('comandos', { empresa_id: repo.empresaId }, {
+      inicio, fim, ordem: [{ coluna: 'created_at', ascending: false }, { coluna: 'id', ascending: false }]
+    });
+    const comandos = await comandasVisiveis(req, repo, encontrados);
+    const clienteIds = [...new Set(comandos.map(c => c.cliente_id).filter(Boolean))];
+    const [ledger, clientes] = await Promise.all([
+      carregarLedgerDasComandas(repo, comandos.map(c => c.id)),
+      emLotes(clienteIds, lote => repo.list('clientes', { empresa_id: repo.empresaId }, { ids: lote, campos: 'id,nome', ordem: 'id' }))
+    ]);
     const nomes = new Map(clientes.map(c => [c.id, c.nome]));
-    const lista = comandos.map(c => comandaComSaldo(c, ledger, hoje, nomes))
-      .sort((a, b) => `${b.data} ${b.hora || ''}`.localeCompare(`${a.data} ${a.hora || ''}`));
+    const lista = comandos.map(c => comandaComSaldo(c, ledger, hoje, nomes));
     // Resumo do período, do servidor: o recebido nas vendas e, à parte, o devolvido em estornos delas.
     const resumo = {
       comandas: lista.length,
@@ -1592,7 +1611,7 @@ router.get('/comandas/:id/estornos', authorize('comanda:historico'), async (req,
     const id = validateUUID(req.params.id, 'id');
     const repo = new SupabaseRepository(req.auth.empresa_id);
     const comanda = await repo.getByIdScoped('comandos', id);
-    if (!comanda) throw createAppError('COMANDA_NOT_FOUND', 'Comanda não encontrada.', 404, { id });
+    if (!comanda || !(await comandasVisiveis(req, repo, [comanda])).length) throw createAppError('COMANDA_NOT_FOUND', 'Comanda não encontrada.', 404, { id });
     const hoje = agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data;
     const ledger = await carregarLedgerDasComandas(repo, [id]);
     const gorjetas = await repo.listDasComandas('comanda_estorno_gorjetas', [id]);
@@ -1679,7 +1698,7 @@ router.get('/insights/cashflow', authorize('painel:financeiro'), async (req, res
 // F2 Retencao - read-only, backend-only analytics
 router.get('/insights/retention', authorize('painel:operacional'), async (req, res, next) => {
   try {
-    const service = new RetentionService(req.auth.empresa_id);
+    const service = new RetentionService(req.auth.empresa_id, filtroUnidadeAgenda(req.auth));
     const data = await service.loadRetentionInsights({
       financeiro: pode(req.auth, 'painel:financeiro'),
       contato: pode(req.auth, 'clientes:contato')
@@ -1692,7 +1711,7 @@ router.get('/insights/retention', authorize('painel:operacional'), async (req, r
 // Preço e soma só com painel:financeiro; WhatsApp só com clientes:contato; tenant só de req.auth.
 router.get('/insights/oportunidades', authorize('painel:operacional'), async (req, res, next) => {
   try {
-    const service = new RetentionService(req.auth.empresa_id);
+    const service = new RetentionService(req.auth.empresa_id, filtroUnidadeAgenda(req.auth));
     const data = await service.loadOportunidadesHoje({
       financeiro: pode(req.auth, 'painel:financeiro'),
       contato: pode(req.auth, 'clientes:contato')
@@ -1719,7 +1738,7 @@ function parteComErro(req, err) {
 
 router.get('/painel/resumo', authorize('painel:operacional'), async (req, res, next) => {
   try {
-    const service = new RetentionService(req.auth.empresa_id);
+    const service = new RetentionService(req.auth.empresa_id, filtroUnidadeAgenda(req.auth));
     const flags = { financeiro: pode(req.auth, 'painel:financeiro'), contato: pode(req.auth, 'clientes:contato') };
     let retencao; let oportunidades;
     try {

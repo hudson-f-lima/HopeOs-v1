@@ -178,6 +178,8 @@ function buildFichaCliente({
     if (a.profissional_id) contagemProfs.set(a.profissional_id, (contagemProfs.get(a.profissional_id) || 0) + 1);
   }
 
+  const datasRetorno = [...datasVisitaSet].filter(d => !hoje || d <= hoje).sort();
+
   // Comandas avulsas (sem agendamento) entram nas visitas/favoritos apenas quando o papel
   // não é restrito ao próprio profissional e tem visão financeira carregada.
   const comandosCliente = verFinanceiro && !ownProfissionalId
@@ -210,11 +212,11 @@ function buildFichaCliente({
   const diasDesdeUltimaVisita = ultimaVisita && hoje ? Math.max(0, diasEntre(ultimaVisita, hoje)) : null;
 
   let cicloMedioDias = null;
-  if (datasOrdenadas.length >= 2) {
+  if (datasRetorno.length >= 2) {
     let soma = 0;
     let pares = 0;
-    for (let i = 1; i < datasOrdenadas.length; i++) {
-      const gap = diasEntre(datasOrdenadas[i - 1], datasOrdenadas[i]);
+    for (let i = 1; i < datasRetorno.length; i++) {
+      const gap = diasEntre(datasRetorno[i - 1], datasRetorno[i]);
       if (gap > 0) { soma += gap; pares += 1; }
     }
     if (pares > 0) cicloMedioDias = Math.round(soma / pares);
