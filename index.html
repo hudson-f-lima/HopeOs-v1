@@ -30,6 +30,7 @@
 <link rel="stylesheet" href="css/painel-precisa.css"/>
 <link rel="stylesheet" href="css/painel-ritmo.css"/>
 <link rel="stylesheet" href="css/painel-periodo.css"/>
+<link rel="stylesheet" href="css/painel-lentes.css"/>
 <link rel="stylesheet" href="css/decisao-rendimento.css"/>
 <link rel="stylesheet" href="css/saas-conta.css"/>
 <link rel="stylesheet" href="css/date-calendar.css"/>
@@ -468,10 +469,19 @@
         <p class="painel-periodo-nota" id="painelPeriodoNota"></p>
       </section>
 
+      <!-- P1 (M28): lentes sobre o Bento existente. Só filtram o que aparece; ids, folhas e regras de acesso ficam iguais.
+           "Precisa de você" aparece em todas as lentes. Financeiro só existe para quem tem painel:financeiro. -->
+      <div class="bento-lentes" role="tablist" aria-label="Visões do painel" id="painelLentes">
+        <button type="button" role="tab" class="bento-lente" id="lenteHoje" data-lente="hoje" aria-selected="true" aria-controls="painelBento" tabindex="0">Hoje</button>
+        <button type="button" role="tab" class="bento-lente" id="lenteFinanceiro" data-lente="financeiro" aria-selected="false" aria-controls="painelBento" tabindex="-1" hidden>Financeiro</button>
+        <button type="button" role="tab" class="bento-lente" id="lenteEquipeClientes" data-lente="equipe-clientes" aria-selected="false" aria-controls="painelBento" tabindex="-1">Equipe &amp; Clientes</button>
+      </div>
+      <p class="bento-lente-vazia" id="painelLenteVazia" role="status" hidden>Nenhum cartão nesta visão. Em “Personalizar o Painel” você mostra os cartões escondidos.</p>
+
       <section id="painelDecisaoRendimento" class="rendimento-card" hidden aria-label="Rendimento por hora" aria-live="polite"></section>
 
       <!-- D-089: grade bento por intenção. Cada cartão abre uma folha com os blocos de antes (ids preservados). -->
-      <div class="bento" id="painelBento">
+      <div class="bento" id="painelBento" role="tabpanel" aria-labelledby="lenteHoje">
         <button type="button" class="bento-card bento-largo bento-roxo" id="bentoPrecisa" data-folha="folhaPrecisa" aria-haspopup="dialog" aria-controls="folhaPrecisa">
           <span class="bento-titulo">Precisa de você</span>
           <span class="bento-valor" id="bentoPrecisaValor">…</span>

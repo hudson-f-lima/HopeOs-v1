@@ -39,8 +39,24 @@ async function abrirFolha(p, nome) {
   if (await p.locator(FOLHA_ABERTA(nome)).count()) return;
   await fecharFolhas(p);
   if (!(await p.isVisible('#painelBento'))) await p.click('#navDashboard');
+  await mostrarCartao(p, `#bento${FOLHAS[nome]}`);
   await p.click(`#bento${FOLHAS[nome]}`);
   await p.waitForSelector(FOLHA_ABERTA(nome));
+}
+
+// P1 (M28): o Painel tem lentes (Hoje, Financeiro, Equipe & Clientes). Cartão de outra lente fica fora da
+// tela até a lente dele ser escolhida; aqui se escolhe a primeira lente disponível que o mostra.
+async function escolherLente(p, lente) {
+  await p.click(`#painelLentes [data-lente="${lente}"]`);
+  await p.waitForSelector(`#painelLentes [data-lente="${lente}"][aria-selected="true"]`);
+}
+async function mostrarCartao(p, seletor) {
+  if (await p.isVisible(seletor)) return;
+  for (const lente of ['hoje', 'financeiro', 'equipe-clientes']) {
+    if (!(await p.isVisible(`#painelLentes [data-lente="${lente}"]`))) continue;
+    await escolherLente(p, lente);
+    if (await p.isVisible(seletor)) return;
+  }
 }
 
 // Estes roteiros funcionais dispensam a tipografia remota.
@@ -50,4 +66,4 @@ async function isolarFontesExternas(pagina) {
   }
 }
 
-module.exports = { isolarFontesExternas, irParaGestao, irParaConta, sairDaConta, abrirFolha, fecharFolhas, FOLHA_ABERTA, GESTAO_ABERTA, CONTA_ABERTA };
+module.exports = { escolherLente, mostrarCartao, isolarFontesExternas, irParaGestao, irParaConta, sairDaConta, abrirFolha, fecharFolhas, FOLHA_ABERTA, GESTAO_ABERTA, CONTA_ABERTA };
