@@ -86,7 +86,10 @@ function renderLista() {
   const agenda = modo === 'agenda';
   const porDia = !agenda && periodo;
   let diaAtual = null;
-  el('comandasRegistros').innerHTML = registros.map(item => {
+  // A ordem de criação pode intercalar datas de venda retroativas. Agrupe por dia
+  // sem alterar a ordem determinística recebida dentro de cada grupo.
+  const linhas = porDia ? [...registros].sort((a, b) => String(b.data).localeCompare(String(a.data))) : registros;
+  el('comandasRegistros').innerHTML = linhas.map(item => {
     const cabecalho = porDia && item.data !== diaAtual ? `<li class="comandas-dia" role="presentation">${escapeHtml(dataBR(item.data))}</li>` : '';
     if (porDia) diaAtual = item.data;
     const cliente = agenda ? findClienteNome(item.cliente_id) : item.clienteNome || 'Sem cliente';

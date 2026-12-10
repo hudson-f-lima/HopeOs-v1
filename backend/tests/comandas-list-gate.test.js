@@ -87,7 +87,7 @@ async function montar(permissoes, responder) {
   globalThis.__comandasListFixture = fixture;
   let mod;
   try {
-    const script = `const {${Object.keys(fixture).join(', ')} } = globalThis.__comandasListFixture;\n${source}\n// montagem ${++montagem}`;
+    const script = `const {${Object.keys(fixture).join(', ')} } = globalThis.__comandasListFixture;\n${source}\nexport function renderPeriodoTeste(itens) { modo = 'historico'; periodo = { inicio: '2026-11-17', fim: '2026-11-18' }; registros = itens; renderLista(); }\n// montagem ${++montagem}`;
     mod = await import('data:text/javascript;base64,' + Buffer.from(script).toString('base64'));
     mod.initComandas(() => { fixture.state.activeTab = 'checkout'; });
   } finally {
@@ -278,4 +278,18 @@ test('Erro de resposta libera loading e atualizar tenta o mesmo dia novamente', 
   await fixture.el('btnAtualizarComandas').click();
   assert.deepEqual(fixture.chamadas, [`/comandas?data=${DATA}`, `/comandas?data=${DATA}`]);
   assert.match(fixture.el('comandasStatus').textContent, /Nenhuma comanda/);
+});
+
+
+test('Histórico agrupa datas intercaladas pela criação sem duplicar cabeçalho nem perder ordem dentro do dia', async () => {
+  const f = await montar({ 'comanda:historico': 'total' }, () => ({ comandas: [] }));
+  f.renderPeriodoTeste([
+    { ...fechada, id: 'antigo-a', data: '2026-11-17' },
+    { ...fechada, id: 'recente', data: '2026-11-18' },
+    { ...fechada, id: 'antigo-b', data: '2026-11-17' }
+  ]);
+  const html = f.el('comandasRegistros').innerHTML;
+  assert.equal((html.match(/class="comandas-dia"/g) || []).length, 2);
+  assert.ok(html.indexOf('recente') < html.indexOf('antigo-a'));
+  assert.ok(html.indexOf('antigo-a') < html.indexOf('antigo-b'));
 });
