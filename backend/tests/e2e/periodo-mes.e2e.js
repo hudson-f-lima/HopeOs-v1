@@ -2,7 +2,7 @@
 // no resumo de Assinantes.
 // Roteiro (admin):
 //   1) Ganhos: atalhos "Este mês", "Mês anterior", "Escolher mês"; abre no mês atual; "Mês anterior"
-//      consulta o ranking daquele mês (?mes=) e põe o mês no campo que o pagamento de comissão usa;
+//      consulta a visão oficial daquele mês (?mes=) e põe o mês no campo que o pagamento de comissão usa;
 //      "Escolher mês" abre a grade: o mês seguinte ao atual fica desligado; tocar num mês consulta aquele mês;
 //   2) Assinantes (resumo do mês): os mesmos atalhos; "Mês anterior" consulta /assinaturas/relatorio?mes=;
 //      depois de redesenhar, o seletor continua marcando o mês escolhido.
@@ -25,7 +25,7 @@ const mesAnt = mesMais(mesAtual, -1); const mesProx = mesMais(mesAtual, 1); cons
   const erros = []; const req = [];
   p.on('pageerror', e => erros.push(e.message));
   p.on('response', r => { if (r.status() >= 500) erros.push(`${r.status()} ${new URL(r.url()).pathname}`); });
-  p.on('request', r => { const u = new URL(r.url()); if (/\/api\/(gamificacao\/ranking|assinaturas\/relatorio|relatorios\/meus-ganhos)/.test(u.pathname)) req.push(u.pathname + u.search); });
+  p.on('request', r => { const u = new URL(r.url()); if (/\/api\/(metas\/visao|assinaturas\/relatorio)/.test(u.pathname)) req.push(u.pathname + u.search); });
   await p.goto(APP); await p.waitForSelector('#loginScreen:not(.hidden)');
   await p.fill('#loginEmail', 'admin@dev.local'); await p.fill('#loginSenha', 'dev12345'); await p.click('#btnLogin');
   await p.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 }); await p.waitForTimeout(800);

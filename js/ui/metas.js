@@ -3,7 +3,7 @@
 // O profissional vê as próprias metas e, se o salão ligou, a posição dele no ranking —
 // sem o valor em reais dos colegas. O progresso vem do servidor; nada é calculado aqui.
 import { api } from '../api.js';
-import { sessionRoleIn, sessionPode, salvarEmpresa } from '../state.js';
+import { sessionRoleIn, sessionPode, salvarEmpresa, stateBus, state } from '../state.js';
 import { escapeHtml, centsToBRL } from '../utils.js';
 import { readCents, readNumber, setMasked } from '../components/number-mask.js';
 
@@ -15,6 +15,9 @@ const gestao = () => sessionPode('metas:definir');
 const ROTULO = { faturamento: 'Faturamento em serviços', atendimentos: 'Atendimentos', produtos: 'Venda de produtos' };
 const valor = (tipo, v) => (tipo === 'atendimentos' ? String(v) : centsToBRL(v));
 let contexto = { mes: null, profissionalId: null };
+let metasSeq = 0;
+let salvandoMetas = false;
+export function cancelarEdicaoMetas() { metasSeq++; contexto = { mes: null, profissionalId: null }; }
 
 function renderMetas(lista) {
   const linhas = lista.map(m => `
@@ -44,15 +47,17 @@ async function atualizarMetaSalao(mes) {
   }
 }
 
-export async function atualizarMetas(mes, profissionalId) {
-  contexto = { mes, profissionalId: profissionalId || null };
+export async function atualizarMetas(mes, profissionalId, { apenasEdicao = false } = {}) {
+  const seq = ++metasSeq, sessao = state.session;
+  contexto = { mes, profissionalId: profissionalId || null, apenasEdicao };
   el('metasErro').textContent = '';
   // Gestão vê a meta do salão no topo da lista da equipe; aqui só o profissional.
-  if (!gestao()) atualizarMetaSalao(mes);
+  if (!gestao() && !apenasEdicao) atualizarMetaSalao(mes);
   try {
     const r = await api(`/metas?mes=${encodeURIComponent(mes)}`);
+    if (seq !== metasSeq || sessao !== state.session) return;
     const lista = sessionPode('metas:ver', true) ? r.metas.filter(m => m.profissionalId === profissionalId) : r.metas;
-    renderMetas(lista);
+    if (!apenasEdicao) renderMetas(lista);
     if (gestao()) {
       const alvo = tipo => (lista.find(m => m.tipo === tipo) || {}).alvo;
       setMasked(el('metaFaturamento'), alvo('faturamento'), 'cents');
@@ -66,6 +71,7 @@ export async function atualizarMetas(mes, profissionalId) {
     el('metasBloco').classList.remove('hidden');
     prepararHistorico();
   } catch (err) {
+    if (seq !== metasSeq || sessao !== state.session) return;
     el('metasErro').textContent = err.message;
   }
 }
@@ -94,7 +100,7 @@ async function salvarCorte() {
   try {
     await salvarEmpresa({ metasDiaCorte: n });
     const aviso = `Dia de corte salvo: a partir do dia ${n + 1}, mudar a meta do mês pede motivo.`;
-    if (contexto.mes) await atualizarMetas(contexto.mes, contexto.profissionalId); // recarrega e limpa a mensagem
+    if (contexto.mes) await atualizarMetas(contexto.mes, contexto.profissionalId, { apenasEdicao: contexto.apenasEdicao }); // recarrega e limpa a mensagem
     msg.textContent = aviso;
   } catch (err) {
     msg.textContent = err.message;
@@ -114,12 +120,14 @@ function prepararHistorico() {
 }
 
 async function carregarHistorico() {
+  const seq=metasSeq,sessao=state.session;
   const lista = el('metasHistoricoLista');
   if (!el('metasHistorico').open || !contexto.mes) return;
   lista.innerHTML = '<li class="empty-state">Carregando…</li>';
   try {
     const q = `mes=${encodeURIComponent(contexto.mes)}` + (gestao() && contexto.profissionalId ? `&profissionalId=${encodeURIComponent(contexto.profissionalId)}` : '');
     const r = await api(`/metas/historico?${q}`);
+    if(seq!==metasSeq||sessao!==state.session)return;
     lista.innerHTML = r.eventos.length ? r.eventos.map(e => {
       const de = e.valorAnterior === null ? '' : valor(e.tipo, e.valorAnterior) + ' → ';
       const para = e.valorNovo === null ? 'sem meta' : valor(e.tipo, e.valorNovo);
@@ -129,7 +137,7 @@ async function carregarHistorico() {
       </li>`;
     }).join('') : '<li class="empty-state">Nenhuma alteração neste mês.</li>';
   } catch (err) {
-    lista.innerHTML = `<li class="empty-state">${escapeHtml(err.message)}</li>`;
+    if(seq===metasSeq&&sessao===state.session) lista.innerHTML = `<li class="empty-state">${escapeHtml(err.message)}</li>`;
   }
 }
 
@@ -143,6 +151,9 @@ function travarMesFechado(fechado) {
 }
 
 async function salvarMetas() {
+  if (salvandoMetas) return;
+  const alvoContexto = { ...contexto };
+  const versao = metasSeq;
   const msg = el('metasMsg');
   msg.textContent = '';
   if (!contexto.profissionalId) { msg.textContent = 'Escolha um profissional.'; return; }
@@ -155,23 +166,29 @@ async function salvarMetas() {
   if (Number.isNaN(prod)) { msg.textContent = 'Meta de produtos inválida. Use, por exemplo, 800,00.'; return; }
   if (atd !== null && (!Number.isInteger(atd) || atd < 0)) { msg.textContent = 'Meta de atendimentos deve ser um número inteiro.'; return; }
   const botao = el('btnSalvarMetas');
+  salvandoMetas = true;
   botao.disabled = true;
+  msg.textContent = 'Salvando metas…';
+  const motivo = el('metaMotivo').value.trim();
   try {
     // Campo vazio remove a meta daquele tipo.
     for (const [tipo, valorAlvo] of [['faturamento', fat], ['produtos', prod], ['atendimentos', atd]]) {
-      const motivo = el('metaMotivo').value.trim();
-      await api('/metas', { method: 'PUT', body: { profissionalId: contexto.profissionalId, mes: contexto.mes, tipo, valorAlvo: valorAlvo || null, ...(motivo ? { motivo } : {}) } });
+      await api('/metas', { method: 'PUT', body: { profissionalId: alvoContexto.profissionalId, mes: alvoContexto.mes, tipo, valorAlvo: valorAlvo || null, ...(motivo ? { motivo } : {}) } });
     }
-    msg.textContent = 'Metas salvas.';
-    await atualizarMetas(contexto.mes, contexto.profissionalId);
+    stateBus.dispatchEvent(new Event('metas:updated'));
+    if (versao === metasSeq) {
+      msg.textContent = 'Metas salvas.';
+      await atualizarMetas(alvoContexto.mes, alvoContexto.profissionalId, { apenasEdicao: alvoContexto.apenasEdicao });
+    }
   } catch (err) {
     msg.textContent = err.message;
-  } finally { botao.disabled = Boolean(contexto.fechado); }
+  } finally { salvandoMetas = false; botao.disabled = Boolean(contexto.fechado); }
 }
 
 // Preenche o formulário com a sugestão do servidor (média de 3 meses + crescimento).
 // Nada é gravado até a gestão tocar em "Salvar metas".
 async function sugerirMetas() {
+  const seq=metasSeq,sessao=state.session;
   const msg = el('metasSugestaoMsg');
   msg.textContent = '';
   if (!contexto.profissionalId) { msg.textContent = 'Escolha um profissional.'; return; }
@@ -181,6 +198,7 @@ async function sugerirMetas() {
   botao.disabled = true;
   try {
     const r = await api(`/metas/sugestao?mes=${encodeURIComponent(contexto.mes)}&incrementoPct=${inc}`);
+    if(seq!==metasSeq||sessao!==state.session)return;
     const s = r.sugestoes.find(x => x.profissionalId === contexto.profissionalId);
     if (!s || (!s.faturamento && !s.produtos && !s.atendimentos)) {
       msg.textContent = `Sem histórico suficiente: é preciso movimento nos 3 meses anteriores (${s ? s.mesesComMovimento : 0} de 3). Defina a meta à mão.`;

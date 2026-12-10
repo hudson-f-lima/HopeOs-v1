@@ -104,19 +104,21 @@ test('Postgres: GET do colaborador sem conta não cria linha nem trava, e devolv
   assert.deepEqual([r.advances, r.batches, r.entries], [[], [], []]);
 });
 
-test('Postgres: GET do colaborador com conta lê a linha sem trava e calcula o limite como antes', async () => {
+test('Postgres: GET do colaborador usa saldo do ledger, sem confiar no snapshot nem gravar', async () => {
   const { sql, pool } = poolEspiao(t => {
     if (/from public\.professional_wallet_accounts/.test(t)) return [{
-      id: 'acc', empresa_id: E1, unidade_id: U1, professional_id: PROF1, available_balance_cents: '8000',
+      id: 'acc', empresa_id: E1, unidade_id: U1, professional_id: PROF1, available_balance_cents: '999999',
       pending_balance_cents: '0', open_vales_balance_cents: '2000', min_guarantee_monthly_cents: '0', max_advance_pct: 80,
       tax_regime: 'salao_parceiro_cnpj', updated_at: '2026-07-01T00:00:00Z'
     }];
+    if (/from public\.professional_wallet_ledger/.test(t)) return [{net_cents:'8000',tax_classification:'partner_quota',created_at:'2026-07-01T00:00:00Z'}];
     return [];
   });
   const { professionalAccount } = servicos(new PostgresFlowStore(pool));
   const r = await professionalAccount.getAccountSummary(scope, PROF1, {});
   conferirSomenteLeitura(sql);
   // base 10000; 80% = 8000; menos 2000 em aberto = 6000 (menor que o disponível 8000).
+  assert.equal(r.account.available_balance_cents,'8000');
   assert.equal(r.produced_base_cents, '10000');
   assert.equal(r.remaining_advance_allowance_cents, '6000');
 });

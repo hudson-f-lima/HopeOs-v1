@@ -5,6 +5,15 @@ import { state, stateBus, sessionPode } from '../state.js';
 import { readCents, setMasked, resetMasked, maskAttrs } from '../components/number-mask.js';
 import { escapeHtml, centsToBRL, genIdempotencyKey, showBanner, todayStr, addDays } from '../utils.js';
 
+// Formatação, sem converter centavos bigint em ponto flutuante.
+export function moedaM16(valor) {
+  if (valor == null || (typeof valor === 'number' && !Number.isSafeInteger(valor)) || (typeof valor === 'string' && !/^-?\d+$/.test(valor))) return 'Sem base';
+  try {
+    const n = BigInt(valor), absoluto = n < 0n ? -n : n;
+    return `${n < 0n ? '-' : ''}R$ ${(absoluto / 100n).toLocaleString('pt-BR')},${String(absoluto % 100n).padStart(2, '0')}`;
+  } catch (_) { return 'Sem base'; }
+}
+
 let walletSeq = 0;
 let simSeq = 0;
 let gainsSeq = 0;
@@ -591,7 +600,7 @@ async function agendarManutencaoRapida(dias) {
 }
 
 // ---------- M16: Conta Corrente do Colaborador (aba Ganhos / Meu mês) ----------
-function canManageCollaborator(targetProfId) {
+export function canManageCollaborator(targetProfId) {
   if (!sessionPode('comissoes:pagar')) return false;
   const s = state.session;
   if (!s || s.principal !== 'user' || s.role === 'admin') return true;
@@ -609,43 +618,47 @@ function renderGanhosOnda05(data, mes) {
   const maxPct = Number(acc.max_advance_pct ?? 80);
 
   const advancesHtml = (data.advances || []).slice(0, 5).map(a =>
-    `<li><span>${escapeHtml(formatBrDate(a.created_at))} · ${escapeHtml(String(a.installments_paid || 0))}/${escapeHtml(String(a.installments_total || 1))} parc. (${escapeHtml(a.status || '')})</span><b>Rest. ${escapeHtml(centsToBRL(Number(a.remaining_amount_cents || 0)))}</b></li>`
+    `<li><span>${escapeHtml(formatBrDate(a.created_at))} · ${escapeHtml(String(a.installments_paid || 0))}/${escapeHtml(String(a.installments_total || 1))} parc. (${escapeHtml(a.status || '')})</span><b>Rest. ${escapeHtml(moedaM16(a.remaining_amount_cents || 0))}</b></li>`
   ).join('');
 
   const batchesHtml = (data.batches || []).slice(0, 5).map(b =>
-    `<li><span>${escapeHtml(formatBrDate(b.period_start))}–${escapeHtml(formatBrDate(b.period_end))} · ${escapeHtml(b.nfse_reference || b.status || 'rascunho')}</span><b>Líq. ${escapeHtml(centsToBRL(Number(b.net_payout_cents || 0)))}</b></li>`
+    `<li><span>${escapeHtml(formatBrDate(b.period_start))}–${escapeHtml(formatBrDate(b.period_end))} · ${escapeHtml(b.nfse_reference || b.status || 'rascunho')}</span><b>Líq. ${escapeHtml(moedaM16(b.net_payout_cents || 0))}</b></li>`
   ).join('');
 
+  const tipos = {partner_quota:'Comissão (Salão-Parceiro)',tip_exempt:'Gorjeta isenta',advance_offset:'Vale / desconto',bonus:'Bônus',indemnity_no_show:'Indenização no-show'};
+  const extratoHtml = (data.entries || []).map(e => `<li data-m16-lancamento="${escapeHtml(String(e.id))}"><span>${escapeHtml(formatBrDate(e.created_at))} · ${escapeHtml(tipos[e.tax_classification] || 'Ajuste / repasse')}</span><b>${escapeHtml(moedaM16(e.net_cents))}</b></li>`).join('');
   box.classList.remove('hidden');
   box.innerHTML = `
     <div class="co5-wallet-top">
       <h3>Conta corrente do colaborador</h3>
-      <span class="co5-pill co5-pill-neutral">${escapeHtml(acc.tax_regime || 'salao_parceiro_cnpj')}</span>
+      <span class="co5-pill co5-pill-neutral">${escapeHtml(acc.tax_regime === 'salao_parceiro_cnpj' ? 'Salão-Parceiro · CNPJ' : (acc.tax_regime || 'Regime não informado'))}</span>
     </div>
     <div class="co5-kpi-grid">
       <div class="co5-kpi-card">
         <span class="co5-kpi-label">Saldo disponível</span>
-        <strong class="co5-kpi-val" id="o5ProfDisponivel">${escapeHtml(centsToBRL(Number(acc.available_balance_cents || 0)))}</strong>
+        <strong class="co5-kpi-val" id="o5ProfDisponivel">${escapeHtml(moedaM16(acc.available_balance_cents || 0))}</strong>
       </div>
       <div class="co5-kpi-card">
         <span class="co5-kpi-label">Vales em aberto</span>
-        <strong class="co5-kpi-val" id="o5ProfValesAbertos">${escapeHtml(centsToBRL(Number(acc.open_vales_balance_cents || 0)))}</strong>
+        <strong class="co5-kpi-val" id="o5ProfValesAbertos">${escapeHtml(moedaM16(acc.open_vales_balance_cents || 0))}</strong>
       </div>
       <div class="co5-kpi-card">
         <span class="co5-kpi-label">Limite vale (${escapeHtml(String(maxPct))}%)</span>
-        <strong class="co5-kpi-val" id="o5ProfLimiteVale">${escapeHtml(centsToBRL(Number(data.remaining_advance_allowance_cents || 0)))}</strong>
+        <strong class="co5-kpi-val" id="o5ProfLimiteVale">${escapeHtml(moedaM16(data.remaining_advance_allowance_cents || 0))}</strong>
       </div>
       <div class="co5-kpi-card">
         <span class="co5-kpi-label">Garantia mínima/mês</span>
-        <strong class="co5-kpi-val">${escapeHtml(centsToBRL(Number(acc.min_guarantee_monthly_cents || 0)))}</strong>
+        <strong class="co5-kpi-val">${escapeHtml(moedaM16(acc.min_guarantee_monthly_cents || 0))}</strong>
       </div>
     </div>
     <ul class="co5-list" aria-label="Composição tributária no período">
-      <li><span>Comissão pura (Lei Salão-Parceiro)</span><b>${escapeHtml(centsToBRL(Number(totals.partner_quota || 0)))}</b></li>
-      <li><span>Bônus e complemento garantia</span><b>${escapeHtml(centsToBRL(Number(totals.bonus || 0)))}</b></li>
-      <li><span>Gorjetas isentas (fora da receita do salão)</span><b>${escapeHtml(centsToBRL(Number(totals.tip_exempt || 0)))}</b></li>
-      <li><span>Indenização no-show</span><b>${escapeHtml(centsToBRL(Number(totals.indemnity_no_show || 0)))}</b></li>
+      <li><span>Comissão pura (Lei Salão-Parceiro)</span><b>${escapeHtml(moedaM16(totals.partner_quota || 0))}</b></li>
+      <li><span>Bônus e complemento garantia</span><b>${escapeHtml(moedaM16(totals.bonus || 0))}</b></li>
+      <li><span>Gorjetas isentas (fora da receita do salão)</span><b>${escapeHtml(moedaM16(totals.tip_exempt || 0))}</b></li>
+      <li><span>Indenização no-show</span><b>${escapeHtml(moedaM16(totals.indemnity_no_show || 0))}</b></li>
     </ul>
+    <p class="co5-note">Vales / descontos no período: <b>${escapeHtml(moedaM16(totals.advance_offset || 0))}</b></p>
+    <details class="co5-disclosure"><summary>Extrato do período · até 25 lançamentos mais recentes</summary><ul class="co5-list">${extratoHtml || '<li>Nenhum lançamento neste período.</li>'}</ul></details>
     ${canManage ? `
       <details class="co5-disclosure" id="o5ValeDisclosure">
         <summary>Solicitar vale (limite ${escapeHtml(String(maxPct))}%)</summary>
@@ -706,6 +719,7 @@ function renderGanhosOnda05(data, mes) {
         body: { valorCentavos, parcelas, idempotencyKey: genIdempotencyKey() }
       });
       await carregarContaColaborador(gainsCurrentProfId, gainsCurrentMes);
+      stateBus.dispatchEvent(new Event('ganhos:conta-atualizada'));
       const refreshedMsg = el('o5ValeMsg');
       if (refreshedMsg) {
         refreshedMsg.className = 'co5-status-msg co5-status-ok';
@@ -737,11 +751,12 @@ function renderGanhosOnda05(data, mes) {
         body: { periodoInicio, periodoFim, nfseReferencia, idempotencyKey: genIdempotencyKey() }
       });
       await carregarContaColaborador(gainsCurrentProfId, gainsCurrentMes);
+      stateBus.dispatchEvent(new Event('ganhos:conta-atualizada'));
       const b = res.batch || {};
       const refreshedMsg = el('o5LoteMsg');
       if (refreshedMsg) {
         refreshedMsg.className = 'co5-status-msg co5-status-ok';
-        refreshedMsg.textContent = `Lote ${b.status || 'ok'} · Líquido ${centsToBRL(Number(b.net_payout_cents || 0))} · Comp. garantia ${centsToBRL(Number(b.min_guarantee_topup_cents || 0))}.`;
+        refreshedMsg.textContent = `Lote ${b.status || 'ok'} · Líquido ${moedaM16(b.net_payout_cents || 0)} · Comp. garantia ${moedaM16(b.min_guarantee_topup_cents || 0)}.`;
       }
       const det = el('o5LoteDisclosure');
       if (det) det.open = true;
@@ -755,6 +770,9 @@ function renderGanhosOnda05(data, mes) {
 }
 
 async function carregarContaColaborador(profId, mes) {
+  const sessao = state.session;
+  const contexto = JSON.stringify([sessao?.unit_id,sessao?.unidade_id]);
+  const seq = ++gainsSeq;
   const box = el('ganhosContaOnda05');
   if (!box) return;
   if (!sessionPode('ganhos:ver')) {
@@ -770,15 +788,14 @@ async function carregarContaColaborador(profId, mes) {
   }
   gainsCurrentProfId = profId || null;
   gainsCurrentMes = mes || null;
-  const seq = ++gainsSeq;
   const { inicio, fim } = monthBounds(mes);
   const pathTarget = canChoose ? encodeURIComponent(profId) : 'eu';
   try {
     const data = await api(`/contas/colaborador/${pathTarget}?inicio=${encodeURIComponent(inicio)}&fim=${encodeURIComponent(fim)}`);
-    if (seq !== gainsSeq) return;
+    if (seq !== gainsSeq || sessao !== state.session || contexto !== JSON.stringify([state.session?.unit_id,state.session?.unidade_id])) return;
     renderGanhosOnda05(data, mes);
   } catch (err) {
-    if (seq !== gainsSeq) return;
+    if (seq !== gainsSeq || sessao !== state.session || contexto !== JSON.stringify([state.session?.unit_id,state.session?.unidade_id])) return;
     box.classList.remove('hidden');
     box.innerHTML = `<p class="co5-status-msg co5-status-err">${escapeHtml(err.message || 'Erro ao carregar conta corrente.')}</p>`;
   }

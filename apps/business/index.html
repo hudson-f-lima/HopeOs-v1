@@ -32,6 +32,7 @@
 <link rel="stylesheet" href="css/painel-periodo.css"/>
 <link rel="stylesheet" href="css/painel-lentes.css"/>
 <link rel="stylesheet" href="css/s02-polimento.css"/>
+<link rel="stylesheet" href="css/metas-ganhos.css"/>
 <link rel="stylesheet" href="css/decisao-rendimento.css"/>
 <link rel="stylesheet" href="css/saas-conta.css"/>
 <link rel="stylesheet" href="css/date-calendar.css"/>
@@ -615,30 +616,31 @@
     </section>
 
     <section id="tab-metas" class="tab-content hidden" aria-labelledby="metasTitulo">
-      <button class="btn-link hidden" type="button" id="btnVoltarMetas">‹ Voltar</button>
-      <div class="dashboard-header">
-        <div>
-          <h2 id="metasTitulo" tabindex="-1">Metas e desempenho</h2>
-          <p class="dashboard-subtitle" id="metasSubtitulo">Meta do salão, equipe e desempenho do mês.</p>
+      <div class="mg-topo">
+        <div class="mg-titulo"><h2 id="metasTitulo" tabindex="-1">Metas &amp; Ganhos</h2><button class="btn btn-secondary hidden" id="btnVoltarMetas" type="button">Voltar</button></div>
+        <p id="metasSubtitulo">Produção do período · saldo atual · detalhe por profissional</p>
+        <div id="ganhosMesSeletor" aria-label="Período de metas e ganhos"></div><input type="hidden" id="ganhosMes"/>
+        <p id="mgPeriodo" class="mg-contexto" role="status">Carregando período…</p><p id="mgEscopo" class="mg-contexto"></p>
+        <div class="mg-ordem" role="group" aria-label="Ordenar equipe">
+          <button type="button" data-mg-sort="meta" aria-pressed="true">Meta %</button><button type="button" data-mg-sort="hora" aria-pressed="false">R$/h</button><button type="button" data-mg-sort="saldo" aria-pressed="false">A Pagar</button>
         </div>
       </div>
-      <section id="metasEquipe" class="metas-equipe hidden" aria-label="Equipe"></section>
-      <div id="metasDetalhe">
-      <div class="card">
-        <h2 class="m-0" id="ganhosTitulo" style="margin-bottom:4px;">Ganhos do mês</h2>
-        <p class="body-sm text-tertiary" id="ganhosDescricao" style="margin:0 0 10px;">Comissão e gorjeta de cada comanda fechada.</p>
-        <div id="ganhosMesSeletor" aria-label="Mês dos ganhos"></div>
-        <input type="hidden" id="ganhosMes">
-        <div class="field hidden" id="ganhosProfissionalWrap"><label for="ganhosProfissional">Profissional</label><select id="ganhosProfissional"></select></div>
-        <section id="ganhosEquipeConsolidado" class="gequipe hidden" aria-label="Consolidado da equipe desta unidade"></section>
-        <p class="body-sm" id="ganhosErro" role="alert" style="color:var(--md-error);margin:0;"></p>
-        <div id="ganhosResultado"></div>
+      <div id="mgStatus" role="status" aria-live="polite"></div>
+      <section id="mgPulso" class="mg-pulso" aria-label="Pulso da meta"></section>
+      <section id="metasEquipe" aria-label="Equipe e ganhos"></section>
+      <select id="ganhosProfissional" class="hidden" aria-label="Profissional selecionado"></select>
+      <dialog id="mgDrawer" class="mg-drawer" aria-labelledby="mgDrawerTitulo">
+        <div class="mg-drawer-context"><div class="mg-drawer-head"><h2 id="mgDrawerTitulo">Extrato</h2><button type="button" class="btn btn-secondary" data-mg-close aria-label="Fechar extrato">Fechar</button></div>
+        <p id="mgDrawerPeriodo" class="mg-contexto"></p><p id="mgDrawerSaldo" class="mg-saldo"></p></div>
+        <p class="mg-nota">Comissão (Salão-Parceiro) + gorjeta isenta − vales. Bônus, ajustes e repasses aparecem no extrato. Saldo atual inclui todo o histórico da unidade.</p>
+        <div class="mg-acoes"><button type="button" class="btn btn-secondary hidden" id="mgVale">Lançar Vale</button><button type="button" class="btn btn-secondary hidden" id="mgLote">Fechar lote / NFSe</button><button type="button" class="btn btn-secondary hidden" id="mgMeta">Ajustar Meta</button></div>
+        <div id="metasDetalhe"><section id="ganhosContaOnda05" class="co5-panel hidden" aria-label="Extrato do colaborador"></section>
         <div id="metasBloco" class="hidden">
-          <h3 class="body-sm text-tertiary" style="margin:14px 0 4px">Metas do mês</h3>
-          <p class="body-sm" id="metasErro" role="alert" style="color:var(--md-error);margin:0;"></p>
+          <h3 class="body-sm text-tertiary">Metas do mês</h3>
+          <p class="body-sm" id="metasErro" role="alert"></p>
           <div id="metaSalaoBloco" class="meta-salao hidden" role="status" aria-live="polite"></div>
           <div id="metasLista"></div>
-          <form id="metasForm" class="hidden" style="margin-top:8px;">
+          <form id="metasForm" class="hidden">
             <p class="body-sm meta-fechada hidden" id="metasFechado" role="note">Mês fechado: as metas deste mês não podem mais ser alteradas.</p>
             <div class="field"><label for="metaFaturamento">Meta de faturamento em serviços (R$)</label><input id="metaFaturamento" type="text" inputmode="numeric" autocomplete="off" data-mask="currency" value="R$ 0,00"/></div>
             <div class="field"><label for="metaProdutos">Meta de venda de produtos (R$)</label><input id="metaProdutos" type="text" inputmode="numeric" autocomplete="off" data-mask="currency" value="R$ 0,00"/></div>
@@ -647,15 +649,15 @@
               <div class="field"><label for="metaIncremento">Crescimento sobre a média (%)</label><input id="metaIncremento" type="text" inputmode="numeric" autocomplete="off" data-mask="percent" value="5,00%"/></div>
               <button class="btn btn-secondary" type="button" id="btnSugerirMetas">Sugerir pela média de 3 meses</button>
             </div>
-            <p class="body-sm text-tertiary" id="metasSugestaoMsg" role="status" style="margin:6px 0 10px;"></p>
+            <p class="body-sm text-tertiary" id="metasSugestaoMsg" role="status"></p>
             <div class="field hidden" id="metaMotivoWrap"><label for="metaMotivo" id="metaMotivoRotulo">Motivo da mudança</label><input id="metaMotivo" maxlength="500" placeholder="Ex.: férias de 10 dias"/></div>
             <button class="btn btn-secondary" type="submit" id="btnSalvarMetas">Salvar metas</button>
-            <p class="body-sm" id="metasMsg" role="status" style="margin:6px 0 0;"></p>
+            <p class="body-sm" id="metasMsg" role="status"></p>
             <p class="list-count-hint">Campo vazio remove a meta. A meta não altera comissão, agenda nem distribuição de clientes.</p>
             <div class="meta-corte hidden" id="metaCorteWrap">
               <div class="field"><label for="metaDiaCorte">Dia de corte: depois dele, mudar a meta do mês pede motivo</label><input id="metaDiaCorte" inputmode="numeric" maxlength="2"/></div>
               <button class="btn btn-secondary" type="button" id="btnSalvarCorte">Salvar dia de corte</button>
-              <p class="body-sm" id="metaCorteMsg" role="status" style="margin:6px 0 0;"></p>
+              <p class="body-sm" id="metaCorteMsg" role="status"></p>
             </div>
           </form>
           <details class="metas-historico hidden" id="metasHistorico">
@@ -664,29 +666,14 @@
           </details>
         </div>
         <div id="rankingBloco" class="hidden">
-          <h3 class="body-sm text-tertiary" style="margin:14px 0 4px">Ranking do mês</h3>
+          <h3 class="body-sm text-tertiary">Ranking do mês</h3>
           <div class="field"><label for="rankingCriterio">Ordenar por</label><select id="rankingCriterio"><option value="servicos">Serviços</option><option value="produtos">Produtos vendidos</option><option value="total">Total (serviços + produtos)</option></select></div>
           <div id="rankingLista"></div>
           <label class="hidden ranking-opcao" id="rankingVisivelWrap"><input type="checkbox" id="rankingVisivel"/> Mostrar o ranking para a equipe</label>
-          <p class="body-sm" id="rankingMsg" role="status" style="margin:6px 0 0;"></p>
+          <p class="body-sm" id="rankingMsg" role="status"></p>
         </div>
-        <section id="desempenhoBloco" class="hidden" aria-labelledby="desempenhoTitulo">
-          <h3 class="body-sm text-tertiary" id="desempenhoTitulo" style="margin:14px 0 4px">Desempenho do mês</h3>
-          <p class="body-sm" id="desempenhoErro" role="alert" style="color:var(--md-error);margin:0;"></p>
-          <div id="desempenhoTabela"></div>
-        </section>
-        <div id="ganhosSaldo"></div>
-        <form id="ganhosPagarForm" class="hidden" style="margin-top:12px;">
-          <h3 class="body-sm text-tertiary" style="margin:0 0 6px;">Registrar pagamento</h3>
-          <div class="field"><label for="ganhosPagarTipo">Tipo</label><select id="ganhosPagarTipo"><option value="pagamento">Pagamento de comissão</option><option value="vale">Vale (adiantamento)</option></select></div>
-          <div class="field"><label for="ganhosPagarValor">Valor (R$)</label><input id="ganhosPagarValor" type="text" inputmode="numeric" autocomplete="off" data-mask="currency" value="R$ 0,00"/></div>
-          <div class="field"><label for="ganhosPagarObs">Observação</label><input id="ganhosPagarObs" maxlength="500" placeholder="Ex.: Pix em 10/11"/></div>
-          <button class="btn btn-primary" type="submit" id="btnGanhosPagar">Registrar</button>
-          <p class="body-sm" id="ganhosPagarMsg" role="status" style="margin:6px 0 0;"></p>
-        </form>
-        <section id="ganhosContaOnda05" class="co5-panel hidden" aria-label="Conta corrente do colaborador"></section>
-      </div>
-      </div>
+        </div>
+      </dialog>
     </section>
 
     <section id="tab-gestao" class="tab-content hidden" aria-labelledby="gestaoTitulo">

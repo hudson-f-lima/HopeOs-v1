@@ -599,4 +599,4 @@ router.post('/contas/colaborador/:profissionalId/fechamentos', authorize('comiss
   } catch (err) { next(err); }
 });
 
-module.exports = { financeiroOpsRouter: router, resumoDoDia, recebimentosCarteiraDoPeriodo, fechamentoPublico, dataValida, resetRecusasCegas, MAX_RECUSAS_CEGAS };
+module.exports = { resolverEscopoUnidade, financeiroOpsRouter: router, resumoDoDia, recebimentosCarteiraDoPeriodo, fechamentoPublico, dataValida, resetRecusasCegas, MAX_RECUSAS_CEGAS };

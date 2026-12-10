@@ -18,7 +18,7 @@ async function entrar(b, email) {
   const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, acceptDownloads: true });
   const p = await ctx.newPage();
   p.erros = [];
-  p.on('pageerror', e => p.erros.push(e.message));
+  p.on('pageerror', e => {p.erros.push(e.message);console.error('RUNTIME',e.stack);});
   p.on('response', r => { if (r.status() >= 400) p.erros.push(`${r.status()} ${new URL(r.url()).pathname}`); });
   await p.goto(BASE); await p.waitForSelector('#loginScreen:not(.hidden)');
   await p.fill('#loginEmail', email); await p.fill('#loginSenha', 'dev12345'); await p.click('#btnLogin');
@@ -37,69 +37,61 @@ async function entrar(b, email) {
   const esperadoAna = itens.filter(i => i.profissional_id === ana.id).reduce((s, i) => s + i.comissao_centavos, 0) + gorjetas.filter(g => g.profissional_id === ana.id).reduce((s, g) => s + g.valor_liquido_centavos, 0);
   const esperadoOutro = itens.filter(i => i.profissional_id === outro.id).reduce((s, i) => s + i.comissao_centavos, 0) + gorjetas.filter(g => g.profissional_id === outro.id).reduce((s, g) => s + g.valor_liquido_centavos, 0);
 
+  // O saldo exibido vem do ledger M16 (não da soma visual de relatórios antigos).
+  for (const c of [c1,c2]) {
+    const eco = await preparar('/contas/checkout/ecossistema', { comandoId:c.data.saved.comandoId, idempotencyKey:'eco:'+c.data.saved.comandoId });
+    confere('integração M16 do fechamento',eco.ok,JSON.stringify(eco.error||''));
+  }
+  const unidade=(await db('unidades'))[0].id;
+  const ledger=await db('professional_wallet_ledger');
+  const saldo=id=>ledger.filter(l=>l.professional_id===id&&l.unidade_id===unidade).reduce((n,l)=>n+Number(l.net_cents),0);
+  const brl=v=>new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(Number(v)/100).replace(/\s/g,'');
   const b = await chromium.launch();
+  const prof=await entrar(b,'profissional@dev.local');
+  await prof.click('#navAvatar');await prof.click('#navMetas');
+  await prof.waitForSelector('#metasEquipe [data-equipe-prof]');
+  confere('profissional: apenas sua linha',await prof.locator('#metasEquipe [data-equipe-prof]').count()===1);
+  confere('profissional: período e unidade visíveis',await prof.isVisible('#mgPeriodo')&&await prof.isVisible('#mgEscopo'));
+  const minha=prof.locator(`#metasEquipe [data-equipe-prof="${ana.id}"]`);
+  confere('profissional: saldo da linha é ledger', (await minha.innerText()).replace(/\s/g,'').includes(brl(saldo(ana.id))));
+  await minha.locator('button').focus();await prof.keyboard.press('Enter');await prof.waitForSelector('#mgDrawer[open] #o5ProfDisponivel');
+  confere('profissional: extrato só leitura',!(await prof.isVisible('#mgVale'))&&!(await prof.isVisible('#mgLote'))&&await prof.locator('#o5ValeForm').count()===0);
+  confere('profissional: saldo do drawer é ledger',(await prof.innerText('#o5ProfDisponivel')).replace(/\s/g,'')===brl(saldo(ana.id)));
+  await prof.keyboard.press('Escape');
+  confere('profissional: foco volta à linha',await minha.locator('button').evaluate(n=>n===document.activeElement));
+  confere('profissional: sem overflow móvel',await prof.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+  confere('profissional: sem erros',prof.erros.length===0,JSON.stringify(prof.erros));
+  const recep=await entrar(b,'recepcao@dev.local');await recep.click('#navGestao');
+  confere('recepção: sem acesso a Ganhos',!(await recep.isVisible('#navMetas')));
+  const admin=await entrar(b,'admin@dev.local');await admin.click('#navGestao');await admin.click('#navMetas');
+  await admin.waitForSelector('#metasEquipe [data-equipe-prof]');
+  confere('gestão: quatro colunas',await admin.locator('.mg-equipe thead th').count()===4);
+  await admin.click('[data-mg-sort="saldo"]');
+  confere('gestão: ordenação a um toque',await admin.getAttribute('[data-mg-sort="saldo"]','aria-pressed')==='true');
+  await admin.screenshot({path:'/tmp/hopeos-s03-equipe-mobile.png'});
+  await admin.locator(`#metasEquipe [data-equipe-prof="${outro.id}"]`).click();
+  await admin.waitForSelector('#o5ProfDisponivel');
+  confere('gestão: saldo do colega vem do ledger',(await admin.innerText('#o5ProfDisponivel')).replace(/\s/g,'')===brl(saldo(outro.id)));
+  confere('gestão: ações ficam no drawer',await admin.isVisible('#mgVale')&&await admin.isVisible('#mgLote'));
+  const ergonomia=await admin.evaluate(()=>{
+    const botoes=[...document.querySelectorAll('.mg-ordem button,.mg-acoes button,.mg-pessoa,[data-mg-close]')].filter(n=>n.getClientRects().length);
+    const cor=s=>(s.match(/[\d.]+/g)||[]).slice(0,3).map(Number);
+    const lum=rgb=>rgb.map(x=>x/255).map(x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4).reduce((s,x,i)=>s+x*[.2126,.7152,.0722][i],0);
+    const contrast=n=>{const st=getComputedStyle(n);let p=n,bg=st.backgroundColor;while(bg==='rgba(0, 0, 0, 0)'&&p.parentElement){p=p.parentElement;bg=getComputedStyle(p).backgroundColor;}const a=lum(cor(st.color)),b=lum(cor(bg));return(Math.max(a,b)+.05)/(Math.min(a,b)+.05);};
+    return{toque:botoes.every(n=>n.getBoundingClientRect().height>=48&&n.getBoundingClientRect().width>=44),contraste:botoes.every(n=>contrast(n)>=4.5),blur:getComputedStyle(document.getElementById('mgDrawer')).backdropFilter};
+  });
+  confere('mobile: ações >=48px e contraste AA',ergonomia.toque&&ergonomia.contraste,JSON.stringify(ergonomia));
+  confere('mobile: dinheiro sem backdrop-filter',ergonomia.blur==='none');
+  await admin.locator('#mgDrawer').evaluate(n=>{n.scrollTop=n.scrollHeight;});
+  confere('drawer: período e saldo permanecem visíveis ao rolar',await admin.locator('#mgDrawer').evaluate(n=>{const d=n.getBoundingClientRect();return ['mgDrawerPeriodo','mgDrawerSaldo'].every(id=>{const r=document.getElementById(id).getBoundingClientRect();return r.top>=d.top&&r.bottom<=d.bottom;});}));
+  await admin.locator('#mgDrawer').evaluate(n=>{n.scrollTop=0;});
+  await admin.screenshot({path:'/tmp/hopeos-s03-drawer-mobile.png'});
+  await admin.setViewportSize({width:1280,height:900});
+  confere('desktop: drawer lateral sem overflow',await admin.locator('#mgDrawer').evaluate(n=>{const r=n.getBoundingClientRect();return r.width<=540&&Math.abs(r.right-innerWidth)<=1&&document.documentElement.scrollWidth<=innerWidth+1;}));
+  await admin.screenshot({path:'/tmp/hopeos-s03-drawer-desktop.png'});
+  await admin.setViewportSize({width:390,height:844});
 
-  // Profissional: vê a aba, não vê seletor de colega, total = só o dela.
-  const prof = await entrar(b, 'profissional@dev.local');
-  const equipeProf = []; prof.on('request', rq => { if (new URL(rq.url()).pathname === '/api/contas/equipe') equipeProf.push(rq.method()); });
-  await prof.click('#navAvatar');
-  confere('profissional: "Meu mês" visível em Minha conta', await prof.isVisible('#navMetas') && await prof.textContent('#navMetasLabel') === 'Meu mês');
-  await prof.click('#navMetas'); await prof.waitForSelector('#ganhosTotal');
-  confere('profissional: sem seletor de profissional', !(await prof.isVisible('#ganhosProfissional')));
-  confere('profissional: sem consolidado da equipe e sem consulta', !(await prof.isVisible('#ganhosEquipeConsolidado')) && equipeProf.length === 0, JSON.stringify(equipeProf));
-  const totalProf = Number(await prof.getAttribute('#ganhosTotal', 'data-total'));
-  confere('profissional: total = comissão + gorjeta dela', totalProf === esperadoAna && esperadoAna > 0, `tela ${totalProf} × banco ${esperadoAna}`);
-  // D-095: lista por linha, 3 meses e etapas; as linhas do ganho somam o total e a gorjeta é a dela.
-  const linhasProf = await prof.$$eval('#ganhosLinhas [data-linha]', ls => ls.map(l => [l.dataset.linha, Number(l.dataset.valor)]));
-  confere('profissional: linhas por linha somam o total', linhasProf.length >= 2 && linhasProf.reduce((t, [, v]) => t + v, 0) === totalProf, JSON.stringify(linhasProf));
-  const gorjetaAna = gorjetas.filter(g => g.profissional_id === ana.id).reduce((t, g) => t + g.valor_liquido_centavos, 0);
-  confere('profissional: linha de gorjetas = gorjeta líquida dela', (linhasProf.find(([c]) => c === 'gorjetas') || [])[1] === gorjetaAna && gorjetaAna > 0, JSON.stringify(linhasProf));
-  // A comissão de serviço do seed pode ser 0 (regra da comissão do dev); o que vale é bater com o banco.
-  const comissaoServicoAna = itens.filter(i => i.profissional_id === ana.id && i.tipo === 'servico').reduce((s, i) => s + i.comissao_centavos, 0);
-  confere('profissional: linha de serviços = comissão de serviço dela no banco', (linhasProf.find(([c]) => c === 'servicos') || [])[1] === comissaoServicoAna, `tela ${JSON.stringify(linhasProf)} × banco ${comissaoServicoAna}`);
-  // D-106: extrato do mês, uma linha por lançamento; a soma é o total e a gorjeta aparece como lançamento.
-  await prof.click('#ganhosExtrato summary');
-  const extrato = await prof.$$eval('#ganhosExtrato [data-extrato-tipo]', ls => ls.map(l => [l.dataset.extratoTipo, Number(l.dataset.valor)]));
-  confere('profissional: extrato do mês soma o total', extrato.length >= 2 && extrato.reduce((t, [, v]) => t + v, 0) === totalProf, JSON.stringify(extrato));
-  confere('profissional: extrato tem a gorjeta como lançamento próprio', extrato.filter(([t]) => t === 'gorjeta').reduce((t, [, v]) => t + v, 0) === gorjetaAna);
-  confere('profissional: 3 meses de evolução', await prof.locator('#ganhosEvolucao [data-mes]').count() === 3);
-  confere('profissional: etapas Em aberto e Pago, sem Nota nem Pix', await prof.locator('#ganhosEtapas [data-etapa]').count() === 2 && !/\b(Pix|Nota)\b/.test(await prof.textContent('#ganhosResultado')));
-  confere('profissional: sem mês anterior não mostra variação', await prof.locator('#ganhosLinhas .gl-var').count() === 0);
-  confere('profissional: não vê botão do contador', !(await prof.isVisible('#btnExportarContador')));
-  await prof.locator('#tab-metas').screenshot({ path: require('path').join(require('os').tmpdir(), 'hopeos-ganhos.png') });
-  console.log('PROFISSIONAL erros:', JSON.stringify(prof.erros));
-
-  // Recepção: sem a aba.
-  const recep = await entrar(b, 'recepcao@dev.local');
-  await recep.click('#navGestao');
-  confere('recepção: sem Metas e ganhos em Gestão', !(await recep.isVisible('#navMetas')));
-  await recep.click('#navAvatar');
-  confere('recepção: sem Meu mês em Minha conta', !(await recep.isVisible('#sheetConta #navMetas')));
-  console.log('RECEPCAO erros:', JSON.stringify(recep.erros));
-
-  // Admin: escolhe o profissional; exporta o CSV.
-  const admin = await entrar(b, 'admin@dev.local');
-  await admin.click('#navGestao'); await admin.click('#navMetas'); await admin.waitForSelector('#ganhosProfissional');
-  // Consolidado da equipe (Onda 07A, PR 4a): o que a API calcula, linhas de 44 px; um toque escolhe o profissional.
-  await admin.waitForSelector('#ganhosEquipeConsolidado .gequipe-lista', { timeout: 10000 });
-  const api = await preparar('/contas/equipe');
-  const brl = c => 'R$ ' + (Number(c) / 100).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
-  const tela = await admin.$$eval('#ganhosEquipeConsolidado [data-gequipe-prof]', bs => bs.map(x => ({ id: x.dataset.gequipeProf,
-    textos: [...x.querySelectorAll('span')].map(s => s.textContent.replace(/\s/g, ' ').trim()), h: x.getBoundingClientRect().height,
-    tab: getComputedStyle(x.querySelector('.gequipe-num')).fontVariantNumeric })));
-  const esperado = api.data.colaboradores.map(c => ({ id: c.profissional_id, textos: [c.nome, brl(c.disponivel_centavos), brl(c.vales_aberto_centavos)] }));
-  confere('admin: consolidado mostra o que a API calcula', JSON.stringify(tela.map(({ id, textos }) => ({ id, textos }))) === JSON.stringify(esperado), JSON.stringify(tela));
-  confere('admin: linhas do consolidado >= 44px e tabular-nums', tela.length >= 2 && tela.every(t => t.h >= 44 && /tabular-nums/.test(t.tab)));
-  const totalTela = (await admin.textContent('#ganhosEquipeConsolidado .gequipe-totais')).replace(/\s/g, ' ');
-  confere('admin: total líquido da unidade', totalTela.includes(brl(api.data.totais.total_liquido_centavos)), totalTela);
-  await admin.click(`#ganhosEquipeConsolidado [data-gequipe-prof="${outro.id}"]`);
-  await admin.waitForSelector(`#ganhosEquipeConsolidado [data-gequipe-prof="${outro.id}"][aria-pressed="true"]`);
-  confere('admin: um toque escolhe o profissional', await admin.inputValue('#ganhosProfissional') === outro.id);
-  await admin.waitForSelector('#ganhosTotal');
-  const totalOutro = Number(await admin.getAttribute('#ganhosTotal', 'data-total'));
-  confere('admin: ganhos do profissional escolhido', totalOutro === esperadoOutro && esperadoOutro > 0 && esperadoOutro !== esperadoAna, `tela ${totalOutro} × banco ${esperadoOutro}`);
-  const linhasAdmin = await admin.$$eval('#ganhosLinhas [data-linha]', ls => ls.reduce((t, l) => t + Number(l.dataset.valor), 0));
-  confere('admin: linhas do profissional escolhido somam o total', linhasAdmin === totalOutro, `${linhasAdmin} × ${totalOutro}`);
+  await admin.click('[data-mg-close]');
   await admin.click('#navDashboard'); await abrirFolha(admin, 'dinheiro'); await admin.waitForSelector('#dbCotaPartePanel:not(.hidden)', { timeout: 10000 });
   const [download] = await Promise.all([admin.waitForEvent('download', { timeout: 10000 }), admin.click('#btnExportarContador')]);
   const csv = fs.readFileSync(await download.path(), 'utf8');
