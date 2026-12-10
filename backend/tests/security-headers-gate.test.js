@@ -126,6 +126,16 @@ test('09 Cache-Control: no-store aplicado por padrão nas rotas /api/*', async (
   assert.strictEqual(r2.headers['cache-control'], 'no-store');
 });
 
+test('10 preflight CORS cacheado por 2h só para origem liberada; GET simples não precisa do header', async () => {
+  const ok = await request('OPTIONS', '/api/clientes', { headers: { origin: 'http://localhost:5599', 'access-control-request-method': 'GET' } });
+  assert.strictEqual(ok.headers['access-control-allow-origin'], 'http://localhost:5599');
+  assert.strictEqual(ok.headers['access-control-max-age'], '7200');
+  const negada = await request('OPTIONS', '/api/clientes', { headers: { origin: 'https://evil.example', 'access-control-request-method': 'GET' } });
+  assert.strictEqual(negada.headers['access-control-allow-origin'], undefined, 'cache não pode ampliar acesso');
+  const get = await request('GET', '/api/health', { headers: { origin: 'http://localhost:5599' } });
+  assert.strictEqual(get.headers['access-control-max-age'], undefined);
+});
+
 (async () => {
   const server = http.createServer(app);
   await new Promise(r => server.listen(0, '127.0.0.1', r));

@@ -1,4 +1,4 @@
-import { api } from './api.js';
+import { api, getSession, onAuthContextChanged } from './api.js';
 import { startOfWeek, todayStr, weekDates } from './utils.js';
 
 export const stateBus = new EventTarget();
@@ -123,6 +123,55 @@ export function computeEndTime(item) {
   const totalMin = h * 60 + m + duracao;
   return String(Math.floor(totalMin / 60) % 24).padStart(2, '0') + ':' + String(totalMin % 60).padStart(2, '0');
 }
+
+// Dados da empresa (GET /empresa): um leitor só para a sessão. Agenda, Agora, card, espera
+// entre etapas e o assistente pediam cada um o seu no boot. Pedidos simultâneos dividem a
+// mesma resposta; só a resposta que deu certo fica guardada (D-084), na memória do módulo e
+// presa à empresa da sessão: troca de conta ou de empresa limpa, e a página recarrega.
+// Cada gravação (PATCH /empresa) devolve a empresa inteira, que passa a valer aqui.
+let empresaCache = null;
+let empresaPedido = null;
+let empresaGeracao = 0;
+const empresaDaSessao = () => getSession()?.empresa_id || null;
+export function limparEmpresa() {
+  empresaGeracao++;
+  empresaCache = null;
+  empresaPedido = null;
+}
+onAuthContextChanged(limparEmpresa);
+function guardarEmpresa(dados, chave) {
+  empresaCache = { chave, dados };
+  stateBus.dispatchEvent(new CustomEvent('empresa:atualizada', { detail: dados }));
+  return dados;
+}
+export function lerEmpresa({ forcar = false } = {}) {
+  const chave = empresaDaSessao();
+  if (empresaCache && empresaCache.chave !== chave) limparEmpresa();
+  if (!forcar && empresaCache) return Promise.resolve(empresaCache.dados);
+  if (!forcar && empresaPedido && empresaPedido.chave === chave) return empresaPedido.promessa;
+  const geracao = ++empresaGeracao;
+  const promessa = api('/empresa').then(dados => {
+    if (geracao !== empresaGeracao || empresaDaSessao() !== chave) return dados; // resposta velha não vale
+    empresaPedido = null;
+    return guardarEmpresa(dados, chave);
+  }, err => {
+    if (geracao === empresaGeracao) empresaPedido = null;
+    throw err;
+  });
+  empresaPedido = { chave, promessa };
+  return promessa;
+}
+export async function salvarEmpresa(body) {
+  const chave = empresaDaSessao();
+  const dados = await api('/empresa', { method: 'PATCH', body });
+  empresaGeracao++; // leitura em curso começou antes da gravação: não sobrescreve
+  empresaPedido = null;
+  if (empresaDaSessao() !== chave) return dados;
+  return guardarEmpresa(dados, chave);
+}
+// Gravação fora de /empresa que muda um campo dela (ex.: agendamento online): a próxima
+// leitura busca de novo.
+export function invalidarEmpresa() { limparEmpresa(); }
 
 export async function loadCatalog() {
   state.catalog = await api('/catalog');

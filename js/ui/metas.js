@@ -3,7 +3,7 @@
 // O profissional vê as próprias metas e, se o salão ligou, a posição dele no ranking —
 // sem o valor em reais dos colegas. O progresso vem do servidor; nada é calculado aqui.
 import { api } from '../api.js';
-import { sessionRoleIn, sessionPode } from '../state.js';
+import { sessionRoleIn, sessionPode, salvarEmpresa } from '../state.js';
 import { escapeHtml, centsToBRL } from '../utils.js';
 import { readCents, readNumber, setMasked } from '../components/number-mask.js';
 
@@ -92,7 +92,7 @@ async function salvarCorte() {
   const botao = el('btnSalvarCorte');
   botao.disabled = true;
   try {
-    await api('/empresa', { method: 'PATCH', body: { metasDiaCorte: n } });
+    await salvarEmpresa({ metasDiaCorte: n });
     const aviso = `Dia de corte salvo: a partir do dia ${n + 1}, mudar a meta do mês pede motivo.`;
     if (contexto.mes) await atualizarMetas(contexto.mes, contexto.profissionalId); // recarrega e limpa a mensagem
     msg.textContent = aviso;
@@ -230,7 +230,7 @@ async function alternarVisibilidade() {
   const msg = el('rankingMsg');
   caixa.disabled = true; msg.textContent = '';
   try {
-    await api('/empresa', { method: 'PATCH', body: { rankingVisivelEquipe: caixa.checked } });
+    await salvarEmpresa({ rankingVisivelEquipe: caixa.checked });
     msg.textContent = caixa.checked ? 'A equipe passa a ver o ranking (sem o valor em reais dos colegas).' : 'O ranking fica visível só para a gestão.';
   } catch (err) {
     caixa.checked = !caixa.checked;

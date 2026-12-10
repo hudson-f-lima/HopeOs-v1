@@ -579,21 +579,34 @@ async function prepararAcesso() {
   }
 }
 
+// Troca de conta ou de empresa: os dados da outra empresa saem da tela na hora, antes do
+// recarregamento. O assistente, o app e tudo o que vem depois dele no body (folhas, modais,
+// diálogos, avisos) são esvaziados e escondidos; carregamento, erro e login ficam antes do
+// app e continuam de pé. Diálogo aberto fecha antes (sairia vazio na camada do topo).
+function apagarTelasOperacionais() {
+  const appRoot = document.getElementById('appRoot');
+  if (!appRoot) return;
+  const operacionais = [...document.body.children].filter(node =>
+    node.id === 'onboardingScreen' || node === appRoot ||
+    (appRoot.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING && node.tagName !== 'SCRIPT'));
+  for (const node of operacionais) {
+    if (node.tagName === 'DIALOG' && node.open) node.close();
+    node.replaceChildren();
+    node.classList.add('hidden');
+  }
+}
+
 function watchOperationalContext() {
   const initialState = structuredClone(state);
-  const appRoot = document.getElementById('appRoot');
-  const operational = [...document.body.children].filter(node =>
-    node.id === 'onboardingScreen' ||
-    (appRoot.compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING && node.tagName !== 'SCRIPT') ||
-    node === appRoot);
-  const templates = operational.map(node => node.cloneNode(true));
   let leaving = false;
   onAuthContextChanged(reason => {
     if (leaving) return;
     leaving = true;
     for (const key of Object.keys(state)) delete state[key];
     Object.assign(state, structuredClone(initialState));
-    operational.forEach((element, index) => element.replaceWith(templates[index]));
+    // Depois dos outros ouvintes desta troca (comandas, checkout, conta SaaS), que ainda limpam
+    // o próprio estado nos nós da tela; antes de qualquer pintura.
+    queueMicrotask(apagarTelasOperacionais);
     hide('senhaForm'); hide('privacyCard'); hide('empresaCard'); hide('loginScreen');
     document.getElementById('loginSenha').value = '';
     document.getElementById('loginCodigo').value = '';

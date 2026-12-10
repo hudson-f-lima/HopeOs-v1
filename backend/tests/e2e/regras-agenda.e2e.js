@@ -34,6 +34,9 @@ async function entrar(b, email) {
   p.erros = [];
   p.on('pageerror', e => p.erros.push(e.message));
   p.on('response', r => { if (r.status() >= 500) p.erros.push(`${r.status()} ${new URL(r.url()).pathname}`); });
+  // Leitor único da empresa (state.js): agenda, Agora, card e espera entre etapas dividem um GET.
+  p.leiturasEmpresa = 0;
+  p.on('request', r => { if (r.method() === 'GET' && new URL(r.url()).pathname === '/api/empresa') p.leiturasEmpresa++; });
   await p.goto(APP); await p.waitForSelector('#loginScreen:not(.hidden)');
   await p.fill('#loginEmail', email); await p.fill('#loginSenha', 'dev12345'); await p.click('#btnLogin');
   await p.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 }); await p.waitForTimeout(800);
@@ -65,6 +68,7 @@ async function abrirCard(p, id) {
   const b = await chromium.launch();
   // 1) Regras pela tela.
   const g = await entrar(b, 'admin@dev.local');
+  confere('boot do admin faz um único GET /api/empresa', g.leiturasEmpresa === 1, `leituras=${g.leiturasEmpresa}`);
   await irParaGestao(g);
   await g.click('#subtabBtnRegras'); await g.waitForSelector('#formRegras');
   await g.selectOption('#rgPrazo', '720');

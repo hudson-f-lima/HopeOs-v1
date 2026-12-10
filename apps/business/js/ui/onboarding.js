@@ -5,7 +5,7 @@
 import { api } from '../api.js';
 import { maskAttrs, readNumber, readCents } from '../components/number-mask.js';
 import { centsToBRL, escapeHtml, waLink } from '../utils.js';
-import { sessionRoleIn, state, sessionPode } from '../state.js';
+import { sessionRoleIn, state, sessionPode, lerEmpresa, salvarEmpresa as gravarEmpresa } from '../state.js';
 
 const el = id => document.getElementById(id);
 const ADIADO_KEY = 'hopeos.onboarding.adiado';
@@ -25,7 +25,7 @@ function adiado() {
 }
 
 async function recarregar() {
-  const [status, empresa, catalogo, cargos] = await Promise.all([api('/onboarding/status'), api('/empresa'), api('/catalog'), api('/cargos')]);
+  const [status, empresa, catalogo, cargos] = await Promise.all([api('/onboarding/status'), lerEmpresa({ forcar: true }), api('/catalog'), api('/cargos')]);
   Object.assign(ctx, { status, empresa, catalogo, cargos });
 }
 
@@ -72,12 +72,9 @@ async function salvarEmpresa() {
   const telefone = el('onbTel').value.trim();
   if (!nome) throw new Error('Informe o nome do estabelecimento.');
   if (!whatsapp && !telefone) throw new Error('Informe ao menos um telefone de contato.');
-  await api('/empresa', {
-    method: 'PATCH',
-    body: {
-      nome, whatsapp: whatsapp || null, telefone: telefone || null, endereco: el('onbEnd').value.trim() || null, cidade: el('onbCidade').value.trim() || null,
-      cnpj: el('onbCnpj').value.trim() || null, razaoSocial: el('onbRazao').value.trim() || null, salaoParceiro: el('onbParceiro').checked
-    }
+  await gravarEmpresa({
+    nome, whatsapp: whatsapp || null, telefone: telefone || null, endereco: el('onbEnd').value.trim() || null, cidade: el('onbCidade').value.trim() || null,
+    cnpj: el('onbCnpj').value.trim() || null, razaoSocial: el('onbRazao').value.trim() || null, salaoParceiro: el('onbParceiro').checked
   });
 }
 
@@ -114,10 +111,7 @@ async function salvarHorarios() {
   });
   if (!Object.values(horarioPorDia).some(d => d.ativo)) throw new Error('Marque ao menos um dia de funcionamento.');
   const almoco = el('onbAlmoco').checked;
-  await api('/empresa', {
-    method: 'PATCH',
-    body: { horarioPorDia, slotPadrao: Number(el('onbSlot').value), bufferMin: Number(el('onbBuffer').value), intervaloAlmoco: almoco, almocoInicio: el('onbAlmocoIni').value || null, almocoFim: el('onbAlmocoFim').value || null }
-  });
+  await gravarEmpresa({ horarioPorDia, slotPadrao: Number(el('onbSlot').value), bufferMin: Number(el('onbBuffer').value), intervaloAlmoco: almoco, almocoInicio: el('onbAlmocoIni').value || null, almocoFim: el('onbAlmocoFim').value || null });
 }
 
 // ---------- Fase 3: pagamentos ----------

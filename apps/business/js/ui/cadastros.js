@@ -637,9 +637,12 @@ function renderListaEsperaRow(item) {
   </div>`;
 }
 
+// A lista só é pedida depois que Gestão → Lista de espera foi aberta (antes: no boot, a cada
+// catálogo, para uma tela escondida). Aberta uma vez, segue atualizando como antes.
+let listaEsperaAberta = false;
 export async function renderListaEsperaList() {
   const container = document.getElementById('listListaEspera');
-  if (!container) return;
+  if (!container || !listaEsperaAberta) return;
   // Lista de espera é da operação (admin, gestão, recepção): o profissional recebe 403.
   if (!sessionPode('espera:ver')) return;
   const mostrarTodas = document.getElementById('chkListaEsperaTodas')?.checked;
@@ -806,6 +809,11 @@ export function initCadastros() {
   });
 
   /* Lista de espera */
+  document.querySelector('.subtab-btn[data-subtab="espera"]')?.addEventListener('click', () => {
+    if (listaEsperaAberta) return;
+    listaEsperaAberta = true;
+    renderListaEsperaList();
+  });
   document.getElementById('chkListaEsperaTodas').addEventListener('change', renderListaEsperaList);
   document.getElementById('btnNovaListaEspera').addEventListener('click', openListaEsperaModal);
   document.getElementById('btnCancelarListaEspera').addEventListener('click', () => closeModal('modalListaEspera'));

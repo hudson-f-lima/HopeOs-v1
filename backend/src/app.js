@@ -62,7 +62,9 @@ const corsOptions = {
     if (!emProducao && (LOCAL_ORIGIN.test(origin) || LAN_ORIGIN.test(origin))) return callback(null, true);
 
     return callback(null, false);
-  }
+  },
+  // Cacheia o preflight por 2h (teto do Chromium) para cortar OPTIONS repetidos no boot da PWA.
+  maxAge: 7200
 };
 
 app.use(cors(corsOptions));

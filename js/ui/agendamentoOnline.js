@@ -3,7 +3,7 @@
 // número, preço visível) e informa o contato de privacidade. O servidor valida e decide; esta
 // tela só mostra e envia. Ligar exige endereço, razão social e contato de privacidade.
 import { api } from '../api.js';
-import { sessionPode } from '../state.js';
+import { sessionPode, salvarEmpresa, invalidarEmpresa } from '../state.js';
 import { escapeHtml, showBanner } from '../utils.js';
 import { urlCliente } from '../client-links.js';
 
@@ -74,8 +74,9 @@ async function salvar(ev) {
   el('btnOnlineSalvar').disabled = true;
   try {
     // A razão social é dado da empresa (PATCH /empresa); só vai se mudou.
-    if (razao !== (atual.razaoSocial || '')) await api('/empresa', { method: 'PATCH', body: { razaoSocial: razao || null } });
+    if (razao !== (atual.razaoSocial || '')) await salvarEmpresa({ razaoSocial: razao || null });
     atual = await api('/empresa/agendamento-online', { method: 'PATCH', body });
+    invalidarEmpresa(); // o prazo de cancelamento também é campo da empresa
     render();
     showBanner(atual.ativo ? 'Link de agendamento ligado.' : 'Configuração salva.', 'ok');
   } catch (err) {
