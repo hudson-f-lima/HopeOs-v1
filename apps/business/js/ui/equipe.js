@@ -1,6 +1,6 @@
 // Gestão > Equipe (só admin): quem acessa a empresa, com qual papel.
 // O backend (/api/admin/*) valida tudo; aqui é só a interface.
-import { api } from '../api.js';
+import { api, onAuthContextChanged } from '../api.js';
 import { state } from '../state.js';
 import { escapeHtml, showBanner } from '../utils.js';
 
@@ -12,8 +12,15 @@ let unidades = [];
 // Equipe e unidades só são pedidas ao abrir o atalho Equipe pela primeira vez (antes: no boot,
 // para uma tela escondida). Depois disso a lista se atualiza a cada mudança, como antes.
 let primeiraCarga = null;
+let carregadaEm = 0;
+let versaoEquipe = 0;
+onAuthContextChanged(() => {
+  primeiraCarga = null; carregadaEm = 0; unidades = []; versaoEquipe++;
+  el('listEquipe')?.replaceChildren();
+});
 function carregarAoAbrir() {
-  if (!primeiraCarga) primeiraCarga = renderEquipe();
+  if (carregadaEm && Date.now() - carregadaEm > 30000) primeiraCarga = null;
+  if (!primeiraCarga) primeiraCarga = renderEquipe().then(ok => { if (!ok) primeiraCarga = null; });
   return primeiraCarga;
 }
 
@@ -35,7 +42,7 @@ function renderLista(rows) {
   if (!rows.length) { el('listEquipe').innerHTML = '<p class="body-sm text-tertiary">Ninguém vinculado ainda.</p>'; return; }
   el('listEquipe').innerHTML = rows.map(m => `
     <div class="eq-row" data-id="${escapeHtml(m.id)}">
-      <div class="eq-quem"><b>${escapeHtml((m.user && m.user.nome) || '—')}</b><span>${escapeHtml((m.user && m.user.email) || '')}</span></div>
+      <div class="eq-quem"><b>${escapeHtml((m.user && m.user.nome) || '—')}</b><span>${escapeHtml((m.user && m.user.email) || '')}</span><span class="eq-unidades">${escapeHtml((m.unit_ids || []).map(id => unidades.find(u => u.id === id)?.nome || 'Unidade não disponível').join(' · ') || 'Sem unidade atribuída')}</span></div>
       <div class="eq-ctrl">
         <select data-campo="role" aria-label="Papel">${roleOptions(m.role)}</select>
         ${m.role === 'profissional' ? `<select data-campo="profissionalId" aria-label="Cadastro de profissional">${profOptions(m.profissional_id)}</select>` : ''}
@@ -46,13 +53,23 @@ function renderLista(rows) {
 
 export async function renderEquipe() {
   if (!state.session || state.session.role !== 'admin') return;
+  const contexto = state.session;
+  const versao = versaoEquipe;
+  el('listEquipe').setAttribute('aria-busy', 'true');
   try {
     const [rows, us] = await Promise.all([api('/admin/memberships'), api('/admin/unidades')]);
+    if (state.session !== contexto || versao !== versaoEquipe) return false;
     unidades = us;
     renderUnidades();
     renderLista(rows);
+    carregadaEm = Date.now();
+    return true;
   } catch (err) {
-    el('listEquipe').innerHTML = `<p class="body-sm" style="color:var(--md-error)">${escapeHtml(err.message)}</p>`;
+    if (state.session !== contexto || versao !== versaoEquipe) return false;
+    el('listEquipe').innerHTML = `<p class="body-sm" role="alert">${escapeHtml(err.message)}</p><button type="button" class="btn" data-equipe-retry>Tentar novamente</button>`;
+    return false;
+  } finally {
+    if (state.session === contexto && versao === versaoEquipe) el('listEquipe').setAttribute('aria-busy', 'false');
   }
 }
 
@@ -106,6 +123,7 @@ export function initEquipe() {
     atualizar(row.dataset.id, { [ev.target.dataset.campo]: ev.target.value || null });
   });
   el('listEquipe').addEventListener('click', ev => {
+    if (ev.target.closest('[data-equipe-retry]')) { primeiraCarga = null; carregarAoAbrir(); return; }
     const btn = ev.target.closest('button[data-campo="status"]');
     if (btn) atualizar(btn.closest('[data-id]').dataset.id, { status: btn.dataset.valor });
   });

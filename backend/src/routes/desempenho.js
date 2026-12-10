@@ -1,3 +1,4 @@
+const { cachePainel } = require('../middleware/painelCache');
 // Indicadores por colaborador (D-029). Só leitura, calculado na hora; nada é gravado.
 // Gestão (admin e gestor) escolhe a pessoa; o profissional vê só os próprios números;
 // a recepção não tem acesso. Sem nota, ranking, rótulo ou efeito em pagamento.
@@ -13,7 +14,7 @@ const { SupabaseRepository } = require('../repositories/SupabaseRepository');
 
 const router = express.Router();
 
-router.get('/desempenho/metricas', authorize('painel:financeiro'), async (req, res, next) => {
+router.get('/desempenho/metricas', authorize('painel:financeiro'), cachePainel.leitura, async (req, res, next) => {
   try {
     const { dataValida } = require('./financeiroOps');
     const { daysBetween } = require('../engines/insights/retention');

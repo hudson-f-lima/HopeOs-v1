@@ -519,6 +519,8 @@ test('M13 (D-100) erro 500 em rota autenticada do Painel não grava a exceção 
   console.warn = (...a) => linhas.push(util.format(...a)); console.error = (...a) => linhas.push(util.format(...a));
   let r1; let r2; let r3; let r4; let r5;
   let modo = '500';
+  // Exercita o repositório com a falha injetada, sem uma resposta anterior do cache.
+  require('../src/middleware/painelCache').cachePainel.invalidar(E);
   try {
     // O Postgres repete o valor da chave no detalhe do erro (o mesmo caso do RT-10). `detail`/`hint` são os campos do pg.
     P.list = async function (tabela, ...resto) {

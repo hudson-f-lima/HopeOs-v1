@@ -83,7 +83,8 @@
     "js/vendor/SUPABASE-LICENSE.txt",
     "js/vendor/supabase-2.109.0.js",
     "manifest.json",
-    "service-worker.js"
+    "service-worker.js",
+    "css/s02-polimento.css"
   ],
   "client": [
     "agendar.html",

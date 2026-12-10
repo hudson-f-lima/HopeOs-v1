@@ -210,18 +210,9 @@ const semContato = c => ({
 });
 const clientesVisiveis = (req, lista) => (pode(req.auth, 'clientes:contato') ? lista : lista.map(semContato));
 
-// Q7 (D-116): dados fiscais/Pix/contrato/notas internas do colaborador são restritos à gestão
-// (catalogo:editar). Recepção vê perfil operacional; profissional vê operacional + própria chave_pix.
-const PROF_CAMPOS_SENSIVEIS = ['email', 'cpf_cnpj', 'chave_pix', 'tipo_vinculo', 'data_nascimento', 'data_admissao', 'observacoes'];
-function projetarProfissional(req, p) {
-  const base = { ...p, tem_foto: Boolean(p.foto_path) };
-  if (pode(req.auth, 'catalogo:editar')) return base;
-  for (const campo of PROF_CAMPOS_SENSIVEIS) delete base[campo];
-  if (req.auth && req.auth.principal_type === 'user' && req.auth.profissional_id && p.id === req.auth.profissional_id) {
-    base.chave_pix = p.chave_pix || null;
-  }
-  return base;
-}
+// Q7 / S0.2: CPF/Pix integrais somente para financeiro autorizado ou titular.
+// Colegas sem financeiro recebem máscara; demais dados internos continuam restritos.
+const { projetarProfissional } = require('../security/profissionalPii');
 function profissionaisVisiveis(req, lista) {
   return (lista || [])
     .slice()
@@ -623,9 +614,8 @@ router.patch('/profissionais/:id/servicos/:servicoId/override', authorize('catal
 
 // Lê, por lista de ids e em lotes de 100, só o que os ícones do card precisam (D-077).
 async function emLotes(ids, ler) {
-  const saida = [];
-  for (let i = 0; i < ids.length; i += 100) saida.push(...await ler(ids.slice(i, i + 100)));
-  return saida;
+  const lotes = Array.from({ length: Math.ceil(ids.length / 100) }, (_, i) => ids.slice(i * 100, (i + 1) * 100));
+  return (await require('../utils/mapLimit').mapLimit(lotes, 4, ler)).flat();
 }
 async function marcadoresDaAgenda(repo, agendamentos, verAssinatura) {
   const clienteIds = [...new Set(agendamentos.map(a => a.cliente_id).filter(Boolean))];
@@ -1736,7 +1726,7 @@ function parteComErro(req, err) {
   return body;
 }
 
-router.get('/painel/resumo', authorize('painel:operacional'), async (req, res, next) => {
+router.get('/painel/resumo', authorize('painel:operacional'), require('../middleware/painelCache').cachePainel.leitura, async (req, res, next) => {
   try {
     const service = new RetentionService(req.auth.empresa_id, filtroUnidadeAgenda(req.auth));
     const flags = { financeiro: pode(req.auth, 'painel:financeiro'), contato: pode(req.auth, 'clientes:contato') };

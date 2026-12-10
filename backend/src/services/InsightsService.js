@@ -14,9 +14,12 @@ class InsightsService {
   async loadMetricasPeriodo(inicio, fim) {
     const filtro = { empresa_id: this.repo.empresaId };
     const [comandos, comandoItens, estornos, estornoItens, agendamentos, profissionais, empresa] = await Promise.all([
-      this.repo.list('comandos', filtro), this.repo.list('comando_itens', filtro),
-      this.repo.list('comanda_estornos', filtro), this.repo.list('comanda_estorno_itens', filtro),
-      this.repo.list('agendamentos', filtro), this.repo.list('profissionais', filtro),
+      this.repo.list('comandos', filtro, { campos: CAMPOS_COMANDA_PRODUCAO + ',itens_liquidos_centavos,receita_empresa_centavos,total_recebido_centavos,taxa_total_centavos', ordem: 'id' }),
+      this.repo.list('comando_itens', filtro, { campos: CAMPOS_ITEM_PRODUCAO + ',valor_liquido_centavos,receita_empresa_centavos', ordem: 'id' }),
+      this.repo.list('comanda_estornos', filtro, { campos: 'id,comando_id,data,tipo,itens_centavos,reembolso_centavos', ordem: 'id' }),
+      this.repo.list('comanda_estorno_itens', filtro, { campos: 'id,comando_id,estorno_id,comando_item_id,quantidade,valor_liquido_centavos,comissao_centavos,receita_empresa_centavos,custo_centavos', ordem: 'id' }),
+      this.repo.list('agendamentos', filtro, { campos: CAMPOS_AGENDA_PRODUCAO, ordem: 'id' }),
+      this.repo.list('profissionais', filtro, { campos: 'id,nome,ativo,horario,escala_publicada_em', ordem: 'id' }),
       this.repo.empresaComEscalaHistorica()
     ]);
     const { metricasDoPeriodo } = require('../engines/insights/metricasPeriodo');

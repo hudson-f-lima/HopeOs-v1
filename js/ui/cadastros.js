@@ -375,8 +375,8 @@ async function removerOverride(servicoId) {
 function renderProdutoRow(p) {
   return `<div class="cadastro-row${p.ativo === false ? ' inactive' : ''}" data-id="${p.id}">
     <div class="info">
-      <div class="nome">${escapeHtml(p.nome)}${p.sku ? ' · ' + escapeHtml(p.sku) : ''}</div>
-      <div class="meta">${centsToBRL(p.preco_venda_centavos)} · estoque ${p.estoque_atual}/${p.estoque_minimo}</div>
+      <div class="nome">${escapeHtml(p.nome)}${p.sku ? '<span class="produto-sku">SKU: ' + escapeHtml(p.sku) + '</span>' : ''}</div>
+      <div class="meta produto-valores"><span>${escapeHtml(centsToBRL(p.preco_venda_centavos))}</span><span>Estoque: ${escapeHtml(String(p.estoque_atual ?? 0))} · Mínimo: ${escapeHtml(String(p.estoque_minimo ?? 0))}</span></div>
     </div>
     <div class="actions">
       <button data-action="editar-produto">Editar</button>

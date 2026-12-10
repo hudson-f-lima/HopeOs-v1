@@ -51,6 +51,17 @@ const supabaseStore = {
   async listMembershipsByEmpresa(empresaId) {
     return q(getSupabase().from('empresa_memberships').select('*').eq('empresa_id', empresaId));
   },
+  async listMembershipDetailsByEmpresa(empresaId) {
+    const out = [];
+    for (let from = 0; ; from += 1000) {
+      // Dois FKs apontam a app_users: selecione o titular, nunca created_by.
+      const rows = await q(getSupabase().from('empresa_memberships')
+        .select('id,empresa_id,user_id,role,status,profissional_id,created_by,created_at,updated_at,user:app_users!empresa_memberships_user_id_fkey(id,email,nome,ativo),membership_units(unit_id)')
+        .eq('empresa_id', empresaId).order('id').range(from, from + 999));
+      out.push(...rows.map(({ membership_units, ...m }) => ({ ...m, unit_ids: (membership_units || []).map(u => u.unit_id) })));
+      if (rows.length < 1000) return out;
+    }
+  },
   async getMembership(id) {
     return (await q(getSupabase().from('empresa_memberships').select('*').eq('id', id).limit(1)))[0] || null;
   },
@@ -150,6 +161,13 @@ function createMemoryIdentityStore(seed = {}) {
     },
     async listMembershipsByUser(userId) { return db.empresa_memberships.filter(m => m.user_id === userId); },
     async listMembershipsByEmpresa(empresaId) { return db.empresa_memberships.filter(m => m.empresa_id === empresaId); },
+    async listMembershipDetailsByEmpresa(empresaId) {
+      return db.empresa_memberships.filter(m => m.empresa_id === empresaId).map(m => {
+        const u = db.app_users.find(u => u.id === m.user_id);
+        return { ...m, user: u ? { id: u.id, email: u.email, nome: u.nome, ativo: u.ativo } : null,
+          unit_ids: db.membership_units.filter(u => u.membership_id === m.id).map(u => u.unit_id) };
+      });
+    },
     async getMembership(id) { return db.empresa_memberships.find(m => m.id === id) || null; },
     async insertMembership(row) {
       if (db.empresa_memberships.some(m => m.empresa_id === row.empresa_id && m.user_id === row.user_id)) {

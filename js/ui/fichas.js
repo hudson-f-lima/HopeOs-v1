@@ -513,18 +513,38 @@ async function carregarFichaClienteConta() {
   if (fichaClienteAba === 'conta') renderFichaClienteAba();
 }
 
+// Somente resumo; contas financeiras continuam consultadas sob demanda.
+const resumosRecentes = new Map();
+let resumoContexto = null;
+let resumoVersao = 0;
+function contextoResumo() {
+  const unidade = state.session?.unit_id || state.session?.unidade_id || '';
+  const autoridade = JSON.stringify([state.session?.role, state.session?.permissoes]);
+  if (!resumoContexto || resumoContexto.sessao !== state.session || resumoContexto.unidade !== unidade || resumoContexto.autoridade !== autoridade) {
+    resumosRecentes.clear(); resumoContexto = { sessao: state.session, unidade, autoridade };
+  }
+  return resumoContexto;
+}
+for (const evento of ['catalog:updated', 'agenda:updated', 'checkout:closed', 'estorno:feito', 'permissoes:updated']) {
+  stateBus.addEventListener(evento, () => { resumosRecentes.clear(); resumoVersao++; });
+}
+
 async function carregarFichaClienteResumo() {
   const clienteId = fichaClienteAtualId;
   const seq = ++fichaClienteSeq;
+  const contexto = contextoResumo();
+  const versao = resumoVersao;
   const tituloEl = document.getElementById('modalFichaClienteTitulo');
   try {
     const ficha = await api(`/clientes/${encodeURIComponent(clienteId)}/ficha`);
-    if (seq !== fichaClienteSeq || clienteId !== fichaClienteAtualId) return;
+    if (seq !== fichaClienteSeq || clienteId !== fichaClienteAtualId || contexto !== contextoResumo() || versao !== resumoVersao) return;
+    if (resumosRecentes.size >= 32) resumosRecentes.delete(resumosRecentes.keys().next().value);
+    resumosRecentes.set(clienteId, { ficha, ate: Date.now() + 30000 });
     fichaClienteDados = ficha;
     if (tituloEl && ficha.cliente?.nome) tituloEl.textContent = ficha.cliente.nome;
     if (fichaClienteAba === 'resumo') renderFichaClienteAba();
   } catch (err) {
-    if (seq !== fichaClienteSeq || clienteId !== fichaClienteAtualId) return;
+    if (seq !== fichaClienteSeq || clienteId !== fichaClienteAtualId || contexto !== contextoResumo() || versao !== resumoVersao) return;
     showModalError('fichaClienteErro', err.message || 'Não foi possível carregar a ficha do cliente.');
     const corpo = document.getElementById('fichaClienteCorpo');
     if (corpo && fichaClienteAba === 'resumo') corpo.innerHTML = '';
@@ -534,7 +554,9 @@ async function carregarFichaClienteResumo() {
 export async function openFichaCliente(clienteId, abaInicial = 'resumo') {
   if (!clienteId) return;
   fichaClienteAtualId = clienteId;
-  fichaClienteDados = null;
+  contextoResumo();
+  const recente = resumosRecentes.get(clienteId);
+  fichaClienteDados = recente?.ate > Date.now() ? recente.ficha : null;
   fichaContaEstado = null;
   contaAcao = null;
   fichaContaSeq++;
@@ -546,7 +568,7 @@ export async function openFichaCliente(clienteId, abaInicial = 'resumo') {
   renderFichaClienteAba();
   openModal('modalFichaCliente');
   if (fichaClienteAba === 'conta') void carregarFichaClienteConta();
-  await carregarFichaClienteResumo();
+  if (!fichaClienteDados) await carregarFichaClienteResumo();
 }
 
 async function salvarCadastroNaFicha(ev) {
@@ -714,7 +736,8 @@ function renderFichaProfPerfil(prof) {
         </div>
         ${prof.bio ? `<div class="ficha-item-card"><span class="ficha-mini-rotulo">Apresentação</span><span>${escapeHtml(prof.bio)}</span></div>` : ''}
         ${podeComissao ? `<div class="ficha-item-card"><span class="ficha-mini-rotulo">Modelo de comissão</span><b>${escapeHtml(modelo)}</b></div>` : ''}
-        ${proprio && prof.chave_pix ? `<div class="ficha-item-card"><span class="ficha-mini-rotulo">Sua chave Pix (somente leitura)</span><b>${escapeHtml(prof.chave_pix)}</b></div>` : ''}
+        ${prof.cpf_cnpj ? `<div class="ficha-item-card"><span class="ficha-mini-rotulo">CPF ou CNPJ (somente leitura)</span><b>${escapeHtml(prof.cpf_cnpj)}</b></div>` : ''}
+        ${prof.chave_pix ? `<div class="ficha-item-card"><span class="ficha-mini-rotulo">Chave Pix (somente leitura)</span><b>${escapeHtml(prof.chave_pix)}</b></div>` : ''}
         ${waBtn ? `<div class="ficha-acoes">${waBtn}</div>` : ''}
       </section>`;
   }

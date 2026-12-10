@@ -383,6 +383,10 @@ app.post('/__db/:tabela', require('express').json(), (req, res) => {
   }
   if (!Array.isArray(tabela) || !Array.isArray(req.body)) return res.status(400).json({ ok: false });
   tabela.push(...req.body);
+  // Escrita direta de fixture também invalida as leituras do processo, como a API autenticada.
+  for (const empresa of new Set([E, ...req.body.map(r => r.empresa_id).filter(Boolean)])) {
+    require('../src/middleware/painelCache').cachePainel.invalidar(empresa);
+  }
   res.json({ ok: true, total: tabela.length });
 });
 const port = Number(process.env.PORT || 3399);

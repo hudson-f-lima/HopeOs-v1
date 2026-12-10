@@ -102,6 +102,7 @@ app.get('/api/health/banco', async (req, res) => {
 // Sessão (login/refresh/logout/me) antes do perímetro; o resto exige principal.
 app.use('/api', authRouter);
 app.use('/api', requireAuth);
+app.use('/api', require('./middleware/painelCache').cachePainel.mutacoes);
 app.use('/api', adminRouter);
 app.use('/api', onboardingRouter);
 app.use('/api', estruturaRouter);

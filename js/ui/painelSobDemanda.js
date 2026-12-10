@@ -21,8 +21,10 @@ function garantir(nome) {
   if (!d) return Promise.resolve();
   const chave = d.chave();
   const atual = guardados.get(nome);
-  if (atual && atual.chave === chave && atual.sessao === state.session && atual.estado !== 'erro') return atual.promessa;
-  const entrada = { chave, sessao: state.session, estado: 'carregando' };
+  const contexto = JSON.stringify([state.session?.unit_id, state.session?.unidade_id, state.session?.role, state.session?.permissoes]);
+  if (atual && atual.chave === chave && atual.sessao === state.session && atual.contexto === contexto && atual.estado !== 'erro' &&
+      (atual.estado === 'carregando' || Date.now() - atual.em < 30000)) return atual.promessa;
+  const entrada = { chave, sessao: state.session, contexto, em: Date.now(), estado: 'carregando' };
   entrada.promessa = Promise.resolve().then(d.carregar).then(
     ok => { entrada.estado = ok === false ? 'erro' : 'ok'; },
     () => { entrada.estado = 'erro'; }

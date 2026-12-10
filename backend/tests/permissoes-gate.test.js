@@ -462,7 +462,9 @@ test('G24 cadastros profundos 032 (Q7 + foto binária + LGPD): admin edita gest�
     const lista = rota === '/api/catalog' ? r.data.data.profissionais : r.data.data;
     const p1 = lista.find(p => p.id === P1);
     assert.strictEqual(p1.apelido, 'Aninha');
-    for (const segredo of ['email', 'cpf_cnpj', 'chave_pix', 'tipo_vinculo', 'data_nascimento', 'data_admissao', 'observacoes']) {
+    assert.strictEqual(p1.cpf_cnpj, '***.***.***-25');
+    assert.strictEqual(p1.chave_pix, '****test');
+    for (const segredo of ['email', 'tipo_vinculo', 'data_nascimento', 'data_admissao', 'observacoes']) {
       assert.strictEqual(segredo in p1, false, `${rota} vazou ${segredo} para recepção`);
     }
   }
@@ -472,9 +474,9 @@ test('G24 cadastros profundos 032 (Q7 + foto binária + LGPD): admin edita gest�
   const selfP1 = profLista.find(p => p.id === P1);
   const colP2 = profLista.find(p => p.id === P2);
   assert.strictEqual(selfP1.chave_pix, 'ana@pix.test', 'profissional vê própria chave Pix');
-  assert.strictEqual('cpf_cnpj' in selfP1, false);
+  assert.strictEqual(selfP1.cpf_cnpj, '52998224725');
   assert.strictEqual('observacoes' in selfP1, false);
-  assert.strictEqual('chave_pix' in colP2, false, 'chave Pix de colega nunca vaza');
+  assert.ok(!colP2.chave_pix || colP2.chave_pix.startsWith('****'), 'chave Pix de colega nunca vaza integral');
 
   // Upload/leitura/remoção de foto binária (magic bytes + CORS/CORP + RBAC + cross-tenant).
   const rawReq = (method, p, { token = 'h.admin.s', contentType, buf } = {}) => new Promise((resolve, reject) => {
