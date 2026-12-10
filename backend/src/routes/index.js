@@ -651,24 +651,60 @@ async function marcadoresDaAgenda(repo, agendamentos, verAssinatura) {
   };
 }
 
+// Agendamentos que a sessão vê (empresa do login; profissional só os próprios) e, para quem não vê
+// contato de clientes, sem as observações dos horários de colegas (Red Team D-032).
+async function agendaVisivel(req, repo, filtros = {}, opcoes = {}) {
+  const filters = { empresa_id: req.auth.empresa_id, ...filtros };
+  if (req.authz.own) filters.profissional_id = req.authz.profissionalId;
+  const lista = await repo.list('agendamentos', filters, opcoes);
+  const proprio = req.auth.profissional_id || null;
+  return pode(req.auth, 'clientes:contato') ? lista : lista.map(a => (a.profissional_id === proprio ? a : { ...a, observacoes: undefined }));
+}
+async function comMarcadores(req, repo, data) {
+  if (!data.length) return data;
+  const { marcadores, pagos } = await marcadoresDaAgenda(repo, data, pode(req.auth, 'assinatura:ver'));
+  return data.map(a => ({ ...a, marcadores: marcadores[a.id] || [], pago: pagos.has(a.id) }));
+}
+
 router.get('/agenda', authorize('agenda:ver'), async (req, res, next) => {
   try {
-    const filters = { empresa_id: req.auth.empresa_id };
-    if (req.query.data) filters.data = req.query.data;
-    if (req.authz.own) filters.profissional_id = req.authz.profissionalId;
     const repo = new SupabaseRepository(req.auth.empresa_id);
-    const lista = await repo.list('agendamentos', filters);
-    // Observações (texto livre, pode ter contato do cliente) dos horários de colegas só para
-    // quem vê contato de clientes; as do próprio profissional continuam (Red Team D-032).
-    const proprio = req.auth.profissional_id || null;
-    let data = pode(req.auth, 'clientes:contato') ? lista : lista.map(a => (a.profissional_id === proprio ? a : { ...a, observacoes: undefined }));
+    let data = await agendaVisivel(req, repo, req.query.data ? { data: req.query.data } : {});
     // Ícones do card (D-077): só a pedido da tela e só com o dia informado, para não pesar
     // em quem lê a agenda inteira. Assinatura só para quem pode ver assinaturas.
-    if (req.query.marcadores === '1' && req.query.data && data.length) {
-      const { marcadores, pagos } = await marcadoresDaAgenda(repo, data, pode(req.auth, 'assinatura:ver'));
-      data = data.map(a => ({ ...a, marcadores: marcadores[a.id] || [], pago: pagos.has(a.id) }));
-    }
+    if (req.query.marcadores === '1' && req.query.data) data = await comMarcadores(req, repo, data);
     res.json({ ok: true, data });
+  } catch (err) { next(err); }
+});
+
+// Semana da agenda num pedido só (Onda 2 de desempenho): de `de` até `ate` (padrão: de + 6), no
+// máximo 7 dias. Uma leitura do período e os ícones calculados de uma vez; por dia, exatamente o
+// que GET /agenda?data=D&marcadores=1 devolveria. Mesma ação e mesmos filtros da rota do dia.
+const DIA_MS = 86400000;
+function diaIso(v, campo) {
+  const s = String(v ?? '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(`${s}T00:00:00Z`)) || new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) !== s) {
+    throw createAppError('INVALID_DATE', `${campo} deve estar no formato AAAA-MM-DD.`, 400, { field: campo });
+  }
+  return s;
+}
+function diasDoPeriodo(query) {
+  const de = diaIso(query.de, 'de');
+  const ini = Date.parse(`${de}T00:00:00Z`);
+  const ate = query.ate === undefined ? new Date(ini + 6 * DIA_MS).toISOString().slice(0, 10) : diaIso(query.ate, 'ate');
+  const n = (Date.parse(`${ate}T00:00:00Z`) - ini) / DIA_MS + 1;
+  if (n < 1 || n > 7) throw createAppError('INVALID_RANGE', 'Período inválido: ate vai de de até 6 dias depois (no máximo 7 dias).', 400, { field: 'ate' });
+  return Array.from({ length: n }, (_, i) => new Date(ini + i * DIA_MS).toISOString().slice(0, 10));
+}
+router.get('/agenda/semana', authorize('agenda:ver'), async (req, res, next) => {
+  try {
+    const dias = diasDoPeriodo(req.query);
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    let lista = await agendaVisivel(req, repo, {}, { inicio: dias[0], fim: dias[dias.length - 1] });
+    if (req.query.marcadores === '1') lista = await comMarcadores(req, repo, lista);
+    const porDia = Object.fromEntries(dias.map(d => [d, []]));
+    for (const a of lista) porDia[String(a.data).slice(0, 10)]?.push(a);
+    res.json({ ok: true, data: porDia });
   } catch (err) { next(err); }
 });
 

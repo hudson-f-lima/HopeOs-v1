@@ -14,6 +14,8 @@
 //   a8 concluído pelo caixa (evento status→concluido, origem checkout)          → pago
 //   a9 concluído à mão (origem agenda, sem comanda)                              → não pago
 // Empresa B tem um evento 'criado' com espera_baixada apontando para a1: não pode virar ícone em A.
+// Semana (GET /agenda/semana, Onda 2): mais horários em 26/11 (Ana) e 28/11 (Rob), um em 30/11 (fora da
+// semana de 23/11) e dois da empresa B na semana. Nenhum muda os ícones do dia D (são futuros e agendados).
 process.env.API_ACCESS_TOKEN = process.env.API_ACCESS_TOKEN || 'legacy-marcadores-token';
 process.env.SUPABASE_URL = process.env.SUPABASE_URL || 'https://example.invalid';
 process.env.SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || 'gate';
@@ -79,6 +81,15 @@ const DIA = [
   ag(A(8), null, ROB, D, '16:00:00', 'concluido'),
   ag(A(9), null, ROB, D, '17:00:00', 'concluido')
 ];
+const W = n => `90000000-0000-4000-8000-0000000000a${n}`;
+const DE = '2026-11-23';
+const SEMANA = [
+  ag(W(1), C(2), ANA, '2026-11-26', '09:00:00', 'agendado', { observacoes: 'obs da Ana' }),
+  ag(W(2), C(3), ROB, '2026-11-28', '10:00:00', 'agendado', { observacoes: 'obs do colega' }),
+  ag(W(3), C(1), ROB, '2026-11-30', '10:00:00'),
+  { ...ag(W(4), null, null, D, '09:00:00'), empresa_id: EB },
+  { ...ag(W(5), null, null, '2026-11-26', '09:00:00'), empresa_id: EB }
+];
 const PLANO = { id: 'pl1', empresa_id: E, nome: 'Mensal', preco_centavos: 9900, periodicidade: 'mensal', tipo_vencimento: 'base_contratacao', dia_vencimento: null, tolerancia_dias: 7 };
 
 const db = installMemoryBackend({
@@ -86,7 +97,7 @@ const db = installMemoryBackend({
   servicos: [{ id: SERV, empresa_id: E, nome: 'Corte', valor_centavos: 3000, duracao_min: 30, ativo: true }],
   profissionais: [{ id: ROB, empresa_id: E, nome: 'Robson', ativo: true }, { id: ANA, empresa_id: E, nome: 'Ana', ativo: true }],
   clientes: [1, 2, 3, 4, 5, 6].map(n => ({ id: C(n), empresa_id: E, nome: 'Cliente ' + n, ativo: true })),
-  agendamentos: [...HIST, ...DIA],
+  agendamentos: [...HIST, ...DIA, ...SEMANA],
   comandos: [{ id: 'k4', empresa_id: E, cliente_id: C(4), data: '2026-11-01', status: 'fechado' }],
   agendamento_eventos: [
     { id: 'e1', empresa_id: E, agendamento_id: A(1), tipo: 'origem_link_publico', payload: {}, created_at: '2026-11-20T10:00:00Z' },
@@ -116,9 +127,9 @@ const ESPERADO = {
 };
 
 let base;
-function request(p, token = 'm.recep.s') {
+function request(p, token = 'm.recep.s', extra = {}) {
   return new Promise((resolve, reject) => {
-    const req = http.request(base + p, { headers: token ? { authorization: `Bearer ${token}` } : {} }, res => {
+    const req = http.request(base + p, { headers: { ...(token ? { authorization: `Bearer ${token}` } : {}), ...extra } }, res => {
       let raw = ''; res.on('data', c => { raw += c; });
       res.on('end', () => { let data = null; try { data = JSON.parse(raw); } catch (_) {} resolve({ status: res.statusCode, data }); });
     });
@@ -161,6 +172,56 @@ test('M08 pago: só o concluído pelo caixa; o concluído à mão e o agendado n
 
 test('M05 sem token = 401', async () => {
   assert.strictEqual((await request(`/api/agenda?data=${D}&marcadores=1`, null)).status, 401);
+});
+
+const SEMANA_DIAS = ['2026-11-23', '2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27', '2026-11-28', '2026-11-29'];
+const ids = lista => lista.map(a => a.id);
+
+test('M09 semana: por dia, exatamente o que a rota do dia devolve (recepção, admin e profissional)', async () => {
+  for (const token of ['m.recep.s', 'm.admin.s', 'm.prof.s']) {
+    const r = await request(`/api/agenda/semana?de=${DE}&marcadores=1`, token);
+    assert.strictEqual(r.status, 200, JSON.stringify(r.data));
+    assert.deepStrictEqual(Object.keys(r.data.data), SEMANA_DIAS, token);
+    for (const d of SEMANA_DIAS) {
+      const dia = await request(`/api/agenda?data=${d}&marcadores=1`, token);
+      assert.strictEqual(dia.status, 200);
+      assert.deepStrictEqual(r.data.data[d], dia.data.data, `${token} ${d}`);
+    }
+  }
+  const prof = (await request(`/api/agenda/semana?de=${DE}&marcadores=1`, 'm.prof.s')).data.data;
+  assert.deepStrictEqual(SEMANA_DIAS.flatMap(d => ids(prof[d])), [A(1), A(4), W(1)], 'profissional: só os próprios horários');
+  const recep = (await request(`/api/agenda/semana?de=${DE}&marcadores=1`)).data.data;
+  assert.deepStrictEqual(recep[D].map(a => a.marcadores), Object.values(ESPERADO));
+  assert.deepStrictEqual([ids(recep['2026-11-25']), ids(recep['2026-11-26']), ids(recep['2026-11-28'])], [['h5'], [W(1)], [W(2)]]);
+});
+
+test('M10 semana: sem marcadores=1 nenhum campo novo; ate explícito igual ao padrão', async () => {
+  const r = await request(`/api/agenda/semana?de=${DE}`);
+  assert.strictEqual(r.status, 200);
+  assert.ok(Object.values(r.data.data).flat().every(a => !Object.hasOwn(a, 'marcadores') && !Object.hasOwn(a, 'pago')));
+  const curto = await request(`/api/agenda/semana?de=${D}&ate=${D}&marcadores=1`);
+  assert.deepStrictEqual(curto.data.data, { [D]: (await request(`/api/agenda?data=${D}&marcadores=1`)).data.data });
+});
+
+test('M11 semana: isolamento igual ao do dia (empresa B, unidade alheia, empresa_id na query)', async () => {
+  const todos = Object.values((await request(`/api/agenda/semana?de=${DE}&marcadores=1&empresa_id=${EB}`, 'm.admin.s')).data.data).flat();
+  assert.ok(todos.length > 0 && todos.every(a => a.empresa_id === E), 'só horários da empresa do login');
+  assert.ok(!ids(todos).includes(W(4)) && !ids(todos).includes(W(5)) && !ids(todos).includes(W(3)));
+  for (const extra of [{ 'x-empresa-id': EB }, { 'x-unidade-id': 'f0000000-0000-4000-8000-0000000000ff' }]) {
+    const semana = await request(`/api/agenda/semana?de=${DE}&marcadores=1`, 'm.recep.s', extra);
+    const dia = await request(`/api/agenda?data=${D}&marcadores=1`, 'm.recep.s', extra);
+    assert.strictEqual(semana.status, 403, JSON.stringify(extra));
+    assert.deepStrictEqual([semana.status, semana.data.error && semana.data.error.code], [dia.status, dia.data.error && dia.data.error.code]);
+  }
+  assert.strictEqual((await request(`/api/agenda/semana?de=${DE}`, null)).status, 401);
+});
+
+test('M12 semana: período inválido ou maior que 7 dias = 400', async () => {
+  for (const q of ['', 'de=2026-11-2', 'de=2026-02-30', 'de=ontem', `de=${DE}&ate=2026-11-30`, `de=${DE}&ate=2026-11-22`, `de=${DE}&ate=x`, `de=${DE}&ate=2026-12-31`]) {
+    const r = await request(`/api/agenda/semana?${q}`);
+    assert.strictEqual(r.status, 400, q);
+  }
+  assert.strictEqual((await request(`/api/agenda/semana?de=${DE}&ate=2026-11-29`)).status, 200);
 });
 
 test('M06 motor puro: falta no mesmo dia, antes do horário, conta; depois, não', () => {
