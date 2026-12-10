@@ -12,7 +12,11 @@ const managedDirs = ['css', 'js'];
 const managedRootFiles = [
   '.nojekyll',
   'agendar.html',
+  'apple-touch-icon.png',
   'config.json',
+  'icon-192.png',
+  'icon-512.png',
+  'icon-maskable-512.png',
   'icon.svg',
   'index.html',
   'manifest-cliente.json',
