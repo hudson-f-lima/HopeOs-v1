@@ -12,6 +12,7 @@ const { autoriaDe } = require('../middleware/auth');
 const { registrarEventoAgenda } = require('../services/AgendaEventosService');
 const { SupabaseRepository } = require('../repositories/SupabaseRepository');
 const { createAppError } = require('../errors');
+const { assertUnidadeDoAgendamento, unidadeDoNovoAgendamento } = require('../security/agendaUnidade');
 const { env } = require('../config/env');
 const clock = require('../config/clock');
 const { validateUUID } = require('../validators/cadastros.validator');
@@ -199,6 +200,9 @@ router.post('/agenda/atendimentos', authorize('agenda:criar'), async (req, res, 
         problemas: problemas.map(p => ({ ...p, servicoNome: calculadas[p.etapa].servico.nome, profissionalNome: calculadas[p.etapa].prof.nome, horario: calculadas[p.etapa].horario }))
       });
     }
+    // Profissional de unidade fora do acesso: 403 antes de reservar. A unidade não é gravada aqui:
+    // atendimento_criar (019) é anterior à coluna unidade_id (gravar exige migration autorizada).
+    calculadas.forEach(e => unidadeDoNovoAgendamento(req.auth, { profissional: e.prof }));
     const { actorId } = autoriaDe(req.auth);
     let r;
     try {
@@ -251,6 +255,8 @@ async function carregarAtendimento(req, grupoId) {
   const etapas = (await repo.list('agendamentos', { empresa_id: repo.empresaId, grupo_id: validateUUID(grupoId, 'grupoId') }))
     .sort((a, b) => (a.grupo_seq || 0) - (b.grupo_seq || 0));
   if (!etapas.length) throw createAppError('ATENDIMENTO_NOT_FOUND', 'Atendimento não encontrado.', 404);
+  // Isolamento por unidade: qualquer etapa fora do acesso da sessão bloqueia ler ou cancelar o grupo.
+  etapas.forEach(a => assertUnidadeDoAgendamento(req.auth, a));
   const filtro = { empresa_id: repo.empresaId };
   const [servicos, profissionais] = await Promise.all([repo.list('servicos', filtro), repo.list('profissionais', filtro)]);
   const nome = (lista, id) => ((lista.find(x => x.id === id) || {}).nome) || null;

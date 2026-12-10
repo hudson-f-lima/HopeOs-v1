@@ -106,6 +106,7 @@ async function buildUserAuth(identity, req) {
     empresa_id: membership.empresa_id,
     role: membership.role,
     unit_ids: unitIds,
+    unit_total: unidadesAtivas.length, // cobre todas as unidades? (isolamento da agenda)
     unit_id: unitSelector || null,
     membership_id: membership.id,
     profissional_id: membership.profissional_id || null,
