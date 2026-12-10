@@ -475,6 +475,7 @@ router.post('/reservas/:id/push', requireClienteAuth, lerCorpo, async (req, res,
 // Erros nunca expõem detalhes internos do banco.
 // eslint-disable-next-line no-unused-vars
 router.use((err, req, res, next) => {
+  if (res.headersSent) return next(err); // P2a: resposta já começou
   if (err && (err.publico || err.statusCode)) {
     const status = err.statusCode || 400;
     if (status < 500) {

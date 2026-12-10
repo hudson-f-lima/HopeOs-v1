@@ -1,5 +1,6 @@
 const { randomUUID } = require('node:crypto');
 const { PostgresLedgerRepository, MemoryLedgerRepository } = require('./LedgerRepository');
+const { sqlLimitesDaTransacao } = require('../db/postgresPool');
 
 const intentFields = ['empresa_id', 'unidade_id', 'provider', 'provider_account_id', 'origin_type',
   'origin_id', 'amount_cents', 'idempotency_key'];
@@ -103,6 +104,7 @@ class PostgresFlowStore {
     let broken;
     try {
       await client.query('start transaction isolation level repeatable read, read only');
+      await client.query(sqlLimitesDaTransacao()); // P2a: statement_timeout e lock_timeout só nesta transação
       const result = await work(new PostgresFlowTransaction(client));
       await client.query('rollback');
       return result;
@@ -119,6 +121,7 @@ class PostgresFlowStore {
     let broken;
     try {
       await client.query('begin');
+      await client.query(sqlLimitesDaTransacao()); // P2a: lock FOR UPDATE preso falha em lock_timeout e cai no rollback
       const result = await work(new PostgresFlowTransaction(client));
       await client.query('commit');
       return result;

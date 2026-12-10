@@ -57,6 +57,7 @@ function criarRouter(booking) {
   // Erros deste router nunca expõem detalhes internos (ids de conflito, mensagens do banco).
   // eslint-disable-next-line no-unused-vars
   router.use((err, req, res, next) => {
+    if (res.headersSent) return next(err); // P2a: resposta já começou
     if (err && err.publico) return res.status(err.statusCode).json({ ok: false, error: { code: err.code, message: err.message } });
     if (err && err.type === 'entity.too.large') return res.status(413).json({ ok: false, error: { code: 'DADOS_INVALIDOS', message: 'Dados inválidos.' } });
     if (err && err.type === 'entity.parse.failed') return res.status(400).json({ ok: false, error: { code: 'DADOS_INVALIDOS', message: 'Dados inválidos.' } });

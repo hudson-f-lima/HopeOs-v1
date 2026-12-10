@@ -138,7 +138,7 @@ test('Postgres: consolidado da equipe é uma consulta READ ONLY, com LEFT JOIN e
   const svc = new ProfessionalAccountService({ store, ledger: new LedgerService(store) });
   const r = await svc.getTeamSummary({ empresa_id: E1, unidade_id: U1 });
   conferirSomenteLeitura(sql);
-  const consultas = sql.slice(1, -1);
+  const consultas = sql.slice(1, -1).filter(s => !/^set local /.test(s)); // P2a (D-136): SET LOCAL dos limites não é consulta
   assert.equal(consultas.length, 1, 'uma consulta só (sem N+1)');
   assert.match(consultas[0], /left join public\.professional_wallet_accounts a on a\.empresa_id = p\.empresa_id and a\.unidade_id = \$2/);
   assert.match(consultas[0], /where p\.empresa_id = \$1 and p\.ativo is not false/);
