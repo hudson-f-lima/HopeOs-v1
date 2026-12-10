@@ -5,12 +5,15 @@ if (window.top !== window.self) {
   try { window.top.location = window.location.href; } catch (_) { /* outro domínio: fica oculto */ }
 }
 import {
-  authFeatures, AuthError, StaleContextError, loadConfig, getSession, login, logout, fetchMe,
+  api, authFeatures, AuthError, StaleContextError, loadConfig, getSession, login, logout, fetchMe,
   aceitarPrivacidade, selectEmpresa, consumeAuthLink, pendingPassword, definirSenha, recuperarSenha,
   onAuthContextChanged, openOAuth, requestEmailAccess, verifyEmailCode, getEmpresaIdentidade
 } from './api.js';
 import { readAuthStorage, writeAuthStorage } from './auth-storage.js';
-import { state, stateBus, loadCatalog, loadWeekAgenda, sessionPode } from './state.js';
+import {
+  state, stateBus, loadCatalog, loadWeekAgenda, loadWeekExcecoes,
+  notifyCatalogUpdated, notifyAgendaUpdated, sessionPode
+} from './state.js';
 import { 
   centsToBRL, 
   openModal, 
@@ -60,7 +63,7 @@ import { initSeries } from './ui/series.js';
 import { initAtendimento } from './ui/atendimento.js';
 import { initCaixa, atualizarCaixa } from './ui/caixa.js';
 import { initEstorno, atualizarComandasEstorno, podeEstornar } from './ui/estorno.js';
-import { talvezAbrirOnboarding, abrirOnboarding } from './ui/onboarding.js';
+import { abrirOnboarding } from './ui/onboarding.js';
 import { initNumberMasks } from './components/number-mask.js';
 initNumberMasks();
 
@@ -593,7 +596,7 @@ function showFatalError(error, retry = () => window.location.reload()) {
 async function prepararAcesso() {
   for (;;) {
     try {
-      await loadConfig();
+      await loadConfig({ prefetchMe: true });
       return;
     } catch (error) {
       // Enquanto a confirmação do callback não começou, é seguro repetir a configuração
@@ -603,6 +606,10 @@ async function prepararAcesso() {
       show('loadingScreen');
     }
   }
+}
+
+function onboardingAdiado() {
+  try { return sessionStorage.getItem('hopeos.onboarding.adiado') === '1'; } catch { return false; }
 }
 
 // Troca de conta ou de empresa: os dados da outra empresa saem da tela na hora, antes do
@@ -726,12 +733,25 @@ async function init() {
     await carregarSessao();
     if (contextChanged()) return;
     aplicarSessaoNaUI();
-    // Salão sem configuração mínima: assistente antes das telas vazias.
-    await talvezAbrirOnboarding();
+    // Pós-/me: empresa e sessão confirmadas. Dispara onboarding, catálogo e agenda em paralelo
+    // sem pintar #appRoot antes de confirmar se o assistente inicial deve abrir.
+    const verificarOnboarding = sessionPode('empresa:configurar') && !onboardingAdiado();
+    const [onboardingStatus] = await Promise.all([
+      verificarOnboarding ? api('/onboarding/status') : Promise.resolve({ completo: true }),
+      loadCatalog({ silent: true }),
+      loadWeekAgenda({ deferExcecoes: true, silent: true })
+    ]);
     if (contextChanged()) return;
-    document.getElementById('loadingScreen')?.classList.remove('hidden');
-    await loadCatalog();
-    if (contextChanged()) return;
+    if (onboardingStatus && onboardingStatus.completo === false) {
+      await abrirOnboarding(onboardingStatus.proximaFase);
+      if (contextChanged()) return;
+      document.getElementById('loadingScreen')?.classList.remove('hidden');
+      await Promise.all([
+        loadCatalog({ silent: true }),
+        loadWeekAgenda({ deferExcecoes: true, silent: true })
+      ]);
+      if (contextChanged()) return;
+    }
 
 
     // Instantiate Fuzzy Fields and store them in the global state
@@ -842,15 +862,10 @@ async function init() {
     initPermissoes();
   iniciarEscalasSobDemanda();
   initAgendamentoOnline();
-  initSaasConta();
   initIdentidadeMarca();
   initRegrasAgenda();
   initPlanos();
   initAssinantes();
-  // Carrega identidade visual da marca do tenant (não bloqueia boot se indisponível).
-  getEmpresaIdentidade().then(aplicarTemaEmpresa).catch(() => {});
-  // Depende da sessão (permissão agenda:ver): por isso aqui, e não com os outros módulos da agenda.
-  initOnlineNovos();
   initSeries();
   initAtendimento();
     initComissoes();
@@ -869,8 +884,6 @@ async function init() {
       });
     }
     filtrarGestao();
-
-    await loadWeekAgenda();
   } catch (err) {
     clearTimeout(slowBootTimer);
     if (contextChanged() || err instanceof StaleContextError) return;
@@ -903,6 +916,22 @@ async function init() {
   const root = document.getElementById('appRoot');
   if (loading) loading.classList.add('hidden');
   if (root) root.classList.remove('hidden');
+
+  // Pinta catálogo e agenda imediatamente com os dados já carregados em paralelo.
+  notifyCatalogUpdated();
+  notifyAgendaUpdated();
+
+  // Fetches não críticos pós-paint: bloqueios da semana, dunning SaaS, avisos online e identidade.
+  const agendarPosPaint = typeof requestAnimationFrame === 'function'
+    ? fn => requestAnimationFrame(() => setTimeout(fn, 0))
+    : fn => setTimeout(fn, 0);
+  agendarPosPaint(() => {
+    if (contextChanged()) return;
+    loadWeekExcecoes().catch(() => {});
+    initSaasConta();
+    initOnlineNovos();
+    getEmpresaIdentidade().then(tema => { if (!contextChanged()) aplicarTemaEmpresa(tema); }).catch(() => {});
+  });
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('./service-worker.js', { scope: './' }).catch(() => {});
     // Versão nova instalada: a página aberta ainda roda o código antigo até recarregar.

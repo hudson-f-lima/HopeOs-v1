@@ -1,4 +1,5 @@
 import { apiBaseDaUrl } from './api-base.js';
+import { resolveRuntimeApiBase } from './runtime-config.js';
 import {
   EPOCH_KEY, INTENT_KEY, PASSWORD_KEY, SDK_KEY, SESSION_KEY, authEpoch, clearAuthMemory,
   freshAuthId, readAuthJson, sessionIdentity, writeAuthEpoch, writeAuthStorage
@@ -17,6 +18,8 @@ const USED_LINKS_KEY = 'hopeos.auth.usedLinks';
 let sdkEnabled = false;
 let callback;
 let callbackCaptured = false;
+let authContextWatched = false;
+let prefetchedMe = null;
 let contextController = new AbortController();
 let sessionController = new AbortController();
 let observedEpoch;
@@ -57,6 +60,7 @@ export function getSession() {
 }
 
 function advanceContext(reason) {
+  if (reason) prefetchedMe = null;
   const old = contextController;
   contextController = new AbortController();
   old.abort();
@@ -86,6 +90,8 @@ function syncAuthContext(external = false) {
 function watchAuthContext() {
   observedEpoch = authEpoch();
   observedIdentity = sessionIdentity(storedSession());
+  if (authContextWatched) return;
+  authContextWatched = true;
   window.addEventListener('storage', event => {
     if (![null, EPOCH_KEY, SESSION_KEY, SDK_KEY].includes(event.key)) return;
     if (event.newValue === null) clearAuthMemory(event.key);
@@ -249,6 +255,7 @@ async function readySession(context) {
 }
 
 function revokeLocalSession() {
+  prefetchedMe = null;
   const previous = authEpoch();
   const epoch = freshAuthId();
   writeAuthEpoch(epoch);
@@ -292,6 +299,7 @@ export function selectEmpresa(empresaId) {
   const session = getSession();
   if (!session) throw new AuthError();
   if (session.empresa_id === empresaId) return;
+  prefetchedMe = null;
   writeAuthStorage(EMPRESA_KEY, JSON.stringify({ identity: sessionIdentity(session), empresaId }), true);
   advanceContext(session.empresa_id ? 'enterprise' : null);
 }
@@ -388,7 +396,62 @@ export async function recuperarSenha(email) {
 
 export { openOAuth, requestEmailAccess, verifyEmailCode };
 
-export function fetchMe() {
+function peekBootSession() {
+  const epoch = authEpoch();
+  const sdk = readAuthJson(SDK_KEY);
+  if (sdk?.epoch === epoch && sdk.value?.access_token) {
+    return { source: 'sdk', epoch, session: sdk.value };
+  }
+  const legacy = readAuthJson(SESSION_KEY);
+  if (legacy?.access_token && (legacy.epoch || 'initial') === epoch) {
+    return { source: 'legacy', epoch, session: legacy };
+  }
+  return null;
+}
+
+export function prefetchMe() {
+  if (!API_BASE || callback) return false;
+  const candidate = peekBootSession();
+  if (!candidate) return false;
+  const { source, epoch, session } = candidate;
+  if (session.expires_at && session.expires_at * 1000 - Date.now() < 60000) return false;
+  const identity = sessionIdentity(session);
+  if (!identity) return false;
+  const selection = readAuthJson(EMPRESA_KEY, true);
+  const empresaId = selection?.identity === identity ? selection.empresaId : null;
+  const promise = fetchWithTimeout(API_BASE + '/me', {
+    headers: {
+      'Content-Type': 'application/json',
+      ...authHeaders({ ...session, empresa_id: empresaId })
+    },
+    method: 'GET',
+    cache: 'no-store'
+  }).catch(() => null);
+  prefetchedMe = { source, epoch, identity, empresaId, promise };
+  return true;
+}
+
+export async function fetchMe() {
+  const pending = prefetchedMe;
+  prefetchedMe = null;
+  if (pending && API_BASE) {
+    const context = captureContext();
+    const active = getSession();
+    const expectedSource = sdkEnabled ? 'sdk' : 'legacy';
+    if (
+      active &&
+      pending.source === expectedSource &&
+      pending.epoch === context.epoch &&
+      pending.identity === context.identity &&
+      pending.empresaId === active.empresa_id
+    ) {
+      const result = await pending.promise;
+      assertContext(context);
+      if (result && result.res.ok && result.json?.ok !== false) {
+        return result.json.data;
+      }
+    }
+  }
   return api('/me');
 }
 
@@ -396,21 +459,42 @@ export function aceitarPrivacidade(versao) {
   return api('/auth/privacidade/aceite', { method: 'POST', body: { versao } });
 }
 
-export async function loadConfig() {
+async function fetchConfigJson(url, options = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } catch (err) {
+    if (err?.name === 'AbortError') throw uiAuthError('Tempo esgotado ao conectar com o servidor.', 503);
+    if (err instanceof TypeError) throw uiAuthError('Sem conexão com o servidor. Tente novamente.', 503, 'NETWORK_ERROR');
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function ensureApiBase() {
   const apiBaseOverride = apiBaseDaUrl(window.location);
   if (!callbackCaptured) {
     callback = readCallback(window.location);
     callbackCaptured = true;
   }
   writeAuthStorage(OLD_TOKEN_KEY, null);
-  if (apiBaseOverride) {
-    API_BASE = apiBaseOverride;
-  } else {
-    const { res, json: cfg } = await fetchWithTimeout('./config.json', { cache: 'no-store', timeoutMs: 12000 });
-    if (!res.ok) throw uiAuthError('Não foi possível carregar a configuração do app.', res.status);
-    if (!cfg?.apiBase) throw uiAuthError('Configuração incompleta.', 503);
-    API_BASE = String(cfg.apiBase).replace(/\/+$/, '');
+  try {
+    API_BASE = await resolveRuntimeApiBase({
+      location: window.location,
+      fetchImpl: fetchConfigJson,
+      override: apiBaseOverride
+    });
+  } catch (err) {
+    if (err?.status) throw uiAuthError(err.message, err.status, err.code);
+    throw err;
   }
+  return API_BASE;
+}
+
+export async function loadAuthConfig() {
+  if (!API_BASE) await ensureApiBase();
   const requestConfig = async () => {
     const result = await fetchWithTimeout(API_BASE + '/auth/config', { cache: 'no-store' });
     if (result.res.status >= 500) throw responseError(result.res, result.json);
@@ -439,6 +523,12 @@ export async function loadConfig() {
     writeAuthStorage(INTENT_KEY, null);
   }
   watchAuthContext();
+}
+
+export async function loadConfig({ prefetchMe: shouldPrefetch = false } = {}) {
+  await ensureApiBase();
+  if (shouldPrefetch) prefetchMe();
+  return loadAuthConfig();
 }
 
 export async function api(path, options = {}) {

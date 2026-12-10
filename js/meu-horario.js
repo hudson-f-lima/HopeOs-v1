@@ -7,6 +7,7 @@
 //   3. Link pessoal legado (#t=<código>): compatibilidade 100% preservada.
 // Nada de innerHTML com dado da API: tudo entra por textContent.
 import { apiBaseDaUrl, formatarCentavosBRL } from './api-base.js';
+import { resolveRuntimeApiBase } from './runtime-config.js';
 import { aplicarIdentidadePublica } from './brand-theme.js';
 import {
   adicionarNaAgenda, baixarIcs, contatoSalaoGuardado, googleAgendaUrl,
@@ -88,11 +89,7 @@ function temAuthHabilitada() {
 
 async function resolverApi() {
   const override = apiBaseDaUrl(location); // só em host local (E2E/dev)
-  if (override) return override;
-  const res = await fetch('./config.json', { cache: 'no-store' });
-  const cfg = await res.json();
-  if (!cfg || !cfg.apiBase) throw new Error('config.json sem apiBase');
-  return String(cfg.apiBase).replace(/\/+$/, '');
+  return resolveRuntimeApiBase({ location, override });
 }
 
 async function chamarPublico(acao, body) {

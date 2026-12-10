@@ -3,6 +3,7 @@
 // (horários livres, combinações, antecedência, limites, cliente) é do backend; aqui só se
 // mostra e se envia. Nada de innerHTML com dado da API: tudo entra por textContent.
 import { apiBaseDaUrl, formatarCentavosBRL } from './api-base.js';
+import { resolveRuntimeApiBase } from './runtime-config.js';
 import { aplicarIdentidadePublica } from './brand-theme.js';
 import {
   adicionarNaAgenda, baixarIcs, contatoSalaoGuardado, googleAgendaUrl,
@@ -43,6 +44,12 @@ function el(tag, props = {}, ...filhos) {
 }
 function limpar(no) { while (no.firstChild) no.removeChild(no.firstChild); }
 function mostrar(id, sim = true) { const n = $(id); if (n) n.hidden = !sim; }
+function ocultarCarregando() {
+  const n = $('carregando');
+  if (!n) return;
+  n.setAttribute('aria-busy', 'false');
+  n.hidden = true;
+}
 function aviso(texto) {
   const a = $('aviso');
   a.textContent = texto || '';
@@ -67,12 +74,10 @@ function ddmm(data) { const [, m, d] = data.split('-'); return `${d}/${m}`; }
 async function resolverApi() {
   // ?apiBase= só vale com a página em host local (E2E/dev): no link público real,
   // ninguém troca a API para colher nome e WhatsApp (Red Team 2026-11, RT-11).
-  const override = apiBaseDaUrl(location);
-  if (override) return override;
-  const res = await fetch('./config.json', { cache: 'no-store' });
-  const cfg = await res.json();
-  if (!cfg || !cfg.apiBase) throw new Error('config.json sem apiBase');
-  return String(cfg.apiBase).replace(/\/+$/, '');
+  return resolveRuntimeApiBase({
+    location,
+    override: apiBaseDaUrl(location)
+  });
 }
 
 async function chamar(sufixo, opcoes = {}) {
@@ -775,6 +780,13 @@ async function atualizarBentoInicio() {
   mostrar('btnBentoConta', Boolean(s || temAuthHabilitada()));
 
   estado.ultimaReservaRebook = null;
+  $('tileHorariosTitulo').textContent = tokens.length ? `${tokens.length} horário(s)` : 'Meus horários';
+  $('tileHorariosMeta').textContent = tokens.length ? 'Salvo neste aparelho' : 'Consultar ou recuperar';
+  $('tileRepetirTitulo').textContent = 'Ver serviços';
+  $('tileRepetirMeta').textContent = `1 a ${maxServicos()} serviços por visita`;
+  mostrar('bentoInicio', true);
+  mostrar('blocoSalvarConta', !$('secConfirmacao').hidden && !sessaoCliente() && temAuthHabilitada());
+
   if (s && estado.api) {
     const r = await apiCliente(estado.api, `/reservas?slug=${encodeURIComponent(estado.slug)}`);
     if (r && r.status === 200 && r.corpo?.ok) {
@@ -791,14 +803,7 @@ async function atualizarBentoInicio() {
         $('tileRepetirMeta').textContent = ref.agendamento.servico;
       }
     }
-  } else {
-    $('tileHorariosTitulo').textContent = tokens.length ? `${tokens.length} horário(s)` : 'Meus horários';
-    $('tileHorariosMeta').textContent = tokens.length ? 'Salvo neste aparelho' : 'Consultar ou recuperar';
-    $('tileRepetirTitulo').textContent = 'Ver serviços';
-    $('tileRepetirMeta').textContent = `1 a ${maxServicos()} serviços por visita`;
   }
-  mostrar('bentoInicio', true);
-  mostrar('blocoSalvarConta', !$('secConfirmacao').hidden && !sessaoCliente() && temAuthHabilitada());
 }
 
 function recomecar() {
@@ -814,7 +819,7 @@ function recomecar() {
 }
 
 function indisponivel() {
-  mostrar('carregando', false);
+  ocultarCarregando();
   $('nomeSalao').textContent = 'Agendar horário';
   mostrar('indisponivel');
 }
@@ -900,8 +905,8 @@ async function iniciar() {
     else if (cb && cb.erro) aviso(cb.erro);
     r = resCat;
   } catch { r = null; }
-  if (!r) { mostrar('carregando', false); return aviso(MSG_CONEXAO); }
-  if (r.status !== 200) return r.status === 404 ? indisponivel() : (mostrar('carregando', false), aviso(mensagemDe(r)));
+  if (!r) { ocultarCarregando(); return aviso(MSG_CONEXAO); }
+  if (r.status !== 200) return r.status === 404 ? indisponivel() : (ocultarCarregando(), aviso(mensagemDe(r)));
   estado.catalogo = r.corpo.data;
   guardarSlugSalao(estado.slug);
   guardarContatoSalao({ nome: estado.catalogo.salao.nome || '' });
@@ -921,9 +926,10 @@ async function iniciar() {
   $('avisoVersao').textContent = (estado.catalogo.aviso && estado.catalogo.aviso.versao) || '—';
   document.title = `Agendar — ${estado.catalogo.salao.nome || 'salão'}`;
   renderServicos();
-  mostrar('carregando', false);
+  const bentoPromessa = atualizarBentoInicio();
+  ocultarCarregando();
   mostrar('fluxo');
-  await Promise.all([carregarFamilia(), atualizarBentoInicio()]);
+  await Promise.all([carregarFamilia(), bentoPromessa]);
   const rebookParam = (params.get('rebook') || '').trim();
   if (rebookParam) aplicarRebook(rebookParam.split(',').map(x => x.trim()).filter(Boolean));
 }
