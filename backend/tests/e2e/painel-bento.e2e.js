@@ -28,7 +28,9 @@ async function entrar(b, email) {
   await p.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 }); await p.waitForTimeout(500);
   return p;
 }
-const cartoesVisiveis = p => p.locator('#painelBento .bento-card:visible').evaluateAll(ns => ns.map(n => n.id));
+// Cartões que o papel vê (D-089), em qualquer lente do P1: só a classe da lente (`fora-da-lente`) é ignorada;
+// a regra de acesso (`hidden`) e a preferência (`bento-oculto`) continuam decidindo.
+const cartoesVisiveis = p => p.$$eval('#painelBento .bento-card', ns => ns.filter(n => n.classList.contains('fora-da-lente') ? !n.classList.contains('hidden') && !n.classList.contains('bento-oculto') : n.getClientRects().length > 0).map(n => n.id));
 const folhaAbriu = async (p, id) => (await p.locator(`#${id}:not(.hidden)`).count()) === 1
   && await p.evaluate(f => document.getElementById(f).contains(document.activeElement), id);
 const foco = p => p.evaluate(() => document.activeElement && document.activeElement.id);

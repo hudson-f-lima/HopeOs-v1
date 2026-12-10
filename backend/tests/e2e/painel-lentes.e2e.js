@@ -22,7 +22,7 @@ const LENTES = {
 const TODOS = ['bentoPrecisa', 'bentoDinheiro', 'bentoCaixa', 'bentoAgenda', 'bentoClientes', 'bentoEquipe', 'bentoComandas', 'bentoSimulador'];
 
 async function entrar(b, email, { esquema = 'light', lenteGuardada } = {}) {
-  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, colorScheme: esquema });
+  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, colorScheme: esquema, reducedMotion: 'reduce' }); // sem transição: o contraste é medido na cor final
   await ctx.addInitScript(guardada => {
     window.__cls = 0;
     try { new PerformanceObserver(l => { for (const e of l.getEntries()) if (!e.hadRecentInput) window.__cls += e.value; }).observe({ type: 'layout-shift', buffered: true }); } catch (_) { /* sem suporte */ }

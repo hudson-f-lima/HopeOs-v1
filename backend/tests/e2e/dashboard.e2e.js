@@ -2,7 +2,7 @@
 // Uso: node backend/tests/e2e/run-all.js dashboard
 const { autorizacaoAdmin } = require('./sessao-fixture');
 const { chromium } = require('playwright');
-const { irParaConta, abrirFolha, fecharFolhas } = require('./navegacao');
+const { irParaConta, abrirFolha, fecharFolhas, mostrarCartao } = require('./navegacao');
 const BASE = process.env.E2E_BASE || 'http://127.0.0.1:5599/index.html?apiBase=http://127.0.0.1:3399/api';
 let falhas = 0;
 const confere = (nome, ok, extra = '') => { console.log(`${ok ? 'ok ' : 'FALHOU'} ${nome}${extra ? ' — ' + extra : ''}`); if (!ok) falhas++; };
@@ -66,6 +66,7 @@ const hojeSP = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo',
 
   // Teclado: a folha abre com Enter no cartão.
   await fecharFolhas(p);
+  await mostrarCartao(p, '#bentoClientes'); // P1: Clientes fica na lente Equipe & Clientes
   await p.locator('#bentoClientes').focus(); await p.keyboard.press('Enter');
   await p.waitForSelector('#folhaClientes:not(.hidden)', { timeout: 3000 }).catch(() => {});
   confere('Enter abre a folha Clientes', await p.isVisible('#folhaClientes') && await p.isVisible('#dbPeopleWidget'));

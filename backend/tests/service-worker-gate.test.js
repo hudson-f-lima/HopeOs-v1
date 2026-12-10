@@ -182,7 +182,7 @@ test('SW11 v140 habilita navigation preload quando suportado, tolerando indispon
     const amb = criarAmbiente({ rede: async () => resposta('x'), preload });
     let fim; amb.handlers.activate({ waitUntil: p => { fim = p; } }); await fim;
     const versoes = []; amb.handlers.message({ data: { tipo: 'versao' }, source: { postMessage: m => versoes.push(m.versao) } });
-    assert.match(versoes[0], /v1-140-/);
+    assert.ok(Number((versoes[0].match(/v1-(\d+)-/) || [])[1]) >= 140, versoes[0]); // v1-140 ou posterior (ex.: P1 v1-141)
   }
   assert.equal(habilitou, 1);
 });

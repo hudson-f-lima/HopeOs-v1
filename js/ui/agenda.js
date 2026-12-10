@@ -505,6 +505,8 @@ export function renderWeekStats() {
   const set = (id, txt) => { const e = document.getElementById(id); if (e) e.textContent = txt; };
   set('weekRangeLabel', `${formatDDMM(dates[0])} - ${formatDDMM(dates[6])}`);
   set('agendaDateLabel', formatAgendaDate(state.selectedDay));
+  // M14 (rótulo no nome, WCAG 2.5.3): o nome acessível começa pelo texto visível da data.
+  document.getElementById('btnAgData')?.setAttribute('aria-label', `${formatAgendaDate(state.selectedDay)}, escolher a data no calendário do mês`);
   // O total diz o escopo: dia escolhido e profissionais na grade.
   set('dayCountLabel', pronta ? `${noDia} agend. no dia` : '… agend.');
   const dia = document.getElementById('dayCountLabel');

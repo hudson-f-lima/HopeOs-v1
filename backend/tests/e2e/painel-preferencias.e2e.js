@@ -19,7 +19,8 @@ async function entrar(ctx, email) {
   await p.click('#navDashboard'); await p.waitForSelector('#painelBento'); await p.waitForTimeout(600);
   return p;
 }
-const ordem = p => p.$$eval('#painelBento .bento-card', cs => cs.filter(c => getComputedStyle(c).display !== 'none').map(c => c.id));
+// Ordem da grade em qualquer lente do P1: ignora só a classe da lente; `hidden` e `bento-oculto` continuam valendo.
+const ordem = p => p.$$eval('#painelBento .bento-card', cs => cs.filter(c => c.classList.contains('fora-da-lente') ? !c.classList.contains('hidden') && !c.classList.contains('bento-oculto') : getComputedStyle(c).display !== 'none').map(c => c.id));
 const linha = (p, id, pref) => p.locator(`#personalizarLista [data-cartao="${id}"] input[data-pref="${pref}"]`);
 
 (async () => {
