@@ -7,6 +7,15 @@ const { pathToFileURL } = require('node:url');
 
 const ROOT = path.resolve(__dirname, '../..');
 
+test('runtime-config: fontes Business e Cliente resolvem o mesmo módulo compartilhado', async () => {
+  const shared = await import(pathToFileURL(path.join(ROOT, 'packages/shared/src/runtime-config.js')).href);
+  for (const app of ['business', 'client']) {
+    const source = await import(pathToFileURL(path.join(ROOT, 'apps', app, 'js/runtime-config.js')).href);
+    assert.equal(source.resolveRuntimeApiBase, shared.resolveRuntimeApiBase);
+    assert.equal(source.DEFAULT_API_BASE, shared.DEFAULT_API_BASE);
+  }
+});
+
 function createStorage() {
   const map = new Map();
   return {
