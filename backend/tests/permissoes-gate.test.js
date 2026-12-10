@@ -435,7 +435,7 @@ test('G23 ficha do cliente (/clientes/:id/ficha): RBAC Q5 (admin vê financeiro,
   assert.strictEqual(outroTenant.status, 404, 'cliente de outra empresa retorna 404');
 });
 
-test('G24 cadastros profundos 032 (Q7 + foto binária + LGPD): admin edita gestão/foto, recepção não vê campos sensíveis, profissional só vê própria chave Pix, opt-out gerido pelo servidor', async () => {
+test('G24 cadastros profundos 032 (Q7 + foto binária + LGPD): admin edita gestão/foto, recepção não vê campos sensíveis, titular vê CPF/Pix e colegas recebem máscara, opt-out gerido pelo servidor', async () => {
   // Admin preenche dados de gestão/Salão-Parceiro em Ana (P1) e Bruno (P2).
   const patchP1 = await request('PATCH', `/api/profissionais/${P1}`, {
     token: 'h.admin.s',
@@ -469,7 +469,7 @@ test('G24 cadastros profundos 032 (Q7 + foto binária + LGPD): admin edita gest�
     }
   }
 
-  // Profissional (Ana = P1): vê a própria chave_pix em leitura, mas nunca CPF/obs nem chave_pix de colega (Bruno = P2).
+  // Profissional (Ana = P1): vê próprios CPF/Pix; colega tem máscara e notas internas não aparecem.
   const profLista = (await request('GET', '/api/profissionais', { token: 'h.prof.s' })).data.data;
   const selfP1 = profLista.find(p => p.id === P1);
   const colP2 = profLista.find(p => p.id === P2);

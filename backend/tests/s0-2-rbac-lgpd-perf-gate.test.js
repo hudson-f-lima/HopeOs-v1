@@ -90,8 +90,8 @@ test('Painel HTTP: 2ª leitura evita banco e escrita invalida a resposta',async 
     assert.equal((await get('/api/cockpit','admin')).status,200);const firstMs=performance.now()-start;const first=reads;assert.ok(first>0);
     const warm=performance.now();
     assert.equal((await get('/api/cockpit','admin')).status,200);assert.equal(reads,first);
-    assert.equal((await get('/api/cockpit','recepcao')).status,403,'cache financeiro aquecido não evita RBAC');
     t.diagnostic(JSON.stringify({ambiente:'fixture local sem banco remoto',fria_ms:Math.round(firstMs),cache_ms:Math.round(performance.now()-warm),leituras_primeira:first,leituras_segunda:reads-first}));
+    assert.equal((await get('/api/cockpit','recepcao')).status,403,'cache financeiro aquecido não evita RBAC');
     const write=await fetch(base+'/api/clientes',{method:'POST',headers:{authorization:'Bearer h.admin.s','x-unidade-id':U,'content-type':'application/json'},body:JSON.stringify({nome:'Cliente de teste',whatsapp:'11988887777'})});
     assert.equal(write.status,201,await write.text());
     const before=reads;assert.equal((await get('/api/cockpit','admin')).status,200);assert.ok(reads>before);
