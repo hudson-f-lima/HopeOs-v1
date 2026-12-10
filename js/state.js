@@ -48,6 +48,9 @@ export const state = {
   catalog: { clientes: [], servicos: [], produtos: [], profissionais: [], formas_pagamento: [] },
   currentWeekStart: startOfWeek(todayStr()),
   weekAgenda: {},
+  weekExcecoes: [],
+  excecoesStatus: 'nao_solicitado',
+  excecoesFalharam: false,
   currentPayload: null,
   currentPreview: null,
   agendamentoIdParaCheckout: null,
@@ -173,8 +176,16 @@ export async function salvarEmpresa(body) {
 // leitura busca de novo.
 export function invalidarEmpresa() { limparEmpresa(); }
 
+let seqCatalog = 0;
 export async function loadCatalog({ silent = false } = {}) {
-  state.catalog = await api('/catalog');
+  const meu = ++seqCatalog;
+  const contextoValido = capturarContextoAgenda();
+  const catalog = await api('/catalog').catch(err => {
+    if (meu !== seqCatalog || !contextoValido()) return null;
+    throw err;
+  });
+  if (meu !== seqCatalog || !contextoValido()) return false;
+  state.catalog = catalog;
   if (!silent) stateBus.dispatchEvent(new CustomEvent('catalog:updated', { detail: state.catalog }));
   return state.catalog;
 }
@@ -187,39 +198,85 @@ export function notifyCatalogUpdated() {
 // vários pedidos; um mais antigo que chegue depois é descartado (não pinta outra semana na tela).
 // `semanaCarregada` diz de que semana são os dados em weekAgenda; a tela compara com a pedida.
 let seqSemana = 0;
-export function semanaPronta() { return state.semanaCarregada === state.currentWeekStart; }
+let seqExcecoes = 0;
+let versaoContexto = 0;
+const chaveContextoAgenda = () => {
+  const s = getSession();
+  return JSON.stringify([s?.instance, s?.epoch, s?.user_id, s?.empresa_id,
+    s?.unidade_id, s?.unit_id, state.session?.user_id, state.session?.empresa_id,
+    state.session?.unidade_id, state.session?.unit_id]);
+};
+// A versão distingue até A → B → A; comparar apenas ids aceitaria a primeira resposta de A.
+export function capturarContextoAgenda({ semana = false } = {}) {
+  const pedidoSemana = seqSemana;
+  const inicio = state.currentWeekStart;
+  const versao = versaoContexto;
+  const chave = chaveContextoAgenda();
+  return () => versao === versaoContexto && chave === chaveContextoAgenda() &&
+    (!semana || (pedidoSemana === seqSemana && inicio === state.currentWeekStart));
+}
+let contextoSemana = null;
+onAuthContextChanged(() => {
+  versaoContexto++;
+  seqSemana++;
+  seqExcecoes++;
+  seqCatalog++;
+  contextoSemana = null;
+  state.semanaCarregada = null;
+  state.weekAgenda = {};
+  state.catalog = { clientes: [], servicos: [], produtos: [], profissionais: [], formas_pagamento: [] };
+  state.gradeDia = {};
+  state.gradeFalha = {};
+  state.agendaCarregando = false;
+  definirExcecoes('nao_solicitado');
+});
+function definirExcecoes(status, excecoes = []) {
+  state.excecoesStatus = status;
+  state.weekExcecoes = excecoes;
+  state.excecoesFalharam = status === 'erro';
+}
+export function semanaPronta() {
+  return state.semanaCarregada === state.currentWeekStart && Boolean(contextoSemana?.());
+}
 
 export function notifyAgendaUpdated() {
   stateBus.dispatchEvent(new CustomEvent('agenda:updated', { detail: state.weekAgenda }));
 }
 
 export async function loadWeekExcecoes(inicio = state.currentWeekStart) {
-  if (!sessionPode('escala:ver') || !inicio) return false;
-  const meu = seqSemana;
-  const dates = weekDates(inicio);
-  const exc = await api('/disponibilidade?de=' + encodeURIComponent(dates[0]))
+  if (!sessionPode('escala:ver') || !inicio || inicio !== state.currentWeekStart) return false;
+  const meu = ++seqExcecoes;
+  const semana = seqSemana;
+  const contextoValido = capturarContextoAgenda();
+  const valido = () => meu === seqExcecoes && semana === seqSemana &&
+    state.currentWeekStart === inicio && contextoValido();
+  definirExcecoes('pendente');
+  stateBus.dispatchEvent(new CustomEvent('agenda:excecoes'));
+  const exc = await api('/disponibilidade?de=' + encodeURIComponent(weekDates(inicio)[0]))
     .then(d => (d && d.excecoes) || [])
     .catch(() => null);
-  if (meu !== seqSemana || state.currentWeekStart !== inicio) return false;
-  state.weekExcecoes = exc || [];
-  state.excecoesFalharam = exc === null; // sem os bloqueios, a grade não pode afirmar que está livre
-  stateBus.dispatchEvent(new CustomEvent('agenda:updated', { detail: state.weekAgenda }));
+  if (!valido()) return false;
+  definirExcecoes(exc === null ? 'erro' : 'carregado', exc || []);
+  // Bloqueios não alteram o resumo mensal: não cancelar/refazer a leitura do mês após o paint.
+  stateBus.dispatchEvent(new CustomEvent('agenda:excecoes'));
   return true;
 }
 
 export async function loadWeekAgenda(opts = {}) {
   const { deferExcecoes = false, silent = false } = opts && !(typeof Event !== 'undefined' && opts instanceof Event) ? opts : {};
   const meu = ++seqSemana;
+  const contextoValido = capturarContextoAgenda();
   const inicio = state.currentWeekStart;
   const dates = weekDates(inicio);
+  ++seqExcecoes;
+  definirExcecoes('nao_solicitado');
   state.agendaCarregando = true;
   if (!silent) stateBus.dispatchEvent(new CustomEvent('agenda:carregando'));
   const falhasDias = [];
   // Bloqueios e ausências da semana (D-046): a grade mostra e não oferece o horário bloqueado.
   // No boot (`deferExcecoes: true`), busca depois do primeiro paint via `loadWeekExcecoes`.
-  const excecoes = (!deferExcecoes && sessionPode('escala:ver'))
-    ? api('/disponibilidade?de=' + encodeURIComponent(dates[0])).then(d => (d && d.excecoes) || []).catch(() => null)
-    : Promise.resolve([]);
+  const excecoes = !deferExcecoes && sessionPode('escala:ver')
+    ? loadWeekExcecoes(inicio) : Promise.resolve(false);
   // A semana num pedido só (Onda 2): por dia, o mesmo que GET /agenda?data=D&marcadores=1. Falha
   // marca os 7 dias. Backend antigo sem a rota (404, deploys separados): cai nos pedidos por dia.
   const porDia = () => Promise.all(dates.map(d => api('/agenda?data=' + encodeURIComponent(d) + '&marcadores=1').catch(() => { falhasDias.push(d); return []; })));
@@ -230,11 +287,9 @@ export async function loadWeekAgenda(opts = {}) {
       falhasDias.push(...dates);
       return dates.map(() => []);
     });
-  const exc = await excecoes;
-  if (meu !== seqSemana) return false; // resposta antiga: outra semana já foi pedida
+  await excecoes;
+  if (meu !== seqSemana || state.currentWeekStart !== inicio || !contextoValido()) return false; // resposta antiga: outra semana já foi pedida
   state.agendaCarregando = false;
-  state.weekExcecoes = exc || [];
-  state.excecoesFalharam = exc === null; // sem os bloqueios, a grade não pode afirmar que está livre
   state.gradeDia = {}; // horário de trabalho do dia: recarrega junto com a agenda
   state.gradeFalha = {};
   state.weekAgenda = {};
@@ -242,6 +297,7 @@ export async function loadWeekAgenda(opts = {}) {
   state.agendaFalhasDias = new Set(falhasDias);
   dates.forEach((d, i) => { state.weekAgenda[d] = results[i]; });
   state.semanaCarregada = inicio;
+  contextoSemana = contextoValido;
   if (falhasDias.length < dates.length) state.agendaAtualizadaEm = new Date();
   if (!silent) stateBus.dispatchEvent(new CustomEvent('agenda:updated', { detail: state.weekAgenda }));
   return true;

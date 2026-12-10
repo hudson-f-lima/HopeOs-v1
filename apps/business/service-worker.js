@@ -1,5 +1,5 @@
 // HOPE OS PWA — cache do app shell só. Nunca cacheia /api/* (dados sempre do backend real).
-const CACHE_NAME = 'hope-os-shell-v1-139-perf-boot';
+const CACHE_NAME = 'hope-os-shell-v1-140-resiliencia';
 const SHELL_ASSETS = [
   './index.html',
   './manifest.json',
@@ -104,7 +104,10 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) => {
+    Promise.resolve().then(() => {
+      const preload = self.registration && self.registration.navigationPreload;
+      return preload ? preload.enable().catch(() => {}) : undefined;
+    }).then(() => caches.keys()).then((keys) => {
       // Havia um cache de outra versão: é uma atualização (e não a primeira instalação).
       const antigos = keys.filter((k) => k.startsWith('hope-os-shell-') && k !== CACHE_NAME);
       const eraAtualizacao = antigos.length > 0;
@@ -117,61 +120,75 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+// Mantém uma referência ao cache aberto ANTES da rede: uma resposta tardia de um
+// worker aposentado não pode recriar o cache que a próxima versão já apagou.
+function abrirCache() {
+  return caches.open(CACHE_NAME).catch(() => null);
+}
+function respostaValida(res, documento) {
+  return res && (documento || !res.headers || !/text\/html/i.test(res.headers.get('content-type') || ''));
+}
+function respostaOffline() {
+  return Response.error();
+}
+function guardarResposta(cachePromise, req, res, documento) {
+  if (!res || !res.ok || !respostaValida(res, documento)) return Promise.resolve();
+  const clone = res.clone();
+  return cachePromise.then(cache => cache && cache.put(req, clone)).catch(() => {});
+}
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
-
   const url = new URL(req.url);
-  if (url.origin !== self.location.origin) return; // não intercepta chamadas ao backend (outra origem)
-  if (url.pathname.includes('/api/')) return;
+  if (url.origin !== self.location.origin) return;
+  if (/\/api(?:\/|$)/.test(url.pathname) || /\/apps\/client(?:\/|$)/.test(url.pathname)) return;
   if (['auth_callback', 'auth_tx', 'code', 'token_hash', 'error', 'error_code', 'apiToken', 'access_token', 'refresh_token']
     .some(key => url.searchParams.has(key))) {
-    // O retorno de Auth tem credencial de uso único. Nunca grava a URL no cache do shell.
     event.respondWith(fetch(req, { cache: 'no-store' }));
     return;
   }
-  // Página pública de agendamento (agendar.html): sempre da rede, nunca cacheada.
-  // Agendar exige o backend no ar (sem valor offline) e não deve ficar presa a uma
-  // versão antiga no aparelho de quem também usa o app interno.
-  // O mesmo vale para o link pessoal do cliente (meu-horario.html, C2).
-  if (/\/(agendar\.html|js\/agendar\.js|css\/agendar\.css|meu-horario\.html|js\/meu-horario\.js|js\/calendario-cliente\.js|js\/cliente-auth\.js|js\/cliente-carteira\.js|js\/push-cliente\.js|sw-cliente\.js|manifest-cliente\.json)$/.test(url.pathname)) return;
+  if (/\/(agendar(?:\.html)?|meu-?horario(?:\.html)?)(?:\/|$)/.test(url.pathname) ||
+    /\/(?:js\/(?:agendar|meu-horario|calendario-cliente|cliente-auth|cliente-carteira|push-cliente)\.js|css\/agendar\.css|sw-cliente\.js|manifest-cliente\.json)$/.test(url.pathname)) return;
 
-  // Navegação/HTML e módulos JS/CSS do app: rede primeiro, cache só como fallback offline.
-  // Servir o shell via cache primeiro escondia atualizações reais: depois de um deploy, a
-  // primeira abertura do app mostrava o HTML novo com o JavaScript velho (auditoria da recorrência,
-  // 2026-11-16: o "Repetir" do novo agendamento não aparecia). A cópia do cache continua valendo
-  // sem internet. Só ícone e manifesto (que não carregam regra) ficam com cache primeiro.
-  const redePrimeiro = req.mode === 'navigate' || req.destination === 'document' || req.destination === 'script' || req.destination === 'style' ||
-    /\.(html|js|css)$/.test(url.pathname);
+  const navegacao = req.mode === 'navigate' || req.destination === 'document';
+  const documento = navegacao || /\.html$/.test(url.pathname);
+  const redePrimeiro = documento || req.destination === 'script' || req.destination === 'style' || /\.(js|css)$/.test(url.pathname);
+  const cachePromise = abrirCache();
+  const scope = self.registration && self.registration.scope;
+  // Só a entrada Business pode usar index.html como shell (nunca uma rota arbitrária).
+  const shellURL = scope ? new URL('index.html', scope).href : new URL('index.html', req.url).href;
+  const entradaBusiness = navegacao && (url.href.split('?')[0] === shellURL ||
+    (scope && url.pathname === new URL(scope).pathname));
+  const cached = cachePromise.then(async cache => {
+    if (!cache) return undefined;
+    const exact = await cache.match(req);
+    if (respostaValida(exact, documento)) return exact;
+    return entradaBusiness ? cache.match(shellURL) : undefined;
+  }).catch(() => undefined);
+
+  // Preload pendente já é a única requisição de navegação em voo. Só inicia fetch
+  // quando o navegador confirma que não há resposta preload aproveitável.
+  const network = Promise.resolve(navegacao ? event.preloadResponse : undefined)
+    .catch(() => undefined)
+    .then(preload => preload && preload.type !== 'error' ? preload : fetch(req))
+    .then(res => respostaValida(res, documento) ? res : respostaOffline());
+  const atualizacao = network.then(res => guardarResposta(cachePromise, req, res, documento)).catch(() => {});
+  if (event.waitUntil) event.waitUntil(atualizacao);
+
   if (redePrimeiro) {
-    event.respondWith(
-      fetch(req)
-        .then((res) => {
-          if (res && res.ok) {
-            const clone = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
-          }
-          return res;
-        })
-        .catch(() => caches.open(CACHE_NAME).then(cache => cache.match(req)))
-    );
+    event.respondWith((async () => {
+      let timer;
+      let terminou = false;
+      const rede = network.catch(async () => (await cached) || respostaOffline());
+      // Sem cache não há prazo artificial: a única resposta útil pode chegar tarde.
+      const fallback = cached.then(copia => navegacao && copia && !terminou ? new Promise(resolve => {
+        timer = setTimeout(() => resolve(copia), 3000);
+      }) : new Promise(() => {}));
+      try { return await Promise.race([rede, fallback]); }
+      finally { terminou = true; if (timer !== undefined) clearTimeout(timer); }
+    })());
     return;
   }
-
-  // Demais assets do shell (manifest, ícone): cache-first com atualização em segundo
-  // plano, aceitável porque não escondem lógica/regra alguma.
-  event.respondWith(
-    caches.open(CACHE_NAME).then(cache => cache.match(req)).then((cached) => {
-      const network = fetch(req)
-        .then((res) => {
-          if (res && res.ok) {
-            const clone = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
-          }
-          return res;
-        })
-        .catch(() => cached);
-      return cached || network;
-    })
-  );
+  event.respondWith(cached.then(copia => copia || network.catch(respostaOffline)));
 });

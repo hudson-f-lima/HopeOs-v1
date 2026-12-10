@@ -455,6 +455,7 @@ function renderStatus() {
     const diaFalhou = state.agendaFalhasDias && state.agendaFalhasDias.has(state.selectedDay);
     const gradeFalhou = state.gradeFalha && state.gradeFalha[state.selectedDay];
     if (diaFalhou) { partes.push('Os agendamentos deste dia não carregaram: horários vazios não estão confirmados.'); tentar = true; }
+    else if (sessionPode('escala:ver') && (state.excecoesStatus === 'pendente' || state.excecoesStatus === 'nao_solicitado')) partes.push('Conferindo os bloqueios da semana…');
     else if (state.excecoesFalharam) { partes.push('Os bloqueios não carregaram: horários vazios não estão confirmados.'); tentar = true; }
     else if (gradeFalhou) { partes.push('A escala do dia não carregou: horários vazios não estão confirmados.'); tentar = true; }
     if (state.agendaErro) { partes.push(state.agendaErro); tentar = true; }
@@ -1881,6 +1882,7 @@ export function initAgenda() {
     atualizarPaineis();
   });
 
+  stateBus.addEventListener('agenda:excecoes', renderTimeline);
   stateBus.addEventListener('agenda:carregando', renderStatus);
   document.getElementById('agStatus')?.addEventListener('click', ev => { if (ev.target.id === 'btnAgTentar') recarregarAgenda(); });
   stateBus.addEventListener('catalog:updated', () => {

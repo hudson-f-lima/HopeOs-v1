@@ -3,7 +3,7 @@
 // até o próximo agendamento, até o fim do expediente (da disponibilidade do dia) ou +30/+60 min.
 // O que o próprio profissional marcou só ele encurta ou remove (a equipe vê, sem botões).
 import { api } from '../api.js';
-import { state, sessionPode, loadWeekAgenda, findProfissionalNome } from '../state.js';
+import { state, sessionPode, loadWeekAgenda, findProfissionalNome, capturarContextoAgenda } from '../state.js';
 import { escapeHtml, openModal, closeModal, showBanner } from '../utils.js';
 
 const el = id => document.getElementById(id);
@@ -39,26 +39,29 @@ export function htmlBloqueios(profId, data, { horaInicio, horaFim, pxPorMin }) {
 // O horário de trabalho do dia vem do servidor (/disponibilidade/grade, sem tirar bloqueios); o
 // resto da faixa da grade é "fora da escala". Dia inteiro sem horário ganha rótulo.
 const ROTULO_DIA = { FOLGA: 'Folga', UNIDADE_FECHADA: 'Fechado', UNIDADE_SEM_HORARIO: 'Fechado', ESCALA_NAO_PUBLICADA: 'Escala não publicada', SEM_HORARIO: 'Fora da escala', AUSENCIA: '' };
-const carregando = new Set();
+const carregando = new Map();
 export function gradeDoDia(data) { return (state.gradeDia || {})[data] || null; }
 // Devolve true quando carregou, 'falha' quando o servidor não respondeu (a tela mostra o dia como
 // não confirmado, D-055) e false quando não há o que fazer agora (já tem, já está carregando,
 // sem permissão ou falhou antes: só tenta de novo pelo botão "Tentar de novo").
 export async function carregarGradeDia(data, { forcar = false } = {}) {
-  if (!sessionPode('escala:ver') || gradeDoDia(data) || carregando.has(data)) return false;
+  if (!sessionPode('escala:ver') || gradeDoDia(data) || carregando.get(data)?.()) return false;
   if (!forcar && state.gradeFalha && state.gradeFalha[data]) return false;
-  carregando.add(data);
+  const contextoValido = capturarContextoAgenda({ semana: true });
+  carregando.set(data, contextoValido);
   try {
     const g = await api('/disponibilidade/grade?data=' + encodeURIComponent(data));
+    if (!contextoValido()) return false;
     state.gradeDia = state.gradeDia || {};
     state.gradeDia[data] = Object.fromEntries((g.profissionais || []).map(p => [p.profissionalId, p]));
     if (state.gradeFalha) delete state.gradeFalha[data];
     return true;
   } catch (_) {
+    if (!contextoValido()) return false;
     state.gradeFalha = state.gradeFalha || {};
     state.gradeFalha[data] = true;
     return 'falha';
-  } finally { carregando.delete(data); }
+  } finally { if (carregando.get(data) === contextoValido) carregando.delete(data); }
 }
 
 // Por que a grade não pode afirmar que um horário está livre (D-055). null = pode afirmar.
@@ -66,6 +69,7 @@ export function motivoIncerto(profId, data) {
   if (state.agendaFalhasDias && state.agendaFalhasDias.has(data)) return 'Os agendamentos deste dia não carregaram';
   if (state.excecoesFalharam) return 'Os bloqueios da semana não carregaram';
   if (!sessionPode('escala:ver')) return 'Sem acesso à escala: o servidor confere ao agendar';
+  if (state.excecoesStatus !== 'carregado') return 'Conferindo os bloqueios da semana…';
   if (state.gradeFalha && state.gradeFalha[data]) return 'A escala do dia não carregou';
   const g = gradeDoDia(data);
   if (!g) return 'Conferindo a escala…';

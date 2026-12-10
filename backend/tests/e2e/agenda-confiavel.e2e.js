@@ -129,6 +129,24 @@ async function entrar(b, email, viewport = { width: 390, height: 844 }) {
   await r.click('#btnAgTentar'); await r.waitForTimeout(1500);
   confere('ao tentar de novo, a grade volta a afirmar livre/fora', await r.locator('#agendaGrid .slot-vazio.incerto').count() === 0 && await r.locator('#agendaGrid .slot-vazio').count() > 0);
 
+  // P0 residual: bloqueios pendentes nunca apresentam horários vazios como livres.
+  let liberarBloqueios;
+  const bloqueiosRetidos = new Promise(resolve => { liberarBloqueios = resolve; });
+  await r.route('**/api/disponibilidade?*', async route => {
+    await bloqueiosRetidos;
+    await route.abort();
+  });
+  await r.evaluate(() => { import('./js/state.js').then(m => m.loadWeekExcecoes()); });
+  await r.waitForFunction(() => /Conferindo os bloqueios/.test(document.querySelector('#agStatus').textContent));
+  confere('bloqueios pendentes: nenhum horário vazio parece livre', await r.locator('#agendaGrid .slot-vazio.incerto').count() > 0 && await r.locator('#agendaGrid .slot-vazio:not(.incerto)').count() === 0);
+  liberarBloqueios();
+  await r.waitForFunction(() => /Os bloqueios não carregaram/.test(document.querySelector('#agStatus').textContent));
+  confere('falha dos bloqueios oferece retry sem liberar horários', await r.isVisible('#btnAgTentar') && await r.locator('#agendaGrid .slot-vazio:not(.incerto)').count() === 0);
+  await r.unroute('**/api/disponibilidade?*');
+  await r.click('#btnAgTentar');
+  await r.waitForFunction(() => !/bloqueios/.test(document.querySelector('#agStatus').textContent));
+  confere('retry dos bloqueios devolve disponibilidade confirmada', await r.locator('#agendaGrid .slot-vazio.incerto').count() === 0 && await r.locator('#agendaGrid .slot-vazio').count() > 0);
+
   // 4) Dia sem resposta.
   const diaFalho = await r.evaluate(() => document.querySelector('.day-pill.selected').dataset.day);
   // Onda 2: a semana vem num pedido só; sem resposta, os 7 dias (inclusive este) ficam marcados.
