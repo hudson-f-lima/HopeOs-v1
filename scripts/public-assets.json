@@ -85,7 +85,8 @@
     "manifest.json",
     "service-worker.js",
     "css/s02-polimento.css",
-    "css/metas-ganhos.css"
+    "css/metas-ganhos.css",
+    "css/theme-switch.css"
   ],
   "client": [
     "agendar.html",

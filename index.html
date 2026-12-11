@@ -33,6 +33,7 @@
 <link rel="stylesheet" href="css/painel-lentes.css"/>
 <link rel="stylesheet" href="css/s02-polimento.css"/>
 <link rel="stylesheet" href="css/metas-ganhos.css"/>
+<link rel="stylesheet" href="css/theme-switch.css"/>
 <link rel="stylesheet" href="css/decisao-rendimento.css"/>
 <link rel="stylesheet" href="css/saas-conta.css"/>
 <link rel="stylesheet" href="css/date-calendar.css"/>
@@ -692,7 +693,7 @@
         </section>
         <section class="gestao-grupo" aria-labelledby="gestaoApareceTitulo">
           <h3 id="gestaoApareceTitulo">Como a agenda aparece</h3>
-          <button type="button" class="gestao-atalho subtab-btn" data-subtab="aparencia" id="subtabBtnAparencia" aria-haspopup="dialog" aria-controls="subtab-aparencia" data-termos="neste aparelho zoom grade passo arraste">Zoom e passo do arraste</button>
+          <button type="button" class="gestao-atalho subtab-btn" data-subtab="aparencia" id="subtabBtnAparencia" aria-haspopup="dialog" aria-controls="subtab-aparencia" data-termos="neste aparelho zoom grade passo arraste tema claro escuro aparência">Zoom e passo do arraste</button>
         </section>
         <section class="gestao-grupo" aria-labelledby="gestaoSozinhosTitulo">
           <h3 id="gestaoSozinhosTitulo">Clientes que agendam sozinhos</h3>
@@ -1300,6 +1301,18 @@
     </div>
 
     <div class="subtab-content hidden" id="subtab-aparencia">
+      <!-- From Uiverse.io by andrew-demchenk0 - [https://uiverse.io/andrew-demchenk0/honest-stingray-90](https://uiverse.io/andrew-demchenk0/honest-stingray-90) | MIT License, Copyright (c) andrew-demchenk0 (A) -->
+      <div class="hope-theme-preference">
+        <div><label for="gestaoThemeSwitch" class="hope-theme-switch__caption">Tema escuro</label><p id="gestaoThemeDica" class="hope-theme-switch__hint">Só neste aparelho. A opção Automático continua em Minha conta.</p></div>
+        <label class="hope-theme-switch__control" aria-label="Alternar tema claro e escuro">
+          <span class="hope-theme-switch">
+            <span class="hope-theme-switch__sun" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g fill="#ffd43b"><circle r="5" cy="12" cx="12"></circle><path d="m21 13h-1a1 1 0 0 1 0-2h1a1 1 0 0 1 0 2zm-17 0h-1a1 1 0 0 1 0-2h1a1 1 0 0 1 0 2zm13.66-5.66a1 1 0 0 1-.66-.29 1 1 0 0 1 0-1.41l.71-.71a1 1 0 1 1 1.41 1.41l-.71.71a1 1 0 0 1-.75.29zm-12.02 12.02a1 1 0 0 1-.71-.29 1 1 0 0 1 0-1.41l.71-.66a1 1 0 0 1 1.41 1.41l-.71.71a1 1 0 0 1-.7.24zm6.36-14.36a1 1 0 0 1-1-1v-1a1 1 0 0 1 2 0v1a1 1 0 0 1-1 1zm0 17a1 1 0 0 1-1-1v-1a1 1 0 0 1 2 0v1a1 1 0 0 1-1 1zm-5.66-14.66a1 1 0 0 1-.7-.29l-.71-.71a1 1 0 0 1 1.41-1.41l.71.71a1 1 0 0 1 0 1.41 1 1 0 0 1-.71.29zm12.02 12.02a1 1 0 0 1-.7-.29l-.66-.71a1 1 0 0 1 1.36-1.36l.71.71a1 1 0 0 1 0 1.41 1 1 0 0 1-.71.24z"></path></g></svg></span>
+            <span class="hope-theme-switch__moon" aria-hidden="true"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 384 512"><path d="m223.5 32c-123.5 0-223.5 100.3-223.5 224s100 224 223.5 224c60.6 0 115.5-24.2 155.8-63.4 5-4.9 6.3-12.5 3.1-18.7s-10.1-9.7-17-8.5c-9.8 1.7-19.8 2.6-30.1 2.6-96.9 0-175.5-78.8-175.5-176 0-65.8 36-123.1 89.3-153.3 6.1-3.5 9.2-10.5 7.7-17.3s-7.3-11.9-14.3-12.5c-6.3-.5-12.6-.8-19-.8z"></path></svg></span>
+            <input type="checkbox" role="switch" id="gestaoThemeSwitch" class="hope-theme-switch__input" aria-label="Tema escuro" aria-describedby="gestaoThemeDica" aria-checked="false">
+            <span class="hope-theme-switch__slider"></span>
+          </span>
+        </label>
+      </div>
       <p class="aparelho-aviso" role="note"><b>Só neste aparelho.</b> Cada pessoa escolhe a sua. Não muda a agenda de mais ninguém.</p>
       <div class="field">
         <label for="agZoom">Zoom da grade</label>
