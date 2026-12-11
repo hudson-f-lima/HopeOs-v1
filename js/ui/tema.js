@@ -11,6 +11,7 @@ const BRAND_VARS = ['--brand-primary', '--brand-on-primary', '--brand-hover', '-
 
 let identidadeAtiva = null;
 let mediaDark = null;
+let controlesVinculados = false;
 
 function preferenciaPessoal() {
   try {
@@ -51,6 +52,24 @@ function aplicarTokensCor() {
   raiz.style.setProperty('--brand-accent', escuro ? tokens.accentDarkHex : tokens.accentLightHex);
 }
 
+
+function sincronizarSwitch() {
+  const input = document.getElementById('gestaoThemeSwitch');
+  if (!input) return;
+  const modo = document.documentElement.getAttribute('data-theme');
+  const escuro = modo === 'dark' || (!modo && Boolean(window.matchMedia?.('(prefers-color-scheme: dark)').matches));
+  input.checked = escuro;
+  input.setAttribute('aria-checked', String(escuro));
+}
+
+function escolherTema(valor) {
+  try {
+    if (valor === 'auto') localStorage.removeItem(CHAVE);
+    else localStorage.setItem(CHAVE, valor);
+  } catch (_) { /* mantém o comportamento local mesmo sem armazenamento */ }
+  aplicar(valor);
+}
+
 function aplicar(temaPessoal) {
   const raiz = document.documentElement;
   const empresaModo = identidadeAtiva?.themeMode;
@@ -69,6 +88,8 @@ function aplicar(temaPessoal) {
     m.setAttribute('content', temaFinal === 'light' ? COR_BARRA.light : temaFinal === 'dark' ? COR_BARRA.dark : original);
   });
   aplicarTokensCor();
+  document.querySelectorAll('input[name="tema"]').forEach(input => { input.checked = input.value === temaPessoal; });
+  sincronizarSwitch();
 }
 
 export function aplicarTemaEmpresa(identidade) {
@@ -88,20 +109,17 @@ export function limparTemaEmpresa() {
 export function initTema() {
   const atual = preferenciaPessoal();
   aplicar(atual);
-  const marcado = document.querySelector(`input[name="tema"][value="${atual}"]`);
-  if (marcado) marcado.checked = true;
-  document.querySelectorAll('input[name="tema"]').forEach(input => {
-    input.addEventListener('change', () => {
-      if (!input.checked) return;
-      try {
-        if (input.value === 'auto') localStorage.removeItem(CHAVE);
-        else localStorage.setItem(CHAVE, input.value);
-      } catch (_) { /* aplica só nesta sessão */ }
-      aplicar(input.value);
+  if (!controlesVinculados) {
+    document.querySelectorAll('input[name="tema"]').forEach(input => {
+      input.addEventListener('change', () => { if (input.checked) escolherTema(input.value); });
     });
-  });
+    document.getElementById('gestaoThemeSwitch')?.addEventListener('change', ev => {
+      escolherTema(ev.currentTarget.checked ? 'escuro' : 'claro');
+    });
+    controlesVinculados = true;
+  }
   if (typeof window !== 'undefined' && window.matchMedia && !mediaDark) {
     mediaDark = window.matchMedia('(prefers-color-scheme: dark)');
-    mediaDark.addEventListener?.('change', () => aplicarTokensCor());
+    mediaDark.addEventListener?.('change', () => { aplicarTokensCor(); sincronizarSwitch(); });
   }
 }
