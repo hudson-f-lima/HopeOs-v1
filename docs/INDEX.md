@@ -38,6 +38,8 @@ SQL dentro destes documentos é **DRAFT ONLY**: o schema real está em `supabase
 
 | Documento | Situação em 2026-12-06 |
 |---|---|
+| [`planning/API_CLOUD_RUN_SAO_PAULO_PRD_DRAFT.md`](planning/API_CLOUD_RUN_SAO_PAULO_PRD_DRAFT.md) | **DRAFT** (12/12): PRD da API no Cloud Run em São Paulo (cobrança por requisição, ~US$ 2/mês), lembretes via Cloud Scheduler em serviço privado; decisão proposta D-138, sem deploy |
+| [`planning/MIGRACAO_CLOUDFLARE_PRD_DRAFT.md`](planning/MIGRACAO_CLOUDFLARE_PRD_DRAFT.md) | **DRAFT** (11/12): PRD da migração da PWA para Cloudflare Workers (só assets) e backup cifrado imutável em R2; API no Render e banco no Supabase ficam; decisão proposta D-137, sem deploy |
 | [`planning/ONDA06_CAPACITY_DECISION_DRAFT.md`](planning/ONDA06_CAPACITY_DECISION_DRAFT.md) | **PROMOTED — D-129** (06/12): capacidade M21, migration **`042`**, rollback, gates e concorrência PostgreSQL 16. Split-Time e lista de espera automática permanecem desligados na aplicação. |
 | [`planning/ONDA05_ECOSSISTEMA_FINANCEIRO_DRAFT.md`](planning/ONDA05_ECOSSISTEMA_FINANCEIRO_DRAFT.md) | **PROMOTED — D-128** (06/12): ecossistema financeiro Onda 05 (`M11`·`M14`·`M15`·`M16`), migration **`041`** + rollback + gate SQL e homologação piloto DEEP (`8,70/10`) de `intelligent-compact-ui-ux`. |
 | [`planning/M26_BASELINE.md`](planning/M26_BASELINE.md) | Inventário de origem, mapa dos 52 engines por domínio, migrations e riscos da M26. |
