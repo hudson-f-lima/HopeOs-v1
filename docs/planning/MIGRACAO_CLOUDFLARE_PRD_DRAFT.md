@@ -4,6 +4,8 @@
 > Decisão proposta: **D-137** (a confirmar contra a `main` no momento da promoção).
 > Base: `main` em `a1fafc9` (2026-12-11). Perfil: **segurança máxima** (menor superfície, menor privilégio, reversível por etapa).
 
+> **Escopo de desempenho (2026-12-12):** esta migração é por **segurança**, não por velocidade. A PWA já sai por CDN no GitHub Pages (~0,14 s medido); o gargalo é a API em Oregon com banco em São Paulo — ver [`API_CLOUD_RUN_SAO_PAULO_PRD_DRAFT.md`](API_CLOUD_RUN_SAO_PAULO_PRD_DRAFT.md). A CSP (`connect-src`) definida aqui precisa receber a nova URL da API quando aquele corte acontecer.
+
 ## 1. Problema
 | # | Fato (fonte) | Classificação |
 |---|---|---|
