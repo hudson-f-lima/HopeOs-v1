@@ -209,9 +209,13 @@ function initNavegacao() {
     retornoMetas = null;
   });
   caixa.addEventListener('click', () => {
+    // Já no Painel, a troca de aba não busca o caixa de novo: busca aqui, senão a folha
+    // mostrava o caixa de antes da última comanda (teste de 13/12/2026).
+    const jaNoPainel = state.activeTab === 'dashboard';
     showTab('dashboard');
     show('btnVoltarGestao');
     abrirFolha('folhaCaixa');
+    if (jaNoPainel && sessionPode('caixa:conferir')) atualizarCaixa();
   });
   // Folha Equipe do Painel (D-089): atalho para Metas e ganhos; "Voltar" devolve ao cartão Equipe.
   const metasDoPainel = atalho => {
