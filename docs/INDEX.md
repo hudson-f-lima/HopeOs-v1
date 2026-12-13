@@ -31,6 +31,7 @@ Este arquivo é só índice. O estado operacional está em [`PROJECT_STATE.md`](
 - [`../RUNBOOK.md`](../RUNBOOK.md) cobre preparação, publicação e reversão dos artefatos da PWA.
 - [`RUNBOOK_MIGRATION_007.md`](RUNBOOK_MIGRATION_007.md): 007 já aplicada; mantém a verificação (§4) e a limpeza de dados (§4.1).
 - [`RUNBOOK_BACKUP.md`](RUNBOOK_BACKUP.md): backup e teste de restauração; a rotina diária está adiada pelo dono.
+- [`RUNBOOK_CLOUD_RUN_DEPLOY.md`](RUNBOOK_CLOUD_RUN_DEPLOY.md): recursos do Google (E2), deploy manual no Cloud Run (E3), passos do dono e rollback; D-139 DRAFT, nada implantado.
 - Skills (16) em [`../.claude/skills/`](../.claude/skills/): `steward` (governança de integração e QA), `completar-lacuna`, `red-team` (auditoria focal de P0/P1 no diff), `blue-team` (remediação dirigida de findings com regressão), `deploy-producao`, `auditoria-estado`, `avaliar-proposta`, `integracao-futura`, `usabilidade-pwa`, `agendamento-inteligente`, `agenda-cards` (grade, cards e arraste da agenda), `fechar-pendencias` (triar e ordenar o que está em aberto), `orquestracao-multiagente` (motor DAG/tiers/privacidade/consolidação), `migration-segura` (ciclo completo de migrations autorizadas; base `001–042` em `supabase/migrations.lock`), `app-cliente-multiservico` (evolução pública de `apps/client/` + `publicBooking.js`) e `intelligent-compact-ui-ux` (v1.1 — Adaptive Design Engineering: Bento adaptativo, M3 Expressive, Apple HIG, 80-15-5, densidade espacial e scorecard UX).
 
 ## 5. Planejamento e análises

@@ -9,7 +9,10 @@
 |---|---|
 | Decisão proposta | **D-139** (a D-137 foi ocupada na `main` pelo ledger M16; D-138 está reservada ao PRD da Cloudflare). Conferir de novo na promoção |
 | Etapa E0, suspender `hopeos-v1-dw8b` | **FEITA** em 2026-12-12 15:02 UTC (Render API: `suspended`, `suspenders: user`; `/api/health` → 503). Exclusão pendente, sem pressa |
-| Etapa E0, linha de base de latência | Pendente: depende do `Server-Timing` do PR de código (E1) |
+| Etapa E0, linha de base de latência | **FEITA** em 2026-12-13 no Render (Oregon): catálogo público p50 ≈ 490 ms / p95 ≈ 1294 ms; `slots` p50 ≈ 955 ms / p95 ≈ 1135 ms; banco ≈ 93–99 % do tempo do servidor (7–11 chamadas ao Supabase por requisição). Flag desligada de novo |
+| Etapa E1, PR de código | **FEITA**: PRs #195 e #192 integrados na `main` |
+| Etapa E2, projeto Google | **FEITA** pelo dono em 2026-12-13; detalhe e evidência em [`../RUNBOOK_CLOUD_RUN_DEPLOY.md`](../RUNBOOK_CLOUD_RUN_DEPLOY.md) |
+| Etapa E3, workflow de deploy | Em PR rascunho (`deploy-cloud-run.yml`, só disparo manual, aprovação do dono). **Nenhum deploy executado** |
 | Backup do banco (`backup.js` + `restore-check.js`) | Pendente, executado pelo dono; **independe** deste plano e vem antes do corte |
 | Lembretes em produção | Confirmado no log da API ativa (`HopeOs-v1`, `srv-d95c…`): `[lembretes] agendador ligado (a cada 60 s)`, VAPID ativo. A migração dos lembretes (§4) é, portanto, real, não teórica |
 | Ordem entre os PRDs | **1) este (velocidade), 2) Cloudflare (segurança; obrigatória antes de cliente pagante).** O backup local roda já |
@@ -81,9 +84,9 @@ Trade-off aceito: o serviço público pode "esfriar" após ociosidade (partida a
 ## 7. Etapas (cada uma reversível)
 | Etapa | Entrega | Quem | Autorização | Validação | Rollback |
 |---|---|---|---|---|---|
-| E0 | ~~Suspender `hopeos-v1-dw8b`~~ **FEITO 2026-12-12**; resta medir a linha de base com `Server-Timing` no Render (depende de E1) | Dono + agente | Sim (produção) | p50/p95 por rota a partir do Brasil registrados | Reativar serviço (*Resume*) |
+| E0 | ~~Suspender `hopeos-v1-dw8b`~~ **FEITO 2026-12-12**; ~~linha de base com `Server-Timing`~~ **FEITA 2026-12-13** | Dono + agente | Sim (produção) | p50/p95 por rota a partir do Brasil registrados | Reativar serviço (*Resume*) |
 | E1 | PR de código (§6) + testes e controles negativos | Agente | Não (sem deploy) | CI verde | Fechar PR |
-| E2 | Projeto GCP, contas de serviço, Secret Manager, WIF, orçamento | Dono | Sim (conta/custo) | Checklist R1–R7 | Apagar projeto |
+| E2 | ~~Projeto GCP, contas de serviço, Secret Manager, WIF, orçamento~~ **FEITO 2026-12-13** | Dono | Sim (conta/custo) | Checklist R1–R7; regra do revisor do Environment só se prova no 1º deploy | Apagar projeto |
 | E3 | Deploy dos dois serviços **sem tráfego real** (URL `run.app`) | CI aprovado | Sim (deploy) | `doctor.js` e `smoke.js` APTO na URL nova; R8 provado; Scheduler executa e o log mostra rodada | Apagar serviços |
 | E4 | Corte: `apiBase` da PWA, `connect-src` da CSP, `CORS_ORIGIN`; **desligar o agendador do Render** (`LEMBRETES_INTERVALO_MS=0`) no mesmo passo | Dono + agente | Sim (produção) | Login, agenda, checkout E2E; lembrete chega; p95 menor que E0 | Reverter `apiBase`; religar agendador no Render |
 | E5 | Após 7 dias estáveis: suspender Render; registrar D-139; atualizar `PROJECT_STATE.md` | Dono + agente | Sim | Sem erro em 7 dias | Reativar Render |
