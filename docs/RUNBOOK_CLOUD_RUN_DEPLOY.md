@@ -49,3 +49,4 @@ Virada da PWA (`apiBase`, `connect-src`, `CORS_ORIGIN`), desligar o agendador do
 - SHAs das ações do workflow resolvidos pela API pública do GitHub por um agente auxiliar: conferir na revisão do PR.
 - Partida a frio no Cloud Run não medida.
 - Regra do revisor do Environment salva, mas não provada por API.
+- 1ª execução do workflow (2026-12-13): build e envio da imagem funcionaram (tag = SHA `0b4a79f…`); `hopeos-api` falhou no parser do `gcloud` porque `VAPID_SUBJECT` (`mailto:…@…`) contém `@`, o delimitador das variáveis. Corrigido com delimitador `;;` e gate que proíbe `^@^`. Mostra que o ciclo no CI revela erros que o teste estático não pega.
