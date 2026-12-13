@@ -8,6 +8,7 @@ const { previewCheckout } = require('../engines/FinanceEngine');
 const { resolveCheckoutInput } = require('../engines/CheckoutInputResolver');
 const { validateCheckoutPayload } = require('../validators/checkout.validator');
 const { DEPOSIT_PAYMENT_CODE } = require('../flow/BookingDepositService');
+const { fecharComLedger, lancarFechamentoNoLedger, espelharComandaNaMemoria, escopoDoFechamento } = require('../flow/FechamentoLedger');
 const { checkoutAnterior, revisaoFinanceira, comandoIdDoAgendamento, agendamentoDoCheckout, agendamentosDoCheckout, conflitoComandaDoAgendamento, AGENDAMENTO_COMANDA_JA_FECHADA } = require('../services/CheckoutReplay');
 const { validateCreateAgendamentoPayload, validateStatusChangePayload, validateReagendamentoPayload, validateSlotsQuery, assertTransicaoStatus, TRANSICOES } = require('../validators/agenda.validator');
 const {
@@ -1453,6 +1454,22 @@ router.post('/checkout/close', authorize('comanda:fechar'), async (req, res, nex
     if (pedido.revisaoFinanceira !== undefined && pedido.revisaoFinanceira !== revisaoFinanceira(preview, cobertura)) {
       throw createAppError('CHECKOUT_REVISAO_ALTERADA', 'O cálculo da comanda mudou. Simule novamente para conferir antes de fechar.', 409);
     }
+    // Hotfix H: com o fluxo financeiro ativo, comissão e gorjeta entram no ledger M16 na MESMA
+    // transação do fechamento. Falhou o ledger, a RPC volta junto (nada de comanda fechada pela metade).
+    const onda05 = req.app.locals.onda05 || null;
+    const escopoLedger = onda05 ? escopoDoFechamento(req.auth) : null;
+    const lancarNoLedger = async (tx, fechado) => {
+      if (!escopoLedger || !fechado?.comandoId) return;
+      if (tx.state) {
+        const [comando] = await repo.list('comandos', { empresa_id: repo.empresaId, id: fechado.comandoId });
+        espelharComandaNaMemoria(tx, {
+          comando,
+          itens: await repo.list('comando_itens', { empresa_id: repo.empresaId, comando_id: fechado.comandoId }),
+          gorjetas: await repo.list('comando_gorjetas', { empresa_id: repo.empresaId, comando_id: fechado.comandoId })
+        });
+      }
+      await lancarFechamentoNoLedger(onda05, escopoLedger, fechado.comandoId, { tx });
+    };
     // Com uso de plano: fechamento e usos na mesma transação (D-043). Sem: o fechamento de sempre.
     enviouRpc = true;
     let saved;
@@ -1461,13 +1478,17 @@ router.post('/checkout/close', authorize('comanda:fechar'), async (req, res, nex
         appointmentId: sinal.row.id, orderId: payload.id, totalCents: preview.totals.totalRecebidoCentavos,
         async fecharCheckout(tx) {
           saved = await repo.saveCheckoutClose({ payload, resolved, preview, autoria, transactionClient: tx.client });
+          await lancarNoLedger(tx, saved);
         }
       });
       if (applied.status === 'already_applied') saved = { idempotent: true, comandoId: applied.orderId };
     } else {
-      saved = cobertura.usos.length
-        ? await repo.saveCheckoutCloseAssinatura({ payload, resolved, preview, autoria, usos: cobertura.usos })
-        : await repo.saveCheckoutClose({ payload, resolved, preview, autoria });
+      const persistir = transactionClient => (cobertura.usos.length
+        ? repo.saveCheckoutCloseAssinatura({ payload, resolved, preview, autoria, usos: cobertura.usos, transactionClient })
+        : repo.saveCheckoutClose({ payload, resolved, preview, autoria, transactionClient }));
+      saved = escopoLedger
+        ? await fecharComLedger(onda05.store, { persistir: tx => persistir(tx.client), lancar: lancarNoLedger })
+        : await persistir(undefined);
     }
 
     // A leitura inicial não é lock: a RPC pode ter encontrado outro vencedor.
@@ -1526,7 +1547,9 @@ function comandaComSaldo(c, ledger, hoje, nomes) {
     status: saldo.status,
     estornavel: saldo.status !== 'estornado' && dias >= 0 && dias <= PRAZO_DIAS,
     prazoAte: addDiasIso(String(c.data), PRAZO_DIAS),
-    itens: saldo.porItem.map(s => ({ id: s.item.id, tipo: s.item.tipo, descricao: s.item.descricao || null, quantidade: s.item.quantidade, restante: s.restante, valorLiquidoCentavos: s.item.valor_liquido_centavos })),
+    itens: saldo.porItem.map(s => ({ id: s.item.id, tipo: s.item.tipo, descricao: s.item.descricao || null, quantidade: s.item.quantidade, restante: s.restante, valorLiquidoCentavos: s.item.valor_liquido_centavos, profissionalId: s.item.profissional_id || null })),
+    // Hotfix H: o que foi pago na venda (forma e valor), para o detalhe do Histórico.
+    pagamentos: pagamentos.map(p => ({ formaCode: p.forma_code, valorCentavos: Number(p.valor_centavos || 0) })),
     formas: saldo.porForma,
     estornos: estornos.map(e => ({ id: e.id, tipo: e.tipo, data: e.data, motivoCodigo: e.motivo_codigo, reembolsoCentavos: e.reembolso_centavos, createdAt: e.created_at || null }))
   };

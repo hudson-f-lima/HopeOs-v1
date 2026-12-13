@@ -219,21 +219,26 @@ function detalheAgenda(item) {
     ${podeFecharAtendimento(state.session, item) ? '<button type="button" id="btnComandaDoAtendimento" class="btn btn-primary">Abrir checkout</button>' : ''}`;
 }
 
+const formaLegivel = code => (state.catalog.formas_pagamento || []).find(f => f.code === code)?.label || code;
+
 function detalheHistorico(item) {
   const itens = item.itens.map(i => `<li class="row">
-    <span>${escapeHtml(i.quantidade)} × ${escapeHtml(i.descricao || (i.tipo === 'produto' ? 'Produto' : 'Serviço'))}</span>
+    <span>${escapeHtml(i.quantidade)} × ${escapeHtml(i.descricao || (i.tipo === 'produto' ? 'Produto' : 'Serviço'))}${i.profissionalId ? ` · ${escapeHtml(findProfissionalNome(i.profissionalId))}` : (i.tipo === 'servico' ? ' · sem profissional' : '')}</span>
     <b>${centsToBRL(i.valorLiquidoCentavos)}</b>
   </li>`).join('');
   const estornos = item.estornos.map(e => `<li class="row">
     <span>${escapeHtml(dataBR(e.data))} · ${e.tipo === 'total' ? 'Total' : 'Parcial'}</span>
     <b>${centsToBRL(e.reembolsoCentavos)}</b>
   </li>`).join('');
+  // campo() escapa o valor; o texto é montado fora do HTML.
+  const pagoCom = (item.pagamentos || []).map(p => formaLegivel(p.formaCode) + ' ' + centsToBRL(p.valorCentavos)).join(' + ');
   return `<h3 id="comandasDetalheTitulo" tabindex="-1">${escapeHtml(item.clienteNome || 'Sem cliente')}</h3>
     <dl class="comandas-campos">
       ${campo('Data da comanda', dataBR(item.data))}
       ${campo('Horário', hhmm(item.hora))}
       ${campo('Status da comanda', ESTADOS_HISTORICO[item.status] || item.status)}
       ${campo('Total recebido na venda', centsToBRL(item.totalRecebidoCentavos))}
+      ${pagoCom ? campo('Forma de pagamento', pagoCom) : ''}
     </dl>
     ${itens ? `<h4>Itens da comanda</h4><ul class="comandas-detalhe-itens">${itens}</ul>` : ''}
     ${estornos ? `<h4>Estornos registrados</h4><ul class="comandas-detalhe-itens">${estornos}</ul>` : ''}`;
