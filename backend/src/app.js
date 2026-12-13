@@ -26,11 +26,13 @@ const { publicBookingRouter } = require('./routes/publicBooking');
 const { clientePortalRouter } = require('./routes/clientePortal');
 const { requireAuth } = require('./middleware/auth');
 const { securityHeaders } = require('./middleware/securityHeaders');
+const { serverTiming } = require('./observability/serverTiming');
 const { mapErrorForResponse, resumoErroParaLog } = require('./errors');
 
 const app = express();
 app.disable('x-powered-by'); // não anunciar Express/versão
 app.use(securityHeaders); // primeiro: vale para 404, erros e preflight
+app.use(serverTiming({ enabled: env.SERVER_TIMING_ENABLED })); // D-139: desligado por padrão
 // Identificador por requisição: volta no cabeçalho e no corpo do erro 5xx, e sai no log.
 // É o que o usuário informa ao suporte ("deu erro, código abc") — sem fornecedor de rastreio.
 app.use((req, res, next) => { req.id = randomUUID().slice(0, 8); res.setHeader('X-Request-Id', req.id); next(); });
