@@ -40,6 +40,7 @@ function falhas(texto) {
   const lem = t.split('Deploy hopeos-lembretes')[1] || '';
   if (/DATABASE_URL|CORS_ORIGIN/.test(lem)) f.push('lembretes não recebe DATABASE_URL nem CORS_ORIGIN');
   if (/\$\{\{\s*(vars|github\.event|inputs)\.[^}]*\}\}[^\n]*gcloud|run:[^\n]*\$\{\{\s*vars/.test(t)) f.push('vars em run: só via env');
+  if (/ENV_VARS="\^@\^|\$\{ENV_VARS\}@/.test(t)) f.push('delimitador @ proibido: VAPID_SUBJECT (mailto:) contém @');
   if (/SERVER_TIMING_ENABLED=true/.test(lem)) f.push('server timing só na API');
   if (/DEFAULT_EMPRESA_ID:\?/.test(t)) f.push('DEFAULT_EMPRESA_ID é opcional (o Render não a define)');
   if ((t.match(/if \[ -n "\$\{DEFAULT_EMPRESA_ID:-\}" \]/g) || []).length !== 2) f.push('DEFAULT_EMPRESA_ID só entra se definida, nos dois serviços');
@@ -82,4 +83,9 @@ test('D139-W6: controle negativo — DEFAULT_EMPRESA_ID obrigatória ou sempre e
   assert.ok(falhas(obrig).some(x => /opcional/.test(x)));
   const sempre = base.replace('if [ -n "${DEFAULT_EMPRESA_ID:-}" ]; then', 'if true; then');
   assert.ok(falhas(sempre).some(x => /só entra se definida/.test(x)));
+});
+
+test('D139-W7: controle negativo — delimitador @ do gcloud quebra com VAPID_SUBJECT mailto', () => {
+  assert.ok(falhas(base.replace('ENV_VARS="^;;^', 'ENV_VARS="^@^')).some(x => /delimitador/.test(x)));
+  assert.match(base, /ENV_VARS="\^;;\^NODE_ENV/);
 });
