@@ -41,6 +41,9 @@ function falhas(texto) {
   if (/DATABASE_URL|CORS_ORIGIN/.test(lem)) f.push('lembretes não recebe DATABASE_URL nem CORS_ORIGIN');
   if (/\$\{\{\s*(vars|github\.event|inputs)\.[^}]*\}\}[^\n]*gcloud|run:[^\n]*\$\{\{\s*vars/.test(t)) f.push('vars em run: só via env');
   if (/SERVER_TIMING_ENABLED=true/.test(lem)) f.push('server timing só na API');
+  if (/DEFAULT_EMPRESA_ID:\?/.test(t)) f.push('DEFAULT_EMPRESA_ID é opcional (o Render não a define)');
+  if ((t.match(/if \[ -n "\$\{DEFAULT_EMPRESA_ID:-\}" \]/g) || []).length !== 2) f.push('DEFAULT_EMPRESA_ID só entra se definida, nos dois serviços');
+  if ((t.match(/--set-env-vars="\$ENV_VARS"/g) || []).length !== 2) f.push('env vars montadas em ENV_VARS nos dois serviços');
   return f;
 }
 
@@ -68,7 +71,15 @@ test('D139-W4: controle negativo — environment, max-instances e id-token no to
 });
 
 test('D139-W5: controle negativo — lembretes com DATABASE_URL e tag :latest', () => {
-  const lem = base.replace('--set-secrets="SUPABASE_SECRET_KEY=SUPABASE_SECRET_KEY:latest,VAPID_PRIVATE_KEY=VAPID_PRIVATE_KEY:latest" \\\n            --set-env-vars="^@^NODE_ENV', '--set-secrets="SUPABASE_SECRET_KEY=SUPABASE_SECRET_KEY:latest,DATABASE_URL=DATABASE_URL:latest" \\\n            --set-env-vars="^@^NODE_ENV');
+  const lem = base.replace('VAPID_PRIVATE_KEY=VAPID_PRIVATE_KEY:latest" \\\n            --set-env-vars', 'VAPID_PRIVATE_KEY=VAPID_PRIVATE_KEY:latest,DATABASE_URL=DATABASE_URL:latest" \\\n            --set-env-vars');
+  assert.notEqual(lem, base);
   assert.ok(falhas(lem).some(x => /lembretes não recebe/.test(x)));
   assert.ok(falhas(base.replace('api:${GITHUB_SHA}', 'api:latest')).some(x => /SHA completo/.test(x)));
+});
+
+test('D139-W6: controle negativo — DEFAULT_EMPRESA_ID obrigatória ou sempre enviada é detectada', () => {
+  const obrig = base.replace('          # DEFAULT_EMPRESA_ID é opcional', '          : "${DEFAULT_EMPRESA_ID:?falta}"\n          # DEFAULT_EMPRESA_ID é opcional');
+  assert.ok(falhas(obrig).some(x => /opcional/.test(x)));
+  const sempre = base.replace('if [ -n "${DEFAULT_EMPRESA_ID:-}" ]; then', 'if true; then');
+  assert.ok(falhas(sempre).some(x => /só entra se definida/.test(x)));
 });
