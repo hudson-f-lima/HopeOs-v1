@@ -1,7 +1,7 @@
 # Runbook — deploy da API no Cloud Run (D-139, DRAFT)
 
 ## Estado
-Etapa E2 feita pelo dono (projeto, contas, segredos, WIF, orçamento). **Nenhum deploy foi executado** e a produção continua só no Render. Este runbook cobre o workflow manual `.github/workflows/deploy-cloud-run.yml` (E3). Decisão D-139 segue DRAFT em [`planning/API_CLOUD_RUN_SAO_PAULO_PRD_DRAFT.md`](planning/API_CLOUD_RUN_SAO_PAULO_PRD_DRAFT.md).
+Etapas E2 e E3 feitas em 2026-12-13: os dois serviços estão no ar em homologação (workflow `deploy-cloud-run`, execução #2, commit `a0ee528`). **A produção continua no Render**; nada aponta para o Cloud Run. Este runbook cobre o workflow manual `.github/workflows/deploy-cloud-run.yml`. Decisão D-139 segue DRAFT em [`planning/API_CLOUD_RUN_SAO_PAULO_PRD_DRAFT.md`](planning/API_CLOUD_RUN_SAO_PAULO_PRD_DRAFT.md).
 
 ## Recursos criados (E2, `REAL` por captura de tela/terminal do dono em 2026-12-13)
 | Recurso | Valor |
@@ -45,8 +45,26 @@ Etapa E2 feita pelo dono (projeto, contas, segredos, WIF, orçamento). **Nenhum 
 Virada da PWA (`apiBase`, `connect-src`, `CORS_ORIGIN`), desligar o agendador do Render e qualquer mudança de DNS são a etapa E4, com autorização própria. O backup do banco (`RUNBOOK_BACKUP.md`) é independente e vem antes do corte.
 
 ## Lacunas conhecidas
-- Imagem nunca construída; digest da imagem base (`node:22.23.5-slim`) a reconferir no primeiro build.
+- ~~Imagem nunca construída~~ e digest da base: o build do CI passou (2026-12-13).
 - SHAs das ações do workflow resolvidos pela API pública do GitHub por um agente auxiliar: conferir na revisão do PR.
-- Partida a frio no Cloud Run não medida.
-- Regra do revisor do Environment salva, mas não provada por API.
+- Partida a frio: 1 amostra (4,5 s); ver PRD.
+- ~~Regra do revisor~~: provada, o job parou em "Waiting for review" na execução #1.
 - 1ª execução do workflow (2026-12-13): build e envio da imagem funcionaram (tag = SHA `0b4a79f…`); `hopeos-api` falhou no parser do `gcloud` porque `VAPID_SUBJECT` (`mailto:…@…`) contém `@`, o delimitador das variáveis. Corrigido com delimitador `;;` e gate que proíbe `^@^`. Mostra que o ciclo no CI revela erros que o teste estático não pega.
+
+## Estado da homologação (2026-12-13)
+| Item | Estado |
+|---|---|
+| `hopeos-api` | Público (`allUsers` → `run.invoker`, concedido pelo dono no console). `/api/health` 200; `POST /interno/lembretes/rodada` 404 |
+| `hopeos-lembretes` | Privado (403 sem credencial) |
+| `smoke.js` na URL nova | APTO: 9 OK, 1 WARN (sem `--pwa`), 0 FAIL |
+| CORS da PWA | Preflight de `https://hudson-f-lima.github.io` liberado |
+| Cloud Scheduler | `hopeos-lembretes-rodada` **PAUSADO**, agenda `0 3 1 1 *`, sem retentativas |
+| `doctor.js` | `DESCONHECIDO` (exige `SUPABASE_URL` e chave secreta) |
+
+## Passos do corte (E4, exigem autorização expressa)
+1. Backup do banco concluído e Red Team da rota interna, IAM e CORS.
+2. No mesmo passo: Render `LEMBRETES_INTERVALO_MS=0`; Scheduler `gcloud scheduler jobs update http hopeos-lembretes-rodada --location=southamerica-east1 --schedule="* * * * *"` e `gcloud scheduler jobs resume …`; conferir uma rodada no log do `hopeos-lembretes`.
+3. PWA: `apiBase`, `connect-src` da CSP, `CORS_ORIGIN`, `SHELL_ASSETS`/`CACHE_NAME`, `compat:sync` e `compat:check`; E2E; `smoke.js --pwa`.
+4. Desligar `SERVER_TIMING_ENABLED` no Cloud Run.
+5. UptimeRobot: monitor "Banco" passa a apontar para a API nova; pausar o KeepAlive do Render.
+6. Rollback: reverter `apiBase`, pausar o job do Scheduler e religar `LEMBRETES_INTERVALO_MS` no Render.

@@ -8,11 +8,14 @@
 | Item | Estado |
 |---|---|
 | Decisão proposta | **D-139** (a D-137 foi ocupada na `main` pelo ledger M16; D-138 está reservada ao PRD da Cloudflare). Conferir de novo na promoção |
-| Etapa E0, suspender `hopeos-v1-dw8b` | **FEITA** em 2026-12-12 15:02 UTC (Render API: `suspended`, `suspenders: user`; `/api/health` → 503). Exclusão pendente, sem pressa |
+| Etapa E0, suspender `hopeos-v1-dw8b` | **FEITA** em 2026-12-12 15:02 UTC (Render API: `suspended`, `suspenders: user`; `/api/health` → 503). Excluído pelo dono em 2026-12-13 |
 | Etapa E0, linha de base de latência | **FEITA** em 2026-12-13 no Render (Oregon): catálogo público p50 ≈ 490 ms / p95 ≈ 1294 ms; `slots` p50 ≈ 955 ms / p95 ≈ 1135 ms; banco ≈ 93–99 % do tempo do servidor (7–11 chamadas ao Supabase por requisição). Flag desligada de novo |
 | Etapa E1, PR de código | **FEITA**: PRs #195 e #192 integrados na `main` |
 | Etapa E2, projeto Google | **FEITA** pelo dono em 2026-12-13; detalhe e evidência em [`../RUNBOOK_CLOUD_RUN_DEPLOY.md`](../RUNBOOK_CLOUD_RUN_DEPLOY.md) |
-| Etapa E3, workflow de deploy | Em PR rascunho (`deploy-cloud-run.yml`, só disparo manual, aprovação do dono). **Nenhum deploy executado** |
+| Etapa E3, deploy de homologação | **FEITA** em 2026-12-13 (workflow #2, commit `a0ee528`): `hopeos-api` (público) e `hopeos-lembretes` (privado) no ar em `southamerica-east1`. Falha da execução #1 (delimitador `@` do `gcloud` com `VAPID_SUBJECT` mailto) corrigida no PR #197. `smoke.js` APTO (9 OK, 0 FAIL); `doctor.js` **DESCONHECIDO** (exige segredos que o agente não recebe). Medição abaixo |
+| Medição em SP (2026-12-13, 20 chamadas, `Server-Timing`) | Catálogo p50 93 / p95 231 ms (Render: 490 / 1294); `slots` p50 121 / p95 141 ms (Render: 955 / 1135). Metas (<100 e <150 ms) atingidas. Mede só o tempo do servidor; rede celular→SP não medida |
+| Partida a frio | 1 amostra após 22 min ocioso: 4,5 s total (servidor 1318 ms, banco 1220 ms); chamadas seguintes 100–150 ms. Decisão: seguir sem `min-instances`; o monitor "Banco" do UptimeRobot (5 min) mantém o serviço aquecido após o corte; revisar após 7 dias (>1 % de partidas a frio → recalcular custo da instância mínima) |
+| Cloud Scheduler | Job `hopeos-lembretes-rodada` criado **PAUSADO** (agenda inofensiva `0 3 1 1 *`, sem retentativas, OIDC `hopeos-scheduler`, `run.invoker` só em `hopeos-lembretes`). O teste real de rodada fica para o corte, no mesmo passo que desliga o agendador do Render, para não haver lembrete em dobro |
 | Backup do banco (`backup.js` + `restore-check.js`) | Pendente, executado pelo dono; **independe** deste plano e vem antes do corte |
 | Lembretes em produção | Confirmado no log da API ativa (`HopeOs-v1`, `srv-d95c…`): `[lembretes] agendador ligado (a cada 60 s)`, VAPID ativo. A migração dos lembretes (§4) é, portanto, real, não teórica |
 | Ordem entre os PRDs | **1) este (velocidade), 2) Cloudflare (segurança; obrigatória antes de cliente pagante).** O backup local roda já |
