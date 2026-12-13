@@ -1,10 +1,19 @@
 # PRD — Migração segura da PWA para a Cloudflare e backup fora do Supabase (DRAFT)
 
 > **Estado: DRAFT ONLY.** Nenhuma decisão registrada; nenhum deploy, SQL, conta, segredo ou DNS alterado.
-> Decisão proposta: **D-137** (a confirmar contra a `main` no momento da promoção).
+> Decisão proposta: **D-138** (a confirmar contra a `main` no momento da promoção).
 > Base: `main` em `a1fafc9` (2026-12-11). Perfil: **segurança máxima** (menor superfície, menor privilégio, reversível por etapa).
 
 > **Escopo de desempenho (2026-12-12):** esta migração é por **segurança**, não por velocidade. A PWA já sai por CDN no GitHub Pages (~0,14 s medido); o gargalo é a API em Oregon com banco em São Paulo — ver [`API_CLOUD_RUN_SAO_PAULO_PRD_DRAFT.md`](API_CLOUD_RUN_SAO_PAULO_PRD_DRAFT.md). A CSP (`connect-src`) definida aqui precisa receber a nova URL da API quando aquele corte acontecer.
+
+## 0. Estado e ordem (atualizado em 2026-12-13)
+| Item | Estado |
+|---|---|
+| Decisão proposta | **D-138** (a D-137 foi ocupada na `main` pelo ledger M16). Conferir de novo na promoção |
+| Prioridade | **Segunda**, depois da API em São Paulo ([`API_CLOUD_RUN_SAO_PAULO_PRD_DRAFT.md`](API_CLOUD_RUN_SAO_PAULO_PRD_DRAFT.md), D-139). Motivo: o objetivo do dono é velocidade e a PWA já sai por CDN (~0,14 s medido). Continua **obrigatória antes de cliente pagante** (`PROJECT_STATE.md`) |
+| E0 (backup) | Pendente, executado pelo dono; **independe de qualquer provedor** e não deve esperar este plano |
+| Custo estimado | PWA em Workers Static Assets: pedidos a arquivos estáticos **gratuitos e ilimitados**, sem custo de armazenamento (docs Cloudflare, `static-assets/billing-and-limitations`). R2: 10 GB-mês, 1 mi de gravações e 10 mi de leituras grátis, sem cobrança de saída (`r2/pricing`). Total esperado ≈ **US$ 0**; tamanho real do backup **desconhecido** até E0 |
+| Cloud Run | Esta migração precisa receber a nova URL da API em `connect-src` (CSP) e em `CORS_ORIGIN` quando o corte da API acontecer |
 
 ## 1. Problema
 | # | Fato (fonte) | Classificação |
@@ -75,7 +84,7 @@ Mínimo = o bloco `headers` do `render.yaml`, com estes ajustes:
 | E1 | PR: `wrangler.jsonc` só assets, gerador de `_headers`, gate de allowlist, testes | Agente | Não (sem deploy) | CI verde; controles negativos: arquivo extra reprovado, header divergente reprovado | Fechar PR |
 | E2 | Conta, tokens, bucket R2 com Bucket Lock; primeira cópia cifrada enviada | Dono | Sim (conta/custo) | Objeto presente; tentativa de DELETE com o token falha | Apagar bucket vazio |
 | E3 | Deploy em URL de validação (sem tráfego real) | CI com aprovação | Sim (deploy) | `smoke.js --pwa <url>` APTO; securityheaders = A+; nenhum arquivo fora da allowlist responde 200 | `wrangler delete` |
-| E4 | Corte: `CORS_ORIGIN` (acrescenta), Redirect URL, `APP_PUBLIC_URL`; registrar D-137 | Dono | Sim (produção) | Login ponta a ponta; `doctor.js` APTO; push de lembrete chega | Reverter as três variáveis; Pages ainda ativo |
+| E4 | Corte: `CORS_ORIGIN` (acrescenta), Redirect URL, `APP_PUBLIC_URL`; registrar D-138 | Dono | Sim (produção) | Login ponta a ponta; `doctor.js` APTO; push de lembrete chega | Reverter as três variáveis; Pages ainda ativo |
 | E5 | Desligar GitHub Pages; remover origem fixa no backend (R-B3) | Dono + agente | Sim | URL do Pages 404; CORS do Pages recusado (teste negativo) | Religar Pages e reverter PR |
 | E6 | Rotina de cópia externa: script local agendado no computador do dono (E0 → age → R2) | Dono | Sim | 7 cópias diárias com hash; 1 restore-check mensal | Desligar agendamento |
 
@@ -95,7 +104,7 @@ Mínimo = o bloco `headers` do `render.yaml`, com estes ajustes:
 3. `smoke.js` e `doctor.js` APTO com a nova origem; login, agenda e checkout E2E nos cenários de `TESTING.md` afetados por origem/CORS.
 4. Backup: 1 cópia cifrada em R2 que não pode ser apagada pelo token de escrita; `restore-check` exit 0 a partir da cópia baixada e decifrada.
 5. GitHub Pages desligado e origem fixa removida do backend (E5), com teste de CORS negativo.
-6. D-137 registrada em `docs/DECISIONS.md`; `PROJECT_STATE.md` atualizado na troca de frente.
+6. D-138 registrada em `docs/DECISIONS.md`; `PROJECT_STATE.md` atualizado na troca de frente.
 
 ## 8. Lacunas conhecidas
 - Schema `auth` só fica coberto com O2 (Supabase Pro). Até lá, perda total exige reconvidar a equipe.
