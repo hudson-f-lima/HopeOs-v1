@@ -1,0 +1,14 @@
+node_modules
+npm-debug.log*
+.env
+.env.*
+*.pem
+*.key
+data
+tests
+scripts
+.git
+.gitignore
+Dockerfile
+.dockerignore
+*.md

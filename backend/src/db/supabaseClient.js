@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const { createClient } = require('@supabase/supabase-js');
 const { env } = require('../config/env');
+const { medirFetch } = require('../observability/serverTiming');
 
 // P2a: um cliente de dados por configuração (URL + chave de servidor + opções), reaproveitado entre
 // pedidos. Este cliente não guarda sessão de usuário (persistSession/autoRefreshToken desligados e
@@ -26,7 +27,9 @@ function getSupabase() {
   let cliente = cache.get(chave);
   if (!cliente) {
     if (cache.size >= LIMITE_CACHE) cache.clear();
-    cliente = createClient(env.SUPABASE_URL, serverKey, { auth: { ...OPCOES.auth } });
+    // D-139: fetch medido (só conta tempo quando SERVER_TIMING_ENABLED liga o middleware; sem
+    // requisição medida ele repassa a chamada sem alterar nada).
+    cliente = createClient(env.SUPABASE_URL, serverKey, { auth: { ...OPCOES.auth }, global: { fetch: medirFetch() } });
     cache.set(chave, cliente);
   }
   return cliente;

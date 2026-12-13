@@ -73,6 +73,9 @@ const env = {
   VAPID_PRIVATE_KEY: process.env.VAPID_PRIVATE_KEY || '',
   VAPID_SUBJECT: process.env.VAPID_SUBJECT || '',
   LEMBRETES_INTERVALO_MS: process.env.LEMBRETES_INTERVALO_MS ? Number(process.env.LEMBRETES_INTERVALO_MS) : 60000,
+  // D-139: medição opcional de latência (cabeçalho Server-Timing: total e db, sem dado pessoal).
+  // Desligada por padrão; ligar só durante a medição (observability/serverTiming.js).
+  SERVER_TIMING_ENABLED: process.env.SERVER_TIMING_ENABLED === 'true',
   WHATSAPP_ENABLED: process.env.WHATSAPP_ENABLED || '',
   SMS_ENABLED: process.env.SMS_ENABLED || '',
   PUBLIC_BOOKING_AVISO_VERSAO: process.env.PUBLIC_BOOKING_AVISO_VERSAO || '2026-12-01',
