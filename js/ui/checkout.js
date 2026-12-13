@@ -154,7 +154,7 @@ function rotuloDoItem(item) {
   // Texto puro: quem monta o HTML passa por escapeHtml (renderComandaItens).
   const nomeDe = (lista, id) => ((lista || []).find(x => x.id === id) || {}).nome;
   const prof = nomeDe(state.catalog.profissionais, item.profissionalId);
-  if (item.tipo === 'servico') return [nomeDe(state.catalog.servicos, item.servicoId) || 'Serviço', prof || 'sem profissional'].concat(item.planoTexto ? [item.planoTexto] : []).join(' · ');
+  if (item.tipo === 'servico') return [nomeDe(state.catalog.servicos, item.servicoId) || 'Serviço', prof || '⚠ sem profissional'].concat(item.planoTexto ? [item.planoTexto] : []).join(' · ');
   return [String(item.quantidade) + '× ' + (nomeDe(state.catalog.produtos, item.produtoId) || 'Produto'), prof || 'sem vendedor'].join(' · ');
 }
 
@@ -173,6 +173,19 @@ function validarSelecoesDigitadas() {
 }
 
 // Lê os campos de escolha. exigir=true: reclama se não houver nada escolhido.
+// Hotfix H: serviço vindo da agenda sem profissional entra na comanda marcado (antes era descartado
+// em silêncio) e a simulação/fechamento só seguem depois que alguém atribuir quem atendeu.
+const MSG_ITEM_SEM_PROFISSIONAL = 'Há serviço sem profissional na comanda. Toque em ✎ no item e escolha quem atendeu.';
+function servicosSemProfissional() {
+  return state.comandaItens.filter(i => i.tipo === 'servico' && !i.profissionalId).length;
+}
+function marcarProfissionalObrigatorio(ligado) {
+  const campo = document.getElementById('coProfissional');
+  if (!campo) return;
+  if (ligado) campo.setAttribute?.('aria-invalid', 'true'); else campo.removeAttribute?.('aria-invalid');
+  campo.closest?.('.field')?.classList?.toggle('co-campo-obrigatorio', ligado);
+}
+
 function itensDosCampos(exigir) {
   const servicoId = state.fuzzyServico.getValue();
   const produtoId = state.fuzzyProduto.getValue();
@@ -585,6 +598,7 @@ export async function simular() {
     const quantidade = state.comandaItens.length + pendentes.length;
     if (!quantidade) throw new Error('Adicione ao menos um serviço ou produto à comanda.');
     if (quantidade > MAX_ITENS) throw new Error(`Uma comanda aceita até ${MAX_ITENS} itens.`);
+    if (servicosSemProfissional()) throw new Error(MSG_ITEM_SEM_PROFISSIONAL);
     if (pendentes.length) {
       state.comandaItens.push(...pendentes);
       limparCamposDeItem();
@@ -644,10 +658,9 @@ export async function simular() {
     renderTaxaAviso(preview, payload);
     renderSplitRows();
     updateSubmitButtonState();
-    if (window.innerWidth < 768) {
-      const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-      cardPreview.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
-    }
+    // Hotfix H: em qualquer largura o resumo aparece sem o operador procurar abaixo da dobra.
+    const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    cardPreview.scrollIntoView?.({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
   } catch (err) {
     if (continua()) {
       limparResumo();
@@ -943,6 +956,7 @@ function limparRascunho() {
   editingItemIdx = null;
   state.agendamentoIdParaCheckout = null;
   state.agendamentoIdsParaCheckout = [];
+  marcarProfissionalObrigatorio(false);
   state.fuzzyCliente?.setValue(null);
   state.fuzzyForma?.setValue(null);
   state.comandaItens = [];
@@ -993,8 +1007,9 @@ function alternarAgendamentoNoGrupo(agendamentoId, marcado) {
   agendamentoDoRascunho = agendamentosGrupoDisponiveis.find(a => a.id === state.agendamentoIdParaCheckout) || null;
   if (marcado) {
     const jaExiste = state.comandaItens.some(i => i._agendamentoId === ag.id);
-    if (!jaExiste && ag.servico_id && ag.profissional_id && state.comandaItens.length < MAX_ITENS) {
-      state.comandaItens.push({ tipo: 'servico', servicoId: ag.servico_id, profissionalId: ag.profissional_id, _agendamentoId: ag.id });
+    if (!jaExiste && ag.servico_id && state.comandaItens.length < MAX_ITENS) {
+      state.comandaItens.push({ tipo: 'servico', servicoId: ag.servico_id, profissionalId: ag.profissional_id || null, _agendamentoId: ag.id });
+      if (!ag.profissional_id) showBanner(MSG_ITEM_SEM_PROFISSIONAL, 'error');
     }
   } else {
     state.comandaItens = state.comandaItens.filter(i => i._agendamentoId !== ag.id);
@@ -1035,10 +1050,11 @@ function aplicarGrupoDoDia(doDia, principal) {
   agendamentoDoRascunho = principal || doDia[0];
   state.comandaItens = [];
   for (const a of doDia) {
-    if (a.servico_id && a.profissional_id && state.comandaItens.length < MAX_ITENS) {
-      state.comandaItens.push({ tipo: 'servico', servicoId: a.servico_id, profissionalId: a.profissional_id, _agendamentoId: a.id });
+    if (a.servico_id && state.comandaItens.length < MAX_ITENS) {
+      state.comandaItens.push({ tipo: 'servico', servicoId: a.servico_id, profissionalId: a.profissional_id || null, _agendamentoId: a.id });
     }
   }
+  if (servicosSemProfissional()) showBanner(MSG_ITEM_SEM_PROFISSIONAL, 'error');
   state.fuzzyServico?.setValue(null);
   state.fuzzyProfissional?.setValue(principal?.profissional_id || doDia[0].profissional_id || null);
   renderVinculo();
@@ -1087,6 +1103,11 @@ export function prefillCheckoutFromAgendamento(item) {
     state.agendamentoIdsParaCheckout = [item.id];
     state.fuzzyServico.setValue(item.servico_id || null);
     state.fuzzyProfissional.setValue(item.profissional_id || null);
+    if (item.servico_id && !item.profissional_id) {
+      marcarProfissionalObrigatorio(true);
+      showBanner('Agendamento sem profissional: escolha quem atendeu antes de simular.', 'error');
+      document.getElementById('coProfissional')?.focus();
+    }
     renderVinculo();
     renderGrupoAgendamentos();
   }
@@ -1571,6 +1592,7 @@ export function initCheckout() {
         });
       }
       if (id === 'coCliente' || id === 'coServico') hideAttachSuggestion();
+      if (id === 'coProfissional') marcarProfissionalObrigatorio(false);
       invalidatePreview();
       queueMicrotask(() => {
         if (state.splitEnabled) updateLastSplitRowDisplay();

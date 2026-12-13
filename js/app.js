@@ -85,9 +85,10 @@ export function showTab(name, { abrirLista = true } = {}) {
     atualizarDashboard();
     atualizarCockpit();
     atualizarRitmo();
-    if (sessionPode('caixa:conferir')) atualizarCaixa();
     if (folhaAberta('folhaComandas') && podeEstornar()) atualizarComandasEstorno();
   }
+  // Hotfix H: o Caixa vale para quem confere caixa, com ou sem acesso ao painel operacional.
+  if (name === 'dashboard' && anterior !== 'dashboard' && state.session && sessionPode('caixa:conferir')) atualizarCaixa();
   if (name === 'checkout' && anterior !== 'checkout' && abrirLista) abrirComandas();
   document.querySelectorAll('.nav-btn[data-tab]').forEach(btn => {
     const current = btn.dataset.tab === name;
@@ -1013,11 +1014,17 @@ window.addEventListener('hashchange', () => {
   if (/(^|[#&])(access_token|error|error_code)=/.test(window.location.hash)) window.location.reload();
 });
 
-// Comanda fechada: o fechamento do dia muda.
+// Comanda fechada: o fechamento do dia muda. Fora do Dashboard, a troca de aba já busca de novo.
 stateBus.addEventListener('checkout:closed', () => {
   if (state.activeTab !== 'dashboard') return;
   if (sessionPode('caixa:conferir')) atualizarCaixa();
   if (folhaAberta('folhaComandas') && podeEstornar()) atualizarComandasEstorno();
+});
+// Hotfix H: loadCatalog troca state.catalog inteiro; os autocompletes de cliente guardavam a lista
+// antiga e o cliente recém-criado não aparecia na comanda sem recarregar a página.
+stateBus.addEventListener('catalog:updated', () => {
+  const clientes = state.catalog.clientes || [];
+  for (const campo of [state.fuzzyCliente, state.fuzzyAgCliente, state.fuzzyLeCliente]) campo?.setItems(clientes);
 });
 // Estorno feito: caixa do dia e dashboard mudam (linha negativa, relatórios).
 stateBus.addEventListener('estorno:feito', () => {

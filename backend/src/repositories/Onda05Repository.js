@@ -203,6 +203,20 @@ async function listOrderItems(tx, empresaId, orderId) {
   return rows;
 }
 
+// Hotfix H: gorjetas que a RPC checkout_close gravou em comando_gorjetas (fonte legada,
+// ainda lida por saldo, relatórios e estorno). O ledger M16 espelha estas linhas; não reparte de novo.
+async function listLegacyOrderTips(tx, empresaId, orderId) {
+  if (!orderId) return [];
+  if (tx.state) {
+    return (tx.state.comando_gorjetas || []).filter(g => g.empresa_id === empresaId && g.comando_id === orderId);
+  }
+  const { rows } = await tx.client.query(
+    'select id, comando_id, profissional_id, valor_liquido_centavos from public.comando_gorjetas where empresa_id=$1 and comando_id=$2 order by id',
+    [empresaId, orderId]
+  );
+  return rows;
+}
+
 async function updateOrderOnda05Fields(tx, empresaId, orderId, patch) {
   if (tx.state) {
     const order = await getOrder(tx, empresaId, orderId);
@@ -701,6 +715,7 @@ module.exports = {
   hasActiveB2cSubscription,
   getOrder,
   listOrderItems,
+  listLegacyOrderTips,
   updateOrderOnda05Fields,
   insertOrderTip,
   listOrderTips,
