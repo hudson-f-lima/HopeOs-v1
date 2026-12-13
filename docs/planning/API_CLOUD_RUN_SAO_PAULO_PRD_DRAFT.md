@@ -71,11 +71,12 @@ Trade-off aceito: o serviço público pode "esfriar" após ociosidade (partida a
 - R8: o serviço privado recusa qualquer chamada sem token válido (teste negativo obrigatório: 403 sem token, 403 com token de outra conta).
 
 ## 6. Mudanças de código (PR separado, sem deploy)
-1. Rota interna `POST /interno/lembretes/rodada` que chama `executar()` e **aguarda** o fim antes de responder (CPU só existe durante a requisição). Montada **apenas** quando `MODO_SERVICO=lembretes`; no modo padrão a rota não existe (teste: 404 no modo API).
-2. `server.js`: em `MODO_SERVICO=lembretes`, sobe só essa rota (sem as rotas de negócio).
-3. `Dockerfile` em `backend/` (Node 22.23.5 conforme `.node-version`).
-4. Cabeçalho `Server-Timing` (tempo total e tempo de banco) para medir antes/depois — sem PII.
-5. Registrar a nova rota em `ROTAS_SEM_RBAC` com justificativa (autenticação por IAM, não por JWT).
+> Implementado no PR #195 (branch `feat/api-cloud-run-prep`, sem deploy). Desvio do desenho inicial: entrypoint separado em vez de `MODO_SERVICO`.
+1. Rota interna `POST /interno/lembretes/rodada` (`backend/src/lembretesApp.js`) que chama `executar()` e **aguarda** o fim antes de responder (CPU só existe durante a requisição). Trava contra rodadas sobrepostas; erro devolve só `RODADA_FALHOU`, sem mensagem interna.
+2. `backend/src/servidorLembretes.js`: entrypoint próprio do serviço privado (`node src/servidorLembretes.js`, command override no Cloud Run). Não carrega `src/app.js`; a rota **não existe** no app público (teste: 404 na API).
+3. `Dockerfile` em `backend/` (Node 22.23.5 conforme `.node-version`, digest fixado, `USER node`) e `.dockerignore`.
+4. Cabeçalho `Server-Timing` (`total` e `db`) opt-in via `SERVER_TIMING_ENABLED=true`, desligado por padrão — sem PII.
+5. `ROTAS_SEM_RBAC`: **não se aplica**, porque a rota não está no app público. A autenticação é por IAM do Cloud Run (R8), não por JWT; o serviço não monta body parser nem rotas de negócio.
 
 ## 7. Etapas (cada uma reversível)
 | Etapa | Entrega | Quem | Autorização | Validação | Rollback |
