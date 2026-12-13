@@ -26,6 +26,13 @@ node backend/scripts/ops/restore-check.js --in backup.json --db <banco descartá
 ```
 O arquivo contém dados pessoais em claro: guardar criptografado e fora de pastas sincronizadas ou públicas.
 
+## Execuções registradas
+| Data | Onde | Resultado | Pendências |
+|---|---|---|---|
+| 2026-12-13 | Cloud Shell do projeto `hopeos-prod`, chave lida do Secret Manager (fora do chat) | `backup.js` concluído: 84 tabelas, 1233 linhas, projeto de produção. Arquivo cifrado com AES-256-CBC + PBKDF2 (600 000 iterações); abertura testada (84 tabelas, 1233 linhas). SHA-256 do arquivo cifrado: `ac18f8f5d4a8379ea76e9cf1b44cc61be39fc214b6ca0b048ac984d158e3e78a` | Apagar o arquivo aberto com `shred`; guardar o cifrado num bucket privado em São Paulo com versionamento; conferir o hash da cópia; `restore-check.js` com este arquivo ainda não feito |
+
+A senha de cifragem fica só no gerenciador de senhas do dono. Nenhum arquivo, dado ou chave vai para o repositório.
+
 ## Restaurar depois de uma perda
 1. Projeto Supabase novo (ou o mesmo, vazio) com as migrations aplicadas pela `main`.
 2. Conferir antes num banco local com `restore-check.js`.
