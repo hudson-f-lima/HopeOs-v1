@@ -38,7 +38,8 @@ export const flowGateTests = Object.freeze([
   'painel-lentes-m28-gate.test.js',
   'p2a-backend-hardening-gate.test.js',
   'hotfix-h-balcao-ledger-gate.test.js',
-  'd137-paridade-saldo-equipe.test.js'
+  'd137-paridade-saldo-equipe.test.js',
+  'cloud-run-prep-gate.test.js'
 ]);
 
 export function offlineEnv(input) {
