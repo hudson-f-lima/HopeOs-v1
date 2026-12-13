@@ -18,7 +18,7 @@ Etapa E2 feita pelo dono (projeto, contas, segredos, WIF, orçamento). **Nenhum 
 | GitHub Environment | `production`: revisor obrigatório, só a branch `main`. Regra do revisor `DESCONHECIDO` até o 1º deploy (ver abaixo) |
 
 ## Antes do primeiro deploy (dono)
-1. No GitHub: Settings → Environments → `production` → Environment variables. Cadastrar **variáveis** (não segredos): `SUPABASE_URL`, `DEFAULT_EMPRESA_ID`, `CORS_ORIGIN` (sem barra final), `APP_PUBLIC_URL`, `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT`. Valores iguais aos do Render. Nunca o `hyzoocmmtmjlgdyifwhu` (staging).
+1. No GitHub: Settings → Environments → `production` → Environment variables. Cadastrar **variáveis** (não segredos): `SUPABASE_URL`, `CORS_ORIGIN` (sem barra final), `APP_PUBLIC_URL`, `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT`. Valores iguais aos do Render (feito em 2026-12-13). `DEFAULT_EMPRESA_ID` é **opcional**: o Render de produção não a define, e o workflow só a envia se existir. Nunca o `hyzoocmmtmjlgdyifwhu` (staging).
 2. Não copiar `API_ACCESS_TOKEN` nem o token legado: não migram.
 3. Atenção: `SERVER_TIMING_ENABLED=true` é ligado só para a homologação (medição). Desligar antes de tráfego real (E4).
 
