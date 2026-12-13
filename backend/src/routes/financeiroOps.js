@@ -11,6 +11,7 @@ const { SupabaseRepository } = require('../repositories/SupabaseRepository');
 const onda05Repo = require('../repositories/Onda05Repository');
 const { validateUUID } = require('../validators/cadastros.validator');
 const { computeSaldoComissao } = require('../engines/ComissaoPagamentos');
+const { lancarComissoes } = require('../flow/FechamentoLedger');
 const { buildFechamentoCaixa, aplicarAjustesCaixa } = require('../engines/CaixaEngine');
 
 const router = express.Router();
@@ -433,7 +434,14 @@ router.post('/contas/checkout/ecossistema', authorize('comanda:fechar'), async (
       }
 
       let tipsRes = null;
-      if (gorjetas.length > 0) {
+      // Hotfix H: o fechamento já espelhou a gorjeta da RPC (chave close-tip:). A gorjeta enviada
+      // pelo navegador não reparte de novo; replays de comandas antigas seguem como antes.
+      const tipsDoFechamento = gorjetas.length > 0
+        ? (await onda05Repo.listOrderTips(tx, scope, { order_id: comandoId })).filter(t => String(t.idempotency_key).startsWith('close-tip:'))
+        : [];
+      if (tipsDoFechamento.length) {
+        tipsRes = { order_id: comandoId, tips: tipsDoFechamento, salon_revenue_cents: '0', tax_classification: 'tip_exempt', jaLancadas: true };
+      } else if (gorjetas.length > 0) {
         tipsRes = await onda05.professionalAccount.recordOrderTips(scope, {
           order_id: comandoId,
           tips: gorjetas.map((g, i) => ({
@@ -475,24 +483,8 @@ router.post('/contas/checkout/ecossistema', authorize('comanda:fechar'), async (
         }, { tx });
       }
 
-      let comissoesCredited = 0;
-      for (const it of items) {
-        if (it.profissional_id && Number(it.comissao_centavos) > 0) {
-          const posted = await onda05.professionalAccount.postLedgerEntry(scope, {
-            professional_id: it.profissional_id,
-            source_type: 'comando_item',
-            source_id: it.id,
-            gross_cents: String(it.comissao_centavos),
-            gateway_fee_cents: '0',
-            supply_cost_cents: '0',
-            net_cents: String(it.comissao_centavos),
-            status: 'posted',
-            tax_classification: 'partner_quota',
-            idempotency_key: `eco-comm:${comandoId}:${it.id}`
-          }, { tx });
-          if (!posted.idempotent) comissoesCredited += 1;
-        }
-      }
+      // Mesma função e mesmas chaves do fechamento (eco-comm:<comanda>:<item>): replay é idempotente.
+      const comissoesCredited = await lancarComissoes(onda05.professionalAccount, scope, comandoId, items, tx);
 
       return {
         comandoId,

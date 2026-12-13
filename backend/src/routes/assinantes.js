@@ -7,7 +7,7 @@
 // - Pausar, retomar e cancelar: assinatura:gerir (gestão; sensível).
 // O valor cobrado é sempre o preço do plano, lido do banco; a tela nunca informa valor.
 const express = require('express');
-const { authorize } = require('../auth/rbac');
+const { authorize, pode } = require('../auth/rbac');
 const { SupabaseRepository } = require('../repositories/SupabaseRepository');
 const { createAppError } = require('../errors');
 const { autoriaDe } = require('../middleware/auth');
@@ -180,7 +180,11 @@ router.post('/assinaturas', authorize('assinatura:vender'), async (req, res, nex
     const repo = new SupabaseRepository(req.auth.empresa_id);
     const plano = await repo.getByIdScoped('assinatura_planos', b.planoId);
     if (!plano || plano.arquivado_em) throw invalido('planoId', 'Plano não encontrado.');
-    if (plano.disponivel_venda === false) throw createAppError('PLANO_FORA_DE_VENDA', 'Este plano não está disponível para venda.', 409);
+    // Hotfix H: "fora da vitrine" esconde o plano do canal público, não do balcão. Gestão
+    // (assinatura:gerir) contrata no balcão; quem só vende o que está à venda recebe 403.
+    if (plano.disponivel_venda === false && !pode(req.auth, 'assinatura:gerir')) {
+      throw createAppError('PLANO_FORA_DE_VENDA', 'Plano fora da vitrine: só a gestão pode contratar no balcão.', 403);
+    }
     const cliente = await repo.getByIdScoped('clientes', b.clienteId);
     if (!cliente) throw invalido('clienteId', 'Cliente não encontrado.');
     const vivas = (await repo.list('assinaturas', { empresa_id: repo.empresaId, cliente_id: b.clienteId, plano_id: b.planoId })).filter(x => x.status !== 'cancelada');

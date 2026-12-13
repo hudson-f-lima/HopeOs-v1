@@ -4,7 +4,7 @@
 // mostra e envia. Ver: assinatura:ver. Vender e receber: assinatura:vender. Pausar, retomar e
 // cancelar: assinatura:gerir.
 import { api } from '../api.js';
-import { state, sessionPode } from '../state.js';
+import { state, stateBus, sessionPode } from '../state.js';
 import { escapeHtml, showBanner, centsToBRL, formatDDMM } from '../utils.js';
 import { createHopeDateCalendar, MONTH_PRESETS } from './components/dateCalendar.js';
 
@@ -47,12 +47,13 @@ function card(a) {
 
 function formNova() {
   const clientes = (state.catalog.clientes || []).filter(c => c.ativo !== false).sort((x, y) => String(x.nome).localeCompare(String(y.nome), 'pt-BR'));
-  const vendaveis = planos.filter(p => !p.arquivado && p.disponivelVenda);
+  // Hotfix H: fora da vitrine some do canal público, não do balcão da gestão (o servidor confere).
+  const vendaveis = planos.filter(p => !p.arquivado && (p.disponivelVenda || sessionPode('assinatura:gerir')));
   return '<form id="formAssinatura" class="card" novalidate style="margin-bottom:12px;"><h3 class="m-0">Nova assinatura</h3>' +
     '<div class="field"><label for="assCliente">Cliente</label><select id="assCliente"><option value="">Escolha…</option>' +
       clientes.map(c => '<option value="' + escapeHtml(c.id) + '">' + escapeHtml(c.nome) + '</option>').join('') + '</select></div>' +
     '<div class="field"><label for="assPlano">Plano</label><select id="assPlano"><option value="">Escolha…</option>' +
-      vendaveis.map(p => '<option value="' + escapeHtml(p.id) + '">' + escapeHtml(p.nome + ' · ' + centsToBRL(p.precoCentavos)) + '</option>').join('') + '</select></div>' +
+      vendaveis.map(p => '<option value="' + escapeHtml(p.id) + '">' + escapeHtml(p.nome + ' · ' + centsToBRL(p.precoCentavos) + (p.disponivelVenda ? '' : ' (Fora da vitrine)')) + '</option>').join('') + '</select></div>' +
     '<div class="field"><label for="assInicio">Início</label><input type="date" id="assInicio" value="' + hojeLocal() + '"/></div>' +
     '<label class="filter-inline"><input type="checkbox" id="assPagoAgora" checked/> Pagamento do 1º ciclo recebido agora</label>' +
     '<div class="field" id="assFormaBox"><label for="assForma">Forma</label><select id="assForma">' + opcoesFormas() + '</select></div>' +
@@ -90,8 +91,26 @@ async function carregarRelatorio() {
   render();
 }
 
+// A tela é redesenhada inteira (busca, mês do resumo): o que já foi escolhido na nova assinatura volta.
+const CAMPOS_NOVA = ['assCliente', 'assPlano', 'assInicio', 'assForma'];
+function lerFormNova() {
+  if (!el('formAssinatura')) return null;
+  const v = Object.fromEntries(CAMPOS_NOVA.map(id => [id, el(id)?.value]));
+  v.assPagoAgora = el('assPagoAgora')?.checked;
+  return v;
+}
+function restaurarFormNova(v) {
+  if (!v || !el('formAssinatura')) return;
+  for (const id of CAMPOS_NOVA) {
+    const campo = el(id);
+    if (campo && v[id] !== undefined && (campo.tagName !== 'SELECT' || [...campo.options].some(o => o.value === v[id]))) campo.value = v[id];
+  }
+  if (typeof v.assPagoAgora === 'boolean') { el('assPagoAgora').checked = v.assPagoAgora; el('assFormaBox').classList.toggle('hidden', !v.assPagoAgora); }
+}
+
 function render() {
   const c = el('assinantesConteudo');
+  const rascunhoNova = lerFormNova();
   const visiveis = lista.filter(a => !filtro || String(a.clienteNome || '').toLowerCase().includes(filtro));
   const contagem = ['em_dia', 'atrasada', 'suspensa'].map(e => lista.filter(a => a.situacao.estado === e).length);
   c.innerHTML =
@@ -110,6 +129,7 @@ function render() {
     });
     if (mesRelatorio) cal.setSelection({ month: mesRelatorio });
   }
+  restaurarFormNova(rascunhoNova);
 }
 
 async function acao(a, tipo) {
@@ -185,4 +205,6 @@ export function initAssinantes() {
     const busca = el('assBusca'); busca.focus(); busca.setSelectionRange(pos, pos);
   });
   c.addEventListener('submit', ev => { if (ev.target.id === 'formAssinatura') salvarNova(ev); });
+  // Hotfix H: comanda com uso de plano muda o contador; com a lista à vista, busca de novo.
+  stateBus.addEventListener('checkout:closed', () => { if (lista.length && c.offsetParent !== null) carregarAssinantes(); });
 }

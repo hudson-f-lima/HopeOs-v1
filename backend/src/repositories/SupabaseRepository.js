@@ -574,7 +574,7 @@ class SupabaseRepository {
   }
 
   // Fechamento com uso de plano de assinatura (022): mesmo payload do fechamento de sempre + usos.
-  async saveCheckoutCloseAssinatura({ payload, resolved, preview, autoria = {}, usos }) {
+  async saveCheckoutCloseAssinatura({ payload, resolved, preview, autoria = {}, usos, transactionClient }) {
     const agendamentoIds = Array.isArray(payload.agendamentoIds) && payload.agendamentoIds.length > 1 ? payload.agendamentoIds : undefined;
     const rpcPayload = {
       id: payload.id || null,
@@ -587,12 +587,26 @@ class SupabaseRepository {
         revisaoFinanceira: payload.revisaoFinanceira ?? null, itens: payload.itens, payments: payload.payments,
         descontoCentavos: payload.descontoCentavos ?? payload.desconto_centavos ?? 0, gorjetaCentavos: payload.gorjetaCentavos ?? payload.gorjeta_centavos ?? 0 }
     };
+    const semItem = () => createAppError('ASSINATURA_USO_SEM_ITEM', 'Não foi possível ligar o uso do plano ao item da comanda; nada foi gravado.', 409);
+    // Hotfix H: dentro da transação do fechamento (ledger M16 na mesma transação).
+    if (transactionClient) {
+      try {
+        const { rows } = await transactionClient.query(
+          'select public.checkout_close_assinatura($1,$2::jsonb,$3::jsonb,$4::jsonb,$5,$6) as data',
+          [this.empresaId, rpcPayload, preview, JSON.stringify(usos), autoria.actorId || null, autoria.integrationId || null]
+        );
+        return rows[0].data;
+      } catch (err) {
+        if (err && err.code === 'P0002') throw semItem();
+        throw err;
+      }
+    }
     const { data, error } = await this.supabase.rpc('checkout_close_assinatura', {
       p_empresa_id: this.empresaId, p_payload: rpcPayload, p_preview: preview, p_usos: usos,
       p_actor_id: autoria.actorId || null, p_integration_id: autoria.integrationId || null
     });
     if (error) {
-      if (error.code === 'P0002') throw createAppError('ASSINATURA_USO_SEM_ITEM', 'Não foi possível ligar o uso do plano ao item da comanda; nada foi gravado.', 409);
+      if (error.code === 'P0002') throw semItem();
       throw error;
     }
     return data;

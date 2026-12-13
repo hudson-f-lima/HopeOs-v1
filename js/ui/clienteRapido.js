@@ -2,7 +2,7 @@
 // clientes:criar (todos os papéis) cadastra nome e WhatsApp sem sair do agendamento.
 // O profissional não vê o contato de clientes já cadastrados: só o nome volta do servidor.
 import { api } from '../api.js';
-import { state, sessionPode } from '../state.js';
+import { state, sessionPode, notifyCatalogUpdated } from '../state.js';
 import { clientesComNomeParecido, escolherOpcao } from '../utils.js';
 
 const el = id => document.getElementById(id);
@@ -51,6 +51,7 @@ async function salvar() {
     const criado = await api('/clientes', { method: 'POST', body: whatsapp ? { nome, whatsapp } : { nome } });
     state.catalog.clientes.push({ id: criado.id, nome: criado.nome, ativo: true });
     state.fuzzyAgCliente.setItems(state.catalog.clientes);
+    notifyCatalogUpdated(); // Hotfix H: a comanda também passa a achar o cliente novo.
     state.fuzzyAgCliente.setValue(criado.id);
     fechar();
   } catch (err) {
