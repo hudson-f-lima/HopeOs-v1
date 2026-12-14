@@ -1,11 +1,11 @@
 # SPEC — Saída App Barber v5: contratos e preparação sem migration
 
-Estado: **SPEC de implementação; DDL 045–047 DRAFT ONLY, não aplicada por este documento.** Base auditada: `origin/main@6efb412c473f0694f5de1a1f00321f51d8aea7bb`. As escolhas operacionais do blueprint são preservadas; formalização documental não reabre escolhas do Owner.
+Estado: **SPEC de implementação; 045 preparada em PR draft sob D-140, sem aplicação remota; 046–047 DRAFT ONLY.** Base auditada: `origin/main@6efb412c473f0694f5de1a1f00321f51d8aea7bb`. As escolhas operacionais do blueprint são preservadas; formalização documental não reabre escolhas do Owner.
 
 ## 1. Estado e autoridade
 
-- D-137 está em `docs/DECISIONS.md`. D-138/D-139 aparecem como propostas DRAFT nos PRDs; D-140 ainda precisa de registro canônico na futura promoção da 045.
-- O lock termina em 044. Nenhuma enumeração futura descrita aqui pode ser usada como se já existisse no banco.
+- D-137 está em `docs/DECISIONS.md`. D-138/D-139 aparecem como propostas DRAFT nos PRDs; D-140 registra a preparação da 045 em PR draft, sem autorizar merge ou aplicação remota.
+- Na base auditada, o lock terminava em 044. A preparação D-140 acrescenta a 045 localmente; aplicação remota não verificada. Nenhuma enumeração nova pode ser usada em produção antes da promoção correspondente.
 - O gate D-137 padrão constata divergência conhecida. O alvo executável usa `D137_ENFORCE_PARITY=1`; passar o modo padrão não libera pagamento ou cutover.
 - PR #199 está aberto em draft no snapshot. Seu código não integra esta base por aprovação ou CI verde isolados.
 - Evidências de produção são distintas de código integrado, CI, testes em memória e relatório de prontidão.
@@ -52,15 +52,15 @@ A validação final acontece dentro da mesma transação que grava. Toda disputa
 
 Todos os efeitos de um comando financeiro confirmam juntos ou nenhum confirma. Em memória, a unidade de trabalho deve reproduzir atomicidade e exclusão de concorrência; não compartilhar estado parcial após erro. Reversão é outro comando idempotente e compensatório, com referência ao original, ator e motivo. Nunca apagar ou editar um lançamento histórico para corrigir valor.
 
-## 4. M16 — pagamento da equipe (045 / D-140 futura)
+## 4. M16 — pagamento da equipe (045 / D-140; serviço futuro)
 
-### 4.1 Evolução de schema proposta
+### 4.1 Evolução de schema preparada para revisão
 
-Somente na migration futura autorizada: ampliar classificação com `payout`, `payout_reversal`, `opening_balance` e `tip_reversal`; acrescentar campos de pagamento e referência ao caixa no lote; permitir estado terminal `reversed`. Migrations 001–044 e seus hashes permanecem imutáveis.
+Na 045 autorizada para preparação em draft: ampliar classificação com `payout`, `payout_reversal`, `opening_balance` e `tip_reversal`; acrescentar campos de pagamento e referência ao caixa no lote; permitir estado terminal `reversed`. Migrations 001–044 e seus hashes permanecem imutáveis.
 
 `uq_payout_per_batch` protege um payout lógico por lote. `uq_active_settlement_batch_period` protege a repetição do mesmo período ativo, mas **não** impede intervalos diferentes que se cruzam. A 045 deve também garantir não-sobreposição por empresa/unidade/profissional, por exclusão de intervalos ou serialização transacional equivalente comprovada no PostgreSQL. Uma consulta de overlap sem trava não atende o contrato.
 
-A futura D-140 deve registrar que o contrato `tip_reversal` do blueprint sucede a proposta anterior de D-137 (`tip_exempt` negativo), preservando referência ao lançamento original e conciliação. Não introduzir a classificação nova no código antes do schema correspondente.
+A D-140 registra que o contrato `tip_reversal` do blueprint sucede a proposta anterior de D-137 (`tip_exempt` negativo), preservando referência ao lançamento original e conciliação. Não introduzir a classificação nova no código antes do schema correspondente.
 
 ### 4.2 Serviço único e transação
 
