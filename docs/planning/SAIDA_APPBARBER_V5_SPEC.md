@@ -60,6 +60,8 @@ Na 045 autorizada para preparação em draft: ampliar classificação com `payou
 
 `uq_payout_per_batch` protege um payout lógico por lote. `uq_active_settlement_batch_period` protege a repetição do mesmo período ativo, mas **não** impede intervalos diferentes que se cruzam. A 045 deve também garantir não-sobreposição por empresa/unidade/profissional, por exclusão de intervalos ou serialização transacional equivalente comprovada no PostgreSQL. Uma consulta de overlap sem trava não atende o contrato.
 
+`uq_opening_balance_per_account` garante um único `opening_balance` por conta empresa/unidade/profissional, materializando a regra de persistir a abertura uma vez (§4.3).
+
 A D-140 registra que o contrato `tip_reversal` do blueprint sucede a proposta anterior de D-137 (`tip_exempt` negativo), preservando referência ao lançamento original e conciliação. Não introduzir a classificação nova no código antes do schema correspondente.
 
 ### 4.2 Serviço único e transação

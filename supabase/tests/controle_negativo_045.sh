@@ -44,6 +44,15 @@ fi
 grep -F 'FALHOU: aceitou 045 último dia compartilhado' "$TMP045/gate" >/dev/null
 echo 'OK controle_negativo_045: gate detectou proteção de overlap removida'
 
+# Sem o índice de abertura única, o gate deve denunciar a segunda abertura na mesma conta.
+clone
+q -c 'drop index uq_opening_balance_per_account' >/dev/null
+if q -f supabase/tests/gate_045.sql >"$TMP045/gate" 2>&1; then
+  echo 'FALHOU: gate045 passou sem abertura única'; exit 1
+fi
+grep -F 'FALHOU: aceitou 045 segunda abertura na mesma conta' "$TMP045/gate" >/dev/null
+echo 'OK controle_negativo_045: gate detectou abertura única removida'
+
 # A 045 não fabrica auditoria para paid antigo nem apaga rascunhos conflitantes.
 clone
 q -f supabase/rollback/045_down.sql >/dev/null

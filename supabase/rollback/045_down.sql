@@ -18,6 +18,7 @@ end $$;
 drop trigger settlement_batch_sem_truncate_045 on public.professional_settlement_batches;
 drop trigger settlement_batch_preservar_045 on public.professional_settlement_batches;
 drop function public.settlement_batch_preservar_045();
+drop index public.uq_opening_balance_per_account;
 drop index public.uq_payout_reversal_per_entry;
 drop index public.uq_payout_per_batch;
 alter table public.professional_wallet_ledger

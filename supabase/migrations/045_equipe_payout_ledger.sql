@@ -73,6 +73,10 @@ create unique index uq_payout_per_batch on public.professional_wallet_ledger(set
   where tax_classification = 'payout';
 create unique index uq_payout_reversal_per_entry on public.professional_wallet_ledger(reference_ledger_id)
   where tax_classification = 'payout_reversal';
+-- Abertura é fotografia única do corte por conta (empresa/unidade/profissional): evita saldo duplicado.
+create unique index uq_opening_balance_per_account
+  on public.professional_wallet_ledger(empresa_id, unidade_id, professional_id)
+  where tax_classification = 'opening_balance';
 
 -- paid conserva snapshot e vínculo original de caixa; reversed é terminal.
 create function public.settlement_batch_preservar_045() returns trigger

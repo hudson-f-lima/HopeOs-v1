@@ -77,10 +77,18 @@ begin
  foreach classe in array array['partner_quota','tip_exempt','indemnity_no_show','advance_offset','bonus'] loop
    perform pg_temp.entrada_045('045-antigo-'||classe,classe,100);
  end loop;
+ -- Uma abertura por conta empresa/unidade/profissional; sinal livre; outra unidade é outra conta.
  perform pg_temp.entrada_045('045-abertura-positiva','opening_balance',200);
- perform pg_temp.entrada_045('045-abertura-negativa','opening_balance',-200);
- perform pg_temp.entrada_045('045-abertura-zero','opening_balance',0);
- perform pg_temp.falha_045($q$select pg_temp.entrada_045('045-abertura-zero','opening_balance',1)$q$,
+ perform pg_temp.falha_045($q$select pg_temp.entrada_045('045-abertura-segunda','opening_balance',-50)$q$,
+   array['23505'],'segunda abertura na mesma conta');
+ perform pg_temp.entrada_045('045-abertura-negativa','opening_balance',-200,
+   unidade => '90450000-0000-4000-8000-000000000012');
+ perform pg_temp.entrada_045('045-abertura-zero','opening_balance',0,
+   profissional => '90450000-0000-4000-8000-000000000032');
+ perform pg_temp.falha_045($q$select pg_temp.entrada_045('045-abertura-zero','opening_balance',1,
+   unidade => '90450000-0000-4000-8000-000000000021',
+   profissional => '90450000-0000-4000-8000-000000000033',
+   empresa => '90450000-0000-4000-8000-000000000002')$q$,
    array['23505'],'idempotency_key continua única');
  perform pg_temp.falha_045($q$select pg_temp.entrada_045('045-invalida','classe_inexistente',100)$q$,
    array['23514'],'classe desconhecida');
