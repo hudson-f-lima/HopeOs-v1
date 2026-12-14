@@ -42,7 +42,8 @@ async function escolher(p, campo, texto) {
   // 1) Corte com o Bruno
   await escolher(p, '#coServico', 'Corte'); await escolher(p, '#coProfissional', bruno.nome);
   await p.click('#btnAddItem'); await p.waitForSelector('#coItensLista [data-item="0"]');
-  confere('campos limpos depois de adicionar', await p.inputValue('#coServico') === '' && await p.inputValue('#coProfissional') === '');
+  // Teste de 13/12/2026: o profissional continua no campo para o próximo item; serviço e produto limpam.
+  confere('serviço limpo e profissional mantido depois de adicionar', await p.inputValue('#coServico') === '' && (await p.inputValue('#coProfissional')).startsWith(bruno.nome), await p.inputValue('#coProfissional'));
   // 2) Barba com a Ana + kit de 2 pomadas vendido por ela (serviço e produto de uma vez)
   await escolher(p, '#coServico', 'Barba'); await escolher(p, '#coProduto', 'Pomada'); await p.fill('#coProdutoQtd', '2'); await escolher(p, '#coProfissional', ana.nome);
   await p.click('#btnAddItem'); await p.waitForSelector('#coItensLista [data-item="2"]');
@@ -56,7 +57,9 @@ async function escolher(p, campo, texto) {
   const rotulos = await p.$$eval('#coItensLista [data-item] span', ns => ns.map(n => n.textContent.trim()));
   confere('cada item mostra o seu profissional', rotulos[0].includes(bruno.nome) && rotulos[1].includes(ana.nome) && rotulos[2].startsWith('2× Pomada') && rotulos[2].includes(ana.nome) && rotulos[3].includes(bruno.nome), JSON.stringify(rotulos));
 
-  // Serviço sem profissional é barrado na tela, sem chamar a API.
+  // Serviço sem profissional é barrado na tela, sem chamar a API (o campo fica com o último
+  // profissional depois de adicionar; aqui é apagado à mão).
+  await p.fill('#coProfissional', '');
   await escolher(p, '#coServico', 'Barba'); await p.click('#btnAddItem');
   confere('serviço sem profissional é barrado', await p.locator('#coItensLista [data-item]').count() === 4);
   // Apagar o campo à mão desfaz a escolha (antes ela ficava escondida e ia para a comanda).

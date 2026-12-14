@@ -44,7 +44,7 @@ function valorDaLinha(v) {
 function totalParaDividir() {
   if (totalConfirmado?.base === chaveDoTotal()) return totalConfirmado.centavos;
   let itens = state.comandaItens;
-  try { itens = [...state.comandaItens, ...itensDosCampos(false)]; } catch (_) { /* campo incompleto: conta só a lista */ }
+  try { itens = [...state.comandaItens, ...itensDosCamposComCobertura(false)]; } catch (_) { /* campo incompleto: conta só a lista */ }
   return itens.reduce((t, item) => t + precoDoItem(item), 0) + (state.tip || 0);
 }
 
@@ -81,6 +81,13 @@ let resumoExibido = null;
 let totalConfirmado = null;
 let revisaoRascunho = 0;
 let pedidoDeSimulacao = 0;
+// Cobertura do plano consultada assim que cliente e itens mudam (antes era só no Simular e o
+// total mudava depois de o operador já ter conferido — teste de 13/12/2026).
+let pedidoDeCobertura = 0;
+let coberturaChave = null;
+let coberturaPendente = false;
+// Cobertura dos itens ainda nos campos (agendamento único abre com o serviço nos campos).
+let coberturaDosCampos = null;
 let clienteDoRascunho = null;
 let agendamentoDoRascunho = null;
 let agendamentosGrupoDisponiveis = [];
@@ -204,10 +211,10 @@ function itensDosCampos(exigir) {
   return itens;
 }
 
-function limparCamposDeItem() {
+function limparCamposDeItem({ manterProfissional = false } = {}) {
   state.fuzzyServico?.setValue(null);
   state.fuzzyProduto?.setValue(null);
-  state.fuzzyProfissional?.setValue(null);
+  if (!manterProfissional) state.fuzzyProfissional?.setValue(null);
   document.getElementById('coProdutoQtd').value = '1';
 }
 
@@ -262,9 +269,16 @@ function renderBarraViva() {
   const valorEl = document.getElementById('coTotalVivo');
   const metaEl = document.getElementById('coTotalMeta');
   const pendenteEl = document.getElementById('coCampoPendenteAviso');
+  sincronizarCobertura();
   if (!valorEl || !metaEl) return;
+  if (coberturaPendente) {
+    valorEl.textContent = 'calculando…';
+    metaEl.textContent = 'Consultando o plano do cliente…';
+    if (pendenteEl) pendenteEl.classList.add('hidden');
+    return;
+  }
   let camposPendentes = [];
-  try { camposPendentes = itensDosCampos(false); } catch (_) { camposPendentes = []; }
+  try { camposPendentes = itensDosCamposComCobertura(false); } catch (_) { camposPendentes = []; }
   const total = totalParaDividir();
   const todosItens = [...state.comandaItens, ...camposPendentes];
   valorEl.textContent = centsToBRL(total);
@@ -280,9 +294,13 @@ function renderBarraViva() {
     metaEl.textContent = 'Total estimado';
   }
   if (pendenteEl) {
-    const mostrarPendente = state.comandaItens.length > 0 && camposPendentes.length > 0;
+    // Plano do serviço ainda nos campos (agendamento): aparece desde a abertura da comanda.
+    const planoDosCampos = camposPendentes.map(i => i.planoTexto).filter(Boolean).join(' · ');
+    const mostrarPendente = (state.comandaItens.length > 0 && camposPendentes.length > 0) || Boolean(planoDosCampos);
     pendenteEl.classList.toggle('hidden', !mostrarPendente);
-    pendenteEl.textContent = mostrarPendente ? `+${camposPendentes.length} nos campos entra ao simular` : '';
+    pendenteEl.textContent = !mostrarPendente ? ''
+      : planoDosCampos ? `${planoDosCampos} — entra na comanda ao adicionar ou simular`
+        : `+${camposPendentes.length} nos campos entra ao simular`;
   }
   sincronizarGorjetasProfissionais();
   atualizarPreviewDelta(total);
@@ -319,10 +337,11 @@ function adicionarItem() {
   clearBanner();
   try {
     validarSelecoesDigitadas();
-    const novos = itensDosCampos(true);
+    const novos = itensDosCamposComCobertura(true);
     if (state.comandaItens.length + novos.length > MAX_ITENS) throw new Error(`Uma comanda aceita até ${MAX_ITENS} itens.`);
     state.comandaItens.push(...novos);
-    limparCamposDeItem();
+    // O profissional continua no campo para o próximo item (teste de 13/12/2026).
+    limparCamposDeItem({ manterProfissional: true });
     renderComandaItens();
     invalidatePreview();
   } catch (err) {
@@ -451,6 +470,109 @@ async function atualizarCobertura(itens, clienteId, agendamentoId, continua) {
       item.planoTexto = 'Plano ' + m.planoNome + ': ' + motivo;
     }
   }
+}
+
+const CAMPOS_DA_COBERTURA = ['assinaturaId', 'precoPlanoCentavos', 'planoTexto'];
+const AVISO_COBERTURA_MUDOU = 'Valores do plano atualizados. Confira a comanda e simule novamente.';
+
+// O que decide a cobertura: cliente, vínculo com a agenda e os serviços (com profissional e a
+// escolha "Não usar o plano"). O resultado da consulta não entra na chave.
+function camposSemErro() {
+  try { return itensDosCampos(false); } catch (_) { return []; }
+}
+
+// Lista e campos entram na mesma ordem em que o Simular os junta: adicionar o item dos campos
+// à lista não muda a chave nem refaz a consulta.
+function chaveDaCobertura() {
+  return JSON.stringify([
+    state.fuzzyCliente?.getValue() || null, state.agendamentoIdParaCheckout || null,
+    [...(state.comandaItens || []), ...camposSemErro()]
+      .map(i => i.tipo === 'servico' ? [i.servicoId, i.profissionalId || null, Boolean(i.semPlano)] : i.tipo)
+  ]);
+}
+
+function itensDosCamposComCobertura(exigir) {
+  const itens = itensDosCampos(exigir);
+  if (coberturaDosCampos && coberturaDosCampos.chave === chaveDaCobertura() && coberturaDosCampos.itens.length === itens.length) {
+    copiarCobertura(itens, coberturaDosCampos.itens);
+  }
+  return itens;
+}
+
+function coberturaMudou(antes, depois) {
+  return antes.length !== depois.length || antes.some((item, i) =>
+    (item.assinaturaId || null) !== (depois[i].assinaturaId || null) ||
+    (item.assinaturaId ? item.precoPlanoCentavos : null) !== (depois[i].assinaturaId ? depois[i].precoPlanoCentavos : null));
+}
+
+function copiarCobertura(destino, origem) {
+  destino.forEach((item, i) => {
+    for (const campo of CAMPOS_DA_COBERTURA) {
+      if (origem[i][campo] === undefined) delete item[campo];
+      else item[campo] = origem[i][campo];
+    }
+  });
+}
+
+function avisarPlano(texto) {
+  const aviso = document.getElementById('coPlanoAviso');
+  if (!aviso) return;
+  aviso.textContent = texto;
+  aviso.classList.remove('hidden');
+}
+
+// Consulta a cobertura em segundo plano. Enquanto ela não volta, o total aparece como
+// "calculando…" e Simular/Fechar ficam desabilitados. Se o resultado chega e muda valores,
+// a simulação exibida é invalidada com aviso: nunca troca o total por baixo do operador.
+function sincronizarCobertura() {
+  if (!Array.isArray(state.comandaItens)) return;
+  const chave = chaveDaCobertura();
+  if (chave === coberturaChave) return;
+  coberturaChave = chave;
+  const pedido = ++pedidoDeCobertura;
+  const sessao = state.session;
+  const identidade = sessionIdentity(getSession());
+  const continua = () => pedido === pedidoDeCobertura && chaveDaCobertura() === chave && mesmoContexto(sessao, identidade);
+  const naLista = state.comandaItens.length;
+  const itens = [...state.comandaItens, ...camposSemErro()].map(item => ({ ...item }));
+  const clienteId = state.fuzzyCliente?.getValue() || null;
+  const consulta = clienteId && sessionPode('assinatura:ver') && itens.some(i => i.tipo === 'servico' && !i.semPlano);
+  coberturaDosCampos = null;
+  if (!consulta) {
+    // Nada a consultar: resolve na hora, sem "calculando…".
+    coberturaPendente = false;
+    const mudou = state.comandaItens.some(i => i.assinaturaId);
+    state.comandaItens.forEach(i => { if (i.tipo === 'servico') limparCobertura(i); });
+    if (mudou) { invalidatePreview(); renderComandaItens(); }
+    return;
+  }
+  coberturaPendente = true;
+  queueMicrotask(updateSubmitButtonState);
+  atualizarCobertura(itens, clienteId, state.agendamentoIdParaCheckout, continua).then(() => {
+    if (!continua()) return;
+    const daLista = itens.slice(0, naLista);
+    const dosCampos = itens.slice(naLista);
+    const mudou = coberturaMudou(state.comandaItens, daLista) || dosCampos.some(i => i.assinaturaId);
+    const tinhaResumo = Boolean(resumoAtual());
+    copiarCobertura(state.comandaItens, daLista);
+    coberturaDosCampos = { chave, itens: dosCampos };
+    if (mudou) {
+      invalidatePreview();
+      if (tinhaResumo) avisarPlano(AVISO_COBERTURA_MUDOU);
+    }
+  }).catch(err => {
+    if (!continua()) return;
+    // Sem a consulta, a comanda segue sem plano; o Simular tenta de novo.
+    state.comandaItens.forEach(limparCobertura);
+    coberturaChave = null;
+    avisarPlano(err.message === COBERTURA_INDISPONIVEL ? err.message : COBERTURA_INDISPONIVEL);
+  }).finally(() => {
+    if (pedido !== pedidoDeCobertura) return;
+    coberturaPendente = false;
+    if (coberturaChave === null) coberturaChave = chaveDaCobertura();
+    renderComandaItens();
+    updateSubmitButtonState();
+  });
 }
 
 function pagamentosDoRascunho(totalCentavos, itens) {
@@ -594,24 +716,38 @@ export async function simular() {
     // O que ficou nos campos (sem tocar em "Adicionar à comanda") entra na lista antes da conta:
     // assim passa pela checagem do plano de assinatura como qualquer item. Antes, ia para o
     // fechamento sem a checagem e cobrava o valor cheio sem aviso (achado do dono, 2026-11-16).
-    const pendentes = itensDosCampos(false);
+    const pendentes = itensDosCamposComCobertura(false);
     const quantidade = state.comandaItens.length + pendentes.length;
     if (!quantidade) throw new Error('Adicione ao menos um serviço ou produto à comanda.');
     if (quantidade > MAX_ITENS) throw new Error(`Uma comanda aceita até ${MAX_ITENS} itens.`);
     if (servicosSemProfissional()) throw new Error(MSG_ITEM_SEM_PROFISSIONAL);
     if (pendentes.length) {
       state.comandaItens.push(...pendentes);
-      limparCamposDeItem();
+      limparCamposDeItem({ manterProfissional: true });
       renderComandaItens();
     }
     versao = versaoDoRascunho();
     // Uma consulta que começou para outro cliente nunca altera os itens da tela.
     const itens = state.comandaItens.map(item => ({ ...item }));
+    // A consulta do Simular substitui a de segundo plano: sem isso, a de segundo plano chegava
+    // primeiro, trocava os itens e o Simular parava sem resumo e sem aviso.
+    ++pedidoDeCobertura;
+    coberturaChave = chaveDaCobertura();
+    coberturaPendente = false;
     await atualizarCobertura(itens, clienteId, state.agendamentoIdParaCheckout, continua);
     if (!continua()) return;
+    const mudou = coberturaMudou(state.comandaItens, itens);
     state.comandaItens = itens;
+    coberturaChave = chaveDaCobertura();
     versao = versaoDoRascunho();
     renderComandaItens();
+    updateSubmitButtonState();
+    // Simular nunca muda preço em silêncio: se a cobertura mudou desde o que está na tela,
+    // mostra os valores novos e pede outra simulação.
+    if (mudou) {
+      avisarPlano(AVISO_COBERTURA_MUDOU);
+      return;
+    }
     const payload = buildPayload();
     let preview;
     try {
@@ -708,6 +844,8 @@ async function enviarFechamento(retomando) {
   const sessao = state.session;
   const identidade = sessionIdentity(getSession());
   if (fechamentoEmCurso || !mesmoContexto(sessao, identidade)) return;
+  // Cobertura do plano ainda em consulta: o total na tela pode mudar.
+  if (coberturaPendente && !retomando) return;
   if (isOfflineCheckoutBlocked()) {
     syncOfflineBanner();
     showBanner('Sem conexão: não é possível confirmar pagamento offline.', 'error');
@@ -1340,10 +1478,11 @@ export function updateSubmitButtonState() {
   const temResumo = Boolean(resumoAtual());
   const btnFechar = document.getElementById('btnFechar');
   if (btnFechar) {
-    btnFechar.disabled = fechamentoEmCurso || !temResumo;
+    btnFechar.disabled = fechamentoEmCurso || coberturaPendente || !temResumo;
   }
   const btnSimular = document.getElementById('btnSimular');
   if (btnSimular) {
+    btnSimular.disabled = fechamentoEmCurso || coberturaPendente;
     btnSimular.classList.toggle('co-btn-secundario', temResumo);
   }
   renderBarraViva();

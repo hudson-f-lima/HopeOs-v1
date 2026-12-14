@@ -170,8 +170,14 @@ async function salvarNova(ev) {
   } catch (err) { el('assMsg').textContent = err.message; el('btnAssSalvar').disabled = false; }
 }
 
+let desatualizada = false;
+
 export async function carregarAssinantes() {
   if (!sessionPode('assinatura:ver')) return;
+  if (desatualizada) {
+    desatualizada = false;
+    el('assinantesConteudo').textContent = 'Atualizando…';
+  }
   try {
     [lista, planos] = await Promise.all([api('/assinaturas'), api('/assinaturas/planos')]);
     render();
@@ -206,5 +212,11 @@ export function initAssinantes() {
   });
   c.addEventListener('submit', ev => { if (ev.target.id === 'formAssinatura') salvarNova(ev); });
   // Hotfix H: comanda com uso de plano muda o contador; com a lista à vista, busca de novo.
-  stateBus.addEventListener('checkout:closed', () => { if (lista.length && c.offsetParent !== null) carregarAssinantes(); });
+  // Com a lista escondida, marca: ao abrir de novo, a lista antiga (ex.: "1 de 2" usos depois
+  // do atendimento coberto) não aparece enquanto a nova carrega — teste de 13/12/2026.
+  stateBus.addEventListener('checkout:closed', () => {
+    if (!lista.length) return;
+    if (c.offsetParent !== null) carregarAssinantes();
+    else desatualizada = true;
+  });
 }
