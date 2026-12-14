@@ -35,6 +35,12 @@ Este arquivo é só índice. O estado operacional está em [`PROJECT_STATE.md`](
 - Skills (16) em [`../.claude/skills/`](../.claude/skills/): `steward` (governança de integração e QA), `completar-lacuna`, `red-team` (auditoria focal de P0/P1 no diff), `blue-team` (remediação dirigida de findings com regressão), `deploy-producao`, `auditoria-estado`, `avaliar-proposta`, `integracao-futura`, `usabilidade-pwa`, `agendamento-inteligente`, `agenda-cards` (grade, cards e arraste da agenda), `fechar-pendencias` (triar e ordenar o que está em aberto), `orquestracao-multiagente` (motor DAG/tiers/privacidade/consolidação), `migration-segura` (ciclo completo de migrations autorizadas; base `001–042` em `supabase/migrations.lock`), `app-cliente-multiservico` (evolução pública de `apps/client/` + `publicBooking.js`) e `intelligent-compact-ui-ux` (v1.1 — Adaptive Design Engineering: Bento adaptativo, M3 Expressive, Apple HIG, 80-15-5, densidade espacial e scorecard UX).
 
 ## 5. Planejamento e análises
+
+- [PRD saída App Barber v5](planning/SAIDA_APPBARBER_V5_PRD.md): objetivos, benchmarks e ondas.
+- [SPEC saída App Barber v5](planning/SAIDA_APPBARBER_V5_SPEC.md): contratos e invariantes DRAFT, sem DDL aplicada.
+- [PROMPT_DEV fatia zero](planning/SAIDA_APPBARBER_V5_PROMPT_DEV.md): execução sem migration e diagnóstico local.
+- [Skill de prontidão](../.claude/skills/hopeos-release-readiness/SKILL.md): evidência, isolamento e liberação condicionada.
+
 SQL dentro destes documentos é **DRAFT ONLY**: o schema real está em `supabase/migrations/`. O status de cada um está no cabeçalho do próprio documento.
 
 | Documento | Situação em 2026-12-06 |
