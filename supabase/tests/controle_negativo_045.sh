@@ -53,6 +53,30 @@ fi
 grep -F 'FALHOU: aceitou 045 segunda abertura na mesma conta' "$TMP045/gate" >/dev/null
 echo 'OK controle_negativo_045: gate detectou abertura única removida'
 
+# Sem a regra de preenchimento único, o gate deve denunciar a sobrescrita da NFSe em lote paid.
+clone
+q <<'SQL' >/dev/null
+create or replace function public.settlement_batch_preservar_045() returns trigger
+language plpgsql set search_path = pg_catalog, public as $$
+begin
+  if tg_op = 'DELETE' then
+    if old.status in ('paid', 'reversed') then raise exception '045: lote liquidado imutável'; end if;
+    return old;
+  end if;
+  if old.status = 'reversed' and new is distinct from old then raise exception '045: lote reversed é terminal'; end if;
+  if old.status = 'paid' and (new.status not in ('paid', 'reversed')
+    or (to_jsonb(new) - 'status' - 'nfse_reference') is distinct from (to_jsonb(old) - 'status' - 'nfse_reference')) then
+    raise exception '045: snapshot de lote paid é imutável';
+  end if;
+  return new;
+end $$;
+SQL
+if q -f supabase/tests/gate_045.sql >"$TMP045/gate" 2>&1; then
+  echo 'FALHOU: gate045 passou sem preenchimento único de NFSe'; exit 1
+fi
+grep -F 'FALHOU: aceitou 045 nfse vazia em lote paid' "$TMP045/gate" >/dev/null
+echo 'OK controle_negativo_045: gate detectou NFSe pós-paid sem preenchimento único'
+
 # A 045 não fabrica auditoria para paid antigo nem apaga rascunhos conflitantes.
 clone
 q -f supabase/rollback/045_down.sql >/dev/null

@@ -214,8 +214,20 @@ begin
   estado=>'paid',caixa=>'90450000-0000-4000-8000-000000000051',
   pagador=>'90450000-0000-4000-8000-000000000040',pago_em=>now())$q$,
   array['23505'],'uma saída de caixa por lote');
+ -- NFSe: preenchimento único NULL -> valor após paid; vazio, sobrescrita e limpeza recusados.
  perform pg_temp.falha_045(format('update public.professional_settlement_batches set nfse_reference=%L where id=%L',
-  'alterada',lote),array['P0001'],'paid não pode ser reescrito');
+  '  ',lote),array['P0001'],'nfse vazia em lote paid');
+ update public.professional_settlement_batches set nfse_reference='NFSE-045-1' where id=lote;
+ if not exists(select 1 from public.professional_settlement_batches where id=lote
+   and status='paid' and nfse_reference='NFSE-045-1') then
+   raise exception '045 preenchimento único de nfse_reference em paid falhou';
+ end if;
+ perform pg_temp.falha_045(format('update public.professional_settlement_batches set nfse_reference=%L where id=%L',
+  'alterada',lote),array['P0001'],'sobrescrever nfse_reference de lote paid');
+ perform pg_temp.falha_045(format('update public.professional_settlement_batches set nfse_reference=null where id=%L',
+  lote),array['P0001'],'limpar nfse_reference de lote paid');
+ perform pg_temp.falha_045(format('update public.professional_settlement_batches set period_end=%L where id=%L',
+  '2026-02-08',lote),array['P0001'],'paid não pode ser reescrito');
  perform pg_temp.falha_045(format('update public.professional_settlement_batches set status=%L where id=%L',
   'draft',lote),array['P0001'],'paid não reabre como draft');
  perform pg_temp.falha_045(format('delete from public.professional_settlement_batches where id=%L',lote),

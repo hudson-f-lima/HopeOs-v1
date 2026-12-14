@@ -79,6 +79,8 @@ create unique index uq_opening_balance_per_account
   where tax_classification = 'opening_balance';
 
 -- paid conserva snapshot e vínculo original de caixa; reversed é terminal.
+-- Exceção única: nfse_reference pode ser preenchida uma vez (NULL -> valor) após paid,
+-- pois a NFSe da cota-parte (Lei 13.352/2016) costuma ser emitida depois do pagamento.
 create function public.settlement_batch_preservar_045() returns trigger
 language plpgsql set search_path = pg_catalog, public as $$
 begin
@@ -93,9 +95,15 @@ begin
   end if;
   if old.status = 'paid' and (
     new.status not in ('paid', 'reversed')
-    or (to_jsonb(new) - 'status') is distinct from (to_jsonb(old) - 'status')
+    or (to_jsonb(new) - 'status' - 'nfse_reference')
+      is distinct from (to_jsonb(old) - 'status' - 'nfse_reference')
   ) then
     raise exception '045: snapshot de lote paid é imutável';
+  end if;
+  if old.status = 'paid' and new.nfse_reference is distinct from old.nfse_reference
+    and (old.nfse_reference is not null or new.nfse_reference is null
+      or btrim(new.nfse_reference) = '') then
+    raise exception '045: nfse_reference de lote paid só aceita preenchimento único';
   end if;
   return new;
 end $$;
