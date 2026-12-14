@@ -7,10 +7,12 @@ const professional = 'professional_wallet_ledger';
 const spendPrefix = 'wallet-spend/';
 const min = -(1n << 63n), max = (1n << 63n) - 1n;
 const optional = new Set(['unidade_id', 'order_id', 'payment_intent_id', 'agendamento_id', 'expires_at', 'reference_ledger_id',
-  'created_by_user_id', 'reason', 'cash_receipt_id']);
+  'created_by_user_id', 'reason', 'cash_receipt_id', 'settlement_batch_id']);
 const choices = {
   bucket_type: ['cashback_expiring', 'free_credit_non_expiring', 'debt_ledger'],
-  tax_classification: ['partner_quota', 'tip_exempt', 'indemnity_no_show', 'advance_offset', 'bonus'],
+  // 045 (D-140): payout, payout_reversal, opening_balance e tip_reversal publicados no CHECK.
+  tax_classification: ['partner_quota', 'tip_exempt', 'indemnity_no_show', 'advance_offset', 'bonus',
+    'payout', 'payout_reversal', 'opening_balance', 'tip_reversal'],
   direction: ['inflow', 'outflow']
 };
 

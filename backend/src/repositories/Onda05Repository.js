@@ -673,6 +673,7 @@ async function insertSettlementBatch(tx, scope, batch) {
       idempotency_key: batch.idempotency_key,
       created_at: tx.now || new Date().toISOString()
     };
+    assertActivePeriodFree(tx, created);
     memRows(tx, 'professional_settlement_batches').push(created);
     return created;
   }
@@ -689,7 +690,140 @@ async function insertSettlementBatch(tx, scope, batch) {
     String(batch.bonus_cents), String(batch.tips_cents), String(batch.indemnity_no_show_cents),
     String(batch.advances_offset_cents), String(batch.net_payout_cents),
     batch.nfse_reference ?? null, batch.status || 'draft', batch.idempotency_key
-  ]);
+  ]).catch(err => { throw traduzirErro045(err); });
+  return rows[0];
+}
+
+// ---------- 045 (D-140): pagamento, estorno e NFSe do lote ----------
+// Datas do lote sempre como 'YYYY-MM-DD' (o driver devolve Date em meia-noite local para colunas date).
+function dia(value) {
+  if (value instanceof Date) {
+    const p = n => String(n).padStart(2, '0');
+    return `${value.getFullYear()}-${p(value.getMonth() + 1)}-${p(value.getDate())}`;
+  }
+  return String(value).slice(0, 10);
+}
+
+function erroPg(code, constraint, message) {
+  return Object.assign(new Error(message || `${code} ${constraint}`), { code, constraint });
+}
+
+// Espelho em memória de uq_active_settlement_batch_period (23505) e da exclusão GiST (23P01):
+// lote que não está reversed não pode repetir nem cruzar período da mesma conta.
+function assertActivePeriodFree(tx, batch) {
+  if (batch.status === 'reversed') return;
+  for (const b of memRows(tx, 'professional_settlement_batches')) {
+    if (b.id === batch.id || b.status === 'reversed' || b.empresa_id !== batch.empresa_id ||
+        b.unidade_id !== batch.unidade_id || b.professional_id !== batch.professional_id) continue;
+    if (dia(b.period_start) === dia(batch.period_start) && dia(b.period_end) === dia(batch.period_end)) {
+      throw erroPg('23505', 'uq_active_settlement_batch_period');
+    }
+    if (dia(b.period_start) <= dia(batch.period_end) && dia(batch.period_start) <= dia(b.period_end)) {
+      throw erroPg('23P01', 'excl_active_settlement_batch_period_045');
+    }
+  }
+}
+
+// Espelho do trigger settlement_batch_preservar_045: reversed é terminal; paid só muda status para
+// reversed ou recebe nfse_reference uma única vez (NULL -> texto não vazio).
+function assertBatchTransition045(old, next) {
+  if (old.status === 'reversed' && JSON.stringify(old) !== JSON.stringify(next)) {
+    throw erroPg('P0001', null, '045: lote reversed é terminal');
+  }
+  if (old.status === 'paid') {
+    const resto = b => JSON.stringify(Object.fromEntries(Object.entries(b)
+      .filter(([k]) => k !== 'status' && k !== 'nfse_reference').sort(([a], [c]) => (a < c ? -1 : 1))));
+    if (!['paid', 'reversed'].includes(next.status) || resto(old) !== resto(next)) {
+      throw erroPg('P0001', null, '045: snapshot de lote paid é imutável');
+    }
+    if ((next.nfse_reference ?? null) !== (old.nfse_reference ?? null) && (old.nfse_reference != null ||
+        next.nfse_reference == null || !String(next.nfse_reference).trim())) {
+      throw erroPg('P0001', null, '045: nfse_reference de lote paid só aceita preenchimento único');
+    }
+  }
+  const pago = ['paid', 'reversed'].includes(next.status);
+  if (pago !== Boolean(next.paid_at && next.paid_by_user_id && next.cash_flow_entry_id) ||
+      (!pago && (next.paid_at || next.paid_by_user_id || next.cash_flow_entry_id))) {
+    throw erroPg('23514', 'settlement_batch_payment_metadata_045');
+  }
+}
+
+// Tradutor único dos erros de constraint/trigger da 045 (Postgres real e espelho em memória).
+function traduzirErro045(err) {
+  if (!err || err.status) return err;
+  const c = err.constraint;
+  if ((err.code === '23505' && c === 'uq_active_settlement_batch_period') ||
+      (err.code === '23P01' && c === 'excl_active_settlement_batch_period_045')) {
+    return createAppError('SETTLEMENT_PERIOD_OVERLAP', 'Já existe lote ativo sobreposto para este período.', 409);
+  }
+  if (err.code === '23505' && c === 'uq_payout_per_batch') {
+    return createAppError('BATCH_ALREADY_PAID', 'Este lote já foi pago.', 409);
+  }
+  if (err.code === '23505' && c === 'uq_payout_reversal_per_entry') {
+    return createAppError('PAYOUT_ALREADY_REVERSED', 'Este pagamento já foi estornado.', 409);
+  }
+  if (err.code === '23505' && c === 'uq_opening_balance_per_account') {
+    return createAppError('OPENING_BALANCE_EXISTS', 'Abertura já registrada para esta conta.', 409);
+  }
+  if (err.code === 'P0001' && /^045: /.test(String(err.message))) {
+    if (/nfse_reference/.test(err.message)) return createAppError('NFSE_ALREADY_SET', 'NFSe do lote pago já foi informada.', 409);
+    if (/reversed/.test(err.message)) return createAppError('BATCH_REVERSED', 'Lote estornado é terminal.', 409);
+    return createAppError('BATCH_IMMUTABLE', 'Lote pago não pode ser alterado.', 409);
+  }
+  if (err.message === 'IDEMPOTENCIA_CONFLITANTE') {
+    return createAppError('IDEMPOTENCY_CONFLICT', 'idempotencyKey já usada com outro conteúdo.', 409);
+  }
+  return err;
+}
+
+const BATCH_SELECT = 'select b.*, b.period_start::text as period_start, b.period_end::text as period_end from public.professional_settlement_batches b';
+
+async function findSettlementBatchById(tx, scope, id, { forUpdate = false } = {}) {
+  if (tx.state) return memRows(tx, 'professional_settlement_batches').find(b => b.id === id && sameUnitScope(b, scope)) || null;
+  const { rows } = await tx.client.query(`${BATCH_SELECT} where b.empresa_id=$1 and b.unidade_id=$2 and b.id=$3${forUpdate ? ' for update' : ''}`,
+    [scope.empresa_id, scope.unidade_id, id]);
+  return rows[0] || null;
+}
+
+// Lotes do período exato (todos os estados), ordem determinística por profissional para a trava.
+async function listSettlementBatchesForPeriod(tx, scope, start, end, professionalId = null) {
+  if (tx.state) {
+    return memRows(tx, 'professional_settlement_batches')
+      .filter(b => sameUnitScope(b, scope) && dia(b.period_start) === start && dia(b.period_end) === end &&
+        (!professionalId || b.professional_id === professionalId))
+      .sort((a, b) => (a.professional_id < b.professional_id ? -1 : a.professional_id > b.professional_id ? 1 : 0));
+  }
+  const { rows } = await tx.client.query(`${BATCH_SELECT}
+    where b.empresa_id=$1 and b.unidade_id=$2 and b.period_start=$3 and b.period_end=$4 and ($5::uuid is null or b.professional_id=$5)
+    order by b.professional_id, b.created_at for update`, [scope.empresa_id, scope.unidade_id, start, end, professionalId]);
+  return rows;
+}
+
+// Única escrita de estado do lote 045: marca pago, estornado ou grava a NFSe. Em memória aplica o espelho
+// do trigger; no Postgres o próprio trigger decide e o erro volta traduzido.
+async function updateSettlementBatch045(tx, scope, id, patch) {
+  const allowed = ['status', 'paid_at', 'paid_by_user_id', 'cash_flow_entry_id', 'nfse_reference'];
+  if (Object.keys(patch).some(k => !allowed.includes(k))) throw new Error('CAMPO_DE_LOTE_NAO_PERMITIDO');
+  if (tx.state) {
+    const current = await findSettlementBatchById(tx, scope, id);
+    if (!current) throw createAppError('BATCH_NOT_FOUND', 'Lote não encontrado nesta unidade.', 404);
+    if (patch.paid_by_user_id && Array.isArray(tx.state.empresa_memberships) && !tx.state.empresa_memberships
+      .some(m => m.empresa_id === scope.empresa_id && m.user_id === patch.paid_by_user_id)) {
+      throw traduzirErro045(erroPg('23503', 'settlement_batch_paid_by_045'));
+    }
+    const next = { ...current, ...patch };
+    try { assertBatchTransition045(current, next); } catch (err) { throw traduzirErro045(err); }
+    Object.assign(current, patch);
+    return { ...current };
+  }
+  const keys = Object.keys(patch);
+  const sets = keys.map((k, i) => `${k}=$${i + 4}`).join(', ');
+  const { rows } = await tx.client.query(
+    `update public.professional_settlement_batches set ${sets} where empresa_id=$1 and unidade_id=$2 and id=$3
+     returning *, period_start::text as period_start, period_end::text as period_end`,
+    [scope.empresa_id, scope.unidade_id, id, ...keys.map(k => patch[k])]
+  ).catch(err => { throw traduzirErro045(err); });
+  if (!rows[0]) throw createAppError('BATCH_NOT_FOUND', 'Lote não encontrado nesta unidade.', 404);
   return rows[0];
 }
 
@@ -736,5 +870,10 @@ module.exports = {
   updateAdvance,
   findSettlementBatchByKey,
   insertSettlementBatch,
-  listSettlementBatches
+  listSettlementBatches,
+  findSettlementBatchById,
+  listSettlementBatchesForPeriod,
+  updateSettlementBatch045,
+  traduzirErro045,
+  dia
 };

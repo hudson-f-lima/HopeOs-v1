@@ -591,4 +591,65 @@ router.post('/contas/colaborador/:profissionalId/fechamentos', authorize('comiss
   } catch (err) { next(err); }
 });
 
+// ---------- 045 (D-140): pagar a equipe, estornar pagamento e NFSe do lote pago (PR 3) ----------
+// Rotas finas: validam forma, escopo e ator; a regra mora em ProfessionalAccountService. Preparar a rota não
+// libera o uso real: a ativação depende do corte D-137 e da paridade dos PRs 4–6 (SPEC §4.3).
+function corpoPagamento(req) {
+  const b = corpo(req, ['periodoInicio', 'periodoFim', 'valorRevisadoCentavos', 'idempotencyKey']);
+  return {
+    period_start: dataValida(b.periodoInicio, 'periodoInicio'),
+    period_end: dataValida(b.periodoFim, 'periodoFim'),
+    expected_total_cents: centavos(b.valorRevisadoCentavos, 'valorRevisadoCentavos', { min: 1 }),
+    idempotency_key: chave(b.idempotencyKey),
+    actor_user_id: req.auth.actor_id,
+    guard: ids => assertNaoProprioDinheiro(req, ids)
+  };
+}
+
+router.post('/contas/equipe/:profissionalId/pagamentos', authorize('comissoes:pagar'), async (req, res, next) => {
+  try {
+    const scope = resolverEscopoUnidade(req);
+    const targetId = validateUUID(req.params.profissionalId, 'profissionalId');
+    const input = corpoPagamento(req);
+    await profissionalDaEmpresa(new SupabaseRepository(req.auth.empresa_id), targetId);
+    assertNaoProprioDinheiro(req, [targetId]);
+    const out = await getOnda05(req).professionalAccount.payBatches(scope, { ...input, professional_id: targetId });
+    res.set('Cache-Control', 'no-store').status(out.idempotent ? 200 : 201).json({ ok: true, data: out });
+  } catch (err) { next(err); }
+});
+
+router.post('/contas/equipe/pagamentos', authorize('comissoes:pagar'), async (req, res, next) => {
+  try {
+    const scope = resolverEscopoUnidade(req);
+    const out = await getOnda05(req).professionalAccount.payBatches(scope, corpoPagamento(req));
+    res.set('Cache-Control', 'no-store').status(out.idempotent ? 200 : 201).json({ ok: true, data: out });
+  } catch (err) { next(err); }
+});
+
+router.post('/contas/equipe/lotes/:loteId/estorno', authorize('comissoes:pagar'), async (req, res, next) => {
+  try {
+    const scope = resolverEscopoUnidade(req);
+    const loteId = validateUUID(req.params.loteId, 'loteId');
+    const b = corpo(req, ['motivo', 'idempotencyKey']);
+    const motivo = texto(b.motivo, 'motivo', { min: 1, max: 500 });
+    const out = await getOnda05(req).professionalAccount.reverseBatchPayment(scope, {
+      batch_id: loteId, reason: motivo, idempotency_key: chave(b.idempotencyKey), actor_user_id: req.auth.actor_id,
+      guard: ids => assertNaoProprioDinheiro(req, ids)
+    });
+    res.set('Cache-Control', 'no-store').status(out.idempotent ? 200 : 201).json({ ok: true, data: out });
+  } catch (err) { next(err); }
+});
+
+router.post('/contas/equipe/lotes/:loteId/nfse', authorize('comissoes:pagar'), async (req, res, next) => {
+  try {
+    const scope = resolverEscopoUnidade(req);
+    const loteId = validateUUID(req.params.loteId, 'loteId');
+    const b = corpo(req, ['nfseReferencia', 'idempotencyKey']);
+    const nfse = texto(b.nfseReferencia, 'nfseReferencia', { min: 1, max: 120 });
+    chave(b.idempotencyKey);
+    const out = await getOnda05(req).professionalAccount.setBatchNfse(scope, { batch_id: loteId, nfse_reference: nfse });
+    res.set('Cache-Control', 'no-store').status(200).json({ ok: true, data: out });
+  } catch (err) { next(err); }
+});
+
 module.exports = { resolverEscopoUnidade, financeiroOpsRouter: router, resumoDoDia, recebimentosCarteiraDoPeriodo, fechamentoPublico, dataValida, resetRecusasCegas, MAX_RECUSAS_CEGAS };
