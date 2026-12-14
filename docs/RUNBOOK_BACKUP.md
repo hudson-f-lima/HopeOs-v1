@@ -29,7 +29,7 @@ O arquivo contém dados pessoais em claro: guardar criptografado e fora de pasta
 ## Execuções registradas
 | Data | Onde | Resultado | Pendências |
 |---|---|---|---|
-| 2026-12-13 | Cloud Shell do projeto `hopeos-prod`, chave lida do Secret Manager (fora do chat) | `backup.js` concluído: 84 tabelas, 1233 linhas, projeto de produção. Arquivo cifrado com AES-256-CBC + PBKDF2 (600 000 iterações); abertura testada (84 tabelas, 1233 linhas). SHA-256 do arquivo cifrado: `ac18f8f5d4a8379ea76e9cf1b44cc61be39fc214b6ca0b048ac984d158e3e78a` | `restore-check.js` com este arquivo ainda não feito; definir regra de retenção dos versionamentos do bucket |
+| 2026-12-13 | Cloud Shell do projeto `hopeos-prod`, chave lida do Secret Manager (fora do chat) | `backup.js` concluído: 84 tabelas, 1233 linhas, projeto de produção. Arquivo cifrado com AES-256-CBC + PBKDF2 (600 000 iterações); abertura testada (84 tabelas, 1233 linhas). SHA-256 do arquivo cifrado: `ac18f8f5d4a8379ea76e9cf1b44cc61be39fc214b6ca0b048ac984d158e3e78a` | Restauração testada em 2026-12-14 (ver abaixo). Pendente: regra de retenção dos versionamentos do bucket |
 
 A senha de cifragem fica só em papel guardado num cofre, separado do computador e da conta Google, e é a mesma usada no Cloud Shell. Nenhum arquivo, dado ou chave vai para o repositório.
 
@@ -37,7 +37,9 @@ A senha de cifragem fica só em papel guardado num cofre, separado do computador
 - Original aberto apagado com `shred` (confirmado por captura).
 - Cópia cifrada em `gs://hopeos-prod-backups-384275462053` (São Paulo, acesso público bloqueado, versionamento ligado), 902912 bytes.
 - Conferência: o SHA-256 da cópia baixada de volta é igual ao registrado acima.
-- Pendências: `restore-check.js` com este arquivo; regra de retenção dos versionamentos.
+- Restauração testada (2026-12-14): `restore-check.js` num Postgres 16 descartável em local (`127.0.0.1`), com migrations aplicadas pelo mesmo procedimento do CI. Resultado: `OK restauração: 84 tabelas, 1233 linhas conferidas (contagem, ids e somas em centavos)`, `exit=0`. Backup de origem: 2026-12-13T15:02:16.680Z.
+- Arquivo decifrado apagado com `shred` após o teste; o cifrado continua no bucket.
+- Pendência: regra de retenção dos versionamentos do bucket.
 
 ## Restaurar depois de uma perda
 1. Projeto Supabase novo (ou o mesmo, vazio) com as migrations aplicadas pela `main`.
