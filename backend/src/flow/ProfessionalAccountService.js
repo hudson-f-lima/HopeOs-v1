@@ -556,12 +556,13 @@ class ProfessionalAccountService {
     await repo.updateProfessionalAccount(tx, scope, pid, {
       available_balance_cents: (cents(acc.available_balance_cents, 'available_balance_cents') + amount).toString()
     });
-    // Motivo e ator ficam no outbox auditável (sem coluna nova: PR 3 é zero migration).
+    // Outbox despacha a destinos externos: só metadados estruturados, nunca o texto livre do motivo (Owner, #205).
+    // O motivo é exigido na entrada e não é persistido nesta PR (zero migration).
     await tx.appendEvent({
       empresa_id: scope.empresa_id, unidade_id: scope.unidade_id, event_type: 'equipe.pagamento_estornado',
       aggregate_type: 'professional_settlement_batch', aggregate_id: batch.id,
-      payload_json: { batch_id: batch.id, payout_ledger_id: payout.id, reversal_ledger_id: reversal.id,
-        cash_flow_entry_id: cash.id, amount_cents: amount.toString(), reason: motivo, actor_user_id },
+      payload_json: { batch_id: batch.id, professional_id: pid, reversal_ledger_id: reversal.id,
+        amount_cents: amount.toString(), actor_user_id },
       idempotency_key: `equipe-pagamento-estornado/${key}`
     });
     return { idempotent: false, batch: updated, reversal, cash_flow_entry_id: cash.id };

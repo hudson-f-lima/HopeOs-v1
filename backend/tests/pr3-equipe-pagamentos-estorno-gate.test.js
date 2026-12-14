@@ -244,8 +244,10 @@ test('estorno devolve saldo e caixa uma única vez; lote reversed libera novo lo
   const entradaCaixa = caixa().find(c => c.direction === 'inflow');
   assert.deepEqual([entradaCaixa.gross_cents, entradaCaixa.net_cents], ['4000', '4000']);
   const evento = flowStore.state.domain_events.find(e => e.event_type === 'equipe.pagamento_estornado');
-  assert.equal(evento.payload_json.reason, 'Pix devolvido');
-  assert.equal(evento.payload_json.actor_user_id, users.admin);
+  // Outbox só com metadados estruturados: o texto livre do motivo nunca sai para destino externo.
+  assert.deepEqual(Object.keys(evento.payload_json).sort(), ['actor_user_id', 'amount_cents', 'batch_id', 'professional_id', 'reversal_ledger_id']);
+  assert.deepEqual([evento.payload_json.actor_user_id, evento.payload_json.amount_cents, evento.payload_json.professional_id], [users.admin, '4000', PROF2]);
+  assert.equal(JSON.stringify(flowStore.state.domain_events).includes('Pix devolvido'), false);
   assert.equal((await req(`/api/contas/equipe/lotes/${b.id}/estorno`, { actor: 'admin', method: 'POST', body: { motivo: 'Pix devolvido', idempotencyKey: 'rev-1' } })).status, 200);
   const segundo = await req(`/api/contas/equipe/lotes/${b.id}/estorno`, { actor: 'admin', method: 'POST', body: { motivo: 'de novo', idempotencyKey: 'rev-2' } });
   assert.equal(segundo.status, 409);
