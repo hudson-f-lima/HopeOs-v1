@@ -5,6 +5,9 @@
 //   2) monta a comanda com o cliente e o corte: o item mostra o plano, o resumo cobra R$ 0,00 e fecha sem
 //      forma de pagamento; o banco registra o uso preso ao item a R$ 0;
 //   3) "Não usar o plano" volta ao valor cheio (precisa de forma de pagamento).
+// Teste de 13/12/2026 (cobertura tardia): a cobertura aparece ANTES do Simular; Simular nunca muda
+// preço em silêncio (invalida com aviso); comanda paga de assinante mantém o valor cheio no resumo.
+const AVISO_MUDOU = /Valores do plano atualizados\. Confira a comanda e simule novamente\./;
 const { chromium } = require('playwright');
 const API = 'http://127.0.0.1:3399';
 const APP = `http://127.0.0.1:5599/index.html?apiBase=${API}/api`;
@@ -59,8 +62,17 @@ async function escolher(p, campo, texto) {
   const bruno = cat.profissionais.find(x => x.nome === 'Bruno');
   await escolher(p, '#coCliente', cliente.nome);
   await escolher(p, '#coServico', 'Corte'); await escolher(p, '#coProfissional', bruno.nome); await p.click('#btnAddItem');
+  // 2a) Cobertura antes do Simular: item já marcado e total vivo R$ 0,00, sem passar por R$ 60.
+  await p.waitForFunction(() => /coberto \(1 de 4\)/.test(document.getElementById('coItensLista').textContent), null, { timeout: 8000 });
+  const vivo = (await p.textContent('#coTotalVivo')).trim();
+  const meta = (await p.textContent('#coTotalMeta')).trim();
+  const profCampo = await p.inputValue('#coProfissional');
+  console.log('ANTES DO SIMULAR:', vivo, '|', meta, '| profissional no campo:', profCampo);
+  if (!/R\$\s*0,00/.test(vivo) || !/Coberto pelo plano/.test(meta)) errs.push('cobertura não aplicada antes do Simular');
+  if (!profCampo.includes(bruno.nome)) errs.push('campo Profissional limpou ao adicionar item');
   await p.click('#btnSimular');
   await p.waitForSelector('#cardPreview:not(.hidden)', { timeout: 8000 });
+  if (AVISO_MUDOU.test(await p.textContent('#coPlanoAviso'))) errs.push('Simular acusou mudança com a cobertura já na tela');
   const linha = (await p.locator('#coItensLista .row').first().innerText()).replace(/\s+/g, ' ');
   const aviso = (await p.textContent('#coPlanoAviso')).trim();
   const recebido = (await p.textContent('#pvRecebido')).trim();
@@ -78,7 +90,13 @@ async function escolher(p, campo, texto) {
   //     Antes ia para o fechamento sem passar pelo plano (valor cheio, sem aviso).
   await escolher(p, '#coCliente', cliente.nome);
   await escolher(p, '#coServico', 'Corte'); await escolher(p, '#coProfissional', bruno.nome);
+  // Serviço ainda nos campos: a cobertura já aparece (aviso do campo e total R$ 0,00) antes do Simular,
+  // e o Simular vai direto ao resumo, sem mudar preço.
+  await p.waitForFunction(() => /coberto \(2 de 4\)/.test(document.getElementById('coCampoPendenteAviso').textContent), null, { timeout: 8000 });
+  const vivoCampos = (await p.textContent('#coTotalVivo')).trim();
+  if (!/R\$\s*0,00/.test(vivoCampos)) errs.push('serviço nos campos sem cobertura antes do Simular: ' + vivoCampos);
   await p.click('#btnSimular'); await p.waitForSelector('#cardPreview:not(.hidden)', { timeout: 8000 });
+  if (AVISO_MUDOU.test(await p.textContent('#coPlanoAviso'))) errs.push('Simular acusou mudança com a cobertura dos campos já na tela');
   const linhaCampos = (await p.locator('#coItensLista .row').first().innerText()).replace(/\s+/g, ' ');
   const recebidoCampos = (await p.textContent('#pvRecebido')).trim();
   console.log('SEM "ADICIONAR":', linhaCampos, '| RECEBIDO:', recebidoCampos);
@@ -89,8 +107,9 @@ async function escolher(p, campo, texto) {
   await p.goto(APP); await p.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 }); await p.waitForTimeout(800);
   await p.click('#navCheckout'); await p.click('#btnNovaComanda'); await p.waitForTimeout(500);
   await escolher(p, '#coCliente', 'Cliente Fora do Dia');
-  await escolher(p, '#coServico', 'Corte'); await escolher(p, '#coProfissional', bruno.nome);
+  await escolher(p, '#coServico', 'Corte'); await escolher(p, '#coProfissional', bruno.nome); await p.click('#btnAddItem');
   await escolher(p, '#coForma', 'Pix'); // fora do dia sobra valor a pagar
+  await p.waitForFunction(() => /fora da regra/.test(document.getElementById('coItensLista').textContent), null, { timeout: 8000 });
   await p.click('#btnSimular'); await p.waitForSelector('#cardPreview:not(.hidden)', { timeout: 8000 });
   const linhaFora = (await p.locator('#coItensLista .row').first().innerText()).replace(/\s+/g, ' ');
   const avisoFora = (await p.textContent('#coPlanoAviso')).trim();
@@ -100,14 +119,22 @@ async function escolher(p, campo, texto) {
   await p.goto(APP); await p.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 }); await p.waitForTimeout(800);
   await p.click('#navCheckout'); await p.click('#btnNovaComanda'); await p.waitForTimeout(500);
 
-  // 3) "Não usar o plano": valor cheio e pede forma de pagamento.
+  // 3) Comanda paga de assinante: "Não usar o plano" logo na abertura; o valor cheio vale do início
+  //    ao resumo (no teste de 13/12 o Simular derrubava o total para a cobertura).
   await escolher(p, '#coCliente', cliente.nome);
   await escolher(p, '#coServico', 'Corte'); await escolher(p, '#coProfissional', bruno.nome); await p.click('#btnAddItem');
+  await p.waitForSelector('[data-sem-plano="0"]', { timeout: 8000 });
+  await p.click('[data-sem-plano="0"]');
+  await escolher(p, '#coForma', 'Pix');
+  await p.waitForFunction(() => !document.getElementById('btnSimular').disabled, null, { timeout: 8000 });
+  const vivoPago = (await p.textContent('#coTotalVivo')).trim();
   await p.click('#btnSimular'); await p.waitForSelector('#cardPreview:not(.hidden)', { timeout: 8000 });
-  await p.click('[data-sem-plano="0"]'); await p.waitForTimeout(300);
   const linha2 = (await p.locator('#coItensLista .row').first().innerText()).replace(/\s+/g, ' ');
-  console.log('SEM O PLANO:', linha2);
+  const recebido2 = (await p.textContent('#pvRecebido')).trim();
+  const vivoDepois = (await p.textContent('#coTotalVivo')).trim();
+  console.log('SEM O PLANO:', linha2, '| VIVO ANTES:', vivoPago, '| RECEBIDO:', recebido2, '| VIVO DEPOIS:', vivoDepois);
   if (!/sem o plano/.test(linha2) || !/60,00/.test(linha2)) errs.push('"Não usar o plano" não voltou ao valor cheio');
+  if (!/60,00/.test(vivoPago) || !/60,00/.test(recebido2) || !/60,00/.test(vivoDepois)) errs.push('comanda paga de assinante mudou de valor no Simular');
 
   const violacoes = [...await p.evaluate(() => window.__csp), ...csp];
   console.log('VIOLAÇÕES CSP:', JSON.stringify(violacoes)); if (violacoes.length) process.exitCode = 1;

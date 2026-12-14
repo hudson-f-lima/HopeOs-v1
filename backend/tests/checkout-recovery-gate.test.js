@@ -595,6 +595,14 @@ test('falha na cobertura bloqueia a cobrança, com nova consulta e opção expl�
 
   falha = false;
   fixture.mod.toggleSplitPayment();
+  // Teste de 13/12/2026: a cobertura que volta muda o preço do item; o Simular mostra o valor novo
+  // e pede outra simulação, sem resumo nem fechamento com o total antigo.
+  await fixture.mod.simular();
+  assert.equal(fixture.state.currentPayload, null);
+  assert.equal(visivel(fixture, 'cardPreview'), false);
+  assert.equal(fixture.document.getElementById('btnFechar').disabled, true);
+  assert.equal(fixture.state.comandaItens[0].assinaturaId, 'plano-a');
+  assert.match(fixture.document.getElementById('coPlanoAviso').textContent, /Valores do plano atualizados/);
   await fixture.mod.simular();
   assert.equal(fixture.state.currentPayload.itens[0].assinaturaId, 'plano-a');
   assert.deepEqual(fixture.state.currentPayload.payments, []);
@@ -607,10 +615,43 @@ test('falha na cobertura bloqueia a cobrança, com nova consulta e opção expl�
   fixture.document.getElementById('coItensLista').click({
     target: { closest: seletor => seletor === '[data-sem-plano]' ? { dataset: { semPlano: '0' } } : null }
   });
+  const consultasAntes = consultas;
   await fixture.mod.simular();
-  assert.equal(consultas, 2, 'a opção explícita de não usar o plano dispensa a consulta');
+  assert.equal(consultas, consultasAntes, 'a opção explícita de não usar o plano dispensa a consulta');
   assert.equal(fixture.state.currentPayload.itens[0].assinaturaId, undefined);
   assert.deepEqual(fixture.state.currentPayload.payments, [{ formaCode: 'pix', valorCentavos: 1000 }]);
+});
+
+test('cobertura do plano entra antes do Simular e bloqueia Simular/Fechar enquanto consulta (teste de 13/12/2026)', async () => {
+  const storage = armazenamentoEmMemoria();
+  const resposta = adiar();
+  const fixture = await montarCheckout(sessao, storage.transacao, () => assert.fail('só simula'), {
+    vazia: true,
+    cobertura() { return resposta.promise; }
+  });
+  const tela = id => fixture.document.getElementById(id);
+  const rodada = () => new Promise(r => setImmediate(r));
+  await fixture.mod.prefillCheckoutFromAgendamento(agendaA);
+  fixture.state.fuzzyForma.setValue('pix');
+  await rodada();
+  // Consulta pendente: nada fechável na tela.
+  assert.equal(tela('btnSimular').disabled, true);
+  assert.equal(tela('btnFechar').disabled, true);
+  assert.match(tela('coTotalVivo').textContent, /calculando/);
+  // Agendamento único: o serviço abre nos campos; a consulta já o inclui.
+  assert.equal(fixture.chamadas.filter(c => c.rota.startsWith('/assinaturas/cobertura?')).length, 1);
+  resposta.resolve({ melhor: { assinaturaId: 'plano-a', situacaoUso: 'coberto', planoNome: 'Plano A', cobrarCentavos: 0 } });
+  await rodada();
+  // Sem Simular: o serviço já aparece coberto e o total vivo já é o final (0, não 1000).
+  assert.equal(tela('btnSimular').disabled, false);
+  assert.equal(tela('coTotalVivo').textContent, '0');
+  assert.match(tela('coCampoPendenteAviso').textContent, /Plano A: coberto/);
+  assert.equal(fixture.chamadas.filter(c => c.rota === '/checkout/preview').length, 0);
+  // Simular com a cobertura já na tela não muda preço nem pede outra simulação.
+  await fixture.mod.simular();
+  assert.equal(fixture.state.currentPayload.itens[0].assinaturaId, 'plano-a');
+  assert.doesNotMatch(tela('coPlanoAviso').textContent, /Valores do plano atualizados/);
+  assert.equal(visivel(fixture, 'cardPreview'), true);
 });
 
 test('prévia sem revisão financeira preserva o carrinho e exige uma simulação válida para fechar', async () => {
