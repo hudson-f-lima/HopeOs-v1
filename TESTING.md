@@ -58,7 +58,21 @@ bash supabase/tests/check_migrations.sh
 WITH_ROLLBACK=1 supabase/tests/run.sh
 ```
 
-Aponte `PGHOST`, `PGPORT`, `PGUSER` e a autenticação local para um **Postgres 16 descartável**. `run.sh` derruba e recria o banco `TEST_DB` (padrão `hopeos_migrations_test`). Exercita migrations 001–042, gates, concorrência, controles negativos, backfills, backup e restauração, rollback 007–042 e reaplicação. A 042 exige três disputas concorrentes com um vencedor por cenário (espera × espera, espera × link público comum e disputa de recurso físico entre dois profissionais), com a mensagem `Horário não está mais disponível` para os perdedores. O script também cobre escritores diretos pela RPC legada e por `INSERT`, como provas adicionais do guard no banco. Split-Time e ofertas automáticas continuam desligados na aplicação. O shim local exercita PostgreSQL e não fornece um Supabase completo para o gate tenant. [Procedimento do banco](supabase/README.md)
+Aponte `PGHOST`, `PGPORT`, `PGUSER` e a autenticação local para um **Postgres 16 descartável**. `run.sh` derruba e recria o banco `TEST_DB` (padrão `hopeos_migrations_test`). Exercita migrations 001–045 (036 inexistente), gates, concorrência, controles negativos, backfills, backup e restauração, rollback 007–045 e reaplicação. A 042 exige três disputas concorrentes com um vencedor por cenário (espera × espera, espera × link público comum e disputa de recurso físico entre dois profissionais), com a mensagem `Horário não está mais disponível` para os perdedores. O script também cobre escritores diretos pela RPC legada e por `INSERT`, como provas adicionais do guard no banco. Split-Time não é habilitado por estes gates. O shim local exercita PostgreSQL e não fornece um Supabase completo para o gate tenant. [Procedimento do banco](supabase/README.md)
+
+A preparação 045/D-140 não ativa pagamentos. O mesmo ciclo deve passar também em **PostgreSQL 17 descartável** para compatibilidade com a versão de produção informada pelo Owner. `concorrencia_045.sh` disputa intervalos cruzados, intervalo exato e payout duplicado em sessões reais: observa espera por lock, SQLSTATE específico e exatamente um vencedor. Usa clone efêmero removido via trap para não deixar ledger imutável no banco do rollback. `controle_negativo_045.sh` prova rollback recusado sem perda de dados, gate falhando ao remover exclusão, o índice de abertura única ou o preenchimento único da NFSe pós-`paid`, e preflight recusando paid/overlap legados. O gate 038 remove FKs dependentes somente dentro da subtransação de teste revertida por erro, isolando o trigger de imutabilidade sem confundir bloqueio de FK com D-013. O shim não valida Supabase remoto, e nenhum destes comandos deve apontar para produção.
+
+Preflight **somente leitura**, em ambiente autorizado antes da futura promoção da 045: ambas as contagens precisam ser zero. Qualquer resultado diferente bloqueia a promoção e exige plano de reconciliação próprio; não apagar lotes nem fabricar auditoria. Não executado remotamente nesta preparação.
+
+```sql
+select count(*) as lotes_paid_legados from public.professional_settlement_batches where status='paid';
+select count(*) as pares_ativos_sobrepostos
+from public.professional_settlement_batches a join public.professional_settlement_batches b
+  on a.id<b.id and a.empresa_id=b.empresa_id and a.unidade_id=b.unidade_id
+  and a.professional_id=b.professional_id
+  and a.period_start<=b.period_end and b.period_start<=a.period_end
+where a.status<>'reversed' and b.status<>'reversed';
+```
 
 Os jobs `Gates offline`, `E2E da PWA` e `Migrations + gates SQL` estão em [`.github/workflows/ci.yml`](.github/workflows/ci.yml). Registre os resultados contra o SHA testado e use o [estado do projeto](docs/PROJECT_STATE.md) para provas externas e pendências.
 

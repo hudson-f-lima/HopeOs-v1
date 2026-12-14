@@ -12,11 +12,21 @@ insert into public.membership_units values ('00000000-0000-4000-a000-0000000000c
 insert into public.tenant_credit_ledger(empresa_id,unidade_id,channel,tx_type,amount_cents,unit_cost_snapshot_cents,reference_id,idempotency_key)
  select empresa_id,id,'whatsapp','credit',100,1,'teste',id::text from public.unidades where nome in ('A1','A2','B1');
 do $$
-declare t text; operacao text;
+declare t text; operacao text; fk record;
 begin
   foreach t in array array['tenant_credit_ledger','client_wallet_ledger','professional_wallet_ledger','cash_flow_ledger','reconciliation_ledger'] loop
     foreach operacao in array array['update public.%I set id=id where false','delete from public.%I where false','truncate table public.%I'] loop
       begin
+        -- FKs novas (045) não podem mascarar o trigger esperado com 0A000.
+        -- DDL só nesta subtransação; o 55000 restaura cada FK antes de continuar.
+        if operacao = 'truncate table public.%I' then
+          for fk in select conrelid::regclass as tabela, conname from pg_constraint
+            where contype='f' and confrelid=to_regclass('public.'||t)
+              and conrelid<>confrelid
+          loop
+            execute format('alter table %s drop constraint %I',fk.tabela,fk.conname);
+          end loop;
+        end if;
         execute format(operacao,t); raise exception 'Operação aceita: % em %',operacao,t;
       exception when sqlstate '55000' then null; end;
     end loop;
