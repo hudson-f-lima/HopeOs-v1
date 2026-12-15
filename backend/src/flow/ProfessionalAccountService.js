@@ -583,6 +583,117 @@ class ProfessionalAccountService {
     return { idempotent: false, batch: await repo.updateSettlementBatch045(tx, scope, batch.id, { nfse_reference: nfse }) };
   }
 
+  // ---------- PR 4: comissão de assinatura no ledger e saldo de abertura (zero migration) ----------
+  // Comissão de assinatura (D-044/D-045) entra no ledger só quando LIBERADA pelo motor oficial
+  // (AssinaturaComissaoEngine; SPEC §4.3). Recebe as unidades já calculadas pelo motor e lança, por ciclo e
+  // profissional, a diferença entre o valor oficial e o já lançado: replay não duplica; uso estornado depois
+  // da liberação vira lançamento compensatório (D-013), nunca edição. Sem unidade atribuível (empresa com
+  // mais de uma unidade ativa) ou com regra provisória, o ciclo fica em exceções e nada é lançado.
+  async syncSubscriptionCommissions(scope, { unidades = [], unidade_atribuivel = null }, { tx } = {}) {
+    requireScope(scope);
+    if (!tx) return this.store.transaction(t => this.syncSubscriptionCommissions(scope, { unidades, unidade_atribuivel }, { tx: t }));
+    await repo.lockScope(tx, scope);
+    const lancados = [];
+    const exceptions = [];
+    const absorvidos = [];
+    // Corte D-137: a abertura absorve tudo o que o legado já tinha liberado até o dia dela. Ciclo liberado até
+    // esse dia e sem lançamento anterior no ledger não é lançado (evita contar duas vezes); quem já tinha
+    // lançamento continua recebendo os deltas compensatórios.
+    const aberturas = new Map((await tx.ledger.rows(scope, 'professional_wallet_ledger', { tax_classification: 'opening_balance' }))
+      .map(r => [r.professional_id, diaLocal(new Date(r.created_at).getTime())]));
+    for (const u of unidades) {
+      if (u.estado !== 'liberada') continue;
+      const ciclo = { assinatura_id: u.assinaturaId, ciclo_inicio: u.cicloInicio };
+      if (unidade_atribuivel !== scope.unidade_id) { exceptions.push({ ...ciclo, code: 'UNIDADE_NAO_ATRIBUIDA' }); continue; }
+      if (u.regraProvisoria) { exceptions.push({ ...ciclo, code: 'REGRA_PROVISORIA' }); continue; }
+      const sourceId = `${u.assinaturaId}:${u.cicloInicio}`;
+      // Alvo por profissional: o do motor e 0 para quem já tinha lançamento e saiu do rateio (uso estornado).
+      const doCiclo = await tx.ledger.rows(scope, 'professional_wallet_ledger', { source_type: 'subscription_cycle', source_id: sourceId });
+      const alvos = new Map(doCiclo.map(r => [r.professional_id, 0n]));
+      for (const p of u.profissionais || []) alvos.set(p.profissionalId, cents(p.comissaoCentavos ?? 0, 'comissaoCentavos'));
+      for (const [pid, alvo] of [...alvos.entries()].sort(([a], [b]) => String(a).localeCompare(String(b)))) {
+        const ja = doCiclo.filter(r => r.professional_id === pid);
+        const lancado = ja.reduce((t, r) => t + cents(r.net_cents, 'net_cents'), 0n);
+        const diff = alvo - lancado;
+        if (diff === 0n) continue; // inclui profissional sem rateio no ciclo: nunca lança 0
+        if (!ja.length && aberturas.has(pid) && String(u.liberaEm) <= aberturas.get(pid)) {
+          absorvidos.push({ ...ciclo, professional_id: pid });
+          continue;
+        }
+        const r = await this.postLedgerEntry(scope, {
+          professional_id: pid, source_type: 'subscription_cycle', source_id: sourceId,
+          gross_cents: diff.toString(), gateway_fee_cents: '0', supply_cost_cents: '0', net_cents: diff.toString(),
+          status: 'posted', tax_classification: 'partner_quota',
+          idempotency_key: `sub-cycle:${scope.unidade_id}:${sourceId}:${pid}:${ja.length + 1}`
+        }, { tx });
+        lancados.push({ ...ciclo, professional_id: pid, net_cents: r.entry.net_cents, ledger_id: r.entry.id });
+      }
+    }
+    return { lancados, exceptions, absorvidos };
+  }
+
+  // Saldo de abertura do corte D-137: uma vez por conta empresa/unidade/profissional (uq_opening_balance_per_account).
+  // O valor é o que o Owner conferiu no corte (legado − ledger); o serviço não calcula nem infere alocação.
+  async postOpeningBalance(scope, { professional_id, amount_cents, cut_reference, idempotency_key, actor_user_id }, { tx } = {}) {
+    requireScope(scope);
+    if (!professional_id) throw createAppError('PROFESSIONAL_REQUIRED', 'professional_id obrigatório.', 422);
+    const valor = cents(amount_cents, 'amount_cents');
+    if (valor === 0n) throw createAppError('OPENING_BALANCE_ZERO', 'Saldo de abertura zero não precisa de lançamento.', 422);
+    if (typeof cut_reference !== 'string' || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(cut_reference)) {
+      throw createAppError('CUT_REFERENCE_INVALID', 'referenciaCorte deve ser um código curto (a-z, 0-9, hífen).', 422);
+    }
+    const key = requireKey(idempotency_key);
+    if (!actor_user_id) throw createAppError('ACTOR_CONTEXT_MISSING', 'Ator não resolvido; escrita bloqueada.', 500);
+    if (!tx) {
+      return this.store.transaction(t => this.postOpeningBalance(scope, {
+        professional_id, amount_cents: valor, cut_reference, idempotency_key: key, actor_user_id
+      }, { tx: t }));
+    }
+    await repo.lockScope(tx, scope);
+    const ledgerKey = `opening:${scope.unidade_id}:${key}`;
+    const [previous] = await tx.ledger.rows(scope, 'professional_wallet_ledger', { idempotency_key: ledgerKey });
+    if (!previous) {
+      const existente = (await tx.ledger.rows(scope, 'professional_wallet_ledger', { professional_id }))
+        .some(r => r.tax_classification === 'opening_balance');
+      if (existente) throw createAppError('OPENING_BALANCE_ALREADY_EXISTS', 'Saldo de abertura já lançado para esta conta.', 409);
+    } else if (previous.source_id !== cut_reference) {
+      throw createAppError('IDEMPOTENCY_CONFLICT', 'idempotencyKey já usada com outro corte.', 409);
+    }
+    const r = await this.postLedgerEntry(scope, {
+      professional_id, source_type: 'opening_balance', source_id: cut_reference, gross_cents: valor.toString(),
+      gateway_fee_cents: '0', supply_cost_cents: '0', net_cents: valor.toString(), status: 'posted',
+      tax_classification: 'opening_balance', idempotency_key: ledgerKey
+    }, { tx }).catch(err => { throw repo.traduzirErro045(err); });
+    if (!r.idempotent) {
+      // Auditoria estruturada (sem texto livre): o ledger ainda não tem autor (046).
+      await tx.appendEvent({
+        empresa_id: scope.empresa_id, unidade_id: scope.unidade_id, event_type: 'equipe.saldo_abertura_lancado',
+        aggregate_type: 'professional_wallet_ledger', aggregate_id: r.entry.id,
+        payload_json: { ledger_id: r.entry.id, professional_id, amount_cents: valor.toString(), actor_user_id },
+        idempotency_key: `equipe-saldo-abertura/${scope.unidade_id}/${key}`
+      });
+    }
+    return { idempotent: r.idempotent, entry: r.entry };
+  }
+
+  // Quadro de corte (somente leitura): saldo do ledger por profissional na unidade e se já há abertura.
+  async getLedgerCutSnapshot(scope, { tx } = {}) {
+    requireScope(scope);
+    if (!tx) {
+      const run = t => this.getLedgerCutSnapshot(scope, { tx: t });
+      return typeof this.store.readOnly === 'function' ? this.store.readOnly(run) : this.store.transaction(run);
+    }
+    const rows = await tx.ledger.rows(scope, 'professional_wallet_ledger');
+    const out = new Map();
+    for (const r of rows) {
+      const cur = out.get(r.professional_id) || { ledger_cents: 0n, abertura: false };
+      cur.ledger_cents += cents(r.net_cents, 'net_cents');
+      if (r.tax_classification === 'opening_balance') cur.abertura = true;
+      out.set(r.professional_id, cur);
+    }
+    return out;
+  }
+
   // Consolidado da unidade (Ganhos, gestão): duas leituras em lote, sem trava e sem criar conta.
   // O vale já sai do disponível quando é lançado (requestAdvance), então o líquido a pagar é o próprio
   // disponível; "produzido" = disponível + vales em aberto (a mesma base do limite de vale).
