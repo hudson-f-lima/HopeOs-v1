@@ -42,9 +42,12 @@ jobs:
   migrations:
     name: Migrations + gates SQL (Postgres 16)
     runs-on: ubuntu-latest
+    # Imagem em PG17 para casar com produção (hopeos-v1, PostgreSQL 17.11).
+    # O nome do job segue "(Postgres 16)" de propósito: é check obrigatório da
+    # proteção da main; renomear exige ajuste da proteção pelo Platform Owner.
     services:
       postgres:
-        image: postgres:16
+        image: postgres:17
         env:
           POSTGRES_PASSWORD: postgres
         ports: ['5432:5432']
