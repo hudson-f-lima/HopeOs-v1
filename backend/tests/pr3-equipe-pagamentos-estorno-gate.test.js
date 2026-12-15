@@ -308,5 +308,5 @@ test('espelho da 045 em memória: trigger do lote, unicidades e forma do payout 
     gross_cents: '0', gateway_fee_cents: '0', supply_cost_cents: '0', net_cents: '0', status: 'posted',
     tax_classification: 'opening_balance', idempotency_key: key } }], { tx });
   assert.equal(await codigo(abertura('m-abre-1')), 'OK');
-  assert.equal(await codigo(abertura('m-abre-2')), 'OPENING_BALANCE_EXISTS');
+  assert.equal(await codigo(abertura('m-abre-2')), 'OPENING_BALANCE_ALREADY_EXISTS');
 });

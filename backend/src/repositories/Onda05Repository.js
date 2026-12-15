@@ -763,7 +763,7 @@ function traduzirErro045(err) {
     return createAppError('PAYOUT_ALREADY_REVERSED', 'Este pagamento já foi estornado.', 409);
   }
   if (err.code === '23505' && c === 'uq_opening_balance_per_account') {
-    return createAppError('OPENING_BALANCE_EXISTS', 'Abertura já registrada para esta conta.', 409);
+    return createAppError('OPENING_BALANCE_ALREADY_EXISTS', 'Saldo de abertura já lançado para esta conta.', 409);
   }
   if (err.code === 'P0001' && /^045: /.test(String(err.message))) {
     if (/nfse_reference/.test(err.message)) return createAppError('NFSE_ALREADY_SET', 'NFSe do lote pago já foi informada.', 409);

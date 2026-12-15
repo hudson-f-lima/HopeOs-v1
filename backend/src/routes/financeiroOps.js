@@ -652,4 +652,70 @@ router.post('/contas/equipe/lotes/:loteId/nfse', authorize('comissoes:pagar'), a
   } catch (err) { next(err); }
 });
 
+// ---------- PR 4: comissão de assinatura no ledger e saldo de abertura (zero migration) ----------
+// Unidade atribuível = a única unidade ativa da empresa. Assinatura, cobrança e uso não guardam unidade;
+// com mais de uma unidade ativa nada é inferido (SPEC §4.3): o ciclo e a sugestão ficam bloqueados.
+async function unidadeAtribuivel(repo) {
+  const ativas = (await repo.list('unidades', { empresa_id: repo.empresaId })).filter(u => u.ativo !== false);
+  return ativas.length === 1 ? ativas[0].id : null;
+}
+
+router.post('/contas/equipe/assinaturas/sincronizar', authorize('comissoes:pagar'), async (req, res, next) => {
+  try {
+    const scope = resolverEscopoUnidade(req);
+    chave(corpo(req, ['idempotencyKey']).idempotencyKey);
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    const { unidadesDeComissao } = require('../engines/AssinaturaComissaoEngine');
+    const dados = await require('../services/AssinaturaDados').dadosDeAssinatura(repo);
+    const comandoItens = await repo.list('comando_itens', { empresa_id: repo.empresaId });
+    const unidades = unidadesDeComissao({ ...dados, comandoItens });
+    const out = await getOnda05(req).professionalAccount.syncSubscriptionCommissions(scope, {
+      unidades, unidade_atribuivel: await unidadeAtribuivel(repo)
+    });
+    res.set('Cache-Control', 'no-store').status(out.lancados.length ? 201 : 200).json({ ok: true, data: out });
+  } catch (err) { next(err); }
+});
+
+router.post('/contas/equipe/:profissionalId/saldo-abertura', authorize('comissoes:pagar'), async (req, res, next) => {
+  try {
+    const scope = resolverEscopoUnidade(req);
+    const targetId = validateUUID(req.params.profissionalId, 'profissionalId');
+    const b = corpo(req, ['valorCentavos', 'referenciaCorte', 'idempotencyKey']);
+    if (!Number.isInteger(b.valorCentavos) || b.valorCentavos === 0 || Math.abs(b.valorCentavos) > VALOR_MAX_CENTAVOS) {
+      throw invalido('valorCentavos', `valorCentavos deve ser inteiro diferente de zero, até ${VALOR_MAX_CENTAVOS} em módulo.`);
+    }
+    const key = chave(b.idempotencyKey);
+    await profissionalDaEmpresa(new SupabaseRepository(req.auth.empresa_id), targetId);
+    assertNaoProprioDinheiro(req, [targetId]);
+    const out = await getOnda05(req).professionalAccount.postOpeningBalance(scope, {
+      professional_id: targetId, amount_cents: b.valorCentavos, cut_reference: b.referenciaCorte,
+      idempotency_key: key, actor_user_id: req.auth.actor_id
+    });
+    res.set('Cache-Control', 'no-store').status(out.idempotent ? 200 : 201).json({ ok: true, data: out });
+  } catch (err) { next(err); }
+});
+
+// Quadro de conferência do corte (somente leitura, sem nomes): legado da empresa × ledger da unidade.
+router.get('/contas/equipe/corte', authorize('comissoes:pagar'), async (req, res, next) => {
+  try {
+    queryPermitida(req, []);
+    const scope = resolverEscopoUnidade(req);
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    const [dados, profissionais, atribuivel] = await Promise.all([
+      dadosDoSaldo(repo), repo.list('profissionais', { empresa_id: repo.empresaId }), unidadeAtribuivel(repo)
+    ]);
+    const ledger = await getOnda05(req).professionalAccount.getLedgerCutSnapshot(scope);
+    const linhas = profissionais.map(p => {
+      const legado = BigInt(computeSaldoComissao({ ...dados, profissionalId: p.id }).saldoCentavos);
+      const l = ledger.get(p.id) || { ledger_cents: 0n, abertura: false };
+      const status = l.abertura ? 'ABERTURA_JA_LANCADA' : atribuivel !== scope.unidade_id ? 'UNIDADE_NAO_ATRIBUIDA' : 'CONFERIR';
+      return {
+        profissional_id: p.id, legado_centavos: legado.toString(), ledger_centavos: l.ledger_cents.toString(),
+        opening_balance_sugerido_centavos: status === 'CONFERIR' ? (legado - l.ledger_cents).toString() : null, status
+      };
+    });
+    res.set('Cache-Control', 'no-store').json({ ok: true, data: { unidade_id: scope.unidade_id, escopo_legado: 'empresa', linhas } });
+  } catch (err) { next(err); }
+});
+
 module.exports = { resolverEscopoUnidade, financeiroOpsRouter: router, resumoDoDia, recebimentosCarteiraDoPeriodo, fechamentoPublico, dataValida, resetRecusasCegas, MAX_RECUSAS_CEGAS };
