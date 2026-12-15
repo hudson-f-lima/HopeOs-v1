@@ -29,6 +29,7 @@ export const flowGateTests = Object.freeze([
   'professional-account-gate.test.js',
   'pr3-equipe-pagamentos-estorno-gate.test.js',
   'pr4-assinatura-e-abertura-ledger-gate.test.js',
+  'pr5-d137-virada-leitura-410-gate.test.js',
   'contas-get-read-only-gate.test.js',
   'client-app-carteira-lotes-gate.test.js',
   'onda07a-pr4a-equipe-consolidado-gate.test.js',

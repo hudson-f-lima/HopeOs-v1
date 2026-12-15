@@ -8,7 +8,7 @@ const { previewCheckout } = require('../engines/FinanceEngine');
 const { resolveCheckoutInput } = require('../engines/CheckoutInputResolver');
 const { validateCheckoutPayload } = require('../validators/checkout.validator');
 const { DEPOSIT_PAYMENT_CODE } = require('../flow/BookingDepositService');
-const { fecharComLedger, lancarFechamentoNoLedger, espelharComandaNaMemoria, escopoDoFechamento } = require('../flow/FechamentoLedger');
+const { fecharComLedger, lancarFechamentoNoLedger, espelharComandaNaMemoria, espelharEstornoNaMemoria, escopoDoFechamento } = require('../flow/FechamentoLedger');
 const { checkoutAnterior, revisaoFinanceira, comandoIdDoAgendamento, agendamentoDoCheckout, agendamentosDoCheckout, conflitoComandaDoAgendamento, AGENDAMENTO_COMANDA_JA_FECHADA } = require('../services/CheckoutReplay');
 const { validateCreateAgendamentoPayload, validateStatusChangePayload, validateReagendamentoPayload, validateSlotsQuery, assertTransicaoStatus, TRANSICOES } = require('../validators/agenda.validator');
 const {
@@ -1656,7 +1656,27 @@ router.post('/comandas/:id/estorno', authorize('comanda:estornar'), async (req, 
       repo.list('comando_itens', { empresa_id: repo.empresaId, comando_id: id })
     ]);
     assertNaoProprioDinheiro(req, [...comanda, ...itens].map(x => x.profissional_id).filter(Boolean));
-    const resultado = await repo.estornarComanda(id, { ...pedido, data }, autoria.actorId);
+    // PR 5 (D-137/D-013): com o fluxo financeiro, a comissão e a gorjeta estornadas saem do ledger na MESMA
+    // transação da RPC (partner_quota negativa e tip_reversal). Sem unidade na sessão, recusa antes da RPC.
+    const onda05 = req.app.locals.onda05 || null;
+    const escopoLedger = onda05 ? escopoDoFechamento(req.auth) : null;
+    const estornar = tx => repo.estornarComanda(id, { ...pedido, data }, autoria.actorId, { transactionClient: tx && tx.client });
+    const resultado = !onda05 ? await estornar(null) : await fecharComLedger(onda05.store, {
+      persistir: estornar,
+      lancar: async (tx, r) => {
+        if (!r || !r.estornoId) return;
+        if (tx.state) {
+          const f = { empresa_id: repo.empresaId };
+          espelharEstornoNaMemoria(tx, {
+            itensComanda: await repo.list('comando_itens', { ...f, comando_id: id }),
+            estornoItens: await repo.list('comanda_estorno_itens', { ...f, estorno_id: r.estornoId }),
+            estornoGorjetas: await repo.list('comanda_estorno_gorjetas', { ...f, estorno_id: r.estornoId })
+          });
+        }
+        const linhas = await require('../repositories/Onda05Repository').listEstornoLinhas(tx, repo.empresaId, r.estornoId);
+        await onda05.professionalAccount.reverseOrderEstorno(escopoLedger, { comando_id: id, estorno_id: r.estornoId, ...linhas }, { tx });
+      }
+    });
     res.status(resultado.idempotent ? 200 : 201).json({ ok: true, data: resultado });
   } catch (err) { next(err); }
 });

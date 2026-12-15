@@ -676,6 +676,73 @@ class ProfessionalAccountService {
     return { idempotent: r.idempotent, entry: r.entry };
   }
 
+  // D-137 (PR 5): saldo vigente do profissional = SUM(net_cents) do ledger na conta empresa/unidade/profissional.
+  async getProfessionalLedgerBalance(scope, professional_id, { tx } = {}) {
+    requireScope(scope);
+    if (!tx) {
+      const run = t => this.getProfessionalLedgerBalance(scope, professional_id, { tx: t });
+      return typeof this.store.readOnly === 'function' ? this.store.readOnly(run) : this.store.transaction(run);
+    }
+    const rows = await tx.ledger.rows(scope, 'professional_wallet_ledger', { professional_id });
+    return rows.reduce((t, r) => t + cents(r.net_cents, 'net_cents'), 0n);
+  }
+
+  // Estorno de comanda no ledger (PR 5, D-013): lançamentos compensatórios na MESMA transação da RPC
+  // comanda_estornar. Comissão estornada = partner_quota negativa (referência à cota original, se houver).
+  // Gorjeta estornada = tip_reversal com referência à tip_exempt original (045); gorjeta só do legado
+  // (anterior ao Hotfix H, sem tip_exempt no ledger) vira tip_exempt negativa, sem referência.
+  // Chaves determinísticas pela linha do estorno: replay do estorno não duplica.
+  async reverseOrderEstorno(scope, { comando_id, estorno_id, itens = [], gorjetas = [] }, { tx } = {}) {
+    requireScope(scope);
+    if (!comando_id || !estorno_id) throw createAppError('ESTORNO_REQUIRED', 'comando_id e estorno_id obrigatórios.', 422);
+    if (!tx) return this.store.transaction(t => this.reverseOrderEstorno(scope, { comando_id, estorno_id, itens, gorjetas }, { tx: t }));
+    await repo.lockScope(tx, scope);
+    const porChave = async key => (await tx.ledger.rows(scope, 'professional_wallet_ledger', { idempotency_key: key }))[0] || null;
+    const lancados = [];
+    for (const it of itens) {
+      const valor = cents(it.comissao_centavos ?? 0, 'comissao_centavos');
+      if (!it.profissional_id || valor <= 0n) continue;
+      const original = await porChave(`eco-comm:${comando_id}:${it.comando_item_id}`);
+      const r = await this.postLedgerEntry(scope, {
+        professional_id: it.profissional_id, source_type: 'comanda_estorno_item', source_id: it.id,
+        reference_ledger_id: original ? original.id : null,
+        gross_cents: (-valor).toString(), gateway_fee_cents: '0', supply_cost_cents: '0', net_cents: (-valor).toString(),
+        status: 'posted', tax_classification: 'partner_quota', idempotency_key: `estorno-comm:${estorno_id}:${it.id}`
+      }, { tx });
+      lancados.push({ ledger_id: r.entry.id, professional_id: it.profissional_id, net_cents: r.entry.net_cents, tax_classification: 'partner_quota', idempotent: r.idempotent });
+    }
+    const dicas = await repo.listOrderTips(tx, scope, { order_id: comando_id });
+    for (const g of gorjetas) {
+      const valor = cents(g.valor_liquido_centavos ?? 0, 'valor_liquido_centavos');
+      if (!g.profissional_id || valor <= 0n) continue;
+      let original = g.comando_gorjeta_id ? await porChave(`order-tip/close-tip:${comando_id}:${g.comando_gorjeta_id}`) : null;
+      if (!original) {
+        // Gorjeta que entrou pela rota ecossistema (chave própria): a order_tip do mesmo profissional nesta comanda.
+        for (const t of dicas.filter(t => t.professional_id === g.profissional_id)) {
+          const cand = await porChave(`order-tip/${t.idempotency_key}`);
+          if (cand && cand.tax_classification === 'tip_exempt') { original = cand; break; }
+        }
+      }
+      const cls = original ? 'tip_reversal' : 'tip_exempt';
+      const r = await this.postLedgerEntry(scope, {
+        professional_id: g.profissional_id, source_type: 'comanda_estorno_gorjeta', source_id: g.id,
+        reference_ledger_id: original ? original.id : null,
+        gross_cents: (-valor).toString(), gateway_fee_cents: '0', supply_cost_cents: '0', net_cents: (-valor).toString(),
+        status: 'posted', tax_classification: cls, idempotency_key: `estorno-tip:${estorno_id}:${g.id}`
+      }, { tx });
+      lancados.push({ ledger_id: r.entry.id, professional_id: g.profissional_id, net_cents: r.entry.net_cents, tax_classification: cls, idempotent: r.idempotent });
+    }
+    if (lancados.some(l => !l.idempotent)) {
+      await tx.appendEvent({
+        empresa_id: scope.empresa_id, unidade_id: scope.unidade_id, event_type: 'equipe.estorno_comanda_lancado',
+        aggregate_type: 'comandos', aggregate_id: comando_id,
+        payload_json: { comando_id, estorno_id, ledger_ids: lancados.map(l => l.ledger_id), total_cents: lancados.reduce((t, l) => t + BigInt(l.net_cents), 0n).toString() },
+        idempotency_key: `equipe-estorno-comanda/${estorno_id}`
+      });
+    }
+    return { estorno_id, lancados };
+  }
+
   // Quadro de corte (somente leitura): saldo do ledger por profissional na unidade e se já há abertura.
   async getLedgerCutSnapshot(scope, { tx } = {}) {
     requireScope(scope);

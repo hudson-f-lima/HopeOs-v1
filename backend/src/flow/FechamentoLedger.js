@@ -75,6 +75,16 @@ function espelharComandaNaMemoria(tx, { comando, itens = [], gorjetas = [] }) {
   merge('comando_gorjetas', gorjetas);
 }
 
+// PR 5: o mesmo espelho para as linhas do estorno (memória), antes de lançar a compensação.
+function espelharEstornoNaMemoria(tx, { itensComanda = [], estornoItens = [], estornoGorjetas = [] }) {
+  if (!tx.state) return;
+  for (const [tabela, linhas] of [['comando_itens', itensComanda], ['comanda_estorno_itens', estornoItens], ['comanda_estorno_gorjetas', estornoGorjetas]]) {
+    tx.state[tabela] ??= [];
+    const ids = new Set(tx.state[tabela].map(r => r.id));
+    for (const l of linhas) if (!ids.has(l.id)) tx.state[tabela].push({ ...l });
+  }
+}
+
 // Fechamento + ledger numa transação só do store financeiro. No Postgres, persistir recebe
 // tx.client e a RPC roda no mesmo BEGIN; qualquer erro em lancar devolve tudo (ROLLBACK).
 async function fecharComLedger(store, { persistir, lancar }) {
@@ -97,4 +107,4 @@ function escopoDoFechamento(auth) {
   return { empresa_id: empresaId, unidade_id: unidadeId };
 }
 
-module.exports = { fecharComLedger, lancarFechamentoNoLedger, lancarComissoes, espelharComandaNaMemoria, escopoDoFechamento, chaveComissao, chaveGorjeta };
+module.exports = { espelharEstornoNaMemoria, fecharComLedger, lancarFechamentoNoLedger, lancarComissoes, espelharComandaNaMemoria, escopoDoFechamento, chaveComissao, chaveGorjeta };

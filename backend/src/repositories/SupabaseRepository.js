@@ -500,7 +500,17 @@ class SupabaseRepository {
 
   // Estorno de comanda (D-013): tudo dentro da RPC comanda_estornar (lock, saldo,
   // papel no banco, idempotência, caixa negativo, devolução de estoque).
-  async estornarComanda(comandoId, payload, actorId) {
+  async estornarComanda(comandoId, payload, actorId, { transactionClient } = {}) {
+    // PR 5: com o fluxo financeiro, a RPC roda no BEGIN do ledger (estorno + compensação atômicos).
+    if (transactionClient) {
+      try {
+        const { rows } = await transactionClient.query('select public.comanda_estornar($1,$2,$3::jsonb,$4) as data',
+          [this.empresaId, comandoId, payload, actorId]);
+        return rows[0].data;
+      } catch (err) {
+        throw mapEstornoError({ code: err.code, message: err.message, details: err.detail });
+      }
+    }
     const { data, error } = await this.supabase.rpc('comanda_estornar', {
       p_empresa_id: this.empresaId,
       p_comando_id: comandoId,
