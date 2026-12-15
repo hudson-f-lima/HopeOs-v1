@@ -63,6 +63,26 @@ function calculateNetCommissionCents({
   return net.toString();
 }
 
+function requireKey(value) {
+  if (typeof value !== 'string' || !value.trim() || value.length > 200) {
+    throw createAppError('IDEMPOTENCY_REQUIRED', 'idempotency_key obrigatório.', 422);
+  }
+  return value.trim();
+}
+
+// Dia civil do caixa no fuso da aplicação (relógio injetado; nunca a data da máquina).
+function diaLocal(ms) {
+  return new Date(ms).toLocaleDateString('en-CA', { timeZone: process.env.APP_TIMEZONE || 'America/Sao_Paulo' });
+}
+
+function pagamentoPublico({ batch, payout, cash_flow_entry_id }) {
+  return {
+    professional_id: batch.professional_id, batch_id: batch.id, status: batch.status,
+    net_payout_cents: String(batch.net_payout_cents), payout_ledger_id: payout.id,
+    cash_flow_entry_id: cash_flow_entry_id ?? batch.cash_flow_entry_id ?? null
+  };
+}
+
 class ProfessionalAccountService {
   constructor({ store, ledger, clock = Date.now }) {
     this.store = store;
@@ -282,7 +302,7 @@ class ProfessionalAccountService {
 
     const existingBatches = await repo.listSettlementBatches(tx, scope, professional_id);
     const overlap = existingBatches.find(b =>
-      b.status !== 'cancelled' &&
+      b.status !== 'reversed' &&
       String(b.period_start).slice(0, 10) <= end &&
       String(b.period_end).slice(0, 10) >= start
     );
@@ -386,6 +406,181 @@ class ProfessionalAccountService {
       pro_rata_guarantee_cents: proRataGuarantee.toString(),
       outside_guarantee_cents: (bonus + tips + indemnity).toString()
     };
+  }
+
+  // ---------- 045 (D-140): pagar a equipe, estornar pagamento e NFSe do lote pago ----------
+  // Uma função para pessoa e equipe (SPEC §4.2). Tudo ou nada: qualquer recusa dura desfaz a transação inteira;
+  // lote já pago ou sem valor fica na lista de exceções e não é pago de novo. Pagamento só depois do corte
+  // D-137 e da paridade dos PRs seguintes: preparar a rota não libera o uso (PRD §5).
+  async payBatches(scope, { period_start, period_end, professional_id = null, expected_total_cents,
+    idempotency_key, actor_user_id, guard = null }, { tx } = {}) {
+    requireScope(scope);
+    const start = validateIsoDate(period_start, 'period_start');
+    const end = validateIsoDate(period_end, 'period_end');
+    if (end < start) throw createAppError('INVALID_PERIOD', 'period_end deve ser maior ou igual a period_start.', 422);
+    const key = requireKey(idempotency_key);
+    if (!actor_user_id) throw createAppError('ACTOR_CONTEXT_MISSING', 'Ator não resolvido; escrita bloqueada.', 500);
+    const expected = nonNeg(expected_total_cents, 'expected_total_cents');
+    if (!tx) {
+      return this.store.transaction(t => this.payBatches(scope, {
+        period_start: start, period_end: end, professional_id, expected_total_cents: expected, idempotency_key: key, actor_user_id, guard
+      }, { tx: t }));
+    }
+
+    await repo.lockScope(tx, scope);
+    const batches = await repo.listSettlementBatchesForPeriod(tx, scope, start, end, professional_id);
+    if (professional_id && !batches.length) {
+      throw createAppError('BATCH_NOT_FOUND', 'Sem lote de fechamento para este profissional no período.', 404);
+    }
+    const paid = [];
+    const exceptions = [];
+    let replays = 0;
+    for (const batch of batches) {
+      const payoutKey = `payout/${key}/${batch.professional_id}`;
+      const [previous] = await tx.ledger.rows(scope, 'professional_wallet_ledger', { idempotency_key: payoutKey });
+      if (previous) {
+        if (previous.settlement_batch_id !== batch.id) {
+          throw createAppError('IDEMPOTENCY_CONFLICT', 'idempotencyKey já usada com outro lote.', 409);
+        }
+        replays += 1;
+        paid.push({ batch, payout: previous, cash_flow_entry_id: batch.cash_flow_entry_id });
+        continue;
+      }
+      if (batch.status === 'reversed') continue;
+      if (batch.status === 'paid') {
+        if (professional_id) throw createAppError('BATCH_ALREADY_PAID', 'Este lote já foi pago.', 409);
+        exceptions.push({ professional_id: batch.professional_id, batch_id: batch.id, code: 'BATCH_ALREADY_PAID' });
+        continue;
+      }
+      const amount = cents(batch.net_payout_cents, 'net_payout_cents');
+      if (amount <= 0n) {
+        if (professional_id) throw createAppError('PAYOUT_NOT_POSITIVE', 'Lote sem valor a pagar.', 422);
+        exceptions.push({ professional_id: batch.professional_id, batch_id: batch.id, code: 'PAYOUT_NOT_POSITIVE' });
+        continue;
+      }
+      paid.push({ batch, amount });
+    }
+    if (replays && replays !== paid.length) {
+      throw createAppError('IDEMPOTENCY_CONFLICT', 'idempotencyKey já usada com outro conjunto de lotes.', 409);
+    }
+    const total = paid.reduce((sum, p) => sum + cents(p.batch.net_payout_cents, 'net_payout_cents'), 0n);
+    // O valor revisado na tela precisa ser o oficial: plano mudou -> conflito, nunca pagar valor diferente.
+    if (total !== expected) {
+      throw createAppError('PAYMENT_PLAN_CHANGED', 'O valor do pagamento mudou; revise antes de confirmar.', 409, {
+        expected_total_cents: expected.toString(), official_total_cents: total.toString()
+      });
+    }
+    if (!paid.length) throw createAppError('NOTHING_TO_PAY', 'Nenhum lote elegível para pagamento no período.', 409, { exceptions });
+    // Regra do próprio dinheiro (rota) avaliada sob trava, antes de qualquer escrita.
+    if (typeof guard === 'function') guard(paid.map(p => p.batch.professional_id));
+    if (replays) return { idempotent: true, period_start: start, period_end: end, total_cents: total.toString(), paid: paid.map(pagamentoPublico), exceptions };
+
+    const settlementDate = diaLocal(this.clock());
+    const now = new Date(this.clock()).toISOString();
+    const out = [];
+    for (const { batch, amount } of paid) {
+      const pid = batch.professional_id;
+      const acc = await repo.getOrCreateProfessionalAccountForUpdate(tx, scope, pid);
+      // Saldo autoritativo sob trava: SUM(net_cents) do ledger (D-137), não o valor exibido antes.
+      const balance = await tx.ledger.balance(scope, 'professional_wallet_ledger', pid);
+      if (amount > balance) {
+        throw createAppError('PAYMENT_EXCEEDS_BALANCE', 'Pagamento acima do saldo da conta.', 422, {
+          professional_id: pid, balance_cents: balance.toString(), payout_cents: amount.toString()
+        });
+      }
+      const [cash, payout] = await this.ledger.append(scope, [
+        { table: 'cash_flow_ledger', record: {
+          payment_intent_id: null, order_id: null, settlement_date: settlementDate, direction: 'outflow',
+          gross_cents: amount.toString(), mdr_fee_cents: '0', net_cents: amount.toString(), status: 'settled',
+          idempotency_key: `payout-cash/${key}/${pid}`
+        } },
+        { table: 'professional_wallet_ledger', record: {
+          professional_id: pid, source_type: 'settlement_batch', source_id: batch.id, reference_ledger_id: null,
+          settlement_batch_id: batch.id, gross_cents: (-amount).toString(), gateway_fee_cents: '0', supply_cost_cents: '0',
+          net_cents: (-amount).toString(), status: 'posted', tax_classification: 'payout', idempotency_key: `payout/${key}/${pid}`
+        } }
+      ], { tx }).catch(err => { throw repo.traduzirErro045(err); });
+      const updated = await repo.updateSettlementBatch045(tx, scope, batch.id, {
+        status: 'paid', paid_at: now, paid_by_user_id: actor_user_id, cash_flow_entry_id: cash.id
+      });
+      // Dual-write aprovado (SPEC §4.3) enquanto os leitores legados usam a conta materializada.
+      await repo.updateProfessionalAccount(tx, scope, pid, {
+        available_balance_cents: (cents(acc.available_balance_cents, 'available_balance_cents') - amount).toString()
+      });
+      out.push({ batch: updated, payout, cash_flow_entry_id: cash.id });
+    }
+    return { idempotent: false, period_start: start, period_end: end, total_cents: total.toString(), paid: out.map(pagamentoPublico), exceptions };
+  }
+
+  // Estorno de um pagamento, uma única vez: payout_reversal positivo ligado ao payout, entrada inversa no
+  // caixa e lote em reversed (terminal; o re-pagamento usa novo lote e nova chave).
+  async reverseBatchPayment(scope, { batch_id, reason, idempotency_key, actor_user_id, guard = null }, { tx } = {}) {
+    requireScope(scope);
+    const key = requireKey(idempotency_key);
+    const motivo = typeof reason === 'string' ? reason.trim() : '';
+    if (!motivo || motivo.length > 500) throw createAppError('REASON_REQUIRED', 'Motivo do estorno obrigatório (até 500 caracteres).', 422);
+    if (!actor_user_id) throw createAppError('ACTOR_CONTEXT_MISSING', 'Ator não resolvido; escrita bloqueada.', 500);
+    if (!tx) return this.store.transaction(t => this.reverseBatchPayment(scope, { batch_id, reason: motivo, idempotency_key: key, actor_user_id, guard }, { tx: t }));
+
+    await repo.lockScope(tx, scope);
+    const batch = await repo.findSettlementBatchById(tx, scope, batch_id, { forUpdate: true });
+    if (!batch) throw createAppError('BATCH_NOT_FOUND', 'Lote não encontrado nesta unidade.', 404);
+    if (typeof guard === 'function') guard([batch.professional_id]);
+    const reversalKey = `payout-reversal/${key}`;
+    const [previous] = await tx.ledger.rows(scope, 'professional_wallet_ledger', { idempotency_key: reversalKey });
+    if (previous) {
+      if (previous.settlement_batch_id !== batch.id) throw createAppError('IDEMPOTENCY_CONFLICT', 'idempotencyKey já usada com outro lote.', 409);
+      return { idempotent: true, batch, reversal: previous };
+    }
+    if (batch.status === 'reversed') throw createAppError('PAYOUT_ALREADY_REVERSED', 'Este pagamento já foi estornado.', 409);
+    if (batch.status !== 'paid') throw createAppError('BATCH_NOT_PAID', 'Só lote pago pode ser estornado.', 409);
+    const [payout] = (await tx.ledger.rows(scope, 'professional_wallet_ledger', { professional_id: batch.professional_id }))
+      .filter(r => r.tax_classification === 'payout' && r.settlement_batch_id === batch.id);
+    if (!payout) throw createAppError('PAYOUT_NOT_FOUND', 'Pagamento do lote não encontrado no ledger.', 409);
+    const amount = -cents(payout.net_cents, 'net_cents');
+    const pid = batch.professional_id;
+    const acc = await repo.getOrCreateProfessionalAccountForUpdate(tx, scope, pid);
+    const [cash, reversal] = await this.ledger.append(scope, [
+      { table: 'cash_flow_ledger', record: {
+        payment_intent_id: null, order_id: null, settlement_date: diaLocal(this.clock()), direction: 'inflow',
+        gross_cents: amount.toString(), mdr_fee_cents: '0', net_cents: amount.toString(), status: 'settled',
+        idempotency_key: `payout-reversal-cash/${key}`
+      } },
+      { table: 'professional_wallet_ledger', record: {
+        professional_id: pid, source_type: 'settlement_batch_reversal', source_id: batch.id, reference_ledger_id: payout.id,
+        settlement_batch_id: batch.id, gross_cents: amount.toString(), gateway_fee_cents: '0', supply_cost_cents: '0',
+        net_cents: amount.toString(), status: 'posted', tax_classification: 'payout_reversal', idempotency_key: reversalKey
+      } }
+    ], { tx }).catch(err => { throw repo.traduzirErro045(err); });
+    const updated = await repo.updateSettlementBatch045(tx, scope, batch.id, { status: 'reversed' });
+    await repo.updateProfessionalAccount(tx, scope, pid, {
+      available_balance_cents: (cents(acc.available_balance_cents, 'available_balance_cents') + amount).toString()
+    });
+    // Outbox despacha a destinos externos: só metadados estruturados, nunca o texto livre do motivo (Owner, #205).
+    // O motivo é exigido na entrada e não é persistido nesta PR (zero migration).
+    await tx.appendEvent({
+      empresa_id: scope.empresa_id, unidade_id: scope.unidade_id, event_type: 'equipe.pagamento_estornado',
+      aggregate_type: 'professional_settlement_batch', aggregate_id: batch.id,
+      payload_json: { batch_id: batch.id, professional_id: pid, reversal_ledger_id: reversal.id,
+        amount_cents: amount.toString(), actor_user_id },
+      idempotency_key: `equipe-pagamento-estornado/${key}`
+    });
+    return { idempotent: false, batch: updated, reversal, cash_flow_entry_id: cash.id };
+  }
+
+  // NFSe do lote pago: preenchimento único NULL -> texto (D-140, Lei 13.352/2016). Repetir o mesmo valor é replay.
+  async setBatchNfse(scope, { batch_id, nfse_reference }, { tx } = {}) {
+    requireScope(scope);
+    const nfse = typeof nfse_reference === 'string' ? nfse_reference.trim() : '';
+    if (!nfse || nfse.length > 120) throw createAppError('NFSE_REQUIRED', 'nfseReferencia obrigatória (até 120 caracteres).', 422);
+    if (!tx) return this.store.transaction(t => this.setBatchNfse(scope, { batch_id, nfse_reference: nfse }, { tx: t }));
+    await repo.lockScope(tx, scope);
+    const batch = await repo.findSettlementBatchById(tx, scope, batch_id, { forUpdate: true });
+    if (!batch) throw createAppError('BATCH_NOT_FOUND', 'Lote não encontrado nesta unidade.', 404);
+    if (batch.status !== 'paid') throw createAppError('BATCH_NOT_PAID', 'NFSe pós-pagamento só em lote pago.', 409);
+    if (batch.nfse_reference === nfse) return { idempotent: true, batch };
+    if (batch.nfse_reference != null) throw createAppError('NFSE_ALREADY_SET', 'NFSe do lote pago já foi informada.', 409);
+    return { idempotent: false, batch: await repo.updateSettlementBatch045(tx, scope, batch.id, { nfse_reference: nfse }) };
   }
 
   // Consolidado da unidade (Ganhos, gestão): duas leituras em lote, sem trava e sem criar conta.

@@ -6,10 +6,43 @@ const fields = Object.freeze({
   tenant_credit_ledger: ['channel', 'tx_type', 'amount_cents', 'unit_cost_snapshot_cents', 'reference_id'],
   client_wallet_ledger: ['cliente_id', 'order_id', 'agendamento_id', 'tx_type', 'bucket_type', 'amount_cents', 'balance_after_cents', 'expires_at', 'reference_ledger_id',
     'created_by_user_id', 'reason', 'cash_receipt_id'],
-  professional_wallet_ledger: ['professional_id', 'source_type', 'source_id', 'reference_ledger_id', 'gross_cents', 'gateway_fee_cents', 'supply_cost_cents', 'net_cents', 'balance_after_cents', 'status', 'tax_classification'],
+  professional_wallet_ledger: ['professional_id', 'source_type', 'source_id', 'reference_ledger_id', 'settlement_batch_id', 'gross_cents', 'gateway_fee_cents', 'supply_cost_cents', 'net_cents', 'balance_after_cents', 'status', 'tax_classification'],
   cash_flow_ledger: ['payment_intent_id', 'order_id', 'settlement_date', 'direction', 'gross_cents', 'mdr_fee_cents', 'net_cents', 'status'],
   reconciliation_ledger: ['payment_intent_id', 'order_id', 'expected_cents', 'settled_cents', 'divergence_cents', 'status']
 });
+
+// Erro no formato do Postgres (code + constraint) para o espelho em memória cair no mesmo tradutor.
+function pgError(code, constraint) {
+  return Object.assign(new Error(code + ' ' + constraint), { code, constraint });
+}
+
+// Espelho da 045 (D-140) no ledger profissional: forma do payout/reversal, vínculo escopado ao lote e
+// índices únicos parciais. O Postgres aplica as mesmas regras por CHECK, FK e índice.
+function assert045(state, scope, row, rows) {
+  const cls = row.tax_classification;
+  const net = BigInt(row.net_cents);
+  const batch = row.settlement_batch_id ?? null;
+  const ref = row.reference_ledger_id ?? null;
+  const shape = (cls === 'payout' && net < 0n && batch && !ref) ||
+    (cls === 'payout_reversal' && net > 0n && batch && ref) ||
+    (cls === 'tip_reversal' && net < 0n && ref && !batch) ||
+    (!['payout', 'payout_reversal', 'tip_reversal'].includes(cls) && !batch);
+  if (!shape) throw pgError('23514', 'professional_wallet_payment_shape_045');
+  if (batch && !(state.professional_settlement_batches || []).some(b => b.id === batch &&
+      b.empresa_id === scope.empresa_id && b.unidade_id === scope.unidade_id && b.professional_id === row.professional_id)) {
+    throw pgError('23503', 'professional_wallet_batch_scope_045');
+  }
+  if (cls === 'payout' && rows.some(r => r.tax_classification === 'payout' && r.settlement_batch_id === batch)) {
+    throw pgError('23505', 'uq_payout_per_batch');
+  }
+  if (cls === 'payout_reversal' && rows.some(r => r.tax_classification === 'payout_reversal' && r.reference_ledger_id === ref)) {
+    throw pgError('23505', 'uq_payout_reversal_per_entry');
+  }
+  if (cls === 'opening_balance' && rows.some(r => r.tax_classification === 'opening_balance' && r.empresa_id === scope.empresa_id &&
+      r.unidade_id === scope.unidade_id && r.professional_id === row.professional_id)) {
+    throw pgError('23505', 'uq_opening_balance_per_account');
+  }
+}
 
 function columns(table) {
   if (!Object.hasOwn(fields, table)) throw new Error('LEDGER_DESCONHECIDO');
@@ -163,6 +196,7 @@ class MemoryLedgerRepository {
         if (!['manual_credit_deposit', 'debt_settled_manual'].includes(row.tx_type)) throw new Error('RECEBIMENTO_TIPO_INVALIDO');
       }
     }
+    if (table === 'professional_wallet_ledger') assert045(this.state, scope, row, rows);
     if (row.reference_ledger_id && !rows.some(r => r.id === row.reference_ledger_id && r.empresa_id === scope.empresa_id &&
         r.unidade_id === scope.unidade_id && r.cliente_id === row.cliente_id && r.professional_id === row.professional_id)) {
       throw new Error('REFERENCIA_FORA_DO_ESCOPO');
@@ -174,4 +208,4 @@ class MemoryLedgerRepository {
   }
 }
 
-module.exports = { fields, PostgresLedgerRepository, MemoryLedgerRepository };
+module.exports = { fields, pgError, PostgresLedgerRepository, MemoryLedgerRepository };
