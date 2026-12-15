@@ -223,6 +223,19 @@ test('estorno de comanda histórica (gorjeta só no legado): compensa sem refer�
   assert.equal(soma(P2), 0n, 'abertura 2500 − 2000 − 500');
   assert.equal(conta(P2).available_balance_cents, '0');
   assert.equal(banco.comanda_estorno_gorjetas.find(g => g.comando_id === C2).comando_gorjeta_id, G2);
+  // Owner 15/12: a tip_exempt negativa usa chave determinística pela linha do estorno; replay não estorna em dobro.
+  const tipLegado = novas.find(l => l.tax_classification === 'tip_exempt');
+  const linhaEstorno = banco.comanda_estorno_gorjetas.find(g => g.comando_id === C2);
+  assert.equal(tipLegado.idempotency_key, `estorno-tip:${r.json.data.estornoId}:${linhaEstorno.id}`);
+  const n = ledger(P2).length;
+  const rep = await estornar(C2, 'pr5-est-c2');
+  assert.equal(rep.status, 200);
+  assert.equal(ledger(P2).length, n, 'replay do estorno histórico não duplica');
+  assert.equal(soma(P2), 0n);
+  // Segundo estorno total da mesma comanda (outra chave) é recusado pela RPC: nenhuma linha nova.
+  const outro = await estornar(C2, 'pr5-est-c2-b');
+  assert.ok(outro.status >= 400, JSON.stringify(outro.json));
+  assert.equal(ledger(P2).length, n);
 });
 
 test('estorno: RBAC, próprio dinheiro, isolamento e unidade exigida antes da RPC — nada gravado', async () => {
