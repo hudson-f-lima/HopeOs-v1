@@ -203,6 +203,25 @@ async function listOrderItems(tx, empresaId, orderId) {
   return rows;
 }
 
+// PR 5: linhas que a RPC comanda_estornar gravou para um estorno (comissão por item, com o profissional do
+// item da comanda, e gorjetas). Memória: o chamador espelha as linhas em tx.state antes.
+async function listEstornoLinhas(tx, empresaId, estornoId) {
+  if (tx.state) {
+    const itensComanda = new Map((tx.state.comando_itens || []).filter(i => i.empresa_id === empresaId).map(i => [i.id, i]));
+    const itens = (tx.state.comanda_estorno_itens || []).filter(r => r.empresa_id === empresaId && r.estorno_id === estornoId)
+      .map(r => ({ id: r.id, comando_item_id: r.comando_item_id, comissao_centavos: r.comissao_centavos, profissional_id: (itensComanda.get(r.comando_item_id) || {}).profissional_id || null }));
+    const gorjetas = (tx.state.comanda_estorno_gorjetas || []).filter(r => r.empresa_id === empresaId && r.estorno_id === estornoId)
+      .map(({ id, comando_gorjeta_id, profissional_id, valor_liquido_centavos }) => ({ id, comando_gorjeta_id, profissional_id, valor_liquido_centavos }));
+    return { itens, gorjetas };
+  }
+  const itens = (await tx.client.query(`select ei.id, ei.comando_item_id, ei.comissao_centavos, ci.profissional_id
+    from public.comanda_estorno_itens ei join public.comando_itens ci on ci.id = ei.comando_item_id and ci.empresa_id = ei.empresa_id
+    where ei.empresa_id=$1 and ei.estorno_id=$2 order by ei.id`, [empresaId, estornoId])).rows;
+  const gorjetas = (await tx.client.query(`select id, comando_gorjeta_id, profissional_id, valor_liquido_centavos
+    from public.comanda_estorno_gorjetas where empresa_id=$1 and estorno_id=$2 order by id`, [empresaId, estornoId])).rows;
+  return { itens, gorjetas };
+}
+
 // Hotfix H: gorjetas que a RPC checkout_close gravou em comando_gorjetas (fonte legada,
 // ainda lida por saldo, relatórios e estorno). O ledger M16 espelha estas linhas; não reparte de novo.
 async function listLegacyOrderTips(tx, empresaId, orderId) {
@@ -840,6 +859,7 @@ async function listSettlementBatches(tx, scope, professionalId) {
 }
 
 module.exports = {
+  listEstornoLinhas,
   lockScope,
   findActivePricingRules,
   savePricingRule,

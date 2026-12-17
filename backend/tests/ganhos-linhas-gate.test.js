@@ -101,7 +101,8 @@ test('L04 mês sem dado dá zero e não quebra; sem mês anterior não há varia
   assert.strictEqual(vazio.variacaoTotal, null);
   assert.strictEqual(vazio.anterior.temDados, false);
   assert.deepStrictEqual(vazio.evolucao.map(e => e.totalCentavos), [0, 0, 0]);
-  assert.deepStrictEqual(vazio.saldo, { ganhoCentavos: 0, recebidoCentavos: 0, saldoCentavos: 0 });
+  // D-137 (PR 5): sem SUM do ledger informado, o saldo é desconhecido (null), nunca o legado.
+  assert.deepStrictEqual(vazio.saldo, { saldoCentavos: null, fonte: 'ledger' });
   // Outubro/2025 é o primeiro mês com dado: o anterior (set/2025) não tem nada, então sem variação.
   const out = calc({ mes: '2025-10' });
   assert.strictEqual(out.totalCentavos, 4000);
@@ -126,7 +127,7 @@ test('L06 controle negativo: item, gorjeta e pagamento de outro profissional nã
   assert.strictEqual(valorDe(r, 'gorjetas'), 400, 'sem os 77,77 de P2');
   assert.strictEqual(valorDe(r, 'pagamentos'), -1000, 'sem o pagamento de 77,77 de P2');
   assert.strictEqual(r.evolucao[1].totalCentavos, 5500, 'nov sem os 99,99 de P2');
-  assert.strictEqual(r.saldo.recebidoCentavos, 6000, '20,00 + 10,00 pagos + 30,00 de vale, sem P2');
+  assert.strictEqual(r.liquidoCentavos, 7000 - 3000 - 1000, 'jan: ganho 70,00 − vale 30,00 − pagamento 10,00, sem P2');
   // Resultado de P1 é idêntico com e sem os dados de P2 no banco.
   const semP2 = computeGanhosLinhas({ ...base, comandoItens: ITENS.filter(i => i.profissional_id !== P2), gorjetas: GORJETAS.filter(g => g.profissional_id !== P2), pagamentos: PAGAMENTOS.filter(p => p.profissional_id !== P2), profissionalId: P1, mes: MES });
   assert.deepStrictEqual(r, semP2);
@@ -136,18 +137,18 @@ test('L06 controle negativo: item, gorjeta e pagamento de outro profissional nã
   assert.strictEqual(valorDe(p2, 'pagamentos'), -7777);
 });
 
-test('L07 produto separado pelo tipo do item; saldo reaproveita computeSaldoComissao', () => {
+test('L07 produto separado pelo tipo do item; saldo vigente vem do ledger (D-137), não do legado', () => {
   const r = calc();
   assert.strictEqual(valorDe(r, 'produtos'), 600);
   assert.strictEqual(valorDe(r, 'servicos'), 8000, 'o produto não entra em serviços');
-  // Ganho histórico: 40 + 55 + 53 + 70 = 218,00; recebido: 20 + 10 pagos + 30 de vale = 60,00; saldo 158,00.
-  assert.deepStrictEqual(r.saldo, { ganhoCentavos: 21800, recebidoCentavos: 6000, saldoCentavos: 15800 });
-  const s = computeSaldoComissao({ ...base, profissionalId: P1 });
-  assert.deepStrictEqual(r.saldo, { ganhoCentavos: s.ganhoCentavos, recebidoCentavos: s.recebidoCentavos, saldoCentavos: s.saldoCentavos }, 'mesmo cálculo da rota de saldo');
+  // O legado daria 158,00 (218,00 de ganho − 60,00 recebidos); o saldo vigente é o SUM do ledger informado.
+  assert.deepStrictEqual(r.saldo, { saldoCentavos: null, fonte: 'ledger' });
+  assert.deepStrictEqual(calc({ saldoLedgerCentavos: 12345 }).saldo, { saldoCentavos: 12345, fonte: 'ledger' });
+  assert.notStrictEqual(computeSaldoComissao({ ...base, profissionalId: P1 }).saldoCentavos, 12345, 'controle: o legado não é a fonte');
 });
 
 test('L08 etapas "Em aberto → Pago"', () => {
-  const r = calc();
+  const r = calc({ saldoLedgerCentavos: 15800 });
   assert.deepStrictEqual(r.etapas, [
     { codigo: 'aberto', rotulo: 'Em aberto', valorCentavos: 15800, atual: true },
     { codigo: 'pago', rotulo: 'Pago', valorCentavos: 4000, atual: false }

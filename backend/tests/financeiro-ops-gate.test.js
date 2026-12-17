@@ -78,7 +78,12 @@ const banco = installMemoryBackend({
   comanda_estornos: ESTORNOS, comanda_estorno_itens: EST_ITENS, comanda_estorno_gorjetas: [],
   comando_pagamentos: [{ id: 'cp1', empresa_id: E, comando_id: 'kh', forma_code: 'dinheiro', valor_centavos: 7500, taxa_centavos: 0 }, { id: 'cpb', empresa_id: EB, comando_id: 'kb', forma_code: 'dinheiro', valor_centavos: 9000, taxa_centavos: 0 }],
   caixa_movimentos: [{ id: 'mv1', empresa_id: E, comando_id: 'kh', data: H, tipo: 'entrada_pagamento', forma_code: 'dinheiro', valor_centavos: 7500 }, { id: 'mvb', empresa_id: EB, comando_id: 'kb', data: H, tipo: 'entrada_pagamento', forma_code: 'dinheiro', valor_centavos: 9000 }],
-  comissao_pagamentos: [], caixa_ajustes: [], caixa_fechamentos: []
+  // Histórico legado (antes da virada D-137): pagamento 20,00 e vale 40,00 de P1. O POST não grava mais (410, PR 5).
+  comissao_pagamentos: [
+    { id: 'cpg-p1', empresa_id: E, profissional_id: P1, tipo: 'pagamento', valor_centavos: 2000, data: H, referencia_mes: '2026-06', observacao: 'Pix', idempotency_key: 'p-1', actor_id: U.admin },
+    { id: 'cpg-v1', empresa_id: E, profissional_id: P1, tipo: 'vale', valor_centavos: 4000, data: H, referencia_mes: null, observacao: null, idempotency_key: 'v-1', actor_id: U.admin }
+  ],
+  caixa_ajustes: [], caixa_fechamentos: []
 });
 const db = t => banco[t];
 
@@ -101,31 +106,22 @@ const code = r => r.data && r.data.error && r.data.error.code;
 const pagar = (body, opts) => request('POST', '/api/comissoes/pagamentos', { body, ...opts });
 const saldo = async (id = P1, opts) => (await request('GET', `/api/comissoes/pagamentos?profissionalId=${id}`, opts)).data.data;
 
-test('F03 pagamento grava com autor, data de hoje e reduz o saldo', async () => {
-  assert.strictEqual((await saldo()).saldoCentavos, 5000);
-  const r = await pagar({ profissionalId: P1, tipo: 'pagamento', valorCentavos: 2000, referenciaMes: '2026-06', observacao: 'Pix', idempotencyKey: 'p-1' });
-  assert.strictEqual(r.status, 201, JSON.stringify(r.data));
-  const linha = db('comissao_pagamentos').find(p => p.idempotency_key === 'p-1');
-  assert.deepStrictEqual([linha.empresa_id, linha.actor_id, linha.data, linha.valor_centavos, linha.referencia_mes], [E, U.admin, H, 2000, '2026-06']);
-  const s = await saldo();
-  assert.deepStrictEqual([s.ganhoCentavos, s.recebidoCentavos, s.saldoCentavos, s.nome], [5000, 2000, 3000, 'Ana']);
-});
-
-test('F04 pagamento acima do saldo → 422; vale acima do saldo passa e deixa saldo negativo', async () => {
-  const acima = await pagar({ profissionalId: P1, tipo: 'pagamento', valorCentavos: 3001, idempotencyKey: 'p-2' });
-  assert.deepStrictEqual([acima.status, code(acima), acima.data.error.details.saldoCentavos], [422, 'PAYMENT_EXCEEDS_BALANCE', 3000]);
-  const vale = await pagar({ profissionalId: P1, tipo: 'vale', valorCentavos: 4000, idempotencyKey: 'v-1' });
-  assert.strictEqual(vale.status, 201);
+test('F03 D-137 (PR 5): POST legado de pagamento/vale → 410 sem gravar; GET segue como histórico', async () => {
+  // Histórico: ganho 50,00 − (pagamento 20,00 + vale 40,00) = −10,00.
   assert.strictEqual((await saldo()).saldoCentavos, -1000);
-});
-
-test('F05 idempotência: mesma chave e mesmo pedido não duplica; mesma chave com outro valor → 409', async () => {
   const antes = db('comissao_pagamentos').length;
-  const de_novo = await pagar({ profissionalId: P1, tipo: 'vale', valorCentavos: 4000, idempotencyKey: 'v-1' });
-  assert.deepStrictEqual([de_novo.status, de_novo.data.data.idempotente], [200, true]);
+  for (const body of [
+    { profissionalId: P1, tipo: 'pagamento', valorCentavos: 2000, idempotencyKey: 'p-novo' },
+    { profissionalId: P1, tipo: 'vale', valorCentavos: 4000, idempotencyKey: 'v-1' }, // chave já usada: nem replay
+    { profissionalId: P1, tipo: 'pagamento', valorCentavos: 3001, idempotencyKey: 'p-2' }
+  ]) {
+    const r = await pagar(body);
+    assert.deepStrictEqual([r.status, code(r)], [410, 'LEGACY_PAYMENT_GONE'], JSON.stringify(body));
+    assert.match(r.data.error.message, /contas\/equipe/);
+  }
   assert.strictEqual(db('comissao_pagamentos').length, antes);
-  const outro = await pagar({ profissionalId: P1, tipo: 'vale', valorCentavos: 4001, idempotencyKey: 'v-1' });
-  assert.deepStrictEqual([outro.status, code(outro)], [409, 'IDEMPOTENCY_MISMATCH']);
+  const s = await saldo();
+  assert.deepStrictEqual([s.ganhoCentavos, s.recebidoCentavos, s.saldoCentavos, s.nome], [5000, 6000, -1000, 'Ana']);
 });
 
 test('F06 estorno devolve o valor ao saldo; segundo estorno → 409; estorno de estorno → 422', async () => {
@@ -144,8 +140,9 @@ test('F06 estorno devolve o valor ao saldo; segundo estorno → 409; estorno de 
   assert.strictEqual(semMotivo.status, 422);
 });
 
-test('F07 RBAC: recepção e profissional não pagam; token legado 401; sem token 401; profissional lê só o próprio saldo', async () => {
+test('F07 RBAC antes do 410: recepção e profissional não pagam; token legado 401; sem token 401; profissional lê só o próprio saldo', async () => {
   const body = { profissionalId: P1, tipo: 'vale', valorCentavos: 100, idempotencyKey: 'rb-1' };
+  assert.strictEqual((await pagar(body)).status, 410, 'admin chega ao 410 só depois do RBAC');
   assert.strictEqual((await pagar(body, { token: 'h.recep.s' })).status, 403);
   assert.strictEqual((await pagar(body, { token: 'h.prof.s' })).status, 403);
   const legado = await pagar(body, { token: process.env.API_ACCESS_TOKEN });
@@ -159,26 +156,26 @@ test('F07 RBAC: recepção e profissional não pagam; token legado 401; sem toke
   assert.strictEqual(ACTIONS['caixa:operar'].userOnly, true);
 });
 
-test('F08 isolamento: profissional ou lançamento de outra empresa → 404; empresa_id e actor_id no corpo → 422', async () => {
-  const cruzado = await pagar({ profissionalId: PB, tipo: 'vale', valorCentavos: 100, idempotencyKey: 'x-1' });
-  assert.deepStrictEqual([cruzado.status, code(cruzado)], [404, 'PROFESSIONAL_NOT_FOUND']);
+test('F08 isolamento: profissional ou lançamento de outra empresa → 404 (410 no POST legado); empresa_id e actor_id no corpo → 422', async () => {
+  const cruzado = await pagar({ profissionalId: PB, tipo: 'vale', valorCentavos: 100, idempotencyKey: 'x-1' }, { token: 'h.adminb.s' });
+  assert.deepStrictEqual([cruzado.status, code(cruzado)], [410, 'LEGACY_PAYMENT_GONE']);
   const pagoA = db('comissao_pagamentos').find(p => p.idempotency_key === 'p-1');
   const estornoB = await request('POST', `/api/comissoes/pagamentos/${pagoA.id}/estorno`, { token: 'h.adminb.s', body: { observacao: 'Tentativa de outra empresa', idempotencyKey: 'x-2' } });
   assert.deepStrictEqual([estornoB.status, code(estornoB)], [404, 'PAYMENT_NOT_FOUND']);
   for (const extra of [{ empresa_id: EB }, { empresaId: EB }, { actor_id: U.recep }]) {
-    const r = await pagar({ profissionalId: P1, tipo: 'vale', valorCentavos: 100, idempotencyKey: 'x-3', ...extra });
+    const r = await request('POST', `/api/comissoes/pagamentos/${pagoA.id}/estorno`, { body: { observacao: 'Corpo com campo proibido', idempotencyKey: 'x-3', ...extra } });
     assert.deepStrictEqual([r.status, code(r)], [422, 'FORBIDDEN_FIELD'], JSON.stringify(extra));
   }
   assert.strictEqual((await saldo(PB, { token: 'h.adminb.s' })).ganhoCentavos, 9000);
   assert.strictEqual((await request('GET', `/api/comissoes/pagamentos?profissionalId=${P1}`, { token: 'h.adminb.s' })).status, 404);
 });
 
-test('F09 validação: valor, tipo, chave, mês e campo desconhecido → 422 sem gravar', async () => {
+test('F09 POST legado com qualquer corpo → 410 sem gravar (nada mais é validado nem gravado ali)', async () => {
   const antes = db('comissao_pagamentos').length;
   const ok = { profissionalId: P1, tipo: 'vale', valorCentavos: 100, idempotencyKey: 'val-1' };
-  for (const ruim of [{ valorCentavos: 0 }, { valorCentavos: -5 }, { valorCentavos: 10.5 }, { valorCentavos: '100' }, { valorCentavos: 100000001 }, { tipo: 'estorno' }, { tipo: 'bonus' }, { idempotencyKey: '' }, { idempotencyKey: undefined }, { referenciaMes: '2026-13' }, { data: '2020-01-01' }, { observacao: 'x'.repeat(501) }]) {
+  for (const ruim of [{ valorCentavos: 0 }, { valorCentavos: '100' }, { tipo: 'bonus' }, { idempotencyKey: undefined }, { referenciaMes: '2026-13' }, { empresa_id: EB }]) {
     const r = await pagar({ ...ok, ...ruim });
-    assert.strictEqual(r.status, 422, JSON.stringify(ruim));
+    assert.strictEqual(r.status, 410, JSON.stringify(ruim));
   }
   assert.strictEqual(db('comissao_pagamentos').length, antes);
 });

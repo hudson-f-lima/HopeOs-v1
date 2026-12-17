@@ -1,13 +1,12 @@
 // D-137 — paridade do saldo da equipe ("quanto devo ao profissional") entre os 4 leitores.
 // Mesma empresa, mesma unidade, mesma profissional, mesmos dados; quatro respostas:
-//   L1 GET /api/relatorios/meus-ganhos  -> data.saldo.saldoCentavos   (legado: comando_* + comissao_pagamentos)
-//   L2 computeGanhosLinhas (motor puro) -> saldo.saldoCentavos        (legado, mesmo motor do L1)
+//   L1 GET /api/relatorios/meus-ganhos  -> data.saldo.saldoCentavos   (ledger M16 desde o PR 5)
+//   L2 computeGanhosLinhas (motor puro) -> saldo.saldoCentavos        (recebe o SUM do ledger, como a rota do L1)
 //   L3 GET /api/metas/visao             -> linhas[].liquido_centavos  (ledger M16)
 //   L4 carregarAlertasFinanceiros       -> passivo_repasse            (ledger M16)
 //
-// Modo padrão (CI atual): prova que o cenário é reproduzível e que a divergência legado × ledger
-// existe e tem o tamanho calculado à mão. Modo alvo (D137_ENFORCE_PARITY=1): exige que os 4
-// leitores devolvam SUM(net_cents) do ledger; hoje FALHA de propósito e vira o padrão no PR 5.
+// PR 5: o modo alvo é o padrão (sem D137_ENFORCE_PARITY): os 4 leitores devolvem SUM(net_cents) do
+// ledger. O legado (4800) segue só como histórico somente leitura em GET /comissoes/pagamentos.
 //
 // Relógio fixo: 2026-12-12 15:00Z (12h em America/Sao_Paulo).
 process.env.SUPABASE_URL = process.env.SUPABASE_URL || 'https://example.invalid';
@@ -28,7 +27,6 @@ const { configurarFluxoFinanceiro } = require('../src/services/configurarFluxoFi
 const { computeGanhosLinhas } = require('../src/engines/insights/ganhosLinhas');
 const { carregarAlertasFinanceiros } = require('../src/services/alertasFinanceiros');
 
-const ENFORCE = process.env.D137_ENFORCE_PARITY === '1';
 const AGORA = new Date('2026-12-12T15:00:00Z');
 const HOJE = '2026-12-12';
 const MES = '2026-12';
@@ -158,7 +156,9 @@ async function lerOsQuatro() {
   const rel = await get(`/relatorios/meus-ganhos?mes=${MES}&profissionalId=${ANA}`);
   assert.equal(rel.status, 200, rel.raw);
   const L1 = Number(rel.data.data.saldo.saldoCentavos);
-  const L2 = Number(computeGanhosLinhas({ comandos, comandoItens, gorjetas, estornos: [], estornoItens: [], estornoGorjetas: [], pagamentos, assinatura, profissionalId: ANA, mes: MES }).saldo.saldoCentavos);
+  const ledger = (flow.state.professional_wallet_ledger || []).filter(l => l.empresa_id === A && l.unidade_id === UNIT && l.professional_id === ANA)
+    .reduce((s, l) => s + Number(l.net_cents), 0);
+  const L2 = Number(computeGanhosLinhas({ comandos, comandoItens, gorjetas, estornos: [], estornoItens: [], estornoGorjetas: [], pagamentos, assinatura, profissionalId: ANA, mes: MES, saldoLedgerCentavos: ledger }).saldo.saldoCentavos);
   const visao = await get(`/metas/visao?mes=${MES}`);
   assert.equal(visao.status, 200, visao.raw);
   const linha = visao.data.data.linhas.find(l => l.profissional_id === ANA);
@@ -166,8 +166,6 @@ async function lerOsQuatro() {
   const L3 = Number(linha.liquido_centavos);
   const alertas = await carregarAlertasFinanceiros(flow, { empresa_id: A, unidade_id: UNIT }, { agora: AGORA.getTime(), verFiadoCashback: false, verRepasse: true });
   const L4 = Number((alertas.passivo_repasse.top.find(t => t.professional_id === ANA) || {}).available_balance_cents || 0);
-  const ledger = (flow.state.professional_wallet_ledger || []).filter(l => l.empresa_id === A && l.unidade_id === UNIT && l.professional_id === ANA)
-    .reduce((s, l) => s + Number(l.net_cents), 0);
   return { L1_relatorios: L1, L2_ganhosLinhas: L2, L3_metasVisao: L3, L4_alertasFinanceiros: L4, ledger, alertas };
 }
 
@@ -177,22 +175,16 @@ test('D137-01 cenário reproduzível: fixture isolada por empresa/unidade e valo
   // Isolamento: os 99999 da empresa B não entram no passivo nem na visão da empresa A.
   assert.equal(r.alertas.passivo_repasse.total_centavos, String(ESPERADO_LEDGER));
   assert.equal(r.alertas.passivo_repasse.total_profissionais, 1);
+  // O legado continua legível como histórico (GET), com o valor calculado à mão; não é mais saldo vigente.
+  const hist = await get(`/comissoes/pagamentos?profissionalId=${ANA}`);
+  assert.equal(hist.status, 200, hist.raw);
+  assert.equal(hist.data.data.saldoCentavos, ESPERADO_LEGADO);
 });
 
-test(ENFORCE
-  ? 'D137-02 [ALVO] os 4 leitores devolvem SUM(net_cents) do ledger'
-  : 'D137-02 [CI] divergência legado × ledger detectada e do tamanho calculado à mão', async () => {
+test('D137-02 [ALVO] os 4 leitores devolvem SUM(net_cents) do ledger', async () => {
   const r = await lerOsQuatro();
   const leitores = { L1_relatorios: r.L1_relatorios, L2_ganhosLinhas: r.L2_ganhosLinhas, L3_metasVisao: r.L3_metasVisao, L4_alertasFinanceiros: r.L4_alertasFinanceiros };
   console.log(`# D-137 saldos (centavos): ${JSON.stringify(leitores)} ledger=${r.ledger}`);
-  if (ENFORCE) {
-    for (const [nome, valor] of Object.entries(leitores)) assert.equal(valor, r.ledger, `${nome}=${valor} ≠ ledger=${r.ledger}`);
-    return;
-  }
-  // Fotografia de hoje: dois grupos internamente coerentes que não batem entre si.
-  assert.equal(r.L1_relatorios, ESPERADO_LEGADO);
-  assert.equal(r.L2_ganhosLinhas, ESPERADO_LEGADO);
-  assert.equal(r.L3_metasVisao, ESPERADO_LEDGER);
-  assert.equal(r.L4_alertasFinanceiros, ESPERADO_LEDGER);
-  assert.equal(r.ledger - r.L1_relatorios, -1900);
+  assert.equal(r.ledger, ESPERADO_LEDGER);
+  for (const [nome, valor] of Object.entries(leitores)) assert.equal(valor, r.ledger, `${nome}=${valor} ≠ ledger=${r.ledger}`);
 });

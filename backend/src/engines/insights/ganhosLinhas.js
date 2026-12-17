@@ -1,6 +1,8 @@
 // Ganhos do profissional por linha (D-095): funções puras, centavos inteiros, sem I/O.
 // Reaproveita computeGanhos (uma chamada por mês, em memória, sobre as coleções já lidas uma vez)
-// e resumirPagamentos / computeSaldoComissao (010). Nada é gravado nem estimado.
+// e resumirPagamentos (010). Nada é gravado nem estimado.
+// Saldo vigente (D-137, PR 5): SUM(net_cents) do professional_wallet_ledger, lido pela rota e recebido pronto
+// (saldoLedgerCentavos). comissao_pagamentos fica só como histórico do mês (linhas de vales e pagamentos).
 // Linhas do GANHO (somam o total do mês): serviços, produtos, assinatura liberada, gorjetas e estornos (negativo).
 // Linhas do RECEBIDO (reduzem o que falta receber): vales e pagamentos do mês (negativos) e estornos de pagamento.
 // Mês de um lançamento (D-106): o `referencia_mes` gravado no pagamento; sem ele (vale, pagamento sem referência),
@@ -8,7 +10,7 @@
 // Estornos de comandas (D-106): comissão e gorjeta em linhas separadas (antes vinham somadas).
 // A assinatura PREVISTA não entra em total nenhum: vai à parte, como "a liberar".
 const { computeGanhos } = require('./ganhos');
-const { resumirPagamentos, computeSaldoComissao } = require('../ComissaoPagamentos');
+const { resumirPagamentos } = require('../ComissaoPagamentos');
 
 const n = v => Number(v || 0);
 
@@ -77,7 +79,7 @@ function etapasDoPagamento({ saldoCentavos, recebidoMesCentavos }) {
 }
 
 // colecoes: as de computeGanhos já filtradas pela empresa (lidas UMA vez); pagamentos: comissao_pagamentos da empresa.
-function computeGanhosLinhas({ pagamentos = [], assinatura = null, profissionalId, mes, ...colecoes }) {
+function computeGanhosLinhas({ pagamentos = [], assinatura = null, profissionalId, mes, saldoLedgerCentavos = null, ...colecoes }) {
   const dados = { ...colecoes, assinatura };
   const atual = valoresDoMes({ dados, pagamentos, profissionalId, mes });
   const mesAnterior = somarMeses(mes, -1);
@@ -89,8 +91,8 @@ function computeGanhosLinhas({ pagamentos = [], assinatura = null, profissionalI
     const v = d === -1 ? ant : valoresDoMes({ dados, pagamentos, profissionalId, mes: m });
     return { mes: m, totalCentavos: v.totalCentavos, temDados: v.temDados };
   });
-  const s = computeSaldoComissao({ ...colecoes, assinatura, pagamentos, profissionalId });
-  const saldo = { ganhoCentavos: s.ganhoCentavos, recebidoCentavos: s.recebidoCentavos, saldoCentavos: s.saldoCentavos };
+  // Sem ledger lido (fluxo financeiro inativo ou unidade não resolvida): saldo desconhecido, nunca o legado.
+  const saldo = { saldoCentavos: saldoLedgerCentavos === null || saldoLedgerCentavos === undefined ? null : n(saldoLedgerCentavos), fonte: 'ledger' };
   return {
     mes,
     totalCentavos: atual.totalCentavos,

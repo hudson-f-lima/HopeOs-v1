@@ -100,7 +100,8 @@ test('X04 vale e liquidação parcial: vale 1.000 + pagamento 2.000 deixam 1.804
   const pagamentos = [pag('v1', 'vale', 1000, '2026-11-05'), pag('p1', 'pagamento', 2000, '2026-11-20', { referencia_mes: '2026-10' })];
   const s = computeSaldoComissao({ ...F.colecoes(db), pagamentos, profissionalId: F.P1 });
   assert.deepEqual([s.ganhoCentavos, s.valesCentavos, s.pagamentosCentavos, s.recebidoCentavos, s.saldoCentavos], [4804, 1000, 2000, 3000, 1804]);
-  const g = computeGanhosLinhas({ ...F.colecoes(db), pagamentos, profissionalId: F.P1, mes: F.MES });
+  // D-137 (PR 5): o saldo vigente vem do ledger (aqui, o mesmo 1.804 lançado lá); o legado fica histórico.
+  const g = computeGanhosLinhas({ ...F.colecoes(db), pagamentos, profissionalId: F.P1, mes: F.MES, saldoLedgerCentavos: 1804 });
   // D-106: o pagamento com referencia_mes 2026-10 é de outubro; em novembro fica só o vale (a linha de
   // pagamentos aparece zerada porque outubro, o mês anterior, tem pagamento).
   assert.deepEqual(linhasG(g), { servicos: 3800, produtos: 380, gorjetas: 624, estornos: -3200, vales: -1000, pagamentos: 0 });
@@ -118,8 +119,8 @@ test('X05 referencia_mes decide o mês do pagamento (D-106): pagamento de outubr
   const comEstorno = pagamentos.concat([pag('x1', 'estorno', 2000, '2026-11-25', { estorna_id: 'p1' })]);
   assert.equal(computeGanhosLinhas({ ...F.colecoes(db), pagamentos: comEstorno, profissionalId: F.P1, mes: '2026-10' }).liquidoCentavos, 3200);
   assert.equal(computeGanhosLinhas({ ...F.colecoes(db), pagamentos: comEstorno, profissionalId: F.P1, mes: F.MES }).liquidoCentavos, 604);
-  // O saldo histórico não muda com a referência (mesmo total pago).
-  assert.equal(nov.saldo.saldoCentavos, 4804 - 3000);
+  // O saldo vigente não vem mais das coleções legadas (D-137, PR 5): sem ledger informado, é desconhecido.
+  assert.equal(nov.saldo.saldoCentavos, null);
   // Controle negativo: sem referencia_mes, o pagamento volta ao mês da data (novembro).
   const semRef = computeGanhosLinhas({ ...F.colecoes(db), pagamentos: pagamentos.map(({ referencia_mes, ...p }) => p), profissionalId: F.P1, mes: F.MES });
   assert.equal(semRef.liquidoCentavos, 1604 - 1000 - 2000);
@@ -133,7 +134,7 @@ test('X06 estorno de pagamento devolve ao saldo; vale acima do saldo deixa o sal
   const g = computeGanhosLinhas({ ...F.colecoes(db), pagamentos, profissionalId: F.P1, mes: F.MES });
   assert.equal(linhasG(g).estornoPagamentos, 2000);
   assert.equal(g.liquidoCentavos, 1604 - 1000 - 2000 + 2000);
-  const adiantado = computeGanhosLinhas({ ...F.colecoes(db), pagamentos: [pag('v9', 'vale', 10000, '2026-11-26')], profissionalId: F.P1, mes: F.MES });
+  const adiantado = computeGanhosLinhas({ ...F.colecoes(db), pagamentos: [pag('v9', 'vale', 10000, '2026-11-26')], profissionalId: F.P1, mes: F.MES, saldoLedgerCentavos: 4804 - 10000 });
   assert.equal(adiantado.saldo.saldoCentavos, 4804 - 10000);
   assert.deepEqual(adiantado.etapas.map(e => [e.codigo, e.valorCentavos, e.atual]), [['aberto', 0, false], ['pago', 10000, true]]);
   // Controle negativo: lançamento de outro profissional não entra.

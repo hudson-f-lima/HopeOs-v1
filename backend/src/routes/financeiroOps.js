@@ -101,29 +101,10 @@ router.get('/comissoes/pagamentos', authorize('ganhos:ver'), async (req, res, ne
   } catch (err) { next(err); }
 });
 
-router.post('/comissoes/pagamentos', authorize('comissoes:pagar'), async (req, res, next) => {
-  try {
-    const b = corpo(req, ['profissionalId', 'tipo', 'valorCentavos', 'referenciaMes', 'observacao', 'idempotencyKey']);
-    const key = chave(b.idempotencyKey);
-    if (!['pagamento', 'vale'].includes(b.tipo)) throw invalido('tipo', 'tipo deve ser pagamento ou vale.');
-    const valor = centavos(b.valorCentavos, 'valorCentavos');
-    const referenciaMes = b.referenciaMes === undefined || b.referenciaMes === null || b.referenciaMes === '' ? null : String(b.referenciaMes);
-    if (referenciaMes && !/^\d{4}-(0[1-9]|1[0-2])$/.test(referenciaMes)) throw createAppError('INVALID_MONTH', 'referenciaMes deve ser YYYY-MM.', 422);
-    const observacao = texto(b.observacao, 'observacao', { max: 500 });
-    const repo = new SupabaseRepository(req.auth.empresa_id);
-    const prof = await profissionalDaEmpresa(repo, String(b.profissionalId || ''));
-    assertNaoProprioDinheiro(req, [prof.id]);
-    const igual = e => e.profissional_id === prof.id && e.tipo === b.tipo && e.valor_centavos === valor;
-    const ja = await idempotente(repo, 'comissao_pagamentos', key, igual);
-    if (ja) return res.json({ ok: true, data: { ...publico(ja), idempotente: true } });
-    // Pagamento não passa do saldo; vale (adiantamento) pode, e deixa o saldo negativo.
-    if (b.tipo === 'pagamento') {
-      const saldo = computeSaldoComissao({ ...(await dadosDoSaldo(repo)), profissionalId: prof.id }).saldoCentavos;
-      if (valor > saldo) throw createAppError('PAYMENT_EXCEEDS_BALANCE', 'Pagamento maior que o saldo a pagar. Para adiantar, lance um vale.', 422, { saldoCentavos: saldo });
-    }
-    const { linha, repetido } = await gravar(repo, 'comissao_pagamentos', { profissional_id: prof.id, tipo: b.tipo, valor_centavos: valor, data: hoje(), referencia_mes: referenciaMes, observacao, idempotency_key: key, actor_id: req.auth.actor_id }, igual);
-    res.status(repetido ? 200 : 201).json({ ok: true, data: { ...publico(linha), idempotente: repetido } });
-  } catch (err) { next(err); }
+// D-137 (PR 5): pagamento e vale da equipe saem só pelo ledger (/contas/equipe/.../pagamentos). O POST legado
+// responde 410 depois do RBAC, sem gravar, para não pagar em dobro na virada. GET segue como histórico.
+router.post('/comissoes/pagamentos', authorize('comissoes:pagar'), (req, res, next) => {
+  next(createAppError('LEGACY_PAYMENT_GONE', 'Pagamentos da equipe agora saem pelo fechamento do período em Contas da equipe (/contas/equipe/:profissionalId/pagamentos).', 410));
 });
 
 router.post('/comissoes/pagamentos/:id/estorno', authorize('comissoes:pagar'), async (req, res, next) => {

@@ -1,6 +1,6 @@
 # KortexOS / HOPE OS — Índice documental
 
-Este arquivo é só índice. O estado operacional está em [`PROJECT_STATE.md`](PROJECT_STATE.md). Atualizado em 2026-12-06.
+Este arquivo é só índice. O estado operacional está em [`PROJECT_STATE.md`](PROJECT_STATE.md). Atualizado em 2026-12-17.
 
 ## 1. Comece por aqui (ordem de leitura)
 1. [`../AGENTS.md`](../AGENTS.md): contrato canônico permanente para agentes (boot, orçamento, bloqueios, segurança, QA, classificação de achados e formato de saída).
@@ -74,6 +74,7 @@ SQL dentro destes documentos é **DRAFT ONLY**: o schema real está em `supabase
 
 ## 6. Auditorias e Red Team datados (evidência; não sobrescrever)
 Cada um descreve o estado **na data do arquivo**. O estado de hoje vale em `PROJECT_STATE.md`.
+- [`audit/AUDITORIA_V2_2026-12-15.md`](audit/AUDITORIA_V2_2026-12-15.md) (15/12, PR #208 `ed92cb4`): auditoria V2 × evolução da V1 (veredito: evoluir V1, P1 aprovada, CI SQL migrado para Postgres 17); corte de produção D-137 (`diferenca = 0`, 17/12) destravou a virada do PR #207 (ver `PROJECT_STATE.md`).
 - [`audit/AUDITORIA_E_BENCHMARK_2026-11.md`](audit/AUDITORIA_E_BENCHMARK_2026-11.md) (08/11) e [`2026-11-10`](audit/AUDITORIA_E_BENCHMARK_2026-11-10.md): auditoria de estado e benchmark global.
 - [`audit/RED_TEAM_2026-11.md`](audit/RED_TEAM_2026-11.md) (09/11) e [`RED_TEAM_2026-11-16_PRODUCAO_C1.md`](audit/RED_TEAM_2026-11-16_PRODUCAO_C1.md): Red Team do agendamento online, estorno, auth e PWA; C1 em produção.
 - [`audit/AUDITORIA_RECORRENCIA_2026-11-16.md`](audit/AUDITORIA_RECORRENCIA_2026-11-16.md): recorrência que não aparecia na agenda.
