@@ -607,6 +607,26 @@ router.post('/contas/equipe/pagamentos', authorize('comissoes:pagar'), async (re
   } catch (err) { next(err); }
 });
 
+// PR 6 ("Pagar a equipe"): plano do período e histórico de lotes pagos, somente leitura. Marca quem a sessão
+// não pode pagar (próprio dinheiro) com a mesma regra da escrita; o lote fica bloqueado nesse caso.
+router.get('/contas/equipe/lotes', authorize('comissoes:pagar'), async (req, res, next) => {
+  try {
+    const q = queryPermitida(req, ['inicio', 'fim']);
+    const scope = resolverEscopoUnidade(req);
+    const data = await getOnda05(req).professionalAccount.getPaymentPlan(scope, {
+      period_start: dataValida(q.inicio, 'inicio'), period_end: dataValida(q.fim, 'fim')
+    });
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    const unidade = (await repo.list('unidades', { empresa_id: repo.empresaId })).find(u => u.id === scope.unidade_id);
+    data.unidade_nome = unidade?.nome || null;
+    for (const l of data.linhas) {
+      try { assertNaoProprioDinheiro(req, [l.profissional_id]); l.proprio_bloqueado = false; } catch (_) { l.proprio_bloqueado = true; }
+      if (l.proprio_bloqueado && l.situacao === 'PAGAVEL') data.lote.bloqueios.push({ profissional_id: l.profissional_id, code: 'OWN_MONEY_FORBIDDEN' });
+    }
+    res.set('Cache-Control', 'no-store').json({ ok: true, data });
+  } catch (err) { next(err); }
+});
+
 router.post('/contas/equipe/lotes/:loteId/estorno', authorize('comissoes:pagar'), async (req, res, next) => {
   try {
     const scope = resolverEscopoUnidade(req);

@@ -33,6 +33,7 @@
 <link rel="stylesheet" href="css/painel-lentes.css"/>
 <link rel="stylesheet" href="css/s02-polimento.css"/>
 <link rel="stylesheet" href="css/metas-ganhos.css"/>
+<link rel="stylesheet" href="css/pagar-equipe.css"/>
 <link rel="stylesheet" href="css/theme-switch.css"/>
 <link rel="stylesheet" href="css/decisao-rendimento.css"/>
 <link rel="stylesheet" href="css/saas-conta.css"/>
@@ -618,7 +619,7 @@
 
     <section id="tab-metas" class="tab-content hidden" aria-labelledby="metasTitulo">
       <div class="mg-topo">
-        <div class="mg-titulo"><h2 id="metasTitulo" tabindex="-1">Metas &amp; Ganhos</h2><button class="btn btn-secondary hidden" id="btnVoltarMetas" type="button">Voltar</button></div>
+        <div class="mg-titulo"><h2 id="metasTitulo" tabindex="-1">Metas &amp; Ganhos</h2><button class="btn btn-primary hidden" id="btnPagarEquipe" type="button" aria-controls="pagarEquipe" aria-expanded="false">Pagar a equipe</button><button class="btn btn-secondary hidden" id="btnVoltarMetas" type="button">Voltar</button></div>
         <p id="metasSubtitulo">Produção do período · saldo atual · detalhe por profissional</p>
         <div id="ganhosMesSeletor" aria-label="Período de metas e ganhos"></div><input type="hidden" id="ganhosMes"/>
         <p id="mgPeriodo" class="mg-contexto" role="status">Carregando período…</p><p id="mgEscopo" class="mg-contexto"></p>
@@ -626,6 +627,26 @@
           <button type="button" data-mg-sort="meta" aria-pressed="true">Meta %</button><button type="button" data-mg-sort="hora" aria-pressed="false">R$/h</button><button type="button" data-mg-sort="saldo" aria-pressed="false">A Pagar</button>
         </div>
       </div>
+      <section id="pagarEquipe" class="pe hidden" aria-labelledby="peTitulo" aria-busy="false">
+        <div class="pe-topo"><h3 id="peTitulo" tabindex="-1">Pagar a equipe</h3><span id="peUnidade" class="pe-badge"></span><button type="button" class="btn btn-secondary pe-acao" data-pe-sair>Fechar</button></div>
+        <details id="pePeriodo" class="pe-periodo"><summary id="pePeriodoResumo">Semana fechada</summary><div id="pePeriodoCal" aria-label="Período do pagamento"></div></details>
+        <p class="pe-nota">Saldos e valores oficiais do servidor (ledger D-137). Pagamento gera saída no caixa da unidade.</p>
+        <div id="peStatus" class="pe-status-msg" role="status" aria-live="polite"></div>
+        <div id="peExcecoes"></div>
+        <h4 class="pe-sub">A pagar</h4>
+        <div id="peLista"></div>
+        <div id="peAcaoLote"></div>
+        <details id="peHistorico" class="pe-historico"><summary>Lotes pagos recentes da unidade</summary><div id="peHistoricoLista"></div></details>
+      </section>
+      <dialog id="peConfirmar" class="pe-dialog" aria-labelledby="peConfTitulo">
+        <form id="peConfForm" novalidate>
+          <h3 id="peConfTitulo">Confirmar</h3>
+          <div id="peConfCorpo"></div>
+          <div id="peConfMotivoCampo" class="field hidden"><label for="peConfMotivo">Motivo do estorno</label><textarea id="peConfMotivo" class="input-light" maxlength="500" rows="2"></textarea></div>
+          <p id="peConfErro" class="pe-erro" role="alert"></p>
+          <div class="pe-conf-acoes"><button type="button" class="btn btn-secondary pe-acao" data-pe-cancelar>Cancelar</button><button type="submit" class="btn btn-primary pe-acao" id="peConfOk">Confirmar</button></div>
+        </form>
+      </dialog>
       <div id="mgStatus" role="status" aria-live="polite"></div>
       <section id="mgPulso" class="mg-pulso" aria-label="Pulso da meta"></section>
       <section id="metasEquipe" aria-label="Equipe e ganhos"></section>
@@ -634,7 +655,7 @@
         <div class="mg-drawer-context"><div class="mg-drawer-head"><h2 id="mgDrawerTitulo">Extrato</h2><button type="button" class="btn btn-secondary" data-mg-close aria-label="Fechar extrato">Fechar</button></div>
         <p id="mgDrawerPeriodo" class="mg-contexto"></p><p id="mgDrawerSaldo" class="mg-saldo"></p></div>
         <p class="mg-nota">Comissão (Salão-Parceiro) + gorjeta isenta − vales. Bônus, ajustes e repasses aparecem no extrato. Saldo atual inclui todo o histórico da unidade.</p>
-        <div class="mg-acoes"><button type="button" class="btn btn-secondary hidden" id="mgVale">Lançar Vale</button><button type="button" class="btn btn-secondary hidden" id="mgLote">Fechar lote / NFSe</button><button type="button" class="btn btn-secondary hidden" id="mgMeta">Ajustar Meta</button></div>
+        <div class="mg-acoes"><button type="button" class="btn btn-secondary hidden" id="mgVale">Lançar Vale</button><button type="button" class="btn btn-secondary hidden" id="mgLote">Fechar lote / NFSe</button><button type="button" class="btn btn-primary hidden" id="mgPagar">Pagar a equipe</button><button type="button" class="btn btn-secondary hidden" id="mgMeta">Ajustar Meta</button></div>
         <div id="metasDetalhe"><section id="ganhosContaOnda05" class="co5-panel hidden" aria-label="Extrato do colaborador"></section>
         <div id="metasBloco" class="hidden">
           <h3 class="body-sm text-tertiary">Metas do mês</h3>

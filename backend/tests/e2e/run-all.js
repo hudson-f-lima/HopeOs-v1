@@ -59,6 +59,7 @@ const CASOS = [
   { nome: 'grade-link', env: { DEV_PUBLIC_SLUG: 'salao-dev' } },
   { nome: 'estorno' },
   { nome: 'ganhos' },
+  { nome: 'pagar-equipe' },
   { nome: 'finops' },
   { nome: 'metas' },
   { nome: 'comanda' },

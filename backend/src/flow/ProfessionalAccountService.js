@@ -798,6 +798,70 @@ class ProfessionalAccountService {
     };
   }
 
+  // Plano de pagamento da semana (PR 6, "Pagar a equipe"), somente leitura e sem trava. Espelha as recusas de
+  // payBatches para a tela mostrar exceções antes do toque; o total do lote sai daqui (centavos do servidor),
+  // nunca de soma no navegador. A escrita relê tudo sob trava e recusa plano divergente (PAYMENT_PLAN_CHANGED).
+  async getPaymentPlan(scope, { period_start, period_end }, { tx } = {}) {
+    requireScope(scope);
+    const start = validateIsoDate(period_start, 'period_start');
+    const end = validateIsoDate(period_end, 'period_end');
+    if (end < start) throw createAppError('INVALID_PERIOD', 'period_end deve ser maior ou igual a period_start.', 422);
+    if (!tx) {
+      const run = t => this.getPaymentPlan(scope, { period_start: start, period_end: end }, { tx: t });
+      return typeof this.store.readOnly === 'function' ? this.store.readOnly(run) : this.store.transaction(run);
+    }
+    const [equipe, lotes] = await Promise.all([
+      equipeComSaldoDoLedger(tx, scope),
+      repo.listUnitSettlementBatchesReadOnly(tx, scope, start, end)
+    ]);
+    const nomes = new Map(equipe.map(r => [r.professional_id, r.nome || null]));
+    const saldos = new Map(equipe.map(r => [r.professional_id, cents(r.available_balance_cents ?? 0, 'available_balance_cents')]));
+    const doPeriodo = lotes.filter(b => String(b.period_start).slice(0, 10) === start && String(b.period_end).slice(0, 10) === end);
+    const ids = [...new Set([...equipe.map(r => r.professional_id), ...doPeriodo.map(b => b.professional_id)])];
+    let total = 0n; let quantidade = 0;
+    const bloqueios = [];
+    const linhas = ids.map(pid => {
+      const ativos = doPeriodo.filter(b => b.professional_id === pid && b.status !== 'reversed');
+      const lote = ativos[0] || null;
+      const saldo = saldos.get(pid) ?? 0n;
+      let situacao = 'SEM_LOTE';
+      if (lote) {
+        const net = cents(lote.net_payout_cents, 'net_payout_cents');
+        if (lote.status === 'paid') situacao = 'JA_PAGO';
+        else if (net <= 0n) situacao = 'SEM_VALOR';
+        else if (net > saldo) { situacao = 'ACIMA_DO_SALDO'; bloqueios.push({ profissional_id: pid, code: 'PAYMENT_EXCEEDS_BALANCE' }); }
+        else { situacao = 'PAGAVEL'; total += net; quantidade += 1; }
+      }
+      return {
+        profissional_id: pid,
+        nome: nomes.get(pid) ?? null,
+        saldo_centavos: saldo.toString(),
+        situacao,
+        estornados_no_periodo: doPeriodo.filter(b => b.professional_id === pid && b.status === 'reversed').length,
+        lote: lote ? {
+          id: lote.id, status: lote.status,
+          comissao_centavos: String(lote.pure_commission_cents ?? 0),
+          garantia_centavos: String(lote.min_guarantee_topup_cents ?? 0),
+          bonus_centavos: String(lote.bonus_cents ?? 0),
+          gorjetas_centavos: String(lote.tips_cents ?? 0),
+          indenizacao_centavos: String(lote.indemnity_no_show_cents ?? 0),
+          vales_centavos: String(lote.advances_offset_cents ?? 0),
+          liquido_centavos: String(lote.net_payout_cents ?? 0)
+        } : null
+      };
+    });
+    const historico = lotes.filter(b => ['paid', 'reversed'].includes(b.status)).slice(0, 20).map(b => ({
+      lote_id: b.id, profissional_id: b.professional_id, nome: nomes.get(b.professional_id) ?? null,
+      periodo_inicio: String(b.period_start).slice(0, 10), periodo_fim: String(b.period_end).slice(0, 10),
+      status: b.status, liquido_centavos: String(b.net_payout_cents ?? 0), pago_em: b.paid_at ? new Date(b.paid_at).toISOString() : null
+    }));
+    return {
+      unidade_id: scope.unidade_id, periodo_inicio: start, periodo_fim: end, linhas,
+      lote: { total_centavos: total.toString(), quantidade, bloqueios },
+      historico
+    };
+  }
+
   async getAccountSummary(scope, professionalId, { period_start = null, period_end = null } = {}, { tx } = {}) {
     requireScope(scope);
     if (!professionalId) throw createAppError('PROFESSIONAL_REQUIRED', 'professional_id obrigatório.', 422);

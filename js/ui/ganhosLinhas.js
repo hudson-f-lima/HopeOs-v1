@@ -80,7 +80,7 @@ export function htmlEtapas(g) {
   return `<h3 class="gl-titulo">Pagamento</h3>
     <ol class="gl-etapas" id="ganhosEtapas">${g.etapas.map(e => `<li class="gl-etapa${e.atual ? ' gl-etapa-atual' : ''}" data-etapa="${escapeHtml(e.codigo)}"${e.atual ? ' aria-current="step"' : ''}>
       <span class="gl-etapa-nome">${escapeHtml(e.rotulo)}</span><b>${centsToBRL(e.valorCentavos)}</b>
-      ${e.codigo === 'aberto' ? '<small>saldo a pagar (histórico)</small>' : '<small>pagos e vales deste mês (pelo mês de referência)</small>'}
+      ${e.codigo === 'aberto' ? '<small>saldo a pagar (histórico) · somente leitura; pague em "Pagar a equipe"</small>' : '<small>pagos e vales deste mês (pelo mês de referência)</small>'}
     </li>`).join('')}</ol>`;
 }
 

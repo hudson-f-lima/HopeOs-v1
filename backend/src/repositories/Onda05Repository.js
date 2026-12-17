@@ -846,6 +846,23 @@ async function updateSettlementBatch045(tx, scope, id, patch) {
   return rows[0];
 }
 
+// Plano de pagamento da unidade (PR 6), somente leitura e sem trava: lotes do período exato e histórico de
+// lotes pagos/estornados. Nunca usar para decidir escrita; payBatches relê sob trava.
+async function listUnitSettlementBatchesReadOnly(tx, scope, start, end, limit = 200) {
+  const ordem = b => String(b.paid_at || b.created_at || '');
+  if (tx.state) {
+    return memRows(tx, 'professional_settlement_batches')
+      .filter(b => sameUnitScope(b, scope) && ((dia(b.period_start) === start && dia(b.period_end) === end) || ['paid', 'reversed'].includes(b.status)))
+      .sort((a, b) => (ordem(a) < ordem(b) ? 1 : ordem(a) > ordem(b) ? -1 : String(a.id).localeCompare(String(b.id))))
+      .slice(0, limit)
+      .map(b => ({ ...b }));
+  }
+  const { rows } = await tx.client.query(`${BATCH_SELECT}
+    where b.empresa_id=$1 and b.unidade_id=$2 and ((b.period_start=$3 and b.period_end=$4) or b.status in ('paid','reversed'))
+    order by coalesce(b.paid_at, b.created_at) desc, b.id limit $5`, [scope.empresa_id, scope.unidade_id, start, end, limit]);
+  return rows;
+}
+
 async function listSettlementBatches(tx, scope, professionalId) {
   if (tx.state) {
     return memRows(tx, 'professional_settlement_batches')
@@ -893,6 +910,7 @@ module.exports = {
   listSettlementBatches,
   findSettlementBatchById,
   listSettlementBatchesForPeriod,
+  listUnitSettlementBatchesReadOnly,
   updateSettlementBatch045,
   traduzirErro045,
   dia

@@ -696,7 +696,7 @@ function renderGanhosOnda05(data, mes) {
       </details>
     ` : ''}
     ${advancesHtml ? `<details class="co5-disclosure"><summary>Vales recentes (${escapeHtml(String((data.advances || []).length))})</summary><ul class="co5-list">${advancesHtml}</ul></details>` : ''}
-    ${batchesHtml ? `<details class="co5-disclosure"><summary>Lotes fechados (${escapeHtml(String((data.batches || []).length))})</summary><ul class="co5-list">${batchesHtml}</ul></details>` : ''}
+    ${batchesHtml ? `<details class="co5-disclosure"><summary>Lotes fechados (${escapeHtml(String((data.batches || []).length))}) · pagamento em "Pagar a equipe"</summary><ul class="co5-list">${batchesHtml}</ul></details>` : ''}
   `;
 
   el('o5ValeForm')?.addEventListener('submit', async (ev) => {
