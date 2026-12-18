@@ -184,6 +184,11 @@ test('Memória: colaborador de outra empresa segue recusado no GET', async () =>
 test('Controle: vale e resgate continuam usando as funções ForUpdate e gravando', async () => {
   const store = memoria();
   const { clientAccount, professionalAccount } = servicos(store);
+  store.state.professional_wallet_ledger.push({
+    ...scope, professional_id: PROF1, source_type: 'comando_item', source_id: 'comanda-fixture',
+    gross_cents: '12000', gateway_fee_cents: '0', supply_cost_cents: '0', net_cents: '12000',
+    status: 'posted', tax_classification: 'partner_quota', idempotency_key: 'saldo-ana-antes-do-vale'
+  });
   const lancamentosAntes = store.state.client_wallet_ledger.length;
   const spy = espiar(['getClientForUpdate', 'getOrCreateProfessionalAccountForUpdate']);
   try {

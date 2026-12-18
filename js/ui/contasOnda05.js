@@ -1,6 +1,6 @@
 // Onda 05 (M11 · M14 · M15 · M16) — Controlador modular de UI para Contas Correntes,
 // Resgate FIFO, Delta Crédito/Fiado, Gorjeta Multi-Profissional, Reagendamento 15d/21d e Ganhos M16.
-import { api } from '../api.js';
+import { api, onAuthContextChanged } from '../api.js';
 import { state, stateBus, sessionPode } from '../state.js';
 import { readCents, setMasked, resetMasked, maskAttrs } from '../components/number-mask.js';
 import { escapeHtml, centsToBRL, genIdempotencyKey, showBanner, todayStr, addDays } from '../utils.js';
@@ -25,8 +25,7 @@ let creditLimitViolation = false;
 let quickRebookCtx = null;
 let lastTipProfSignature = '';
 const tipPerProf = new Map();
-let gainsCurrentProfId = null;
-let gainsCurrentMes = null;
+let gainsDrawer = null;
 
 function el(id) {
   return document.getElementById(id);
@@ -608,7 +607,71 @@ export function canManageCollaborator(targetProfId) {
   return true;
 }
 
-function renderGanhosOnda05(data, mes) {
+function chaveSessaoGanhos() {
+  const s = state.session;
+  return JSON.stringify([s?.user_id, s?.empresa_id, s?.empresaId, s?.unit_id, s?.unidade_id]);
+}
+
+function drawerAtivo(ctx) {
+  return gainsDrawer === ctx && ctx.sessao === state.session && ctx.escopo === chaveSessaoGanhos() &&
+    el('mgDrawer')?.open && state.activeTab === 'metas' && (el('ganhosMes')?.value || null) === ctx.mes;
+}
+
+function limparDrawerGanhos() {
+  gainsDrawer = null;
+  gainsSeq++;
+}
+
+function valorVale() {
+  return { valorCentavos: readCents(el('o5ValeValor')), parcelas: Number(el('o5ValeParcelas')?.value || 1) };
+}
+
+function mesmaIntencaoVale(anterior, atual) {
+  return anterior?.valorCentavos === atual.valorCentavos && anterior.parcelas === atual.parcelas;
+}
+
+function rejeicaoDefinitiva(err) {
+  return err.status >= 400 && err.status < 500 && ![408, 425, 429].includes(err.status);
+}
+
+async function enviarNoDrawer(ctx, { form, tipo, path, body, enviando, sucesso, falha, validar = null }) {
+  if (!drawerAtivo(ctx) || ctx.enviando || !form.isConnected) return;
+  ctx.enviando = true;
+  const inputs = [...form.querySelectorAll('input, button')];
+  inputs.forEach(input => { input.disabled = true; });
+  const msg = el(`o5${tipo}Msg`);
+  msg.className = 'co5-status-msg co5-status-neutral';
+  msg.textContent = enviando;
+  try {
+    const res = await api(path, { method: 'POST', body, retryOnAuth: false });
+    if (!drawerAtivo(ctx)) return;
+    validar?.(res);
+    if (tipo === 'Vale') ctx.vale = null;
+    await carregarContaColaborador(ctx, { aposEscrita: true });
+    if (!drawerAtivo(ctx)) return;
+    stateBus.dispatchEvent(new Event('ganhos:conta-atualizada'));
+    const atual = el(`o5${tipo}Msg`);
+    if (atual) {
+      atual.className = 'co5-status-msg co5-status-ok';
+      atual.textContent = sucesso(res);
+    }
+    const detalhe = el(`o5${tipo}Disclosure`);
+    if (detalhe) detalhe.open = true;
+  } catch (err) {
+    if (!drawerAtivo(ctx)) return;
+    if (tipo === 'Vale' && rejeicaoDefinitiva(err)) ctx.vale = null;
+    msg.className = 'co5-status-msg co5-status-err';
+    msg.textContent = err.message || falha;
+  } finally {
+    if (drawerAtivo(ctx)) {
+      ctx.enviando = false;
+      if (form.isConnected) inputs.forEach(input => { input.disabled = false; });
+    }
+  }
+}
+
+function renderGanhosOnda05(data, ctx) {
+  const { mes } = ctx;
   const box = el('ganhosContaOnda05');
   if (!box) return;
   const acc = data.account || {};
@@ -672,6 +735,7 @@ function renderGanhosOnda05(data, mes) {
           <div class="field">
             <label for="o5ValeParcelas">Parcelas para desconto em lote</label>
             <input id="o5ValeParcelas" type="number" min="1" max="12" step="1" value="1" class="input-light" />
+            <p class="co5-note">O lote pode antecipar parcelas para respeitar o saldo disponível.</p>
           </div>
           <button type="submit" id="btnO5LancarVale" class="btn btn-secondary">Confirmar vale</button>
           <p id="o5ValeMsg" class="co5-status-msg hidden" role="status"></p>
@@ -703,105 +767,78 @@ function renderGanhosOnda05(data, mes) {
     ${batchesHtml ? `<details class="co5-disclosure"><summary>Lotes fechados (${escapeHtml(String((data.batches || []).length))}) · pagamento em "Pagar a equipe"</summary><ul class="co5-list">${batchesHtml}</ul></details>` : ''}
   `;
 
-  el('o5ValeForm')?.addEventListener('submit', async (ev) => {
+  const valeForm = el('o5ValeForm');
+  if (valeForm && ctx.vale) {
+    setMasked(el('o5ValeValor'), ctx.vale.valorCentavos, 'cents');
+    el('o5ValeParcelas').value = String(ctx.vale.parcelas);
+    el('o5ValeDisclosure').open = true;
+  }
+  valeForm?.addEventListener('input', () => {
+    if (drawerAtivo(ctx) && !mesmaIntencaoVale(ctx.vale, valorVale())) ctx.vale = null;
+  });
+  valeForm?.addEventListener('submit', ev => {
     ev.preventDefault();
-    const msg = el('o5ValeMsg');
-    const btn = el('btnO5LancarVale');
-    const valorCentavos = readCents(el('o5ValeValor'));
-    const parcelas = Number(el('o5ValeParcelas')?.value || 1);
-    if (!Number.isInteger(valorCentavos) || valorCentavos <= 0) {
+    const form = ev.currentTarget;
+    if (!drawerAtivo(ctx) || ctx.enviando || !form.isConnected || !canManageCollaborator(acc.professional_id)) return;
+    const intencao = valorVale();
+    if (!Number.isSafeInteger(intencao.valorCentavos) || intencao.valorCentavos <= 0) {
+      const msg = el('o5ValeMsg');
       msg.className = 'co5-status-msg co5-status-err';
       msg.textContent = 'Informe um valor de vale maior que zero.';
       return;
     }
-    btn.disabled = true;
-    msg.className = 'co5-status-msg co5-status-neutral';
-    msg.textContent = 'Registrando vale…';
-    try {
-      await api(`/contas/colaborador/${encodeURIComponent(acc.professional_id)}/vales`, {
-        method: 'POST',
-        body: { valorCentavos, parcelas, idempotencyKey: genIdempotencyKey() }
-      });
-      await carregarContaColaborador(gainsCurrentProfId, gainsCurrentMes);
-      stateBus.dispatchEvent(new Event('ganhos:conta-atualizada'));
-      const refreshedMsg = el('o5ValeMsg');
-      if (refreshedMsg) {
-        refreshedMsg.className = 'co5-status-msg co5-status-ok';
-        refreshedMsg.textContent = `Vale de ${centsToBRL(valorCentavos)} registrado em ${parcelas}x.`;
-      }
-      const det = el('o5ValeDisclosure');
-      if (det) det.open = true;
-    } catch (err) {
-      msg.className = 'co5-status-msg co5-status-err';
-      msg.textContent = err.message || 'Erro ao lançar vale.';
-    } finally {
-      if (el('btnO5LancarVale')) el('btnO5LancarVale').disabled = false;
+    if (!mesmaIntencaoVale(ctx.vale, intencao)) {
+      ctx.vale = { ...intencao, idempotencyKey: genIdempotencyKey() };
     }
+    enviarNoDrawer(ctx, {
+      form, tipo: 'Vale', path: `/contas/colaborador/${encodeURIComponent(acc.professional_id)}/vales`,
+      body: ctx.vale, enviando: 'Registrando vale…', falha: 'Erro ao lançar vale.',
+      validar: res => {
+        if (!res?.advance?.id) throw new Error('Não foi possível confirmar o vale. Tente novamente.');
+      },
+      sucesso: () => `Vale de ${centsToBRL(intencao.valorCentavos)} registrado em ${intencao.parcelas}x.`
+    });
   });
 
-  el('o5LoteForm')?.addEventListener('submit', async (ev) => {
+  el('o5LoteForm')?.addEventListener('submit', ev => {
     ev.preventDefault();
-    if (!podeFechar || !ev.currentTarget.isConnected || !canManageCollaborator(acc.professional_id)) return;
-    const msg = el('o5LoteMsg');
-    const btn = el('btnO5GerarLote');
-    const periodoInicio = el('o5LoteInicio')?.value;
-    const periodoFim = el('o5LoteFim')?.value;
-    const nfseReferencia = el('o5LoteNfse')?.value?.trim() || null;
-    btn.disabled = true;
-    msg.className = 'co5-status-msg co5-status-neutral';
-    msg.textContent = 'Calculando lote e garantia mínima…';
-    try {
-      const res = await api(`/contas/colaborador/${encodeURIComponent(acc.professional_id)}/fechamentos`, {
-        method: 'POST',
-        body: { periodoInicio, periodoFim, nfseReferencia, idempotencyKey: genIdempotencyKey() }
-      });
-      await carregarContaColaborador(gainsCurrentProfId, gainsCurrentMes);
-      stateBus.dispatchEvent(new Event('ganhos:conta-atualizada'));
-      const b = res.batch || {};
-      const refreshedMsg = el('o5LoteMsg');
-      if (refreshedMsg) {
-        refreshedMsg.className = 'co5-status-msg co5-status-ok';
-        refreshedMsg.textContent = `Lote ${b.status || 'ok'} · Líquido ${moedaM16(b.net_payout_cents || 0)} · Comp. garantia ${moedaM16(b.min_guarantee_topup_cents || 0)}.`;
+    if (!podeFechar || !canManageCollaborator(acc.professional_id)) return;
+    enviarNoDrawer(ctx, {
+      form: ev.currentTarget, tipo: 'Lote', path: `/contas/colaborador/${encodeURIComponent(acc.professional_id)}/fechamentos`,
+      body: {
+        periodoInicio: el('o5LoteInicio')?.value, periodoFim: el('o5LoteFim')?.value,
+        nfseReferencia: el('o5LoteNfse')?.value?.trim() || null, idempotencyKey: genIdempotencyKey()
+      },
+      enviando: 'Calculando lote e garantia mínima…', falha: 'Erro ao gerar lote.',
+      sucesso: res => {
+        const b = res?.batch || {};
+        return `Lote ${b.status || 'ok'} · Líquido ${moedaM16(b.net_payout_cents || 0)} · Comp. garantia ${moedaM16(b.min_guarantee_topup_cents || 0)}.`;
       }
-      const det = el('o5LoteDisclosure');
-      if (det) det.open = true;
-    } catch (err) {
-      msg.className = 'co5-status-msg co5-status-err';
-      msg.textContent = err.message || 'Erro ao gerar lote.';
-    } finally {
-      if (el('btnO5GerarLote')) el('btnO5GerarLote').disabled = false;
-    }
+    });
   });
 }
 
-async function carregarContaColaborador(profId, mes) {
-  const sessao = state.session;
-  const contexto = JSON.stringify([sessao?.unit_id,sessao?.unidade_id]);
+async function carregarContaColaborador(ctx, { aposEscrita = false } = {}) {
+  if (!drawerAtivo(ctx) || (ctx.enviando && !aposEscrita)) return;
+  const { profId, mes } = ctx;
   const seq = ++gainsSeq;
   const box = el('ganhosContaOnda05');
   if (!box) return;
-  el('mgLote')?.classList.add('hidden');
-  if (!sessionPode('ganhos:ver')) {
-    box.classList.add('hidden');
-    box.innerHTML = '';
-    return;
-  }
   const canChoose = sessionPode('ganhos:ver', true);
-  if (canChoose && !profId) {
+  el('mgLote')?.classList.add('hidden');
+  if (!sessionPode('ganhos:ver') || (canChoose && !profId)) {
     box.classList.add('hidden');
     box.innerHTML = '';
     return;
   }
-  gainsCurrentProfId = profId || null;
-  gainsCurrentMes = mes || null;
+  const atual = () => seq === gainsSeq && drawerAtivo(ctx) && (!ctx.enviando || aposEscrita);
   const { inicio, fim } = monthBounds(mes);
   const pathTarget = canChoose ? encodeURIComponent(profId) : 'eu';
   try {
     const data = await api(`/contas/colaborador/${pathTarget}?inicio=${encodeURIComponent(inicio)}&fim=${encodeURIComponent(fim)}`);
-    if (seq !== gainsSeq || sessao !== state.session || contexto !== JSON.stringify([state.session?.unit_id,state.session?.unidade_id])) return;
-    renderGanhosOnda05(data, mes);
+    if (atual()) renderGanhosOnda05(data, ctx);
   } catch (err) {
-    if (seq !== gainsSeq || sessao !== state.session || contexto !== JSON.stringify([state.session?.unit_id,state.session?.unidade_id])) return;
+    if (!atual()) return;
     box.classList.remove('hidden');
     box.innerHTML = `<p class="co5-status-msg co5-status-err">${escapeHtml(err.message || 'Erro ao carregar conta corrente.')}</p>`;
   }
@@ -819,9 +856,19 @@ export function initContasOnda05() {
   el('btnReagendar15d')?.addEventListener('click', () => agendarManutencaoRapida(15));
   el('btnReagendar21d')?.addEventListener('click', () => agendarManutencaoRapida(21));
 
+  onAuthContextChanged(limparDrawerGanhos);
+  el('mgDrawer')?.addEventListener('close', () => {
+    if (!el('mgDrawer')?.open) limparDrawerGanhos();
+  });
   stateBus.addEventListener('ganhos:profissional-carregado', (ev) => {
-    const detail = ev.detail || {};
-    carregarContaColaborador(detail.profissionalId || null, detail.mes || null);
+    const { profissionalId: profId = null, mes = null, novoDrawer = false } = ev.detail || {};
+    const escopo = chaveSessaoGanhos();
+    if (novoDrawer || gainsDrawer?.profId !== profId || gainsDrawer?.mes !== mes ||
+        gainsDrawer?.sessao !== state.session || gainsDrawer?.escopo !== escopo) {
+      // A identidade deste objeto distingue inclusive abrir, fechar e reabrir o mesmo profissional.
+      gainsDrawer = { profId, mes, sessao: state.session, escopo, vale: null, enviando: false };
+    }
+    carregarContaColaborador(gainsDrawer);
   });
 
   stateBus.addEventListener('checkout:draft-open', () => {
