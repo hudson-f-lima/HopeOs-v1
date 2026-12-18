@@ -320,6 +320,9 @@ function validateUpdateServicoPayload(payload = {}) {
 }
 
 function camposProfissional032(payload, out) {
+  if (hasOwn(payload, 'comissaoPct') || hasOwn(payload, 'comissao_pct')) {
+    throw createAppError('VALIDATION_ERROR', 'Defina o percentual de comissão no serviço, no cargo ou na regra de comissão.', 422);
+  }
   optionalTrimmed(payload, ['apelido'], 'apelido', out, { max: 40, field: 'apelido' });
   optionalCorHex(payload, ['corAgenda', 'cor_agenda'], 'cor_agenda', out);
   optionalTrimmed(payload, ['bio'], 'bio', out, { max: 280, field: 'bio' });

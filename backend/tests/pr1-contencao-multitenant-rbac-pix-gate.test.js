@@ -27,9 +27,14 @@ const PT = randomUUID();
 const AG_A = randomUUID();
 const AG_B = randomUUID();
 const AGENDA_VENDA_B = randomUUID();
+const AG_ABERTA = randomUUID();
+const SERV = randomUUID();
+const CARGO = randomUUID();
+const VENDAS_LEGADAS = [randomUUID(), randomUUID()];
 const CA = randomUUID();
 const CB = randomUUID();
 const CLIENTE = randomUUID();
+const CLIENTE_CHECKOUT = randomUUID();
 const VAZIA = randomUUID();
 const MISTA = randomUUID();
 const PLANO = randomUUID();
@@ -41,7 +46,7 @@ const DIA = '2026-07-22';
 const unidades = [[A,E],[B,E],[U,ES]].map(([id, empresa_id]) => ({ id, empresa_id, ativo: true }));
 const empresas = [E, ES].map(id => ({ id, ativo: true }));
 const profissionais = [[PA,E],[PB,E],[PS,ES],[PT,ES]].map(([id, empresa_id]) => ({
-  id, empresa_id, ativo: true, nome: 'Profissional',
+  id, empresa_id, ativo: true, nome: 'Profissional', modelo_comissao: 'bruto_salao', horario: {}, overrides: {},
   ...(id === PA ? { chave_pix: 'repasse@example.test', email: 'interna@example.test' } : {})
 }));
 const perfis = {
@@ -77,21 +82,34 @@ before(async () => {
   }));
   db = installMemoryBackend({
     empresas, unidades, profissionais,
-    clientes: [{ id: CLIENTE, empresa_id: E, nome: 'Cadastro global', ativo: true }],
+    cargos: [{ id: CARGO, empresa_id: E, nome: 'Cargo de teste', comissao_pct: 70, ativo: true }],
+    servicos: [{ id: SERV, empresa_id: E, nome: 'Corte', valor_centavos: 6000, duracao_min: 30, comissao_pct: 40, ativo: true }],
+    profissional_servicos: [{ empresa_id: E, profissional_id: PA, servico_id: SERV }],
+    formas_pagamento: [{ empresa_id: E, code: 'pix', label: 'Pix', taxa_pct: 0, taxa_fixa_centavos: 0, dias_recebimento: 0, ativo: true }],
+    clientes: [CLIENTE, CLIENTE_CHECKOUT].map(id => ({ id, empresa_id: E, nome: 'Cadastro global', ativo: true })),
     agendamentos: [
       agenda(AG_A, A, null, 'concluido'),
       agenda(AG_B, B, CLIENTE, 'agendado'),
-      agenda(AGENDA_VENDA_B, B, CLIENTE, 'concluido')
+      agenda(AGENDA_VENDA_B, B, CLIENTE, 'concluido'),
+      { ...agenda(AG_ABERTA, A, CLIENTE_CHECKOUT, 'em_atendimento'), servico_id: SERV, duracao_min: 30 }
     ],
     comandos: [
       sale(CA, { agendamentoId: AG_A }),
       sale(CB, { agendamentoId: AGENDA_VENDA_B }, CLIENTE),
       sale(MISTA, { agendamentoIds: [AG_A, AGENDA_VENDA_B] }),
-      sale(VAZIA, {})
+      sale(VAZIA, {}),
+      ...VENDAS_LEGADAS.map(id => ({ ...sale(id, {}), empresa_id: ES, produtos_liquidos_centavos: 1000 }))
     ],
-    comando_itens: [{ id: ITEM_A, comando_id: CA, empresa_id: E, tipo: 'servico', profissional_id: PA,
-      quantidade: 1, valor_liquido_centavos: 1000, comissao_centavos: 500, receita_empresa_centavos: 500 }],
-    comando_pagamentos: [{ id: randomUUID(), empresa_id: E, comando_id: CA, forma_code: 'pix', valor_centavos: 1000 }],
+    comando_itens: [
+      { id: ITEM_A, comando_id: CA, empresa_id: E, tipo: 'servico', profissional_id: PA,
+        quantidade: 1, valor_liquido_centavos: 1000, comissao_centavos: 500, receita_empresa_centavos: 500 },
+      ...VENDAS_LEGADAS.map(comando_id => ({ id: randomUUID(), comando_id, empresa_id: ES, tipo: 'produto',
+        quantidade: 1, valor_liquido_centavos: 1000, comissao_centavos: 0, receita_empresa_centavos: 1000 }))
+    ],
+    comando_pagamentos: [
+      { id: randomUUID(), empresa_id: E, comando_id: CA, forma_code: 'pix', valor_centavos: 1000 },
+      ...VENDAS_LEGADAS.map(comando_id => ({ id: randomUUID(), comando_id, empresa_id: ES, forma_code: 'pix', valor_centavos: 1000 }))
+    ],
     assinatura_planos: [{ id: PLANO, empresa_id: ES, periodicidade: 'mensal', comissao_regra: 'rateio', comissao_percentual: 50 }],
     assinaturas: [{ id: ASSINATURA, empresa_id: ES, plano_id: PLANO, cliente_id: randomUUID(), inicio: '2026-06-01', status: 'ativa' }],
     assinatura_cobrancas: [{ id: randomUUID(), empresa_id: ES, assinatura_id: ASSINATURA, ciclo_inicio: '2026-06-01',
@@ -123,9 +141,9 @@ before(async () => {
 });
 after(async () => { if (server) await new Promise(resolve => server.close(resolve)); });
 
-async function req(path, actor, method = 'GET', body) {
+async function req(path, actor, method = 'GET', body, headers = {}) {
   const r = await fetch(base + path, {
-    method, headers: { authorization: 'Bearer h.' + actor + '.s', 'content-type': 'application/json' },
+    method, headers: { authorization: 'Bearer h.' + actor + '.s', 'content-type': 'application/json', ...headers },
     body: body ? JSON.stringify(body) : undefined
   });
   return { status: r.status, json: await r.json() };
@@ -151,6 +169,45 @@ test('BUG-03 estorno de outra unidade e origem indeterminada são recusados ante
   assert.equal(compensacao.net_cents, '-500');
 });
 
+test('RT-01 checkout sem sinal respeita a unidade autorizada e selecionada antes de escrever', async () => {
+  const fechar = (actor, unidade) => req('/checkout/close', actor, 'POST', {
+    clienteId: CLIENTE_CHECKOUT, agendamentoId: AG_ABERTA, idempotencyKey: randomUUID(),
+    itens: [{ tipo: 'servico', servicoId: SERV, profissionalId: PA }],
+    payments: [{ formaCode: 'pix', valorCentavos: 6000 }]
+  }, { 'X-Unidade-Id': unidade });
+  const estado = () => structuredClone([
+    db.comandos, db.comando_itens, db.comando_pagamentos, db.agendamentos,
+    db.agendamento_eventos, db.caixa_movimentos, store.state
+  ]);
+  const antes = estado();
+  for (const actor of ['filialB', 'admin']) {
+    const r = await fechar(actor, B);
+    assert.equal(r.status, 403);
+    assert.equal(r.json.error.code, 'UNIT_NOT_AUTHORIZED');
+    assert.deepEqual(estado(), antes);
+  }
+  const autorizado = await fechar('filialA', A);
+  assert.equal(autorizado.status, 201, JSON.stringify(autorizado.json));
+  assert.equal(db.agendamentos.find(a => a.id === AG_ABERTA).status, 'concluido');
+  assert.ok(store.state.professional_wallet_ledger.some(r => r.unidade_id === A && r.net_cents === '2400'));
+});
+
+test('RT-02 estorno de produto legado sem origem segue na única unidade ativa com e sem Onda05', async () => {
+  const onda05 = app.locals.onda05;
+  try {
+    for (const [index, id] of VENDAS_LEGADAS.entries()) {
+      if (index === 1) delete app.locals.onda05;
+      const r = await req('/comandas/' + id + '/estorno', 'gestor', 'POST', {
+        tipo: 'total', idempotencyKey: randomUUID(), motivoCodigo: 'outro', motivo: 'Controle sintético do escopo'
+      });
+      assert.equal(r.status, 201, JSON.stringify(r.json));
+      assert.ok(db.comanda_estornos.some(e => e.comando_id === id));
+    }
+  } finally {
+    app.locals.onda05 = onda05;
+  }
+});
+
 test('BUG-17 editor altera nome e preserva Pix e e-mail. Escrita sensível e máscara são recusadas', async () => {
   const p = '/profissionais/' + PA;
   const editar = (actor, campos) => req(p, actor, 'PATCH', campos);
@@ -165,6 +222,30 @@ test('BUG-17 editor altera nome e preserva Pix e e-mail. Escrita sensível e má
   assert.equal(original.chave_pix, 'repasse@example.test');
   assert.equal(original.email, 'interna@example.test');
   assert.equal((await editar('admin', { chavePix: 'alterado@example.test' })).status, 200);
+});
+
+test('BUG-17 RBAC cobre comissão, cargo e criação com campos sensíveis', async () => {
+  const patch = '/profissionais/' + PA;
+  const antes = structuredClone(db.profissionais);
+  for (const campo of [{ comissao_pct: 70 }, { comissaoPct: 70 }, { cargo_id: CARGO }, { cargoId: CARGO }]) {
+    const r = await req(patch, 'editor', 'PATCH', campo);
+    assert.equal(r.status, 403);
+    assert.equal(r.json.error.code, 'PROFESSIONAL_SENSITIVE_FIELDS_FORBIDDEN');
+  }
+  for (const campo of [
+    { chave_pix: 'nova@example.test' }, { cpfCnpj: '52998224725' },
+    { modelo_comissao: 'dividido' }, { comissaoPct: 70 }, { cargo_id: CARGO }
+  ]) {
+    const r = await req('/profissionais', 'editor', 'POST', { nome: 'Cadastro de teste', ...campo });
+    assert.equal(r.status, 403);
+    assert.equal(r.json.error.code, 'PROFESSIONAL_SENSITIVE_FIELDS_FORBIDDEN');
+  }
+  assert.deepEqual(db.profissionais, antes);
+  const cadastro = await req('/profissionais', 'editor', 'POST', { nome: 'Cadastro sem dados financeiros' });
+  assert.equal(cadastro.status, 201);
+  assert.equal(cadastro.json.data.modelo_comissao, 'bruto_salao');
+  assert.equal((await req(patch, 'admin', 'PATCH', { cargoId: CARGO, modeloComissao: 'dividido' })).status, 200);
+  assert.equal((await req(patch, 'admin', 'PATCH', { comissaoPct: 70 })).status, 422);
 });
 
 test('BUG-16 Ficha preserva cadastro global e limita visitas e totais à unidade', async () => {

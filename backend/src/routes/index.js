@@ -213,7 +213,7 @@ const clientesVisiveis = (req, lista) => (pode(req.auth, 'clientes:contato') ? l
 
 // Q7 / S0.2: CPF/Pix integrais somente para financeiro autorizado ou titular.
 // Colegas sem financeiro recebem máscara; demais dados internos continuam restritos.
-const { projetarProfissional, CAMPOS_EDICAO_FINANCEIRA } = require('../security/profissionalPii');
+const { projetarProfissional, assertEscritaFinanceiraProfissional } = require('../security/profissionalPii');
 function profissionaisVisiveis(req, lista) {
   return (lista || [])
     .slice()
@@ -382,6 +382,7 @@ router.get('/profissionais', authorize('cadastros:ver'), async (req, res, next) 
 router.post('/profissionais', authorize('catalogo:editar'), async (req, res, next) => {
   try {
     const repo = new SupabaseRepository(req.auth.empresa_id);
+    assertEscritaFinanceiraProfissional(req);
     const payload = validateCreateProfissionalPayload(req.body);
     await assertRefsDaEmpresa(repo, payload);
     const criado = await repo.insertScoped('profissionais', payload);
@@ -395,10 +396,8 @@ router.patch('/profissionais/:id', authorize('catalogo:editar'), async (req, res
     const id = validateUUID(req.params.id, 'id');
     await requireScopedEntity(repo, 'profissionais', id, 'Profissional', 'PROFESSIONAL_NOT_FOUND');
     assertNaoProprioDinheiro(req, [id]);
+    assertEscritaFinanceiraProfissional(req);
     const payload = validateUpdateProfissionalPayload(req.body);
-    if (!pode(req.auth, 'painel:financeiro') && Object.keys(payload).some(k => CAMPOS_EDICAO_FINANCEIRA.has(k))) {
-      throw createAppError('PROFESSIONAL_SENSITIVE_FIELDS_FORBIDDEN', 'A edição desses campos exige acesso financeiro.', 403);
-    }
     await assertRefsDaEmpresa(repo, payload);
     const atualizado = await repo.updateScoped('profissionais', id, payload);
     res.json({ ok: true, data: projetarProfissional(req, atualizado) });
@@ -1243,6 +1242,7 @@ async function validarVinculoAgendamento(req, repo) {
   for (const agendamentoId of ids) {
     const ag = await repo.getByIdScoped('agendamentos', agendamentoId);
     if (!ag) throw createAppError('AGENDAMENTO_NOT_FOUND', `Agendamento não encontrado: ${agendamentoId}`, 404, { id: agendamentoId });
+    assertUnidadeDoAgendamento(req.auth, ag);
     assertOwn(req, ag.profissional_id);
     if (ag.deposit_status === 'pending') {
       throw createAppError('CHECKOUT_SINAL_PENDENTE', 'O sinal da reserva aguarda liquidação.', 409);
@@ -1345,6 +1345,7 @@ async function reconciliarUmAgendamento(req, repo, autoria, agendamentoId, clien
   try {
     const atual = await repo.getByIdScoped('agendamentos', agendamentoId);
     if (!atual) return { agendamentoConcluido: null, vinculoAgenda: { aplicado: false, motivo: 'AGENDAMENTO_NOT_FOUND' } };
+    assertUnidadeDoAgendamento(req.auth, atual);
     assertOwn(req, atual.profissional_id);
     if (clienteEsperado !== (atual.cliente_id ?? null)) return { agendamentoConcluido: null, vinculoAgenda: { aplicado: false, motivo: 'AGENDAMENTO_CLIENTE_ALTERADO' } };
     const anterior = atual.status;
@@ -1690,10 +1691,20 @@ router.post('/comandas/:id/estorno', authorize('comanda:estornar'), async (req, 
         throw createAppError('COMANDA_NOT_FOUND', 'Comanda não encontrada.', 404);
       }
       const origemComprovada = recibo || ledger.length || (vinculadas.length && vinculadas.every(Boolean));
-      if (!origemComprovada || unidadesOrigem.length !== 1) {
+      let unidadeOrigem = origemComprovada && unidadesOrigem.length === 1 ? unidadesOrigem[0] : null;
+      if (!unidadeOrigem && unidadesOrigem.length < 2) {
+        const unidadesAtivas = (await repo.list('unidades', { empresa_id: repo.empresaId })).filter(u => u.ativo !== false);
+        if (unidadesAtivas.length === 1 && unidadesOrigem.every(id => id === unidadesAtivas[0].id)) {
+          unidadeOrigem = unidadesAtivas[0].id;
+        }
+      }
+      if (!unidadeOrigem) {
         throw createAppError('COMANDA_UNIDADE_INDETERMINADA', 'Confira a unidade de origem antes de estornar a comanda.', 409);
       }
-      escopoLedger = { empresa_id: repo.empresaId, unidade_id: unidadesOrigem[0] };
+      if (!podeUnidadeDoAgendamento(req.auth, { unidade_id: unidadeOrigem })) {
+        throw createAppError('COMANDA_NOT_FOUND', 'Comanda não encontrada.', 404);
+      }
+      escopoLedger = { empresa_id: repo.empresaId, unidade_id: unidadeOrigem };
       return repo.estornarComanda(id, { ...pedido, data }, autoria.actorId, { transactionClient: tx?.client });
     };
     const resultado = !onda05 ? await estornar(null) : await fecharComLedger(onda05.store, {
