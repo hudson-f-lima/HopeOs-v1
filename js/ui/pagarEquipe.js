@@ -3,7 +3,7 @@
 // (POST /contas/equipe/:id/pagamentos, POST /contas/equipe/pagamentos, POST /contas/equipe/lotes/:id/estorno).
 // Nada de soma ou cálculo de saldo aqui. Chave de idempotência determinística por intenção (lote(s) + valor):
 // repetir o toque ou perder a resposta reaproveita a mesma chave e o servidor devolve o replay.
-import { api, onAuthContextChanged } from '../api.js';
+import { api, onAuthContextChanged, StaleContextError } from '../api.js';
 import { state, stateBus, sessionPode } from '../state.js';
 import { escapeHtml, todayStr, addDays, startOfWeek } from '../utils.js';
 import { createHopeDateCalendar } from './components/dateCalendar.js';
@@ -85,13 +85,13 @@ export function htmlExcecoes(excecoes) {
   }).join('') + '</ul>';
 }
 
-export function htmlPagaveis(pagaveis) {
+export function htmlPagaveis(pagaveis, liberado = true) {
   if (!pagaveis.length) return '<p class="pe-vazio">Ninguém com valor a pagar nesta semana.</p>';
   return '<ul class="pe-lista">' + pagaveis.map(l =>
     `<li class="pe-linha" data-pe-prof="${escapeHtml(l.profissional_id)}">`
     + `<span class="pe-pessoa"><b>${escapeHtml(nomeDe(l))}</b><small>${composicao(l.lote)}</small></span>`
     + `<b class="pe-valor">${brl(l.lote.liquido_centavos)}</b>`
-    + `<button type="button" class="btn btn-secondary pe-acao" data-pe-pagar="${escapeHtml(l.profissional_id)}" aria-label="Pagar ${escapeHtml(nomeDe(l))}: ${brl(l.lote.liquido_centavos)}">Pagar</button>`
+    + (!liberado ? '' : `<button type="button" class="btn btn-secondary pe-acao" data-pe-pagar="${escapeHtml(l.profissional_id)}" aria-label="Pagar ${escapeHtml(nomeDe(l))}: ${brl(l.lote.liquido_centavos)}">Pagar</button>`)
     + '</li>').join('') + '</ul>';
 }
 
@@ -99,21 +99,31 @@ export function htmlLote(dados) {
   const lote = dados && dados.lote;
   if (!lote || !lote.quantidade) return '';
   const bloqueado = lote.bloqueios.length > 0;
+  if (dados.liberado === false) {
+    return `<div class="pe-lote"><span class="pe-lote-total"><small>Total da equipe · ${escapeHtml(String(lote.quantidade))} ${lote.quantidade === 1 ? 'pessoa' : 'pessoas'}</small><b class="pe-valor">${brl(lote.total_centavos)}</b></span></div>`;
+  }
   return `<div class="pe-lote"><span class="pe-lote-total"><small>Total da equipe · ${escapeHtml(String(lote.quantidade))} ${lote.quantidade === 1 ? 'pessoa' : 'pessoas'}</small><b class="pe-valor">${brl(lote.total_centavos)}</b></span>`
     + `<button type="button" class="btn btn-primary pe-acao" id="pePagarLote"${bloqueado ? ' disabled aria-describedby="peLoteBloqueio"' : ''}>Pagar equipe</button></div>`
     + (bloqueado ? '<p class="pe-aviso" id="peLoteBloqueio">Pagamento em lote bloqueado: resolva as exceções (divergência ou próprio dinheiro) ou pague uma pessoa por vez.</p>' : '');
 }
 
-export function htmlHistorico(historico) {
+export function htmlHistorico(historico, liberado = true) {
   if (!historico || !historico.length) return '<p class="pe-vazio">Nenhum lote pago nesta unidade.</p>';
   return '<ul class="pe-lista">' + historico.map(h => {
     const estornado = h.status === 'reversed';
     return `<li class="pe-linha" data-pe-lote="${escapeHtml(h.lote_id)}" data-pe-status="${escapeHtml(h.status)}">`
       + `<span class="pe-pessoa"><b>${escapeHtml(h.nome || 'Profissional')}</b><small>${escapeHtml(dataBr(h.periodo_inicio))}–${escapeHtml(dataBr(h.periodo_fim))} · <span class="pe-status">${estornado ? 'Estornado' : 'Pago'}</span></small></span>`
       + `<b class="pe-valor">${brl(h.liquido_centavos)}</b>`
-      + (estornado ? '' : `<button type="button" class="btn btn-secondary pe-acao" data-pe-estornar="${escapeHtml(h.lote_id)}" aria-label="Estornar pagamento de ${escapeHtml(h.nome || 'Profissional')}">Estornar</button>`)
+      + (estornado || !liberado ? '' : `<button type="button" class="btn btn-secondary pe-acao" data-pe-estornar="${escapeHtml(h.lote_id)}" aria-label="Estornar pagamento de ${escapeHtml(h.nome || 'Profissional')}">Estornar</button>`)
       + '</li>';
   }).join('') + '</ul>';
+}
+
+// Trava do servidor (EQUIPE_PAGAMENTOS_LIBERADOS): sem liberação a tela só confere valores, sem pagar nem estornar.
+export function htmlTrava(liberado) {
+  return liberado === false
+    ? '<p class="pe-aviso pe-trava" id="peTrava" role="note">Pagamentos ainda não liberados nesta instalação. Confira os valores; o proprietário libera pagar e estornar na virada.</p>'
+    : '';
 }
 
 function render() {
@@ -121,10 +131,10 @@ function render() {
   const { pagaveis, excecoes } = separar(plano);
   el('peUnidade').textContent = `Unidade: ${plano.unidade_nome || plano.unidade_id}`;
   el('pePeriodoResumo').textContent = `Semana ${dataBr(plano.periodo_inicio)} a ${dataBr(plano.periodo_fim)} · trocar`;
-  el('peExcecoes').innerHTML = htmlExcecoes(excecoes);
-  el('peLista').innerHTML = htmlPagaveis(pagaveis);
+  el('peExcecoes').innerHTML = htmlTrava(plano.liberado) + htmlExcecoes(excecoes);
+  el('peLista').innerHTML = htmlPagaveis(pagaveis, plano.liberado !== false);
   el('peAcaoLote').innerHTML = htmlLote(plano);
-  el('peHistoricoLista').innerHTML = htmlHistorico(plano.historico);
+  el('peHistoricoLista').innerHTML = htmlHistorico(plano.historico, plano.liberado !== false);
 }
 
 function status(texto, tipo = 'neutro') {
@@ -208,8 +218,14 @@ function abrirConfirmacao(nova) {
   el('peConfirmar').showModal();
 }
 
+// Contexto da escrita: se sessão, empresa ou unidade mudarem durante o POST, a resposta é descartada sem
+// feedback nem revalidação (a próxima leitura do novo contexto é a verdade; a chave evita duplicar).
+const contextoAtual = () => JSON.stringify([state.session?.user_id, state.session?.empresa_id ?? state.session?.empresaId,
+  state.session?.unidade_id ?? state.session?.unit_id]);
+
 async function confirmar() {
   if (enviando || !intencao || !plano) return;
+  if (plano.liberado === false && intencao.tipo !== 'fechar') { el('peConfErro').textContent = 'Pagamentos ainda não liberados nesta instalação.'; return; }
   if (isOfflineCheckoutBlocked()) { el('peConfErro').textContent = 'Sem conexão: pagamento e estorno não são enviados offline.'; return; }
   const i = intencao;
   let caminho; let body; let sucesso;
@@ -238,17 +254,21 @@ async function confirmar() {
     sucesso = ['Semana de', nomeDe(l), 'fechada. Confira o valor e pague.'].join(' ');
   }
   enviando = true;
+  const contexto = contextoAtual(); const sessao = state.session;
+  const mudou = () => sessao !== state.session || contexto !== contextoAtual();
   const ok = el('peConfOk');
   ok.disabled = true; ok.setAttribute('aria-busy', 'true');
   el('peConfErro').textContent = '';
   try {
     await api(caminho, { method: 'POST', body });
+    if (mudou()) return;
     el('peConfirmar').close();
     status(sucesso, 'ok');
     stateBus.dispatchEvent(new Event('ganhos:conta-atualizada'));
     await carregarPlano();
   } catch (e) {
     // Plano mudou ou recusa dura: mostra a mensagem do servidor, mantém período e tela, e revalida a lista.
+    if (e instanceof StaleContextError || e?.name === 'StaleContextError' || mudou()) return;
     el('peConfErro').textContent = e.message || 'Não foi possível concluir.';
     if (e.status === 409 || e.status === 422 || e.status === 404) carregarPlano();
     if (e.code === 'PAYMENT_PLAN_CHANGED' || e.status === 403) ok.disabled = true;
@@ -264,10 +284,10 @@ export function initPagarEquipe() {
   el('pagarEquipe').addEventListener('click', e => {
     if (e.target.closest('[data-pe-sair]')) { fecharTela(); botao.focus(); return; }
     const pagar = e.target.closest('[data-pe-pagar]');
-    if (pagar) { const l = linhaDe(pagar.dataset.pePagar); if (l && l.situacao === 'PAGAVEL' && !l.proprio_bloqueado) abrirConfirmacao({ tipo: 'pessoa', linha: l }); return; }
-    if (e.target.closest('#pePagarLote')) { const { pagaveis } = separar(plano); if (pagaveis.length && !plano.lote.bloqueios.length) abrirConfirmacao({ tipo: 'equipe', linhas: pagaveis }); return; }
+    if (pagar) { const l = linhaDe(pagar.dataset.pePagar); if (plano?.liberado !== false && l && l.situacao === 'PAGAVEL' && !l.proprio_bloqueado) abrirConfirmacao({ tipo: 'pessoa', linha: l }); return; }
+    if (e.target.closest('#pePagarLote')) { const { pagaveis } = separar(plano); if (pagaveis.length && plano.liberado !== false && !plano.lote.bloqueios.length) abrirConfirmacao({ tipo: 'equipe', linhas: pagaveis }); return; }
     const estornar = e.target.closest('[data-pe-estornar]');
-    if (estornar) { const h = plano?.historico.find(x => x.lote_id === estornar.dataset.peEstornar); if (h && h.status === 'paid') abrirConfirmacao({ tipo: 'estorno', item: h }); return; }
+    if (estornar) { const h = plano?.historico.find(x => x.lote_id === estornar.dataset.peEstornar); if (h && h.status === 'paid' && plano.liberado !== false) abrirConfirmacao({ tipo: 'estorno', item: h }); return; }
     const fechar = e.target.closest('[data-pe-fechar-semana]');
     if (fechar) { const l = linhaDe(fechar.dataset.peFecharSemana); if (l) abrirConfirmacao({ tipo: 'fechar', linha: l }); }
   });

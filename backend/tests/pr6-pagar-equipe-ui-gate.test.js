@@ -13,6 +13,8 @@ const { join, resolve } = require('node:path');
 
 process.env.SUPABASE_URL = process.env.SUPABASE_URL || 'https://example.invalid';
 process.env.SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || 'fixture-local';
+// Trava operacional ligada no preparo (auditoria #210); o controle negativo desliga e religa no PR 6.
+process.env.EQUIPE_PAGAMENTOS_LIBERADOS = 'true';
 
 const { app } = require('../src/app');
 const { createMemoryIdentityStore, setIdentityStore } = require('../src/auth/identityStore');
@@ -318,4 +320,69 @@ test('PR6-07 POST legado continua 410 para a gestão (fluxo D-137 é o único de
   const r = await req('/api/comissoes/pagamentos', { actor: 'admin', method: 'POST', body: { profissionalId: BRUNO, tipo: 'pagamento', valorCentavos: 100 } });
   assert.equal(r.status, 410);
   assert.equal(r.json.error.code, 'LEGACY_PAYMENT_GONE');
+});
+
+test('PR6-08 trava EQUIPE_PAGAMENTOS_LIBERADOS: desligada recusa pagar/estornar (409) sem gravar; ligada volta a operar', async () => {
+  const antes = { ledger: flowStore.state.professional_wallet_ledger.length, caixa: caixa().length,
+    lotes: JSON.stringify(flowStore.state.professional_settlement_batches.map(b => [b.id, b.status])) };
+  const p = await plano();
+  assert.equal(p.liberado, true);
+  const bruno = linha(p, BRUNO);
+  assert.equal(bruno.situacao, 'PAGAVEL');
+  const pagoAna = p.historico.find(h => h.profissional_id === ANA && h.status === 'paid');
+  assert.ok(pagoAna);
+  const keyBruno = chavePagamento([bruno.lote.id], bruno.lote.liquido_centavos);
+  const estorno = { motivo: 'Teste da trava', idempotencyKey: `pe-estorno:${pagoAna.lote_id}` };
+  process.env.EQUIPE_PAGAMENTOS_LIBERADOS = 'false';
+  try {
+    const travado = await plano();
+    assert.equal(travado.liberado, false, 'GET informa a trava para a tela');
+    assert.equal(linha(travado, BRUNO).situacao, 'PAGAVEL', 'a leitura continua disponível para conferência');
+    for (const r of [
+      await pagar(BRUNO, Number(bruno.lote.liquido_centavos), keyBruno),
+      await pagarEquipe(Number(travado.lote.total_centavos), chavePagamento([bruno.lote.id], travado.lote.total_centavos)),
+      await req(`/api/contas/equipe/lotes/${pagoAna.lote_id}/estorno`, { actor: 'admin', method: 'POST', body: estorno })
+    ]) {
+      assert.equal(r.status, 409, JSON.stringify(r.json));
+      assert.equal(r.json.error.code, 'PAGAMENTOS_NAO_LIBERADOS');
+    }
+    // Autorização vem antes da trava: profissional comum e próprio dinheiro continuam 403.
+    assert.equal((await pagar(BRUNO, 4000, keyBruno, 'prof1')).status, 403);
+    const proprio = await pagar(ANA, 7000, 'pe-trava-proprio', 'gestorSelf');
+    assert.deepEqual([proprio.status, proprio.json.error.code], [403, 'OWN_MONEY_FORBIDDEN']);
+    process.env.EQUIPE_PAGAMENTOS_LIBERADOS = '';
+    assert.equal((await pagar(BRUNO, Number(bruno.lote.liquido_centavos), keyBruno)).status, 409, 'ausente = desligada');
+    assert.equal(flowStore.state.professional_wallet_ledger.length, antes.ledger, 'nada no ledger');
+    assert.equal(caixa().length, antes.caixa, 'nada no caixa');
+    assert.equal(JSON.stringify(flowStore.state.professional_settlement_batches.map(b => [b.id, b.status])), antes.lotes, 'lotes intactos');
+  } finally { process.env.EQUIPE_PAGAMENTOS_LIBERADOS = 'true'; }
+  // Controle positivo: religada, a mesma intenção paga e estorna.
+  assert.equal((await pagar(BRUNO, Number(bruno.lote.liquido_centavos), keyBruno)).status, 201);
+  assert.equal((await req(`/api/contas/equipe/lotes/${pagoAna.lote_id}/estorno`, { actor: 'admin', method: 'POST', body: estorno })).status, 201);
+  assert.equal((await plano()).liberado, true);
+});
+
+test('PR6-09 tela: sem liberação mostra o motivo e não renderiza Pagar/Pagar equipe/Estornar; contexto trocado descarta a resposta', () => {
+  const js = ler('apps/business/js/ui/pagarEquipe.js');
+  assert.match(js, /export function htmlTrava\(liberado\)/);
+  assert.match(js, /\(!liberado \? '' : `<button[^`]*data-pe-pagar=/);
+  assert.match(js, /if \(dados\.liberado === false\) \{\n\s+return `<div class="pe-lote">[^\n]*<\/div>`;/);
+  assert.doesNotMatch(js.match(/if \(dados\.liberado === false\) \{\n[^\n]*\n/)[0], /pePagarLote/);
+  assert.match(js, /estornado \|\| !liberado \? ''/);
+  assert.match(js, /if \(mudou\(\)\) return;/);
+  assert.match(js, /e instanceof StaleContextError \|\| e\?\.name === 'StaleContextError' \|\| mudou\(\)\) return;/);
+});
+
+test('PR6-10 fechamento recorta a semana em dias de São Paulo (APP_TIMEZONE), não em dias UTC', async () => {
+  const em = (cls, net, instante, key) => ({ ...entrada(EVA, cls, net, '2026-07-01', key), created_at: instante });
+  flowStore.state.professional_wallet_ledger.push(
+    em('partner_quota', 700, '2026-07-12T02:30:00Z', 'fx-eva-sabado-22h30'), // 11/07 23:30 em SP: dentro da semana
+    em('partner_quota', 300, '2026-07-05T02:30:00Z', 'fx-eva-sabado-anterior'), // 04/07 23:30 em SP: semana anterior
+    em('bonus', 200, '2026-07-05T03:30:00Z', 'fx-eva-domingo-00h30') // 05/07 00:30 em SP: dentro
+  );
+  const r = await fechar(EVA);
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+  assert.equal(r.json.data.batch.pure_commission_cents, '700');
+  assert.equal(r.json.data.batch.bonus_cents, '200');
+  assert.equal(r.json.data.batch.net_payout_cents, '900', 'recorte UTC daria 500 (perde a venda de sábado à noite)');
 });

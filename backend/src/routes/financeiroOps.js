@@ -4,7 +4,7 @@
 const express = require('express');
 const { createAppError } = require('../errors');
 const { authorize, assertOwn, assertNaoProprioDinheiro, pode } = require('../auth/rbac');
-const { env } = require('../config/env');
+const { env, pagamentosEquipeLiberados } = require('../config/env');
 const clock = require('../config/clock');
 const { agoraNoFuso } = require('../engines/SlotEngine');
 const { SupabaseRepository } = require('../repositories/SupabaseRepository');
@@ -575,6 +575,14 @@ router.post('/contas/colaborador/:profissionalId/fechamentos', authorize('comiss
 // ---------- 045 (D-140): pagar a equipe, estornar pagamento e NFSe do lote pago (PR 3) ----------
 // Rotas finas: validam forma, escopo e ator; a regra mora em ProfessionalAccountService. Preparar a rota não
 // libera o uso real: a ativação depende do corte D-137 e da paridade dos PRs 4–6 (SPEC §4.3).
+// Trava operacional (auditoria #210): sem a liberação do Owner no ambiente, nenhuma saída nem estorno de
+// pagamento da equipe é gravado. Avaliada depois de RBAC, validação e próprio dinheiro, antes de qualquer escrita.
+function exigirPagamentosLiberados() {
+  if (!pagamentosEquipeLiberados()) {
+    throw createAppError('PAGAMENTOS_NAO_LIBERADOS', 'Pagamentos da equipe ainda não liberados nesta instalação. O proprietário libera na virada.', 409);
+  }
+}
+
 function corpoPagamento(req) {
   const b = corpo(req, ['periodoInicio', 'periodoFim', 'valorRevisadoCentavos', 'idempotencyKey']);
   return {
@@ -594,6 +602,7 @@ router.post('/contas/equipe/:profissionalId/pagamentos', authorize('comissoes:pa
     const input = corpoPagamento(req);
     await profissionalDaEmpresa(new SupabaseRepository(req.auth.empresa_id), targetId);
     assertNaoProprioDinheiro(req, [targetId]);
+    exigirPagamentosLiberados();
     const out = await getOnda05(req).professionalAccount.payBatches(scope, { ...input, professional_id: targetId });
     res.set('Cache-Control', 'no-store').status(out.idempotent ? 200 : 201).json({ ok: true, data: out });
   } catch (err) { next(err); }
@@ -602,7 +611,9 @@ router.post('/contas/equipe/:profissionalId/pagamentos', authorize('comissoes:pa
 router.post('/contas/equipe/pagamentos', authorize('comissoes:pagar'), async (req, res, next) => {
   try {
     const scope = resolverEscopoUnidade(req);
-    const out = await getOnda05(req).professionalAccount.payBatches(scope, corpoPagamento(req));
+    const input = corpoPagamento(req);
+    exigirPagamentosLiberados();
+    const out = await getOnda05(req).professionalAccount.payBatches(scope, input);
     res.set('Cache-Control', 'no-store').status(out.idempotent ? 200 : 201).json({ ok: true, data: out });
   } catch (err) { next(err); }
 });
@@ -619,6 +630,7 @@ router.get('/contas/equipe/lotes', authorize('comissoes:pagar'), async (req, res
     const repo = new SupabaseRepository(req.auth.empresa_id);
     const unidade = (await repo.list('unidades', { empresa_id: repo.empresaId })).find(u => u.id === scope.unidade_id);
     data.unidade_nome = unidade?.nome || null;
+    data.liberado = pagamentosEquipeLiberados();
     for (const l of data.linhas) {
       try { assertNaoProprioDinheiro(req, [l.profissional_id]); l.proprio_bloqueado = false; } catch (_) { l.proprio_bloqueado = true; }
       if (l.proprio_bloqueado && l.situacao === 'PAGAVEL') data.lote.bloqueios.push({ profissional_id: l.profissional_id, code: 'OWN_MONEY_FORBIDDEN' });
@@ -633,8 +645,10 @@ router.post('/contas/equipe/lotes/:loteId/estorno', authorize('comissoes:pagar')
     const loteId = validateUUID(req.params.loteId, 'loteId');
     const b = corpo(req, ['motivo', 'idempotencyKey']);
     const motivo = texto(b.motivo, 'motivo', { min: 1, max: 500 });
+    const key = chave(b.idempotencyKey);
+    exigirPagamentosLiberados();
     const out = await getOnda05(req).professionalAccount.reverseBatchPayment(scope, {
-      batch_id: loteId, reason: motivo, idempotency_key: chave(b.idempotencyKey), actor_user_id: req.auth.actor_id,
+      batch_id: loteId, reason: motivo, idempotency_key: key, actor_user_id: req.auth.actor_id,
       guard: ids => assertNaoProprioDinheiro(req, ids)
     });
     res.set('Cache-Control', 'no-store').status(out.idempotent ? 200 : 201).json({ ok: true, data: out });

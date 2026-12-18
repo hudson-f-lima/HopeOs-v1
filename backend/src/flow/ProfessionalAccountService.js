@@ -15,6 +15,16 @@ function nonNeg(value, field) {
   return n;
 }
 
+// Dia civil de um lançamento no fuso da instalação (APP_TIMEZONE). Datas puras YYYY-MM-DD ficam como estão.
+function diaLocal(createdAt) {
+  const raw = createdAt instanceof Date ? createdAt.toISOString() : String(createdAt);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const date = new Date(raw);
+  if (!Number.isFinite(date.getTime())) return '';
+  return new Intl.DateTimeFormat('en-CA', { timeZone: require('../config/env').env.APP_TIMEZONE,
+    year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+}
+
 function requireScope(scope) {
   if (!scope?.empresa_id || !scope?.unidade_id) {
     throw createAppError('ESCOPO_OBRIGATORIO', 'empresa_id e unidade_id são obrigatórios.', 422);
@@ -312,8 +322,10 @@ class ProfessionalAccountService {
 
     const acc = await repo.getOrCreateProfessionalAccountForUpdate(tx, scope, professional_id);
     const allEntries = await tx.ledger.rows(scope, 'professional_wallet_ledger', { professional_id });
+    // Período em dias locais (APP_TIMEZONE), o mesmo recorte do extrato: venda às 22h de sábado em
+    // São Paulo pertence a essa semana, não à seguinte (o dia UTC já virou).
     const inPeriod = allEntries.filter(e => {
-      const day = (e.created_at instanceof Date ? e.created_at.toISOString() : String(e.created_at)).slice(0, 10);
+      const day = diaLocal(e.created_at);
       return day >= start && day <= end;
     });
 
@@ -875,13 +887,9 @@ class ProfessionalAccountService {
       || repo.emptyProfessionalAccount(scope, professionalId);
     const entries = await tx.ledger.rows(scope, 'professional_wallet_ledger', { professional_id: professionalId });
     const acc = { ...armazenada, available_balance_cents: entries.reduce((total, e) => total + cents(e.net_cents), 0n).toString() };
-    const formatDay = new Intl.DateTimeFormat('en-CA', { timeZone: require('../config/env').env.APP_TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' });
     const filtered = (period_start && period_end)
       ? entries.filter(e => {
-          const raw = e.created_at instanceof Date ? e.created_at.toISOString() : String(e.created_at);
-          const date = new Date(raw);
-          const day = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : Number.isFinite(date.getTime())
-            ? formatDay.format(date) : '';
+          const day = diaLocal(e.created_at);
           return day >= period_start && day <= period_end;
         })
       : entries;
