@@ -389,7 +389,11 @@ test('G22 ninguém mexe no próprio dinheiro: gerente que atende não paga a si,
     const proprios = async () => [
       await meta(P2),
       // D-137 (PR 5): pagar a equipe é só pelo ledger; o POST legado responde 410.
-      await request('POST', `/api/contas/equipe/${P2}/pagamentos`, { token: 'h.gestor.s', body: { periodoInicio: `${mes}-01`, periodoFim: `${mes}-07`, valorRevisadoCentavos: 1000, idempotencyKey: `g22-${Date.now()}` } }),
+      await request('POST', `/api/contas/equipe/${P2}/pagamentos`, { token: 'h.gestor.s', body: {
+        periodoInicio: `${mes}-01`, periodoFim: `${mes}-07`, valorRevisadoCentavos: 1000,
+        lotesRevisados: [{ loteId: 'a0000000-0000-4000-8000-0000000000a1', profissionalId: P2, valorCentavos: 1000 }],
+        idempotencyKey: `g22-${Date.now()}`
+      } }),
       await request('PATCH', `/api/profissionais/${P2}`, { token: 'h.gestor.s', body: { nome: 'Bruno' } }),
       await request('POST', '/api/comandas/c1000000-0000-4000-8000-0000000000d1/estorno', { token: 'h.gestor.s', body: { tipo: 'total', motivoCodigo: 'outro', motivo: 'teste de regra do próprio dinheiro', idempotencyKey: `g22e-${Date.now()}` } })
     ];

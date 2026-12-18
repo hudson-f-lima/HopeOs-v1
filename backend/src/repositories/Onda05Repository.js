@@ -663,9 +663,15 @@ async function updateAdvance(tx, scope, advanceId, patch) {
   return rows[0];
 }
 
+const BATCH_COLUMNS = 'b.*, b.period_start::text as period_start, b.period_end::text as period_end';
+const BATCH_SELECT = `select ${BATCH_COLUMNS} from public.professional_settlement_batches b`;
+
 async function findSettlementBatchByKey(tx, key) {
-  if (tx.state) return memRows(tx, 'professional_settlement_batches').find(b => b.idempotency_key === key) || null;
-  const { rows } = await tx.client.query('select * from public.professional_settlement_batches where idempotency_key=$1', [key]);
+  if (tx.state) {
+    const batch = memRows(tx, 'professional_settlement_batches').find(b => b.idempotency_key === key);
+    return batch ? withCivilBatchDates(batch) : null;
+  }
+  const { rows } = await tx.client.query(`${BATCH_SELECT} where b.idempotency_key=$1`, [key]);
   return rows[0] || null;
 }
 
@@ -678,8 +684,8 @@ async function insertSettlementBatch(tx, scope, batch) {
       empresa_id: scope.empresa_id,
       unidade_id: scope.unidade_id,
       professional_id: batch.professional_id,
-      period_start: batch.period_start,
-      period_end: batch.period_end,
+      period_start: dia(batch.period_start),
+      period_end: dia(batch.period_end),
       pure_commission_cents: String(batch.pure_commission_cents),
       min_guarantee_topup_cents: String(batch.min_guarantee_topup_cents),
       bonus_cents: String(batch.bonus_cents),
@@ -697,12 +703,12 @@ async function insertSettlementBatch(tx, scope, batch) {
     return created;
   }
   const { rows } = await tx.client.query(`
-    insert into public.professional_settlement_batches
+    insert into public.professional_settlement_batches as b
       (empresa_id, unidade_id, professional_id, period_start, period_end,
        pure_commission_cents, min_guarantee_topup_cents, bonus_cents, tips_cents,
        indemnity_no_show_cents, advances_offset_cents, net_payout_cents,
        nfse_reference, status, idempotency_key)
-    values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) returning *`,
+    values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) returning ${BATCH_COLUMNS}`,
   [
     scope.empresa_id, scope.unidade_id, batch.professional_id, batch.period_start, batch.period_end,
     String(batch.pure_commission_cents), String(batch.min_guarantee_topup_cents),
@@ -721,6 +727,10 @@ function dia(value) {
     return `${value.getFullYear()}-${p(value.getMonth() + 1)}-${p(value.getDate())}`;
   }
   return String(value).slice(0, 10);
+}
+
+function withCivilBatchDates(batch) {
+  return { ...batch, period_start: dia(batch.period_start), period_end: dia(batch.period_end) };
 }
 
 function erroPg(code, constraint, message) {
@@ -795,8 +805,6 @@ function traduzirErro045(err) {
   return err;
 }
 
-const BATCH_SELECT = 'select b.*, b.period_start::text as period_start, b.period_end::text as period_end from public.professional_settlement_batches b';
-
 async function findSettlementBatchById(tx, scope, id, { forUpdate = false } = {}) {
   if (tx.state) return memRows(tx, 'professional_settlement_batches').find(b => b.id === id && sameUnitScope(b, scope)) || null;
   const { rows } = await tx.client.query(`${BATCH_SELECT} where b.empresa_id=$1 and b.unidade_id=$2 and b.id=$3${forUpdate ? ' for update' : ''}`,
@@ -838,24 +846,74 @@ async function updateSettlementBatch045(tx, scope, id, patch) {
   const keys = Object.keys(patch);
   const sets = keys.map((k, i) => `${k}=$${i + 4}`).join(', ');
   const { rows } = await tx.client.query(
-    `update public.professional_settlement_batches set ${sets} where empresa_id=$1 and unidade_id=$2 and id=$3
-     returning *, period_start::text as period_start, period_end::text as period_end`,
+    `update public.professional_settlement_batches as b set ${sets} where empresa_id=$1 and unidade_id=$2 and id=$3
+     returning ${BATCH_COLUMNS}`,
     [scope.empresa_id, scope.unidade_id, id, ...keys.map(k => patch[k])]
   ).catch(err => { throw traduzirErro045(err); });
   if (!rows[0]) throw createAppError('BATCH_NOT_FOUND', 'Lote não encontrado nesta unidade.', 404);
   return rows[0];
 }
 
+const BATCH_ORDER = 'order by b.created_at desc, b.id desc';
+
+function compareRecentBatches(a, b) {
+  return Date.parse(b.created_at) - Date.parse(a.created_at) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0);
+}
+
+// O plano inclui todos os estados do período exato para preservar os contadores.
+async function listUnitPeriodBatchesReadOnly(tx, scope, start, end) {
+  if (tx.state) {
+    return memRows(tx, 'professional_settlement_batches')
+      .filter(b => sameUnitScope(b, scope) && dia(b.period_start) === start && dia(b.period_end) === end)
+      .sort(compareRecentBatches)
+      .map(withCivilBatchDates);
+  }
+  const { rows } = await tx.client.query(`${BATCH_SELECT}
+    where b.empresa_id=$1 and b.unidade_id=$2 and b.period_start=$3 and b.period_end=$4
+    ${BATCH_ORDER}`, [scope.empresa_id, scope.unidade_id, start, end]);
+  return rows;
+}
+
+async function listUnitSettlementHistoryReadOnly(tx, scope, limit = 200) {
+  if (tx.state) {
+    return memRows(tx, 'professional_settlement_batches')
+      .filter(b => sameUnitScope(b, scope) && ['paid', 'reversed'].includes(b.status))
+      .sort(compareRecentBatches)
+      .slice(0, limit)
+      .map(withCivilBatchDates);
+  }
+  const { rows } = await tx.client.query(`${BATCH_SELECT}
+    where b.empresa_id=$1 and b.unidade_id=$2 and b.status in ('paid','reversed')
+    ${BATCH_ORDER} limit $3`, [scope.empresa_id, scope.unidade_id, limit]);
+  return rows;
+}
+
 async function listSettlementBatches(tx, scope, professionalId) {
   if (tx.state) {
     return memRows(tx, 'professional_settlement_batches')
       .filter(b => sameUnitScope(b, scope) && b.professional_id === professionalId)
-      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+      .sort(compareRecentBatches)
+      .map(withCivilBatchDates);
   }
   return (await tx.client.query(
-    'select * from public.professional_settlement_batches where empresa_id=$1 and unidade_id=$2 and professional_id=$3 order by created_at desc',
+    `${BATCH_SELECT} where b.empresa_id=$1 and b.unidade_id=$2 and b.professional_id=$3 ${BATCH_ORDER}`,
     [scope.empresa_id, scope.unidade_id, professionalId]
   )).rows;
+}
+
+async function listUnitPayoutsForKey(tx, scope, key) {
+  const prefix = `payout/${key}/`;
+  if (tx.state) {
+    return memRows(tx, 'professional_wallet_ledger')
+      .filter(row => sameUnitScope(row, scope) && row.tax_classification === 'payout' &&
+        row.idempotency_key === `${prefix}${row.professional_id}`)
+      .sort((a, b) => (a.professional_id < b.professional_id ? -1 : a.professional_id > b.professional_id ? 1 : 0));
+  }
+  const { rows } = await tx.client.query(`select * from public.professional_wallet_ledger
+    where empresa_id=$1 and unidade_id=$2 and tax_classification='payout'
+      and starts_with(idempotency_key, $3) and idempotency_key=($3 || professional_id::text)
+    order by professional_id`, [scope.empresa_id, scope.unidade_id, prefix]);
+  return rows;
 }
 
 module.exports = {
@@ -893,6 +951,9 @@ module.exports = {
   listSettlementBatches,
   findSettlementBatchById,
   listSettlementBatchesForPeriod,
+  listUnitPeriodBatchesReadOnly,
+  listUnitSettlementHistoryReadOnly,
+  listUnitPayoutsForKey,
   updateSettlementBatch045,
   traduzirErro045,
   dia

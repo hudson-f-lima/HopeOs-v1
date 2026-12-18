@@ -6,13 +6,17 @@ import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
 const ROOT=fileURLToPath(new URL('../',import.meta.url));
-export function avaliar({schema,paridade='DESCONHECIDO'}) {
+// PR 6: a liberação local dos pagamentos exige schema 045 íntegro, paridade D-137 PASS e a tela "Pagar a equipe"
+// presente (assets registrados) com o gate dela verde. Continua sem autorizar produção (producao NAO_VERIFICADA).
+export function avaliar({schema,paridade='DESCONHECIDO',ui_pr6='DESCONHECIDO'}) {
   const bloqueios=[];
   if(schema!=='VALIDADO')bloqueios.push(schema==='AUSENTE'?'MIGRATION_045_NAO_PUBLICADA':'MIGRATION_045_NAO_VALIDADA');
   if(paridade==='FAIL')bloqueios.push('D137_LEITORES_DIVERGENTES');
+  if(ui_pr6==='FAIL')bloqueios.push('PR6_GATE_FALHOU');
   const status=bloqueios.length?'BLOQUEADO':paridade==='PASS'?'PARCIAL':'DESCONHECIDO';
-  return {escopo:'M16_PREPARACAO_LOCAL',status,schema_045:schema,paridade_d137:paridade,bloqueios,
-    producao:'NAO_VERIFICADA',liberacao_pagamentos:false,auto_executavel:false,
+  const liberacao=!bloqueios.length&&schema==='VALIDADO'&&paridade==='PASS'&&ui_pr6==='PASS';
+  return {escopo:'M16_PREPARACAO_LOCAL',status,schema_045:schema,paridade_d137:paridade,ui_pr6,bloqueios,
+    producao:'NAO_VERIFICADA',liberacao_pagamentos:liberacao,auto_executavel:false,
     pendencias_externas:['aplicacao_schema_producao','corte_saldos_e_assinaturas','estorno_e_desativacao_legado','concorrencia_pg','aceite_operacional_owner']};
 }
 export function classificarParidade({status,stdout='',stderr='',error,signal}) {
@@ -26,6 +30,29 @@ export function classificarParidade({status,stdout='',stderr='',error,signal}) {
   const divergencia=/L(?:1_relatorios|2_ganhosLinhas|3_metasVisao|4_alertasFinanceiros)=-?\d+ ≠ ledger=-?\d+/.test(output);
   if(status===1&&executados&&completo&&target.startsWith('not ok ')&&/# pass 1\s/.test(output+'\n')&&/# fail 1\s/.test(output+'\n')&&/ERR_ASSERTION/.test(output)&&divergencia)return 'FAIL';
   return 'DESCONHECIDO';
+}
+export function classificarGatePr6({status,stdout='',stderr='',error,signal}) {
+  if(error||signal)return 'DESCONHECIDO';
+  const output=stdout+'\n'+stderr+'\n';
+  const n=k=>Number((output.match(new RegExp('^# '+k+' (\\d+)\\s*$','m'))||[])[1]);
+  const [tests,pass,fail]=[n('tests'),n('pass'),n('fail')];
+  if(!Number.isInteger(tests)||n('cancelled')!==0||n('skipped')!==0||n('todo')!==0)return 'DESCONHECIDO';
+  if(status===0&&tests>=7&&pass===tests&&fail===0)return 'PASS';
+  if(status===1&&fail>0)return 'FAIL';
+  return 'DESCONHECIDO';
+}
+const PR6_ASSETS=['js/ui/pagarEquipe.js','css/pagar-equipe.css'];
+const PR6_GATE='pr6-pagar-equipe-ui-gate.test.js';
+export async function validarUiPr6(root=ROOT) {
+  try {
+    const [html,sw,manifesto,agregado]=await Promise.all(['apps/business/index.html','apps/business/service-worker.js','scripts/public-assets.json','scripts/run-offline-gate.mjs']
+      .map(f=>readFile(resolve(root,f),'utf8')));
+    await Promise.all([...PR6_ASSETS.map(a=>readFile(resolve(root,'apps/business',a))),readFile(resolve(root,'backend/tests',PR6_GATE))]);
+    const business=JSON.parse(manifesto).business||[];
+    const ok=html.includes('href="css/pagar-equipe.css"')&&html.includes('id="pagarEquipe"')&&agregado.includes(`'${PR6_GATE}'`)
+      &&PR6_ASSETS.every(a=>business.includes(a)&&sw.includes(`'./${a}'`));
+    return ok?'PRESENTE':'AUSENTE';
+  }catch{return 'AUSENTE';}
 }
 export async function validarSchema(root=ROOT) {
   const lock=await readFile(resolve(root,'supabase/migrations.lock'),'utf8');
@@ -58,12 +85,26 @@ export async function executar(args,root=ROOT) {
       } finally { await rm(isolated,{recursive:true,force:true}); }
       paridade=classificarParidade(result);
     }
-    const report=avaliar({schema,paridade});
+    let ui_pr6=await validarUiPr6(root);
+    if(ui_pr6==='PRESENTE'){
+      ui_pr6='DESCONHECIDO';
+      if(args.includes('--check-parity')){
+        const isolated=await mkdtemp(resolve(tmpdir(),'hopeos-pr6-'));
+        let result;
+        try { result=spawnSync(process.execPath,['--test','--test-reporter=tap',resolve(root,'backend/tests',PR6_GATE)],{
+          cwd:isolated,encoding:'utf8',timeout:60000,maxBuffer:2*1024*1024,
+          env:{PATH:process.env.PATH||'',APP_TIMEZONE:'America/Sao_Paulo',SUPABASE_URL:'https://example.invalid',SUPABASE_SECRET_KEY:'fixture-readiness'}});
+        } finally { await rm(isolated,{recursive:true,force:true}); }
+        ui_pr6=classificarGatePr6(result);
+      }
+    }
+    const report=avaliar({schema,paridade,ui_pr6});
     const git=spawnSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8',timeout:5000});
     const dirty=spawnSync('git',['status','--porcelain'],{cwd:root,encoding:'utf8',timeout:5000});
     report.snapshot={commit_base:git.status===0&&/^[a-f0-9]{40}$/.test(git.stdout.trim())?git.stdout.trim():null,
       arvore:dirty.status===0?(dirty.stdout.trim()?'ALTERADA':'LIMPA'):'DESCONHECIDO'};
     if(report.status==='PARCIAL'&&(!report.snapshot.commit_base||report.snapshot.arvore!=='LIMPA'))report.status='DESCONHECIDO';
+    if(report.status!=='PARCIAL')report.liberacao_pagamentos=false;
     return {exit:report.status==='BLOQUEADO'?1:report.status==='PARCIAL'?0:3,report};
   }catch{return {exit:3,report:{status:'DESCONHECIDO',erro:'Não foi possível ler a evidência local.',producao:'NAO_VERIFICADA',liberacao_pagamentos:false,auto_executavel:false}};}
 }

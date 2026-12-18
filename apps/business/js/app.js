@@ -48,6 +48,7 @@ import {
 import { initEquipe } from './ui/equipe.js';
 import { initComissoes } from './ui/comissoes.js';
 import { initGanhos, abrirMetas, podeVerMetasGanhos } from './ui/ganhos.js';
+import { initPagarEquipe } from './ui/pagarEquipe.js';
 import { initTema, aplicarTemaEmpresa, limparTemaEmpresa } from './ui/tema.js';
 import { initPermissoes } from './ui/permissoes.js';
 import { initSaasConta } from './ui/saasConta.js';
@@ -918,6 +919,7 @@ async function init() {
     initAtendimento();
     montarModuloGestao(['comissoes'], initComissoes);
     initGanhos();
+    initPagarEquipe();
     initAgora();
     initCaixa();
     initEstorno();

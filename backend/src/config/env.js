@@ -82,4 +82,10 @@ const env = {
   CORS_ORIGIN: splitCsv(process.env.CORS_ORIGIN || 'null,http://localhost:5173,http://127.0.0.1:5500')
 };
 
-module.exports = { env };
+// PR 6 (auditoria #210): trava operacional dos pagamentos da equipe (pagar 1 pessoa, pagar a equipe e estornar
+// lote). Desligada por padrão; o Owner liga no ambiente do servidor na virada. Lida a cada pedido, sem cache.
+function pagamentosEquipeLiberados() {
+  return enabled(process.env.EQUIPE_PAGAMENTOS_LIBERADOS);
+}
+
+module.exports = { env, pagamentosEquipeLiberados };

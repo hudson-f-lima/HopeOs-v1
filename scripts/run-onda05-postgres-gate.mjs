@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { offlineEnv } from './run-offline-gate.mjs';
 
-export const postgresIntegrationTests = Object.freeze(['onda05-boot-postgres-integration.test.js']);
+export const postgresIntegrationTests = Object.freeze(['onda05-boot-postgres-integration.test.js', 'pr6-lotes-unidade-postgres-integration.test.js']);
 
 export function postgresIntegrationEnv(input) {
   if (input.KORTEX_TEST_DB_DISPOSABLE !== 'true') {

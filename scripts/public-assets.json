@@ -55,6 +55,7 @@
     "js/ui/fichas.js",
     "js/ui/ganhos.js",
     "js/ui/ganhosLinhas.js",
+    "js/ui/pagarEquipe.js",
     "js/ui/graficoComposicao.js",
     "js/ui/identidadeMarca.js",
     "js/ui/lembretes.js",
@@ -86,6 +87,7 @@
     "service-worker.js",
     "css/s02-polimento.css",
     "css/metas-ganhos.css",
+    "css/pagar-equipe.css",
     "css/theme-switch.css"
   ],
   "client": [

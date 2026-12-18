@@ -30,7 +30,10 @@ function renderDrawerContexto() {
   el('mgDrawerTitulo').textContent = r.nome;
   el('mgDrawerPeriodo').textContent = `${dados.periodo.label} · Unidade: ${dados.periodo.unidade_nome || dados.periodo.unidade_id}`;
   el('mgDrawerSaldo').textContent = `A pagar líquido (saldo atual): ${dinheiro(r.liquido_centavos)}`;
-  for (const id of ['mgVale','mgLote']) el(id).classList.toggle('hidden',!canManageCollaborator(r.profissional_id));
+  const podeGerenciar = canManageCollaborator(r.profissional_id);
+  el('mgVale').classList.toggle('hidden', !podeGerenciar);
+  el('mgLote').classList.toggle('hidden', !podeGerenciar || !el('o5LoteDisclosure'));
+  el('mgPagar').classList.toggle('hidden',!sessionPode('comissoes:pagar'));
   const podeMeta=sessionPode('metas:definir')&&sessionPode('metas:ver')&&(state.session?.role==='admin'||state.session?.profissional_id!==r.profissional_id||sessionPode('financeiro:proprio'));
   el('mgMeta').classList.toggle('hidden',!podeMeta);
 }
@@ -91,6 +94,8 @@ export function initGanhos() {
   el('mgDrawer').addEventListener('close',()=>el('metasEquipe').querySelector(`[data-equipe-prof="${selecionado}"] button`)?.focus());
   el('mgVale').addEventListener('click',()=>{const d=el('o5ValeDisclosure');if(d){d.open=true;el('o5ValeValor')?.focus();}});
   el('mgLote').addEventListener('click',()=>{const d=el('o5LoteDisclosure');if(d){d.open=true;el('o5LoteInicio')?.focus();}});
+  // Pagamento da equipe sai só pelo fluxo D-137 (tela "Pagar a equipe"); o extrato legado é histórico somente leitura.
+  el('mgPagar').addEventListener('click',()=>{el('mgDrawer').close();stateBus.dispatchEvent(new Event('equipe:abrir-pagamento'));});
   el('mgMeta').addEventListener('click',()=>{if(sessionPode('metas:definir')) atualizarMetas(el('ganhosMes').value,selecionado,{apenasEdicao:true});});
   initMetas();
   for(const evento of ['checkout:closed','estorno:feito','metas:updated','ganhos:conta-atualizada','catalog:updated','caixa:status']) stateBus.addEventListener(evento,()=>{if(state.activeTab==='metas'){atualizarGanhos();if(evento!=='ganhos:conta-atualizada'&&el('mgDrawer').open&&dados?.pode_extrato)stateBus.dispatchEvent(new CustomEvent('ganhos:profissional-carregado',{detail:{profissionalId:selecionado,mes:el('ganhosMes').value}}));}});

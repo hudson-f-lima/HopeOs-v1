@@ -4,7 +4,7 @@ import {mkdtemp, mkdir, writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
-import {avaliar,classificarParidade,validarSchema,executar} from '../scripts/check-saida-readiness.mjs';
+import {avaliar,classificarParidade,classificarGatePr6,validarSchema,executar} from '../scripts/check-saida-readiness.mjs';
 test('matriz de prontidão nunca autoriza pagamento nem confunde evidência local com produção',()=>{
  for(const schema of ['AUSENTE','INVALIDO','VALIDADO'])for(const paridade of ['PASS','FAIL','DESCONHECIDO']){
   const r=avaliar({schema,paridade});assert.equal(r.liberacao_pagamentos,false);assert.equal(r.auto_executavel,false);assert.equal(r.producao,'NAO_VERIFICADA');
@@ -55,5 +55,50 @@ test('CLI integra alvo isolado sem ler .env da origem; SHA limpo não vira aprov
   git(['init','-q']);git(['add','.']);git(['-c','user.name=Readiness Fixture','-c','user.email=fixture@example.invalid','commit','-qm','fixture']);
   const r=await executar(['--json','--check-parity'],root);assert.equal(r.exit,0,JSON.stringify(r));assert.equal(r.report.status,'PARCIAL');assert.equal(r.report.paridade_d137,'PASS');assert.equal(r.report.snapshot.arvore,'LIMPA');assert.match(r.report.snapshot.commit_base,/^[a-f0-9]{40}$/);assert.equal(r.report.liberacao_pagamentos,false);
   await writeFile(join(root,'untracked'),'alterada');const dirty=await executar(['--check-parity'],root);assert.equal(dirty.exit,3);assert.equal(dirty.report.status,'DESCONHECIDO');
+ }finally{await rm(root,{recursive:true,force:true});}
+});
+test('PR 6: liberação local só com schema VALIDADO, paridade PASS e UI + gate do PR 6 PASS; produção segue não verificada',()=>{
+ for(const schema of ['AUSENTE','INVALIDO','VALIDADO'])for(const paridade of ['PASS','FAIL','DESCONHECIDO'])for(const ui_pr6 of ['PASS','FAIL','AUSENTE','DESCONHECIDO']){
+  const r=avaliar({schema,paridade,ui_pr6});
+  assert.equal(r.liberacao_pagamentos,schema==='VALIDADO'&&paridade==='PASS'&&ui_pr6==='PASS',JSON.stringify({schema,paridade,ui_pr6}));
+  assert.equal(r.producao,'NAO_VERIFICADA');assert.equal(r.auto_executavel,false);
+  assert.equal(r.bloqueios.includes('PR6_GATE_FALHOU'),ui_pr6==='FAIL');
+  if(ui_pr6==='FAIL')assert.equal(r.status,'BLOQUEADO');
+ }
+ const tap=(n,fail=0,extra='')=>`\n# tests ${n}\n# pass ${n-fail}\n# fail ${fail}\n# cancelled 0\n# skipped 0\n# todo 0\n${extra}`;
+ assert.equal(classificarGatePr6({status:0,stdout:tap(7)}),'PASS');
+ assert.equal(classificarGatePr6({status:0,stdout:tap(3)}),'DESCONHECIDO','gate encolhido não vira PASS');
+ assert.equal(classificarGatePr6({status:1,stdout:tap(7,1)}),'FAIL');
+ assert.equal(classificarGatePr6({status:0,stdout:tap(7).replace('# skipped 0','# skipped 1')}),'DESCONHECIDO');
+ assert.equal(classificarGatePr6({status:0,stdout:tap(7),signal:'SIGTERM'}),'DESCONHECIDO');
+ assert.equal(classificarGatePr6({status:1,stderr:'Cannot find module'}),'DESCONHECIDO');
+});
+test('CLI com a tela do PR 6 registrada e gate verde libera pagamentos localmente; gate vermelho bloqueia',async()=>{
+ const {spawnSync}=await import('node:child_process');
+ const root=await mkdtemp(join(tmpdir(),'hopeos-readiness-pr6-'));
+ try{
+  for(const d of ['supabase/migrations','supabase/rollback','backend/tests','apps/business/js/ui','apps/business/css','scripts'])await mkdir(join(root,d),{recursive:true});
+  const hash=s=>createHash('sha256').update(s).digest('hex');
+  await writeFile(join(root,'supabase/migrations/045_equipe_payout_ledger.sql'),'-- up');await writeFile(join(root,'supabase/rollback/045_down.sql'),'-- down');
+  await writeFile(join(root,'supabase/migrations.lock'),`${hash('-- up')} 045_equipe_payout_ledger.sql D-140 ${hash('-- down')} 045_down.sql`);
+  await writeFile(join(root,'backend/tests/d137-paridade-saldo-equipe.test.js'),`const{test}=require('node:test');test('D137-01 fixture',()=>{});test('D137-02 [ALVO] fixture',()=>{});`);
+  await writeFile(join(root,'apps/business/js/ui/pagarEquipe.js'),'export {};');await writeFile(join(root,'apps/business/css/pagar-equipe.css'),'.pe{}');
+  await writeFile(join(root,'apps/business/index.html'),'<link rel="stylesheet" href="css/pagar-equipe.css"/><section id="pagarEquipe"></section>');
+  await writeFile(join(root,'apps/business/service-worker.js'),"const SHELL_ASSETS=['./js/ui/pagarEquipe.js','./css/pagar-equipe.css'];");
+  await writeFile(join(root,'scripts/public-assets.json'),JSON.stringify({business:['js/ui/pagarEquipe.js','css/pagar-equipe.css']}));
+  await writeFile(join(root,'scripts/run-offline-gate.mjs'),"export const flowGateTests=['pr6-pagar-equipe-ui-gate.test.js'];");
+  const gate=ok=>`const{test}=require('node:test');const assert=require('node:assert/strict');for(let i=1;i<=7;i++)test('PR6-0'+i,()=>assert.ok(${ok}||i<7));`;
+  await writeFile(join(root,'backend/tests/pr6-pagar-equipe-ui-gate.test.js'),gate(true));
+  const git=args=>{const r=spawnSync('git',args,{cwd:root,encoding:'utf8'});assert.equal(r.status,0,r.stderr);};
+  const commit=()=>{git(['add','.']);git(['-c','user.name=Readiness Fixture','-c','user.email=fixture@example.invalid','commit','-qm','fixture']);};
+  git(['init','-q']);commit();
+  const r=await executar(['--json','--check-parity'],root);
+  assert.equal(r.exit,0,JSON.stringify(r));assert.equal(r.report.ui_pr6,'PASS');assert.equal(r.report.liberacao_pagamentos,true);assert.equal(r.report.producao,'NAO_VERIFICADA');
+  assert.equal((await executar(['--json'],root)).report.liberacao_pagamentos,false,'sem rodar o gate não libera');
+  await writeFile(join(root,'backend/tests/pr6-pagar-equipe-ui-gate.test.js'),gate(false));commit();
+  const vermelho=await executar(['--json','--check-parity'],root);
+  assert.equal(vermelho.exit,1);assert.equal(vermelho.report.ui_pr6,'FAIL');assert.equal(vermelho.report.liberacao_pagamentos,false);
+  await writeFile(join(root,'untracked'),'x');await writeFile(join(root,'backend/tests/pr6-pagar-equipe-ui-gate.test.js'),gate(true));
+  assert.equal((await executar(['--json','--check-parity'],root)).report.liberacao_pagamentos,false,'árvore alterada não libera');
  }finally{await rm(root,{recursive:true,force:true});}
 });
