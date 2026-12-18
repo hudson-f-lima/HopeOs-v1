@@ -17,7 +17,7 @@ const brl = v => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: '
 const semEspaco = s => String(s).replace(/\s/g, '');
 
 async function entrar(b, email) {
-  const ctx = await b.newContext({ viewport: { width: 390, height: 844 } });
+  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const p = await ctx.newPage();
   p.erros = []; p.toques = 0;
   p.on('pageerror', e => { p.erros.push(e.message); console.error('RUNTIME', e.stack); });
@@ -104,14 +104,39 @@ const confirmarDialogo = async p => {
   await admin.screenshot({ path: '/tmp/hopeos-pr6-pagar-equipe-mobile.png' });
 
   // Pagar a equipe: tela pronta -> "Pagar equipe" -> Confirmar (duplo toque protegido).
+  const pagamentos = [];
+  admin.on('request', r => {
+    if (r.method() === 'POST' && /\/contas\/equipe\/(?:[^/]+\/)?pagamentos$/.test(new URL(r.url()).pathname)) pagamentos.push(r.postDataJSON());
+  });
+  const lotesAntes = await db('professional_settlement_batches');
+  const revisaoEsperada = lote => ({ loteId: lote.id, profissionalId: lote.professional_id, valorCentavos: Number(lote.net_payout_cents) });
+  const ordenar = lotes => [...lotes].sort((a, b) => a.loteId.localeCompare(b.loteId));
   admin.toques = 0;
   const totalTela = semEspaco(await admin.innerText('#peAcaoLote .pe-valor'));
   confere('lote: total do servidor exibido', totalTela === brl(saldoInicialAna + saldoInicialOutro), `${totalTela} vs ${brl(saldoInicialAna + saldoInicialOutro)}`);
   await toque(admin, '#pePagarLote');
   await admin.waitForSelector('#peConfirmar[open]');
   confere('confirmação: total exato em R$', semEspaco(await admin.innerText('#peConfCorpo .pe-conf-valor')) === totalTela);
+  // Uma revalidação troca o plano atrás do modal. A confirmação tem de enviar os lotes e valores apresentados.
+  await admin.route('**/api/contas/equipe/lotes?*', async route => {
+    const response = await route.fetch();
+    const json = await response.json();
+    const linha = json.data.linhas.find(l => l.profissional_id === ana.id);
+    linha.lote.liquido_centavos = String(Number(linha.lote.liquido_centavos) + 100);
+    json.data.lote.total_centavos = String(Number(json.data.lote.total_centavos) + 100);
+    await route.fulfill({ response, json });
+  }, { times: 1 });
+  await admin.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await pronto(admin);
+  confere('revalidação atualiza a lista sem trocar o valor revisado no modal',
+    semEspaco(await admin.locator('#peAcaoLote .pe-valor').textContent()) === brl(saldoInicialAna + saldoInicialOutro + 100)
+    && semEspaco(await admin.innerText('#peConfCorpo .pe-conf-valor')) === totalTela);
   admin.toques += 1; await admin.dblclick('#peConfOk');
   await fechado(admin); await pronto(admin);
+  confere('lote: envia exclusivamente o período, total e lotes revisados', pagamentos.length === 1
+    && pagamentos[0].periodoInicio === hojeSP && pagamentos[0].periodoFim === hojeSP
+    && pagamentos[0].valorRevisadoCentavos === saldoInicialAna + saldoInicialOutro
+    && JSON.stringify(ordenar(pagamentos[0].lotesRevisados || [])) === JSON.stringify(ordenar(lotesAntes.map(revisaoEsperada))));
   confere('lote: <= 4 toques (abrir + pagar + confirmar)', admin.toques + 1 <= 4, String(admin.toques + 1));
   confere('lote: feedback imediato', /Equipe paga/.test(await admin.innerText('#peStatus')));
   const saidas = (await db('cash_flow_ledger')).filter(c => c.direction === 'outflow');
@@ -134,12 +159,15 @@ const confirmarDialogo = async p => {
   // Refechar (nova chave) e pagar 1 pessoa: tela pronta -> Pagar -> Confirmar.
   await admin.click(`#peExcecoes [data-pe-fechar-semana="${ana.id}"]`);
   await confirmarDialogo(admin);
+  const loteRefeito = (await db('professional_settlement_batches')).find(lote => lote.professional_id === ana.id && lote.status === 'draft');
   admin.toques = 0;
   await toque(admin, `#peLista [data-pe-pagar="${ana.id}"]`);
   await admin.waitForSelector('#peConfirmar[open]');
   confere('1 pessoa: composição oficial no modal', /Comissão/.test(await admin.innerText('#peConfCorpo')));
   await toque(admin, '#peConfOk');
   await fechado(admin); await pronto(admin);
+  confere('1 pessoa: envia o novo lote com seu valor revisado', pagamentos.length === 2 && loteRefeito
+    && JSON.stringify(pagamentos[1].lotesRevisados) === JSON.stringify([revisaoEsperada(loteRefeito)]));
   confere('1 pessoa: <= 3 toques (abrir + pagar + confirmar)', admin.toques + 1 <= 3, String(admin.toques + 1));
   confere('1 pessoa: feedback imediato', /^Pago:/.test(await admin.innerText('#peStatus')));
   confere('1 pessoa: saldo zerado', await saldo(ana.id) === 0);

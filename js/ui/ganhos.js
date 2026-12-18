@@ -30,7 +30,9 @@ function renderDrawerContexto() {
   el('mgDrawerTitulo').textContent = r.nome;
   el('mgDrawerPeriodo').textContent = `${dados.periodo.label} · Unidade: ${dados.periodo.unidade_nome || dados.periodo.unidade_id}`;
   el('mgDrawerSaldo').textContent = `A pagar líquido (saldo atual): ${dinheiro(r.liquido_centavos)}`;
-  for (const id of ['mgVale','mgLote']) el(id).classList.toggle('hidden',!canManageCollaborator(r.profissional_id));
+  const podeGerenciar = canManageCollaborator(r.profissional_id);
+  el('mgVale').classList.toggle('hidden', !podeGerenciar);
+  el('mgLote').classList.toggle('hidden', !podeGerenciar || !el('o5LoteDisclosure'));
   el('mgPagar').classList.toggle('hidden',!sessionPode('comissoes:pagar'));
   const podeMeta=sessionPode('metas:definir')&&sessionPode('metas:ver')&&(state.session?.role==='admin'||state.session?.profissional_id!==r.profissional_id||sessionPode('financeiro:proprio'));
   el('mgMeta').classList.toggle('hidden',!podeMeta);

@@ -1,6 +1,7 @@
 // E2E (Playwright/Chromium): "Pagar a equipe" com a trava do servidor desligada (EQUIPE_PAGAMENTOS_LIBERADOS
 // ausente, o padrão de produção). Controle negativo da auditoria #210: a tela mostra o motivo, mantém os
-// valores para conferência e não oferece Pagar, Pagar equipe nem Estornar; a API recusa com 409 sem gravar.
+// valores para conferência e esconde as ações de fechar, pagar e estornar; a API recusa com 409 sem gravar.
+const { randomUUID } = require('node:crypto');
 // Requer: node backend/scripts/dev-memory-api.js (seed padrão, sem a liberação) + PWA em :5599.
 const { autorizacaoAdmin } = require('./sessao-fixture');
 const { chromium } = require('playwright');
@@ -16,19 +17,27 @@ const hojeSP = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo',
 const falhas = [];
 const confere = (rotulo, ok, detalhe = '') => { console.log(`${ok ? 'OK ' : 'FALHOU'} ${rotulo}${detalhe ? ' | ' + detalhe : ''}`); if (!ok) falhas.push(rotulo); };
 const brl = v => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(Number(v) / 100).replace(/\s/g, '');
+const tabelas = ['professional_settlement_batches', 'professional_wallet_accounts', 'professional_wallet_ledger', 'professional_advances', 'cash_flow_ledger'];
+const estadoFinanceiro = async () => JSON.stringify(await Promise.all(tabelas.map(db)));
 
 (async () => {
-  const servicos = await db('servicos'); const profs = await db('profissionais');
-  const barba = servicos.find(s => s.nome === 'Barba');
+  const profs = await db('profissionais');
   const ana = profs.find(p => p.nome === 'Ana');
-  const c1 = await chamar('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-pt-1', itens: [{ tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }], payments: [{ formaCode: 'pix', valorCentavos: 5000 }], gorjetaCentavos: 1000 });
-  confere('checkout do seed', c1.json.ok, JSON.stringify(c1.json.error || ''));
-  const eco = await chamar('/contas/checkout/ecossistema', { comandoId: c1.json.data.saved.comandoId, idempotencyKey: 'eco:' + c1.json.data.saved.comandoId });
-  confere('integração M16 do fechamento', eco.json.ok, JSON.stringify(eco.json.error || ''));
-  // Fechar a semana continua permitido (não move caixa); só pagar e estornar ficam travados.
-  const fechado = await chamar(`/contas/colaborador/${ana.id}/fechamentos`, { periodoInicio: hojeSP, periodoFim: hojeSP, nfseReferencia: null, idempotencyKey: 'e2e-pt-fechar' });
-  confere('fechamento permitido com a trava', fechado.status === 201, String(fechado.status));
-  const liquido = fechado.json.data?.batch?.net_payout_cents;
+  const bruno = profs.find(p => p.nome === 'Bruno');
+  const unidade = (await db('unidades'))[0];
+  const loteId = randomUUID();
+  const lotePagoId = randomUUID();
+  const liquido = 1800;
+  const scope = { empresa_id: ana.empresa_id, unidade_id: unidade.id, professional_id: ana.id };
+  // O servidor de memória semeia lotes preexistentes com a flag desligada e sem passar pela rota sob teste.
+  const seed = await fetch(`${API}/__db/professional_settlement_batches`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify([
+      { ...scope, id: loteId, status: 'approved', period_start: hojeSP, period_end: hojeSP, pure_commission_cents: String(liquido), net_payout_cents: String(liquido) },
+      { ...scope, id: lotePagoId, status: 'paid', period_start: '2025-01-05', period_end: '2025-01-11', net_payout_cents: '500', paid_at: '2025-01-12T12:00:00Z' }
+    ])
+  });
+  if (!seed.ok) throw new Error(`Não foi possível semear os lotes (${seed.status}).`);
+  const antes = await estadoFinanceiro();
 
   const b = await chromium.launch();
   try {
@@ -51,17 +60,29 @@ const brl = v => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: '
     await p.waitForSelector('#peTrava');
     confere('trava: motivo visível', /não liberados/.test(await p.innerText('#peTrava')));
     confere('trava: linha a pagar visível para conferência', (await p.innerText(`#peLista [data-pe-prof="${ana.id}"]`)).replace(/\s/g, '').includes(brl(liquido)));
-    confere('trava: sem Pagar, Pagar equipe nem Estornar', await p.locator('[data-pe-pagar], #pePagarLote, [data-pe-estornar]').count() === 0);
+    confere('trava: semana por fechar com saldo positivo', /Semana não fechada/.test(await p.innerText(`#peExcecoes [data-pe-prof="${bruno.id}"]`)));
+    await p.click('#peHistorico summary');
+    await p.waitForSelector(`#peHistoricoLista [data-pe-lote="${lotePagoId}"][data-pe-status="paid"]`);
+    confere('trava: ações de fechar, pagar e estornar ausentes', await p.locator('[data-pe-fechar-semana], [data-pe-pagar], #pePagarLote, [data-pe-estornar]').count() === 0);
     confere('trava: 390 sem rolagem horizontal', await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    await p.locator(`#metasEquipe [data-equipe-prof="${bruno.id}"] button`).click();
+    await p.waitForSelector('#mgDrawer[open] #o5ProfDisponivel');
+    confere('trava: extrato sem fechamento e com vale disponível', !(await p.isVisible('#mgLote')) && await p.locator('#o5LoteForm').count() === 0 && await p.isVisible('#mgVale'));
     confere('trava: sem erros/CSP na tela', erros.length === 0, JSON.stringify(erros));
   } finally { await b.close(); }
 
-  // API: mesma recusa para quem contornar a tela, sem nenhuma saída de caixa.
-  const pago = await chamar(`/contas/equipe/${ana.id}/pagamentos`, { periodoInicio: hojeSP, periodoFim: hojeSP, valorRevisadoCentavos: Number(liquido), idempotencyKey: 'e2e-pt-pay' });
-  confere('API: pagar recusado 409 PAGAMENTOS_NAO_LIBERADOS', pago.status === 409 && pago.json.error?.code === 'PAGAMENTOS_NAO_LIBERADOS', JSON.stringify([pago.status, pago.json.error?.code]));
-  const equipe = await chamar('/contas/equipe/pagamentos', { periodoInicio: hojeSP, periodoFim: hojeSP, valorRevisadoCentavos: Number(liquido), idempotencyKey: 'e2e-pt-team' });
-  confere('API: pagar equipe recusado 409', equipe.status === 409 && equipe.json.error?.code === 'PAGAMENTOS_NAO_LIBERADOS');
-  confere('API: nenhuma saída de caixa', (await db('cash_flow_ledger')).filter(c => c.direction === 'outflow').length === 0);
+  const periodo = { periodoInicio: hojeSP, periodoFim: hojeSP };
+  const revisao = { ...periodo, valorRevisadoCentavos: liquido, lotesRevisados: [{ loteId, profissionalId: ana.id, valorCentavos: liquido }] };
+  for (const [acao, caminho, body] of [
+    ['fechar semana', `/contas/colaborador/${bruno.id}/fechamentos`, { ...periodo, nfseReferencia: null, idempotencyKey: 'e2e-pt-fechar' }],
+    ['pagar pessoa', `/contas/equipe/${ana.id}/pagamentos`, { ...revisao, idempotencyKey: 'e2e-pt-pay' }],
+    ['pagar equipe', '/contas/equipe/pagamentos', { ...revisao, idempotencyKey: 'e2e-pt-team' }],
+    ['estornar lote', `/contas/equipe/lotes/${lotePagoId}/estorno`, { motivo: 'Teste da trava', idempotencyKey: 'e2e-pt-estorno' }]
+  ]) {
+    const r = await chamar(caminho, body);
+    confere(`API: ${acao} recusado com 409 PAGAMENTOS_NAO_LIBERADOS`, r.status === 409 && r.json.error?.code === 'PAGAMENTOS_NAO_LIBERADOS', JSON.stringify([r.status, r.json.error?.code]));
+  }
+  confere('API: lotes, contas, vales e ledgers preservados', await estadoFinanceiro() === antes);
 
   console.log('ERROS:', JSON.stringify(falhas));
   if (falhas.length) process.exitCode = 1;

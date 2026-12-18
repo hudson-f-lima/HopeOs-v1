@@ -1,4 +1,5 @@
 const { createAppError } = require('../errors');
+const { env } = require('../config/env');
 const repo = require('../repositories/Onda05Repository');
 const { equipeComSaldoDoLedger } = require('../services/alertasFinanceiros');
 
@@ -15,31 +16,36 @@ function nonNeg(value, field) {
   return n;
 }
 
-// Dia civil de um lançamento no fuso da instalação (APP_TIMEZONE). Datas puras YYYY-MM-DD ficam como estão.
-function diaLocal(createdAt) {
-  const raw = createdAt instanceof Date ? createdAt.toISOString() : String(createdAt);
-  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
-  const date = new Date(raw);
-  if (!Number.isFinite(date.getTime())) return '';
-  return new Intl.DateTimeFormat('en-CA', { timeZone: require('../config/env').env.APP_TIMEZONE,
-    year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
-}
-
 function requireScope(scope) {
   if (!scope?.empresa_id || !scope?.unidade_id) {
     throw createAppError('ESCOPO_OBRIGATORIO', 'empresa_id e unidade_id são obrigatórios.', 422);
   }
 }
 
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function isCalendarDate(value) {
+  const date = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
 function validateIsoDate(value, field) {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+  if (typeof value !== 'string' || !ISO_DATE.test(value)) {
     throw createAppError('INVALID_DATE', `${field} deve estar no formato YYYY-MM-DD.`, 422, { field });
   }
-  const d = new Date(`${value}T00:00:00Z`);
-  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== value) {
+  if (!isCalendarDate(value)) {
     throw createAppError('INVALID_DATE', `${field} inválida.`, 422, { field });
   }
   return value;
+}
+
+// Datas civis já pertencem ao período informado. Instantes precisam do fuso da instalação.
+function diaLocal(value) {
+  if (typeof value === 'string' && ISO_DATE.test(value)) return isCalendarDate(value) ? value : '';
+  if (typeof value !== 'string' && typeof value !== 'number' && !(value instanceof Date)) return '';
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return '';
+  return date.toLocaleDateString('en-CA', { timeZone: env.APP_TIMEZONE, year: 'numeric', month: '2-digit', day: '2-digit' });
 }
 
 function daysBetweenInclusive(startIso, endIso) {
@@ -80,9 +86,29 @@ function requireKey(value) {
   return value.trim();
 }
 
-// Dia civil do caixa no fuso da aplicação (relógio injetado; nunca a data da máquina).
-function diaLocal(ms) {
-  return new Date(ms).toLocaleDateString('en-CA', { timeZone: process.env.APP_TIMEZONE || 'America/Sao_Paulo' });
+function reviewedBatchesById(value) {
+  if (!Array.isArray(value)) {
+    throw createAppError('INVALID_PAYMENT_BATCHES', 'Informe os lotes revisados antes de confirmar o pagamento.', 422);
+  }
+  const byId = new Map();
+  const professionals = new Set();
+  for (const entry of value) {
+    const { batch_id, professional_id, amount_cents } = entry ?? {};
+    if (typeof batch_id !== 'string' || !batch_id || typeof professional_id !== 'string' || !professional_id ||
+        byId.has(batch_id) || professionals.has(professional_id)) {
+      throw createAppError('INVALID_PAYMENT_BATCHES', 'Informe um lote distinto por profissional.', 422);
+    }
+    const amount = cents(amount_cents, 'amount_cents');
+    if (amount <= 0n) throw createAppError('PAYOUT_NOT_POSITIVE', 'Lote sem valor a pagar.', 422);
+    byId.set(batch_id, { professional_id, amount });
+    professionals.add(professional_id);
+  }
+  return byId;
+}
+
+function matchesReviewedBatch(reviewed, batch, amount) {
+  const entry = reviewed.get(batch.id);
+  return entry?.professional_id === batch.professional_id && entry.amount === amount;
 }
 
 function pagamentoPublico({ batch, payout, cash_flow_entry_id }) {
@@ -300,10 +326,8 @@ class ProfessionalAccountService {
     await repo.lockScope(tx, scope);
     const existing = await repo.findSettlementBatchByKey(tx, idempotency_key);
     if (existing) {
-      const sameEnd = String(existing.period_end).slice(0, 10) === end;
-      const sameStart = String(existing.period_start).slice(0, 10) === start;
       if (existing.empresa_id !== scope.empresa_id || existing.unidade_id !== scope.unidade_id ||
-          existing.professional_id !== professional_id || !sameStart || !sameEnd ||
+          existing.professional_id !== professional_id || existing.period_start !== start || existing.period_end !== end ||
           (existing.nfse_reference ?? null) !== cleanNfse) {
         throw createAppError('IDEMPOTENCY_CONFLICT', 'idempotencyKey de fechamento divergente.', 409);
       }
@@ -313,14 +337,13 @@ class ProfessionalAccountService {
     const existingBatches = await repo.listSettlementBatches(tx, scope, professional_id);
     const overlap = existingBatches.find(b =>
       b.status !== 'reversed' &&
-      String(b.period_start).slice(0, 10) <= end &&
-      String(b.period_end).slice(0, 10) >= start
+      b.period_start <= end &&
+      b.period_end >= start
     );
     if (overlap) {
       throw createAppError('SETTLEMENT_PERIOD_OVERLAP', 'Já existe lote de fechamento sobreposto para este período.', 409);
     }
 
-    const acc = await repo.getOrCreateProfessionalAccountForUpdate(tx, scope, professional_id);
     const allEntries = await tx.ledger.rows(scope, 'professional_wallet_ledger', { professional_id });
     // Período em dias locais (APP_TIMEZONE), o mesmo recorte do extrato: venda às 22h de sábado em
     // São Paulo pertence a essa semana, não à seguinte (o dia UTC já virou).
@@ -338,10 +361,14 @@ class ProfessionalAccountService {
       const net = cents(e.net_cents, 'net_cents');
       if (e.tax_classification === 'partner_quota') pureCommission += net;
       else if (e.tax_classification === 'bonus') bonus += net;
-      else if (e.tax_classification === 'tip_exempt') tips += net;
+      else if (e.tax_classification === 'tip_exempt' || e.tax_classification === 'tip_reversal') tips += net;
       else if (e.tax_classification === 'indemnity_no_show') indemnity += net;
     }
+    if (tips < 0n) {
+      throw createAppError('TIP_SUBTOTAL_NEGATIVE', 'O saldo de gorjetas do período é negativo.', 409);
+    }
 
+    const acc = await repo.getOrCreateProfessionalAccountForUpdate(tx, scope, professional_id);
     const monthlyGuarantee = nonNeg(acc.min_guarantee_monthly_cents ?? 0, 'min_guarantee_monthly_cents');
     const activeDays = pro_rata_days != null ? Number(pro_rata_days) : daysBetweenInclusive(start, end);
     const totalDays = period_total_days != null ? Number(period_total_days) : daysInMonth(start);
@@ -424,7 +451,7 @@ class ProfessionalAccountService {
   // Uma função para pessoa e equipe (SPEC §4.2). Tudo ou nada: qualquer recusa dura desfaz a transação inteira;
   // lote já pago ou sem valor fica na lista de exceções e não é pago de novo. Pagamento só depois do corte
   // D-137 e da paridade dos PRs seguintes: preparar a rota não libera o uso (PRD §5).
-  async payBatches(scope, { period_start, period_end, professional_id = null, expected_total_cents,
+  async payBatches(scope, { period_start, period_end, professional_id = null, expected_total_cents, expected_batches,
     idempotency_key, actor_user_id, guard = null }, { tx } = {}) {
     requireScope(scope);
     const start = validateIsoDate(period_start, 'period_start');
@@ -432,63 +459,70 @@ class ProfessionalAccountService {
     if (end < start) throw createAppError('INVALID_PERIOD', 'period_end deve ser maior ou igual a period_start.', 422);
     const key = requireKey(idempotency_key);
     if (!actor_user_id) throw createAppError('ACTOR_CONTEXT_MISSING', 'Ator não resolvido; escrita bloqueada.', 500);
-    const expected = nonNeg(expected_total_cents, 'expected_total_cents');
+    const expected = cents(expected_total_cents, 'expected_total_cents');
+    if (expected < 0n) throw createAppError('NEGATIVE_AMOUNT_NOT_ALLOWED', 'expected_total_cents não pode ser negativo.', 422);
+    const reviewed = reviewedBatchesById(expected_batches);
     if (!tx) {
       return this.store.transaction(t => this.payBatches(scope, {
-        period_start: start, period_end: end, professional_id, expected_total_cents: expected, idempotency_key: key, actor_user_id, guard
+        period_start: start, period_end: end, professional_id, expected_total_cents: expected, expected_batches,
+        idempotency_key: key, actor_user_id, guard
       }, { tx: t }));
     }
 
     await repo.lockScope(tx, scope);
     const batches = await repo.listSettlementBatchesForPeriod(tx, scope, start, end, professional_id);
-    if (professional_id && !batches.length) {
-      throw createAppError('BATCH_NOT_FOUND', 'Sem lote de fechamento para este profissional no período.', 404);
+    const previous = await repo.listUnitPayoutsForKey(tx, scope, key);
+    if (previous.length) {
+      const byId = new Map(batches.map(batch => [batch.id, batch]));
+      const conflict = () => createAppError('IDEMPOTENCY_CONFLICT', 'idempotencyKey já usada com outro plano de pagamento.', 409);
+      if (previous.length !== reviewed.size) throw conflict();
+
+      let total = 0n;
+      const paid = previous.map(payout => {
+        const batch = byId.get(payout.settlement_batch_id);
+        const amount = -cents(payout.net_cents, 'net_cents');
+        if (!batch || payout.professional_id !== batch.professional_id || !matchesReviewedBatch(reviewed, batch, amount) ||
+            !['paid', 'reversed'].includes(batch.status) || !batch.cash_flow_entry_id ||
+            cents(batch.net_payout_cents, 'net_payout_cents') !== amount) throw conflict();
+        total += amount;
+        return { batch, payout, cash_flow_entry_id: batch.cash_flow_entry_id };
+      });
+      if (total !== expected) throw conflict();
+      if (typeof guard === 'function') guard(paid.map(p => p.batch.professional_id));
+      return { idempotent: true, period_start: start, period_end: end, total_cents: total.toString(), paid: paid.map(pagamentoPublico), exceptions: [] };
     }
+
     const paid = [];
     const exceptions = [];
-    let replays = 0;
     for (const batch of batches) {
-      const payoutKey = `payout/${key}/${batch.professional_id}`;
-      const [previous] = await tx.ledger.rows(scope, 'professional_wallet_ledger', { idempotency_key: payoutKey });
-      if (previous) {
-        if (previous.settlement_batch_id !== batch.id) {
-          throw createAppError('IDEMPOTENCY_CONFLICT', 'idempotencyKey já usada com outro lote.', 409);
-        }
-        replays += 1;
-        paid.push({ batch, payout: previous, cash_flow_entry_id: batch.cash_flow_entry_id });
-        continue;
-      }
       if (batch.status === 'reversed') continue;
+      const amount = cents(batch.net_payout_cents, 'net_payout_cents');
       if (batch.status === 'paid') {
-        if (professional_id) throw createAppError('BATCH_ALREADY_PAID', 'Este lote já foi pago.', 409);
+        if (professional_id && reviewed.size === 1 && matchesReviewedBatch(reviewed, batch, amount) && expected === amount) {
+          throw createAppError('BATCH_ALREADY_PAID', 'Este lote já foi pago.', 409);
+        }
         exceptions.push({ professional_id: batch.professional_id, batch_id: batch.id, code: 'BATCH_ALREADY_PAID' });
         continue;
       }
-      const amount = cents(batch.net_payout_cents, 'net_payout_cents');
       if (amount <= 0n) {
-        if (professional_id) throw createAppError('PAYOUT_NOT_POSITIVE', 'Lote sem valor a pagar.', 422);
         exceptions.push({ professional_id: batch.professional_id, batch_id: batch.id, code: 'PAYOUT_NOT_POSITIVE' });
         continue;
       }
       paid.push({ batch, amount });
     }
-    if (replays && replays !== paid.length) {
-      throw createAppError('IDEMPOTENCY_CONFLICT', 'idempotencyKey já usada com outro conjunto de lotes.', 409);
-    }
-    const total = paid.reduce((sum, p) => sum + cents(p.batch.net_payout_cents, 'net_payout_cents'), 0n);
-    // O valor revisado na tela precisa ser o oficial: plano mudou -> conflito, nunca pagar valor diferente.
-    if (total !== expected) {
-      throw createAppError('PAYMENT_PLAN_CHANGED', 'O valor do pagamento mudou; revise antes de confirmar.', 409, {
+    const total = paid.reduce((sum, p) => sum + p.amount, 0n);
+    if (total !== expected || paid.length !== reviewed.size || paid.some(p => !matchesReviewedBatch(reviewed, p.batch, p.amount))) {
+      throw createAppError('PAYMENT_PLAN_CHANGED', 'O plano de pagamento mudou. Revise os lotes antes de confirmar.', 409, {
         expected_total_cents: expected.toString(), official_total_cents: total.toString()
       });
     }
     if (!paid.length) throw createAppError('NOTHING_TO_PAY', 'Nenhum lote elegível para pagamento no período.', 409, { exceptions });
     // Regra do próprio dinheiro (rota) avaliada sob trava, antes de qualquer escrita.
     if (typeof guard === 'function') guard(paid.map(p => p.batch.professional_id));
-    if (replays) return { idempotent: true, period_start: start, period_end: end, total_cents: total.toString(), paid: paid.map(pagamentoPublico), exceptions };
 
-    const settlementDate = diaLocal(this.clock());
-    const now = new Date(this.clock()).toISOString();
+    const instant = this.clock();
+    const settlementDate = diaLocal(instant);
+    const now = new Date(instant).toISOString();
     const out = [];
     for (const { batch, amount } of paid) {
       const pid = batch.professional_id;
@@ -612,7 +646,7 @@ class ProfessionalAccountService {
     // esse dia e sem lançamento anterior no ledger não é lançado (evita contar duas vezes); quem já tinha
     // lançamento continua recebendo os deltas compensatórios.
     const aberturas = new Map((await tx.ledger.rows(scope, 'professional_wallet_ledger', { tax_classification: 'opening_balance' }))
-      .map(r => [r.professional_id, diaLocal(new Date(r.created_at).getTime())]));
+      .map(r => [r.professional_id, diaLocal(r.created_at)]));
     for (const u of unidades) {
       if (u.estado !== 'liberada') continue;
       const ciclo = { assinatura_id: u.assinaturaId, ciclo_inicio: u.cicloInicio };
@@ -822,19 +856,26 @@ class ProfessionalAccountService {
       const run = t => this.getPaymentPlan(scope, { period_start: start, period_end: end }, { tx: t });
       return typeof this.store.readOnly === 'function' ? this.store.readOnly(run) : this.store.transaction(run);
     }
-    const [equipe, lotes] = await Promise.all([
+    const [equipe, doPeriodo, lotesHistorico] = await Promise.all([
       equipeComSaldoDoLedger(tx, scope),
-      repo.listUnitSettlementBatchesReadOnly(tx, scope, start, end)
+      repo.listUnitPeriodBatchesReadOnly(tx, scope, start, end),
+      repo.listUnitSettlementHistoryReadOnly(tx, scope)
     ]);
     const nomes = new Map(equipe.map(r => [r.professional_id, r.nome || null]));
     const saldos = new Map(equipe.map(r => [r.professional_id, cents(r.available_balance_cents ?? 0, 'available_balance_cents')]));
-    const doPeriodo = lotes.filter(b => String(b.period_start).slice(0, 10) === start && String(b.period_end).slice(0, 10) === end);
-    const ids = [...new Set([...equipe.map(r => r.professional_id), ...doPeriodo.map(b => b.professional_id)])];
+    const ids = new Set(nomes.keys());
+    const ativos = new Map();
+    const estornados = new Map();
+    for (const batch of doPeriodo) {
+      const pid = batch.professional_id;
+      ids.add(pid);
+      if (batch.status === 'reversed') estornados.set(pid, (estornados.get(pid) ?? 0) + 1);
+      else if (!ativos.has(pid)) ativos.set(pid, batch);
+    }
     let total = 0n; let quantidade = 0;
     const bloqueios = [];
-    const linhas = ids.map(pid => {
-      const ativos = doPeriodo.filter(b => b.professional_id === pid && b.status !== 'reversed');
-      const lote = ativos[0] || null;
+    const linhas = [...ids].map(pid => {
+      const lote = ativos.get(pid);
       const saldo = saldos.get(pid) ?? 0n;
       let situacao = 'SEM_LOTE';
       if (lote) {
@@ -849,7 +890,7 @@ class ProfessionalAccountService {
         nome: nomes.get(pid) ?? null,
         saldo_centavos: saldo.toString(),
         situacao,
-        estornados_no_periodo: doPeriodo.filter(b => b.professional_id === pid && b.status === 'reversed').length,
+        estornados_no_periodo: estornados.get(pid) ?? 0,
         lote: lote ? {
           id: lote.id, status: lote.status,
           comissao_centavos: String(lote.pure_commission_cents ?? 0),
@@ -862,9 +903,9 @@ class ProfessionalAccountService {
         } : null
       };
     });
-    const historico = lotes.filter(b => ['paid', 'reversed'].includes(b.status)).slice(0, 20).map(b => ({
+    const historico = lotesHistorico.slice(0, 20).map(b => ({
       lote_id: b.id, profissional_id: b.professional_id, nome: nomes.get(b.professional_id) ?? null,
-      periodo_inicio: String(b.period_start).slice(0, 10), periodo_fim: String(b.period_end).slice(0, 10),
+      periodo_inicio: b.period_start, periodo_fim: b.period_end,
       status: b.status, liquido_centavos: String(b.net_payout_cents ?? 0), pago_em: b.paid_at ? new Date(b.paid_at).toISOString() : null
     }));
     return {
@@ -896,8 +937,9 @@ class ProfessionalAccountService {
 
     const totals = { partner_quota: 0n, bonus: 0n, tip_exempt: 0n, indemnity_no_show: 0n, advance_offset: 0n };
     for (const e of filtered) {
-      if (Object.hasOwn(totals, e.tax_classification)) {
-        totals[e.tax_classification] += cents(e.net_cents, 'net_cents');
+      const classification = e.tax_classification === 'tip_reversal' ? 'tip_exempt' : e.tax_classification;
+      if (Object.hasOwn(totals, classification)) {
+        totals[classification] += cents(e.net_cents, 'net_cents');
       }
     }
 

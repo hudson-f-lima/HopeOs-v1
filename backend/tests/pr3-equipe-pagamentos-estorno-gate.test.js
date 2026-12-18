@@ -51,6 +51,9 @@ const ledger = pid => (flowStore.state.professional_wallet_ledger || []).filter(
 const saldo = pid => ledger(pid).reduce((t, r) => t + BigInt(r.net_cents), 0n);
 const lote = (pid, status) => (flowStore.state.professional_settlement_batches || [])
   .find(b => b.professional_id === pid && (!status || b.status === status));
+const loteRevisado = (pid, valor) => ({
+  loteId: (lote(pid, 'draft') || lote(pid)).id, profissionalId: pid, valorCentavos: valor
+});
 const caixa = () => flowStore.state.cash_flow_ledger || [];
 const conta = pid => flowStore.state.professional_wallet_accounts.find(a => a.professional_id === pid);
 const entrada = (pid, cls, net, dia, key) => ({
@@ -63,10 +66,13 @@ const fechar = (pid, key, inicio = INICIO, fim = FIM) => req(`/api/contas/colabo
   actor: 'admin', method: 'POST', body: { periodoInicio: inicio, periodoFim: fim, diasProRata: 7, totalDiasPeriodo: 31, idempotencyKey: key }
 });
 const pagar = (pid, valor, key, actor = 'admin') => req(`/api/contas/equipe/${pid}/pagamentos`, {
-  actor, method: 'POST', body: { periodoInicio: INICIO, periodoFim: FIM, valorRevisadoCentavos: valor, idempotencyKey: key }
+  actor, method: 'POST', body: { periodoInicio: INICIO, periodoFim: FIM, valorRevisadoCentavos: valor, lotesRevisados: [loteRevisado(pid, valor)], idempotencyKey: key }
 });
-const pagarEquipe = (valor, key, actor = 'admin') => req('/api/contas/equipe/pagamentos', {
-  actor, method: 'POST', body: { periodoInicio: INICIO, periodoFim: FIM, valorRevisadoCentavos: valor, idempotencyKey: key }
+const pagarEquipe = (lotesRevisados, key, actor = 'admin') => req('/api/contas/equipe/pagamentos', {
+  actor, method: 'POST', body: {
+    periodoInicio: INICIO, periodoFim: FIM, valorRevisadoCentavos: lotesRevisados.reduce((total, l) => total + l.valorCentavos, 0),
+    lotesRevisados, idempotencyKey: key
+  }
 });
 
 before(async () => {
@@ -145,14 +151,15 @@ after(async () => {
 });
 
 test('RBAC, próprio dinheiro e isolamento por empresa/unidade', async () => {
+  const revisados = [loteRevisado(PROF1, 7000), loteRevisado(PROF2, 4000), loteRevisado(PROF3, 2500)];
   assert.equal((await pagar(PROF2, 4000, 'sem-token', null)).status, 401);
   assert.equal((await pagar(PROF2, 4000, 'rbac-rec', 'recepcao')).status, 403);
-  assert.equal((await pagarEquipe(13500, 'rbac-prof', 'prof1')).status, 403);
+  assert.equal((await pagarEquipe(revisados, 'rbac-prof', 'prof1')).status, 403);
   const proprio = await pagar(PROF1, 7000, 'rbac-gestor', 'gestorSelf');
   assert.equal(proprio.status, 403);
   assert.equal(proprio.json.error.code, 'OWN_MONEY_FORBIDDEN');
   // Equipe com o próprio gestor elegível: recusa sob trava, antes de escrever.
-  assert.equal((await pagarEquipe(13500, 'rbac-gestor-equipe', 'gestorSelf')).status, 403); // 7000 + 4000 + 2500
+  assert.equal((await pagarEquipe(revisados, 'rbac-gestor-equipe', 'gestorSelf')).status, 403);
   // Empresa B não paga nem estorna lote da empresa A.
   assert.equal((await pagar(PROF1, 7000, 'rbac-b', 'adminB')).status, 404);
   const ana = lote(PROF1);
@@ -161,7 +168,7 @@ test('RBAC, próprio dinheiro e isolamento por empresa/unidade', async () => {
   })).status, 404);
   // Corpo não confere autoridade: empresa_id no corpo é recusado.
   const intruso = await req(`/api/contas/equipe/${PROF2}/pagamentos`, {
-    actor: 'admin', method: 'POST', body: { periodoInicio: INICIO, periodoFim: FIM, valorRevisadoCentavos: 4000, idempotencyKey: 'rbac-tenant', empresa_id: E2 }
+    actor: 'admin', method: 'POST', body: { periodoInicio: INICIO, periodoFim: FIM, valorRevisadoCentavos: 4000, lotesRevisados: [loteRevisado(PROF2, 4000)], idempotencyKey: 'rbac-tenant', empresa_id: E2 }
   });
   assert.equal(intruso.status, 422);
   assert.equal((await pagar(PROF2, 4000, '')).status, 422); // idempotencyKey obrigatória
@@ -204,7 +211,8 @@ test('segundo pagamento do mesmo lote e plano alterado são recusados sem escrit
 
 test('pagamento acima do saldo desfaz o lote inteiro; depois paga os elegíveis e pula quem já está pago', async () => {
   // Elegíveis: Ana 7000 + Caio 2500 = 9500 (Bruno já pago vira exceção). Caio tem saldo 1500 < 2500.
-  const acima = await pagarEquipe(9500, 'team-1');
+  const revisados = [loteRevisado(PROF1, 7000), loteRevisado(PROF3, 2500)];
+  const acima = await pagarEquipe(revisados, 'team-1');
   assert.equal(acima.status, 422);
   assert.equal(acima.json.error.code, 'PAYMENT_EXCEEDS_BALANCE');
   assert.equal(lote(PROF1).status, 'draft'); // tudo ou nada: Ana não ficou paga
@@ -212,7 +220,7 @@ test('pagamento acima do saldo desfaz o lote inteiro; depois paga os elegíveis 
   assert.equal(caixa().length, 1);
   // Bônus de 1000 em 21/07 (fora do período): saldo do Caio = 1500 + 1000 = 2500.
   flowStore.state.professional_wallet_ledger.push(entrada(PROF3, 'bonus', 1000, '2026-07-21', 'fx-caio-bonus'));
-  const equipe = await pagarEquipe(9500, 'team-2');
+  const equipe = await pagarEquipe(revisados, 'team-2');
   assert.equal(equipe.status, 201, JSON.stringify(equipe.json));
   assert.deepEqual(equipe.json.data.paid.map(p => p.professional_id).sort(), [PROF1, PROF3].sort());
   assert.deepEqual(equipe.json.data.exceptions, [{ professional_id: PROF2, batch_id: lote(PROF2).id, code: 'BATCH_ALREADY_PAID' }]);
@@ -220,8 +228,8 @@ test('pagamento acima do saldo desfaz o lote inteiro; depois paga os elegíveis 
   assert.equal(saldo(PROF3), 0n); // 2500 − 2500
   const saidas = caixa().filter(c => c.direction === 'outflow').map(c => c.net_cents).sort();
   assert.deepEqual(saidas, ['2500', '4000', '7000']);
-  assert.equal((await pagarEquipe(9500, 'team-2')).status, 200); // replay
-  const nada = await pagarEquipe(9500, 'team-3');
+  assert.equal((await pagarEquipe(revisados, 'team-2')).status, 200); // replay
+  const nada = await pagarEquipe(revisados, 'team-3');
   assert.equal(nada.status, 409);
   assert.equal(caixa().length, 3);
 });

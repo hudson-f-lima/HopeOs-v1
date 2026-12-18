@@ -5,6 +5,7 @@ const { once } = require('node:events');
 
 process.env.SUPABASE_URL = process.env.SUPABASE_URL || 'https://example.invalid';
 process.env.SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || 'fixture-local';
+process.env.EQUIPE_PAGAMENTOS_LIBERADOS = 'true';
 
 const { app } = require('../src/app');
 const { createMemoryIdentityStore, setIdentityStore } = require('../src/auth/identityStore');

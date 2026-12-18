@@ -614,6 +614,8 @@ function renderGanhosOnda05(data, mes) {
   const acc = data.account || {};
   const totals = data.totals_cents || {};
   const canManage = canManageCollaborator(acc.professional_id);
+  const podeFechar = canManage && data.pagamentos_liberados === true;
+  el('mgLote')?.classList.toggle('hidden', !podeFechar);
   const { inicio, fim } = monthBounds(mes);
   const maxPct = Number(acc.max_advance_pct ?? 80);
 
@@ -675,6 +677,8 @@ function renderGanhosOnda05(data, mes) {
           <p id="o5ValeMsg" class="co5-status-msg hidden" role="status"></p>
         </form>
       </details>
+    ` : ''}
+    ${podeFechar ? `
       <details class="co5-disclosure" id="o5LoteDisclosure">
         <summary>Gerar lote de fechamento e NFSe</summary>
         <form id="o5LoteForm">
@@ -737,6 +741,7 @@ function renderGanhosOnda05(data, mes) {
 
   el('o5LoteForm')?.addEventListener('submit', async (ev) => {
     ev.preventDefault();
+    if (!podeFechar || !ev.currentTarget.isConnected || !canManageCollaborator(acc.professional_id)) return;
     const msg = el('o5LoteMsg');
     const btn = el('btnO5GerarLote');
     const periodoInicio = el('o5LoteInicio')?.value;
@@ -775,6 +780,7 @@ async function carregarContaColaborador(profId, mes) {
   const seq = ++gainsSeq;
   const box = el('ganhosContaOnda05');
   if (!box) return;
+  el('mgLote')?.classList.add('hidden');
   if (!sessionPode('ganhos:ver')) {
     box.classList.add('hidden');
     box.innerHTML = '';

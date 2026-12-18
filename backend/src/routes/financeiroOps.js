@@ -500,7 +500,7 @@ router.get('/contas/colaborador/:profissionalId', authorize('ganhos:ver'), async
       period_start: inicio,
       period_end: fim
     });
-    res.set('Cache-Control', 'no-store').json({ ok: true, data });
+    res.set('Cache-Control', 'no-store').json({ ok: true, data: { ...data, pagamentos_liberados: pagamentosEquipeLiberados() } });
   } catch (err) { next(err); }
 });
 
@@ -559,6 +559,7 @@ router.post('/contas/colaborador/:profissionalId/fechamentos', authorize('comiss
     const repo = new SupabaseRepository(req.auth.empresa_id);
     await profissionalDaEmpresa(repo, targetId);
     assertNaoProprioDinheiro(req, [targetId]);
+    exigirPagamentosLiberados();
     const out = await getOnda05(req).professionalAccount.generateSettlementBatch(scope, {
       professional_id: targetId,
       period_start: periodoInicio,
@@ -575,8 +576,7 @@ router.post('/contas/colaborador/:profissionalId/fechamentos', authorize('comiss
 // ---------- 045 (D-140): pagar a equipe, estornar pagamento e NFSe do lote pago (PR 3) ----------
 // Rotas finas: validam forma, escopo e ator; a regra mora em ProfessionalAccountService. Preparar a rota não
 // libera o uso real: a ativação depende do corte D-137 e da paridade dos PRs 4–6 (SPEC §4.3).
-// Trava operacional (auditoria #210): sem a liberação do Owner no ambiente, nenhuma saída nem estorno de
-// pagamento da equipe é gravado. Avaliada depois de RBAC, validação e próprio dinheiro, antes de qualquer escrita.
+// A conferência pré-virada permite consultar o plano. Fechar, pagar e estornar exigem liberação.
 function exigirPagamentosLiberados() {
   if (!pagamentosEquipeLiberados()) {
     throw createAppError('PAGAMENTOS_NAO_LIBERADOS', 'Pagamentos da equipe ainda não liberados nesta instalação. O proprietário libera na virada.', 409);
@@ -584,11 +584,27 @@ function exigirPagamentosLiberados() {
 }
 
 function corpoPagamento(req) {
-  const b = corpo(req, ['periodoInicio', 'periodoFim', 'valorRevisadoCentavos', 'idempotencyKey']);
+  const b = corpo(req, ['periodoInicio', 'periodoFim', 'valorRevisadoCentavos', 'idempotencyKey', 'lotesRevisados']);
+  if (!Array.isArray(b.lotesRevisados) || !b.lotesRevisados.length) {
+    throw invalido('lotesRevisados', 'Informe os lotes revisados antes de confirmar o pagamento.');
+  }
+  const expectedBatches = b.lotesRevisados.map((lote, index) => {
+    const campo = `lotesRevisados[${index}]`;
+    if (!lote || typeof lote !== 'object' || Array.isArray(lote) ||
+        Object.keys(lote).some(chave => !['loteId', 'profissionalId', 'valorCentavos'].includes(chave))) {
+      throw invalido(campo, 'Informe loteId, profissionalId e valorCentavos.');
+    }
+    return {
+      batch_id: validateUUID(lote.loteId, `${campo}.loteId`),
+      professional_id: validateUUID(lote.profissionalId, `${campo}.profissionalId`),
+      amount_cents: centavos(lote.valorCentavos, `${campo}.valorCentavos`)
+    };
+  });
   return {
     period_start: dataValida(b.periodoInicio, 'periodoInicio'),
     period_end: dataValida(b.periodoFim, 'periodoFim'),
     expected_total_cents: centavos(b.valorRevisadoCentavos, 'valorRevisadoCentavos', { min: 1 }),
+    expected_batches: expectedBatches,
     idempotency_key: chave(b.idempotencyKey),
     actor_user_id: req.auth.actor_id,
     guard: ids => assertNaoProprioDinheiro(req, ids)

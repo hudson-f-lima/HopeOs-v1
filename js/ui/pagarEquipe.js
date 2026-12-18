@@ -1,8 +1,8 @@
 // "Pagar a equipe" (M16 · PR 6 · D-137/D-140). Tela só de apresentação: o plano, os saldos e o total do lote
 // vêm do servidor em centavos (GET /contas/equipe/lotes); a escrita usa só as rotas D-137
 // (POST /contas/equipe/:id/pagamentos, POST /contas/equipe/pagamentos, POST /contas/equipe/lotes/:id/estorno).
-// Nada de soma ou cálculo de saldo aqui. Chave de idempotência determinística por intenção (lote(s) + valor):
-// repetir o toque ou perder a resposta reaproveita a mesma chave e o servidor devolve o replay.
+// A confirmação guarda o período e os valores de cada lote revisado. A mesma revisão reutiliza a chave
+// de idempotência se a resposta se perder.
 import { api, onAuthContextChanged, StaleContextError } from '../api.js';
 import { state, stateBus, sessionPode } from '../state.js';
 import { escapeHtml, todayStr, addDays, startOfWeek } from '../utils.js';
@@ -24,15 +24,10 @@ export function semanaFechada(hojeIso) {
   return { inicio: addDays(inicioSemana, -7), fim: addDays(inicioSemana, -1) };
 }
 
-// FNV-1a 32 bits: resume a lista de lotes numa chave curta e estável (mesma intenção -> mesma chave).
-function resumo(texto) {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < texto.length; i++) { h ^= texto.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
-  return h.toString(16).padStart(8, '0');
-}
-export function chavePagamento({ loteIds, totalCentavos }) {
-  const ids = [...loteIds].sort();
-  return `pe-pay:${ids.length === 1 ? ids[0] : resumo(ids.join('|')) + ':' + ids.length}:${totalCentavos}`;
+export async function chavePagamento(tipo, revisao) {
+  const bytes = new TextEncoder().encode(JSON.stringify([tipo, revisao]));
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return `pe-pay:${Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('')}`;
 }
 export const chaveEstorno = loteId => `pe-estorno:${loteId}`;
 export const chaveFechamento = ({ unidadeId, profissionalId, inicio, fim, reabertura = 0 }) =>
@@ -74,10 +69,12 @@ function motivoExcecao(l) {
   return SITUACAO[l.situacao] || l.situacao;
 }
 
-export function htmlExcecoes(excecoes) {
+const podeFecharSemana = linha => linha?.situacao === 'SEM_LOTE' && BigInt(linha.saldo_centavos) > 0n && !linha.proprio_bloqueado;
+
+export function htmlExcecoes(excecoes, liberado) {
   if (!excecoes.length) return '';
   return '<h4 class="pe-sub">Exceções</h4><ul class="pe-excecoes">' + excecoes.map(l => {
-    const fechar = l.situacao === 'SEM_LOTE' && BigInt(l.saldo_centavos) > 0n && !l.proprio_bloqueado;
+    const fechar = liberado && podeFecharSemana(l);
     return `<li class="pe-excecao" data-pe-excecao="${escapeHtml(l.situacao)}" data-pe-prof="${escapeHtml(l.profissional_id)}">`
       + `<span class="pe-pessoa"><b>${escapeHtml(nomeDe(l))}</b><small>${escapeHtml(motivoExcecao(l))} · saldo ${brl(l.saldo_centavos)}</small></span>`
       + (fechar ? `<button type="button" class="btn btn-secondary pe-acao" data-pe-fechar-semana="${escapeHtml(l.profissional_id)}">Fechar semana</button>` : '')
@@ -99,7 +96,7 @@ export function htmlLote(dados) {
   const lote = dados && dados.lote;
   if (!lote || !lote.quantidade) return '';
   const bloqueado = lote.bloqueios.length > 0;
-  if (dados.liberado === false) {
+  if (dados.liberado !== true) {
     return `<div class="pe-lote"><span class="pe-lote-total"><small>Total da equipe · ${escapeHtml(String(lote.quantidade))} ${lote.quantidade === 1 ? 'pessoa' : 'pessoas'}</small><b class="pe-valor">${brl(lote.total_centavos)}</b></span></div>`;
   }
   return `<div class="pe-lote"><span class="pe-lote-total"><small>Total da equipe · ${escapeHtml(String(lote.quantidade))} ${lote.quantidade === 1 ? 'pessoa' : 'pessoas'}</small><b class="pe-valor">${brl(lote.total_centavos)}</b></span>`
@@ -121,8 +118,8 @@ export function htmlHistorico(historico, liberado = true) {
 
 // Trava do servidor (EQUIPE_PAGAMENTOS_LIBERADOS): sem liberação a tela só confere valores, sem pagar nem estornar.
 export function htmlTrava(liberado) {
-  return liberado === false
-    ? '<p class="pe-aviso pe-trava" id="peTrava" role="note">Pagamentos ainda não liberados nesta instalação. Confira os valores; o proprietário libera pagar e estornar na virada.</p>'
+  return liberado !== true
+    ? '<p class="pe-aviso pe-trava" id="peTrava" role="note">Pagamentos ainda não liberados nesta instalação. Os valores estão disponíveis para conferência.</p>'
     : '';
 }
 
@@ -131,10 +128,11 @@ function render() {
   const { pagaveis, excecoes } = separar(plano);
   el('peUnidade').textContent = `Unidade: ${plano.unidade_nome || plano.unidade_id}`;
   el('pePeriodoResumo').textContent = `Semana ${dataBr(plano.periodo_inicio)} a ${dataBr(plano.periodo_fim)} · trocar`;
-  el('peExcecoes').innerHTML = htmlTrava(plano.liberado) + htmlExcecoes(excecoes);
-  el('peLista').innerHTML = htmlPagaveis(pagaveis, plano.liberado !== false);
+  const liberado = plano.liberado === true;
+  el('peExcecoes').innerHTML = htmlTrava(liberado) + htmlExcecoes(excecoes, liberado);
+  el('peLista').innerHTML = htmlPagaveis(pagaveis, liberado);
   el('peAcaoLote').innerHTML = htmlLote(plano);
-  el('peHistoricoLista').innerHTML = htmlHistorico(plano.historico, plano.liberado !== false);
+  el('peHistoricoLista').innerHTML = htmlHistorico(plano.historico, liberado);
 }
 
 function status(texto, tipo = 'neutro') {
@@ -145,18 +143,27 @@ function status(texto, tipo = 'neutro') {
 
 export async function carregarPlano() {
   if (!podePagarEquipe() || !periodo) return;
-  const atual = ++seq; const sessao = state.session;
+  const atual = ++seq;
+  const { inicio, fim } = periodo;
+  const contexto = contextoAtual();
+  const mudou = () => atual !== seq || contexto !== contextoAtual();
   el('pagarEquipe').setAttribute('aria-busy', 'true');
   if (!plano) status('Carregando saldos da equipe…');
   try {
-    const dados = await api(`/contas/equipe/lotes?inicio=${encodeURIComponent(periodo.inicio)}&fim=${encodeURIComponent(periodo.fim)}`);
-    if (atual !== seq || sessao !== state.session) return;
+    const dados = await api(`/contas/equipe/lotes?inicio=${encodeURIComponent(inicio)}&fim=${encodeURIComponent(fim)}`);
+    if (mudou()) return;
     plano = dados; render(); if (!enviando) status('');
   } catch (e) {
-    if (atual !== seq || sessao !== state.session) return;
+    if (mudou() || e instanceof StaleContextError) return;
+    invalidarPlano();
     if (e.status === 403) { fecharTela(); el('btnPagarEquipe').classList.add('hidden'); status(''); return; }
     status(e.message || 'Não foi possível carregar a equipe.', 'erro');
   } finally { if (atual === seq) el('pagarEquipe').setAttribute('aria-busy', 'false'); }
+}
+
+function invalidarPlano() {
+  plano = null;
+  for (const id of ['peExcecoes', 'peLista', 'peAcaoLote', 'peHistoricoLista']) el(id)?.replaceChildren();
 }
 
 function abrirTela() {
@@ -165,7 +172,7 @@ function abrirTela() {
   if (!calendario) {
     calendario = createHopeDateCalendar(el('pePeriodoCal'), {
       mode: 'range', presets: null, today: todayStr, maxDate: todayStr, label: 'Período do pagamento',
-      onSelect: s => { periodo = { inicio: s.start, fim: s.end }; plano = null; el('pePeriodo').open = false; carregarPlano(); }
+      onSelect: s => { periodo = { inicio: s.start, fim: s.end }; invalidarPlano(); el('pePeriodo').open = false; carregarPlano(); }
     });
   }
   calendario.setSelection({ start: periodo.inicio, end: periodo.fim });
@@ -176,6 +183,9 @@ function abrirTela() {
 }
 
 function fecharTela() {
+  seq++;
+  intencao = null;
+  invalidarPlano();
   el('pagarEquipe')?.classList.add('hidden');
   el('btnPagarEquipe')?.setAttribute('aria-expanded', 'false');
   if (el('peConfirmar')?.open) el('peConfirmar').close();
@@ -183,39 +193,71 @@ function fecharTela() {
 
 function linhaDe(pid) { return plano?.linhas.find(l => l.profissional_id === pid) || null; }
 
+function revisaoPagamento(linhas, totalCentavos) {
+  const lotesRevisados = linhas.map(l => Object.freeze({
+    loteId: l.lote.id, profissionalId: l.profissional_id, valorCentavos: Number(l.lote.liquido_centavos)
+  }));
+  lotesRevisados.sort((a, b) => a.loteId.localeCompare(b.loteId));
+  return Object.freeze({
+    periodoInicio: plano.periodo_inicio,
+    periodoFim: plano.periodo_fim,
+    valorRevisadoCentavos: Number(totalCentavos),
+    lotesRevisados: Object.freeze(lotesRevisados)
+  });
+}
+
 function abrirConfirmacao(nova) {
-  intencao = nova;
+  const dialogo = el('peConfirmar');
+  if (enviando || dialogo.open || plano?.liberado !== true) return;
   const corpo = el('peConfCorpo');
   const motivo = el('peConfMotivoCampo');
   motivo.classList.toggle('hidden', nova.tipo !== 'estorno');
   el('peConfMotivo').value = '';
   el('peConfErro').textContent = '';
   el('peConfOk').disabled = false;
+  const inicio = plano.periodo_inicio;
+  const fim = plano.periodo_fim;
+  const semana = `Semana ${escapeHtml(dataBr(inicio))} a ${escapeHtml(dataBr(fim))}`;
   const saida = `Saída: caixa da unidade ${escapeHtml(plano.unidade_nome || plano.unidade_id)} (lançamento no fluxo de caixa)`;
+  let caminho, body, sucesso;
   if (nova.tipo === 'pessoa') {
     const l = nova.linha;
+    caminho = `/contas/equipe/${encodeURIComponent(l.profissional_id)}/pagamentos`;
+    body = revisaoPagamento([l], l.lote.liquido_centavos);
+    sucesso = 'Pago: ' + moedaM16(l.lote.liquido_centavos) + ' para ' + nomeDe(l) + '. Saída registrada no caixa.';
     el('peConfTitulo').textContent = `Pagar ${nomeDe(l)}`;
     corpo.innerHTML = `<p class="pe-conf-valor">${brl(l.lote.liquido_centavos)}</p><p>${composicao(l.lote)}</p>`
-      + `<p>Semana ${escapeHtml(dataBr(plano.periodo_inicio))} a ${escapeHtml(dataBr(plano.periodo_fim))} · saldo atual ${brl(l.saldo_centavos)}</p><p>${saida}</p>`;
+      + `<p>${semana} · saldo atual ${brl(l.saldo_centavos)}</p><p>${saida}</p>`;
     el('peConfOk').textContent = `Confirmar ${moedaM16(l.lote.liquido_centavos)}`;
   } else if (nova.tipo === 'equipe') {
+    caminho = '/contas/equipe/pagamentos';
+    body = revisaoPagamento(nova.linhas, plano.lote.total_centavos);
+    sucesso = `Equipe paga: ${moedaM16(plano.lote.total_centavos)} em ${nova.linhas.length} ${nova.linhas.length === 1 ? 'lote' : 'lotes'}. Saídas registradas no caixa.`;
     el('peConfTitulo').textContent = 'Pagar a equipe';
     corpo.innerHTML = `<p class="pe-conf-valor">${brl(plano.lote.total_centavos)}</p><ul class="pe-conf-lista">`
       + nova.linhas.map(l => `<li><span>${escapeHtml(nomeDe(l))}</span><b class="pe-valor">${brl(l.lote.liquido_centavos)}</b></li>`).join('')
-      + `</ul><p>${saida}</p>`;
+      + `</ul><p>${semana}</p><p>${saida}</p>`;
     el('peConfOk').textContent = `Confirmar ${moedaM16(plano.lote.total_centavos)}`;
   } else if (nova.tipo === 'estorno') {
     const h = nova.item;
+    caminho = `/contas/equipe/lotes/${encodeURIComponent(h.lote_id)}/estorno`;
+    body = { idempotencyKey: chaveEstorno(h.lote_id) };
+    sucesso = 'Estornado: ' + moedaM16(h.liquido_centavos) + ' de volta ao saldo de ' + (h.nome || 'Profissional') + '.';
     el('peConfTitulo').textContent = `Estornar pagamento de ${h.nome || 'Profissional'}`;
     corpo.innerHTML = `<p class="pe-conf-valor">${brl(h.liquido_centavos)}</p><p>O valor volta ao saldo e entra de volta no caixa. O lote fica Estornado; para pagar de novo, feche a semana outra vez.</p>`;
     el('peConfOk').textContent = 'Confirmar estorno';
   } else {
     const l = nova.linha;
+    caminho = `/contas/colaborador/${encodeURIComponent(l.profissional_id)}/fechamentos`;
+    body = { periodoInicio: inicio, periodoFim: fim, nfseReferencia: null,
+      idempotencyKey: chaveFechamento({ unidadeId: plano.unidade_id, profissionalId: l.profissional_id, inicio, fim, reabertura: l.estornados_no_periodo || 0 }) };
+    sucesso = 'Semana de ' + nomeDe(l) + ' fechada. Confira o valor e pague.';
     el('peConfTitulo').textContent = `Fechar a semana de ${nomeDe(l)}`;
-    corpo.innerHTML = `<p>Gera o lote de ${escapeHtml(dataBr(plano.periodo_inicio))} a ${escapeHtml(dataBr(plano.periodo_fim))} com a composição oficial do servidor. Nada é pago neste passo.</p>`;
+    corpo.innerHTML = `<p>Gera o lote de ${escapeHtml(dataBr(inicio))} a ${escapeHtml(dataBr(fim))} com a composição oficial do servidor. Nada é pago neste passo.</p>`;
     el('peConfOk').textContent = 'Fechar semana';
   }
-  el('peConfirmar').showModal();
+  intencao = Object.freeze({ tipo: nova.tipo, caminho, body: Object.freeze(body), sucesso, inicio, fim, contexto: contextoAtual() });
+  dialogo.showModal();
 }
 
 // Contexto da escrita: se sessão, empresa ou unidade mudarem durante o POST, a resposta é descartada sem
@@ -224,56 +266,48 @@ const contextoAtual = () => JSON.stringify([state.session?.user_id, state.sessio
   state.session?.unidade_id ?? state.session?.unit_id]);
 
 async function confirmar() {
-  if (enviando || !intencao || !plano) return;
-  if (plano.liberado === false && intencao.tipo !== 'fechar') { el('peConfErro').textContent = 'Pagamentos ainda não liberados nesta instalação.'; return; }
-  if (isOfflineCheckoutBlocked()) { el('peConfErro').textContent = 'Sem conexão: pagamento e estorno não são enviados offline.'; return; }
   const i = intencao;
-  let caminho; let body; let sucesso;
-  if (i.tipo === 'pessoa') {
-    const l = i.linha;
-    caminho = `/contas/equipe/${encodeURIComponent(l.profissional_id)}/pagamentos`;
-    body = { periodoInicio: plano.periodo_inicio, periodoFim: plano.periodo_fim, valorRevisadoCentavos: Number(l.lote.liquido_centavos),
-      idempotencyKey: chavePagamento({ loteIds: [l.lote.id], totalCentavos: l.lote.liquido_centavos }) };
-    sucesso = ['Pago:', moedaM16(l.lote.liquido_centavos), 'para', nomeDe(l) + '. Saída registrada no caixa.'].join(' ');
-  } else if (i.tipo === 'equipe') {
-    caminho = '/contas/equipe/pagamentos';
-    body = { periodoInicio: plano.periodo_inicio, periodoFim: plano.periodo_fim, valorRevisadoCentavos: Number(plano.lote.total_centavos),
-      idempotencyKey: chavePagamento({ loteIds: i.linhas.map(l => l.lote.id), totalCentavos: plano.lote.total_centavos }) };
-    sucesso = `Equipe paga: ${moedaM16(plano.lote.total_centavos)} em ${i.linhas.length} ${i.linhas.length === 1 ? 'lote' : 'lotes'}. Saídas registradas no caixa.`;
-  } else if (i.tipo === 'estorno') {
-    const motivo = el('peConfMotivo').value.trim();
-    if (!motivo) { el('peConfErro').textContent = 'Escreva o motivo do estorno.'; el('peConfMotivo').focus(); return; }
-    caminho = `/contas/equipe/lotes/${encodeURIComponent(i.item.lote_id)}/estorno`;
-    body = { motivo, idempotencyKey: chaveEstorno(i.item.lote_id) };
-    sucesso = ['Estornado:', moedaM16(i.item.liquido_centavos), 'de volta ao saldo de', (i.item.nome || 'Profissional') + '.'].join(' ');
-  } else {
-    const l = i.linha;
-    caminho = `/contas/colaborador/${encodeURIComponent(l.profissional_id)}/fechamentos`;
-    body = { periodoInicio: plano.periodo_inicio, periodoFim: plano.periodo_fim, nfseReferencia: null,
-      idempotencyKey: chaveFechamento({ unidadeId: plano.unidade_id, profissionalId: l.profissional_id, inicio: plano.periodo_inicio, fim: plano.periodo_fim, reabertura: l.estornados_no_periodo || 0 }) };
-    sucesso = ['Semana de', nomeDe(l), 'fechada. Confira o valor e pague.'].join(' ');
+  const dialogo = el('peConfirmar');
+  const erro = el('peConfErro');
+  const ok = el('peConfOk');
+  if (enviando || !i || !dialogo.open || ok.disabled || !podePagarEquipe()) return;
+  const mudou = () => i !== intencao || i.contexto !== contextoAtual() || i.inicio !== periodo?.inicio || i.fim !== periodo?.fim;
+  const podeEnviar = () => {
+    if (mudou()) return false;
+    if (plano?.liberado === true) return true;
+    erro.textContent = plano ? 'Pagamentos ainda não liberados nesta instalação.' : 'Atualize o plano e revise os valores novamente.';
+    return false;
+  };
+  if (!podeEnviar()) return;
+  if (isOfflineCheckoutBlocked()) { erro.textContent = 'Sem conexão. Tente novamente quando estiver online.'; return; }
+  const body = { ...i.body };
+  if (i.tipo === 'estorno') {
+    body.motivo = el('peConfMotivo').value.trim();
+    if (!body.motivo) { erro.textContent = 'Escreva o motivo do estorno.'; el('peConfMotivo').focus(); return; }
   }
   enviando = true;
-  const contexto = contextoAtual(); const sessao = state.session;
-  const mudou = () => sessao !== state.session || contexto !== contextoAtual();
-  const ok = el('peConfOk');
   ok.disabled = true; ok.setAttribute('aria-busy', 'true');
-  el('peConfErro').textContent = '';
+  erro.textContent = '';
+  let repetir = true;
   try {
-    await api(caminho, { method: 'POST', body });
+    if (body.lotesRevisados) body.idempotencyKey = await chavePagamento(i.tipo, i.body);
+    if (!podeEnviar()) return;
+    await api(i.caminho, { method: 'POST', body });
     if (mudou()) return;
-    el('peConfirmar').close();
-    status(sucesso, 'ok');
+    dialogo.close();
+    status(i.sucesso, 'ok');
     stateBus.dispatchEvent(new Event('ganhos:conta-atualizada'));
     await carregarPlano();
   } catch (e) {
-    // Plano mudou ou recusa dura: mostra a mensagem do servidor, mantém período e tela, e revalida a lista.
-    if (e instanceof StaleContextError || e?.name === 'StaleContextError' || mudou()) return;
-    el('peConfErro').textContent = e.message || 'Não foi possível concluir.';
+    if (e instanceof StaleContextError || mudou()) return;
+    erro.textContent = e.message || 'Não foi possível concluir.';
     if (e.status === 409 || e.status === 422 || e.status === 404) carregarPlano();
-    if (e.code === 'PAYMENT_PLAN_CHANGED' || e.status === 403) ok.disabled = true;
-    else ok.disabled = false;
-  } finally { enviando = false; ok.removeAttribute('aria-busy'); }
+    repetir = e.code !== 'PAYMENT_PLAN_CHANGED' && e.code !== 'PAGAMENTOS_NAO_LIBERADOS' && e.status !== 403;
+  } finally {
+    enviando = false;
+    ok.removeAttribute('aria-busy');
+    if (!mudou() && dialogo.open) ok.disabled = !repetir;
+  }
 }
 
 export function initPagarEquipe() {
@@ -283,13 +317,14 @@ export function initPagarEquipe() {
   botao.addEventListener('click', () => (el('pagarEquipe').classList.contains('hidden') ? abrirTela() : fecharTela()));
   el('pagarEquipe').addEventListener('click', e => {
     if (e.target.closest('[data-pe-sair]')) { fecharTela(); botao.focus(); return; }
+    if (plano?.liberado !== true) return;
     const pagar = e.target.closest('[data-pe-pagar]');
-    if (pagar) { const l = linhaDe(pagar.dataset.pePagar); if (plano?.liberado !== false && l && l.situacao === 'PAGAVEL' && !l.proprio_bloqueado) abrirConfirmacao({ tipo: 'pessoa', linha: l }); return; }
-    if (e.target.closest('#pePagarLote')) { const { pagaveis } = separar(plano); if (pagaveis.length && plano.liberado !== false && !plano.lote.bloqueios.length) abrirConfirmacao({ tipo: 'equipe', linhas: pagaveis }); return; }
+    if (pagar) { const l = linhaDe(pagar.dataset.pePagar); if (l?.situacao === 'PAGAVEL' && !l.proprio_bloqueado) abrirConfirmacao({ tipo: 'pessoa', linha: l }); return; }
+    if (e.target.closest('#pePagarLote')) { const { pagaveis } = separar(plano); if (pagaveis.length && !plano.lote.bloqueios.length) abrirConfirmacao({ tipo: 'equipe', linhas: pagaveis }); return; }
     const estornar = e.target.closest('[data-pe-estornar]');
-    if (estornar) { const h = plano?.historico.find(x => x.lote_id === estornar.dataset.peEstornar); if (h && h.status === 'paid' && plano.liberado !== false) abrirConfirmacao({ tipo: 'estorno', item: h }); return; }
+    if (estornar) { const h = plano.historico.find(x => x.lote_id === estornar.dataset.peEstornar); if (h?.status === 'paid') abrirConfirmacao({ tipo: 'estorno', item: h }); return; }
     const fechar = e.target.closest('[data-pe-fechar-semana]');
-    if (fechar) { const l = linhaDe(fechar.dataset.peFecharSemana); if (l) abrirConfirmacao({ tipo: 'fechar', linha: l }); }
+    if (fechar) { const l = linhaDe(fechar.dataset.peFecharSemana); if (podeFecharSemana(l)) abrirConfirmacao({ tipo: 'fechar', linha: l }); }
   });
   el('peConfForm').addEventListener('submit', e => { e.preventDefault(); confirmar(); });
   el('peConfirmar').addEventListener('click', e => { if (e.target.closest('[data-pe-cancelar]') && !enviando) el('peConfirmar').close(); });
@@ -300,8 +335,8 @@ export function initPagarEquipe() {
   for (const evento of ['checkout:closed', 'estorno:feito', 'caixa:status']) stateBus.addEventListener(evento, revalidar);
   window.addEventListener('focus', revalidar);
   onAuthContextChanged(() => {
-    seq++; plano = null; periodo = null; intencao = null; fecharTela();
-    el('peExcecoes')?.replaceChildren(); el('peLista')?.replaceChildren(); el('peAcaoLote')?.replaceChildren(); el('peHistoricoLista')?.replaceChildren();
+    periodo = null;
+    fecharTela();
     queueMicrotask(() => el('btnPagarEquipe')?.classList.toggle('hidden', !podePagarEquipe()));
   });
 }
