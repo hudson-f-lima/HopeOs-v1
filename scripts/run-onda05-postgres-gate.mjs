@@ -1,12 +1,13 @@
 import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { offlineEnv } from './run-offline-gate.mjs';
 
 export const postgresIntegrationTests = Object.freeze(['onda05-boot-postgres-integration.test.js', 'pr6-lotes-unidade-postgres-integration.test.js']);
 
 export function postgresIntegrationEnv(input) {
-  if (input.KORTEX_TEST_DB_DISPOSABLE !== 'true') {
-    throw new Error('Confirme PostgreSQL descartável com KORTEX_TEST_DB_DISPOSABLE=true. Este gate escreve dados.');
+  if (!['1', 'true'].includes(input.KORTEX_TEST_DB_DISPOSABLE)) {
+    throw new Error('Confirme PostgreSQL descartável com KORTEX_TEST_DB_DISPOSABLE=1. Este gate escreve dados.');
   }
   let url;
   try { url = new URL(input.KORTEX_TEST_DATABASE_URL); }
@@ -20,11 +21,32 @@ export function postgresIntegrationEnv(input) {
   return { ...offlineEnv(input), NODE_ENV: 'test', DATABASE_URL: input.KORTEX_TEST_DATABASE_URL };
 }
 
+export async function assertPostgres17(pool) {
+  let rows;
+  try {
+    ({ rows } = await pool.query("select current_setting('server_version_num')::int as version"));
+  } catch {
+    throw new Error('Não foi possível confirmar a versão do PostgreSQL local em KORTEX_TEST_DATABASE_URL.');
+  }
+  if (Math.floor(rows[0]?.version / 10000) !== 17) {
+    throw new Error('O gate de integração exige PostgreSQL 17.');
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
+    const env = postgresIntegrationEnv(process.env);
+    const require = createRequire(new URL('../backend/package.json', import.meta.url));
+    const { Pool } = require('pg');
+    const pool = new Pool({ connectionString: env.DATABASE_URL, connectionTimeoutMillis: 5000, query_timeout: 5000 });
+    try {
+      await assertPostgres17(pool);
+    } finally {
+      await pool.end();
+    }
     const result = spawnSync(process.execPath, ['--test', ...postgresIntegrationTests.map(file => 'backend/tests/' + file)], {
       cwd: fileURLToPath(new URL('../', import.meta.url)),
-      env: postgresIntegrationEnv(process.env), stdio: 'inherit'
+      env, stdio: 'inherit'
     });
     if (result.error) throw result.error;
     process.exitCode = result.status ?? 1;
