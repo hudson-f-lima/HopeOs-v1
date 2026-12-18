@@ -58,9 +58,9 @@ async function mostrarMes(p, mes, raiz = '#agMes') {
 
   // 1) Mês com estados acessíveis.
   await p.click('#btnAgMes'); await p.waitForSelector('#agMes:not(.hidden) [data-dia]');
-  await p.waitForSelector('#agMes [data-dot]', { timeout: 8000 }).catch(() => {});
   confere('botão do mês expande o painel', await p.getAttribute('#btnAgMes', 'aria-expanded') === 'true');
   await mostrarMes(p, amanha.slice(0, 7));
+  await celula(p, amanha).and(p.locator('[data-dot="conflict"]')).waitFor({ timeout: 8000 });
   const rotAmanha = await celula(p, amanha).getAttribute('aria-label');
   confere('conflito do dia: ponto "conflict" e rótulo "1 conflito"', /1 conflito/.test(rotAmanha) && await celula(p, amanha).getAttribute('data-dot') === 'conflict', rotAmanha);
   await mostrarMes(p, proxMes);
