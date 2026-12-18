@@ -58,7 +58,7 @@ const CASOS = [
   { nome: 'agendar-multiservico', env: { DEV_PUBLIC_SLUG: 'salao-dev' } },
   { nome: 'grade-link', env: { DEV_PUBLIC_SLUG: 'salao-dev' } },
   { nome: 'estorno' },
-  { nome: 'ganhos' },
+  { nome: 'ganhos', env: { EQUIPE_PAGAMENTOS_LIBERADOS: 'true' } },
   { nome: 'pagar-equipe', env: { EQUIPE_PAGAMENTOS_LIBERADOS: 'true' } },
   { nome: 'pagar-equipe-trava', env: { EQUIPE_PAGAMENTOS_LIBERADOS: 'false' } },
   { nome: 'finops', env: { EQUIPE_PAGAMENTOS_LIBERADOS: 'true' } },
