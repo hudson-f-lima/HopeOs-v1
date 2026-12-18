@@ -47,6 +47,7 @@ const users = { admin: randomUUID(), adminB: randomUUID(), gestorSelf: randomUUI
 let server;
 let base;
 let flowStore;
+let estadoInicial;
 
 async function req(path, { actor, method = 'GET', body } = {}) {
   const r = await fetch(base + path, {
@@ -151,6 +152,7 @@ before(async () => {
     professional_settlement_batches: [],
     cash_flow_ledger: []
   }, () => NOW);
+  estadoInicial = structuredClone(flowStore.state);
   configurarFluxoFinanceiro(app, { store: flowStore, clock: () => NOW });
   server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -311,7 +313,7 @@ test('PR6-06 PWA: assets modulares registrados, CSP sem inline, nenhum POST lega
   const sw = ler('apps/business/service-worker.js');
   assert.match(sw, /'\.\/js\/ui\/pagarEquipe\.js'/);
   assert.match(sw, /'\.\/css\/pagar-equipe\.css'/);
-  assert.match(sw, /CACHE_NAME = 'hope-os-shell-v1-151-contencao'/);
+  assert.match(sw, /CACHE_NAME = 'hope-os-shell-v1-152-m16'/);
   assert.match(ler('apps/business/js/app.js'), /initPagarEquipe\(\)/);
   assert.doesNotMatch(ler('apps/business/css/app.css'), /pagar-equipe|\.pe-/, 'estilo da tela fora do app.css');
   const css = ler('apps/business/css/pagar-equipe.css');
@@ -443,6 +445,7 @@ test('PR6-11 lote substituído pelo mesmo valor invalida o plano da equipe e nã
 
 test('PR6-12 trava off recusa fechar a semana sem alterar parcela de vale, lote ou ledger', async t => {
   isolarEstado(t);
+  flowStore.state = structuredClone(estadoInicial);
   const conta = flowStore.state.professional_wallet_accounts.find(a => a.professional_id === ANA);
   conta.min_guarantee_monthly_cents = '31000'; // 7000 para os sete dias, acima dos 6000 de comissão pura.
   conta.open_vales_balance_cents = '1000';

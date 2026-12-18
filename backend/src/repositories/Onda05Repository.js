@@ -718,6 +718,8 @@ async function insertSettlementBatch(tx, scope, batch) {
       idempotency_key: batch.idempotency_key,
       created_at: tx.now || new Date().toISOString()
     };
+    assertBatchChecks(created);
+    assertBatchTransition045(created, created);
     assertActivePeriodFree(tx, created);
     memRows(tx, 'professional_settlement_batches').push(created);
     return created;
@@ -755,6 +757,23 @@ function withCivilBatchDates(batch) {
 
 function erroPg(code, constraint, message) {
   return Object.assign(new Error(message || `${code} ${constraint}`), { code, constraint });
+}
+
+// CHECKs da 041 e lista de estados da 045 no caminho de escrita em memória.
+function assertBatchChecks(batch) {
+  const creditos = ['pure_commission_cents', 'min_guarantee_topup_cents', 'bonus_cents',
+    'tips_cents', 'indemnity_no_show_cents'];
+  for (const campo of [...creditos, 'advances_offset_cents']) {
+    if (BigInt(batch[campo]) < 0n) throw erroPg('23514', 'professional_settlement_batches_' + campo + '_check');
+  }
+  if (!['draft', 'approved', 'paid', 'reversed'].includes(batch.status)) {
+    throw erroPg('23514', 'professional_settlement_batches_status_check');
+  }
+  if (batch.period_start > batch.period_end) throw erroPg('23514', 'professional_settlement_batches_check');
+  const bruto = creditos.reduce((soma, campo) => soma + BigInt(batch[campo]), 0n);
+  if (BigInt(batch.net_payout_cents) !== bruto - BigInt(batch.advances_offset_cents)) {
+    throw erroPg('23514', 'professional_settlement_batches_check1');
+  }
 }
 
 // Espelho em memória de uq_active_settlement_batch_period (23505) e da exclusão GiST (23P01):
@@ -846,6 +865,19 @@ async function listSettlementBatchesForPeriod(tx, scope, start, end, professiona
   return rows;
 }
 
+// Apropriações e sobreposições usam o período completo, fora do limite do histórico da UI.
+async function listOverlappingSettlementBatches(tx, scope, professionalId, start, end) {
+  if (tx.state) {
+    return memRows(tx, 'professional_settlement_batches').filter(b => sameUnitScope(b, scope) &&
+      b.professional_id === professionalId && dia(b.period_start) <= end && dia(b.period_end) >= start)
+      .map(withCivilBatchDates);
+  }
+  const { rows } = await tx.client.query(`${BATCH_SELECT}
+    where b.empresa_id=$1 and b.unidade_id=$2 and b.professional_id=$3
+      and b.period_start<=$5 and b.period_end>=$4`, [scope.empresa_id, scope.unidade_id, professionalId, start, end]);
+  return rows;
+}
+
 // Única escrita de estado do lote 045: marca pago, estornado ou grava a NFSe. Em memória aplica o espelho
 // do trigger; no Postgres o próprio trigger decide e o erro volta traduzido.
 async function updateSettlementBatch045(tx, scope, id, patch) {
@@ -859,7 +891,10 @@ async function updateSettlementBatch045(tx, scope, id, patch) {
       throw traduzirErro045(erroPg('23503', 'settlement_batch_paid_by_045'));
     }
     const next = { ...current, ...patch };
-    try { assertBatchTransition045(current, next); } catch (err) { throw traduzirErro045(err); }
+    try {
+      assertBatchTransition045(current, next);
+      assertBatchChecks(next);
+    } catch (err) { throw traduzirErro045(err); }
     Object.assign(current, patch);
     return { ...current };
   }
@@ -972,6 +1007,7 @@ module.exports = {
   listSettlementBatches,
   findSettlementBatchById,
   listSettlementBatchesForPeriod,
+  listOverlappingSettlementBatches,
   listUnitPeriodBatchesReadOnly,
   listUnitSettlementHistoryReadOnly,
   listUnitPayoutsForKey,

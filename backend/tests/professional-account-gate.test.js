@@ -176,15 +176,16 @@ test('gorjetas multi-profissional gravam order_tips tip_exempt e 0 na receita do
 });
 
 test('vales respeitam teto rígido de 80% e lote confronta garantia mínima exclusivamente contra comissão pura', async () => {
-  // PROF1 tem saldo disponível 10000 + 2000 (gorjeta) = 12000; 80% = 9600 máx vale.
-  // Controle negativo: tentar vale de 9700 (81%+) falha 422 ADVANCE_LIMIT_EXCEEDED
+  // Pelo ledger, 8000 + 5000 + 3000 + 2000 de gorjeta = 18000.
+  // O snapshot pode divergir. O teto de 80% usa o ledger (14400).
   const failVale = await req(`/api/contas/colaborador/${PROF1}/vales`, {
     actor: 'admin',
     method: 'POST',
-    body: { valorCentavos: 9700, parcelas: 2, idempotencyKey: 'vale-fail-81' }
+    body: { valorCentavos: 14401, parcelas: 2, idempotencyKey: 'vale-fail-80' }
   });
   assert.equal(failVale.status, 422);
   assert.equal(failVale.json.error.code, 'ADVANCE_LIMIT_EXCEEDED');
+  assert.equal(failVale.json.error.details.max_allowed_additional_cents, '14400');
 
   // Vale dentro de 80% (8000 em 2x) passa 201
   const okVale = await req(`/api/contas/colaborador/${PROF1}/vales`, {
@@ -197,8 +198,9 @@ test('vales respeitam teto rígido de 80% e lote confronta garantia mínima excl
 
   // Lote pró-rata: garantia mensal 30000, 15 de 30 dias => pró-rata 15000.
   // Comissão pura no período = 8000. Topup DEVE ser 15000 - 8000 = 7000 (NÃO abate bônus 5000, gorjeta 2000 nem ind. 3000)!
-  // Desconta 1ª parcela do vale = 8000 / 2 = 4000.
-  // net_payout = 8000 + 7000 + 5000 + 2000 + 3000 - 4000 = 21000.
+  // O vale já foi debitado integralmente. Sem outros créditos no saldo, o
+  // desconto incorpora os 4000 da parcela seguinte para pagar só o saldo real.
+  // net_payout = 8000 + 7000 + 5000 + 2000 + 3000 - 8000 = 17000.
   const batch = await req(`/api/contas/colaborador/${PROF1}/fechamentos`, {
     actor: 'admin',
     method: 'POST',
@@ -218,8 +220,11 @@ test('vales respeitam teto rígido de 80% e lote confronta garantia mínima excl
   assert.equal(b.bonus_cents, '5000');
   assert.equal(b.tips_cents, '2000');
   assert.equal(b.indemnity_no_show_cents, '3000');
-  assert.equal(b.advances_offset_cents, '4000');
-  assert.equal(b.net_payout_cents, '21000');
+  assert.equal(b.advances_offset_cents, '8000');
+  assert.equal(b.net_payout_cents, '17000');
+  const disponivel = flowStore.state.professional_wallet_ledger.filter(r => r.professional_id === PROF1)
+    .reduce((saldo, r) => saldo + BigInt(r.net_cents), 0n);
+  assert.equal(b.net_payout_cents, disponivel.toString());
   assert.equal(b.nfse_reference, 'NFSE-2026-77');
   assert.equal(b.status, 'approved');
 });

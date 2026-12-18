@@ -45,7 +45,7 @@ function abrirExtrato(id) {
   el('ganhosContaOnda05').innerHTML = dados.pode_extrato ? '<p role="status" aria-busy="true">Carregando extrato…</p>' : '<p>Sem permissão para consultar o extrato.</p>';
   renderDrawerContexto();
   if (!el('mgDrawer').open) el('mgDrawer').showModal();
-  if (dados.pode_extrato) stateBus.dispatchEvent(new CustomEvent('ganhos:profissional-carregado',{detail:{profissionalId:id,mes:el('ganhosMes').value}}));
+  if (dados.pode_extrato) stateBus.dispatchEvent(new CustomEvent('ganhos:profissional-carregado',{detail:{profissionalId:id,mes:el('ganhosMes').value,novoDrawer:true}}));
 }
 export async function atualizarGanhos() {
   if (!podeVerMetasGanhos()) return;

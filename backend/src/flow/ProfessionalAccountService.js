@@ -79,6 +79,34 @@ function calculateNetCommissionCents({
   return net.toString();
 }
 
+function menorCentavos(a, b) { return a < b ? a : b; }
+function positivo(valor) { return valor > 0n ? valor : 0n; }
+
+// O vale integral já foi debitado no ledger na concessão. O lote distribui essa
+// apropriação, sem outro débito. Quando a parcela faria o repasse superar o saldo
+// líquido, amortiza-se a diferença nos vales em aberto, na mesma ordem do desconto.
+function planejarVales(vales, bruto, saldo) {
+  let restanteBruto = bruto;
+  const parcelas = vales.map(vale => {
+    const saldoVale = nonNeg(vale.remaining_amount_cents, 'remaining_amount_cents');
+    const faltantes = Math.max(1, vale.installments_total - vale.installments_paid);
+    const prevista = saldoVale / BigInt(faltantes);
+    const desconto = menorCentavos(prevista, restanteBruto);
+    restanteBruto -= desconto;
+    return { vale, saldoVale, prevista, desconto };
+  });
+
+  let extra = positivo(restanteBruto - saldo);
+  for (const parcela of parcelas) {
+    const antecipado = menorCentavos(extra, parcela.saldoVale - parcela.desconto);
+    parcela.desconto += antecipado;
+    extra -= antecipado;
+  }
+  // Um valor menor que o número de parcelas tem parcelas iniciais de zero
+  // centavos. Avançar o contador preserva o resíduo para a última parcela.
+  return parcelas.filter(p => p.desconto > 0n || (bruto > 0n && p.saldoVale > 0n && p.prevista === 0n));
+}
+
 function requireKey(value) {
   if (typeof value !== 'string' || !value.trim() || value.length > 200) {
     throw createAppError('IDEMPOTENCY_REQUIRED', 'idempotency_key obrigatório.', 422);
@@ -241,8 +269,9 @@ class ProfessionalAccountService {
       return { idempotent: true, advance: existing, account: acc };
     }
 
+    await tx.ledger.lock(scope);
     const acc = await repo.getOrCreateProfessionalAccountForUpdate(tx, scope, professional_id);
-    const avail = cents(acc.available_balance_cents, 'available_balance_cents');
+    const avail = await tx.ledger.balance(scope, 'professional_wallet_ledger', professional_id);
     const openVales = nonNeg(acc.open_vales_balance_cents, 'open_vales_balance_cents');
     const maxPct = BigInt(acc.max_advance_pct ?? 80);
     const producedBase = avail + openVales;
@@ -334,16 +363,13 @@ class ProfessionalAccountService {
       return { idempotent: true, batch: existing };
     }
 
-    const existingBatches = await repo.listSettlementBatches(tx, scope, professional_id);
-    const overlap = existingBatches.find(b =>
-      b.status !== 'reversed' &&
-      b.period_start <= end &&
-      b.period_end >= start
-    );
+    const existingBatches = await repo.listOverlappingSettlementBatches(tx, scope, professional_id, start, end);
+    const overlap = existingBatches.find(b => b.status !== 'reversed');
     if (overlap) {
       throw createAppError('SETTLEMENT_PERIOD_OVERLAP', 'Já existe lote de fechamento sobreposto para este período.', 409);
     }
 
+    await tx.ledger.lock(scope);
     const allEntries = await tx.ledger.rows(scope, 'professional_wallet_ledger', { professional_id });
     // Período em dias locais (APP_TIMEZONE), o mesmo recorte do extrato: venda às 22h de sábado em
     // São Paulo pertence a essa semana, não à seguinte (o dia UTC já virou).
@@ -360,13 +386,20 @@ class ProfessionalAccountService {
     for (const e of inPeriod) {
       const net = cents(e.net_cents, 'net_cents');
       if (e.tax_classification === 'partner_quota') pureCommission += net;
-      else if (e.tax_classification === 'bonus') bonus += net;
+      // Topup de outro lote foi apropriado na competência dele, mesmo que o
+      // lançamento no ledger tenha sido feito durante esta semana.
+      else if (e.tax_classification === 'bonus' && e.source_type !== 'min_guarantee_topup') bonus += net;
       else if (e.tax_classification === 'tip_exempt' || e.tax_classification === 'tip_reversal') tips += net;
       else if (e.tax_classification === 'indemnity_no_show') indemnity += net;
+    }
+    if (pureCommission < 0n) {
+      throw createAppError('NEGATIVE_PERIOD_COMMISSION', 'O saldo de comissão do período é negativo. Confira os estornos antes de fechar.', 422);
     }
     if (tips < 0n) {
       throw createAppError('TIP_SUBTOTAL_NEGATIVE', 'O saldo de gorjetas do período é negativo.', 409);
     }
+    nonNeg(bonus, 'bonus_cents');
+    nonNeg(indemnity, 'indemnity_no_show_cents');
 
     const acc = await repo.getOrCreateProfessionalAccountForUpdate(tx, scope, professional_id);
     const monthlyGuarantee = nonNeg(acc.min_guarantee_monthly_cents ?? 0, 'min_guarantee_monthly_cents');
@@ -378,26 +411,42 @@ class ProfessionalAccountService {
     const effectiveDays = Math.min(activeDays, totalDays);
     const proRataGuarantee = (monthlyGuarantee * BigInt(effectiveDays)) / BigInt(totalDays);
     // Garantia mínima confrontada EXCLUSIVAMENTE contra comissão pura (bônus, gorjeta e indenização ficam por fora)
-    const minGuaranteeTopup = proRataGuarantee > pureCommission ? proRataGuarantee - pureCommission : 0n;
-
-    const openAdvances = await repo.listOpenAdvancesForUpdate(tx, scope, professional_id);
+    const estornado = existingBatches[0];
+    const semReconciliacao = () => createAppError('SETTLEMENT_REOPEN_REVIEW_REQUIRED',
+      'Confira o lote estornado antes de refechar. As apropriações anteriores precisam ser conciliadas.', 409);
+    let minGuaranteeTopup = monthlyGuarantee > 0n ? positivo(proRataGuarantee - pureCommission) : 0n;
     let advancesOffset = 0n;
-    for (const adv of openAdvances) {
-      const rem = nonNeg(adv.remaining_amount_cents, 'remaining_amount_cents');
-      if (rem === 0n) continue;
-      const remInstallments = BigInt(Math.max(1, Number(adv.installments_total) - Number(adv.installments_paid)));
-      const installment = remInstallments <= 1n ? rem : rem / remInstallments;
-      const nextPaid = Number(adv.installments_paid) + 1;
-      const nextRem = rem - installment;
-      await repo.updateAdvance(tx, scope, adv.id, {
-        installments_paid: nextPaid,
-        remaining_amount_cents: nextRem.toString(),
-        status: nextRem === 0n ? 'settled' : 'open'
-      });
-      advancesOffset += installment;
+    let parcelas = [];
+    const saldo = await tx.ledger.balance(scope, 'professional_wallet_ledger', professional_id);
+    if (estornado) {
+      // O estorno devolve somente o repasse. A garantia e o desconto originais
+      // continuam apropriados e não são refeitos com as parcelas hoje abertas.
+      if (estornado.period_start !== start || estornado.period_end !== end || existingBatches.some(b =>
+        b.period_start !== start || b.period_end !== end ||
+        cents(b.pure_commission_cents) !== pureCommission || cents(b.bonus_cents) !== bonus ||
+        cents(b.tips_cents) !== tips || cents(b.indemnity_no_show_cents) !== indemnity ||
+        b.advances_offset_cents !== estornado.advances_offset_cents ||
+        b.min_guarantee_topup_cents !== estornado.min_guarantee_topup_cents
+      )) throw semReconciliacao();
+      minGuaranteeTopup = nonNeg(estornado.min_guarantee_topup_cents, 'min_guarantee_topup_cents');
+      advancesOffset = nonNeg(estornado.advances_offset_cents, 'advances_offset_cents');
+      const lotes = new Set(existingBatches.map(b => b.id));
+      const garantias = allEntries.filter(e => e.source_type === 'min_guarantee_topup' && lotes.has(e.source_id));
+      // O legado guarda o total por lote, sem vínculo individual das parcelas
+      // com a competência. Dois estornos legados com vale exigem conferência.
+      if ((existingBatches.length > 1 && advancesOffset > 0n) ||
+          garantias.length !== (minGuaranteeTopup > 0n ? 1 : 0) ||
+          (garantias.length && cents(garantias[0].net_cents) !== minGuaranteeTopup)) throw semReconciliacao();
+    } else {
+      const aberto = await repo.listOpenAdvancesForUpdate(tx, scope, professional_id);
+      parcelas = planejarVales(aberto, pureCommission + minGuaranteeTopup + bonus + tips + indemnity,
+        positivo(saldo + minGuaranteeTopup));
+      advancesOffset = parcelas.reduce((total, p) => total + p.desconto, 0n);
     }
 
     const netPayout = pureCommission + minGuaranteeTopup + bonus + tips + indemnity - advancesOffset;
+    if (estornado && (netPayout < 0n || netPayout > positivo(saldo))) throw semReconciliacao();
+
     const batch = await repo.insertSettlementBatch(tx, scope, {
       professional_id,
       period_start: start,
@@ -414,7 +463,7 @@ class ProfessionalAccountService {
       idempotency_key
     });
 
-    if (minGuaranteeTopup > 0n) {
+    if (!estornado && minGuaranteeTopup > 0n) {
       await this.ledger.append(scope, [{
         table: 'professional_wallet_ledger',
         record: {
@@ -427,17 +476,27 @@ class ProfessionalAccountService {
           net_cents: minGuaranteeTopup.toString(),
           status: 'posted',
           tax_classification: 'bonus',
-          idempotency_key: `guarantee-topup/${idempotency_key}`
+          idempotency_key: `guarantee-topup/${scope.empresa_id}/${scope.unidade_id}/${professional_id}/${start}/${end}`
         }
       }], { tx });
     }
 
-    const currentAvail = cents(acc.available_balance_cents, 'available_balance_cents');
-    const currentOpenVales = nonNeg(acc.open_vales_balance_cents, 'open_vales_balance_cents');
-    await repo.updateProfessionalAccount(tx, scope, professional_id, {
-      available_balance_cents: (currentAvail + minGuaranteeTopup).toString(),
-      open_vales_balance_cents: (currentOpenVales > advancesOffset ? currentOpenVales - advancesOffset : 0n).toString()
-    });
+    for (const { vale, saldoVale, prevista, desconto } of parcelas) {
+      const restante = saldoVale - desconto;
+      await repo.updateAdvance(tx, scope, vale.id, {
+        installments_paid: restante === 0n ? Number(vale.installments_total)
+          : Number(vale.installments_paid) + Number(desconto >= prevista),
+        remaining_amount_cents: restante.toString(),
+        status: restante === 0n ? 'settled' : 'open'
+      });
+    }
+    if (!estornado) {
+      const openVales = nonNeg(acc.open_vales_balance_cents, 'open_vales_balance_cents');
+      await repo.updateProfessionalAccount(tx, scope, professional_id, {
+        available_balance_cents: (saldo + minGuaranteeTopup).toString(),
+        open_vales_balance_cents: positivo(openVales - advancesOffset).toString()
+      });
+    }
 
     return {
       idempotent: false,
@@ -523,10 +582,11 @@ class ProfessionalAccountService {
     const instant = this.clock();
     const settlementDate = diaLocal(instant);
     const now = new Date(instant).toISOString();
+    await tx.ledger.lock(scope);
     const out = [];
     for (const { batch, amount } of paid) {
       const pid = batch.professional_id;
-      const acc = await repo.getOrCreateProfessionalAccountForUpdate(tx, scope, pid);
+      await repo.getOrCreateProfessionalAccountForUpdate(tx, scope, pid);
       // Saldo autoritativo sob trava: SUM(net_cents) do ledger (D-137), não o valor exibido antes.
       const balance = await tx.ledger.balance(scope, 'professional_wallet_ledger', pid);
       if (amount > balance) {
@@ -551,7 +611,7 @@ class ProfessionalAccountService {
       });
       // Dual-write aprovado (SPEC §4.3) enquanto os leitores legados usam a conta materializada.
       await repo.updateProfessionalAccount(tx, scope, pid, {
-        available_balance_cents: (cents(acc.available_balance_cents, 'available_balance_cents') - amount).toString()
+        available_balance_cents: (balance - amount).toString()
       });
       out.push({ batch: updated, payout, cash_flow_entry_id: cash.id });
     }

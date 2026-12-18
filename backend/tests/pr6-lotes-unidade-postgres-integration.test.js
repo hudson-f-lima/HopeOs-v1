@@ -14,6 +14,7 @@ const { PostgresFlowStore } = require('../src/repositories/FlowStore');
 const { LedgerService } = require('../src/flow/LedgerService');
 const { ProfessionalAccountService } = require('../src/flow/ProfessionalAccountService');
 const repo = require('../src/repositories/Onda05Repository');
+const { provasFinanceiras } = require('./fixtures/fase-b-m16');
 
 const INICIO = '2026-07-05';
 const FIM = '2026-07-11';
@@ -179,9 +180,18 @@ test('PR6-15: fechamento repete datas civis e consome uma única parcela no Post
   const pedido = {
     professional_id: fx.profA, period_start: '2026-07-12', period_end: '2026-07-18', idempotency_key: randomUUID()
   };
-  const vale = await store.transaction(tx => repo.insertAdvance(tx, scope, {
+  await store.transaction(async tx => {
+    await tx.client.query(`insert into public.professional_wallet_ledger
+      (empresa_id,unidade_id,professional_id,source_type,source_id,gross_cents,gateway_fee_cents,
+       supply_cost_cents,net_cents,balance_after_cents,status,tax_classification,idempotency_key,created_at)
+      values ($1,$2,$3,'comando_item',$4,1200,0,0,1200,1200,'posted','partner_quota',$4,'2026-07-13T15:00:00Z'),
+             ($1,$2,$3,'comando_item',$5,1200,0,0,1200,2400,'posted','partner_quota',$5,'2026-07-20T15:00:00Z')`,
+    [scope.empresa_id, scope.unidade_id, fx.profA, randomUUID(), randomUUID()]);
+    await repo.getOrCreateProfessionalAccountForUpdate(tx, scope, fx.profA, { available_balance_cents: '2400' });
+  });
+  const { advance: vale } = await contas.requestAdvance(scope, {
     professional_id: fx.profA, total_amount_cents: '1200', installments_total: 2, idempotency_key: randomUUID()
-  }));
+  });
   const primeiro = await contas.generateSettlementBatch(scope, pedido);
   assert.equal(primeiro.idempotent, false);
   assert.equal(primeiro.batch.period_start, pedido.period_start);
@@ -239,3 +249,5 @@ test('PR6-16: replay de pagamento recupera o plano completo pelo ledger PostgreS
   const pagamentos = await store.readOnly(tx => repo.listUnitPayoutsForKey(tx, scope, pedido.idempotency_key));
   assert.deepEqual(ids(pagamentos), primeiro.paid.map(pago => pago.payout_ledger_id));
 });
+
+provasFinanceiras(test, () => store);
