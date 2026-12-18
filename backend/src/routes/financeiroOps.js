@@ -701,7 +701,8 @@ router.post('/contas/equipe/assinaturas/sincronizar', authorize('comissoes:pagar
     const comandoItens = await repo.list('comando_itens', { empresa_id: repo.empresaId });
     const unidades = unidadesDeComissao({ ...dados, comandoItens });
     const out = await getOnda05(req).professionalAccount.syncSubscriptionCommissions(scope, {
-      unidades, unidade_atribuivel: await unidadeAtribuivel(repo)
+      unidades, unidade_atribuivel: await unidadeAtribuivel(repo),
+      guard: ids => assertNaoProprioDinheiro(req, ids)
     });
     res.set('Cache-Control', 'no-store').status(out.lancados.length ? 201 : 200).json({ ok: true, data: out });
   } catch (err) { next(err); }

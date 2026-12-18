@@ -545,7 +545,7 @@ class SupabaseRepository {
     return Boolean(data?.length);
   }
 
-  async saveCheckoutClose({ payload, resolved, preview, autoria = {}, transactionClient }) {
+  async saveCheckoutClose({ payload, resolved, preview, autoria = {}, transactionClient, unidadeOrigemId }) {
     const agendamentoIds = Array.isArray(payload.agendamentoIds) && payload.agendamentoIds.length > 1 ? payload.agendamentoIds : undefined;
     const rpcPayload = {
       id: payload.id || null,
@@ -557,6 +557,7 @@ class SupabaseRepository {
         clienteId: payload.clienteId || payload.cliente_id || null,
         agendamentoId: payload.agendamentoId || null,
         ...(agendamentoIds ? { agendamentoIds } : {}),
+        ...(unidadeOrigemId ? { unidadeOrigemId } : {}),
         revisaoFinanceira: payload.revisaoFinanceira ?? null,
         itens: payload.itens,
         payments: payload.payments,
@@ -584,7 +585,7 @@ class SupabaseRepository {
   }
 
   // Fechamento com uso de plano de assinatura (022): mesmo payload do fechamento de sempre + usos.
-  async saveCheckoutCloseAssinatura({ payload, resolved, preview, autoria = {}, usos, transactionClient }) {
+  async saveCheckoutCloseAssinatura({ payload, resolved, preview, autoria = {}, usos, transactionClient, unidadeOrigemId }) {
     const agendamentoIds = Array.isArray(payload.agendamentoIds) && payload.agendamentoIds.length > 1 ? payload.agendamentoIds : undefined;
     const rpcPayload = {
       id: payload.id || null,
@@ -594,6 +595,7 @@ class SupabaseRepository {
       hora: payload.hora || resolved.hora || null,
       raw: { clienteId: payload.clienteId || payload.cliente_id || null, agendamentoId: payload.agendamentoId || null,
         ...(agendamentoIds ? { agendamentoIds } : {}),
+        ...(unidadeOrigemId ? { unidadeOrigemId } : {}),
         revisaoFinanceira: payload.revisaoFinanceira ?? null, itens: payload.itens, payments: payload.payments,
         descontoCentavos: payload.descontoCentavos ?? payload.desconto_centavos ?? 0, gorjetaCentavos: payload.gorjetaCentavos ?? payload.gorjeta_centavos ?? 0 }
     };

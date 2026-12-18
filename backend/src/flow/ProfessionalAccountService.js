@@ -635,13 +635,14 @@ class ProfessionalAccountService {
   // profissional, a diferença entre o valor oficial e o já lançado: replay não duplica; uso estornado depois
   // da liberação vira lançamento compensatório (D-013), nunca edição. Sem unidade atribuível (empresa com
   // mais de uma unidade ativa) ou com regra provisória, o ciclo fica em exceções e nada é lançado.
-  async syncSubscriptionCommissions(scope, { unidades = [], unidade_atribuivel = null }, { tx } = {}) {
+  async syncSubscriptionCommissions(scope, { unidades = [], unidade_atribuivel = null, guard = null }, { tx } = {}) {
     requireScope(scope);
-    if (!tx) return this.store.transaction(t => this.syncSubscriptionCommissions(scope, { unidades, unidade_atribuivel }, { tx: t }));
+    if (!tx) return this.store.transaction(t => this.syncSubscriptionCommissions(scope, { unidades, unidade_atribuivel, guard }, { tx: t }));
     await repo.lockScope(tx, scope);
     const lancados = [];
     const exceptions = [];
     const absorvidos = [];
+    const plano = [];
     // Corte D-137: a abertura absorve tudo o que o legado já tinha liberado até o dia dela. Ciclo liberado até
     // esse dia e sem lançamento anterior no ledger não é lançado (evita contar duas vezes); quem já tinha
     // lançamento continua recebendo os deltas compensatórios.
@@ -666,14 +667,18 @@ class ProfessionalAccountService {
           absorvidos.push({ ...ciclo, professional_id: pid });
           continue;
         }
-        const r = await this.postLedgerEntry(scope, {
-          professional_id: pid, source_type: 'subscription_cycle', source_id: sourceId,
-          gross_cents: diff.toString(), gateway_fee_cents: '0', supply_cost_cents: '0', net_cents: diff.toString(),
-          status: 'posted', tax_classification: 'partner_quota',
-          idempotency_key: `sub-cycle:${scope.unidade_id}:${sourceId}:${pid}:${ja.length + 1}`
-        }, { tx });
-        lancados.push({ ...ciclo, professional_id: pid, net_cents: r.entry.net_cents, ledger_id: r.entry.id });
+        plano.push({ ciclo, pid, sourceId, diff: diff.toString(), sequencia: ja.length + 1 });
       }
+    }
+    if (typeof guard === 'function') guard([...new Set(plano.map(linha => linha.pid))]);
+    for (const { ciclo, pid, sourceId, diff, sequencia } of plano) {
+      const r = await this.postLedgerEntry(scope, {
+        professional_id: pid, source_type: 'subscription_cycle', source_id: sourceId,
+        gross_cents: diff, gateway_fee_cents: '0', supply_cost_cents: '0', net_cents: diff,
+        status: 'posted', tax_classification: 'partner_quota',
+        idempotency_key: `sub-cycle:${scope.unidade_id}:${sourceId}:${pid}:${sequencia}`
+      }, { tx });
+      lancados.push({ ...ciclo, professional_id: pid, net_cents: r.entry.net_cents, ledger_id: r.entry.id });
     }
     return { lancados, exceptions, absorvidos };
   }

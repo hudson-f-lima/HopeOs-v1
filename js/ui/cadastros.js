@@ -231,7 +231,9 @@ function openProfissionalModal(prof) {
   document.getElementById('pfNome').value = prof ? prof.nome : '';
   document.getElementById('pfApelido').value = prof ? (prof.apelido || '') : '';
   document.getElementById('pfWhatsapp').value = prof ? (prof.whatsapp || '') : '';
-  document.getElementById('pfModeloComissao').value = prof ? prof.modelo_comissao : 'bruto_salao';
+  const modeloComissao = document.getElementById('pfModeloComissao');
+  modeloComissao.value = prof ? prof.modelo_comissao : 'bruto_salao';
+  modeloComissao.closest('.field').classList.toggle('hidden', !sessionPode('painel:financeiro'));
   document.getElementById('pfAceitaOnline').checked = prof ? prof.aceita_online !== false : true;
   document.getElementById('pfAtivoField').classList.toggle('hidden', !prof);
   document.getElementById('pfAtivo').checked = prof ? prof.ativo !== false : true;
@@ -246,7 +248,7 @@ async function submitProfissionalForm() {
     nome: document.getElementById('pfNome').value.trim(),
     apelido: apelido || (id ? null : undefined),
     whatsapp: document.getElementById('pfWhatsapp').value.trim() || undefined,
-    modeloComissao: document.getElementById('pfModeloComissao').value,
+    modeloComissao: sessionPode('painel:financeiro') ? document.getElementById('pfModeloComissao').value : undefined,
     aceitaOnline: document.getElementById('pfAceitaOnline').checked
   };
   if (id) body.ativo = document.getElementById('pfAtivo').checked;

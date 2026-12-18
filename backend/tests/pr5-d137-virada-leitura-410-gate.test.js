@@ -26,6 +26,7 @@ const U = randomUUID();
 const UB1 = randomUUID();
 const UB2 = randomUUID();
 const P1 = randomUUID();
+const AG_HISTORICA = randomUUID();
 const P2 = randomUUID();
 const PB = randomUUID();
 const C1 = randomUUID(); // depois do Hotfix H: comissão e gorjeta no ledger
@@ -113,6 +114,7 @@ before(async () => {
   ];
   const cmd = (id, empresa_id, total, comissao, gorjeta) => ({
     id, empresa_id, data: HOJE, hora: '10:00', status: 'fechado', servicos_liquidos_centavos: total, itens_liquidos_centavos: total,
+    ...(id === C2 ? { snapshot: { request: { raw: { agendamentoId: AG_HISTORICA } } } } : {}),
     gorjeta_bruta_centavos: gorjeta, total_gorjeta_liquida_centavos: gorjeta, total_recebido_centavos: total + gorjeta,
     total_comissao_centavos: comissao, receita_empresa_centavos: total - comissao
   });
@@ -127,6 +129,7 @@ before(async () => {
     empresas: [{ id: E, nome: 'Salao A' }, { id: EB, nome: 'Salao B' }],
     unidades, profissionais, produtos: [], clientes: [], formas_pagamento: [],
     comandos: [cmd(C1, E, 10000, 4000, 1000), cmd(C2, E, 5000, 2000, 500), cmd(CB, EB, 3000, 1000, 0)],
+    agendamentos: [{ id: AG_HISTORICA, empresa_id: E, unidade_id: U, data: HOJE, status: 'concluido', profissional_id: P2 }],
     comando_itens: [servico(I1, C1, E, P1, 10000, 4000), servico(I2, C2, E, P2, 5000, 2000), servico(IB, CB, EB, PB, 3000, 1000)],
     comando_gorjetas: [gorjeta(G1, C1, P1, 1000), gorjeta(G2, C2, P2, 500)],
     comando_pagamentos: [pag(C1, E, 11000), pag(C2, E, 5500), pag(CB, EB, 3000)],
@@ -238,7 +241,7 @@ test('estorno de comanda histórica (gorjeta só no legado): compensa sem refer�
   assert.equal(ledger(P2).length, n);
 });
 
-test('estorno: RBAC, próprio dinheiro, isolamento e unidade exigida antes da RPC — nada gravado', async () => {
+test('estorno: RBAC, próprio dinheiro, isolamento e origem exigida antes da RPC', async () => {
   const estornosAntes = (banco.comanda_estornos || []).length;
   const ledgerAntes = flowStore.state.professional_wallet_ledger.length;
   assert.equal((await estornar(C1, 'pr5-x1', null)).status, 401);
@@ -247,7 +250,7 @@ test('estorno: RBAC, próprio dinheiro, isolamento e unidade exigida antes da RP
   assert.deepEqual([proprio.status, proprio.json.error.code], [403, 'OWN_MONEY_FORBIDDEN']);
   assert.equal((await estornar(C1, 'pr5-x4', 'adminB', UB1)).status, 404, 'comanda de outra empresa');
   const semUnidade = await estornar(CB, 'pr5-x5', 'adminB');
-  assert.deepEqual([semUnidade.status, semUnidade.json.error.code], [403, 'UNIT_REQUIRED'], 'duas unidades e nenhuma escolhida');
+  assert.deepEqual([semUnidade.status, semUnidade.json.error.code], [409, 'COMANDA_UNIDADE_INDETERMINADA'], 'comanda sem origem comprovada');
   assert.equal((banco.comanda_estornos || []).length, estornosAntes);
   assert.equal(flowStore.state.professional_wallet_ledger.length, ledgerAntes);
 });

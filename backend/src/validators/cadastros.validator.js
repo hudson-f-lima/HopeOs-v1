@@ -320,6 +320,9 @@ function validateUpdateServicoPayload(payload = {}) {
 }
 
 function camposProfissional032(payload, out) {
+  if (hasOwn(payload, 'comissaoPct') || hasOwn(payload, 'comissao_pct')) {
+    throw createAppError('VALIDATION_ERROR', 'Defina o percentual de comissão no serviço, no cargo ou na regra de comissão.', 422);
+  }
   optionalTrimmed(payload, ['apelido'], 'apelido', out, { max: 40, field: 'apelido' });
   optionalCorHex(payload, ['corAgenda', 'cor_agenda'], 'cor_agenda', out);
   optionalTrimmed(payload, ['bio'], 'bio', out, { max: 280, field: 'bio' });
@@ -330,6 +333,14 @@ function camposProfissional032(payload, out) {
     out.aceita_online = boolField(payload.aceitaOnline ?? payload.aceita_online, 'aceitaOnline');
   }
   optionalEmail(payload, ['email'], 'email', out, 'email');
+  for (const [campo, aliases, mascara] of [
+    ['cpfCnpj', ['cpfCnpj', 'cpf_cnpj'], /^\*\*\*\.\*\*\*\.\*\*\*-/],
+    ['chavePix', ['chavePix', 'chave_pix'], /^\*{4}/]
+  ]) {
+    if (aliases.some(k => typeof payload[k] === 'string' && mascara.test(payload[k].trim()))) {
+      throw createAppError('MASKED_VALUE', 'Informe um valor completo para este campo.', 422, { field: campo });
+    }
+  }
   optionalCpf(payload, ['cpfCnpj', 'cpf_cnpj'], 'cpf_cnpj', out, { aceitarCnpj: true, field: 'cpfCnpj' });
   optionalTrimmed(payload, ['chavePix', 'chave_pix'], 'chave_pix', out, { max: 140, field: 'chavePix' });
   optionalTipoVinculo(payload, out);
