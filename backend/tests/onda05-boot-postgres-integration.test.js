@@ -1,4 +1,4 @@
-// Integração com PostgreSQL 16 descartável, já preparado com shim e migrations 001–042.
+// Integração com PostgreSQL 17 descartável, já preparado com shim e migrations 001–045.
 // Executar pelo runner scripts/run-onda05-postgres-gate.mjs. As fixtures financeiras
 // permanecem append-only no banco descartável, sem desligar gatilhos para limpeza.
 process.env.SUPABASE_URL = 'https://example.invalid';
@@ -94,7 +94,7 @@ async function request(path, body) {
 }
 
 before(async () => {
-  const { postgresIntegrationEnv } = await import('../../scripts/run-onda05-postgres-gate.mjs');
+  const { assertPostgres17, postgresIntegrationEnv } = await import('../../scripts/run-onda05-postgres-gate.mjs');
   const localEnv = postgresIntegrationEnv(process.env);
   env.DATABASE_URL = localEnv.DATABASE_URL;
   env.PORT = 0;
@@ -102,8 +102,7 @@ before(async () => {
   mock.method(Date, 'now', () => NOW);
   clock.definirRelogio(() => new Date(NOW));
   fixturePool = new Pool(opcoesPoolPostgres(localEnv.DATABASE_URL));
-  const version = await fixturePool.query("select current_setting('server_version_num')::int as version");
-  assert.equal(Math.floor(version.rows[0].version / 10000), 16, 'O gate exige PostgreSQL 16');
+  await assertPostgres17(fixturePool);
   httpFixture = await seedFixture();
   const userId = randomUUID();
   setIdentityStore(createMemoryIdentityStore({

@@ -68,6 +68,43 @@ jobs:
       - run: supabase/tests/check_migrations.sh
       - run: supabase/tests/run.sh
 
+  financial-integration-pg17:
+    name: Integração Financeira (Postgres 17)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: hopeos_financial_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d hopeos_financial_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGDATABASE: hopeos_financial_test
+      KORTEX_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/hopeos_financial_test
+      KORTEX_TEST_DB_DISPOSABLE: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm --prefix backend ci --no-audit --no-fund
+      - name: Preparar banco descartável
+        shell: bash
+        run: |
+          for sql in supabase/tests/supabase_shim.sql supabase/migrations/[0-9][0-9][0-9]_*.sql; do
+            psql -X -q -v ON_ERROR_STOP=1 -f "$sql"
+          done
+      - run: node scripts/run-onda05-postgres-gate.mjs
+
   e2e-pwa:
     name: E2E da PWA (shard ${{ matrix.shard }}/4)
     # ubuntu-latest passou a 26.04, sem Chromium suportado pelo Playwright 1.56.1

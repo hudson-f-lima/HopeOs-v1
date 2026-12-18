@@ -51,6 +51,12 @@ Em ambiente Cloud com proxy, o cliente de rede do Playwright e o Chromium precis
 
 O runner rejeita URLs fora de loopback e força o token legado apenas para esse gate. A validação do guard local e a cobertura offline não constituem uma execução tenant contra Supabase. O resultado da integração pertence ao [estado canônico](docs/PROJECT_STATE.md#m26-handoff).
 
+## Integração financeira em PostgreSQL 17
+
+O job **Integração Financeira (Postgres 17)** prepara um banco descartável com o shim e as migrations 001–045 (036 inexistente) e roda `node scripts/run-onda05-postgres-gate.mjs`. Para repetir localmente, prepare o mesmo schema e configure `KORTEX_TEST_DATABASE_URL` com uma URL PostgreSQL em loopback e `KORTEX_TEST_DB_DISPOSABLE=1`. O runner confirma a versão 17 antes de iniciar as duas specs e as fixtures escrevem apenas nesse banco.
+
+`tenant-boundary-gate.test.js` permanece no gate tenant porque requer Supabase Auth/PostgREST e um JWT local.
+
 ## Gates SQL
 
 ```bash

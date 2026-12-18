@@ -1,6 +1,6 @@
-// PR 6 — leituras de "Pagar a equipe" e replay do fechamento em PostgreSQL real.
+// PR 6 — leituras de "Pagar a equipe" e replay do fechamento em PostgreSQL 17 real.
 // Banco descartável com shim + migrations 001–045, como o gate onda05. Executar pelo runner
-// scripts/run-onda05-postgres-gate.mjs (KORTEX_TEST_DB_DISPOSABLE=true, KORTEX_TEST_DATABASE_URL loopback).
+// scripts/run-onda05-postgres-gate.mjs (KORTEX_TEST_DB_DISPOSABLE=1, KORTEX_TEST_DATABASE_URL loopback).
 // Fixtures sintéticas e append-only: UUIDs novos a cada execução, sem limpeza e sem desligar gatilhos.
 process.env.SUPABASE_URL = 'https://example.invalid';
 process.env.SUPABASE_SECRET_KEY = 'pr6-postgres-fixture';
@@ -108,11 +108,10 @@ const lerHistorico = (scope, limite) => store.readOnly(tx => repo.listUnitSettle
 const ids = rows => rows.map(row => row.id);
 
 before(async () => {
-  const { postgresIntegrationEnv } = await import('../../scripts/run-onda05-postgres-gate.mjs');
+  const { assertPostgres17, postgresIntegrationEnv } = await import('../../scripts/run-onda05-postgres-gate.mjs');
   const localEnv = postgresIntegrationEnv(process.env);
   pool = new Pool(opcoesPoolPostgres(localEnv.DATABASE_URL));
-  const v = await pool.query("select current_setting('server_version_num')::int as version");
-  assert.ok(Math.floor(v.rows[0].version / 10000) >= 16, 'O gate exige PostgreSQL 16 ou superior');
+  await assertPostgres17(pool);
   store = new PostgresFlowStore(pool);
   contas = new ProfessionalAccountService({ store, ledger: new LedgerService(store), clock: () => Date.parse('2026-08-23T12:00:00Z') });
   fx = await seed();
