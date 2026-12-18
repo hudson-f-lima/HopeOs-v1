@@ -205,6 +205,26 @@ async function listOrderItems(tx, empresaId, orderId) {
 
 // PR 5: linhas que a RPC comanda_estornar gravou para um estorno (comissão por item, com o profissional do
 // item da comanda, e gorjetas). Memória: o chamador espelha as linhas em tx.state antes.
+// Apenas as escritas originais da venda servem de evidência. Estornos antigos
+// podem ter usado a unidade da sessão e não contam para a resolução.
+async function listUnidadesOrigemComanda(tx, empresaId, comandoId, itemIds) {
+  if (tx.state) {
+    const tipos = (tx.state.order_tips || [])
+      .filter(g => g.empresa_id === empresaId && g.order_id === comandoId);
+    const comissoes = (tx.state.professional_wallet_ledger || [])
+      .filter(r => r.empresa_id === empresaId && r.source_type === 'comando_item'
+        && r.tax_classification === 'partner_quota' && itemIds.includes(r.source_id));
+    return [...new Set([...tipos, ...comissoes].map(r => r.unidade_id))];
+  }
+  const { rows } = await tx.client.query(`
+    select unidade_id from public.order_tips where empresa_id=$1 and order_id=$2
+    union
+    select unidade_id from public.professional_wallet_ledger
+    where empresa_id=$1 and source_type='comando_item' and tax_classification='partner_quota'
+      and source_id = any($3::text[])`, [empresaId, comandoId, itemIds]);
+  return rows.map(r => r.unidade_id);
+}
+
 async function listEstornoLinhas(tx, empresaId, estornoId) {
   if (tx.state) {
     const itensComanda = new Map((tx.state.comando_itens || []).filter(i => i.empresa_id === empresaId).map(i => [i.id, i]));
@@ -918,6 +938,7 @@ async function listUnitPayoutsForKey(tx, scope, key) {
 
 module.exports = {
   listEstornoLinhas,
+  listUnidadesOrigemComanda,
   lockScope,
   findActivePricingRules,
   savePricingRule,

@@ -716,6 +716,7 @@ function renderFichaProfHeader(prof, seq) {
 
 function renderFichaProfPerfil(prof) {
   const podeEditar = sessionPode('catalogo:editar');
+  const podeEditarFinanceiro = sessionPode('painel:financeiro');
   const proprio = ehProprioProfissional(prof.id);
   const podeComissao = podeEditar || proprio;
   const waBtn = prof.whatsapp
@@ -770,7 +771,8 @@ function renderFichaProfPerfil(prof) {
       <label class="filter-inline"><input type="checkbox" id="fpAceitaOnline"${prof.aceita_online !== false ? ' checked' : ''}/> Disponível no agendamento online</label>
       <label class="filter-inline"><input type="checkbox" id="fpAtivo"${prof.ativo !== false ? ' checked' : ''}/> Colaborador ativo</label>
 
-      <h3 class="ficha-grupo-titulo">Gestão e Salão-Parceiro (somente gestão)</h3>
+      ${podeEditarFinanceiro ? `
+      <h3 class="ficha-grupo-titulo">Gestão e Salão-Parceiro</h3>
       <div class="field">
         <label for="fpModeloComissao">Modelo de comissão</label>
         <select id="fpModeloComissao">
@@ -797,6 +799,7 @@ function renderFichaProfPerfil(prof) {
         <div class="field"><label for="fpDataAdmissao">Admissão</label><input id="fpDataAdmissao" type="date" value="${escapeHtml(prof.data_admissao ? String(prof.data_admissao).slice(0, 10) : '')}"/></div>
       </div>
       <div class="field"><label for="fpObservacoes">Observações internas (opcional)</label><textarea id="fpObservacoes" rows="2" maxlength="2000">${escapeHtml(prof.observacoes || '')}</textarea></div>
+      ` : ''}
 
       <div class="ficha-acoes">
         <button type="submit" class="btn btn-primary ficha-acao-btn" id="btnFichaProfSalvar">Salvar perfil</button>
@@ -1039,27 +1042,34 @@ export function openFichaProfissional(profissionalId, abaInicial = 'perfil') {
 
 async function salvarPerfilNaFicha(ev) {
   ev.preventDefault();
-  if (!fichaProfAtualId) return;
-  const val = id => document.getElementById(id)?.value.trim() || null;
-  const ordemRaw = document.getElementById('fpOrdemAgenda')?.value;
-  const body = {
-    nome: document.getElementById('fpNome').value.trim(),
-    apelido: val('fpApelido'),
-    whatsapp: document.getElementById('fpWhatsapp').value.trim() || undefined,
-    bio: val('fpBio'),
-    corAgenda: val('fpCorAgenda'),
-    ordemAgenda: ordemRaw !== '' && ordemRaw != null ? Number(ordemRaw) : 100,
-    aceitaOnline: Boolean(document.getElementById('fpAceitaOnline')?.checked),
-    modeloComissao: document.getElementById('fpModeloComissao').value,
-    tipoVinculo: val('fpTipoVinculo'),
-    email: val('fpEmail'),
-    cpfCnpj: val('fpCpfCnpj'),
-    chavePix: val('fpChavePix'),
-    dataNascimento: val('fpDataNascimento'),
-    dataAdmissao: val('fpDataAdmissao'),
-    observacoes: val('fpObservacoes'),
-    ativo: document.getElementById('fpAtivo').checked
+  if (!fichaProfAtualId || !sessionPode('catalogo:editar')) return;
+  const campos = {
+    nome: 'fpNome', apelido: 'fpApelido', whatsapp: 'fpWhatsapp', bio: 'fpBio',
+    corAgenda: 'fpCorAgenda', ordemAgenda: 'fpOrdemAgenda', aceitaOnline: 'fpAceitaOnline', ativo: 'fpAtivo'
   };
+  if (sessionPode('painel:financeiro')) Object.assign(campos, {
+    modeloComissao: 'fpModeloComissao', tipoVinculo: 'fpTipoVinculo', email: 'fpEmail',
+    cpfCnpj: 'fpCpfCnpj', chavePix: 'fpChavePix', dataNascimento: 'fpDataNascimento',
+    dataAdmissao: 'fpDataAdmissao', observacoes: 'fpObservacoes'
+  });
+  const body = {};
+  for (const [campo, id] of Object.entries(campos)) {
+    const input = ev.target.querySelector('#' + id);
+    if (!input) continue;
+    if (input.type === 'checkbox') {
+      if (input.checked !== input.defaultChecked) body[campo] = input.checked;
+      continue;
+    }
+    const inicial = input.options
+      ? ([...input.options].find(opcao => opcao.defaultSelected) || input.options[0]).value
+      : input.defaultValue;
+    const valor = input.value.trim();
+    if (valor === inicial.trim()) continue;
+    if (campo === 'ordemAgenda') body[campo] = valor ? Number(valor) : 100;
+    else if (campo === 'nome') body[campo] = valor;
+    else if (campo !== 'whatsapp' || valor) body[campo] = valor || null;
+  }
+  if (!Object.keys(body).length) return;
   const data = await submitCadastro(
     () => api(`/profissionais/${fichaProfAtualId}`, { method: 'PATCH', body }),
     'Colaborador atualizado.',

@@ -60,7 +60,11 @@ store.db.integration_credentials.push({ id: credId, integration_id: INTEG, secre
 store.db.integration_scopes.push({ integration_id: INTEG, scope: 'checkout:estornar' }, { integration_id: INTEG, scope: 'relatorios:full' });
 
 // Fixtures no formato que o RPC checkout_close grava (migration 003).
-const cmd = (cid, empresa_id, data, t) => ({ id: cid, empresa_id, data, hora: '10:00', status: 'fechado', ...t });
+const cmd = (cid, empresa_id, data, t) => ({
+  id: cid, empresa_id, data, hora: '10:00', status: 'fechado',
+  ...(empresa_id === E ? { snapshot: { request: { raw: { unidadeOrigemId: UNIT } } } } : {}),
+  ...t
+});
 const item = (iid, comando_id, empresa_id, t) => ({ id: iid, comando_id, empresa_id, ...t });
 const servico = (valor, comissao, taxa = 0) => ({ tipo: 'servico', servico_id: SERV, profissional_id: PROF, quantidade: 1, descricao: 'Corte', valor_liquido_centavos: valor, total_venda_centavos: valor, comissao_centavos: comissao, receita_empresa_centavos: valor - comissao - taxa, taxa_item_centavos: taxa, total_custo_centavos: 0 });
 const produto = (pid, qtd, valor, custo) => ({ tipo: 'produto', produto_id: pid, profissional_id: null, quantidade: qtd, descricao: 'Pomada', valor_liquido_centavos: valor, total_venda_centavos: valor, total_custo_centavos: custo, custo_unitario_centavos: custo / qtd, lucro_bruto_centavos: valor - custo, comissao_centavos: 0, receita_empresa_centavos: valor });

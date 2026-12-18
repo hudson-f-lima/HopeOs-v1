@@ -311,7 +311,7 @@ test('PR6-06 PWA: assets modulares registrados, CSP sem inline, nenhum POST lega
   const sw = ler('apps/business/service-worker.js');
   assert.match(sw, /'\.\/js\/ui\/pagarEquipe\.js'/);
   assert.match(sw, /'\.\/css\/pagar-equipe\.css'/);
-  assert.match(sw, /CACHE_NAME = 'hope-os-shell-v1-149-pagar-equipe'/);
+  assert.match(sw, /CACHE_NAME = 'hope-os-shell-v1-150-contencao'/);
   assert.match(ler('apps/business/js/app.js'), /initPagarEquipe\(\)/);
   assert.doesNotMatch(ler('apps/business/css/app.css'), /pagar-equipe|\.pe-/, 'estilo da tela fora do app.css');
   const css = ler('apps/business/css/pagar-equipe.css');

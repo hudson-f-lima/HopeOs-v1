@@ -1,5 +1,6 @@
 const { pode } = require('../auth/rbac');
 const SENSIVEIS = ['email', 'cpf_cnpj', 'cpf', 'chave_pix', 'tipo_vinculo', 'data_nascimento', 'data_admissao', 'observacoes'];
+const CAMPOS_EDICAO_FINANCEIRA = new Set([...SENSIVEIS, 'modelo_comissao']);
 function projetarProfissional(req, p) {
   const base = { ...p, tem_foto: Boolean(p.foto_path) };
   const auth = req.auth;
@@ -13,4 +14,4 @@ function projetarProfissional(req, p) {
   if (p.chave_pix != null) base.chave_pix = proprio ? p.chave_pix : '****' + String(p.chave_pix).slice(-4);
   return base;
 }
-module.exports = { projetarProfissional };
+module.exports = { projetarProfissional, CAMPOS_EDICAO_FINANCEIRA };

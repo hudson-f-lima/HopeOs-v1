@@ -52,6 +52,7 @@ const semana = { dom: dia, seg: dia, ter: dia, qua: dia, qui: dia, sex: dia, sab
 
 const [ADMIN, GESTOR, RECEP, MULTI, ADMIN_B] = ['01', '02', '03', '04', '05'].map(s => `c0000000-0000-4000-8000-0000000000${s}`);
 const UNIT = 'f0000000-0000-4000-8000-0000000000c1';
+const UNIT_B = 'f0000000-0000-4000-8000-0000000000c2';
 const HOJE_E = '2026-12-02';
 const cid = n => `1${String(n).padStart(7, '0')}-0000-4000-8000-0000000000c1`;
 const iid = n => `2${String(n).padStart(7, '0')}-0000-4000-8000-0000000000c1`;
@@ -60,7 +61,10 @@ const servicoItem = (id, comando_id, empresa_id, quantidade, valor, comissao) =>
   id, comando_id, empresa_id, tipo: 'servico', servico_id: CORTE, profissional_id: ANA, quantidade, descricao: 'Corte',
   valor_liquido_centavos: valor, total_venda_centavos: valor, comissao_centavos: comissao, receita_empresa_centavos: valor - comissao, total_custo_centavos: 0
 });
-const comanda = (id, empresa_id, data, total) => ({ id, empresa_id, data, hora: '10:00', status: 'fechado', itens_liquidos_centavos: total, total_recebido_centavos: total });
+const comanda = (id, empresa_id, data, total) => ({
+  id, empresa_id, data, hora: '10:00', status: 'fechado', itens_liquidos_centavos: total, total_recebido_centavos: total,
+  snapshot: { request: { raw: { unidadeOrigemId: empresa_id === A ? UNIT : UNIT_B } } }
+});
 const pag = (comando_id, empresa_id, forma_code, valor_centavos) => ({ id: randomUUID(), comando_id, empresa_id, forma_code, valor_centavos, taxa_total_centavos: 0 });
 
 const db = installMemoryBackend({
@@ -102,7 +106,7 @@ const db = installMemoryBackend({
 
 const store = createMemoryIdentityStore({
   app_users: [ADMIN, GESTOR, RECEP, MULTI, ADMIN_B].map(u => ({ id: u, email: `${u}@t`, nome: u, ativo: true })),
-  unidades: [{ id: UNIT, empresa_id: A, nome: 'U', ativo: true }],
+  unidades: [{ id: UNIT, empresa_id: A, nome: 'U', ativo: true }, { id: UNIT_B, empresa_id: B, nome: 'UB', ativo: true }],
   empresa_memberships: [
     { id: 'm1', empresa_id: A, user_id: ADMIN, role: 'admin', status: 'ativo' },
     { id: 'm2', empresa_id: A, user_id: GESTOR, role: 'gestor', status: 'ativo' },

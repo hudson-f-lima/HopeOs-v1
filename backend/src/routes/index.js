@@ -31,7 +31,7 @@ const {
 } = require('../validators/cadastros.validator');
 const { buildSlotsDoDia, resolveDuracaoMin, agoraNoFuso, aplicarPolitica, ordenarPorRecomendacao } = require('../engines/SlotEngine');
 const { carregarRecursoDaAgenda, agendaDoRecurso, assertRecursoLivre, camposDoRecurso } = require('../services/ResourceCapacityService');
-const { assertUnidadeDoAgendamento, podeUnidadeDoAgendamento, filtroUnidadeAgenda, unidadeDoNovoAgendamento } = require('../security/agendaUnidade');
+const { assertUnidadeDoAgendamento, podeUnidadeDoAgendamento, filtroUnidadeAgenda, escopoUnidadeAgenda, unidadeDoNovoAgendamento } = require('../security/agendaUnidade');
 const { disponibilidadeDoDia, cabe } = require('../engines/DisponibilidadeEngine');
 const { timeToMinutes } = require('../engines/ScheduleEngine');
 const { compativeis: esperaCompativel } = require('../engines/ListaEsperaEngine');
@@ -213,7 +213,7 @@ const clientesVisiveis = (req, lista) => (pode(req.auth, 'clientes:contato') ? l
 
 // Q7 / S0.2: CPF/Pix integrais somente para financeiro autorizado ou titular.
 // Colegas sem financeiro recebem máscara; demais dados internos continuam restritos.
-const { projetarProfissional } = require('../security/profissionalPii');
+const { projetarProfissional, CAMPOS_EDICAO_FINANCEIRA } = require('../security/profissionalPii');
 function profissionaisVisiveis(req, lista) {
   return (lista || [])
     .slice()
@@ -241,15 +241,18 @@ router.get('/clientes/:id/ficha', authorize('clientes:ver'), async (req, res, ne
 
     const verContato = pode(req.auth, 'clientes:contato');
     const verFinanceiro = pode(req.auth, 'painel:financeiro');
-    const verAssinaturas = pode(req.auth, 'assinatura:ver');
-    const verEspera = pode(req.auth, 'espera:ver');
+    // Os contratos legados de assinatura e espera não registram unidade.
+    const escopoAgenda = escopoUnidadeAgenda(req.auth);
+    const verRede = !escopoAgenda || escopoAgenda.incluirSemUnidade;
+    const verAssinaturas = verRede && pode(req.auth, 'assinatura:ver');
+    const verEspera = verRede && pode(req.auth, 'espera:ver');
     const agendaTotal = pode(req.auth, 'agenda:ver');
     const restringeAoProprio = !agendaTotal && req.auth.principal_type === 'user';
     const ownProfissionalId = restringeAoProprio ? (req.auth.profissional_id || '__sem_profissional__') : null;
 
     const hoje = agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data;
-    const [agendamentos, servicos, profissionais, comandos, assinaturas, listaEspera] = await Promise.all([
-      repo.list('agendamentos', { empresa_id: repo.empresaId, cliente_id: id }),
+    const [agendamentos, servicos, profissionais, candidatos, assinaturas, listaEspera] = await Promise.all([
+      repo.list('agendamentos', { empresa_id: repo.empresaId, cliente_id: id }, filtroUnidadeAgenda(req.auth)),
       repo.list('servicos', { empresa_id: repo.empresaId }),
       repo.list('profissionais', { empresa_id: repo.empresaId }),
       verFinanceiro && !ownProfissionalId ? repo.list('comandos', { empresa_id: repo.empresaId, cliente_id: id }) : Promise.resolve([]),
@@ -257,6 +260,7 @@ router.get('/clientes/:id/ficha', authorize('clientes:ver'), async (req, res, ne
       verEspera ? repo.list('lista_espera', { empresa_id: repo.empresaId, cliente_id: id }) : Promise.resolve([])
     ]);
 
+    const comandos = await comandasVisiveis(req, repo, candidatos);
     const comandoIds = comandos.map(c => c.id);
     const [comandoItens, estornos, assinaturaDados] = await Promise.all([
       comandoIds.length ? repo.listDasComandas('comando_itens', comandoIds) : Promise.resolve([]),
@@ -392,6 +396,9 @@ router.patch('/profissionais/:id', authorize('catalogo:editar'), async (req, res
     await requireScopedEntity(repo, 'profissionais', id, 'Profissional', 'PROFESSIONAL_NOT_FOUND');
     assertNaoProprioDinheiro(req, [id]);
     const payload = validateUpdateProfissionalPayload(req.body);
+    if (!pode(req.auth, 'painel:financeiro') && Object.keys(payload).some(k => CAMPOS_EDICAO_FINANCEIRA.has(k))) {
+      throw createAppError('PROFESSIONAL_SENSITIVE_FIELDS_FORBIDDEN', 'A edição desses campos exige acesso financeiro.', 403);
+    }
     await assertRefsDaEmpresa(repo, payload);
     const atualizado = await repo.updateScoped('profissionais', id, payload);
     res.json({ ok: true, data: projetarProfissional(req, atualizado) });
@@ -1458,6 +1465,13 @@ router.post('/checkout/close', authorize('comanda:fechar'), async (req, res, nex
     // transação do fechamento. Falhou o ledger, a RPC volta junto (nada de comanda fechada pela metade).
     const onda05 = req.app.locals.onda05 || null;
     const escopoLedger = onda05 ? escopoDoFechamento(req.auth) : null;
+    // Origem validada no momento da venda, persistida no snapshot até para
+    // comandas avulsas sem comissão. O corpo do cliente não define essa origem.
+    const unidades = req.auth.unit_ids || [];
+    const unidadeSessao = req.auth.unit_id || (unidades.length === 1 ? unidades[0] : null);
+    const unidadeOrigemId = unidades.includes(unidadeSessao) &&
+      (!vinculo || vinculo.ags.every(ag => !ag.unidade_id || ag.unidade_id === unidadeSessao))
+      ? unidadeSessao : null;
     const lancarNoLedger = async (tx, fechado) => {
       if (!escopoLedger || !fechado?.comandoId) return;
       if (tx.state) {
@@ -1477,15 +1491,15 @@ router.post('/checkout/close', authorize('comanda:fechar'), async (req, res, nex
       const applied = await sinal.deposits.applyDepositAtCheckout(sinal.scope, {
         appointmentId: sinal.row.id, orderId: payload.id, totalCents: preview.totals.totalRecebidoCentavos,
         async fecharCheckout(tx) {
-          saved = await repo.saveCheckoutClose({ payload, resolved, preview, autoria, transactionClient: tx.client });
+          saved = await repo.saveCheckoutClose({ payload, resolved, preview, autoria, transactionClient: tx.client, unidadeOrigemId });
           await lancarNoLedger(tx, saved);
         }
       });
       if (applied.status === 'already_applied') saved = { idempotent: true, comandoId: applied.orderId };
     } else {
       const persistir = transactionClient => (cobertura.usos.length
-        ? repo.saveCheckoutCloseAssinatura({ payload, resolved, preview, autoria, usos: cobertura.usos, transactionClient })
-        : repo.saveCheckoutClose({ payload, resolved, preview, autoria, transactionClient }));
+        ? repo.saveCheckoutCloseAssinatura({ payload, resolved, preview, autoria, usos: cobertura.usos, transactionClient, unidadeOrigemId })
+        : repo.saveCheckoutClose({ payload, resolved, preview, autoria, transactionClient, unidadeOrigemId }));
       saved = escopoLedger
         ? await fecharComLedger(onda05.store, { persistir: tx => persistir(tx.client), lancar: lancarNoLedger })
         : await persistir(undefined);
@@ -1578,18 +1592,23 @@ function periodoDaQuery(query, hoje) {
   return { inicio, fim };
 }
 
-// O ledger legado não tem unidade_id. Somente vínculos persistidos com a agenda
-// permitem resolver a unidade; ausência de vínculo segue a política de legado da agenda.
-async function comandasVisiveis(req, repo, comandos) {
+// Comandas antigas podem não ter uma unidade no recibo. Nesses casos a
+// visibilidade continua seguindo os vínculos e a política de legado da agenda.
+async function contextoComandas(repo, comandos) {
   const vinculos = new Map(comandos.map(c => [c.id, agendamentosDoCheckout(c.snapshot?.request?.raw)]));
   const ids = [...new Set([...vinculos.values()].flat())].filter(id => typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id));
   const agendas = await emLotes(ids, lote => repo.list('agendamentos', { empresa_id: repo.empresaId }, { ids: lote, campos: 'id,unidade_id', ordem: 'id' }));
-  const porId = new Map(agendas.map(a => [a.id, a]));
+  return { vinculos, porId: new Map(agendas.map(a => [a.id, a])) };
+}
+
+async function comandasVisiveis(req, repo, comandos, contexto) {
+  const { vinculos, porId } = contexto || await contextoComandas(repo, comandos);
   return comandos.filter(c => {
     const vinculados = vinculos.get(c.id);
-    return vinculados.length
-      ? vinculados.every(id => podeUnidadeDoAgendamento(req.auth, porId.get(id) || { unidade_id: null }))
-      : podeUnidadeDoAgendamento(req.auth, { unidade_id: null });
+    const unidadeOrigem = c.snapshot?.request?.raw?.unidadeOrigemId || null;
+    if (unidadeOrigem && !podeUnidadeDoAgendamento(req.auth, { unidade_id: unidadeOrigem })) return false;
+    if (!vinculados.length) return podeUnidadeDoAgendamento(req.auth, { unidade_id: unidadeOrigem });
+    return vinculados.every(id => podeUnidadeDoAgendamento(req.auth, porId.get(id) || { unidade_id: null }));
   });
 }
 
@@ -1651,16 +1670,32 @@ router.post('/comandas/:id/estorno', authorize('comanda:estornar'), async (req, 
     const data = agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data;
     const repo = new SupabaseRepository(req.auth.empresa_id);
     // Comanda com atendimento ou venda do próprio gerente: regra do próprio dinheiro.
-    const [comanda, itens] = await Promise.all([
-      repo.list('comandos', { empresa_id: repo.empresaId, id }),
-      repo.list('comando_itens', { empresa_id: repo.empresaId, comando_id: id })
-    ]);
-    assertNaoProprioDinheiro(req, [...comanda, ...itens].map(x => x.profissional_id).filter(Boolean));
-    // PR 5 (D-137/D-013): com o fluxo financeiro, a comissão e a gorjeta estornadas saem do ledger na MESMA
-    // transação da RPC (partner_quota negativa e tip_reversal). Sem unidade na sessão, recusa antes da RPC.
+    const comanda = await repo.getByIdScoped('comandos', id);
+    if (!comanda) throw createAppError('COMANDA_NOT_FOUND', 'Comanda não encontrada.', 404);
+    const contexto = await contextoComandas(repo, [comanda]);
+    if (!(await comandasVisiveis(req, repo, [comanda], contexto)).length) {
+      throw createAppError('COMANDA_NOT_FOUND', 'Comanda não encontrada.', 404);
+    }
+    const itens = await repo.list('comando_itens', { empresa_id: repo.empresaId, comando_id: id });
+    assertNaoProprioDinheiro(req, [comanda, ...itens].map(x => x.profissional_id).filter(Boolean));
+    const repoOnda05 = require('../repositories/Onda05Repository');
     const onda05 = req.app.locals.onda05 || null;
-    const escopoLedger = onda05 ? escopoDoFechamento(req.auth) : null;
-    const estornar = tx => repo.estornarComanda(id, { ...pedido, data }, autoria.actorId, { transactionClient: tx && tx.client });
+    let escopoLedger;
+    const estornar = async tx => {
+      const vinculadas = contexto.vinculos.get(id).map(ag => contexto.porId.get(ag)?.unidade_id);
+      const recibo = comanda.snapshot?.request?.raw?.unidadeOrigemId;
+      const ledger = tx ? await repoOnda05.listUnidadesOrigemComanda(tx, repo.empresaId, id, itens.map(it => it.id)) : [];
+      const unidadesOrigem = [...new Set([recibo, ...vinculadas, ...ledger].filter(Boolean))];
+      if (unidadesOrigem.some(unidade_id => !podeUnidadeDoAgendamento(req.auth, { unidade_id }))) {
+        throw createAppError('COMANDA_NOT_FOUND', 'Comanda não encontrada.', 404);
+      }
+      const origemComprovada = recibo || ledger.length || (vinculadas.length && vinculadas.every(Boolean));
+      if (!origemComprovada || unidadesOrigem.length !== 1) {
+        throw createAppError('COMANDA_UNIDADE_INDETERMINADA', 'Confira a unidade de origem antes de estornar a comanda.', 409);
+      }
+      escopoLedger = { empresa_id: repo.empresaId, unidade_id: unidadesOrigem[0] };
+      return repo.estornarComanda(id, { ...pedido, data }, autoria.actorId, { transactionClient: tx?.client });
+    };
     const resultado = !onda05 ? await estornar(null) : await fecharComLedger(onda05.store, {
       persistir: estornar,
       lancar: async (tx, r) => {
@@ -1673,7 +1708,7 @@ router.post('/comandas/:id/estorno', authorize('comanda:estornar'), async (req, 
             estornoGorjetas: await repo.list('comanda_estorno_gorjetas', { ...f, estorno_id: r.estornoId })
           });
         }
-        const linhas = await require('../repositories/Onda05Repository').listEstornoLinhas(tx, repo.empresaId, r.estornoId);
+        const linhas = await repoOnda05.listEstornoLinhas(tx, repo.empresaId, r.estornoId);
         await onda05.professionalAccount.reverseOrderEstorno(escopoLedger, { comando_id: id, estorno_id: r.estornoId, ...linhas }, { tx });
       }
     });

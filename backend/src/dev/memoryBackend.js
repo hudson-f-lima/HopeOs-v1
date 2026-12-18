@@ -656,7 +656,7 @@ function installMemoryBackend(seed = {}) {
 
   // Espelho do checkout_close_assinatura (022): confere antes de gravar que cada uso tem um item
   // (tudo ou nada), fecha como sempre e grava os usos presos aos itens.
-  P.saveCheckoutCloseAssinatura = async function ({ payload = {}, resolved = {}, preview, autoria = {}, usos = [] }) {
+  P.saveCheckoutCloseAssinatura = async function ({ payload = {}, resolved = {}, preview, autoria = {}, usos = [], unidadeOrigemId }) {
     const existente = checkoutExistente(payload, this.empresaId);
     if (existente) return existente;
     const livres = ((preview && preview.itens) || []).filter(it => (it.tipo || 'servico') === 'servico').map(it => ({ ...it }));
@@ -665,7 +665,7 @@ function installMemoryBackend(seed = {}) {
       if (k < 0) throw createAppError('ASSINATURA_USO_SEM_ITEM', 'Não foi possível ligar o uso do plano ao item da comanda; nada foi gravado.', 409);
       livres.splice(k, 1);
     }
-    const r = salvarNovoCheckout.call(this, { payload, resolved, preview, autoria });
+    const r = salvarNovoCheckout.call(this, { payload, resolved, preview, autoria, unidadeOrigemId });
     const comando = rows('comandos').find(c => c.id === r.comandoId);
     const usados = new Set();
     for (const u of usos) {
@@ -679,11 +679,11 @@ function installMemoryBackend(seed = {}) {
     }
     return r;
   };
-  P.saveCheckoutClose = async function ({ payload = {}, resolved = {}, preview, autoria = {} }) {
-    return checkoutExistente(payload, this.empresaId) || salvarNovoCheckout.call(this, { payload, resolved, preview, autoria });
+  P.saveCheckoutClose = async function ({ payload = {}, resolved = {}, preview, autoria = {}, unidadeOrigemId }) {
+    return checkoutExistente(payload, this.empresaId) || salvarNovoCheckout.call(this, { payload, resolved, preview, autoria, unidadeOrigemId });
   };
 
-  function salvarNovoCheckout({ payload, resolved, preview, autoria }) {
+  function salvarNovoCheckout({ payload, resolved, preview, autoria, unidadeOrigemId }) {
     const t = (preview && preview.totals) || {};
     const data = payload.data || resolved.data || new Date().toISOString().slice(0, 10);
     const chave = payload.idempotencyKey || payload.idempotency_key || null;
@@ -721,6 +721,7 @@ function installMemoryBackend(seed = {}) {
         clienteId: payload.clienteId || payload.cliente_id || null,
         agendamentoId: payload.agendamentoId || null,
         ...(Array.isArray(payload.agendamentoIds) && payload.agendamentoIds.length > 1 ? { agendamentoIds: payload.agendamentoIds } : {}),
+        ...(unidadeOrigemId ? { unidadeOrigemId } : {}),
         revisaoFinanceira: payload.revisaoFinanceira ?? null,
         itens: payload.itens, payments: payload.payments,
         descontoCentavos: payload.descontoCentavos ?? payload.desconto_centavos ?? 0,

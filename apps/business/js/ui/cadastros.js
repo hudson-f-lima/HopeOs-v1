@@ -246,7 +246,7 @@ async function submitProfissionalForm() {
     nome: document.getElementById('pfNome').value.trim(),
     apelido: apelido || (id ? null : undefined),
     whatsapp: document.getElementById('pfWhatsapp').value.trim() || undefined,
-    modeloComissao: document.getElementById('pfModeloComissao').value,
+    modeloComissao: !id || sessionPode('painel:financeiro') ? document.getElementById('pfModeloComissao').value : undefined,
     aceitaOnline: document.getElementById('pfAceitaOnline').checked
   };
   if (id) body.ativo = document.getElementById('pfAtivo').checked;
