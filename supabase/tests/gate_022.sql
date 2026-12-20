@@ -27,9 +27,12 @@ insert into assinatura_planos (id, empresa_id, nome, preco_centavos, comissao_re
   ('f2200000-0000-4000-8000-0000000000a1', 'e2200000-0000-4000-8000-00000000000a', 'Plano A', 9490, 'rateio', 50),
   ('f2200000-0000-4000-8000-0000000000b1', 'e2200000-0000-4000-8000-00000000000b', 'Plano B', 9490, 'rateio', 50);
 
+insert into assinatura_plano_itens (empresa_id, plano_id, servico_id) values
+  ('e2200000-0000-4000-8000-00000000000a', 'f2200000-0000-4000-8000-0000000000a1', 'b2200000-0000-4000-8000-0000000000a1');
+
 create function pg_temp.fechar(p_comanda uuid, p_preco int, p_usos jsonb) returns jsonb language sql as $$
   select checkout_close_assinatura('e2200000-0000-4000-8000-00000000000a',
-    jsonb_build_object('id', p_comanda, 'idempotencyKey', 'k-' || p_comanda, 'data', current_date, 'hora', '10:00'),
+    jsonb_build_object('clienteId', 'd2200000-0000-4000-8000-0000000000a1', 'id', p_comanda, 'idempotencyKey', 'k-' || p_comanda, 'data', current_date, 'hora', '10:00'),
     jsonb_build_object('totals', '{}'::jsonb, 'payments', '[]'::jsonb, 'gorjetas', '[]'::jsonb, 'itens', jsonb_build_array(
       jsonb_build_object('tipo', 'servico', 'servicoId', 'b2200000-0000-4000-8000-0000000000a1', 'profissionalId', 'a2200000-0000-4000-8000-0000000000a1',
         'quantidade', 1, 'descricao', 'Corte', 'precoUnitarioCentavos', p_preco, 'valorBrutoCentavos', p_preco, 'valorLiquidoCentavos', p_preco))),
