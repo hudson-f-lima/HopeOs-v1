@@ -271,6 +271,17 @@ test('SW19 nunca serve shell para JS, CSS, API, cliente ou rota arbitrária', as
   for (const caminho of ['js/app.js', 'css/app.css']) assert.equal((await pedir(html, req(caminho))).res.type, 'error', caminho);
 });
 
+test('SW24 JS e CSS recuperam a cópia exata do cache após HTML inesperado ou erro do servidor', async () => {
+  for (const caminho of ['js/app.js', 'css/app.css']) {
+    for (const falha of [new Response('shell', { headers: { 'content-type': 'text/html' } }), new Response('indisponível', { status: 503 })]) {
+      const amb = criarAmbiente({ rede: async () => falha });
+      const r = req(caminho);
+      await guardar(amb, r, resposta('cópia válida'));
+      assert.equal((await pedir(amb, r)).res.corpo, 'cópia válida');
+    }
+  }
+});
+
 test('SW21 JS/CSS lentos continuam network-first após 3000ms e nunca recebem shell', async () => {
   for (const caminho of ['js/app.js', 'css/app.css', 'outro.html']) {
     const relogio = relogioFalso(), rede = diferida(); const amb = criarAmbiente({ rede: () => rede.promise, relogio });
