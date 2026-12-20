@@ -2644,3 +2644,28 @@ Pedido do Platform Owner na missão Kortex Intelligence Dashboard. Implementaç�
 - **Provas exigidas no PR-4b** — runner oficial com `WITH_ROLLBACK=1` (PG16) e job PG17; disputas reais de agenda e de cota com exatamente um vencedor; controles negativos removendo a PK do vínculo e a recontagem; rollback e reaplicação; lock e hashes atualizados; Red Team antes do merge.
 - **Flag** — `EQUIPE_PAGAMENTOS_LIBERADOS=false` até merge, deploy e confirmação da 046 em produção.
 - **Imutabilidade** — migrations, rollbacks e hashes 001–045 inalterados.
+
+## D-142 — Compensação da carteira do cliente e conciliação de ciclos absorvidos
+
+**APROVADA pelo Platform Owner em 2026-12-20 (PR #216).** A implementação depende do merge do PR-4b e, se o schema vigente não comportar a fila de conciliação do item 5, de decisão e migration separadas. Não autoriza alteração de saldo em produção, backfill de estornos anteriores nem virada de `EQUIPE_PAGAMENTOS_LIBERADOS`.
+
+Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensação automática registra um novo lançamento vinculado à origem, em centavos inteiros. Repetir o mesmo estorno deve produzir um único efeito no saldo.
+
+| Situação | Tratamento proposto |
+|---|---|
+| Resgate de carteira na venda estornada | Devolver ao cliente o crédito resgatado correspondente à parcela estornada. |
+| Cashback gerado na venda e ainda não gasto | Registrar lançamento negativo de mesmo valor para compensar o crédito. |
+| Cashback gerado na venda e já gasto | Encaminhar a parcela consumida para conciliação, preservando os lançamentos originais, sem débito automático nem geração de fiado. |
+| Fiado da venda estornada | Compensar a dívida correspondente com lançamento de mesmo valor e sinal oposto. |
+| Ciclo de assinatura absorvido no saldo de abertura sem evidência individual suficiente | Encaminhar para conciliação e preservar o histórico do ledger profissional (D-137), sem ajuste automático. |
+
+**Aplicação por parcela e por origem**
+
+1. Para estornos parciais, usar a base financeira atribuível ao componente na venda original. O alvo acumulado em centavos é o valor original do componente multiplicado pela fração acumulada estornada, arredondado ao centavo mais próximo (meio centavo para cima, sobre o valor absoluto). Aplicar somente a diferença para o alvo anterior, incluindo parcelas já conciliadas ou pendentes na apuração anterior. O último estorno integral absorve o resíduo. Usar aritmética inteira. Origem ou base de rateio indeterminada segue para conciliação.
+2. Apurar o cashback lote a lote, sob trava, no instante do estorno. Da parcela atribuída ao lote, compensar até o limite do saldo ainda disponível. Encaminhar para conciliação somente a parte efetivamente consumida que cabe na parcela, descontando o que já foi encaminhado em estornos anteriores. Um consumo parcial não torna o lote inteiro ambíguo.
+3. No fiado, cancelar a parte da dívida original ainda em aberto, limitada à parcela estornada. Para a diferença já paga com vínculo comprovado à dívida, gerar crédito livre na carteira do cliente, uma única vez e pelo valor correspondente. Isso vale para quitação parcial ou total. Se o recebimento não puder ser individualizado, encaminhar a diferença para conciliação sem lançamento automático.
+4. Cashback que expirou sem uso já perdeu seu valor disponível. Registrar a apuração dessa parcela, sem novo débito, crédito ou pendência de conciliação. Em lote com consumo anterior à expiração, separar a parte consumida da parte expirada.
+5. O destino da conciliação é uma fila persistente da operação financeira, segregada por empresa e unidade, com responsável financeiro autorizado, referência à origem e ao estorno, motivo, valor, estado e trilha da resolução. Persistir a pendência na mesma transação da apuração. Se o schema vigente não comportar esse registro durável, bloquear a implementação até decisão e migration separadas.
+6. Usar o ID persistido do estorno como identidade da operação. Individualizar cada efeito pelo estorno, lançamento ou lote de origem e tipo de compensação. A mesma unicidade vale para pendências. Reentrega ou repetição concorrente deve recuperar a apuração original, inclusive quando o saldo ou a validade do lote já tiver mudado.
+
+- **Escolhas confirmadas pelo Owner (2026-12-20)** — fiado já pago com vínculo comprovado vira crédito livre do cliente (item 3); cashback consumido, valor inconclusivo e ciclo absorvido sem evidência seguem para a fila de conciliação, sem débito automático e sem geração de fiado. Estornos anteriores à implementação não são reprocessados automaticamente; levantamento e eventual compensação exigem inventário somente leitura e autorização própria.
