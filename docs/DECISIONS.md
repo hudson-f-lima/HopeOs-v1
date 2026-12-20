@@ -2647,7 +2647,7 @@ Pedido do Platform Owner na missão Kortex Intelligence Dashboard. Implementaç�
 
 ## D-142 — Compensação da carteira do cliente e conciliação de ciclos absorvidos
 
-**PROPOSTA · aguarda aprovação do Platform Owner.** A implementação depende da aprovação desta decisão e do merge do PR-4b.
+**APROVADA pelo Platform Owner em 2026-12-20 (PR #216).** A implementação depende do merge do PR-4b e, se o schema vigente não comportar a fila de conciliação do item 5, de decisão e migration separadas. Não autoriza alteração de saldo em produção, backfill de estornos anteriores nem virada de `EQUIPE_PAGAMENTOS_LIBERADOS`.
 
 Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensação automática registra um novo lançamento vinculado à origem, em centavos inteiros. Repetir o mesmo estorno deve produzir um único efeito no saldo.
 
@@ -2667,3 +2667,5 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 4. Cashback que expirou sem uso já perdeu seu valor disponível. Registrar a apuração dessa parcela, sem novo débito, crédito ou pendência de conciliação. Em lote com consumo anterior à expiração, separar a parte consumida da parte expirada.
 5. O destino da conciliação é uma fila persistente da operação financeira, segregada por empresa e unidade, com responsável financeiro autorizado, referência à origem e ao estorno, motivo, valor, estado e trilha da resolução. Persistir a pendência na mesma transação da apuração. Se o schema vigente não comportar esse registro durável, bloquear a implementação até decisão e migration separadas.
 6. Usar o ID persistido do estorno como identidade da operação. Individualizar cada efeito pelo estorno, lançamento ou lote de origem e tipo de compensação. A mesma unicidade vale para pendências. Reentrega ou repetição concorrente deve recuperar a apuração original, inclusive quando o saldo ou a validade do lote já tiver mudado.
+
+- **Escolhas confirmadas pelo Owner (2026-12-20)** — fiado já pago com vínculo comprovado vira crédito livre do cliente (item 3); cashback consumido, valor inconclusivo e ciclo absorvido sem evidência seguem para a fila de conciliação, sem débito automático e sem geração de fiado. Estornos anteriores à implementação não são reprocessados automaticamente; levantamento e eventual compensação exigem inventário somente leitura e autorização própria.
