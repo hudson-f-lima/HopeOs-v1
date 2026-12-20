@@ -20,11 +20,82 @@ O briefing identifica os IDs e temas. Os critérios de 14 e 25 são a interpreta
 3. **PR-4b, após decisão.** Promover UP, DOWN, lock, gates SQL, backend e memoryBackend juntos. Conservar o cálculo de preço e a cota-parte, o fechamento e a escrita no ledger de equipe na mesma transação. Substituir a procura textual pela relação exata. Preservar o replay da mesma intenção, comparar a revisão financeira e rejeitar uma intenção diferente com 409. Nenhum reparo de agenda, evento ou baixa em caso de aborto. Testar também a via PostgREST e o cliente transacional, a seleção de unidade e o replay com resposta perdida.
 4. **Implantação futura.** Manter `EQUIPE_PAGAMENTOS_LIBERADOS=false`. Drenar fechamentos antes da troca. Limitar a espera por locks, abortar integralmente em erro e medir o tempo da carga em cópia representativa. Só considerar virada da flag após merge, deploy e confirmação da 046 em produção conforme decisão do Owner. PR-5, liquidação, 047, M29/M30 e mudança das regras dos cinco ledgers não integram esta etapa.
 
-**Preflight e operação.** Validar a cadeia 001–045, sem 036. Ensaiar ambos os blocos UP na ordem abaixo em transação única, com `ROLLBACK` no preflight. A varredura ordenada bloqueia escritores. A recuperação UUIDv8 sem metadados varre a agenda da empresa para cada recibo nessa condição. Em ambiguidade interromper e conciliar. Para a promoção também verificar o custo do novo índice, privilégios e conexões READ COMMITTED. Executar os dois blocos DOWN na ordem inversa, em uma transação, apenas com checkout suspenso e consumidores anteriores compatíveis. A reversão mantém os usos já registrados e remove a garantia nova. Não reabrir vendas com versões mistas.
+**Ensaio da carga e operação.** Validar a cadeia 001–045, sem 036. Ensaiar ambos os blocos UP na ordem abaixo em transação única somente em clone descartável. Mesmo com `ROLLBACK`, esse ensaio usa DDL e bloqueia escritas. A recuperação UUIDv8 sem metadados varre a agenda da empresa para cada recibo nessa condição. Em ambiguidade interromper e conciliar. Para a promoção também verificar o custo do novo índice, privilégios e conexões READ COMMITTED. Executar os dois blocos DOWN na ordem inversa, em uma transação, apenas com checkout suspenso e consumidores anteriores compatíveis. A reversão mantém os usos já registrados e remove a garantia nova. Não reabrir vendas com versões mistas.
 
 **Escopo dos dados.** A autorização continua na API. Resolver empresa e unidade do contexto autenticado. A agenda pertence à unidade e a assinatura à empresa. A API continua validando serviço, preço, aprovação, cobrança, horários, cliente e dia comum do grupo. O banco serializa consumo e vínculo. Não recalcular o passado nem misturar a data de venda com a competência do uso. Valores em centavos inteiros e ajustes por compensação conforme D-013. O saldo M16 segue vindo de `professional_wallet_ledger` (D-137).
 
 **Paridade do PR-4b.** A rota atual valida as agendas individualmente. Rejeitar explicitamente um grupo com duas unidades conhecidas diferentes mesmo para operador com acesso a ambas. Mapear `AGENDAMENTO_ESCOPO_INVALIDO` para conflito 409 de origem alterada, mantendo 403 na autorização prévia. Contabilizar grupos legados nessa condição antes da carga. Espelhar vínculo exato, recusa sem efeitos parciais, estorno, recontagem e replay em `backend/src/dev/memoryBackend.js:514–529,657–723`. Cobrir as duas vias de `SupabaseRepository.js:548–617`. Verificar em PR-4b o relógio único e a configuração de isolamento da conexão PostgREST.
+
+### Inventário prévio somente leitura · PostgreSQL 16+
+
+Antes do PR-4b, com autorização expressa e visibilidade integral das três tabelas, executar **apenas o SELECT abaixo** em sessão de leitura no schema até 045. Não requer funções da 046. Registrar horário, versão, escopo e totais agregados. Não exportar snapshots ou identificadores. Comparar os totais com o universo esperado no instante da consulta. Se a visibilidade for parcial ou desconhecida, o resultado é inconclusivo.
+
+Cada coluna após `comandas_com_vinculo` conta comandas afetadas, exceto `agendas_duplicadas`, que conta pares distintos de empresa e agenda. As categorias podem se sobrepor. Qualquer contagem dessas colunas acima de zero interrompe a promoção para conciliação. A unidade nula legada é aceita pelo UP proposto. O inventário representa um instante e não elimina a validação transacional na carga. A leitura pode fazer uma varredura das agendas para recuperar chaves UUIDv8 sem declaração.
+
+<!-- inventario -->
+```sql
+WITH recibos AS (
+  SELECT c.empresa_id, c.id, substr(c.id::text,15,1)='8' AS v8,
+         c.snapshot #>> '{request,raw,agendamentoId}' AS primeiro,
+         coalesce(nullif(c.snapshot #> '{request,raw,agendamentoIds}', 'null'::jsonb),'[]'::jsonb) AS lista,
+         c.snapshot #>> '{request,raw,unidadeOrigemId}' AS origem
+  FROM public.comandos c
+), declarados AS (
+  SELECT r.empresa_id, r.id, r.v8, r.origem, jsonb_typeof(r.lista)<>'array' AS lista_invalida,
+         x.ids, coalesce(x.invalido,false) AS uuid_invalido
+  FROM recibos r
+  CROSS JOIN LATERAL (
+    SELECT array_agg(DISTINCT uid ORDER BY uid) FILTER (WHERE uid IS NOT NULL) AS ids,
+           bool_or(uid IS NULL) AS invalido
+    FROM (
+      SELECT CASE WHEN pg_input_is_valid(btrim(v),'uuid') THEN btrim(v)::uuid END AS uid
+      FROM jsonb_array_elements_text(jsonb_build_array(r.primeiro) ||
+           CASE WHEN jsonb_typeof(r.lista)='array' THEN r.lista ELSE '[]'::jsonb END) AS j(v)
+      WHERE v IS NOT NULL AND v <> ''
+    ) validados
+  ) x
+), candidatos AS (
+  -- Para v8 declarado basta conferir o primeiro UUID ordenado. Legados sem lista exigem busca.
+  SELECT d.empresa_id,d.id,a.id AS agenda,
+         substring(sha256(convert_to('checkout-agendamento:v1:' || d.empresa_id::text ||
+                   ':' || a.id::text,'UTF8')) FROM 1 FOR 16) AS b
+  FROM declarados d JOIN public.agendamentos a ON a.empresa_id=d.empresa_id
+  WHERE d.v8 AND (d.ids IS NULL OR a.id=d.ids[1])
+), chaves AS (
+  SELECT empresa_id,id,array_agg(agenda) AS encontrados
+  FROM candidatos
+  WHERE encode(set_byte(set_byte(b,6,(get_byte(b,6) & 15) | 128),
+                        8,(get_byte(b,8) & 63) | 128),'hex')::uuid=id
+  GROUP BY empresa_id,id
+), resolvidos AS (
+  SELECT d.*, d.v8 AND cardinality(k.encontrados) IS DISTINCT FROM 1 AS chave_inconsistente,
+         coalesce(d.ids,k.encontrados) AS agendas,
+         CASE WHEN pg_input_is_valid(d.origem,'uuid') THEN d.origem::uuid END AS unidade
+  FROM declarados d LEFT JOIN chaves k USING (empresa_id,id)
+), vinculos AS (
+  SELECT r.empresa_id,r.id,v.agenda,a.id IS NULL AS orfao,a.unidade_id,
+         a.unidade_id<>r.unidade AS diverge
+  FROM resolvidos r CROSS JOIN LATERAL unnest(r.agendas) v(agenda)
+  LEFT JOIN public.agendamentos a ON a.empresa_id=r.empresa_id AND a.id=v.agenda
+), por_recibo AS (
+  SELECT empresa_id,id,bool_or(orfao) AS orfao,count(DISTINCT unidade_id)>1 AS misto,
+         bool_or(diverge) AS diverge
+  FROM vinculos GROUP BY empresa_id,id
+), duplicadas AS (
+  SELECT empresa_id,agenda FROM vinculos GROUP BY empresa_id,agenda HAVING count(*)>1
+)
+SELECT count(*) AS comandas, count(r.agendas) AS comandas_com_vinculo,
+       count(*) FILTER (WHERE lista_invalida OR cardinality(agendas)>20) AS listas_invalidas,
+       count(*) FILTER (WHERE uuid_invalido) AS uuid_agenda_invalido,
+       count(*) FILTER (WHERE chave_inconsistente) AS v8_sem_correspondencia_unica,
+       count(*) FILTER (WHERE p.orfao) AS agendas_orfas,
+       count(*) FILTER (WHERE p.misto) AS grupos_multiunidade,
+       count(*) FILTER (WHERE r.agendas IS NOT NULL AND r.origem IS NOT NULL AND
+         (u.id IS NULL OR p.diverge)) AS origem_invalida,
+       (SELECT count(*) FROM duplicadas) AS agendas_duplicadas
+FROM resolvidos r LEFT JOIN por_recibo p USING (empresa_id,id)
+LEFT JOIN public.unidades u ON u.empresa_id=r.empresa_id AND u.id=r.unidade;
+```
 
 ## 3. Proposta SQL para revisão
 
@@ -34,7 +105,7 @@ Ordem do UP: vínculo, assinatura. Ordem do DOWN: assinatura, vínculo. Os teste
 
 Uma comanda pode cobrir até 20 agendas. O vínculo persiste após estorno, inclusive integral. A PK do cabeçalho só cobre a primeira chave ordenada do grupo (`routes/index.js:1438–1446`). A PK abaixo arbitra cada agenda na transação das três RPCs, inclusive grupos parcialmente sobrepostos. A origem é a união dos campos de `snapshot.request.raw` gravados em `SupabaseRepository.js:548–617`. UUIDv8 sem declaração só é recuperável na carga histórica, com uma correspondência exata conforme `CheckoutReplay.js:32`. Ausência de ambos em UUID comum caracteriza venda avulsa. Nenhum vínculo inferido de nome, horário, cliente ou status.
 
-Executar o bloco integralmente dentro da transação da 046. O ensaio de preflight usa o mesmo bloco com ROLLBACK em clone descartável. O lock barra gravações durante conferência e carga. Qualquer órfão, ambiguidade, dado inválido ou duplicidade cancela tudo e exige conciliação pelo Owner. O registro guarda a unidade da agenda. Um NULL legado continua NULL, sem conceder leitura direta ao navegador. A origem declarada precisa existir na empresa e coincidir com toda unidade conhecida.
+Executar o bloco integralmente dentro da transação da 046. O ensaio do UP com ROLLBACK é exclusivo do laboratório. O lock barra gravações durante conferência e carga. Qualquer órfão, ambiguidade, dado inválido ou duplicidade cancela tudo e exige conciliação pelo Owner. O registro guarda a unidade da agenda. Um NULL legado continua NULL, sem conceder leitura direta ao navegador. A origem declarada precisa existir na empresa e coincidir com toda unidade conhecida.
 
 <!-- vinculo-up -->
 ```sql
@@ -327,7 +398,7 @@ end $$;
 
 ### DRAFT ONLY · BUG-01 · DOWN
 
-Somente após retornar os leitores à versão anterior e suspender fechamentos. A relação é derivada dos recibos preservados, sem mutação de dados financeiros. Sua remoção suspende a garantia de unicidade por etapa. Reaplicar exige repetir todo o preflight.
+Somente após retornar os leitores à versão anterior e suspender fechamentos. A relação é derivada dos recibos preservados, sem mutação de dados financeiros. Sua remoção suspende a garantia de unicidade por etapa. Reaplicar exige repetir o inventário e o ensaio de carga.
 
 <!-- vinculo-down -->
 ```sql
@@ -382,7 +453,7 @@ begin
 end $seed$;
 
 create function prova046.fechar(comanda int, agenda int, com_plano boolean default false,
-  dia date default date '2026-12-20', chave text default null, grupo int[] default null, legado uuid default null, excecao boolean default false)
+  dia date default date '2026-12-20', chave text default null, grupo int[] default null, legado uuid default null, excecao boolean default false, dados_raw jsonb default null)
 returns jsonb language plpgsql as $fn$
 declare
   e uuid := prova046.id(1); c uuid := prova046.id(4);
@@ -398,6 +469,7 @@ begin
     'raw',jsonb_build_object('clienteId',c,'agendamentoId',prova046.id(agenda),'unidadeOrigemId',prova046.id(case when agenda in (19,20) then 9 else 2 end))
       || case when grupo is null then '{}'::jsonb
               else jsonb_build_object('agendamentoIds',array(select prova046.id(i) from unnest(grupo) i)) end);
+  if dados_raw is not null then req := jsonb_set(req,'{raw}',dados_raw); end if;
   if comanda >= 200 then
     req := jsonb_set(req,'{id}',to_jsonb(public.checkout_uuid_046(e,
       prova046.id(least(agenda,(select min(n) from unnest(grupo) n))))));
@@ -496,7 +568,7 @@ const read = p => fs.readFileSync(p, 'utf8');
 const md = read(process.argv[2]);
 const blocks = Object.fromEntries([...md.matchAll(/<!-- ([a-z-]+) -->\n```sql\n([\s\S]*?)\n```/g)]
   .map(m => [m[1], m[2]]));
-assert.deepEqual(Object.keys(blocks), ['vinculo-up','assinatura-up','assinatura-down','vinculo-down','fixture','prova']);
+assert.deepEqual(Object.keys(blocks), ['inventario','vinculo-up','assinatura-up','assinatura-down','vinculo-down','fixture','prova']);
 const up = blocks['vinculo-up'] + '\n' + blocks['assinatura-up'];
 const down = blocks['assinatura-down'] + '\n' + blocks['vinculo-down'];
 const duplicada = 'AGENDAMENTO_COMANDA_JA_FECHADA';
@@ -564,13 +636,41 @@ async function ensaio() {
   await q('select prova046.fechar(112,12,true), prova046.fechar(113,13,true)');
   assert.equal(await valor("select count(*)::int v from comandos"),4);
   assert.equal(await valor("select count(*)::int v from assinatura_usos where data='2026-12-20' and ciclo_inicio='2026-11-01'"),2);
+  const inventario = async esperado => {
+    const { rows } = await q(blocks.inventario);
+    assert.deepEqual(rows, [{ listas_invalidas:'0', uuid_agenda_invalido:'0',
+      v8_sem_correspondencia_unica:'0', agendas_orfas:'0', grupos_multiunidade:'0',
+      origem_invalida:'0', agendas_duplicadas:'0', ...esperado }]);
+  };
+  await inventario({comandas:'4',comandas_com_vinculo:'4',agendas_duplicadas:'1'});
   await assert.rejects(q(up),{code:'P0001',message:duplicada});
   await q('rollback');
   assert.equal(await valor("select to_regclass('public.checkout_agendamentos_046') v"),null);
-  console.log('PASS controles 045, preflight negativo e reversão total');
+  console.log('PASS controles 045, carga recusada e reversão total');
+  await q('begin');
+  const exemplos = [
+    {agendamentoId:'invalido'}, {agendamentoIds:'invalido'},
+    {agendamentoId:id(999)}, {agendamentoIds:[id(11),id(19)],unidadeOrigemId:id(2)},
+    {agendamentoId:id(12),unidadeOrigemId:id(9)},
+    {agendamentoId:id(13),unidadeOrigemId:'invalida'},
+    {agendamentoId:id(14),agendamentoIds:[id(14),id(14)]},
+    {agendamentoIds:Array.from({length:21},(_,n)=>id(n+300))}
+  ];
+  for (const [i,raw] of exemplos.entries()) {
+    await q('select prova046.fechar($1,null,dados_raw=>$2::jsonb)',[120+i,raw]);
+  }
+  await q('select prova046.fechar(140,null,legado=>$1)',[comandoIdDoAgendamento(id(1),id(990))]);
+  await inventario({comandas:'9',comandas_com_vinculo:'6', listas_invalidas:'2',
+    uuid_agenda_invalido:'1', agendas_orfas:'2', grupos_multiunidade:'1',
+    origem_invalida:'3', v8_sem_correspondencia_unica:'1'});
+  await q('rollback');
   await q('select prova046.fechar(150,14), prova046.fechar(151,null)');
   const historico = comandoIdDoAgendamento(id(1),id(21));
   await q("select prova046.fechar(152,null,false,'2026-12-20',null,null,$1)",[historico]);
+  await q('begin read only');
+  await inventario({comandas:'3',comandas_com_vinculo:'2'});
+  await q('rollback');
+  console.log('PASS inventário READ ONLY na 045 e controles sintéticos');
   await aplicar(up);
   assert.equal(await valor('select count(*)::int v from checkout_agendamentos_046'),2);
   assert.equal(await valor('select comando_id v from checkout_agendamentos_046 where agendamento_id=prova046.id(21)'),historico);
@@ -653,6 +753,7 @@ Ensaio de 20/12/2026 sobre a base indicada, Node 22.23.5 e PostgreSQL 17.11 loca
 
 | Observação | Evidência |
 |---|---|
+| Inventário na 045 | SELECT em transação READ ONLY com três comandas sintéticas, duas vinculadas. Controles separados para duplicata, órfão, UUID e lista inválidos, grupo acima de 20, chave v8 sem correspondência, origem divergente e grupo multiunidade. Inventário remoto pendente. |
 | Base publicada com dados fictícios | 44 migrations carregadas. A 045 aceitou dois recibos da mesma agenda com IDs diferentes e dois usos de uma única cota. A competência de ambos os usos seguiu a venda. O UP rejeitou a duplicidade e reverteu integralmente. |
 | Vínculos | Carga de ID comum e histórico UUIDv8, avulsa sem vínculo, rejeição de grupo entre unidades, estorno integral sem reutilização, caixa compensado e replays sem duplicação. |
 | Assinatura | Uso na data da agenda, virada de ciclo em venda avulsa, intervalo entre ciclos e teto de exceções aprovados. |
