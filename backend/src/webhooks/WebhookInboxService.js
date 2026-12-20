@@ -100,7 +100,7 @@ class WebhookInboxService {
       });
       if (!inserted) return { status: 'ignored_duplicate' };
       let status;
-      if (payment.last_provider_event_ts != null && BigInt(event.timestamp) <= BigInt(payment.last_provider_event_ts)) {
+      if (payment.last_provider_event_ts != null && BigInt(event.timestamp) < BigInt(payment.last_provider_event_ts)) {
         status = 'ignored_out_of_order';
       } else {
         processing = { empresa_id: payment.empresa_id, event_id: eventId };
