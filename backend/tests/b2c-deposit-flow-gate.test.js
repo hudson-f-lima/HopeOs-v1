@@ -15,11 +15,11 @@ const scope = { empresa_id: 'rede', unidade_id: 'filial' };
 const secret = 'fixture-b2c';
 const day = '2030-01-15';
 
-function fixture(provider = 'pix_psp') {
-  let now = Date.parse(day + 'T12:00:00Z');
+function fixture(provider = 'pix_psp', startTime = day + 'T12:00:00Z') {
+  let now = Date.parse(startTime);
   const clock = () => now;
   const expiration = new Date(now + 15 * 60_000).toISOString();
-  const starts = day + 'T14:00:00Z';
+  const starts = new Date(now + 2 * 3600_000).toISOString();
   const account = provider === 'pix_psp' ? 'psp-filial' : 'connect-filial';
   const accountScope = provider === 'pix_psp' ? 'pix' : 'connect';
   const store = new MemoryFlowStore({
@@ -177,4 +177,16 @@ test('falta retém sinal como indenização idempotente no ledger do parceiro', 
   assert.deepEqual(f.store.state.professional_wallet_ledger.map(r => [r.tax_classification,r.net_cents]),
     [['indemnity_no_show','1000']]);
   assert.deepEqual(f.store.state.appointment_deposits_ledger.map(r => r.tx_type), ['pix_received','forfeited_no_show']);
+});
+
+test('liquidação conserva o dia civil do evento na virada do mês em São Paulo', async () => {
+  for (const [instante, diaEsperado] of [
+    ['2030-02-01T02:59:59Z', '2030-01-31'],
+    ['2030-02-01T03:00:00Z', '2030-02-01']
+  ]) {
+    const f = fixture('pix_psp', instante);
+    const payment = await f.deposits.createBookingDepositIntent(scope, 'vaga');
+    await f.delivery(payment);
+    assert.equal(f.store.state.cash_flow_ledger[0].settlement_date, diaEsperado);
+  }
 });

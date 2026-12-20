@@ -1,7 +1,9 @@
+const { assertWritable } = require('./readOnlyTransaction');
 const { randomUUID } = require('node:crypto');
 const { createAppError } = require('../errors');
 
 function memRows(tx, table) {
+  if (tx.readOnly) return tx.state[table] ?? [];
   tx.state[table] ??= [];
   return tx.state[table];
 }
@@ -50,6 +52,7 @@ async function findActivePricingRules(tx, scope) {
 }
 
 async function savePricingRule(tx, scope, rule) {
+  assertWritable(tx);
   if (tx.state) {
     assertUnitInMemory(tx, scope);
     const created = {
@@ -88,6 +91,7 @@ async function savePricingRule(tx, scope, rule) {
 }
 
 async function getClientForUpdate(tx, empresaId, clienteId) {
+  assertWritable(tx);
   if (!clienteId) return null;
   if (tx.state) {
     return (tx.state.clientes || []).find(c => c.id === clienteId && sameCompany(c, empresaId)) || null;
@@ -113,6 +117,7 @@ async function getClientReadOnly(tx, empresaId, clienteId) {
 }
 
 async function updateClientWalletState(tx, empresaId, clienteId, patch) {
+  assertWritable(tx);
   if (tx.state) {
     const client = await getClientForUpdate(tx, empresaId, clienteId);
     if (!client) throw createAppError('CLIENT_NOT_FOUND', 'Cliente não encontrado.', 404);
@@ -257,6 +262,7 @@ async function listLegacyOrderTips(tx, empresaId, orderId) {
 }
 
 async function updateOrderOnda05Fields(tx, empresaId, orderId, patch) {
+  assertWritable(tx);
   if (tx.state) {
     const order = await getOrder(tx, empresaId, orderId);
     if (!order) throw createAppError('ORDER_NOT_FOUND', 'Comanda não encontrada.', 404);
@@ -277,6 +283,7 @@ async function updateOrderOnda05Fields(tx, empresaId, orderId, patch) {
 }
 
 async function insertOrderTip(tx, scope, tip) {
+  assertWritable(tx);
   if (tx.state) {
     assertUnitInMemory(tx, scope);
     assertExistsInMemory(tx, 'comandos', tip.order_id, scope.empresa_id, 'ORDER_NOT_FOUND');
@@ -340,6 +347,7 @@ async function listOrderTips(tx, scope, filters = {}) {
 }
 
 async function getOrCreateProfessionalAccountForUpdate(tx, scope, professionalId, defaults = {}) {
+  assertWritable(tx);
   if (tx.state) {
     assertUnitInMemory(tx, scope);
     assertExistsInMemory(tx, 'profissionais', professionalId, scope.empresa_id, 'PROFESSIONAL_NOT_FOUND');
@@ -418,6 +426,7 @@ const COLUNAS_RECEBIMENTO = ['empresa_id', 'unidade_id', 'cliente_id', 'data', '
   'debt_settled_cents', 'credit_added_cents', 'idempotency_key', 'created_by_user_id', 'reason'];
 
 async function insertCashReceipt(tx, scope, receipt) {
+  assertWritable(tx);
   const row = { ...receipt, empresa_id: scope.empresa_id, unidade_id: scope.unidade_id };
   if (tx.state) {
     assertUnitInMemory(tx, scope);
@@ -455,7 +464,8 @@ async function listCashReceiptsReadOnly(tx, { empresa_id, unidade_id = null }, {
   if (tx.state) {
     return (tx.state.caixa_recebimentos_carteira || [])
       .filter(r => r.empresa_id === empresa_id && (!unidade_id || r.unidade_id === unidade_id) && String(r.data) >= inicio && String(r.data) <= fim)
-      .map(r => ({ ...r, data: String(r.data).slice(0, 10) }));
+      .map(r => ({ ...r, data: String(r.data).slice(0, 10) }))
+      .sort((a, b) => a.data.localeCompare(b.data) || Date.parse(a.created_at) - Date.parse(b.created_at) || a.id.localeCompare(b.id));
   }
   const { rows } = await tx.client.query(
     `select id, unidade_id, cliente_id, to_char(data, 'YYYY-MM-DD') as data, operation_type, forma_code,
@@ -583,6 +593,7 @@ function emptyProfessionalAccount(scope, professionalId) {
 }
 
 async function updateProfessionalAccount(tx, scope, professionalId, patch) {
+  assertWritable(tx);
   if (tx.state) {
     const acc = await getOrCreateProfessionalAccountForUpdate(tx, scope, professionalId);
     Object.assign(acc, patch, { updated_at: tx.now || new Date().toISOString() });
@@ -611,6 +622,7 @@ async function findAdvanceByKey(tx, key) {
 }
 
 async function insertAdvance(tx, scope, adv) {
+  assertWritable(tx);
   if (tx.state) {
     assertUnitInMemory(tx, scope);
     assertExistsInMemory(tx, 'profissionais', adv.professional_id, scope.empresa_id, 'PROFESSIONAL_NOT_FOUND');
@@ -644,6 +656,7 @@ async function insertAdvance(tx, scope, adv) {
 }
 
 async function listOpenAdvancesForUpdate(tx, scope, professionalId) {
+  assertWritable(tx);
   if (tx.state) {
     return memRows(tx, 'professional_advances')
       .filter(a => sameUnitScope(a, scope) && a.professional_id === professionalId && a.status === 'open')
@@ -660,15 +673,16 @@ async function listAdvances(tx, scope, professionalId) {
   if (tx.state) {
     return memRows(tx, 'professional_advances')
       .filter(a => sameUnitScope(a, scope) && a.professional_id === professionalId)
-      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at) || b.id.localeCompare(a.id));
   }
   return (await tx.client.query(
-    'select * from public.professional_advances where empresa_id=$1 and unidade_id=$2 and professional_id=$3 order by created_at desc',
+    'select * from public.professional_advances where empresa_id=$1 and unidade_id=$2 and professional_id=$3 order by created_at desc, id desc',
     [scope.empresa_id, scope.unidade_id, professionalId]
   )).rows;
 }
 
 async function updateAdvance(tx, scope, advanceId, patch) {
+  assertWritable(tx);
   if (tx.state) {
     const row = memRows(tx, 'professional_advances').find(a => sameUnitScope(a, scope) && a.id === advanceId);
     if (!row) throw createAppError('ADVANCE_NOT_FOUND', 'Vale não encontrado.', 404);
@@ -696,6 +710,7 @@ async function findSettlementBatchByKey(tx, key) {
 }
 
 async function insertSettlementBatch(tx, scope, batch) {
+  assertWritable(tx);
   if (tx.state) {
     assertUnitInMemory(tx, scope);
     assertExistsInMemory(tx, 'profissionais', batch.professional_id, scope.empresa_id, 'PROFESSIONAL_NOT_FOUND');
@@ -845,6 +860,7 @@ function traduzirErro045(err) {
 }
 
 async function findSettlementBatchById(tx, scope, id, { forUpdate = false } = {}) {
+  if (forUpdate) assertWritable(tx);
   if (tx.state) return memRows(tx, 'professional_settlement_batches').find(b => b.id === id && sameUnitScope(b, scope)) || null;
   const { rows } = await tx.client.query(`${BATCH_SELECT} where b.empresa_id=$1 and b.unidade_id=$2 and b.id=$3${forUpdate ? ' for update' : ''}`,
     [scope.empresa_id, scope.unidade_id, id]);
@@ -853,6 +869,7 @@ async function findSettlementBatchById(tx, scope, id, { forUpdate = false } = {}
 
 // Lotes do período exato (todos os estados), ordem determinística por profissional para a trava.
 async function listSettlementBatchesForPeriod(tx, scope, start, end, professionalId = null) {
+  assertWritable(tx);
   if (tx.state) {
     return memRows(tx, 'professional_settlement_batches')
       .filter(b => sameUnitScope(b, scope) && dia(b.period_start) === start && dia(b.period_end) === end &&
@@ -881,6 +898,7 @@ async function listOverlappingSettlementBatches(tx, scope, professionalId, start
 // Única escrita de estado do lote 045: marca pago, estornado ou grava a NFSe. Em memória aplica o espelho
 // do trigger; no Postgres o próprio trigger decide e o erro volta traduzido.
 async function updateSettlementBatch045(tx, scope, id, patch) {
+  assertWritable(tx);
   const allowed = ['status', 'paid_at', 'paid_by_user_id', 'cash_flow_entry_id', 'nfse_reference'];
   if (Object.keys(patch).some(k => !allowed.includes(k))) throw new Error('CAMPO_DE_LOTE_NAO_PERMITIDO');
   if (tx.state) {

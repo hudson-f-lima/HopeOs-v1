@@ -1,3 +1,4 @@
+const { assertWritable } = require('./readOnlyTransaction');
 const { randomUUID } = require('node:crypto');
 
 const MANUAIS_044 = ['manual_adjust', 'manual_credit_deposit', 'debt_settled_manual'];
@@ -128,7 +129,7 @@ class PostgresLedgerRepository {
 }
 
 class MemoryLedgerRepository {
-  constructor(state, now) { this.state = state; this.now = now; }
+  constructor(state, now, readOnly = false) { this.state = state; this.now = now; this.readOnly = readOnly; }
   // A transação do store em memória já serializa e descarta a cópia em caso de falha.
   async lock() {}
   async balance(scope, table, accountId) {
@@ -173,6 +174,7 @@ class MemoryLedgerRepository {
       || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0)).slice(0, 20);
   }
   async insert(scope, table, row) {
+    assertWritable(this);
     columns(table);
     const belongs = (name, id) => !id || (this.state[name] || []).some(r => r.id === id && r.empresa_id === scope.empresa_id);
     if (!(this.state.empresas || []).some(e => e.id === scope.empresa_id) ||

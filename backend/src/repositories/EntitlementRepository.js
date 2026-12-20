@@ -1,3 +1,4 @@
+const { assertWritable } = require('./readOnlyTransaction');
 // Uma leitura consistente do plano e das concessões da empresa, inclusive durante mudança de ciclo.
 async function loadFeature(tx, empresaId, featureKey) {
   if (tx.client) {
@@ -26,6 +27,7 @@ async function loadFeature(tx, empresaId, featureKey) {
 }
 
 async function lockSubscription(tx, empresaId) {
+  assertWritable(tx);
   if (!tx.client) return tx.state.tenant_subscriptions?.find(s => s.empresa_id === empresaId);
   const { rows } = await tx.client.query(
     'select * from public.tenant_subscriptions where empresa_id = $1 for update', [empresaId]);
@@ -39,6 +41,7 @@ async function readPlans(tx, ids) {
 }
 
 async function setPendingPlan(tx, subscription, nextPlanId) {
+  assertWritable(tx);
   if (!tx.client) {
     subscription.pending_plan_id = nextPlanId;
     subscription.pending_plan_effective_at = subscription.current_period_end;
