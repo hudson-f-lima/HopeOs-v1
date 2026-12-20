@@ -2,7 +2,7 @@
 // (abrir num dia fechado, fechar, horário excepcional, ausência, bloqueio). O servidor calcula e
 // decide; se a mudança deixar agendamentos de fora, ele devolve a lista e nada é gravado até
 // alguém com permissão confirmar que ficam mantidos (remarcar ou cancelar é feito na agenda).
-import { api } from '../api.js';
+import { api, AuthError, StaleContextError } from '../api.js';
 import { abrirBloqueio, avisarAfetadosDepois } from './agendaBloqueio.js';
 import { createHopeDateCalendar, FUTURE_PRESETS, DOT_SHORT_LABELS } from './components/dateCalendar.js';
 import { pickDot, addDays, WEEKDAY_NAMES } from '../calendar-grid.js';
@@ -85,7 +85,7 @@ let calEsc = null; let calEscMes = null; let calEscSel = null; let calDias = {};
 let calEscModo = 'single'; let calEscDatas = []; let podeVariasTela = false;
 const MODOS_CAL = [['single', 'Dia único'], ['range', 'Sequência'], ['multi', 'Alternados']];
 
-function render() {
+function render(modelosDisponiveis) {
   if (!el('escConteudo')) return;
   const podeUnidade = sessionPode('unidade:horario');
   const podeEditar = sessionPode('escala:editar');
@@ -182,8 +182,9 @@ function render() {
   const listaModelos = sessionPode('escala:modelos') ? `
     <section class="bento-tile bento-2" aria-labelledby="escModelosTit">
       <div class="bento-topo"><h3 class="bento-tit" id="escModelosTit">Modelos de escala</h3>
-        <button type="button" class="esc-mini" id="btnEscNovoModelo">+ Novo</button></div>
-      ${modelos.map(m => `<div class="esc-linha"><span class="esc-quem"><b>${escapeHtml(m.nome)}</b><span class="esc-horas">${escapeHtml(horasCompactas(m.periodos))}</span></span>
+        ${modelosDisponiveis ? '<button type="button" class="esc-mini" id="btnEscNovoModelo">+ Novo</button>'
+          : '<button type="button" class="esc-mini" id="btnEscRecarregarModelos">Tentar novamente</button>'}</div>
+      ${!modelosDisponiveis ? '<p class="modal-error" role="alert">Não foi possível carregar os modelos de escala.</p>' : modelos.map(m => `<div class="esc-linha"><span class="esc-quem"><b>${escapeHtml(m.nome)}</b><span class="esc-horas">${escapeHtml(horasCompactas(m.periodos))}</span></span>
         <span class="esc-acoes-mini">
           <button type="button" class="esc-mini" data-esc-modelo-editar="${escapeHtml(m.id)}">Editar</button>
           <button type="button" class="esc-mini" data-esc-modelo-duplicar="${escapeHtml(m.id)}">Duplicar</button>
@@ -326,13 +327,19 @@ export async function carregarEscalas() {
   if (!sessionPode('escala:ver')) return;
   if (calEsc) calEscMes = calEsc.month();
   try {
-    [dados, modelos] = await Promise.all([
+    const [disponibilidade, listaModelos] = await Promise.all([
       api('/disponibilidade'),
-      sessionPode('escala:modelos') ? api('/disponibilidade/modelos').catch(() => []) : Promise.resolve([])
+      sessionPode('escala:modelos') ? api('/disponibilidade/modelos').catch(err => {
+        if (err instanceof StaleContextError || err instanceof AuthError) throw err;
+        return null;
+      }) : []
     ]);
-    render();
-    stateBus.dispatchEvent(new Event('escalas:updated'));
+    dados = disponibilidade;
+    modelos = listaModelos ?? [];
+    render(listaModelos !== null);
+    if (listaModelos !== null) stateBus.dispatchEvent(new Event('escalas:updated'));
   } catch (err) {
+    if (err instanceof StaleContextError) return;
     const conteudo = el('escConteudo');
     if (conteudo) conteudo.innerHTML = `<p class="modal-error" role="alert">${escapeHtml(err.message)}</p>`;
   }
@@ -1252,6 +1259,7 @@ export function initEscalas() {
   el('subtabBtnEscalas')?.addEventListener('click', () => { if (dados) carregarEscalas(); });
   el('subtabBtnEscalas')?.classList.remove('hidden');
   el('escConteudo')?.addEventListener('click', ev => {
+    if (ev.target.closest('#btnEscRecarregarModelos')) return carregarEscalas();
     const s = ev.target.closest('[data-esc-semanal]');
     if (s) return abrirSemanal(s.dataset.escSemanal || null);
     const r = ev.target.closest('[data-esc-remover]');
