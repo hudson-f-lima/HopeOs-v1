@@ -6,6 +6,7 @@ import { api } from '../api.js';
 import { maskAttrs, readNumber, readCents } from '../components/number-mask.js';
 import { centsToBRL, escapeHtml, waLink } from '../utils.js';
 import { sessionRoleIn, state, sessionPode, lerEmpresa, salvarEmpresa as gravarEmpresa } from '../state.js';
+import { buscarCep, buscarCnpj, cepCompleto, cnpjCompleto, textoEndereco, textoCidade } from './consultasBrasil.js';
 
 const el = id => document.getElementById(id);
 const ADIADO_KEY = 'hopeos.onboarding.adiado';
@@ -60,9 +61,16 @@ function renderEmpresa() {
     ${campo('onbNome', 'Nome do estabelecimento', e.nome, 'text', 'required autocomplete="organization"')}
     ${campo('onbWhats', 'WhatsApp do salão', e.whatsapp, 'tel', 'inputmode="tel" placeholder="(11) 99999-9999"')}
     ${campo('onbTel', 'Telefone fixo (opcional)', e.telefone, 'tel', 'inputmode="tel"')}
+    <div class="field"><label for="onbCep">CEP (para buscar o endereço)</label>
+      <div class="onb-consulta"><input id="onbCep" type="text" inputmode="numeric" maxlength="9" placeholder="00000-000" autocomplete="postal-code"/>
+        <button type="button" class="btn btn-secondary" id="btnOnbCep">Buscar endereço</button></div>
+      <p class="onb-ajuda" id="onbCepAjuda" aria-live="polite">Preenche endereço e cidade. Depois, acrescente o número.</p></div>
     ${campo('onbEnd', 'Endereço (opcional)', e.endereco)}
     ${campo('onbCidade', 'Cidade (opcional)', e.cidade)}
-    ${campo('onbCnpj', 'CNPJ (opcional)', e.cnpj, 'text', 'inputmode="numeric" placeholder="00.000.000/0000-00"')}
+    <div class="field"><label for="onbCnpj">CNPJ (opcional)</label>
+      <div class="onb-consulta"><input id="onbCnpj" type="text" value="${escapeHtml(e.cnpj || '')}" inputmode="numeric" placeholder="00.000.000/0000-00"/>
+        <button type="button" class="btn btn-secondary" id="btnOnbCnpj">Buscar na Receita</button></div>
+      <p class="onb-ajuda" id="onbCnpjAjuda" aria-live="polite">Traz a razão social e, se estiverem vazios, nome e endereço.</p></div>
     ${campo('onbRazao', 'Razão social (opcional)', e.razao_social)}
     <label class="filter-inline"><input type="checkbox" id="onbParceiro" ${e.salao_parceiro ? 'checked' : ''}/> Trabalho com profissionais parceiros (Lei do Salão-Parceiro)</label>
     <p class="onb-ajuda">Com esta opção, o painel mostra todo mês a cota-parte do salão separada da dos profissionais, para a sua contabilidade. O enquadramento depende de contrato de parceria e do seu contador.</p>`;
@@ -76,6 +84,41 @@ async function salvarEmpresa() {
   await gravarEmpresa({
     nome, whatsapp: whatsapp || null, telefone: telefone || null, endereco: el('onbEnd').value.trim() || null, cidade: el('onbCidade').value.trim() || null,
     cnpj: el('onbCnpj').value.trim() || null, razaoSocial: el('onbRazao').value.trim() || null, salaoParceiro: el('onbParceiro').checked
+  });
+}
+
+// Consulta de CEP e CNPJ (BrasilAPI pelo servidor): só preenche a tela; grava ao "Salvar e continuar".
+async function consultar(botao, ajuda, executar) {
+  if (botao.disabled) return;
+  botao.disabled = true;
+  ajuda.textContent = 'Buscando…';
+  try { ajuda.textContent = await executar(); }
+  catch (err) { ajuda.textContent = `${err.message || 'Consulta indisponível.'} Você pode preencher à mão.`; }
+  finally { botao.disabled = false; }
+}
+function consultarCep() {
+  const cep = el('onbCep').value;
+  if (!cepCompleto(cep)) { el('onbCepAjuda').textContent = 'Digite os 8 números do CEP.'; return; }
+  return consultar(el('btnOnbCep'), el('onbCepAjuda'), async () => {
+    const r = await buscarCep(cep);
+    if (textoEndereco(r)) el('onbEnd').value = textoEndereco(r);
+    el('onbCidade').value = textoCidade(r);
+    el('onbEnd').focus();
+    return 'Endereço preenchido. Confira e acrescente o número.';
+  });
+}
+function consultarCnpj() {
+  const cnpj = el('onbCnpj').value;
+  if (!cnpjCompleto(cnpj)) { el('onbCnpjAjuda').textContent = 'Digite os 14 números do CNPJ.'; return; }
+  return consultar(el('btnOnbCnpj'), el('onbCnpjAjuda'), async () => {
+    const r = await buscarCnpj(cnpj);
+    const vazio = id => !el(id).value.trim();
+    el('onbRazao').value = r.razaoSocial;
+    if (vazio('onbNome') && r.nomeFantasia) el('onbNome').value = r.nomeFantasia;
+    if (vazio('onbEnd') && textoEndereco(r.endereco)) el('onbEnd').value = textoEndereco(r.endereco);
+    if (vazio('onbCidade') && textoCidade(r.endereco)) el('onbCidade').value = textoCidade(r.endereco);
+    const situacao = r.situacao && r.situacao.toUpperCase() !== 'ATIVA' ? ` Atenção: situação na Receita "${r.situacao}".` : '';
+    return `Dados da Receita preenchidos. Confira antes de salvar.${situacao}`;
   });
 }
 
@@ -362,6 +405,15 @@ async function iniciarOnboarding(fase) {
       el('onbBody').onclick = ev => {
         const n = ev.target.closest('[data-nicho]');
         if (n) { ctx.nicho = n.dataset.nicho; renderCatalogo(); }
+        if (ev.target.closest('#btnOnbCep')) consultarCep();
+        if (ev.target.closest('#btnOnbCnpj')) consultarCnpj();
+      };
+      // CEP completo dispara a busca uma vez; Enter no campo também busca (sem enviar o passo).
+      el('onbBody').oninput = ev => { if (ev.target.id === 'onbCep' && cepCompleto(ev.target.value) && ev.target.dataset.buscado !== ev.target.value) { ev.target.dataset.buscado = ev.target.value; consultarCep(); } };
+      el('onbBody').onkeydown = ev => {
+        if (ev.key !== 'Enter') return;
+        if (ev.target.id === 'onbCep') { ev.preventDefault(); consultarCep(); }
+        if (ev.target.id === 'onbCnpj') { ev.preventDefault(); consultarCnpj(); }
       };
       el('btnOnbProximo').onclick = avancar;
       el('btnOnbVoltar').onclick = () => { const ids = ctx.status.fases.map(f => f.id); irPara(ids[Math.max(ids.indexOf(ctx.fase) - 1, 0)]); };

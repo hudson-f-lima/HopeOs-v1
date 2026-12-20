@@ -76,6 +76,9 @@ const env = {
   // D-139: medição opcional de latência (cabeçalho Server-Timing: total e db, sem dado pessoal).
   // Desligada por padrão; ligar só durante a medição (observability/serverTiming.js).
   SERVER_TIMING_ENABLED: process.env.SERVER_TIMING_ENABLED === 'true',
+  // Consultas públicas de CEP, CNPJ e feriados (BrasilAPI/ViaCep). Ligadas por padrão; 'false' desliga
+  // e a tela segue com preenchimento manual (services/consultasBrasil.js).
+  CONSULTAS_BRASIL_ENABLED: process.env.CONSULTAS_BRASIL_ENABLED !== 'false',
   WHATSAPP_ENABLED: process.env.WHATSAPP_ENABLED || '',
   SMS_ENABLED: process.env.SMS_ENABLED || '',
   PUBLIC_BOOKING_AVISO_VERSAO: process.env.PUBLIC_BOOKING_AVISO_VERSAO || '2026-12-01',
