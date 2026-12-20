@@ -7,6 +7,7 @@ import { abrirBloqueio, avisarAfetadosDepois } from './agendaBloqueio.js';
 import { createHopeDateCalendar, FUTURE_PRESETS, DOT_SHORT_LABELS } from './components/dateCalendar.js';
 import { pickDot, addDays, WEEKDAY_NAMES } from '../calendar-grid.js';
 import { estadoDoDia, assinatura, alvosDaFolha, periodosValidos as validarPeriodos } from './escalasDia.js';
+import { feriadosEntre } from './consultasBrasil.js';
 import { state, stateBus, sessionPode, loadWeekAgenda } from '../state.js';
 import { escapeHtml, showBanner, openModal, closeModal, showModalError, clearModalError, todayStr, baixarArquivo, confirmAction } from '../utils.js';
 
@@ -773,7 +774,7 @@ export async function abrirExcecao(opcoes = null) {
     });
   }
   el('escExcDe').value = dataInicialExc; el('escExcAte').value = dataInicialExc;
-  el('escExcMotivo').value = '';
+  el('escExcMotivo').value = ''; delete el('escExcMotivo').dataset.feriado;
   el('escExcPeriodos').innerHTML = '';
   el('escExcPrevia').innerHTML = ''; el('escExcEquipe').innerHTML = '';
   for (const b of el('escExcIntencoes').querySelectorAll('[data-esc-intencao]')) b.classList.toggle('hidden', !INTENCOES[b.dataset.escIntencao].pode() || Boolean(profissionalContextoExc && INTENCOES[b.dataset.escIntencao].unidade));
@@ -803,6 +804,7 @@ function escolherIntencao(chave) {
   el('escExcAbreBox').classList.toggle('hidden', !abrir && !fechar);
   marcarInterruptor('escExcAbre', abrir, 'Abre', 'Fechado');
   el('escExcDiaInteiroBox').classList.toggle('hidden', !fechar);
+  mostrarFeriados(fechar);
   marcarInterruptor('escExcDiaInteiro', true, 'Dia inteiro', 'Só um trecho');
   seletorExc.setSelection({ start: dataInicialExc, end: dataInicialExc });
   preencher('escExcDe', 'escExcAte')({ inicio: dataInicialExc, fim: dataInicialExc });
@@ -825,6 +827,34 @@ function escolherIntencao(chave) {
   }
   const foco = el('escExcForm').querySelector(it.unidade ? '#escExcAbre' : '#escExcAlvo');
   if (foco) foco.focus();
+}
+
+// Feriados nacionais dos próximos 92 dias (BrasilAPI pelo servidor) no "Fechar o salão". É sugestão:
+// tocar preenche a data e o motivo, e só "Salvar" grava. Municipais e estaduais não vêm; falha some calada.
+let feriadosSeq = 0;
+async function mostrarFeriados(ligado) {
+  const caixa = el('escExcFeriados');
+  const seq = ++feriadosSeq;
+  caixa.classList.add('hidden');
+  caixa.innerHTML = '';
+  if (!ligado) return;
+  const de = todayStr();
+  const lista = await feriadosEntre(de, addDays(de, MAX_DIAS - 1));
+  if (seq !== feriadosSeq || intencao !== 'fechar' || !lista.length) return;
+  caixa.innerHTML = `<p class="body-sm esc-rotulo">Feriados nacionais nos próximos 3 meses</p>
+    <div class="esc-feriados-lista" role="group" aria-label="Feriados nacionais">${lista.map(f => `<button type="button" class="esc-feriado" aria-pressed="false"
+      data-feriado-data="${escapeHtml(f.data)}" data-feriado-nome="${escapeHtml(f.nome)}"><b>${escapeHtml(diaMes(f.data))}</b>${escapeHtml(f.nome)}</button>`).join('')}</div>
+    <p class="body-sm text-tertiary">Feriados da cidade e do estado não aparecem aqui.</p>`;
+  caixa.classList.remove('hidden');
+}
+function escolherFeriado(botao) {
+  const data = botao.dataset.feriadoData;
+  if (!data || data < todayStr()) return;
+  for (const b of el('escExcFeriados').querySelectorAll('.esc-feriado')) b.setAttribute('aria-pressed', String(b === botao));
+  seletorExc.setSelection({ start: data, end: data });
+  preencher('escExcDe', 'escExcAte')({ inicio: data, fim: data });
+  const motivo = el('escExcMotivo');
+  if (!motivo.value.trim() || motivo.dataset.feriado === motivo.value) { motivo.value = botao.dataset.feriadoNome; motivo.dataset.feriado = motivo.value; }
 }
 
 function voltarIntencoes() {
@@ -1319,6 +1349,10 @@ export function initEscalas() {
     if (b) escolherIntencao(b.dataset.escIntencao);
   });
   el('btnEscExcVoltar').addEventListener('click', voltarIntencoes);
+  el('escExcFeriados').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-feriado-data]');
+    if (b) escolherFeriado(b);
+  });
   // D-127: virar o interruptor troca entre abrir e fechar sem perder o dia escolhido. Nada é gravado sem Salvar.
   el('escExcAbre').addEventListener('change', () => {
     const dia = intencao === 'abrir' ? el('escExcDia').value : el('escExcDe').value;

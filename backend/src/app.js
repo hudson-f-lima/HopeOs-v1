@@ -122,6 +122,7 @@ app.use('/api', seriesRouter);
 app.use('/api', atendimentoRouter);
 app.use('/api', assinaturasRouter);
 app.use('/api', assinantesRouter);
+app.use('/api', require('./routes/consultas').consultasRouter);
 app.use('/api', routes);
 
 app.use((err, req, res, next) => {

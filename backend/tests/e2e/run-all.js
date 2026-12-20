@@ -46,6 +46,8 @@ const CASOS = [
     AUTH_OTP_ENABLED: 'true'
   } },
   { nome: 'onboarding', env: { DEV_EMPRESA_VAZIA: '1' } },
+  { nome: 'consultas-brasil-onboarding', env: { DEV_EMPRESA_VAZIA: '1' } },
+  { nome: 'consultas-brasil-escala' },
   { nome: 'onda-b' },
   { nome: 'slots', env: { E2E_DATE: amanha } },
   { nome: 'lembretes' },
