@@ -1,5 +1,5 @@
 // HOPE OS PWA — cache do app shell só. Nunca cacheia /api/* (dados sempre do backend real).
-const CACHE_NAME = 'hope-os-shell-v1-152-m16';
+const CACHE_NAME = 'hope-os-shell-v1-153-fallback';
 const SHELL_ASSETS = [
   './index.html',
   './manifest.json',
@@ -186,7 +186,10 @@ self.addEventListener('fetch', (event) => {
     event.respondWith((async () => {
       let timer;
       let terminou = false;
-      const rede = network.catch(async () => (await cached) || respostaOffline());
+      const rede = network.then(async res => {
+        if (!documento && (res.type === 'error' || res.status >= 500)) return (await cached) || res;
+        return res;
+      }, async () => (await cached) || respostaOffline());
       // Sem cache não há prazo artificial: a única resposta útil pode chegar tarde.
       const fallback = cached.then(copia => navegacao && copia && !terminou ? new Promise(resolve => {
         timer = setTimeout(() => resolve(copia), 3000);
