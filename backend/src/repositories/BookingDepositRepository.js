@@ -1,11 +1,13 @@
+const { assertWritable } = require('./readOnlyTransaction');
 const { randomUUID } = require('node:crypto');
 
 const appointments = tx => tx.state.agendamentos ??= [];
-const attendance = tx => tx.state.no_show_attendance_events ??= [];
-const depositLedger = tx => tx.state.appointment_deposits_ledger ??= [];
+const attendance = tx => tx.readOnly ? (tx.state.no_show_attendance_events ?? []) : (tx.state.no_show_attendance_events ??= []);
+const depositLedger = tx => tx.readOnly ? (tx.state.appointment_deposits_ledger ?? []) : (tx.state.appointment_deposits_ledger ??= []);
 const inScope = (row, scope) => row.empresa_id === scope.empresa_id && row.unidade_id === scope.unidade_id;
 
 function appointment(tx, scope, id) {
+  assertWritable(tx);
   return tx.state
     ? appointments(tx).find(row => row.id === id && inScope(row, scope))
     : tx.one('select * from public.agendamentos where empresa_id=$1 and unidade_id=$2 and id=$3 for update',
@@ -13,6 +15,7 @@ function appointment(tx, scope, id) {
 }
 
 function client(tx, empresaId, id) {
+  assertWritable(tx);
   return tx.state
     ? (tx.state.clientes ?? []).find(row => row.empresa_id === empresaId && row.id === id && row.ativo !== false && !row.merged_into_client_id)
     : tx.one(`select * from public.clientes where empresa_id=$1 and id=$2 and ativo
@@ -39,6 +42,7 @@ async function hasSubscription(tx, empresaId, clientId, now) {
 }
 
 function updateClientTrust(tx, row, patch) {
+  assertWritable(tx);
   if (tx.state) return Object.assign(row, patch);
   return tx.one(`update public.clientes set no_show_trust_level=$3,no_show_rolling_count=$4,
     consecutive_attended_count=$5,cashback_frozen_until=$6,peak_priority_frozen_until=$7,no_show_rehabilitated_at=$8
@@ -53,6 +57,7 @@ function existingOutcome(tx, id) {
 }
 
 async function insertOutcome(tx, row, outcome, now) {
+  assertWritable(tx);
   if (tx.state) return attendance(tx).push({ empresa_id: row.empresa_id, unidade_id: row.unidade_id,
     cliente_id: row.cliente_id, agendamento_id: row.id, outcome, occurred_at: now });
   await tx.client.query(`insert into public.no_show_attendance_events
@@ -76,6 +81,7 @@ async function recentMisses(tx, row, { since, rehabilitation, now }) {
 }
 
 function prepareAppointment(tx, row, scope, policy, provider, startsAt) {
+  assertWritable(tx);
   const pending = policy.status === 'pending_deposit';
   const values = {
     unidade_id: scope.unidade_id,
@@ -94,6 +100,7 @@ function prepareAppointment(tx, row, scope, policy, provider, startsAt) {
 }
 
 function setDeposit(tx, row, { status = row.status, depositStatus = row.deposit_status, intentId = row.deposit_payment_intent_id ?? null }, now) {
+  assertWritable(tx);
   const patch = { status, deposit_status: depositStatus, deposit_payment_intent_id: intentId, updated_at: now };
   return tx.state
     ? Object.assign(row, patch)
@@ -103,6 +110,7 @@ function setDeposit(tx, row, { status = row.status, depositStatus = row.deposit_
 }
 
 function expiredAppointments(tx, scope, now, limit) {
+  assertWritable(tx);
   if (tx.state) {
     return appointments(tx).filter(row => inScope(row, scope) && row.status === 'agendado' &&
       row.deposit_status === 'pending' && new Date(row.deposit_expires_at) < new Date(now))
@@ -129,6 +137,7 @@ function depositEntry(tx, row, type) {
 }
 
 function appendDeposit(tx, row, type, now, orderId = null) {
+  assertWritable(tx);
   const entry = { empresa_id: row.empresa_id, unidade_id: row.unidade_id, agendamento_id: row.id, order_id: orderId,
     cliente_id: row.cliente_id, payment_intent_id: row.deposit_payment_intent_id,
     amount_cents: row.deposit_amount_required_cents, tx_type: type, idempotency_key: `deposit/${row.id}/${type}`, created_at: now };

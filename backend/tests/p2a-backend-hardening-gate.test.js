@@ -146,3 +146,37 @@ test('B01 /api/health/banco: consulta sem count exato e contrato { ok, banco, ti
     assert.deepEqual(falha.json.banco, 'indisponivel');
   } finally { server.close(); SaudeBanco.paraTestes(); }
 });
+
+test('readOnly em memória recusa escrita e SELECT FOR UPDATE, mesmo sem linhas', async () => {
+  const { MemoryFlowStore } = require('../src/repositories/FlowStore');
+  const repo = require('../src/repositories/Onda05Repository');
+  const store = new MemoryFlowStore();
+  const readOnlyError = { code: '25006' };
+  await assert.rejects(store.readOnly(tx => tx.reserveIntent({ idempotency_key: 'k' })), readOnlyError);
+  await assert.rejects(store.readOnly(tx => repo.getClientForUpdate(tx, 'empresa', 'ausente')), readOnlyError);
+  await assert.rejects(store.readOnly(tx => tx.state.empresas.push({ id: 'empresa' })), readOnlyError);
+  assert.equal(await store.readOnly(tx => tx.findIntentByKey('k')), undefined);
+  assert.equal(store.state.empresas.length, 0);
+});
+
+test('a leitura começa no snapshot já sincronizado com a API em memória', async () => {
+  const { MemoryFlowStore } = require('../src/repositories/FlowStore');
+  const store = new MemoryFlowStore({}, Date.now, state => { state.clientes = [{ id: 'cliente' }]; });
+  const cliente = await store.readOnly(tx => tx.state.clientes[0]);
+  assert.equal(cliente.id, 'cliente');
+  assert.equal(store.state.clientes, undefined);
+  await assert.rejects(store.readOnly(tx => { tx.state.clientes[0].id = 'outro'; }), { code: '25006' });
+});
+
+test('recebimentos seguem data, criação e id; vales seguem criação e id decrescentes', async () => {
+  const { MemoryFlowStore } = require('../src/repositories/FlowStore');
+  const repo = require('../src/repositories/Onda05Repository');
+  const scope = { empresa_id: 'empresa', unidade_id: 'filial' };
+  const dados = ['b', 'a', 'c'].map((id, i) => ({ ...scope, id, professional_id: 'p',
+    data: i === 2 ? '2026-08-01' : '2026-08-02', created_at: '2026-08-02T10:00:00Z' }));
+  const store = new MemoryFlowStore({ caixa_recebimentos_carteira: dados, professional_advances: dados });
+  const recebimentos = await store.readOnly(tx => repo.listCashReceiptsReadOnly(tx, scope, { inicio: '2026-08-01', fim: '2026-08-02' }));
+  assert.deepEqual(recebimentos.map(r => r.id), ['c', 'a', 'b']);
+  const vales = await store.readOnly(tx => repo.listAdvances(tx, scope, 'p'));
+  assert.deepEqual(vales.map(r => r.id), ['c', 'b', 'a']);
+});
