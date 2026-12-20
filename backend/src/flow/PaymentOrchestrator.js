@@ -1,4 +1,6 @@
 const { createHash } = require('node:crypto');
+const { env } = require('../config/env');
+const { agoraNoFuso } = require('../engines/SlotEngine');
 
 const transitions = {
   created: ['authorized', 'failed'],
@@ -100,7 +102,7 @@ class PaymentOrchestrator {
           table: 'cash_flow_ledger',
           record: {
             payment_intent_id: payment.id,
-            settlement_date: new Date(event.timestamp * 1000).toISOString().slice(0, 10),
+            settlement_date: agoraNoFuso(env.APP_TIMEZONE, new Date(event.timestamp * 1000)).data,
             direction: 'inflow',
             gross_cents: amount.toString(),
             mdr_fee_cents: financial.fee_cents,

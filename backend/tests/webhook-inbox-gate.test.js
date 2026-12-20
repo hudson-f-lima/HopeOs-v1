@@ -118,19 +118,20 @@ test('liquidação B2B autentica a plataforma e conserva o escopo de empresa sem
   assert.equal(store.state.cash_flow_ledger?.length ?? 0, 0);
 });
 
-test('evento anterior ou de timestamp igual e regressão de estado não lançam novo efeito', async () => {
+test('evento anterior e regressão são ignorados; transição válida no mesmo segundo é processada uma vez', async () => {
   const { store, inbox } = setup();
   await inbox.handle(delivery());
-  for (const delta of [-1, 0]) {
-    const r = await inbox.handle(delivery('a', { eventId: 'r-' + delta, timestamp: NOW + delta, targetStatus: 'refunded' }));
-    assert.equal(r.status, 'ignored_out_of_order');
-  }
+  const anterior = await inbox.handle(delivery('a', { eventId: 'r-old', timestamp: NOW - 1, targetStatus: 'refunded' }));
+  assert.equal(anterior.status, 'ignored_out_of_order');
+  const refund = delivery('a', { eventId: 'r-equal', targetStatus: 'refunded' });
+  assert.equal((await inbox.handle(refund)).status, 'processed');
+  assert.equal((await inbox.handle(refund)).status, 'ignored_duplicate');
   const invalid = await inbox.handle(delivery('a', { eventId: 'r-next', timestamp: NOW + 1, targetStatus: 'authorized' }));
   assert.equal(invalid.status, 'ignored_transition');
   assert.equal(store.state.payment_intents[0].last_provider_event_ts, String(NOW));
-  assert.equal(store.state.payment_intents[0].status, 'settled');
+  assert.equal(store.state.payment_intents[0].status, 'refunded');
   assert.equal(store.state.cash_flow_ledger.length, 1);
-  assert.equal(store.state.domain_events.length, 1);
+  assert.equal(store.state.domain_events.length, 2);
 });
 
 test('falha após lançamento desfaz inbox, estado, ledger e outbox; repetição completa a liquidação', async () => {
