@@ -9,6 +9,8 @@ const { timeToMinutes } = require('../engines/ScheduleEngine');
 const { createAppError } = require('../errors');
 const { getIdentityStore } = require('../auth/identityStore');
 const clock = require('../config/clock');
+const { agendamentosDoCheckout, comandoIdDoAgendamento, conflitoComandaDoAgendamento } = require('../services/CheckoutReplay');
+const { cicloDe, diasEntre, historicoDoCiclo } = require('../engines/AssinaturaCicloEngine');
 const { calcularEstorno } = require('../engines/EstornoEngine');
 const { resolvePublicBookingClient } = require('../growth/clientIdentityResolver');
 const { setMemoryFotoStore } = require('../services/ProfissionalFotoStorage');
@@ -49,16 +51,36 @@ function installMemoryBackend(seed = {}) {
       return Object.hasOwn(r, c) ? [[c, r[c]]] : [];
     }));
   };
-  // `raw->>agendamentoId ilike '*id*'` do SupabaseRepository (D-097): substring sem diferença de caixa sobre o
-  // texto do `->>`; JSON null e campo ausente não casam.
-  const textoIlike = (v, agendaId) => v != null && (typeof v === 'string' ? v : JSON.stringify(v)).toLowerCase().includes(String(agendaId).toLowerCase());
+  // Fixtures de versões anteriores podem trazer somente o recibo histórico.
+  if (!db.checkout_agendamentos_046) {
+    db.checkout_agendamentos_046 = [];
+    for (const c of db.comandos || []) {
+      let ids = agendamentosDoCheckout(c.snapshot?.request?.raw);
+      if (!ids.length && c.id?.[14] === '8') {
+        ids = (db.agendamentos || []).filter(a => a.empresa_id === c.empresa_id &&
+          comandoIdDoAgendamento(c.empresa_id, a.id) === c.id).map(a => a.id);
+      }
+      for (const id of ids) {
+        const ag = (db.agendamentos || []).find(a => a.empresa_id === c.empresa_id && a.id === id);
+        db.checkout_agendamentos_046.push({ empresa_id: c.empresa_id, agendamento_id: id, comando_id: c.id, unidade_id: ag?.unidade_id ?? null });
+      }
+    }
+  }
   P.list = async function (t, f = {}, { campos, inicio, fim, comandoIds, ids, clienteIds, agendamentoIds, vinculosAgenda, foraPeriodo, duracaoMaiorQue, limite, ordem, unidadeIds, incluirSemUnidade } = {}) {
+    let comandosVinculados;
+    if (vinculosAgenda) {
+      const agendas = new Set(vinculosAgenda.map(v => v.agendaId));
+      comandosVinculados = new Set(vinculosAgenda.map(v => v.comandaId).filter(Boolean));
+      for (const x of rows('checkout_agendamentos_046')) {
+        if (x.empresa_id === this.empresaId && agendas.has(x.agendamento_id)) comandosVinculados.add(x.comando_id);
+      }
+    }
     return rows(t).filter(r => match(r, f) && (!unidadeIds || (r.unidade_id ? unidadeIds.includes(r.unidade_id) : !!incluirSemUnidade)) && (!inicio || r.data >= inicio) && (!fim || r.data <= fim)
       && (!comandoIds || comandoIds.includes(r.comando_id)) && (!ids || ids.includes(r.id))
       && (!clienteIds || clienteIds.includes(r.cliente_id)) && (!agendamentoIds || agendamentoIds.includes(r.agendamento_id))
       && (duracaoMaiorQue === undefined || r.duracao_min > duracaoMaiorQue)
       && (!foraPeriodo || r.data < foraPeriodo.inicio || r.data > foraPeriodo.fim)
-      && (!vinculosAgenda || vinculosAgenda.some(v => v.comandaId === r.id || textoIlike(r.snapshot?.request?.raw?.agendamentoId, v.agendaId) || textoIlike(r.snapshot?.request?.raw?.agendamentoIds, v.agendaId)))).sort((a, b) => {
+      && (!comandosVinculados || (r.empresa_id === this.empresaId && comandosVinculados.has(r.id)))).sort((a, b) => {
         for (const item of (Array.isArray(ordem) ? ordem : ordem ? [ordem] : [])) {
           const coluna = typeof item === 'string' ? item : item.coluna;
           const comparacao = String(a[coluna] || '').localeCompare(String(b[coluna] || ''));
@@ -520,12 +542,7 @@ function installMemoryBackend(seed = {}) {
   // As escritas financeiras abaixo são síncronas para simular a visibilidade
   // atômica da transação, inclusive quando duas requisições chegam à RPC.
   P.temComandaDoAgendamento = async function (agendamentoId) {
-    const alvo = String(agendamentoId || '').toLowerCase();
-    return rows('comandos').some(c => c.empresa_id === this.empresaId && (
-      String(c.snapshot?.request?.raw?.agendamentoId || '').toLowerCase().includes(alvo) ||
-      (Array.isArray(c.snapshot?.request?.raw?.agendamentoIds) &&
-        c.snapshot.request.raw.agendamentoIds.some(id => String(id || '').toLowerCase().includes(alvo)))
-    ));
+    return rows('checkout_agendamentos_046').some(x => x.empresa_id === this.empresaId && x.agendamento_id === agendamentoId);
   };
 
   // 033 (D-096/D-117): no banco em memória padrão devolve null para preservar o fallback
@@ -654,26 +671,70 @@ function installMemoryBackend(seed = {}) {
       message: porChave ? 'Checkout já fechado para esta idempotencyKey.' : 'Checkout já fechado para este id.' };
   }
 
+  function agendasDoRecibo(empresa, payload, origem) {
+    const ids = agendamentosDoCheckout(payload);
+    if ((payload.agendamentoIds != null && !Array.isArray(payload.agendamentoIds)) || ids.length > 20) {
+      throw createAppError('AGENDAMENTO_LISTA_INVALIDA', 'Lista de agendamentos inválida.', 422);
+    }
+    if (!ids.length) return [];
+    const conflito = () => createAppError('AGENDAMENTO_ESCOPO_INVALIDO', 'Origem alterada.', 409);
+    if (origem && !rows('unidades').some(u => u.empresa_id === empresa && u.id === origem)) throw conflito();
+    return ids.sort().map(id => {
+      const ag = rows('agendamentos').find(a => a.empresa_id === empresa && a.id === id);
+      if (!ag || (origem && ag.unidade_id && ag.unidade_id !== origem)) throw conflito();
+      origem ||= ag.unidade_id;
+      if (rows('checkout_agendamentos_046').some(x => x.empresa_id === empresa && x.agendamento_id === id)) throw conflitoComandaDoAgendamento();
+      return ag;
+    });
+  }
+
+  function conferirUsos(empresa, cliente, data, usos) {
+    const falha = () => createAppError('ASSINATURA_REGRA_ALTERADA', 'A regra da assinatura mudou.', 409);
+    const historico = rows('assinatura_usos').filter(u => u.empresa_id === empresa);
+    const estornados = new Set(rows('assinatura_usos_estornos').filter(e => e.empresa_id === empresa).map(e => e.uso_id));
+    for (const u of usos) {
+      const a = rows('assinaturas').find(r => r.id === u.assinaturaId && r.empresa_id === empresa && r.cliente_id === cliente);
+      const plano = a && rows('assinatura_planos').find(p => p.id === a.plano_id && p.empresa_id === empresa);
+      const item = plano && rows('assinatura_plano_itens').find(i => i.plano_id === plano.id && i.servico_id === u.servicoId && i.empresa_id === empresa);
+      if (!item || !(a.status === 'ativa' || (a.status === 'cancelada' && (data < a.cancelada_em ||
+        (a.cancelar_no_fim_do_ciclo && data === a.cancelada_em))))) throw falha();
+      const ciclo = cicloDe(a.inicio, plano.periodicidade, data);
+      if (!ciclo || ciclo.inicio !== u.cicloInicio) throw falha();
+      const h = historicoDoCiclo({ usos: historico.filter(r => r.assinatura_id === a.id), estornados, cicloInicio: ciclo.inicio, servicoId: u.servicoId });
+      if (item.limite_por_ciclo != null && h.usosNoCiclo >= item.limite_por_ciclo) throw falha();
+      if (u.tipo === 'coberto' && (!u.consomeUso || (h.ultimoUsoData && item.intervalo_min_dias != null && diasEntre(h.ultimoUsoData, data) < item.intervalo_min_dias))) throw falha();
+      if (u.tipo === 'fora_da_regra' && ((plano.fora_regra_teto_ciclo != null && h.foraDaRegraNoCiclo >= plano.fora_regra_teto_ciclo) ||
+        plano.fora_regra_acao === 'bloquear' || u.acao !== plano.fora_regra_acao || u.consomeUso !== (u.acao !== 'cobrar_percentual_sem_consumir'))) throw falha();
+      historico.push({ assinatura_id: a.id, ciclo_inicio: ciclo.inicio, servico_id: u.servicoId, data, consome_uso: u.consomeUso, tipo: u.tipo });
+    }
+  }
+
   // Espelho do checkout_close_assinatura (022): confere antes de gravar que cada uso tem um item
   // (tudo ou nada), fecha como sempre e grava os usos presos aos itens.
   P.saveCheckoutCloseAssinatura = async function ({ payload = {}, resolved = {}, preview, autoria = {}, usos = [], unidadeOrigemId }) {
     const existente = checkoutExistente(payload, this.empresaId);
     if (existente) return existente;
+    const agendas = agendasDoRecibo(this.empresaId, payload, unidadeOrigemId);
+    const dataUso = agendas[0]?.data || payload.data || resolved.data;
+    if (agendas.some(a => a.cliente_id !== payload.clienteId || a.data !== dataUso)) {
+      throw createAppError('ASSINATURA_REGRA_ALTERADA', 'A origem da assinatura mudou.', 409);
+    }
+    conferirUsos(this.empresaId, payload.clienteId, dataUso, usos);
     const livres = ((preview && preview.itens) || []).filter(it => (it.tipo || 'servico') === 'servico').map(it => ({ ...it }));
     for (const u of usos) {
       const k = livres.findIndex(it => it.servicoId === u.servicoId && it.profissionalId === u.profissionalId && Number(it.precoUnitarioCentavos) === Number(u.precoUnitarioCentavos));
       if (k < 0) throw createAppError('ASSINATURA_USO_SEM_ITEM', 'Não foi possível ligar o uso do plano ao item da comanda; nada foi gravado.', 409);
       livres.splice(k, 1);
     }
-    const r = salvarNovoCheckout.call(this, { payload, resolved, preview, autoria, unidadeOrigemId });
-    const comando = rows('comandos').find(c => c.id === r.comandoId);
+    const r = salvarNovoCheckout.call(this, { payload, resolved, preview, autoria, unidadeOrigemId }, agendas);
+
     const usados = new Set();
     for (const u of usos) {
       const item = rows('comando_itens').find(i => i.comando_id === r.comandoId && i.tipo === 'servico' && !usados.has(i.id) &&
         i.servico_id === u.servicoId && i.profissional_id === u.profissionalId && Number(i.preco_unitario_centavos) === Number(u.precoUnitarioCentavos));
       usados.add(item.id);
       insert.call(this, 'assinatura_usos', { assinatura_id: u.assinaturaId, ciclo_inicio: u.cicloInicio, comando_id: r.comandoId, comando_item_id: item.id,
-        servico_id: u.servicoId, profissional_id: u.profissionalId, data: comando.data, tipo: u.tipo, consome_uso: u.consomeUso,
+        servico_id: u.servicoId, profissional_id: u.profissionalId, data: dataUso, tipo: u.tipo, consome_uso: u.consomeUso,
         valor_tabela_centavos: u.valorTabelaCentavos, valor_cobrado_centavos: u.valorCobradoCentavos, acao: u.acao, motivos: u.motivos || [],
         aprovado_por: u.aprovadoPor || null, created_by: autoria.actorId || null });
     }
@@ -683,7 +744,7 @@ function installMemoryBackend(seed = {}) {
     return checkoutExistente(payload, this.empresaId) || salvarNovoCheckout.call(this, { payload, resolved, preview, autoria, unidadeOrigemId });
   };
 
-  function salvarNovoCheckout({ payload, resolved, preview, autoria, unidadeOrigemId }) {
+  function salvarNovoCheckout({ payload, resolved, preview, autoria, unidadeOrigemId }, agendasValidadas) {
     const t = (preview && preview.totals) || {};
     const data = payload.data || resolved.data || new Date().toISOString().slice(0, 10);
     const chave = payload.idempotencyKey || payload.idempotency_key || null;
@@ -692,6 +753,7 @@ function installMemoryBackend(seed = {}) {
       erro.code = '23505';
       throw erro;
     }
+    const agendas = agendasValidadas || agendasDoRecibo(this.empresaId, payload, unidadeOrigemId);
     const precisa = new Map();
     for (const it of (preview && preview.itens) || []) {
       if ((it.tipo || 'servico') !== 'produto') continue;
@@ -720,7 +782,7 @@ function installMemoryBackend(seed = {}) {
       snapshot: structuredClone({ request: { raw: {
         clienteId: payload.clienteId || payload.cliente_id || null,
         agendamentoId: payload.agendamentoId || null,
-        ...(Array.isArray(payload.agendamentoIds) && payload.agendamentoIds.length > 1 ? { agendamentoIds: payload.agendamentoIds } : {}),
+        ...(Array.isArray(payload.agendamentoIds) && payload.agendamentoIds.length ? { agendamentoIds: payload.agendamentoIds } : {}),
         ...(unidadeOrigemId ? { unidadeOrigemId } : {}),
         revisaoFinanceira: payload.revisaoFinanceira ?? null,
         itens: payload.itens, payments: payload.payments,
@@ -768,6 +830,9 @@ function installMemoryBackend(seed = {}) {
       });
       contagem.pagamentos += 1; contagem.caixaMovimentos += 1;
     }
+    for (const a of agendas) rows('checkout_agendamentos_046').push({
+      empresa_id: this.empresaId, agendamento_id: a.id, comando_id: comando.id, unidade_id: a.unidade_id ?? null
+    });
     return { idempotent: false, comandoId: comando.id, status: 'fechado', ...contagem };
   }
 
