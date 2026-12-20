@@ -64,7 +64,7 @@ const CASOS = [
   { nome: 'finops', env: { EQUIPE_PAGAMENTOS_LIBERADOS: 'true' } },
   { nome: 'metas' },
   { nome: 'comanda' },
-  { nome: 'comandas-navegacao' },
+  { nome: 'comandas-navegacao' }, // 046: fechamento unitário e agrupado na unidade da sessão.
   { nome: 'comandas-periodo' },
   { nome: 'estorno-periodo' },
   { nome: 'caixa-periodo' },
