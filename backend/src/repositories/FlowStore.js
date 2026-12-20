@@ -216,22 +216,30 @@ class MemoryFlowTransaction {
 }
 
 class MemoryFlowStore {
-  constructor(seed = {}, clock = Date.now) {
+  constructor(seed = {}, clock = Date.now, prepareSnapshot = null) {
     this.state = {
       empresas: [], unidades: [], payment_intents: [], webhook_inbox_events: [], domain_events: [],
       ...structuredClone(seed)
     };
     this.clock = clock;
+    this.prepareSnapshot = prepareSnapshot;
     this.pending = Promise.resolve();
+  }
+
+  snapshot() {
+    const state = structuredClone(this.state);
+    if (this.prepareSnapshot) this.prepareSnapshot(state);
+    return state;
   }
 
   // Também detecta alterações diretas nas linhas feitas por helpers que recebem tx.state.
   readOnly(work) {
     const operation = this.pending.then(async () => {
-      const draft = structuredClone(this.state);
+      const snapshot = this.snapshot();
+      const draft = structuredClone(snapshot);
       const tx = new MemoryFlowTransaction(draft, new Date(this.clock()).toISOString(), true);
       const result = await work(tx);
-      if (!isDeepStrictEqual(draft, this.state)) assertWritable(tx);
+      if (!isDeepStrictEqual(draft, snapshot)) assertWritable(tx);
       return structuredClone(result);
     });
     this.pending = operation.catch(() => {});
@@ -240,7 +248,7 @@ class MemoryFlowStore {
 
   transaction(work) {
     const operation = this.pending.then(async () => {
-      const draft = structuredClone(this.state);
+      const draft = this.snapshot();
       const result = await work(new MemoryFlowTransaction(draft, new Date(this.clock()).toISOString()));
       const detached = structuredClone(result);
       Object.assign(this.state, draft);

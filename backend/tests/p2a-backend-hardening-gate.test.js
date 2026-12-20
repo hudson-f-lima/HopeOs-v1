@@ -159,6 +159,15 @@ test('readOnly em memória recusa escrita e SELECT FOR UPDATE, mesmo sem linhas'
   assert.equal(store.state.empresas.length, 0);
 });
 
+test('a leitura começa no snapshot já sincronizado com a API em memória', async () => {
+  const { MemoryFlowStore } = require('../src/repositories/FlowStore');
+  const store = new MemoryFlowStore({}, Date.now, state => { state.clientes = [{ id: 'cliente' }]; });
+  const cliente = await store.readOnly(tx => tx.state.clientes[0]);
+  assert.equal(cliente.id, 'cliente');
+  assert.equal(store.state.clientes, undefined);
+  await assert.rejects(store.readOnly(tx => { tx.state.clientes[0].id = 'outro'; }), { code: '25006' });
+});
+
 test('recebimentos seguem data, criação e id; vales seguem criação e id decrescentes', async () => {
   const { MemoryFlowStore } = require('../src/repositories/FlowStore');
   const repo = require('../src/repositories/Onda05Repository');
