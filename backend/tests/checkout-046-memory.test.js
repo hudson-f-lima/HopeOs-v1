@@ -101,3 +101,16 @@ test('046: grupo de assinatura exige o mesmo cliente e dia antes de escrever', a
   assert.equal(db.comandos.length, 0);
   assert.equal(db.checkout_agendamentos_046.length, 0);
 });
+
+test('046: PK de venda avulsa não inventa vínculo na listagem por agenda', async () => {
+  const { repo, fechar } = fixture();
+  await fechar(170, []);
+  assert.deepEqual(await repo.list('comandos', { empresa_id: id(1) }, {
+    vinculosAgenda: [{ agendaId: id(18), comandaId: id(170) }]
+  }), []);
+  await fechar(171, [18]);
+  const links = await repo.list('comandos', { empresa_id: id(1) }, {
+    vinculosAgenda: [{ agendaId: id(18), comandaId: id(170) }]
+  });
+  assert.deepEqual(links.map(c => c.id), [id(171)]);
+});

@@ -54,14 +54,20 @@ function installMemoryBackend(seed = {}) {
   // Fixtures de versões anteriores podem trazer somente o recibo histórico.
   if (!db.checkout_agendamentos_046) {
     db.checkout_agendamentos_046 = [];
+    const agendas = new Map((db.agendamentos || []).map(a => [a.empresa_id + '/' + a.id, a]));
+    const chavesLegadas = new Map();
     for (const c of db.comandos || []) {
       let ids = agendamentosDoCheckout(c.snapshot?.request?.raw);
       if (!ids.length && c.id?.[14] === '8') {
-        ids = (db.agendamentos || []).filter(a => a.empresa_id === c.empresa_id &&
-          comandoIdDoAgendamento(c.empresa_id, a.id) === c.id).map(a => a.id);
+        if (!chavesLegadas.has(c.empresa_id)) {
+          const doTenant = (db.agendamentos || []).filter(a => a.empresa_id === c.empresa_id);
+          chavesLegadas.set(c.empresa_id, new Map(doTenant.map(a => [comandoIdDoAgendamento(c.empresa_id, a.id), a.id])));
+        }
+        const agendaId = chavesLegadas.get(c.empresa_id).get(c.id);
+        ids = agendaId ? [agendaId] : [];
       }
       for (const id of ids) {
-        const ag = (db.agendamentos || []).find(a => a.empresa_id === c.empresa_id && a.id === id);
+        const ag = agendas.get(c.empresa_id + '/' + id);
         db.checkout_agendamentos_046.push({ empresa_id: c.empresa_id, agendamento_id: id, comando_id: c.id, unidade_id: ag?.unidade_id ?? null });
       }
     }
@@ -70,7 +76,7 @@ function installMemoryBackend(seed = {}) {
     let comandosVinculados;
     if (vinculosAgenda) {
       const agendas = new Set(vinculosAgenda.map(v => v.agendaId));
-      comandosVinculados = new Set(vinculosAgenda.map(v => v.comandaId).filter(Boolean));
+      comandosVinculados = new Set();
       for (const x of rows('checkout_agendamentos_046')) {
         if (x.empresa_id === this.empresaId && agendas.has(x.agendamento_id)) comandosVinculados.add(x.comando_id);
       }
