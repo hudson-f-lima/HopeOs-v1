@@ -7,6 +7,7 @@ cd "$(dirname "$0")/../.."
 DB=${TEST_DB:-hopeos_migrations_test}
 psql -v ON_ERROR_STOP=1 -qX -d postgres -c "drop database if exists $DB" -c "create database $DB"
 run() { echo "→ $1"; psql -v ON_ERROR_STOP=1 -qX -d "$DB" -f "$1"; }
+node supabase/tests/check_046_blocks.mjs
 run supabase/tests/supabase_shim.sql
 for f in supabase/migrations/[0-9][0-9][0-9]_*.sql; do run "$f"; done
 for f in supabase/tests/gate_*.sql; do [ -e "$f" ] && run "$f"; done
@@ -19,6 +20,9 @@ TEST_DB=$DB bash supabase/tests/concorrencia_042.sh
 TEST_DB=$DB bash supabase/tests/concorrencia_043.sh
 TEST_DB=$DB bash supabase/tests/concorrencia_045.sh
 TEST_DB=$DB bash supabase/tests/controle_negativo_045.sh
+TEST_DB=$DB bash supabase/tests/concorrencia_046.sh
+TEST_DB=$DB bash supabase/tests/controle_negativo_046.sh
+TEST_DB=$DB bash supabase/tests/carga_046.sh
 TEST_DB=$DB supabase/tests/controle_negativo_009.sh
 TEST_DB=$DB supabase/tests/backfill_029.sh
 TEST_DB=$DB supabase/tests/backfill_030.sh
