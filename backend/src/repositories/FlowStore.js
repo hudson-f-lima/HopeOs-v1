@@ -1,3 +1,5 @@
+const { isDeepStrictEqual } = require('node:util');
+const { assertWritable } = require('./readOnlyTransaction');
 const { randomUUID } = require('node:crypto');
 const { PostgresLedgerRepository, MemoryLedgerRepository } = require('./LedgerRepository');
 const { sqlLimitesDaTransacao } = require('../db/postgresPool');
@@ -135,10 +137,11 @@ class PostgresFlowStore {
 }
 
 class MemoryFlowTransaction {
-  constructor(state, now) {
+  constructor(state, now, readOnly = false) {
+    this.readOnly = readOnly;
     this.state = state;
     this.now = now;
-    this.ledger = new MemoryLedgerRepository(state, this.now);
+    this.ledger = new MemoryLedgerRepository(state, this.now, readOnly);
   }
 
   resolveRouting(empresaId, unidadeId) {
@@ -152,6 +155,7 @@ class MemoryFlowTransaction {
   }
 
   reserveIntent(record) {
+    assertWritable(this);
     const previous = this.findIntentByKey(record.idempotency_key);
     if (previous) return previous;
     const payment = {
@@ -163,6 +167,7 @@ class MemoryFlowTransaction {
   }
 
   bindIntent(id, providerIntentId) {
+    assertWritable(this);
     const payment = this.state.payment_intents.find(p => p.id === id);
     if (!payment || (payment.provider_intent_id && payment.provider_intent_id !== providerIntentId)) {
       throw new Error('Identificador do pagamento diverge da reserva');
@@ -174,28 +179,33 @@ class MemoryFlowTransaction {
   }
 
   findPaymentByProvider(provider, accountId, id) {
+    assertWritable(this);
     return this.state.payment_intents.find(p =>
       p.provider === provider && p.provider_account_id === accountId && p.provider_intent_id === id
     );
   }
 
   insertInbox(record) {
+    assertWritable(this);
     if (this.state.webhook_inbox_events.some(e => e.event_id === record.event_id)) return false;
     this.state.webhook_inbox_events.push(record);
     return true;
   }
 
   finishInbox(id, status, processedAt) {
+    assertWritable(this);
     const event = this.state.webhook_inbox_events.find(e => e.event_id === id);
     Object.assign(event, { status, processed_at: processedAt });
   }
 
   updatePayment(payment) {
+    assertWritable(this);
     const current = this.state.payment_intents.find(p => p.id === payment.id);
     for (const field of ['status', 'last_provider_event_ts', 'fee_cents', 'net_cents']) current[field] = payment[field];
   }
 
   appendEvent(event) {
+    assertWritable(this);
     const events = this.state.domain_events;
     if (events.some(e => e.idempotency_key === event.idempotency_key)) return;
     events.push({
@@ -215,11 +225,13 @@ class MemoryFlowStore {
     this.pending = Promise.resolve();
   }
 
-  // Espelho do READ ONLY: trabalha numa cópia e a descarta; nada do que a consulta fizer chega ao estado.
+  // Também detecta alterações diretas nas linhas feitas por helpers que recebem tx.state.
   readOnly(work) {
     const operation = this.pending.then(async () => {
       const draft = structuredClone(this.state);
-      const result = await work(new MemoryFlowTransaction(draft, new Date(this.clock()).toISOString()));
+      const tx = new MemoryFlowTransaction(draft, new Date(this.clock()).toISOString(), true);
+      const result = await work(tx);
+      if (!isDeepStrictEqual(draft, this.state)) assertWritable(tx);
       return structuredClone(result);
     });
     this.pending = operation.catch(() => {});

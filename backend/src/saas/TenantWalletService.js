@@ -1,3 +1,4 @@
+const { assertWritable } = require('../repositories/readOnlyTransaction');
 const { createHash, randomUUID } = require('node:crypto');
 const { cents } = require('../flow/PaymentOrchestrator');
 
@@ -75,14 +76,15 @@ class PgWallet {
 }
 
 class MemoryWallet {
-  constructor(tx, empresa) { this.state = tx.state; this.instant = tx.now; this.empresa = empresa; }
-  rows(name) { return (this.state[name] ??= []); }
+  constructor(tx, empresa) { this.readOnly = tx.readOnly; this.state = tx.state; this.instant = tx.now; this.empresa = empresa; }
+  rows(name) { return this.readOnly ? (this.state[name] ?? []) : (this.state[name] ??= []); }
   now() { return new Date(this.instant); }
   balance() { return this.rows('tenant_wallets').find(w => w.empresa_id === this.empresa); }
   assertEmpresa() {
     if (!this.state.empresas.some(e => e.id === this.empresa)) throw new Error('Empresa não encontrada');
   }
   lock() {
+    assertWritable(this);
     this.assertEmpresa();
     if (!this.balance()) this.rows('tenant_wallets').push({
       empresa_id: this.empresa, sms_credits_cents: '0', whatsapp_credits_cents: '0', reserved_credits_cents: '0',
