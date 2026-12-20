@@ -5,7 +5,7 @@
 // Contagem cega (D-099): sem a gestão do caixa (painel:financeiro), o servidor não manda o esperado
 // antes do fechamento; a recepção conta, digita e fecha, e só então vê "Conferido: diferença R$ X".
 // O período (vários dias) é só da gestão. Com diferença, a justificativa é obrigatória.
-import { api } from '../api.js';
+import { api, StaleContextError } from '../api.js';
 import { sessionRoleIn, stateBus, sessionPode } from '../state.js';
 import { escapeHtml, centsToBRL, genIdempotencyKey, confirmAction, todayStr } from '../utils.js';
 import { readCents, resetMasked } from '../components/number-mask.js';
@@ -151,7 +151,10 @@ function renderPeriodo(r) {
     ${t.ledgerConsistente ? '' : '<p class="body-sm" style="color:var(--md-error)">Atenção: em algum dia, pagamentos e movimentos de caixa não batem. Abra o dia para ver.</p>'}`;
 }
 
+let ultimaConsulta = 0;
+
 export async function atualizarCaixa() {
+  const consulta = ++ultimaConsulta;
   if (!sessionPode('caixa:conferir')) return;
   const erro = el('caixaErro');
   erro.textContent = '';
@@ -160,8 +163,12 @@ export async function atualizarCaixa() {
   modoPeriodo(!dia);
   if (!dia) {
     const { start: inicio, end: fim } = seletor.getSelection();
-    try { renderPeriodo(await api(`/caixa/periodo?inicio=${encodeURIComponent(inicio)}&fim=${encodeURIComponent(fim)}`)); }
-    catch (err) { erro.textContent = err.message; }
+    try {
+      const periodo = await api(`/caixa/periodo?inicio=${encodeURIComponent(inicio)}&fim=${encodeURIComponent(fim)}`);
+      if (consulta === ultimaConsulta) renderPeriodo(periodo);
+    } catch (err) {
+      if (consulta === ultimaConsulta && !(err instanceof StaleContextError)) erro.textContent = err.message;
+    }
     return;
   }
   const params = new URLSearchParams();
@@ -176,6 +183,7 @@ export async function atualizarCaixa() {
   try {
     const qs = params.toString();
     const f = await api(`/caixa/fechamento${qs ? `?${qs}` : ''}`);
+    if (consulta !== ultimaConsulta) return;
     if (!hojeDoSalao) hojeDoSalao = todayStr();
     render(f);
     if (f.data === hojeDoSalao) {
@@ -183,7 +191,7 @@ export async function atualizarCaixa() {
       stateBus.dispatchEvent(new CustomEvent('caixa:status', { detail: { comandas: f.quantidadeComandas, totalBrutoCentavos: f.totalBrutoCentavos, fechado: !!u, desatualizado: !!(u && u.desatualizado) } }));
     }
   } catch (err) {
-    erro.textContent = err.message;
+    if (consulta === ultimaConsulta && !(err instanceof StaleContextError)) erro.textContent = err.message;
   }
 }
 
