@@ -125,6 +125,7 @@ function slugAtual() {
 }
 
 function linkInvalido(tokenFalhou = estado.token) {
+  estado.seq++;
   if (tokenFalhou) {
     removerTokenLocal(tokenFalhou);
     if (Push.tokenGuardado() === tokenFalhou) Push.esquecerToken();
@@ -148,6 +149,7 @@ function totalLista() {
 }
 
 function renderListaReservas() {
+  estado.seq++;
   ocultarSaldo();
   mostrar('carregando', false);
   mostrar('invalido', false);
@@ -333,6 +335,7 @@ function mostrarPolitica(d) {
   }
 }
 function renderDetalhe(d) {
+  estado.seq++;
   mostrarSaldoReserva();
   mostrarPolitica(d);
   estado.dados = d;
@@ -709,6 +712,7 @@ function irParaAgendar() {
 }
 
 async function recarregarVisaoCompleta(tokenHash = '') {
+  estado.seq++;
   ocultarSaldo();
   if (sessaoCliente()) {
     await vincularCarteiraLocal(estado.api, TOKEN_RE.test(tokenHash) ? [tokenHash] : []);
@@ -793,7 +797,7 @@ async function iniciar() {
     acao('/cancelar', ev.currentTarget, ['Cancelar este horário?', politica].filter(Boolean).join(' '));
   });
   $('btnRemarcar').addEventListener('click', abrirRemarcar);
-  $('btnVoltar').addEventListener('click', () => { mostrar('secRemarcar', false); mostrar('secHorario'); aviso(''); });
+  $('btnVoltar').addEventListener('click', () => { estado.seq++; mostrar('secRemarcar', false); mostrar('secHorario'); aviso(''); });
   $('btnConfirmarRemarcacao').addEventListener('click', confirmarRemarcacao);
   $('btnPush').addEventListener('click', alternarPush);
   $('btnIcs').addEventListener('click', () => { if (estado.dados) adicionarNaAgenda(estado.dados.calendario, estado.token ? urlDoLinkPessoal(estado.token) : location.href); });

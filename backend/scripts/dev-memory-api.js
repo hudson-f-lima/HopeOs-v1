@@ -297,13 +297,13 @@ const flowStore = new MemoryFlowStore({
   order_tips: [],
   professional_advances: [],
   professional_settlement_batches: []
-});
+}, Date.now, sincronizarComDb);
 
 // Traz para o estado do fluxo financeiro o que a API em memória criou depois da subida (clientes, comandas,
 // formas de pagamento...). A leitura pura (readOnly, #173) precisa do mesmo retrato que a escrita.
-function sincronizarComDb(tx) {
+function sincronizarComDb(state) {
     const mergeById = (table, defaultsFn) => {
-      const prevMap = new Map((tx.state[table] || []).map(r => [r.id, r]));
+      const prevMap = new Map((state[table] || []).map(r => [r.id, r]));
       const seen = new Set();
       const merged = (db[table] || []).map(row => {
         seen.add(row.id);
@@ -311,7 +311,7 @@ function sincronizarComDb(tx) {
         return { ...(defaultsFn ? defaultsFn(row) : {}), ...prev, ...row };
       });
       for (const [id, prev] of prevMap) if (!seen.has(id)) merged.push(prev);
-      tx.state[table] = merged;
+      state[table] = merged;
     };
     mergeById('clientes', () => ({
       wallet_balance_cents: '0', debt_balance_cents: '0', credit_limit_cents: '0',
@@ -325,17 +325,12 @@ function sincronizarComDb(tx) {
     mergeById('agendamentos');
     if (Array.isArray(db.assinaturas)) mergeById('assinaturas');
     // Formas de pagamento (044: recebimento de carteira com FK em formas_pagamento).
-    tx.state.formas_pagamento = structuredClone(db.formas_pagamento || []);
+    state.formas_pagamento = structuredClone(db.formas_pagamento || []);
 }
 
 const originalFlowTx = flowStore.transaction.bind(flowStore);
-const originalFlowReadOnly = flowStore.readOnly.bind(flowStore);
-flowStore.readOnly = function syncedFlowReadOnly(work) {
-  return originalFlowReadOnly(async (tx) => { sincronizarComDb(tx); return work(tx); });
-};
 flowStore.transaction = function syncedFlowTransaction(work) {
   return originalFlowTx(async (tx) => {
-    sincronizarComDb(tx);
     const result = await work(tx);
 
     // Só reflete no db se a transação completou sem erro (rollback preserva estado original).

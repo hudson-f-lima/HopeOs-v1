@@ -1,6 +1,8 @@
+const { assertWritable } = require('../repositories/readOnlyTransaction');
 const { randomUUID } = require('node:crypto');
 
 async function subscription(tx, empresaId) {
+  assertWritable(tx);
   if (!empresaId) throw new TypeError('Empresa obrigatória');
   const sub = tx.state
     ? tx.state.tenant_subscriptions?.find(s => s.empresa_id === empresaId)
@@ -38,6 +40,7 @@ async function cycleInvoices(tx, sub, period) {
 }
 
 async function saveInvoice(tx, sub, period, detail, billingKey = 'monthly') {
+  assertWritable(tx);
   const status = detail.total_cents === '0' ? 'paid' : 'open';
   if (tx.state) {
     const record = { id: randomUUID(), subscription_id: sub.id, empresa_id: sub.empresa_id, period_start: period,
@@ -50,6 +53,7 @@ async function saveInvoice(tx, sub, period, detail, billingKey = 'monthly') {
 }
 
 async function invoiceForPayment(tx, sub, payment) {
+  assertWritable(tx);
   const invoice = tx.state
     ? tx.state.saas_invoices?.find(i => i.id === payment.origin_id && i.empresa_id === sub.empresa_id && i.subscription_id === sub.id)
     : await tx.one('select * from public.saas_invoices where empresa_id=$1 and subscription_id=$2 and id=$3 for update',
@@ -59,6 +63,7 @@ async function invoiceForPayment(tx, sub, payment) {
 }
 
 async function markInvoice(tx, invoice, status) {
+  assertWritable(tx);
   if (!tx.state) await tx.client.query('update public.saas_invoices set status=$3 where empresa_id=$1 and id=$2',
     [invoice.empresa_id, invoice.id, status]);
   invoice.status = status;
@@ -72,12 +77,14 @@ async function hasArrears(tx, sub) {
 }
 
 async function updateSubscription(tx, sub, status, since, timestamp) {
+  assertWritable(tx);
   if (!tx.state) await tx.client.query(`update public.tenant_subscriptions set status=$3,overdue_since=$4,
     last_provider_event_ts=$5,updated_at=now() where empresa_id=$1 and id=$2`, [sub.empresa_id,sub.id,status,since,timestamp]);
   Object.assign(sub, { status, overdue_since: since, last_provider_event_ts: timestamp });
 }
 
 async function recordTransition(tx, sub, to, reason, eventId) {
+  assertWritable(tx);
   if (tx.state) (tx.state.saas_dunning_events ||= []).push({ id: randomUUID(), empresa_id: sub.empresa_id,
     subscription_id: sub.id, from_status: sub.status, to_status: to, reason, event_id: eventId, created_at: tx.now });
   else await tx.client.query(`insert into public.saas_dunning_events(empresa_id,subscription_id,from_status,to_status,reason,event_id)
