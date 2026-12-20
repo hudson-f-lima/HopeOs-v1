@@ -125,7 +125,7 @@ const CASOS = [
   { nome: 'atendimento' },
   { nome: 'planos' },
   { nome: 'assinantes' },
-  { nome: 'assinatura-comanda' },
+  { nome: 'assinatura-comanda' }, // 046: venda avulsa coberta não vincula o horário do cliente.
   { nome: 'fichas-cadastros' },
   { nome: 'checkout-onda05', env: { EQUIPE_PAGAMENTOS_LIBERADOS: 'true' } },
   { nome: 'caixa-carteira-d131' },

@@ -104,9 +104,8 @@ router.use((req, res, next) => {
 // Comanda vinda de um agendamento: vale o dia e a hora DO AGENDAMENTO (lidos do banco), como o selo
 // da agenda. Antes valia o dia do fechamento: agendamento de terça fechado na segunda caía fora do
 // plano de 3ª a 5ª (achado do dono, 2026-11-16). Comanda avulsa: agora.
-async function coberturaDaComanda(req, repo, payload, resolved, vinculo = null) {
+async function coberturaDaComanda(req, repo, payload, resolved, vinculo, agora) {
   const { aplicarAssinaturas } = require('../services/AssinaturaCheckout');
-  const agora = agoraNoFuso(env.APP_TIMEZONE, clock.agora());
   let dia = agora.data;
   let horario = `${String(Math.floor(agora.minuto / 60)).padStart(2, '0')}:${String(agora.minuto % 60).padStart(2, '0')}`;
   if (vinculo && vinculo.ag && vinculo.ag.data && vinculo.ag.horario) {
@@ -1265,6 +1264,8 @@ async function validarVinculoAgendamento(req, repo) {
     ags.push(ag);
   }
   if (ags.length > 1) {
+    const unidades = new Set(ags.map(a => a.unidade_id).filter(Boolean));
+    if (unidades.size > 1) throw createAppError('AGENDAMENTO_ESCOPO_INVALIDO', 'Origem alterada: os agendamentos pertencem a unidades diferentes.', 409);
     const clienteBase = ags[0].cliente_id ?? null;
     const diaBase = String(ags[0].data || '').slice(0, 10);
     if (!clienteBase || ags.some(a => (a.cliente_id ?? null) !== clienteBase)) {
@@ -1308,8 +1309,9 @@ router.post('/checkout/preview', authorize('comanda:fechar'), async (req, res, n
     const repo = new SupabaseRepository(req.auth.empresa_id);
     const vinculo = await validarVinculoAgendamento(req, repo);
     const payload = validateCheckoutPayload(req.body);
+    const agora = agoraNoFuso(env.APP_TIMEZONE, clock.agora());
     const resolved = await buildServerResolvedCheckout(repo, payload);
-    const cobertura = await coberturaDaComanda(req, repo, payload, resolved, vinculo);
+    const cobertura = await coberturaDaComanda(req, repo, payload, resolved, vinculo, agora);
     const sinal = incluirSinalNoCheckout(req, vinculo, resolved, cobertura);
     const preview = previewCheckout(resolved);
     // Comparativo para o balcão: a taxa de cada forma sobre o total desta comanda.
@@ -1456,7 +1458,7 @@ router.post('/checkout/close', authorize('comanda:fechar'), async (req, res, nex
     const hora = `${String(Math.floor(agora.minuto / 60)).padStart(2, '0')}:${String(agora.minuto % 60).padStart(2, '0')}`;
     payload.data = agora.data; payload.hora = hora;
     const resolved = await buildServerResolvedCheckout(repo, payload);
-    const cobertura = await coberturaDaComanda(req, repo, payload, resolved, vinculo);
+    const cobertura = await coberturaDaComanda(req, repo, payload, resolved, vinculo, agora);
     const sinal = incluirSinalNoCheckout(req, vinculo, resolved, cobertura);
     const preview = previewCheckout(resolved);
     if (pedido.revisaoFinanceira !== undefined && pedido.revisaoFinanceira !== revisaoFinanceira(preview, cobertura)) {

@@ -27,8 +27,8 @@ function agendamentoDoCheckout(payload) {
   return agendamentosDoCheckout(payload)[0] || null;
 }
 
-// UUIDv8 de uso interno. A PK de comandos arbitra o fechamento financeiro
-// dentro da RPC, mesmo quando operadores usam chaves de idempotência diferentes.
+// UUIDv8 histórico da primeira agenda em ordem canônica. A 046 garante também
+// a unicidade individual de todas as agendas vinculadas a esta comanda.
 function comandoIdDoAgendamento(empresaId, agendamentoId) {
   const bytes = createHash('sha256').update(`checkout-agendamento:v1:${empresaId.toLowerCase()}:${agendamentoId}`).digest().subarray(0, 16);
   bytes[6] = (bytes[6] & 0x0f) | 0x80;
