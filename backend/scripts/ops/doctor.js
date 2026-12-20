@@ -55,7 +55,8 @@ const TABLES = {
   '038': ['payment_intents', 'webhook_inbox_events', 'domain_events', 'client_wallet_ledger', 'professional_wallet_ledger', 'cash_flow_ledger'],
   '041': ['dynamic_pricing_rules', 'order_tips', 'professional_wallet_accounts', 'professional_advances', 'professional_settlement_batches'],
   '042': ['unit_resources', 'waitlist_entries', 'gap_fill_offers'],
-  '044': ['caixa_recebimentos_carteira']
+  '044': ['caixa_recebimentos_carteira'],
+  '046': ['checkout_agendamentos_046']
 };
 const COUNT_TABLES = ['empresas', 'unidades', 'app_users', 'empresa_memberships'];
 const RPCS = [

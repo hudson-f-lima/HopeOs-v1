@@ -13,6 +13,20 @@ function mapEstornoError(error) {
   return error;
 }
 
+const checkoutErrors = new Map([
+  ['AGENDAMENTO_COMANDA_JA_FECHADA', [409, 'Agendamento já vinculado a uma comanda.']],
+  ['AGENDAMENTO_ESCOPO_INVALIDO', [409, 'Origem alterada. Confira a unidade do atendimento.']],
+  ['AGENDAMENTO_LISTA_INVALIDA', [422, 'Lista de agendamentos inválida.']],
+  ['ASSINATURA_REGRA_ALTERADA', [409, 'A regra de cobertura mudou. Simule a comanda novamente.']],
+  ['ASSINATURA_REQUER_READ_COMMITTED', [500, 'Isolamento transacional incompatível com o checkout.']]
+]);
+function mapCheckoutError(error) {
+  const mapped = checkoutErrors.get(error?.message);
+  if (!mapped) return error;
+  const [status, message] = mapped;
+  return createAppError(error.message, message, status);
+}
+
 class SupabaseRepository {
   constructor(empresaId = env.DEFAULT_EMPRESA_ID) {
     this.supabase = getSupabase();
@@ -25,6 +39,15 @@ class SupabaseRepository {
     // registros em toda leitura (snapshot, export, GET /catalog, etc), sem erro.
     // Recorte por unidade (isolamento da agenda): sem unidade autorizada e sem legado, nada a ler.
     if (unidadeIds && !unidadeIds.length && !incluirSemUnidade) return [];
+    if (vinculosAgenda) {
+      if (!vinculosAgenda.length) return [];
+      const links = await this.list('checkout_agendamentos_046', { empresa_id: this.empresaId }, {
+        campos: 'comando_id', agendamentoIds: vinculosAgenda.map(v => v.agendaId), ordem: 'agendamento_id'
+      });
+      const linked = new Set(links.map(link => link.comando_id));
+      ids = ids ? ids.filter(id => linked.has(id)) : [...linked];
+      if (!ids.length) return [];
+    }
     const PAGE_SIZE = 1000;
     const rows = [];
     let from = 0;
@@ -40,16 +63,6 @@ class SupabaseRepository {
       if (clienteIds) query = query.in('cliente_id', clienteIds);
       if (agendamentoIds) query = query.in('agendamento_id', agendamentoIds);
       if (duracaoMaiorQue !== undefined) query = query.gt('duracao_min', duracaoMaiorQue);
-      if (vinculosAgenda) {
-        // Somente IDs de agendamentos do banco entram nessa expressão. Recibos
-        // antigos preservaram espaços e caixa; a identidade exata é conferida no motor.
-        const termos = vinculosAgenda.flatMap(({ agendaId }) => [
-          `snapshot->request->raw->>agendamentoId.ilike.*${agendaId}*`,
-          `snapshot->request->raw->>agendamentoIds.ilike.*${agendaId}*`
-        ]);
-        termos.push(`id.in.(${vinculosAgenda.map(v => v.comandaId).join(',')})`);
-        query = query.or(termos.join(','));
-      }
       if (unidadeIds) {
         const lista = unidadeIds.filter(id => /^[0-9a-f-]{36}$/i.test(String(id)));
         if (!lista.length) query = query.is('unidade_id', null);
@@ -535,11 +548,8 @@ class SupabaseRepository {
   }
 
   async temComandaDoAgendamento(agendamentoId) {
-    // Snapshots antigos preservaram maiúsculas e espaços de UUIDs válidos;
-    // comandas agrupadas gravam também agendamentoIds[] no raw do snapshot.
-    const { data, error } = await this.supabase.from('comandos').select('id')
-      .eq('empresa_id', this.empresaId)
-      .or(`snapshot->request->raw->>agendamentoId.ilike.*${agendamentoId}*,snapshot->request->raw->>agendamentoIds.ilike.*${agendamentoId}*`)
+    const { data, error } = await this.supabase.from('checkout_agendamentos_046').select('comando_id')
+      .eq('empresa_id', this.empresaId).eq('agendamento_id', agendamentoId)
       .limit(1);
     if (error) throw error;
     return Boolean(data?.length);
@@ -567,11 +577,13 @@ class SupabaseRepository {
     };
 
     if (transactionClient) {
-      const { rows } = await transactionClient.query(
-        'select public.checkout_close_autoria($1,$2::jsonb,$3::jsonb,$4,$5) as data',
-        [this.empresaId, rpcPayload, preview, autoria.actorId || null, autoria.integrationId || null]
-      );
-      return rows[0].data;
+      try {
+        const { rows } = await transactionClient.query(
+          'select public.checkout_close_autoria($1,$2::jsonb,$3::jsonb,$4,$5) as data',
+          [this.empresaId, rpcPayload, preview, autoria.actorId || null, autoria.integrationId || null]
+        );
+        return rows[0].data;
+      } catch (error) { throw mapCheckoutError(error); }
     }
     const { data, error } = await this.supabase.rpc('checkout_close_autoria', {
       p_empresa_id: this.empresaId,
@@ -580,7 +592,7 @@ class SupabaseRepository {
       p_actor_id: autoria.actorId || null,
       p_integration_id: autoria.integrationId || null
     });
-    if (error) throw error;
+    if (error) throw mapCheckoutError(error);
     return data;
   }
 
@@ -610,7 +622,7 @@ class SupabaseRepository {
         return rows[0].data;
       } catch (err) {
         if (err && err.code === 'P0002') throw semItem();
-        throw err;
+        throw mapCheckoutError(err);
       }
     }
     const { data, error } = await this.supabase.rpc('checkout_close_assinatura', {
@@ -619,7 +631,7 @@ class SupabaseRepository {
     });
     if (error) {
       if (error.code === 'P0002') throw semItem();
-      throw error;
+      throw mapCheckoutError(error);
     }
     return data;
   }
