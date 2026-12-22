@@ -125,7 +125,7 @@ Pendentes do Owner antes do PR 11: destino das sessões vencidas e equivalência
 
 Motor puro, somente leitura, com entradas previamente filtradas por empresa/unidade e alocação Geral. Entregar duas bases separadas, IDs de origem em cada célula e ponte temporal explicada. Comissão reconhecida e repasse pago em meses diferentes devem aparecer nas bases corretas; gorjeta isenta não é receita do salão.
 
-Excluir do resultado vales A2, recebimento de carteira e venda de pacote ainda não consumida. Não confundir exclusão da DRE com ausência do fluxo de caixa: o dinheiro recebido existe e precisa ser reconciliável. Exportar as mesmas linhas/valores do relatório exibido, com escopo, período e versão de regra. Remover o aviso de ausência de pacotes apenas quando a fonte 047 e seus leitores estiverem operacionais.
+Excluir do resultado vales A2, recebimento de carteira e venda de pacote ainda não consumida. Não confundir exclusão da DRE com ausência do fluxo de caixa: o dinheiro recebido existe e precisa ser reconciliável. Exportar as mesmas linhas/valores do relatório exibido, com escopo, período e versão de regra. Remover o aviso de ausência de pacotes apenas quando a fonte 048 e seus leitores estiverem operacionais.
 
 ## 8. Gates de aceitação por ambiente
 
