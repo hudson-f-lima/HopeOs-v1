@@ -203,7 +203,7 @@ Criar também `gate_047.sql` para conferir os dois índices (existentes e válid
 | Merge aplica com a trava ocupada e a migration falha | Aborto integral. Conferir o histórico de migrations antes de tentar de novo |
 | Custo de escrita e espaço dos índices | Um índice a mais por inserção em cada tabela. Custo de inserção não medido |
 | Uma migration futura restaura o grant | O gate ajustado falha no CI |
-| Número 047 já reservado | `SAIDA_APPBARBER_V5_SPEC.md:114,139` e o PRD usam 047 para **Pacotes flexíveis (M30)**. O Owner decide qual proposta será renumerada |
+| Número 047 reservado antes para Pacotes flexíveis (M30) | Resolvido em 22/12/2026: o Owner manteve a 047 nesta proposta e Pacotes passa a 048 |
 
 ## 7. Rollback
 
@@ -285,7 +285,7 @@ Interromper a promoção se:
 
 ## 10. O que falta para promover
 
-1. Owner resolve o conflito de número com Pacotes (M30).
+1. ~~Conflito de número com Pacotes (M30)~~: resolvido pelo Owner em 22/12/2026; Pacotes passa a 048.
 2. Merge e confirmação da **046** em produção antes da 047. Depois, repetir as provas sobre 001–046, pois este ensaio usou 001–045.
 3. Decisão em `docs/DECISIONS.md`. D-142 é a última na árvore local, então a proposta é **D-143**; conferir contra a `main` na hora.
 4. Autorização do Owner para abrir o PR da migration e, em separado, para o merge.
