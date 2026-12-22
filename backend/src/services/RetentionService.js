@@ -359,9 +359,10 @@ class RetentionService {
 
   async loadRebookingSuggestion(clienteId, servicoId = null, hoje = todaySaoPaulo()) {
     const [clientes, comandos, comandoItens] = await Promise.all([
-      this.repo.list('clientes', { empresa_id: this.repo.empresaId, id: clienteId }),
-      this.repo.list('comandos', { empresa_id: this.repo.empresaId }),
-      this.repo.list('comando_itens', { empresa_id: this.repo.empresaId })
+      this.repo.list('clientes', { empresa_id: this.repo.empresaId, id: clienteId }, { campos: 'id', ordem: 'id' }),
+      this.repo.list('comandos', { empresa_id: this.repo.empresaId }, { campos: 'id,cliente_id,data,hora,created_at', ordem: 'id' }),
+      // created_at primeiro: no empate de serviço dominante vence o que apareceu antes.
+      this.repo.list('comando_itens', { empresa_id: this.repo.empresaId }, { campos: 'comando_id,tipo,servico_id', ordem: ['created_at', 'id'] })
     ]);
 
     if (!clientes[0]) {

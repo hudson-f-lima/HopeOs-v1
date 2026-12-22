@@ -49,6 +49,7 @@
     "js/ui/decisaoRendimento.js",
     "js/ui/desempenhoSalao.js",
     "js/ui/equipe.js",
+    "js/ui/consultasBrasil.js",
     "js/ui/escalas.js",
     "js/ui/escalasDia.js",
     "js/ui/estorno.js",

@@ -96,12 +96,19 @@ class InsightsService {
 
   async loadMarginInsights(dataFrom, dataTo) {
     // GET /insights/margin?from=YYYY-MM-DD&to=YYYY-MM-DD
-    const [comandoItens, comandoGorjetas, comandoPagamentos, comandos, [estornos, estornoItens, estornoPagamentos, estornoGorjetas]] = await Promise.all([
-      this.repo.list('comando_itens', { empresa_id: this.repo.empresaId }),
-      this.repo.list('comando_gorjetas', { empresa_id: this.repo.empresaId }),
-      this.repo.list('comando_pagamentos', { empresa_id: this.repo.empresaId }),
-      this.repo.list('comandos', { empresa_id: this.repo.empresaId }),
-      Promise.all(this.repo.listEstornoTables())
+    // Só as colunas usadas (sem o JSON `snapshot`) e ordem total, para a paginação não perder linhas.
+    // Sem recorte por data: o estorno do período pode ser de venda antiga e precisa do item original.
+    // Itens por created_at: a ordem de chegada define o nome exibido e quais serviços aparecem primeiro.
+    const filtro = { empresa_id: this.repo.empresaId };
+    const [comandoItens, comandoGorjetas, comandoPagamentos, comandos, estornos, estornoItens, estornoPagamentos, estornoGorjetas] = await Promise.all([
+      this.repo.list('comando_itens', filtro, { campos: 'id,comando_id,tipo,servico_id,produto_id,profissional_id,descricao,valor_liquido_centavos,total_venda_centavos,total_custo_centavos,lucro_bruto_centavos,comissao_centavos,receita_empresa_centavos', ordem: ['created_at', 'id'] }),
+      this.repo.list('comando_gorjetas', filtro, { campos: 'comando_id,profissional_id,valor_liquido_centavos', ordem: 'id' }),
+      this.repo.list('comando_pagamentos', filtro, { campos: 'comando_id,forma_code,valor_centavos,taxa_total_centavos', ordem: 'id' }),
+      this.repo.list('comandos', filtro, { campos: 'id,data,status,itens_liquidos_centavos', ordem: 'id' }),
+      this.repo.list('comanda_estornos', filtro, { campos: 'id,comando_id,data,tipo,itens_centavos', ordem: 'id' }),
+      this.repo.list('comanda_estorno_itens', filtro, { campos: 'estorno_id,comando_item_id,quantidade,valor_liquido_centavos,comissao_centavos,receita_empresa_centavos,custo_centavos', ordem: 'id' }),
+      this.repo.list('comanda_estorno_pagamentos', filtro, { campos: 'estorno_id,comando_id,forma_code,valor_centavos', ordem: 'id' }),
+      this.repo.list('comanda_estorno_gorjetas', filtro, { campos: 'estorno_id,comando_id,profissional_id,valor_bruto_centavos,valor_liquido_centavos', ordem: 'id' })
     ]);
     // Estornos (D-013) entram pela data DO ESTORNO, como linhas negativas.
     const noPeriodo = e => e.data >= dataFrom && e.data <= dataTo;
@@ -151,12 +158,14 @@ class InsightsService {
   // história era projetado a partir de hoje (o dinheiro de meses atrás aparecia
   // como entrada de hoje) e "hoje" era a data UTC.
   async loadCashflowInsights(days = 30, hoje = new Date().toISOString().slice(0, 10)) {
+    const filtro = { empresa_id: this.repo.empresaId };
     const [pagamentosOriginais, comandos, formasPagamento, estornos, estornoPagamentos] = await Promise.all([
-      this.repo.list('comando_pagamentos', { empresa_id: this.repo.empresaId }),
-      this.repo.list('comandos', { empresa_id: this.repo.empresaId }),
-      this.repo.list('formas_pagamento', { empresa_id: this.repo.empresaId }),
-      this.repo.list('comanda_estornos', { empresa_id: this.repo.empresaId }),
-      this.repo.list('comanda_estorno_pagamentos', { empresa_id: this.repo.empresaId })
+      this.repo.list('comando_pagamentos', filtro, { campos: 'comando_id,forma_code,valor_centavos,taxa_total_centavos', ordem: 'id' }),
+      this.repo.list('comandos', filtro, { campos: 'id,data', ordem: 'id' }),
+      // Sem ordem: a tabela não tem id, é um cadastro pequeno e a tela mostra as formas na ordem lida.
+      this.repo.list('formas_pagamento', filtro, { campos: 'code,dias_recebimento' }),
+      this.repo.list('comanda_estornos', filtro, { campos: 'id,data', ordem: 'id' }),
+      this.repo.list('comanda_estorno_pagamentos', filtro, { campos: 'estorno_id,comando_id,forma_code,valor_centavos', ordem: 'id' })
     ]);
     const dataComanda = new Map(comandos.map(c => [c.id, String(c.data || '').slice(0, 10)]));
     const dataEstorno = new Map(estornos.map(e => [e.id, String(e.data || '').slice(0, 10)]));

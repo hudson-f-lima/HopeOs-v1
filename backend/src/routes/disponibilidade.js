@@ -13,6 +13,7 @@ const { env } = require('../config/env');
 const clock = require('../config/clock');
 const { createHash } = require('crypto');
 const { getIdentityStore } = require('../auth/identityStore');
+const { mapLimit } = require('../utils/mapLimit');
 
 const router = express.Router();
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -72,17 +73,24 @@ function exigirUsuario(req) {
   }
 }
 
-// Agendamentos futuros que cabiam antes e deixam de caber depois da mudança.
+// Só os nomes dos clientes pedidos, em lotes de 100 (a URL do PostgREST tem limite). Sem id, sem leitura.
+async function nomesDosClientes(repo, clienteIds) {
+  const ids = [...new Set(clienteIds.filter(Boolean))];
+  const lotes = Array.from({ length: Math.ceil(ids.length / 100) }, (_, i) => ids.slice(i * 100, (i + 1) * 100));
+  const linhas = await mapLimit(lotes, 4, lote => repo.list('clientes', { empresa_id: repo.empresaId }, { ids: lote, campos: 'id,nome', ordem: 'id' }));
+  return new Map(linhas.flat().map(c => [c.id, c.nome]));
+}
+
+// Agendamentos futuros que cabiam antes e deixam de caber depois da mudança. O período vai para o
+// banco: a agenda histórica não é lida. Empate de data e horário sai em ordem de id.
 async function afetados(repo, { antes, depois, profissionalIds, de, ate }) {
-  const [agendamentos, profissionais, clientes] = await Promise.all([
-    repo.list('agendamentos', { empresa_id: repo.empresaId }),
-    repo.list('profissionais', { empresa_id: repo.empresaId }),
-    repo.list('clientes', { empresa_id: repo.empresaId })
+  const desde = de && de > hoje() ? de : hoje();
+  const [agendamentos, profissionais] = await Promise.all([
+    repo.list('agendamentos', { empresa_id: repo.empresaId }, { inicio: desde, fim: ate || undefined, campos: 'id,data,horario,duracao_min,status,profissional_id,cliente_id', ordem: 'id' }),
+    repo.list('profissionais', { empresa_id: repo.empresaId })
   ]);
   const prof = new Map(profissionais.map(p => [p.id, p]));
-  const nomeCliente = new Map(clientes.map(c => [c.id, c.nome]));
-  const desde = de && de > hoje() ? de : hoje();
-  return agendamentos
+  const lista = agendamentos
     .filter(a => !INACTIVE_STATUSES.includes(a.status) && a.data >= desde && (!ate || a.data <= ate))
     .filter(a => !profissionalIds || profissionalIds.includes(a.profissional_id))
     .filter(a => {
@@ -95,8 +103,9 @@ async function afetados(repo, { antes, depois, profissionalIds, de, ate }) {
       const cabeDepois = cabe(disponibilidadeDoDia({ data: a.data, semanal: depois.semanal, excecoes: depois.excecoes, profissional: publicados.includes(p.id) ? { ...p, escala_publicada_em: 'agora' } : p }).periodos, ini, dur);
       return cabiaAntes && !cabeDepois;
     })
-    .sort((x, y) => `${x.data}${x.horario}`.localeCompare(`${y.data}${y.horario}`))
-    .map(a => ({ agendamentoId: a.id, data: a.data, horario: hhmm(a.horario), profissional: (prof.get(a.profissional_id) || {}).nome || null, cliente: nomeCliente.get(a.cliente_id) || null, status: a.status }));
+    .sort((x, y) => `${x.data}${x.horario}`.localeCompare(`${y.data}${y.horario}`));
+  const nomeCliente = await nomesDosClientes(repo, lista.map(a => a.cliente_id));
+  return lista.map(a => ({ agendamentoId: a.id, data: a.data, horario: hhmm(a.horario), profissional: (prof.get(a.profissional_id) || {}).nome || null, cliente: nomeCliente.get(a.cliente_id) || null, status: a.status }));
 }
 
 // Depois de gravar a escala (D-058): um agendamento que entrou ENTRE a leitura dos afetados e a
@@ -441,16 +450,18 @@ const ATIVOS_MES = ['agendado', 'confirmado', 'aguardando', 'em_atendimento'];
 router.get('/disponibilidade/mes', authorize('escala:ver'), async (req, res, next) => {
   try {
     const mes = String(req.query.mes || '');
-    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(mes)) throw invalido('mes', 'mes deve ser AAAA-MM.');
+    if (!/^(?!0000)\d{4}-(0[1-9]|1[0-2])$/.test(mes)) throw invalido('mes', 'mes deve ser AAAA-MM.');
     let filtro = req.query.profissionalIds ? String(req.query.profissionalIds).split(',').filter(Boolean) : null;
     if (filtro && (filtro.length > 100 || filtro.some(x => !UUID.test(x)))) throw invalido('profissionalIds', 'profissionalIds inválido.');
     if (req.authz.own) filtro = [req.authz.profissionalId];
     const repo = new SupabaseRepository(req.auth.empresa_id);
+    const dias = datasEntre(`${mes}-01`, `${mes}-31`).filter(d => d.startsWith(mes));
+    // `fim` é o último dia real do mês: o banco recusa datas como 2026-02-31.
     const [disp, profissionais, agendamentos] = await Promise.all([
-      carregar(repo), repo.list('profissionais', { empresa_id: repo.empresaId }), repo.list('agendamentos', { empresa_id: repo.empresaId })
+      carregar(repo), repo.list('profissionais', { empresa_id: repo.empresaId }),
+      repo.list('agendamentos', { empresa_id: repo.empresaId }, { inicio: dias[0], fim: dias[dias.length - 1], campos: 'id,data,horario,duracao_min,status,profissional_id', ordem: 'id' })
     ]);
     const profPorId = new Map(profissionais.map(p => [p.id, p]));
-    const dias = datasEntre(`${mes}-01`, `${mes}-31`).filter(d => d.startsWith(mes));
     const doMes = agendamentos.filter(a => String(a.data).slice(0, 7) === mes && ATIVOS_MES.includes(a.status) && (!filtro || filtro.includes(a.profissional_id)));
     const cache = new Map();
     const dispDe = (prof, data) => {

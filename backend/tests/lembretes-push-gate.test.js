@@ -319,6 +319,88 @@ test('L15 remarcação pelo link leva o push junto: o lembrete passa a sair para
   assert.ok(db.agendamento_push.every(p => p.acesso_id === acesso.id));
 });
 
+// --- Leituras da rodada: por ID e em lotes ------------------------------------
+// Registra as leituras do repositório durante a rodada (getByIdScoped é registrado à parte).
+async function espiarLeituras(f) {
+  const P = SupabaseRepository.prototype;
+  const { list, getByIdScoped } = P;
+  const listas = []; const porId = [];
+  P.list = function (tabela, filtros, opcoes) { listas.push({ tabela, filtros, opcoes: opcoes || {} }); return list.call(this, tabela, filtros, opcoes); };
+  P.getByIdScoped = function (tabela, id) { porId.push({ tabela, id }); return getByIdScoped.call(this, tabela, id); };
+  try { return { r: await f(), listas, porId }; } finally { Object.assign(P, { list, getByIdScoped }); }
+}
+const ap = n => `https://fcm.googleapis.com/fcm/send/lote${n}`;
+const ANTIGA = '2026-11-01T12:00:00.000Z';
+
+test('L16 leituras: acessos e agendamentos só por ID, sem token_hash; horário passado ou distante não é relido', async () => {
+  zerar();
+  const futuro = await horario();
+  const passado = await horario({ data: '2026-11-03' });
+  const distante = await horario({ data: '2026-11-20' });
+  await horario({ hora: '15:00' }); // sem push: não pode entrar em leitura nenhuma
+  let n = 0;
+  for (const h of [passado, futuro, distante]) await assinar(h.acesso, { criadaEm: ANTIGA, endpoint: ap(n++) });
+  const { r, listas, porId } = await espiarLeituras(() => rodar('2026-11-10T20:00:00Z'));
+  assert.deepStrictEqual([r.assinaturas, r.horarios, r.enviados], [3, 1, 1]);
+  const de = t => listas.filter(l => l.tabela === t);
+  assert.deepStrictEqual(de('agendamento_acessos').map(l => l.opcoes.ids), [[passado, futuro, distante].map(h => h.acesso.id)]);
+  assert.deepStrictEqual(de('agendamentos').map(l => l.opcoes.ids), [[passado, futuro, distante].map(h => h.ag.id)]);
+  for (const l of [...de('agendamento_acessos'), ...de('agendamentos')]) {
+    assert.strictEqual(l.filtros.empresa_id, A, 'sempre no escopo da empresa');
+    assert.ok(l.opcoes.campos && !/\*|token_hash/.test(l.opcoes.campos), 'só as colunas usadas');
+  }
+  assert.deepStrictEqual([de('agendamentos')[0].opcoes.inicio, de('agendamentos')[0].opcoes.fim], ['2026-11-10', '2026-11-11']);
+  assert.deepStrictEqual(porId.filter(l => l.tabela === 'agendamentos').map(l => l.id), [futuro.ag.id], 'só o candidato é relido');
+});
+
+// O primeiro envio da rodada cancela o segundo horário, que já tinha passado no pré-filtro.
+async function cancelarDuranteARodada(executor) {
+  zerar();
+  const um = await horario();
+  const dois = await horario({ hora: '12:00' });
+  await assinar(um.acesso, { criadaEm: ANTIGA, endpoint: ap('um') });
+  await assinar(dois.acesso, { criadaEm: ANTIGA, endpoint: ap('dois') });
+  comportamento = () => { db.agendamentos.find(a => a.id === dois.ag.id).status = 'cancelado'; return null; };
+  const r = await executor({ canais: canais(), env, agora: new Date('2026-11-10T20:00:00Z') });
+  return { r, um, dois };
+}
+test('L17 cancelamento entre o pré-filtro e o envio: não envia nem reserva', async () => {
+  const { r, um } = await cancelarDuranteARodada(executar);
+  assert.deepStrictEqual([r.horarios, r.enviados], [1, 1]);
+  assert.deepStrictEqual(enviados.map(e => e.endpoint), [ap('um')]);
+  assert.deepStrictEqual(db.agendamento_lembretes.map(l => l.agendamento_id), [um.ag.id]);
+});
+
+test('L18 bordas: virada do dia no fuso do salão e horizonte de 25 h não perdem horário', async () => {
+  const caso = async (data, hora, agoraIso) => {
+    zerar();
+    const { acesso } = await horario({ data, hora });
+    await assinar(acesso, { criadaEm: ANTIGA });
+    const r = await rodar(agoraIso);
+    return [r.horarios, r.enviados, db.agendamento_lembretes.map(l => l.tipo).join()];
+  };
+  assert.deepStrictEqual(await caso('2026-11-11', '00:10', '2026-11-11T01:30:00Z'), [1, 1, 'h2'], '22:30 local avisa o 00:10 do dia seguinte');
+  assert.deepStrictEqual(await caso('2026-11-10', '23:50', '2026-11-11T01:30:00Z'), [1, 1, 'h2'], 'em UTC já é dia 11, no salão ainda é dia 10');
+  assert.deepStrictEqual(await caso('2026-11-11', '00:05', '2026-11-10T03:10:00Z'), [1, 1, 'd1'], 'd1 logo após a meia-noite');
+  assert.deepStrictEqual(await caso('2026-11-10', '23:30', '2026-11-10T02:30:00Z'), [1, 1, 'd1'], 'exatamente 24 h antes');
+  // 23:30 local do dia 9: 25 h depois é 00:30 do dia 11 (duas datas depois de hoje).
+  assert.deepStrictEqual(await caso('2026-11-11', '00:30', '2026-11-10T02:30:00Z'), [1, 0, ''], 'exatamente 25 h: ainda conta como horário');
+  assert.deepStrictEqual(await caso('2026-11-11', '00:31', '2026-11-10T02:30:00Z'), [0, 0, ''], 'passou de 25 h');
+});
+
+test('L19 mais de 100 push: lotes de até 100 IDs únicos, todos enviados e na ordem das assinaturas', async () => {
+  zerar();
+  const hs = [];
+  for (let i = 0; i < 120; i++) hs.push(await horario());
+  hs.reverse(); // a ordem dos push é a inversa da ordem dos IDs
+  for (const [i, h] of hs.entries()) await assinar(h.acesso, { criadaEm: ANTIGA, endpoint: ap(i) });
+  await assinar(hs[0].acesso, { criadaEm: ANTIGA, endpoint: ap(120) }); // segundo aparelho no mesmo link
+  const { r, listas } = await espiarLeituras(() => rodar('2026-11-10T20:00:00Z'));
+  assert.deepStrictEqual([r.assinaturas, r.horarios, r.enviados, r.truncado], [121, 120, 121, undefined]);
+  for (const t of ['agendamento_acessos', 'agendamentos']) assert.deepStrictEqual(listas.filter(l => l.tabela === t).map(l => l.opcoes.ids.length), [100, 20], t);
+  assert.deepStrictEqual(enviados.map(e => e.endpoint), [ap(0), ap(120), ...hs.slice(1).map((_, i) => ap(i + 1))]);
+});
+
 // --- Controles negativos ----------------------------------------------------
 function moduloMutante(arquivo, trocas) {
   const abs = path.join(__dirname, arquivo);
@@ -339,6 +421,11 @@ test('NC2 controle negativo: sem o limite superior da janela, o d1 ainda sairia 
 test('NC3 controle negativo: sem a regra da assinatura, quem ligou o push com a janela aberta receberia o lembrete (L02/L06 detectam)', () => {
   const mut = moduloMutante('../src/notifications/lembretes.js', [['(criadaEmMs, inicioMs, tipo) => criadaEmMs < inicioMs - JANELAS[tipo].antes', '() => true']]);
   assert.strictEqual(mut.assinaturaValeParaTipo(Date.parse('2026-11-10T16:00:00Z'), INICIO, 'd1'), true);
+});
+test('NC4 controle negativo: sem conferir o status na releitura, o horário cancelado durante a rodada receberia o lembrete (L17 detecta)', async () => {
+  const mut = moduloMutante('../src/notifications/ServicoLembretes.js', [['if (!ag || !ATIVOS.includes(ag.status) || !naJanela(ag)) continue;', 'if (!ag) continue;']]);
+  const { r } = await cancelarDuranteARodada(mut.executar);
+  assert.strictEqual(r.enviados, 2);
 });
 
 (async () => {

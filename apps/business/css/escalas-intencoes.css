@@ -14,6 +14,15 @@
 
 .esc-voltar{min-height:var(--tap-min);padding:0;margin-bottom:4px;}
 .esc-rotulo{margin:8px 0 2px;font-weight:700;color:var(--text-secondary);}
+/* Feriados nacionais (BrasilAPI): só sugestão no "Fechar o salão"; tocar preenche data e motivo. */
+.esc-feriados{margin:4px 0 8px;}
+.esc-feriados.hidden{display:none;}
+.esc-feriados-lista{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0;}
+.esc-feriado{min-height:var(--tap-min);padding:6px 12px;border:1px solid var(--border);border-radius:var(--radius-md);
+  background:var(--md-surface);color:var(--text-primary);font-size:13px;text-align:left;cursor:pointer;}
+.esc-feriado b{font-weight:700;margin-right:4px;}
+.esc-feriado[aria-pressed="true"]{border-color:var(--md-primary);box-shadow:inset 0 0 0 1px var(--md-primary);}
+.esc-feriado:focus-visible{outline:2px solid var(--md-primary);outline-offset:2px;}
 .esc-modal-acoes{display:flex;gap:8px;margin-top:12px;}
 .esc-modal-acoes .btn{flex:1;min-height:48px;}
 

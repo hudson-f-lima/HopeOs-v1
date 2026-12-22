@@ -142,6 +142,16 @@ Campos de autoria (`created_by`, `updated_by`, `cancelled_by`, `actor_id`, `inte
 | `POST /api/onboarding/servicos` | `empresa:configurar` | `{ itens: [{ nome, categoria, valorCentavos, duracaoMin, comissaoPct }] }` (até 50); nome repetido é ignorado |
 | `POST /api/onboarding/formas` | `empresa:configurar` | `{ itens: [{ code, label, taxaPct, diasRecebimento }] }`; código repetido é ignorado |
 
+## Consultas públicas do Brasil (BrasilAPI; ViaCep reserva do CEP)
+Só o backend chama o fornecedor (o CSP da PWA não libera outro host). Sai do servidor apenas o CEP, o CNPJ ou o ano; o valor vai na query (o log de acesso guarda só o caminho) e nunca volta em mensagem de erro. Nada é gravado: a tela preenche e a pessoa salva. Cache em memória (CEP 30 dias, CNPJ 7 dias, feriados 30 dias), timeout de 4 s e `CONSULTAS_BRASIL_ENABLED=false` desliga tudo.
+| Rota | Ação RBAC | Resposta |
+|---|---|---|
+| `GET /api/consultas/cep?cep=01001000` | `empresa:configurar` | `{ cep, logradouro, bairro, cidade, uf, fonte: brasilapi\|viacep }` |
+| `GET /api/consultas/cnpj?cnpj=11222333000181` | `empresa:configurar` | `{ cnpj, razaoSocial, nomeFantasia, situacao, endereco: { cep, logradouro, bairro, cidade, uf } }`; sem sócios (QSA), e-mail, telefone ou capital |
+| `GET /api/consultas/feriados?ano=2027` | `escala:ver` | `{ ano, abrangencia: 'nacional', feriados: [{ data, nome, tipo }] }`; ano aceito: anterior até +2 (fuso `APP_TIMEZONE`). Só sugestão no "Fechar o salão": municipais e estaduais não vêm |
+
+Erros: 422 `CEP_INVALIDO` / `CNPJ_INVALIDO` (dígito verificador) / `ANO_INVALIDO` (sem ida ao fornecedor); 404 `CEP_NAO_ENCONTRADO` / `CNPJ_NAO_ENCONTRADO`; 503 `CONSULTA_INDISPONIVEL` (fornecedor fora, timeout ou resposta inválida; não entra no cache) e `CONSULTA_DESLIGADA`. Gate: `consultas-brasil-gate` (11 casos); E2E `consultas-brasil-onboarding` e `consultas-brasil-escala`.
+
 ## Onda B (D-009, migration 008)
 | Rota | Ação RBAC | Uso |
 |---|---|---|

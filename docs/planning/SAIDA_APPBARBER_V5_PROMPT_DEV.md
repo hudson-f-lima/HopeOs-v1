@@ -70,8 +70,8 @@ Capturar os exits esperados dos dois diagnósticos separadamente: bloqueio conhe
 ## Próximas fatias, ainda não implantadas
 - **045 / D-140:** formalizar a decisão canônica e sua autorização específica de DDL; não renumerar ou reescrever 038–044. D-140 não existia no snapshot auditado. A nova decisão deve esclarecer tip_reversal frente à proposta anterior de tip_exempt negativo e impedir períodos sobrepostos sob concorrência, não somente duplicatas exatas.
 - **M16:** pagamentos e estornos atômicos, assinatura no ledger, abertura `legado − ledger`, quatro leitores em paridade obrigatória, encerramento do POST legado e UI por intenção. Não liberar operação financeira antes do corte reconciliado.
-- **046:** unidade alocadora versus pagadora para Geral, conta bancária por empresa/unidade e recorrência financeira sem alterar a série de agendamentos existente.
-- **047:** snapshot de pacote, passivo, consumo e dívida coerente com a fonte global de fiado; decisões de expiração/equivalência permanecem nos portões definidos pelo Owner.
+- **049:** unidade alocadora versus pagadora para Geral, conta bancária por empresa/unidade e recorrência financeira sem alterar a série de agendamentos existente.
+- **048:** snapshot de pacote, passivo, consumo e dívida coerente com a fonte global de fiado; decisões de expiração/equivalência permanecem nos portões definidos pelo Owner.
 - **E4:** exige o escopo operacional expressamente autorizado, backup/restauração e Red Team. Não executar corte nem reativar Scheduler por este prompt. Autorizações já existentes devem ser aproveitadas sem pedir confirmação repetida.
 
 ## Entrega
