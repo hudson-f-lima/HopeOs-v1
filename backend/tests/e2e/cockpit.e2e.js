@@ -91,7 +91,10 @@ async function conferirCapacidade(pagina) {
   await alto.locator('summary').press('Enter');
   const detalhe = alto.locator('.ck-dia-detalhe');
   confere('Enter abre o detalhe e mantém o foco', await detalhe.isVisible() && await alto.locator('summary').evaluate(s => s === document.activeElement));
-  confere('alvo de toque dos dias tem pelo menos 44 px', (await alto.locator('summary').boundingBox()).height >= 44);
+  // Em posição fracionária o navegador devolve 43,99997 para um alvo de 44 px exatos (base − topo em float32).
+  // A folga cobre só esse arredondamento: 43,9 continua reprovando.
+  const alturaDia = (await alto.locator('summary').boundingBox()).height;
+  confere('alvo de toque dos dias tem pelo menos 44 px', alturaDia >= 44 - 0.01, String(alturaDia));
   confere('detalhe mostra minutos de serviço, escala e diagnósticos', /360 min em serviços para 240 min disponíveis/.test(await detalhe.innerText())
     && /Fora da escala\s+120 min/.test(await detalhe.innerText()) && /Sobreposição de serviços\s+120 min/.test(await detalhe.innerText()));
   confere('dia cuja próxima escala está fechada fica sem atalho', (await alto.locator('.ck-dia-agenda').count()) === 0);
