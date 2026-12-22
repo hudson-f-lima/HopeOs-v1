@@ -219,4 +219,136 @@ const routesSrc = fs.readFileSync('src/routes/index.js', 'utf8');
   "/insights/rebooking/:clienteId"
 ].forEach(route => assert(routesSrc.includes(route), `Rota ausente: ${route}`));
 
-console.log('\nOK Insights Gate - 58/58 + 15 insights = 73/73 verdes\n');
+
+// ========== Leituras enxutas: margem, caixa e retorno ==========
+
+async function leiturasEnxutas() {
+  const path = require('path');
+  const { InsightsService } = require('../src/services/InsightsService');
+  const { RetentionService } = require('../src/services/RetentionService');
+
+  const servico = (id, comando_id, servico_id, profissional_id, valor, comissao, receita, n) => ({
+    id, comando_id, tipo: 'servico', servico_id, produto_id: null, profissional_id, descricao: 'Nome ' + servico_id, quantidade: 1,
+    valor_liquido_centavos: valor, total_venda_centavos: valor, total_custo_centavos: 0, lucro_bruto_centavos: valor,
+    comissao_centavos: comissao, receita_empresa_centavos: receita, taxa_item_centavos: valor - comissao - receita, created_at: `2026-11-0${n}T12:00:00Z`
+  });
+  // Dados fictícios. antiga = venda de setembro estornada em novembro; aberta e estornada = fora do ticket.
+  const massa = {
+    clientes: [{ id: 'cli', nome: 'Cliente Teste' }],
+    formas_pagamento: [{ code: 'pix', label: 'Pix', dias_recebimento: 0 }, { code: 'credito', label: 'Crédito', dias_recebimento: 30 }],
+    comandos: [
+      { id: 'antiga', cliente_id: 'cli', data: '2026-09-10', hora: '09:15:00', status: 'fechado', itens_liquidos_centavos: 8000 },
+      { id: 'c1', cliente_id: 'cli', data: '2026-11-02', hora: '16:30:00', status: 'fechado', itens_liquidos_centavos: 16000 },
+      { id: 'c2', cliente_id: 'cli', data: '2026-11-08', hora: null, created_at: '2026-11-08T19:30:00Z', status: 'fechado', itens_liquidos_centavos: 7000 },
+      { id: 'c3', cliente_id: 'outro', data: '2026-11-08', hora: '11:00:00', status: 'fechado', itens_liquidos_centavos: 5000 },
+      { id: 'aberta', cliente_id: 'outro', data: '2026-11-09', hora: '12:00:00', status: 'aberto', itens_liquidos_centavos: 99000 }
+    ].map(c => ({ total_recebido_centavos: c.itens_liquidos_centavos, snapshot: { request: { raw: {} } }, ...c })),
+    comando_itens: [
+      servico('i0', 'antiga', 'corte', 'p1', 8000, 3000, 4800, 1),
+      servico('i1', 'c1', 'corte', 'p1', 10000, 4000, 5700, 2),
+      { ...servico('i2', 'c1', null, 'p1', 6000, 600, 3300, 3), tipo: 'produto', produto_id: 'pomada', descricao: 'Pomada', quantidade: 2, total_venda_centavos: 6500, total_custo_centavos: 2000, lucro_bruto_centavos: 4000 },
+      servico('i3', 'c2', 'corte', 'p2', 7000, 2800, 4100, 4),
+      servico('i4', 'c3', 'barba', 'p2', 5000, 2000, 2900, 5)
+    ],
+    comando_gorjetas: [
+      { id: 'g0', comando_id: 'antiga', profissional_id: 'p1', valor_bruto_centavos: 1000, valor_liquido_centavos: 950 },
+      { id: 'g1', comando_id: 'c1', profissional_id: 'p1', valor_bruto_centavos: 2000, valor_liquido_centavos: 1900 }
+    ],
+    comando_pagamentos: [
+      { id: 'p0', comando_id: 'antiga', forma_code: 'pix', valor_centavos: 9000, taxa_total_centavos: 50 },
+      { id: 'p1', comando_id: 'c1', forma_code: 'credito', valor_centavos: 18000, taxa_total_centavos: 700 },
+      { id: 'p2', comando_id: 'c2', forma_code: 'pix', valor_centavos: 7000, taxa_total_centavos: 100 },
+      { id: 'p3', comando_id: 'c3', forma_code: 'pix', valor_centavos: 5000, taxa_total_centavos: 100 }
+    ],
+    comanda_estornos: [
+      { id: 'e0', comando_id: 'antiga', tipo: 'total', data: '2026-11-08', itens_centavos: 8000, reembolso_centavos: 9000 },
+      { id: 'e1', comando_id: 'c1', tipo: 'parcial', data: '2026-11-09', itens_centavos: 3000, reembolso_centavos: 3000 },
+      { id: 'e2', comando_id: 'c3', tipo: 'total', data: '2026-11-08', itens_centavos: 5000, reembolso_centavos: 5000 }
+    ],
+    comanda_estorno_itens: [
+      { id: 'ei0', estorno_id: 'e0', comando_id: 'antiga', comando_item_id: 'i0', quantidade: 1, valor_liquido_centavos: 8000, comissao_centavos: 3000, receita_empresa_centavos: 5000, custo_centavos: 0 },
+      { id: 'ei1', estorno_id: 'e1', comando_id: 'c1', comando_item_id: 'i2', quantidade: 1, valor_liquido_centavos: 3000, comissao_centavos: 300, receita_empresa_centavos: 2700, custo_centavos: 1000 },
+      { id: 'ei2', estorno_id: 'e2', comando_id: 'c3', comando_item_id: 'i4', quantidade: 1, valor_liquido_centavos: 5000, comissao_centavos: 2000, receita_empresa_centavos: 3000, custo_centavos: 0 }
+    ],
+    comanda_estorno_pagamentos: [
+      { id: 'ep0', estorno_id: 'e0', comando_id: 'antiga', forma_code: 'pix', valor_centavos: 9000 },
+      { id: 'ep1', estorno_id: 'e1', comando_id: 'c1', forma_code: 'credito', valor_centavos: 3000 },
+      { id: 'ep2', estorno_id: 'e2', comando_id: 'c3', forma_code: 'pix', valor_centavos: 5000 }
+    ],
+    comanda_estorno_gorjetas: [{ id: 'eg0', estorno_id: 'e0', comando_id: 'antiga', profissional_id: 'p1', valor_bruto_centavos: 1000, valor_liquido_centavos: 950 }]
+  };
+
+  const consultar = async projeta => {
+    const leituras = [];
+    const repo = {
+      empresaId: 'empresa',
+      list: async (tabela, filtro, { campos = '*', ordem } = {}) => {
+        assert.strictEqual(filtro.empresa_id, 'empresa', `${tabela}: leitura sem empresa`);
+        leituras.push({ tabela, campos, ordem });
+        const linhas = massa[tabela];
+        assert(linhas, `Leitura inesperada: ${tabela}`);
+        if (!projeta || campos === '*') return linhas.map(l => ({ ...l }));
+        return linhas.map(l => Object.fromEntries(campos.split(',').filter(c => c in l).map(c => [c, l[c]])));
+      }
+    };
+    const insights = Object.create(InsightsService.prototype);
+    insights.repo = repo;
+    insights.loadMetricasPeriodo = async () => null; // já lê por colunas; coberto pelo gate do M13
+    const retencao = Object.create(RetentionService.prototype);
+    retencao.repo = repo;
+    const margem = await insights.loadMarginInsights('2026-11-01', '2026-11-30');
+    const caixa = await insights.loadCashflowInsights(30, '2026-11-08');
+    const retorno = await retencao.loadRebookingSuggestion('cli', null, '2026-11-10');
+    const retornoServico = await retencao.loadRebookingSuggestion('cli', 'barba', '2026-11-10');
+    return { leituras, resultado: { margem, caixa, retorno, retornoServico } };
+  };
+
+  const completo = await consultar(false);
+  const projetado = await consultar(true);
+
+  console.log('OK leituras enxutas: sem * nem snapshot, com ordem');
+  assert.strictEqual(projetado.leituras.length, 8 + 5 + 3 + 3);
+  for (const { tabela, campos, ordem } of projetado.leituras) {
+    assert(!campos.includes('*') && !campos.includes('snapshot'), `${tabela}: leitura larga (${campos})`);
+    // formas_pagamento tem PK (empresa_id, code): cadastro pequeno, sem id para ordenar.
+    if (tabela !== 'formas_pagamento') assert.strictEqual([].concat(ordem).at(-1), 'id', `${tabela}: paginação sem ordem total`);
+  }
+
+  console.log('OK leituras enxutas: resultado igual ao das linhas completas');
+  assert.deepStrictEqual(projetado.resultado, completo.resultado);
+  // A massa exercita os caminhos: sem isto, a igualdade poderia comparar vazios.
+  const { margem, caixa, retorno } = completo.resultado;
+  assert.deepStrictEqual(margem.porServico.map(s => [s.servicoId, s.producaoCentavos, s.comissaoCentavos, s.receitaEmpresaCentavos, s.n]),
+    [['corte', 9000, 3800, 4800, 2], ['barba', 0, 0, -100, 1]]);
+  assert.deepStrictEqual(margem.porProduto.map(p => [p.vendaCentavos, p.custoCentavos, p.lucroBrutoCentavos]), [[3500, 1000, 2000]]);
+  assert.strictEqual(margem.porProfissional.find(p => p.profissionalId === 'p1').gorjetaLiquidaCentavos, 950);
+  assert.strictEqual(margem.ticketMedioCentavos, 10000, '(16000 - 3000 + 7000) / 2: fora a aberta, a estornada e o estorno da venda antiga');
+  assert.deepStrictEqual(margem.estornos, { quantidade: 3, reembolsoCentavos: 17000 });
+  assert.strictEqual(caixa.acumulado7dCentavos, 7000 - 100 + 5000 - 100 - 9000 - 5000);
+  assert.strictEqual(caixa.acumulado30dCentavos, caixa.acumulado7dCentavos + 18000 - 700);
+  assert.deepStrictEqual([retorno.base, retorno.horaSugerida], ['cliente', '16:30'], 'hora da c1 e created_at da c2 no fuso da empresa');
+
+  console.log('OK leituras enxutas: toda coluna pedida existe nas migrations');
+  // O PostgREST recusa coluna inexistente; o banco em memória não percebe.
+  const dir = path.join(__dirname, '../../supabase/migrations');
+  const sql = fs.readdirSync(dir).filter(f => f.endsWith('.sql')).sort()
+    .map(f => fs.readFileSync(path.join(dir, f), 'utf8')).join('\n').replace(/--.*$/gm, '');
+  const colunasDe = tabela => {
+    const criacao = new RegExp(`create table (?:if not exists )?(?:public\\.)?${tabela}\\s*\\(([\\s\\S]*?)\\n\\);`, 'i').exec(sql);
+    assert(criacao, `create table ausente: ${tabela}`);
+    const colunas = new Set([...criacao[1].matchAll(/^ {2}([a-z_]+) /gm)].map(m => m[1]));
+    for (const [, corpo] of sql.matchAll(new RegExp(`alter table (?:only )?(?:public\\.)?${tabela}\\s([^;]*);`, 'gi'))) {
+      for (const [, coluna] of corpo.matchAll(/add column (?:if not exists )?([a-z_]+)/gi)) colunas.add(coluna);
+    }
+    return colunas;
+  };
+  assert(!colunasDe('comandos').has('horario') && !colunasDe('formas_pagamento').has('id'), 'o leitor de colunas distingue as ausentes');
+  for (const { tabela, campos, ordem } of projetado.leituras) {
+    const existentes = colunasDe(tabela);
+    for (const coluna of campos.split(',').concat(ordem || [])) assert(existentes.has(coluna), `${tabela}.${coluna} não existe nas migrations`);
+  }
+}
+
+leiturasEnxutas().then(() => {
+  console.log('\nOK Insights Gate - 58/58 + 15 insights + 3 leituras = 76/76 verdes\n');
+}).catch(err => { console.error(err); process.exitCode = 1; });
