@@ -15,7 +15,7 @@ Resultado de negócio: operar 30 dias corridos somente no HopeOs, com App Barber
 | Frente | Fato na base | Consequência |
 |---|---|---|
 | Código | #192–#198 e #200 integrados; #199 aberto em draft no snapshot auditado, com CI verde | Aprovação externa do #199 não implica integração na main |
-| Banco publicado | Lock 001–035 e 037–044; 045–047 ausentes | Nenhum fluxo pode depender desses objetos antes da promoção específica |
+| Banco publicado | Lock 001–035 e 037–044; 045, 048 e 049 ausentes | Nenhum fluxo pode depender desses objetos antes da promoção específica |
 | D-137 | Registro canônico determina ledger único; gate padrão comprova divergência conhecida | CI verde padrão não certifica paridade alvo |
 | Leituras M16 | Relatórios/ganhosLinhas usam legado; metas/alertas usam ledger | Converter leitores e validar igualdade antes da liberação operacional |
 | Infra | Homologação SP documentada, Scheduler pausado, doctor desconhecido | E4 segue condicionado a evidência e autorização operacionais |
@@ -67,7 +67,7 @@ Critérios de aceite:
 | PR 2 | Contrato M16 payout, reversão, abertura e lotes | 045/D-140 futura | Lock/up/down/gates e concorrência real PG16; verificação da aplicação no PG17 remoto |
 | PRs 3–5 | Serviço/rotas, assinatura, abertura, leitores únicos, estorno de gorjeta e 410 legado | Zero após 045 | Igualdade obrigatória dos quatro leitores e validação de idempotência/escopo |
 | PR 6 | Tela Pagar a equipe | Zero | Até 3 toques individual e 4 equipe; um sábado paralelo com zero centavos de diferença |
-| PRs 7–9 | Contas a Pagar e recorrência financeira | 046 futura | Último dia útil em 12 meses; sete recorrentes sem redigitação |
+| PRs 7–9 | Contas a Pagar e recorrência financeira | 049 futura | Último dia útil em 12 meses; sete recorrentes sem redigitação |
 | PRs 10–12 | Pacotes, venda/dívida, consumo e aberturas | 048 futura | Inventário 1:1, motivo Conrado, comissão correta, nenhuma visita coberta como Dinheiro |
 | PR 13 | DRE competência/caixa, ponte e drill-down | Zero após dependências | Mês completo de AP e 100% de concordância com conferência manual |
 | Cutover | App Barber em leitura, HopeOs como operação única | Zero | 30 dias contínuos, quatro sábados de diferença zero, assinantes sem dupla cobrança |
@@ -111,7 +111,7 @@ Motor puro lê os fatos autorizados por empresa/unidade; competência e caixa la
 |---|---|---|
 | Antes da 045 | Tip reversal e períodos sobrepostos | Formalizar tipo novo, referência e trava de intervalo em D-140; provar concorrência |
 | Antes de ativar pagamento | Quatro leitores, aberturas e assinatura | Fazer paridade obrigatória e impedir liberação por gate diagnóstico |
-| Antes da 046 | Geral admite unidade NULL, mas cash_flow_ledger exige unidade | Distinguir unidade de alocação/custo de unidade/conta pagadora; refletir em contrato da 046 |
+| Antes da 049 | Geral admite unidade NULL, mas cash_flow_ledger exige unidade | Distinguir unidade de alocação/custo de unidade/conta pagadora; refletir em contrato da 049 |
 | Antes do PR 7 | Conta bancária por filial ou rede | Decisão explícita do Owner, sem default inferido |
 | Antes do PR 11 | Pacote vencido e equivalência | Owner define destino de sessões e se equivalência entra em P0/P1 |
 | Antes de dívida de pacote | debt_ledger é bucket; fiado atual vem de clientes.debt_balance_cents por empresa | Provar atualização atômica/reconciliação ou migrar leitores para fonte única |

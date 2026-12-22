@@ -1,6 +1,6 @@
 # SPEC — Saída App Barber v5: contratos e preparação sem migration
 
-Estado: **SPEC de implementação; 045 preparada em PR draft sob D-140, sem aplicação remota; 046–047 DRAFT ONLY.** Base auditada: `origin/main@6efb412c473f0694f5de1a1f00321f51d8aea7bb`. As escolhas operacionais do blueprint são preservadas; formalização documental não reabre escolhas do Owner.
+Estado: **SPEC de implementação; 045 preparada em PR draft sob D-140, sem aplicação remota; 048 (Pacotes) e 049 (Contas a Pagar) DRAFT ONLY.** Base auditada: `origin/main@6efb412c473f0694f5de1a1f00321f51d8aea7bb`. As escolhas operacionais do blueprint são preservadas; formalização documental não reabre escolhas do Owner.
 
 ## 1. Estado e autoridade
 
@@ -99,7 +99,7 @@ A implantação de rotas em PR anterior ao backfill não significa liberação p
 
 Não confirmar pagamento offline nem enviar fila financeira automaticamente depois de reconectar. Drawer mostra composição oficial, valor revisado e saldo. Após venda, estorno ou retorno à aba, revalidar; leitura em cache nunca autoriza escrita.
 
-## 5. M29 — Contas a Pagar (046 futura)
+## 5. M29 — Contas a Pagar (049 futura; era 046 até 22/12/2026, número que passou ao checkout pela D-141)
 
 Dados globais por empresa: grupos/categorias e fornecedores. Dados operacionais por unidade: contas, séries e baixas. `contas_pagar.unidade_id = NULL` significa **alocação Geral**, não autorização irrestrita e não unidade inexistente.
 
@@ -135,7 +135,7 @@ Excluir do resultado vales A2, recebimento de carteira e venda de pacote ainda n
 | 045 | lock/up/down novos, rollback com guarda de dados, RLS/FKs, PG16 no runner oficial; compatibilidade real PG17 antes de promoção remota | hash ou histórico publicado alterado; rollback destrutivo |
 | Concorrência M16 | duas sessões independentes para mesmo lote; períodos cruzados; individual × equipe; replay após commit; falha entre payout/caixa; duas reversões | mais de um efeito lógico ou saldo indevidamente negativo |
 | Paridade D-137 | quatro leitores, assinatura, gorjeta/estorno, saldo de abertura, múltiplas unidades e inativo com saldo | qualquer diferença em centavos, inclusive quando CI diagnóstico passa |
-| 046 | 12 meses do último dia útil, feriado e mudança de ano; 7 recorrentes; Geral pago por origem autorizada; desconto/juros/estorno; duplicidade de fornecedor e baixa | caixa sem vínculo 1:1, A2 como despesa ou `a_confirmar` incluído em fechado |
+| 049 | 12 meses do último dia útil, feriado e mudança de ano; 7 recorrentes; Geral pago por origem autorizada; desconto/juros/estorno; duplicidade de fornecedor e baixa | caixa sem vínculo 1:1, A2 como despesa ou `a_confirmar` incluído em fechado |
 | 048 | inventário 1:1, sinal/dívida, última sessão concorrente, consumo/estorno, trava de preço e nenhuma sessão em Dinheiro | receita antecipada, dupla comissão ou saldo de sessões negativo |
 | DRE | mês completo, origem por célula, ponte competência/caixa, exportação idêntica e Geral sem duplicação | diferença da conferência manual |
 | E4 | restore-check do backup real, eliminação do aberto, hash da cópia SP, Red Team IAM/rota/CORS, doctor e smoke --pwa, uma rodada sem lembrete duplo | Scheduler e Render ativos simultaneamente sem prova de unicidade |
@@ -145,4 +145,4 @@ Concurrency gates devem conferir linhas persistidas, relações e totais, não s
 
 ## 9. Limites desta SPEC
 
-Não há autorização operacional implícita para aplicar 045–047, executar abertura de saldo, pagar equipe, alterar agendador, DNS, bucket ou apiBase. O início autorizado sem migration entrega preparação executável; E4 e DDL seguem seus atos concretos de liberação. M06, mensageria comercial, novos gateways, bônus e Opção C permanecem fora desta fatia. O corte não ganha status pronto até os gates do ambiente correspondente serem comprovados.
+Não há autorização operacional implícita para aplicar 045, 048 ou 049, executar abertura de saldo, pagar equipe, alterar agendador, DNS, bucket ou apiBase. O início autorizado sem migration entrega preparação executável; E4 e DDL seguem seus atos concretos de liberação. M06, mensageria comercial, novos gateways, bônus e Opção C permanecem fora desta fatia. O corte não ganha status pronto até os gates do ambiente correspondente serem comprovados.
