@@ -848,6 +848,111 @@ test('D43 dia inteiro: troca atômica, volta ao padrão, nada-mudou sem evento, 
   } finally { SupabaseRepository.prototype.substituirDiasDisponibilidade = substituir; }
 });
 
+// ---------- leituras com período: a agenda histórica não é lida para conferir uma mudança ----------
+async function espiarLeituras(fn) {
+  const { SupabaseRepository } = require('../src/repositories/SupabaseRepository');
+  const original = SupabaseRepository.prototype.list;
+  const leituras = [];
+  SupabaseRepository.prototype.list = async function (tabela, filtros, opcoes = {}) {
+    const linhas = await original.call(this, tabela, filtros, opcoes);
+    leituras.push({ tabela, opcoes, linhas });
+    return linhas;
+  };
+  try { await fn(leituras); } finally { SupabaseRepository.prototype.list = original; }
+}
+const semIntegral = leituras => {
+  const agenda = leituras.filter(l => l.tabela === 'agendamentos');
+  assert.ok(agenda.length, 'a rota leu a agenda');
+  for (const l of agenda) assert.ok(l.opcoes.inicio && l.opcoes.campos && l.opcoes.ordem === 'id', `leitura integral de agendamentos: ${JSON.stringify(l.opcoes)}`);
+  return agenda;
+};
+
+test('D44 afetados: agenda lida só no período, clientes só por id (lotes de 100); lista e ordem preservadas', async () => {
+  clock.definirRelogio(() => new Date('2036-03-12T15:00:00Z')); // quarta 12/03/2036, 12:00 em SP
+  const antes = { ag: db.agendamentos, cli: db.clientes, exc: JSON.stringify(db.disponibilidade_excecoes) };
+  try {
+    const id = (pref, n) => `${pref}0000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    const ag = (n, data, horario, extra = {}) => ({ id: id('e', n), empresa_id: E, profissional_id: P.a, servico_id: S60, cliente_id: id('9', n), data, horario, duracao_min: 60, status: 'agendado', ...extra });
+    const [ONTEM, HOJE, Q13, S14] = ['2036-03-11', '2036-03-12', '2036-03-13', '2036-03-14'];
+    db.agendamentos = [
+      ag(7, S14, '09:00:00'), ag(5, Q13, '10:00:00'), ag(4, Q13, '10:00:00'), ag(3, Q13, '09:00:00', { cliente_id: null }), ag(2, HOJE, '16:00:00'),
+      ag(1, ONTEM, '10:00:00'), ag(6, Q13, '11:00:00', { status: 'cancelado' }), ag(8, '2036-03-18', '10:00:00'), ag(9, Q13, '10:00:00', { profissional_id: P.c }),
+      ag(10, Q13, '10:00:00', { empresa_id: 'ffffffff-0000-4000-8000-000000000001' })
+    ];
+    db.clientes = Array.from({ length: 10 }, (_, i) => ({ id: id('9', i + 1), empresa_id: E, nome: `Cliente ${i + 1}`, telefone: '000' }));
+    const ausencia = (dataInicio, dataFim) => excecao({ profissionalId: P.a, tipo: 'ausencia', dataInicio, dataFim });
+
+    // `de` = hoje, `ate` = sexta: o de ontem, o cancelado, o de terça, o da Carla e o de outra empresa ficam fora.
+    await espiarLeituras(async leituras => {
+      const r = await ausencia(HOJE, S14);
+      assert.deepStrictEqual([r.status, code(r)], [409, 'CONFLITOS_PENDENTES'], JSON.stringify(r.data));
+      assert.deepStrictEqual(r.data.error.details.afetados, [
+        [2, HOJE, '16:00', 'Cliente 2'], [3, Q13, '09:00', null], [4, Q13, '10:00', 'Cliente 4'], [5, Q13, '10:00', 'Cliente 5'], [7, S14, '09:00', 'Cliente 7']
+      ].map(([n, data, horario, cliente]) => ({ agendamentoId: id('e', n), data, horario, profissional: 'Ana', cliente, status: 'agendado' })));
+      const [agenda] = semIntegral(leituras);
+      assert.deepStrictEqual([agenda.opcoes.inicio, agenda.opcoes.fim], [HOJE, S14]);
+      assert.ok(!agenda.linhas.some(a => a.data === ONTEM), 'passado nem é lido');
+      const clientes = leituras.filter(l => l.tabela === 'clientes');
+      assert.deepStrictEqual(clientes.map(l => [l.opcoes.ids, l.opcoes.campos]), [[[2, 4, 5, 7].map(n => id('9', n)), 'id,nome']], 'só os clientes afetados');
+    });
+
+    // Sem `de`/`ate` (escala semanal): começa hoje, sem fim, e o passado continua fora.
+    await espiarLeituras(async leituras => {
+      const r = await request('PUT', `/api/disponibilidade/profissionais/${P.a}/semanal`, { body: { periodos: [] } });
+      assert.deepStrictEqual([r.status, code(r)], [409, 'CONFLITOS_PENDENTES'], JSON.stringify(r.data));
+      assert.deepStrictEqual(r.data.error.details.afetados.map(a => a.agendamentoId), [2, 3, 4, 5, 7, 8].map(n => id('e', n)));
+      const [agenda] = semIntegral(leituras);
+      assert.deepStrictEqual([agenda.opcoes.inicio, agenda.opcoes.fim], [HOJE, undefined]);
+    });
+
+    // 201 afetados: três lotes de clientes, nenhum acima de 100, todos os nomes preenchidos.
+    db.agendamentos = Array.from({ length: 201 }, (_, i) => ag(1000 + i, Q13, '10:00:00'));
+    db.clientes = db.agendamentos.map(a => ({ id: a.cliente_id, empresa_id: E, nome: `N ${a.id}` }));
+    await espiarLeituras(async leituras => {
+      const r = await ausencia(Q13, Q13);
+      assert.ok(r.data.error.details.afetados.length === 201 && r.data.error.details.afetados.every(a => a.cliente === `N ${a.agendamentoId}`));
+      assert.deepStrictEqual(leituras.filter(l => l.tabela === 'clientes').map(l => l.opcoes.ids.length).sort((a, b) => b - a), [100, 100, 1]);
+    });
+    assert.strictEqual(JSON.stringify(db.disponibilidade_excecoes), antes.exc, 'nada gravado sem decisão');
+
+    // Nenhum afetado: grava, e clientes não é lido (nem na conferência depois da gravação).
+    db.agendamentos = [ag(1, ONTEM, '10:00:00')];
+    await espiarLeituras(async leituras => {
+      const r = await ausencia(Q13, Q13);
+      assert.strictEqual(r.status, 201, JSON.stringify(r.data));
+      assert.strictEqual(semIntegral(leituras).length, 2, 'antes e depois da gravação');
+      assert.strictEqual(leituras.filter(l => l.tabela === 'clientes').length, 0);
+    });
+  } finally {
+    db.agendamentos = antes.ag; db.clientes = antes.cli; db.disponibilidade_excecoes = JSON.parse(antes.exc);
+    clock.definirRelogio();
+  }
+});
+
+test('D45 calendário do mês: agenda lida do dia 1 ao último dia real (fevereiro, bissexto, 30 e 31 dias)', async () => {
+  const antes = db.agendamentos;
+  try {
+    // Ano 0000 não existe no Postgres: recusa aqui, sem virar 500 na leitura.
+    assert.strictEqual((await request('GET', '/api/disponibilidade/mes?mes=0000-05')).status, 422);
+    const ag = (data, status = 'agendado') => ({ id: require('crypto').randomUUID(), empresa_id: E, profissional_id: P.a, servico_id: S60, cliente_id: null, data, horario: '03:00:00', duracao_min: 60, status });
+    for (const [mes, fim, vizinhos] of [
+      ['2026-02', '2026-02-28', ['2026-01-31', '2026-03-01']], ['2028-02', '2028-02-29', ['2028-01-31', '2028-03-01']],
+      ['2026-04', '2026-04-30', ['2026-03-31', '2026-05-01']], ['2026-12', '2026-12-31', ['2026-11-30', '2027-01-01']]
+    ]) {
+      db.agendamentos = [ag(`${mes}-01`), ag(fim), ag(fim, 'cancelado'), ...vizinhos.map(d => ag(d))];
+      await espiarLeituras(async leituras => {
+        const r = await request('GET', `/api/disponibilidade/mes?mes=${mes}`);
+        assert.strictEqual(r.status, 200, JSON.stringify(r.data));
+        const agenda = semIntegral(leituras);
+        assert.deepStrictEqual(agenda.map(l => [l.opcoes.inicio, l.opcoes.fim]), [[`${mes}-01`, fim]]);
+        const { dias } = r.data.data;
+        assert.strictEqual(dias[dias.length - 1].data, fim);
+        assert.deepStrictEqual(dias.filter(d => d.agendamentos).map(d => [d.data, d.agendamentos, d.conflitos]), [[`${mes}-01`, 1, 1], [fim, 1, 1]], 'primeiro e último dia contam; vizinhos e cancelado não');
+      });
+    }
+  } finally { db.agendamentos = antes; }
+});
+
 (async () => {
   const server = http.createServer(app);
   await new Promise(r => server.listen(0, '127.0.0.1', r));

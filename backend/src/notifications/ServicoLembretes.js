@@ -4,19 +4,39 @@
 // outra rodada) param. Prefere-se perder um lembrete a mandar dois.
 const { SupabaseRepository } = require('../repositories/SupabaseRepository');
 const { instanteLocal } = require('../services/AcessoAgendamento');
+const { agoraNoFuso } = require('../engines/SlotEngine');
+const { mapLimit } = require('../utils/mapLimit');
 const { tiposNaJanela, assinaturaValeParaTipo, montarMensagem } = require('./lembretes');
 
 const ATIVOS = ['agendado', 'confirmado'];
 const MAX_ENVIOS_POR_RODADA = 200;
 const HORIZONTE_MS = 25 * 3600e3;
+const IDS_POR_LEITURA = 100; // cabe na URL do PostgREST
 
 const ehDuplicada = err => Boolean(err && (err.code === '23505' || /duplicate key|unique/i.test(String(err.message || ''))));
 const hhmm = h => String(h || '').slice(0, 5);
+
+// Leitura por ID em lotes, sempre no escopo da empresa do repositório.
+async function listarPorIds(repo, tabela, ids, opcoes) {
+  const unicos = [...new Set(ids)];
+  const lotes = [];
+  for (let i = 0; i < unicos.length; i += IDS_POR_LEITURA) lotes.push(unicos.slice(i, i + IDS_POR_LEITURA));
+  return (await mapLimit(lotes, 4, lote => repo.list(tabela, { empresa_id: repo.empresaId }, { ...opcoes, ids: lote, ordem: 'id' }))).flat();
+}
 
 async function executar({ canais, env, agora = new Date(), repoGlobal = new SupabaseRepository(null), log = () => {} }) {
   const r = { assinaturas: 0, horarios: 0, enviados: 0, falhas: 0, revogadas: 0, ignorados: 0 };
   if (!canais.push.ativo()) return { ...r, desligado: true };
   const agoraMs = agora.getTime();
+  const naJanela = ag => {
+    const inicio = instanteLocal(ag.data, hhmm(ag.horario), env.APP_TIMEZONE).getTime();
+    return !(inicio - agoraMs > HORIZONTE_MS || inicio <= agoraMs);
+  };
+  // Datas locais que o horizonte toca: perto da meia-noite, 25 h chegam a duas datas depois de hoje.
+  const datas = {
+    inicio: agoraNoFuso(env.APP_TIMEZONE, agora).data,
+    fim: agoraNoFuso(env.APP_TIMEZONE, new Date(agoraMs + HORIZONTE_MS)).data
+  };
   const subs = (await repoGlobal.list('agendamento_push', {})).filter(s => !s.revogado_em);
   r.assinaturas = subs.length;
   const porEmpresa = new Map();
@@ -27,18 +47,23 @@ async function executar({ canais, env, agora = new Date(), repoGlobal = new Supa
     const repo = new SupabaseRepository(String(empresaId));
     const empresa = (await repo.list('empresas', { id: repo.empresaId }))[0];
     if (!empresa || empresa.lembretes_push_ativo === false) { r.ignorados += doSalao.length; continue; }
-    const acessos = (await repo.list('agendamento_acessos', { empresa_id: repo.empresaId })).filter(a => !a.revogado_em);
+    const acessos = new Map((await listarPorIds(repo, 'agendamento_acessos', doSalao.map(s => s.acesso_id), { campos: 'id,agendamento_id,revogado_em' }))
+      .filter(a => !a.revogado_em).map(a => [a.id, a]));
     const porAgendamento = new Map();
     for (const s of doSalao) {
-      const acesso = acessos.find(a => a.id === s.acesso_id);
+      const acesso = acessos.get(s.acesso_id);
       if (!acesso) continue;
       porAgendamento.set(acesso.agendamento_id, [...(porAgendamento.get(acesso.agendamento_id) || []), s]);
     }
+    // Pré-filtro: só diz quais horários vale a pena reler. Quem decide o envio é a releitura abaixo.
+    const candidatos = new Set((await listarPorIds(repo, 'agendamentos', [...porAgendamento.keys()], { ...datas, campos: 'id,data,horario,status' }))
+      .filter(ag => ATIVOS.includes(ag.status) && naJanela(ag)).map(ag => ag.id));
     for (const [agendamentoId, assinaturas] of porAgendamento) {
+      if (!candidatos.has(agendamentoId)) continue;
+      // Relê na hora de processar: cancelamento ou remarcação durante a rodada não pode gerar envio.
       const ag = await repo.getByIdScoped('agendamentos', agendamentoId);
-      if (!ag || !ATIVOS.includes(ag.status)) continue;
+      if (!ag || !ATIVOS.includes(ag.status) || !naJanela(ag)) continue;
       const inicio = instanteLocal(ag.data, hhmm(ag.horario), env.APP_TIMEZONE).getTime();
-      if (inicio - agoraMs > HORIZONTE_MS || inicio <= agoraMs) continue;
       r.horarios += 1;
       const servico = ag.servico_id ? await repo.getByIdScoped('servicos', ag.servico_id) : null;
       let servicoNome = servico && servico.nome;
