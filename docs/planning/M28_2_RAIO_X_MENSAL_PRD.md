@@ -11,7 +11,7 @@
 ## Escopo de dados
 - Exclusivamente `empresa_id` (D-071). Rede/seletor de unidade `BLOQUEADO` para V1.5 (D-073).
 - Fontes de leitura: `comandos`, `comando_itens` (comissão, taxa e modelo gravados por item), `comando_pagamentos`, `comanda_estornos*`, `order_tips` (gorjeta isenta), `agendamentos` (incl. `cancelado`, `no_show` e `reagendado` da 005), disponibilidade da empresa, `metricasPeriodo.js` (M13), `decisionCardM24.js` (M24), `AssinaturaComissaoEngine`, `insights/cotaParte.js` e `professional_wallet_ledger` (pós-#207).
-- `supabase/**` (001–045, rollback, `migrations.lock`) intocado. 046 (Vencimentos) e 047 (Pacotes) fora do escopo, sem espaço reservado na tela.
+- `supabase/**` (001–045, rollback, `migrations.lock`) intocado. 046 (Vencimentos) e Pacotes (048, antes 047) fora do escopo, sem espaço reservado na tela.
 
 ## Regras e fórmulas
 - **Fonte única e cache:** 100% no backend, centavos inteiros; zero recálculo no frontend; manter `painelCache.js` (30 s, mutável), sem cache novo de mês fechado.

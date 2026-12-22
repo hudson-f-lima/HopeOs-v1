@@ -68,7 +68,7 @@ Critérios de aceite:
 | PRs 3–5 | Serviço/rotas, assinatura, abertura, leitores únicos, estorno de gorjeta e 410 legado | Zero após 045 | Igualdade obrigatória dos quatro leitores e validação de idempotência/escopo |
 | PR 6 | Tela Pagar a equipe | Zero | Até 3 toques individual e 4 equipe; um sábado paralelo com zero centavos de diferença |
 | PRs 7–9 | Contas a Pagar e recorrência financeira | 046 futura | Último dia útil em 12 meses; sete recorrentes sem redigitação |
-| PRs 10–12 | Pacotes, venda/dívida, consumo e aberturas | 047 futura | Inventário 1:1, motivo Conrado, comissão correta, nenhuma visita coberta como Dinheiro |
+| PRs 10–12 | Pacotes, venda/dívida, consumo e aberturas | 048 futura | Inventário 1:1, motivo Conrado, comissão correta, nenhuma visita coberta como Dinheiro |
 | PR 13 | DRE competência/caixa, ponte e drill-down | Zero após dependências | Mês completo de AP e 100% de concordância com conferência manual |
 | Cutover | App Barber em leitura, HopeOs como operação única | Zero | 30 dias contínuos, quatro sábados de diferença zero, assinantes sem dupla cobrança |
 

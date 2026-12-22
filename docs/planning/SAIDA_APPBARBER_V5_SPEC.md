@@ -111,7 +111,7 @@ Recorrência financeira deve ser separada do contrato do `RecorrenciaEngine` já
 
 Fornecedor digitado livre deve ser resolvido/criado na mesma operação autorizada, por empresa, com deduplicação normalizada e tratamento de concorrência. Categorias obrigatórias seguem o plano aprovado; não criar fallback “Sem categoria”. Alerta ±20% precisa de base comparável definida e identificada; sem histórico, “Sem base”. Reclassificação após baixa produz evento de auditoria sem reescrever caixa.
 
-## 6. M30 — Pacotes flexíveis (047 futura)
+## 6. M30 — Pacotes flexíveis (048 futura; era 047 até 22/12/2026, número que passou a `LEITURA_DIRETA_E_INDICES_047_DRAFT.md`)
 
 O modelo é empresarial; a venda é da unidade e contém cópia imutável do modelo/preço/regras. Entrada pela venda gera caixa e obrigação; receita operacional nasce no consumo. O ledger de sessões é append-only e distingue concessão `+n`, consumo `-1`, transferência, expiração e reversão, com referências e chaves idempotentes.
 
@@ -136,7 +136,7 @@ Excluir do resultado vales A2, recebimento de carteira e venda de pacote ainda n
 | Concorrência M16 | duas sessões independentes para mesmo lote; períodos cruzados; individual × equipe; replay após commit; falha entre payout/caixa; duas reversões | mais de um efeito lógico ou saldo indevidamente negativo |
 | Paridade D-137 | quatro leitores, assinatura, gorjeta/estorno, saldo de abertura, múltiplas unidades e inativo com saldo | qualquer diferença em centavos, inclusive quando CI diagnóstico passa |
 | 046 | 12 meses do último dia útil, feriado e mudança de ano; 7 recorrentes; Geral pago por origem autorizada; desconto/juros/estorno; duplicidade de fornecedor e baixa | caixa sem vínculo 1:1, A2 como despesa ou `a_confirmar` incluído em fechado |
-| 047 | inventário 1:1, sinal/dívida, última sessão concorrente, consumo/estorno, trava de preço e nenhuma sessão em Dinheiro | receita antecipada, dupla comissão ou saldo de sessões negativo |
+| 048 | inventário 1:1, sinal/dívida, última sessão concorrente, consumo/estorno, trava de preço e nenhuma sessão em Dinheiro | receita antecipada, dupla comissão ou saldo de sessões negativo |
 | DRE | mês completo, origem por célula, ponte competência/caixa, exportação idêntica e Geral sem duplicação | diferença da conferência manual |
 | E4 | restore-check do backup real, eliminação do aberto, hash da cópia SP, Red Team IAM/rota/CORS, doctor e smoke --pwa, uma rodada sem lembrete duplo | Scheduler e Render ativos simultaneamente sem prova de unicidade |
 | Cutover | 30 dias contínuos, quatro sábados com R$ 0,00 de diferença e nenhuma cobrança dupla de assinatura | CI/merge isolados usados como substituto de prova operacional |
