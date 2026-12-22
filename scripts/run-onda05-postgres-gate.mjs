@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { offlineEnv } from './run-offline-gate.mjs';
 
-export const postgresIntegrationTests = Object.freeze(['onda05-boot-postgres-integration.test.js', 'pr6-lotes-unidade-postgres-integration.test.js']);
+export const postgresIntegrationTests = Object.freeze(['onda05-boot-postgres-integration.test.js', 'pr6-lotes-unidade-postgres-integration.test.js', 'pr4b-checkout-046-postgres-integration.test.js']);
 
 export function postgresIntegrationEnv(input) {
   if (!['1', 'true'].includes(input.KORTEX_TEST_DB_DISPOSABLE)) {

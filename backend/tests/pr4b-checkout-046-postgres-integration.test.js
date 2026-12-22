@@ -1,0 +1,541 @@
+// PR-4b (D-141) — Paridade PostgreSQL 17 real × memoryBackend em 10 casos idênticos da migration 046.
+// Executado pelo runner scripts/run-onda05-postgres-gate.mjs (KORTEX_TEST_DB_DISPOSABLE=1, loopback).
+process.env.SUPABASE_URL = 'https://example.invalid';
+process.env.SUPABASE_SECRET_KEY = 'pr4b-pg17-parity-fixture';
+
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const { test, before, after } = require('node:test');
+const { Pool } = require('pg');
+const { opcoesPoolPostgres } = require('../src/db/postgresPool');
+const { SupabaseRepository } = require('../src/repositories/SupabaseRepository');
+const { installMemoryBackend } = require('../src/dev/memoryBackend');
+const { createMemoryIdentityStore, setIdentityStore } = require('../src/auth/identityStore');
+const { comandoIdDoAgendamento } = require('../src/services/CheckoutReplay');
+
+const OriginalProto = {
+  list: SupabaseRepository.prototype.list,
+  temComandaDoAgendamento: SupabaseRepository.prototype.temComandaDoAgendamento,
+  saveCheckoutClose: SupabaseRepository.prototype.saveCheckoutClose,
+  saveCheckoutCloseAssinatura: SupabaseRepository.prototype.saveCheckoutCloseAssinatura,
+  estornarComanda: SupabaseRepository.prototype.estornarComanda
+};
+
+let pool;
+
+function restaurarPrototipoReal() {
+  Object.assign(SupabaseRepository.prototype, OriginalProto);
+}
+
+// Adaptador mínimo de PostgREST sobre o próprio pool PostgreSQL 17 local para testar também a via .rpc e .from('checkout_agendamentos_046').
+function criarStubSupabaseSobrePg(pgPool) {
+  return {
+    async rpc(fnName, params) {
+      const c = await pgPool.connect();
+      try {
+        if (fnName === 'checkout_close_autoria') {
+          const { rows } = await c.query(
+            'select public.checkout_close_autoria($1,$2::jsonb,$3::jsonb,$4,$5) as data',
+            [params.p_empresa_id, params.p_payload, params.p_preview, params.p_actor_id, params.p_integration_id]
+          );
+          return { data: rows[0].data, error: null };
+        }
+        if (fnName === 'checkout_close_assinatura') {
+          const { rows } = await c.query(
+            'select public.checkout_close_assinatura($1,$2::jsonb,$3::jsonb,$4::jsonb,$5,$6) as data',
+            [params.p_empresa_id, params.p_payload, params.p_preview, JSON.stringify(params.p_usos), params.p_actor_id, params.p_integration_id]
+          );
+          return { data: rows[0].data, error: null };
+        }
+        if (fnName === 'comanda_estornar') {
+          const { rows } = await c.query(
+            'select public.comanda_estornar($1,$2,$3::jsonb,$4) as data',
+            [params.p_empresa_id, params.p_comando_id, params.p_payload, params.p_actor_id]
+          );
+          return { data: rows[0].data, error: null };
+        }
+        throw new Error(`RPC não suportada no adaptador de teste: ${fnName}`);
+      } catch (err) {
+        return { data: null, error: { code: err.code, message: err.message, details: err.detail || null } };
+      } finally {
+        c.release();
+      }
+    },
+    from(table) {
+      const state = { eq: {}, in: {}, limitVal: null };
+      const runQuery = async () => {
+        const clauses = [];
+        const vals = [];
+        for (const [k, v] of Object.entries(state.eq)) {
+          vals.push(v);
+          clauses.push(`${k} = $${vals.length}`);
+        }
+        for (const [k, arr] of Object.entries(state.in)) {
+          vals.push(arr);
+          clauses.push(`${k} = any($${vals.length}::uuid[])`);
+        }
+        const where = clauses.length ? `where ${clauses.join(' and ')}` : '';
+        const lim = state.limitVal ? `limit ${Number(state.limitVal)}` : '';
+        const { rows } = await pgPool.query(`select * from public.${table} ${where} order by 1 ${lim}`, vals);
+        return { data: rows, error: null };
+      };
+      const b = {
+        select() { return b; },
+        eq(k, v) { state.eq[k] = v; return b; },
+        in(k, v) { state.in[k] = v; return b; },
+        order() { return b; },
+        limit(n) { state.limitVal = n; return runQuery(); },
+        range(from, to) { state.limitVal = to - from + 1; return runQuery(); },
+        then(res, rej) { return runQuery().then(res, rej); }
+      };
+      return b;
+    }
+  };
+}
+
+function criarIdsCenarios() {
+  const [agExtraMenor, agSingle] = [randomUUID(), randomUUID()].sort();
+  const f = {
+    empresa: randomUUID(),
+    u1: randomUUID(),
+    u2: randomUUID(),
+    ator: randomUUID(),
+    membership: randomUUID(),
+    cliente: randomUUID(),
+    servico: randomUUID(),
+    prof: randomUUID(),
+    plano: randomUUID(),
+    assinatura: randomUUID(),
+    agSingle,
+    agNov1: randomUUID(),
+    agNov2: randomUUID(),
+    agU2: randomUUID(),
+    ag20: [...Array.from({ length: 20 }, () => randomUUID()), agExtraMenor]
+  };
+  return f;
+}
+
+function previewServico(f, preco = 1000, qtdItens = 1) {
+  const total = preco * qtdItens;
+  return {
+    totals: {
+      subtotalServicosCentavos: total,
+      servicosLiquidosCentavos: total,
+      itensLiquidosCentavos: total,
+      totalRecebidoCentavos: total,
+      receitaEmpresaCentavos: total
+    },
+    payments: total === 0 ? [] : [{ formaCode: 'pix', valorCentavos: total }],
+    gorjetas: [],
+    itens: Array.from({ length: qtdItens }, () => ({
+      tipo: 'servico',
+      servicoId: f.servico,
+      profissionalId: f.prof,
+      quantidade: 1,
+      descricao: 'Corte 046',
+      precoUnitarioCentavos: preco,
+      valorBrutoCentavos: preco,
+      valorLiquidoCentavos: preco,
+      totalVendaCentavos: preco,
+      receitaEmpresaCentavos: preco
+    }))
+  };
+}
+
+async function rodarDezCasosDeParidade(driver) {
+  const f = driver.f;
+  const repo = driver.repo;
+  const resultados = [];
+
+  // Caso 1: fechamento individual + temComandaDoAgendamento + list(vinculosAgenda)
+  assert.equal(await repo.temComandaDoAgendamento(f.agSingle), false);
+  const cmdSingleId = comandoIdDoAgendamento(f.empresa, f.agSingle);
+  const r1 = await driver.close({
+    payload: { id: cmdSingleId, idempotencyKey: 'p-1', clienteId: f.cliente, agendamentoId: f.agSingle, data: '2026-12-20', hora: '10:00' },
+    preview: previewServico(f, 1000),
+    unidadeOrigemId: f.u1
+  });
+  assert.equal(r1.idempotent, false);
+  assert.equal(await repo.temComandaDoAgendamento(f.agSingle), true);
+  const viaVinculo = await repo.list('comandos', { empresa_id: f.empresa }, {
+    vinculosAgenda: [{ agendaId: f.agSingle, comandaId: randomUUID() }]
+  });
+  assert.deepEqual(viaVinculo.map(c => c.id), [cmdSingleId]);
+  resultados.push({ caso: 1, ok: true, vinculos: await driver.contarVinculos() });
+
+  // Caso 2: replay idempotente devolve idempotent=true sem novo vínculo
+  const r2 = await driver.close({
+    payload: { id: cmdSingleId, idempotencyKey: 'p-1', clienteId: f.cliente, agendamentoId: f.agSingle, data: '2026-12-20', hora: '10:00' },
+    preview: previewServico(f, 1000),
+    unidadeOrigemId: f.u1
+  });
+  assert.equal(r2.idempotent, true);
+  assert.equal(r2.comandoId, cmdSingleId);
+  resultados.push({ caso: 2, idempotent: r2.idempotent, vinculos: await driver.contarVinculos() });
+
+  // Caso 3: estorno integral preserva vínculo permanente e recusa reuso da mesma agenda com 409 AGENDAMENTO_COMANDA_JA_FECHADA
+  await driver.estornar(cmdSingleId);
+  let erro3 = null;
+  try {
+    await driver.close({
+      payload: { id: randomUUID(), idempotencyKey: 'p-3-reuso', clienteId: f.cliente, agendamentoId: f.agSingle, data: '2026-12-20', hora: '10:05' },
+      preview: previewServico(f, 1000),
+      unidadeOrigemId: f.u1
+    });
+  } catch (err) {
+    erro3 = { code: err.code, statusCode: err.statusCode };
+  }
+  assert.deepEqual(erro3, { code: 'AGENDAMENTO_COMANDA_JA_FECHADA', statusCode: 409 });
+  resultados.push({ caso: 3, erro: erro3, vinculos: await driver.contarVinculos() });
+
+  // Caso 4: grupo sobreposto com primeira chave diferente ([ag20[20], agSingle]) recusado atomicamente com 409 AGENDAMENTO_COMANDA_JA_FECHADA
+  let erro4 = null;
+  try {
+    const grp = [f.ag20[20], f.agSingle];
+    await driver.close({
+      payload: {
+        id: comandoIdDoAgendamento(f.empresa, [...grp].sort()[0]),
+        idempotencyKey: 'p-4-sobreposto',
+        clienteId: f.cliente,
+        agendamentoId: f.ag20[20],
+        agendamentoIds: grp,
+        data: '2026-12-20',
+        hora: '10:10'
+      },
+      preview: previewServico(f, 1000, 2),
+      unidadeOrigemId: f.u1
+    });
+  } catch (err) {
+    erro4 = { code: err.code, statusCode: err.statusCode };
+  }
+  assert.deepEqual(erro4, { code: 'AGENDAMENTO_COMANDA_JA_FECHADA', statusCode: 409 });
+  assert.equal(await repo.temComandaDoAgendamento(f.ag20[20]), false);
+  resultados.push({ caso: 4, erro: erro4, vinculos: await driver.contarVinculos() });
+
+  // Caso 5: grupo multiunidade ([ag20[20] em U1, agU2 em U2]) recusado atomicamente com 409 AGENDAMENTO_ESCOPO_INVALIDO ("origem alterada")
+  let erro5 = null;
+  try {
+    const grpMulti = [f.ag20[20], f.agU2];
+    await driver.close({
+      payload: {
+        id: comandoIdDoAgendamento(f.empresa, [...grpMulti].sort()[0]),
+        idempotencyKey: 'p-5-multi',
+        clienteId: f.cliente,
+        agendamentoId: f.ag20[20],
+        agendamentoIds: grpMulti,
+        data: '2026-12-20',
+        hora: '10:15'
+      },
+      preview: previewServico(f, 1000, 2),
+      unidadeOrigemId: null
+    });
+  } catch (err) {
+    erro5 = { code: err.code, statusCode: err.statusCode, temOrigemAlterada: /origem alterada/i.test(err.message) };
+  }
+  assert.deepEqual(erro5, { code: 'AGENDAMENTO_ESCOPO_INVALIDO', statusCode: 409, temOrigemAlterada: true });
+  resultados.push({ caso: 5, erro: erro5, vinculos: await driver.contarVinculos() });
+
+  // Caso 6: 21 agendas recusadas com 422 AGENDAMENTO_LISTA_INVALIDA; 20 agendas aceitas gravando 20 vínculos
+  let erro6 = null;
+  try {
+    await driver.close({
+      payload: {
+        id: randomUUID(),
+        idempotencyKey: 'p-6-21',
+        clienteId: f.cliente,
+        agendamentoId: f.ag20[0],
+        agendamentoIds: f.ag20,
+        data: '2026-12-20',
+        hora: '10:20'
+      },
+      preview: previewServico(f, 1000, 21),
+      unidadeOrigemId: f.u1
+    });
+  } catch (err) {
+    erro6 = { code: err.code, statusCode: err.statusCode };
+  }
+  assert.deepEqual(erro6, { code: 'AGENDAMENTO_LISTA_INVALIDA', statusCode: 422 });
+
+  const vinte = f.ag20.slice(0, 20);
+  const r6ok = await driver.close({
+    payload: {
+      id: comandoIdDoAgendamento(f.empresa, [...vinte].sort()[0]),
+      idempotencyKey: 'p-6-20',
+      clienteId: f.cliente,
+      agendamentoId: vinte[0],
+      agendamentoIds: vinte,
+      data: '2026-12-20',
+      hora: '10:25'
+    },
+    preview: previewServico(f, 1000, 20),
+    unidadeOrigemId: f.u1
+  });
+  assert.equal(r6ok.idempotent, false);
+  resultados.push({ caso: 6, erro21: erro6, vinculos: await driver.contarVinculos() });
+
+  // Caso 7: venda avulsa não cria linha em checkout_agendamentos_046
+  const antes7 = await driver.contarVinculos();
+  const r7 = await driver.close({
+    payload: { id: randomUUID(), idempotencyKey: 'p-7-avulsa', clienteId: f.cliente, data: '2026-12-20', hora: '10:30' },
+    preview: previewServico(f, 1000),
+    unidadeOrigemId: f.u1
+  });
+  assert.equal(r7.idempotent, false);
+  assert.equal(await driver.contarVinculos(), antes7);
+  resultados.push({ caso: 7, vinculos: await driver.contarVinculos() });
+
+  // Caso 8: BUG-25 — atendimento de 30/11 fechado em 20/12 grava comandos.data=2026-12-20 e assinatura_usos.data=2026-11-30
+  const cmdNov1Id = comandoIdDoAgendamento(f.empresa, f.agNov1);
+  const usoNovPayload = [{
+    assinaturaId: f.assinatura,
+    servicoId: f.servico,
+    profissionalId: f.prof,
+    precoUnitarioCentavos: 0,
+    cicloInicio: '2026-11-01',
+    tipo: 'coberto',
+    consomeUso: true,
+    valorTabelaCentavos: 1000,
+    valorCobradoCentavos: 0,
+    acao: null,
+    motivos: []
+  }];
+  const r8 = await driver.closeAssinatura({
+    payload: { id: cmdNov1Id, idempotencyKey: 'p-8-nov1', clienteId: f.cliente, agendamentoId: f.agNov1, data: '2026-12-20', hora: '11:00' },
+    preview: previewServico(f, 0),
+    usos: usoNovPayload,
+    unidadeOrigemId: f.u1
+  });
+  assert.equal(r8.idempotent, false);
+  const datas8 = await driver.datasComandaEUso(cmdNov1Id);
+  assert.deepEqual(datas8, { dataComanda: '2026-12-20', dataUso: '2026-11-30', cicloInicio: '2026-11-01' });
+  resultados.push({ caso: 8, datas: datas8, vinculos: await driver.contarVinculos() });
+
+  // Caso 9: BUG-14 — cota esgotada no ciclo de novembro (limite_por_ciclo = 1) falha atomicamente com 409 ASSINATURA_REGRA_ALTERADA
+  let erro9 = null;
+  try {
+    await driver.closeAssinatura({
+      payload: {
+        id: comandoIdDoAgendamento(f.empresa, f.agNov2),
+        idempotencyKey: 'p-9-nov2',
+        clienteId: f.cliente,
+        agendamentoId: f.agNov2,
+        data: '2026-12-20',
+        hora: '11:05'
+      },
+      preview: previewServico(f, 0),
+      usos: usoNovPayload,
+      unidadeOrigemId: f.u1
+    });
+  } catch (err) {
+    erro9 = { code: err.code, statusCode: err.statusCode };
+  }
+  assert.deepEqual(erro9, { code: 'ASSINATURA_REGRA_ALTERADA', statusCode: 409 });
+  assert.equal(await repo.temComandaDoAgendamento(f.agNov2), false);
+  resultados.push({ caso: 9, erro: erro9, vinculos: await driver.contarVinculos() });
+
+  // Caso 10: P0002 (item da comanda divergente do uso no ciclo livre de dezembro) -> 409 ASSINATURA_USO_SEM_ITEM sem resíduo
+  let erro10 = null;
+  try {
+    await driver.closeAssinatura({
+      payload: { id: randomUUID(), idempotencyKey: 'p-10-p0002', clienteId: f.cliente, data: '2026-12-20', hora: '11:10' },
+      preview: previewServico(f, 1000),
+      usos: [{ ...usoNovPayload[0], cicloInicio: '2026-12-01', precoUnitarioCentavos: 0 }],
+      unidadeOrigemId: f.u1
+    });
+  } catch (err) {
+    erro10 = { code: err.code, statusCode: err.statusCode };
+  }
+  assert.deepEqual(erro10, { code: 'ASSINATURA_USO_SEM_ITEM', statusCode: 409 });
+  resultados.push({ caso: 10, erro: erro10, vinculos: await driver.contarVinculos() });
+
+  return resultados;
+}
+
+before(() => {
+  pool = new Pool(opcoesPoolPostgres(process.env.DATABASE_URL));
+});
+
+after(async () => {
+  restaurarPrototipoReal();
+  if (pool) await pool.end();
+});
+
+test('D-141 PG17 × memoryBackend: 10 casos idênticos de paridade + via transacional pg, via PostgREST e REPEATABLE READ', async () => {
+  // 1) Execução em PostgreSQL 17 real (alternando via transacional pg e via PostgREST .rpc)
+  restaurarPrototipoReal();
+  const fPg = criarIdsCenarios();
+  const c = await pool.connect();
+  try {
+    await c.query('begin');
+    await c.query('insert into public.empresas(id,nome) values($1,$2)', [fPg.empresa, 'Paridade PG17 046']);
+    await c.query('insert into public.unidades(id,empresa_id,nome) values($1,$2,$3),($4,$5,$6)', [fPg.u1, fPg.empresa, 'U1', fPg.u2, fPg.empresa, 'U2']);
+    await c.query('insert into public.app_users(id,email,nome) values($1,$2,$3)', [fPg.ator, `pg17-${fPg.ator}@example.invalid`, 'Ator PG17']);
+    await c.query("insert into public.empresa_memberships(id,empresa_id,user_id,role) values($1,$2,$3,'admin')", [fPg.membership, fPg.empresa, fPg.ator]);
+    await c.query('insert into public.clientes(id,empresa_id,nome) values($1,$2,$3)', [fPg.cliente, fPg.empresa, 'Cli PG17']);
+    await c.query('insert into public.servicos(id,empresa_id,nome,valor_centavos) values($1,$2,$3,1000)', [fPg.servico, fPg.empresa, 'Corte PG17']);
+    await c.query('insert into public.profissionais(id,empresa_id,nome) values($1,$2,$3)', [fPg.prof, fPg.empresa, 'Prof PG17']);
+    await c.query("insert into public.assinatura_planos(id,empresa_id,nome,preco_centavos,comissao_regra) values($1,$2,'Mensal',9500,'tabela')", [fPg.plano, fPg.empresa]);
+    await c.query('insert into public.assinatura_plano_itens(empresa_id,plano_id,servico_id,limite_por_ciclo) values($1,$2,$3,1)', [fPg.empresa, fPg.plano, fPg.servico]);
+    await c.query("insert into public.assinaturas(id,empresa_id,cliente_id,plano_id,inicio,status) values($1,$2,$3,$4,'2026-11-01','ativa')",
+      [fPg.assinatura, fPg.empresa, fPg.cliente, fPg.plano]);
+    await c.query(`insert into public.assinatura_cobrancas(empresa_id,assinatura_id,ciclo_inicio,vencimento,valor_centavos,estado,pago_em)
+      values($1,$2,'2026-11-01','2026-11-01',9500,'paga','2026-11-01'),($1,$2,'2026-12-01','2026-12-01',9500,'paga','2026-12-01')`,
+      [fPg.empresa, fPg.assinatura]);
+
+    await c.query('insert into public.agendamentos(id,empresa_id,unidade_id,cliente_id,profissional_id,servico_id,data,horario) values($1,$2,$3,$4,$5,$6,$7,$8)',
+      [fPg.agSingle, fPg.empresa, fPg.u1, fPg.cliente, fPg.prof, fPg.servico, '2026-12-20', '09:00']);
+    await c.query('insert into public.agendamentos(id,empresa_id,unidade_id,cliente_id,profissional_id,servico_id,data,horario) values($1,$2,$3,$4,$5,$6,$7,$8)',
+      [fPg.agNov1, fPg.empresa, fPg.u1, fPg.cliente, fPg.prof, fPg.servico, '2026-11-30', '09:00']);
+    await c.query('insert into public.agendamentos(id,empresa_id,unidade_id,cliente_id,profissional_id,servico_id,data,horario) values($1,$2,$3,$4,$5,$6,$7,$8)',
+      [fPg.agNov2, fPg.empresa, fPg.u1, fPg.cliente, fPg.prof, fPg.servico, '2026-11-30', '10:00']);
+    await c.query('insert into public.agendamentos(id,empresa_id,unidade_id,cliente_id,profissional_id,servico_id,data,horario) values($1,$2,$3,$4,$5,$6,$7,$8)',
+      [fPg.agU2, fPg.empresa, fPg.u2, fPg.cliente, fPg.prof, fPg.servico, '2026-12-20', '10:00']);
+    for (let i = 0; i < fPg.ag20.length; i += 1) {
+      const hh = String(8 + Math.floor(i / 4)).padStart(2, '0');
+      const mm = String((i % 4) * 15).padStart(2, '0');
+      await c.query('insert into public.agendamentos(id,empresa_id,unidade_id,cliente_id,profissional_id,servico_id,data,horario,duracao_min) values($1,$2,$3,$4,$5,$6,$7,$8,15)',
+        [fPg.ag20[i], fPg.empresa, fPg.u1, fPg.cliente, fPg.prof, fPg.servico, '2026-12-19', `${hh}:${mm}`]);
+    }
+    await c.query('commit');
+  } catch (e) {
+    await c.query('rollback');
+    throw e;
+  } finally {
+    c.release();
+  }
+
+  const repoPg = new SupabaseRepository(fPg.empresa);
+  repoPg.supabase = criarStubSupabaseSobrePg(pool);
+  let toggleTx = false;
+  const comOuSemTx = async fn => {
+    toggleTx = !toggleTx;
+    if (!toggleTx) return fn(undefined); // via PostgREST .rpc
+    const client = await pool.connect();
+    try {
+      await client.query('begin');
+      const out = await fn(client);
+      await client.query('commit');
+      return out;
+    } catch (err) {
+      await client.query('rollback');
+      throw err;
+    } finally {
+      client.release();
+    }
+  };
+
+  const resPg17 = await rodarDezCasosDeParidade({
+    f: fPg,
+    repo: repoPg,
+    close: ({ payload, preview, unidadeOrigemId }) => comOuSemTx(transactionClient =>
+      repoPg.saveCheckoutClose({ payload, resolved: payload, preview, autoria: { actorId: fPg.ator }, transactionClient, unidadeOrigemId })
+    ),
+    closeAssinatura: ({ payload, preview, usos, unidadeOrigemId }) => comOuSemTx(transactionClient =>
+      repoPg.saveCheckoutCloseAssinatura({ payload, resolved: payload, preview, autoria: { actorId: fPg.ator }, usos, transactionClient, unidadeOrigemId })
+    ),
+    estornar: async comandoId => {
+      const todayRow = await pool.query('select current_date::text as d');
+      return repoPg.estornarComanda(
+        comandoId,
+        { idempotencyKey: 'est-pg17', tipo: 'total', motivoCodigo: 'erro_lancamento', motivo: 'Paridade 046', data: todayRow.rows[0].d },
+        fPg.ator
+      );
+    },
+    contarVinculos: async () => Number((await pool.query('select count(*) as n from public.checkout_agendamentos_046 where empresa_id=$1', [fPg.empresa])).rows[0].n),
+    datasComandaEUso: async comandoId => {
+      const r = await pool.query(
+        `select c.data::text as "dataComanda", u.data::text as "dataUso", u.ciclo_inicio::text as "cicloInicio"
+         from public.comandos c join public.assinatura_usos u on u.comando_id = c.id where c.id = $1`,
+        [comandoId]
+      );
+      return r.rows[0];
+    }
+  });
+
+  // Prova adicional PG17 real: REPEATABLE READ em transação pg dispara 0A000 -> traduzido para ASSINATURA_REQUER_READ_COMMITTED (500)
+  const rrClient = await pool.connect();
+  try {
+    await rrClient.query('begin isolation level repeatable read');
+    await assert.rejects(
+      () => repoPg.saveCheckoutCloseAssinatura({
+        payload: { id: randomUUID(), idempotencyKey: 'rr-pg17', clienteId: fPg.cliente, data: '2026-12-20', hora: '12:00' },
+        resolved: {},
+        preview: previewServico(fPg, 0),
+        autoria: { actorId: fPg.ator },
+        usos: [],
+        transactionClient: rrClient,
+        unidadeOrigemId: fPg.u1
+      }),
+      err => err.code === 'ASSINATURA_REQUER_READ_COMMITTED' && [undefined, 500].includes(err.statusCode)
+    );
+  } finally {
+    await rrClient.query('rollback');
+    rrClient.release();
+  }
+
+  // 2) Execução dos MESMOS 10 casos no memoryBackend
+  const fMem = criarIdsCenarios();
+  setIdentityStore(createMemoryIdentityStore({
+    empresas: [{ id: fMem.empresa, ativo: true }],
+    unidades: [{ id: fMem.u1, empresa_id: fMem.empresa, ativo: true }, { id: fMem.u2, empresa_id: fMem.empresa, ativo: true }],
+    app_users: [{ id: fMem.ator, ativo: true }],
+    empresa_memberships: [{ id: fMem.membership, empresa_id: fMem.empresa, user_id: fMem.ator, role: 'admin', status: 'ativo' }],
+    membership_units: []
+  }));
+  const dbMem = installMemoryBackend({
+    empresas: [{ id: fMem.empresa, nome: 'Paridade Mem 046', ativo: true }],
+    unidades: [{ id: fMem.u1, empresa_id: fMem.empresa, ativo: true }, { id: fMem.u2, empresa_id: fMem.empresa, ativo: true }],
+    clientes: [{ id: fMem.cliente, empresa_id: fMem.empresa, nome: 'Cli Mem' }],
+    servicos: [{ id: fMem.servico, empresa_id: fMem.empresa, nome: 'Corte Mem', valor_centavos: 1000 }],
+    profissionais: [{ id: fMem.prof, empresa_id: fMem.empresa, nome: 'Prof Mem' }],
+    assinatura_planos: [{ id: fMem.plano, empresa_id: fMem.empresa, nome: 'Mensal', preco_centavos: 9500, periodicidade: 'mensal', comissao_regra: 'tabela' }],
+    assinatura_plano_itens: [{ id: randomUUID(), empresa_id: fMem.empresa, plano_id: fMem.plano, servico_id: fMem.servico, limite_por_ciclo: 1, intervalo_min_dias: null }],
+    assinaturas: [{ id: fMem.assinatura, empresa_id: fMem.empresa, cliente_id: fMem.cliente, plano_id: fMem.plano, inicio: '2026-11-01', status: 'ativa' }],
+    assinatura_cobrancas: [
+      { id: randomUUID(), empresa_id: fMem.empresa, assinatura_id: fMem.assinatura, ciclo_inicio: '2026-11-01', vencimento: '2026-11-01', valor_centavos: 9500, estado: 'paga', pago_em: '2026-11-01' },
+      { id: randomUUID(), empresa_id: fMem.empresa, assinatura_id: fMem.assinatura, ciclo_inicio: '2026-12-01', vencimento: '2026-12-01', valor_centavos: 9500, estado: 'paga', pago_em: '2026-12-01' }
+    ],
+    agendamentos: [
+      { id: fMem.agSingle, empresa_id: fMem.empresa, unidade_id: fMem.u1, cliente_id: fMem.cliente, profissional_id: fMem.prof, servico_id: fMem.servico, data: '2026-12-20', horario: '09:00' },
+      { id: fMem.agNov1, empresa_id: fMem.empresa, unidade_id: fMem.u1, cliente_id: fMem.cliente, profissional_id: fMem.prof, servico_id: fMem.servico, data: '2026-11-30', horario: '09:00' },
+      { id: fMem.agNov2, empresa_id: fMem.empresa, unidade_id: fMem.u1, cliente_id: fMem.cliente, profissional_id: fMem.prof, servico_id: fMem.servico, data: '2026-11-30', horario: '10:00' },
+      { id: fMem.agU2, empresa_id: fMem.empresa, unidade_id: fMem.u2, cliente_id: fMem.cliente, profissional_id: fMem.prof, servico_id: fMem.servico, data: '2026-12-20', horario: '10:00' },
+      ...fMem.ag20.map((id, i) => ({
+        id,
+        empresa_id: fMem.empresa,
+        unidade_id: fMem.u1,
+        cliente_id: fMem.cliente,
+        profissional_id: fMem.prof,
+        servico_id: fMem.servico,
+        data: '2026-12-19',
+        horario: `${String(8 + Math.floor(i / 4)).padStart(2, '0')}:${String((i % 4) * 15).padStart(2, '0')}`
+      }))
+    ]
+  });
+
+  const repoMem = new SupabaseRepository(fMem.empresa);
+  const resMem = await rodarDezCasosDeParidade({
+    f: fMem,
+    repo: repoMem,
+    close: ({ payload, preview, unidadeOrigemId }) =>
+      repoMem.saveCheckoutClose({ payload, resolved: payload, preview, autoria: { actorId: fMem.ator }, unidadeOrigemId }),
+    closeAssinatura: ({ payload, preview, usos, unidadeOrigemId }) =>
+      repoMem.saveCheckoutCloseAssinatura({ payload, resolved: payload, preview, autoria: { actorId: fMem.ator }, usos, unidadeOrigemId }),
+    estornar: comandoId => repoMem.estornarComanda(
+      comandoId,
+      { idempotencyKey: 'est-mem', tipo: 'total', motivoCodigo: 'erro_lancamento', motivo: 'Paridade 046', data: new Date().toISOString().slice(0, 10) },
+      fMem.ator
+    ),
+    contarVinculos: async () => dbMem.checkout_agendamentos_046.filter(x => x.empresa_id === fMem.empresa).length,
+    datasComandaEUso: async comandoId => {
+      const cmd = dbMem.comandos.find(x => x.id === comandoId);
+      const uso = dbMem.assinatura_usos.find(x => x.comando_id === comandoId);
+      return { dataComanda: cmd.data, dataUso: uso.data, cicloInicio: uso.ciclo_inicio };
+    }
+  });
+
+  // Paridade estrita banco PostgreSQL 17 === memoryBackend nos 10 casos
+  assert.equal(resPg17.length, 10);
+  assert.deepEqual(resMem, resPg17);
+  restaurarPrototipoReal();
+});
