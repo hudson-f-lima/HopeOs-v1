@@ -88,6 +88,22 @@ begin
 end $$;
 
 set local role authenticated;
+do $$
+declare tabela text;
+begin
+  -- 047: a API é a única via de leitura.
+  foreach tabela in array array['no_show_governance_policies','appointment_deposits_ledger',
+    'client_b2c_subscriptions','no_show_attendance_events'] loop
+    begin
+      execute format('select 1 from public.%I limit 1',tabela);
+      raise exception 'authenticated ainda lê %',tabela;
+    exception when insufficient_privilege then null; end;
+  end loop;
+end $$;
+-- As policies seguem corretas caso o grant volte (down da 047). Grant só nesta transação.
+reset role;
+grant select on public.no_show_governance_policies to authenticated;
+set local role authenticated;
 do $$ begin
   if exists(select from public.no_show_governance_policies) then raise exception 'Sessão sem JWT viu dados'; end if;
 end $$;

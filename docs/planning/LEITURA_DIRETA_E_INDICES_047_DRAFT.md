@@ -1,8 +1,8 @@
 # SPEC 047 · Leitura direta das tabelas da 040 e índices de agenda e caixa
 
-**DRAFT ONLY — não aplicar · 22/12/2026 · decisão do Platform Owner pendente.**
+**PR rascunho autorizado em 23/12/2026 (D-143) · não aplicar · merge pendente de liberação do Platform Owner.**
 
-Este documento não autoriza migration, merge nem SQL remoto. Pela **D-010**, o merge de uma migration na `main` a aplica em produção. Todas as provas abaixo são de PostgreSQL 16.15 local e descartável, com fixtures fictícias. Produção usa PostgreSQL 17 (17.11 no inventário de 20/12, D-141) e não foi consultada.
+A autorização cobre só o PR; merge e SQL remoto continuam proibidos. Pela **D-010**, o merge de uma migration na `main` a aplica em produção. Todas as provas abaixo são de PostgreSQL 16.15 local e descartável, com fixtures fictícias. Produção usa PostgreSQL 17 (17.11 no inventário de 20/12, D-141) e não foi consultada.
 
 ## 1. Resumo
 
@@ -282,6 +282,17 @@ Interromper a promoção se:
 - [ ] `gate_040.sql` ajustado falha sem a 047.
 - [ ] Fluxos de sinal, no-show e assinatura B2C passam nos testes do backend.
 - [ ] Após a aplicação, a pré-checagem mostra `pode_ler = f` para `authenticated` e os dois índices.
+
+## Promoção a PR rascunho (2026-12-23)
+
+- Autorização do Owner registrada na D-143, restrita ao PR. Merge e SQL remoto seguem sem autorização.
+- `supabase/migrations/047_leitura_direta_e_indices.sql` e `supabase/rollback/047_down.sql` são cópia exata dos blocos acima (mesmos SHA-256).
+- `gate_040.sql` ajustado conforme a seção 5 e `gate_047.sql` criado.
+- PG16 descartável, 001–047: `supabase/tests/run.sh` com rollback completo e reaplicação, exit 0.
+- Controles negativos do `gate_047.sql`: leitura em qualquer tabela do `public`, grant de coluna, policy aberta, policy extra, `delete` para `service_role` e índice removido. Todos reprovados.
+- Red Team local: nenhum P0/P1. Três lacunas P2 do gate, corrigidas. Nenhuma mudança no SQL.
+- Pendente: prova da 046 com comanda real, pré-checagem (seção 8) imediatamente antes do merge e liberação do Owner. A pré-checagem não cobre o papel do `DATABASE_URL`, o Realtime nem integrações externas: conferir à parte.
+- Operação: como nas 041–046, o `commit` explícito encerra a transação antes do registro no histórico do Supabase. Se o aplicador falhar nesse intervalo, conferir os objetos antes de reaplicar.
 
 ## 10. O que falta para promover
 
