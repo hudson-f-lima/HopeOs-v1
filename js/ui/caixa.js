@@ -350,8 +350,43 @@ async function cancelarTentativa(op, sessao, { id, payload }) {
   await reconciliar(op, sessao);
   if (!mesmaSessao(sessao)) return;
   if (r.estado === 'EFETIVADA') { el(OPERACOES[op].msg).textContent = 'Nada foi cancelado: este fechamento já estava gravado.'; return; }
-  el(OPERACOES[op].msg).textContent = `Tentativa de ${fmtData(payload.data)} cancelada: ela não será gravada. Para fechar esse dia, confira os valores, escreva a justificativa e toque em Fechar caixa.`;
-  el('caixaJustificativa').focus();
+  orientarNovoFechamento(sessao, payload.data);
+}
+
+// Depois de cancelar: o formulário fecha o dia que está na tela, que pode não ser o da tentativa. Só leva à
+// justificativa quando é o mesmo dia; senão diz os dois dias e deixa a troca para um toque da pessoa.
+let diaCancelado = null;
+function orientarNovoFechamento(sessao, data) {
+  const msg = el('caixaFechamentoMsg');
+  const cancelada = `Tentativa de ${fmtData(data)} cancelada: ela não será gravada.`;
+  const naTela = diaEscolhido();
+  if (naTela === data) {
+    msg.textContent = `${cancelada} Para fechar esse dia, confira os valores, escreva a justificativa e toque em Fechar caixa.`;
+    el('caixaJustificativa').focus();
+    return;
+  }
+  if (!gestaoDoCaixa()) {
+    msg.textContent = `${cancelada} Esta tela só fecha o dia de hoje, ${fmtData(naTela)}. Para fechar ${fmtData(data)}, peça à gestão.`;
+    return;
+  }
+  diaCancelado = { sessao, data };
+  msg.innerHTML = `${escapeHtml(cancelada)} ${escapeHtml(naTela ? `A tela está em ${fmtData(naTela)}, outro dia.` : 'A tela mostra um período, que não pode ser fechado.')}
+    <button type="button" class="btn btn-primary caixa-ir-dia" data-caixa-ir-dia>${escapeHtml(`Ir para ${fmtData(data)}`)}</button>`;
+  msg.querySelector('[data-caixa-ir-dia]').focus();
+}
+
+// Troca a tela para o dia da tentativa cancelada, com o formulário vazio: os valores digitados eram de outro dia.
+async function irAoDiaCancelado() {
+  const { sessao, data } = diaCancelado || {};
+  diaCancelado = null;
+  if (!mesmaSessao(sessao)) { el('caixaFechamentoMsg').textContent = ''; return; }
+  seletor.setSelection({ start: data, end: data });
+  resetMasked(el('caixaContado')); resetMasked(el('caixaFundo')); el('caixaJustificativa').value = '';
+  el('caixaResultado').innerHTML = '';
+  await atualizarCaixa();
+  if (!mesmaSessao(sessao) || diaEscolhido() !== data) return;
+  el('caixaFechamentoMsg').textContent = `Dia ${fmtData(data)} na tela. Informe o dinheiro contado e a justificativa e toque em Fechar caixa.`;
+  el('caixaContado').focus();
 }
 
 // Uma operação por vez em cada tipo; erro inesperado (armazenamento, conexão) aparece na mensagem dela.
@@ -409,7 +444,7 @@ function fecharCaixa() {
     if (observacao.length > 500) { msg.textContent = 'A justificativa tem no máximo 500 caracteres.'; return; }
     const data = diaEscolhido();
     if (!data) { msg.textContent = 'Escolha um dia para fechar o caixa.'; return; }
-    const ok = await confirmAction({ title: 'Fechar caixa do dia', message: `Gravar o fechamento com ${centsToBRL(contado)} contados? O registro não pode ser alterado depois; para corrigir, feche de novo.`, confirmLabel: 'Fechar caixa' });
+    const ok = await confirmAction({ title: `Fechar caixa de ${fmtData(data)}`, message: `Gravar o fechamento de ${fmtData(data)} com ${centsToBRL(contado)} contados e fundo de troco de ${centsToBRL(fundo || 0)}? O registro não pode ser alterado depois; para corrigir, feche de novo.`, confirmLabel: 'Fechar caixa' });
     if (!ok || !mesmaSessao(sessao)) return;
     await lancarIntencao('fechamento', sessao, { data, contadoDinheiroCentavos: contado, fundoTrocoCentavos: fundo || 0, ...(observacao ? { observacao } : {}), idempotencyKey: genIdempotencyKey() });
   });
@@ -447,6 +482,7 @@ export function initCaixa() {
   if (!sessionPode('caixa:conferir')) return;
   el('cardCaixa')?.classList.remove('hidden');
   el('btnFecharCaixa').addEventListener('click', fecharCaixa);
+  el('caixaFechamentoMsg').addEventListener('click', ev => { if (ev.target.closest('[data-caixa-ir-dia]')) irAoDiaCancelado(); });
   for (const op of Object.keys(OPERACOES)) {
     el(OPERACOES[op].card).addEventListener('click', ev => {
       const botao = ev.target.closest('[data-caixa-acao]');

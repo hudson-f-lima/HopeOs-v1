@@ -67,6 +67,31 @@ const confere = (nome, ok, extra = '') => { console.log(`${ok ? 'OK ' : 'FALHOU'
   await fechar('1,00', 'Sobra conferida'); await mensagem(/Caixa fechado/);
   const linhas = await db('caixa_fechamentos');
   confere('fechamento novo, com justificativa e outra chave', linhas.length === 1 && linhas[0].idempotency_key !== enviados[0].chave && linhas[0].observacao === 'Sobra conferida');
+  // Cancela a tentativa de ontem com hoje na tela: a página não pode orientar um dia e enviar outro.
+  const hoje = linhas[0].data; const ontem = new Date(Date.parse(hoje + 'T12:00:00Z') - 86400000).toISOString().slice(0, 10);
+  const br = d => d.split('-').reverse().join('/');
+  await p.click('#caixaPeriodo [data-atalho="yesterday"]');
+  modo = 'nao-chega'; await fechar('2,00', ''); await p.waitForSelector(`${card}[data-estado="pendente"]`);
+  modo = 'normal'; await p.click(`${card} [data-caixa-acao="retomar"]`); await cancelar.waitFor();
+  await p.click('#caixaPeriodo [data-atalho="today"]');
+  await p.fill('#caixaContado', '7,00'); await p.fill('#caixaFundo', '3,00'); await p.fill('#caixaJustificativa', 'Texto de hoje');
+  await cancelar.click(); await mensagem(/cancelada: ela não será gravada/);
+  const ir = p.locator('#caixaFechamentoMsg').getByRole('button', { name: `Ir para ${br(ontem)}` });
+  const aviso = await p.textContent('#caixaFechamentoMsg');
+  confere('outro dia na tela: diz os dois dias e o foco fica na troca, não na justificativa', aviso.includes(br(ontem)) && aviso.includes(br(hoje)) && await ir.evaluate(x => x === document.activeElement));
+  confere('botão de troca com 44 px e sem estourar a tela', (await ir.boundingBox()).height >= 43.99 && await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  if (process.env.E2E_PRINT_DIA) await p.locator('#cardCaixa').screenshot({ path: process.env.E2E_PRINT_DIA });
+  const antesDaTroca = enviados.length;
+  const consulta = p.waitForRequest(r => /\/api\/caixa\/fechamento\?/.test(r.url()));
+  await p.keyboard.press('Enter');
+  confere('a troca consulta o dia da tentativa, sem o contado digitado', new URL((await consulta).url()).search === `?data=${ontem}`);
+  await mensagem(/na tela\. Informe/);
+  confere('formulário vazio, foco no dinheiro contado e nada enviado', enviados.length === antesDaTroca && await p.evaluate(() => document.activeElement?.id === 'caixaContado' && !document.getElementById('caixaJustificativa').value && /^R\$\s0,00$/.test(document.getElementById('caixaContado').value) && /^R\$\s0,00$/.test(document.getElementById('caixaFundo').value)));
+  await p.fill('#caixaContado', '2,00'); await p.fill('#caixaJustificativa', 'Sobra de ontem'); await p.click('#btnFecharCaixa');
+  const dialogo = await p.textContent('#conflict-dialog');
+  confere('diálogo final diz o dia e os valores', dialogo.includes(br(ontem)) && /R\$\s2,00 contados e fundo de troco de R\$\s0,00/.test(dialogo));
+  await p.click('#confirm-action-ok'); await mensagem(/Caixa fechado/);
+  confere('grava no dia da tentativa, uma vez', JSON.stringify((await db('caixa_fechamentos')).map(l => [l.data, l.observacao])) === JSON.stringify([[hoje, 'Sobra conferida'], [ontem, 'Sobra de ontem']]));
   confere('sem erro de página nem violação de CSP', !erros.length && !(await p.evaluate(() => window.__csp.length)), JSON.stringify(erros));
   await b.close();
   if (falhas.length) { console.log(`\n${falhas.length} falha(s): ${falhas.join('; ')}`); process.exit(1); }

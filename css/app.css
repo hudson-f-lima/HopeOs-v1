@@ -1273,6 +1273,7 @@ body{font-variant-numeric:tabular-nums;}
 .caixa-pendente p{margin:4px 0 0;overflow-wrap:anywhere;}
 .caixa-pendente-acoes{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;}
 .caixa-pendente-acoes .btn{width:auto;min-height:44px;}
+.caixa-ir-dia{display:block;width:auto;min-height:44px;margin-top:8px;}
 .caixa-diferenca{color:var(--md-error);}
 @media (max-width:480px){.caixa-form{grid-template-columns:1fr 1fr;}.caixa-form .btn{grid-column:1/-1;width:100%;}}
 

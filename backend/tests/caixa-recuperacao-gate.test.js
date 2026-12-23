@@ -75,14 +75,15 @@ function aparelho() {
 // Uma página aberta. `posts`/`gets`: falhas consumidas em ordem. 'perde' = o servidor grava e a resposta some;
 // { segura } = o envio fica parado no servidor, já dentro da gravação, e a pessoa vê queda de rede;
 // { gravaE: status } = grava e a resposta vira esse status; número = recusa sem chegar à rota; função = altera a resposta. Vazio = rede normal.
-function abrir(disco, { token = 'h.admin.s', posts = [], gets = [], apiReal = null } = {}) {
+function abrir(disco, { token = 'h.admin.s', posts = [], gets = [], apiReal = null, gestao = true } = {}) {
   const nos = new Map();
   const no = id => {
-    if (!nos.has(id)) nos.set(id, { value: '', textContent: '', innerHTML: '', dataset: {}, cents: null, classList: { add() {}, remove() {}, toggle() {} }, focus() { pagina.foco = id; }, querySelector: () => ({ focus() { pagina.foco = `${id} button`; } }) });
+    let html = ''; // como no DOM: texto e HTML são o mesmo conteúdo
+    if (!nos.has(id)) nos.set(id, { value: '', get textContent() { return html.replace(/<[^>]*>/g, ''); }, set textContent(t) { html = String(t); }, get innerHTML() { return html; }, set innerHTML(t) { html = String(t); }, dataset: {}, cents: null, classList: { add() {}, remove() {}, toggle() {} }, focus() { pagina.foco = id; }, querySelector: () => ({ focus() { pagina.foco = `${id} button`; } }) });
     return nos.get(id);
   };
   const sessao = { principal: 'user', user_id: TOKENS[token], empresa_id: token === 'h.outro.s' ? EB : E };
-  const pagina = { no, posts, gets, enviados: [], rotas: [], foco: null, state: { session: sessao }, confirma: true };
+  const pagina = { no, posts, gets, enviados: [], rotas: [], foco: null, state: { session: sessao }, confirma: true, dialogos: [], recargas: [] };
   const api = async (path, { method = 'GET', body } = {}) => {
     const falha = (method === 'POST' ? posts : gets).shift();
     if (method === 'POST') { pagina.enviados.push(structuredClone(body)); pagina.rotas.push(path); }
@@ -101,15 +102,20 @@ function abrir(disco, { token = 'h.admin.s', posts = [], gets = [], apiReal = nu
   };
   const contexto = vm.createContext({
     document: { getElementById: no }, state: pagina.state, api: apiReal || api, getSession: () => pagina.state.session,
-    sessionPode: () => true, readCents: n => n.cents, resetMasked: n => { n.cents = null; }, centsToBRL: c => 'R$ ' + c,
-    escapeHtml: String, CSS: { escape: String }, confirmAction: async () => pagina.confirma, genIdempotencyKey: () => randomUUID(),
+    sessionPode: acao => gestao || acao !== 'painel:financeiro', todayStr: () => DIA, readCents: n => n.cents, resetMasked: n => { n.cents = null; }, centsToBRL: c => 'R$ ' + c,
+    escapeHtml: String, CSS: { escape: String }, confirmAction: async d => { pagina.dialogos.push(`${d.title} ${d.message}`); return pagina.confirma; }, genIdempotencyKey: () => randomUUID(),
     criarRegistroDoCaixa: () => criarRegistroDoCaixa({ transacao: disco.transacao })
   });
   vm.runInContext(TELA, contexto);
   contexto.__dia = DIA;
-  vm.runInContext('atualizarCaixa = async () => {}; seletor = { getSelection: () => ({ start: __dia, end: __dia }) };', contexto);
+  contexto.__recarregou = d => { pagina.recargas.push(d); };
+  contexto.__fim = null;
+  vm.runInContext("atualizarCaixa = async () => { modoPeriodo(!diaEscolhido()); __recarregou(diaEscolhido()); }; seletor = { getSelection: () => ({ start: __dia, end: __fim || __dia }), setSelection: s => { __dia = s.start; __fim = s.end; } };", contexto);
   const rodar = codigo => vm.runInContext(codigo, contexto);
-  pagina.dia = d => { contexto.__dia = d; };
+  pagina.dia = (d, fim = d) => { contexto.__dia = d; contexto.__fim = fim; };
+  pagina.diaNaTela = () => rodar('diaEscolhido()');
+  pagina.ofereceIrAoDia = () => /data-caixa-ir-dia/.test(no('caixaFechamentoMsg').innerHTML);
+  pagina.irAoDia = () => rodar("typeof irAoDiaCancelado === 'function' && irAoDiaCancelado()");
   pagina.recuperar = () => rodar("typeof recuperarPendencias === 'function' && recuperarPendencias()");
   // Como o clique: a tentativa é a do cartão mostrado (a `n`-ésima, quando há de mais de um dia).
   pagina.cartoes = op => [...no(op === 'ajuste' ? 'caixaPendenteAjuste' : 'caixaPendenteFechamento').innerHTML.matchAll(/data-caixa-tentativa="([^"]+)" data-estado="([^"]+)"/g)].map(([, id, estado]) => ({ id, estado }));
@@ -731,4 +737,96 @@ test('R33 cancelou sem saber e reenvia a mesma: a recusa não vira desfecho; can
   assert.match(p.no('caixaPendenteFechamento').innerHTML, /não aceita mais o envio/);
   await p.agir('fechamento', 'cancelar');
   assert.deepEqual([p.estado('fechamento'), disco.valores.size], [null, 0]);
+});
+
+const ONTEM = '2026-11-09';
+// Uma tentativa de ontem já cancelável, com outro dia na tela e valores desse outro dia digitados.
+async function ontemCancelavel(disco, opcoes) {
+  comGuarda();
+  const p = abrir(disco, { posts: [503], ...opcoes });
+  db.caixa_ajustes.push({ id: randomUUID(), empresa_id: E, unidade_id: null, data: ONTEM, tipo: 'suprimento', valor_centavos: 5000, motivo: 'Troco', idempotency_key: 'x', actor_id: ADMIN });
+  p.dia(ONTEM);
+  if (opcoes?.gestao === false) await criarRegistroDoCaixa({ transacao: disco.transacao }).iniciar(p.state.session, 'fechamento', { data: ONTEM, contadoDinheiroCentavos: 0, fundoTrocoCentavos: 0, idempotencyKey: randomUUID() });
+  else await p.fechamento(0);
+  if (opcoes?.gestao === false) { p.posts.length = 0; await p.recuperar(); }
+  await p.agir('fechamento', 'retomar');
+  assert.ok(ofereceCancelar(p), p.msg('fechamento'));
+  p.dia(DIA);
+  p.no('caixaContado').cents = 777; p.no('caixaFundo').cents = 88; p.no('caixaJustificativa').value = 'Texto de hoje';
+  p.foco = null; p.recargas.length = 0;
+  return p;
+}
+const formulario = p => [p.no('caixaContado').cents, p.no('caixaFundo').cents, p.no('caixaJustificativa').value];
+
+test('R34 cancela a de ontem com hoje na tela: diz os dois dias, não leva à justificativa de hoje; a ação troca o dia sem levar valores', async () => {
+  const disco = aparelho();
+  const p = await ontemCancelavel(disco);
+  await p.agir('fechamento', 'cancelar');
+  assert.match(p.msg('fechamento'), /09\/11\/2026 cancelada/);
+  assert.match(p.msg('fechamento'), /10\/11\/2026/, 'diz qual dia está na tela');
+  assert.notEqual(p.foco, 'caixaJustificativa');
+  assert.deepEqual([p.ofereceIrAoDia(), p.diaNaTela(), formulario(p)], [true, DIA, [777, 88, 'Texto de hoje']], 'nada muda sem o toque');
+  const antes = p.enviados.length;
+  await p.irAoDia();
+  assert.deepEqual([p.diaNaTela(), p.recargas, formulario(p), p.foco, p.ofereceIrAoDia()], [ONTEM, [ONTEM], [null, null, ''], 'caixaContado', false]);
+  assert.equal(p.enviados.length, antes, 'trocar o dia não envia');
+  await p.fechamento(0, 'Sangria de ontem');
+  assert.deepEqual(db.caixa_fechamentos.map(f => [f.data, f.observacao]), [[ONTEM, 'Sangria de ontem']]);
+});
+
+test('R35 o diálogo final diz o dia, o contado e o fundo; fechar outro dia de propósito continua possível', async () => {
+  const p = await ontemCancelavel(aparelho());
+  await p.agir('fechamento', 'cancelar');
+  p.confirma = false;
+  const antes = p.enviados.length;
+  await p.fechamento(777, 'Sobra de hoje');
+  assert.match(p.dialogos.at(-1), /10\/11\/2026/);
+  assert.match(p.dialogos.at(-1), /R\$ 777 contados.*fundo de troco de R\$ 0/);
+  assert.equal(p.enviados.length, antes, 'recusar o diálogo não envia');
+  p.confirma = true;
+  await p.fechamento(777, 'Sobra de hoje');
+  assert.deepEqual(db.caixa_fechamentos.map(f => [f.data, f.contado_dinheiro_centavos]), [[DIA, 777]]);
+});
+
+test('R36 mesmo dia: orienta e leva à justificativa, sem botão de troca', async () => {
+  const p = await ontemCancelavel(aparelho());
+  p.dia(ONTEM);
+  await p.agir('fechamento', 'cancelar');
+  assert.deepEqual([p.foco, p.ofereceIrAoDia(), p.diaNaTela()], ['caixaJustificativa', false, ONTEM]);
+  assert.match(p.msg('fechamento'), /09\/11\/2026 cancelada/);
+});
+
+test('R37 período na tela (formulário escondido): oferece o dia, sem foco em campo invisível', async () => {
+  const p = await ontemCancelavel(aparelho());
+  p.dia(ONTEM, DIA);
+  await p.agir('fechamento', 'cancelar');
+  assert.deepEqual([p.ofereceIrAoDia(), p.foco === 'caixaJustificativa'], [true, false]);
+  assert.match(p.msg('fechamento'), /período/);
+  await p.irAoDia();
+  assert.equal(p.diaNaTela(), ONTEM);
+});
+
+test('R38 quem só fecha hoje (D-099): sem botão para um dia que a tela não abre, e a mensagem não traz valores', async () => {
+  const p = await ontemCancelavel(aparelho(), { token: 'h.recep.s', gestao: false });
+  await p.agir('fechamento', 'cancelar');
+  assert.deepEqual([p.ofereceIrAoDia(), p.foco === 'caixaJustificativa'], [false, false]);
+  assert.match(p.msg('fechamento'), /09\/11\/2026 cancelada.*só fecha o dia de hoje, 10\/11\/2026.*gestão/);
+  assert.doesNotMatch(p.msg('fechamento'), /R\$|esperado|diferença/);
+});
+
+test('R39 a oferta não atravessa sessão, dia escolhido, recarga nem outra aba', async () => {
+  const disco = aparelho();
+  const p = await ontemCancelavel(disco);
+  const aba = abrir(disco);
+  await aba.recuperar();
+  await p.agir('fechamento', 'cancelar');
+  assert.ok(p.ofereceIrAoDia());
+  await aba.agir('fechamento', 'cancelar'); // já resolvida na outra aba: só refaz a lista
+  assert.deepEqual([aba.ofereceIrAoDia(), aba.enviados.length, aba.foco], [false, 0, null]);
+  const q = abrir(disco);
+  await q.recuperar();
+  assert.deepEqual([q.ofereceIrAoDia(), q.enviados.length], [false, 0]);
+  p.state.session = { principal: 'user', user_id: RECEP, empresa_id: E };
+  await p.irAoDia();
+  assert.deepEqual([p.diaNaTela(), formulario(p), p.recargas], [DIA, [777, 88, 'Texto de hoje'], []], 'a outra sessão não tem o dia nem o formulário trocados');
 });
