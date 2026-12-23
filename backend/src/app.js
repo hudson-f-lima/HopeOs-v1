@@ -25,6 +25,7 @@ const { randomUUID } = require('crypto');
 const { publicBookingRouter } = require('./routes/publicBooking');
 const { clientePortalRouter } = require('./routes/clientePortal');
 const { requireAuth } = require('./middleware/auth');
+const { limiteUso } = require('./middleware/limiteUso');
 const { securityHeaders } = require('./middleware/securityHeaders');
 const { serverTiming } = require('./observability/serverTiming');
 const { mapErrorForResponse, resumoErroParaLog } = require('./errors');
@@ -65,6 +66,8 @@ const corsOptions = {
 
     return callback(null, false);
   },
+  // A PWA fica em outra origem: sem isto o navegador esconde o código de suporte e a espera do 429.
+  exposedHeaders: ['X-Request-Id', 'Retry-After'],
   // Cacheia o preflight por 2h (teto do Chromium) para cortar OPTIONS repetidos no boot da PWA.
   maxAge: 7200
 };
@@ -78,7 +81,9 @@ app.set('trust proxy', 1); // Render: req.ip do cliente real (rate limit de logi
 const JSON_BODY_LIMIT = '100kb';
 // A query pode conter dados pessoais ou credenciais. Mantém o caminho para diagnóstico.
 morgan.token('url', req => (req.originalUrl || req.url).split('?')[0]);
-app.use(morgan(':method :url :status :response-time ms - :res[content-length]'));
+// O mesmo código do cabeçalho X-Request-Id: sem ele, só as linhas de erro eram localizáveis.
+morgan.token('rid', req => req.id);
+app.use(morgan(':method :url :status :response-time ms - :res[content-length] req=:rid'));
 // Agendamento online (público, sem login): antes do parser global (tem o seu, de
 // 10 kB) e do requireAuth. Tenant só pelo mapa slug → empresa do servidor; sem o
 // mapa (PUBLIC_BOOKING_LINKS) responde 404 em tudo. Nunca cria req.auth.
@@ -104,6 +109,7 @@ app.get('/api/health/banco', async (req, res) => {
 // Sessão (login/refresh/logout/me) antes do perímetro; o resto exige principal.
 app.use('/api', authRouter);
 app.use('/api', requireAuth);
+app.use('/api', limiteUso); // depois do auth: a chave vem só de req.auth
 app.use('/api', require('./middleware/painelCache').cachePainel.mutacoes);
 app.use('/api', adminRouter);
 app.use('/api', onboardingRouter);

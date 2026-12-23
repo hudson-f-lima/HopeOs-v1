@@ -39,6 +39,7 @@ Este arquivo é só índice. O estado operacional está em [`PROJECT_STATE.md`](
 - [PRD saída App Barber v5](planning/SAIDA_APPBARBER_V5_PRD.md): objetivos, benchmarks e ondas.
 - [SPEC saída App Barber v5](planning/SAIDA_APPBARBER_V5_SPEC.md): contratos e invariantes DRAFT, sem DDL aplicada.
 - [PROMPT_DEV fatia zero](planning/SAIDA_APPBARBER_V5_PROMPT_DEV.md): execução sem migration e diagnóstico local.
+- Benchmark de kits SaaS (2026-12-23): [PRD](planning/BENCHMARK_KITS_PRD.md), [SPEC](planning/BENCHMARK_KITS_SPEC.md) e [PROMPT_DEV](planning/BENCHMARK_KITS_PROMPT_DEV.md): log rastreável, limite de uso, análise estática e corridas; sem migration.
 - [Migration 045 / D-140](DECISIONS.md#d-140--preparação-da-045-ledger-de-pagamento-da-equipe-m16): preparação em PR draft, sem aplicação ou ativação; [UP](../supabase/migrations/045_equipe_payout_ledger.sql), [rollback](../supabase/rollback/045_down.sql) e [testes](../TESTING.md#gates-sql).
 - [Skill de prontidão](../.claude/skills/hopeos-release-readiness/SKILL.md): evidência, isolamento e liberação condicionada.
 
