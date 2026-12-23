@@ -305,6 +305,27 @@ test('C301 aviso de online novo (C3): recepção vê o agendamento feito pelo li
   assert.strictEqual((await request('GET', '/api/agenda/online-novos')).status, 401);
 });
 
+test('C302 aviso de online novo: sem evento não lê cadastros; com evento lê só os ids citados', async () => {
+  const original = SupabaseRepository.prototype.list;
+  const lidas = [];
+  SupabaseRepository.prototype.list = function (tabela, filtros, opcoes = {}) {
+    lidas.push([tabela, filtros.empresa_id, opcoes.ids]);
+    return original.call(this, tabela, filtros, opcoes);
+  };
+  try {
+    const nada = await request('GET', `/api/agenda/online-novos?desde=${encodeURIComponent('2026-11-10T12:00:01Z')}`, { token: 'h.recep.s' });
+    assert.deepStrictEqual([nada.status, nada.data.data.itens], [200, []]);
+    assert.deepStrictEqual(lidas, [], 'sem evento novo, nenhuma leitura de agenda ou cadastro');
+    const r = await request('GET', '/api/agenda/online-novos', { token: 'h.recep.s' });
+    assert.ok(r.data.data.total > 0);
+    assert.deepStrictEqual(lidas.map(l => l[0]).sort(), ['agendamentos', 'clientes', 'profissionais', 'servicos']);
+    assert.ok(lidas.every(([, empresa, ids]) => empresa === A && ids.length > 0 && ids.length <= 50));
+    // A ordem segue a dos eventos: o mais recente primeiro.
+    const criados = r.data.data.itens.map(i => i.criadoEm);
+    assert.deepStrictEqual(criados, [...criados].sort().reverse());
+  } finally { SupabaseRepository.prototype.list = original; }
+});
+
 // --- Controles negativos ----------------------------------------------------
 function routerMutante(trocas) {
   const arquivo = path.join(__dirname, '../src/services/PublicBookingService.js');

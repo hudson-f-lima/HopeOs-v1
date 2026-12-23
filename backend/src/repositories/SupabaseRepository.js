@@ -27,6 +27,23 @@ function mapCheckoutError(error) {
   return createAppError(error.message, message, status);
 }
 
+// Tabelas sem coluna `id`: a chave primária que dá ordem estável à leitura paginada.
+// paginacao-estavel-gate confere este mapa contra as migrations.
+const CHAVES_SEM_ID = {
+  assinatura_plano_profissionais: ['plano_id', 'profissional_id'],
+  checkout_agendamentos_046: ['empresa_id', 'agendamento_id'],
+  cliente_contas: ['user_id'],
+  formas_pagamento: ['empresa_id', 'code'],
+  integration_scopes: ['integration_id', 'scope'],
+  membership_units: ['membership_id', 'unit_id'],
+  no_show_attendance_events: ['agendamento_id'],
+  profissional_servicos: ['profissional_id', 'servico_id'],
+  saas_webhook_failures: ['empresa_id', 'event_id'],
+  tenant_credit_reservations: ['empresa_id', 'idempotency_key'],
+  tenant_wallets: ['empresa_id'],
+  webhook_inbox_events: ['event_id']
+};
+
 class SupabaseRepository {
   constructor(empresaId = env.DEFAULT_EMPRESA_ID) {
     this.supabase = getSupabase();
@@ -51,6 +68,7 @@ class SupabaseRepository {
     const PAGE_SIZE = 1000;
     const rows = [];
     let from = 0;
+    let colunas = Array.isArray(ordem) ? ordem : ordem ? [ordem] : [];
     for (;;) {
       let query = this.supabase.from(table).select(campos);
       for (const [key, value] of Object.entries(filters)) {
@@ -69,13 +87,18 @@ class SupabaseRepository {
         else query = incluirSemUnidade ? query.or(`unidade_id.in.(${lista.join(',')}),unidade_id.is.null`) : query.in('unidade_id', lista);
       }
       if (foraPeriodo) query = query.or(`data.lt.${foraPeriodo.inicio},data.gt.${foraPeriodo.fim}`);
-      // Ordem explícita nas leituras paginadas de indicadores. Outras tabelas têm PK composta.
-      for (const item of (Array.isArray(ordem) ? ordem : ordem ? [ordem] : [])) {
+      for (const item of colunas) {
         query = typeof item === 'string' ? query.order(item) : query.order(item.coluna, { ascending: item.ascending });
       }
       const tamanho = limite ? Math.min(PAGE_SIZE, limite - from) : PAGE_SIZE;
       const { data, error } = await query.range(from, from + tamanho - 1);
       if (error) throw error;
+      // Sem ordem, uma gravação entre duas páginas muda a posição das linhas e a leitura perde ou
+      // repete registros. Página cheia: recomeça pela chave primária. Lista de uma página só não muda.
+      if (!colunas.length && data?.length === PAGE_SIZE && limite !== PAGE_SIZE) {
+        colunas = CHAVES_SEM_ID[table] || ['id'];
+        continue;
+      }
       rows.push(...(data || []));
       if (!data || data.length < tamanho || rows.length === limite) break;
       from += PAGE_SIZE;
@@ -941,4 +964,4 @@ function erroDaAgenda(error) {
   return error;
 }
 
-module.exports = { SupabaseRepository, mapEstornoError, erroDaAgenda };
+module.exports = { CHAVES_SEM_ID, SupabaseRepository, mapEstornoError, erroDaAgenda };

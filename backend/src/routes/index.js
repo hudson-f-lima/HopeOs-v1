@@ -1103,16 +1103,20 @@ router.get('/agenda/online-novos', authorize('agenda:ver'), async (req, res, nex
     const repo = new SupabaseRepository(req.auth.empresa_id);
     const eventos = await repo.eventosAgendaDesde(TIPO_ORIGEM_ONLINE, desde.toISOString(), 100);
     const ids = [...new Set(eventos.map(e => e.agendamento_id).filter(Boolean))].slice(0, 50);
-    const [agendamentos, clientes, servicos, profissionais] = await Promise.all([
-      Promise.all(ids.map(id => repo.getByIdScoped('agendamentos', id))),
-      repo.list('clientes', { empresa_id: repo.empresaId }),
-      repo.list('servicos', { empresa_id: repo.empresaId }),
-      repo.list('profissionais', { empresa_id: repo.empresaId })
-    ]);
+    // A tela consulta esta rota o tempo todo e quase sempre não há nada novo: sem evento, só a leitura
+    // de eventos. Com evento, lê apenas os agendamentos e nomes citados (no máximo 50).
+    const porIds = (tabela, lista, campos) => lista.length
+      ? repo.list(tabela, { empresa_id: repo.empresaId }, { ids: [...new Set(lista)], campos }) : [];
+    const lidos = new Map((await porIds('agendamentos', ids)).map(a => [a.id, a]));
     const proprio = req.authz && req.authz.own ? (req.authz.profissionalId || req.auth.profissional_id) : null;
     const nome = (lista, id) => ((lista.find(x => x.id === id) || {}).nome) || null;
     const criadoEm = new Map(eventos.map(e => [e.agendamento_id, e.created_at]));
-    const itens = agendamentos.filter(Boolean).filter(a => podeUnidadeDoAgendamento(req.auth, a)).filter(a => !proprio || a.profissional_id === proprio).map(a => ({
+    const visiveis = ids.map(id => lidos.get(id)).filter(Boolean)
+      .filter(a => podeUnidadeDoAgendamento(req.auth, a)).filter(a => !proprio || a.profissional_id === proprio);
+    const [clientes, servicos, profissionais] = await Promise.all(
+      [['clientes', 'cliente_id'], ['servicos', 'servico_id'], ['profissionais', 'profissional_id']]
+        .map(([tabela, coluna]) => porIds(tabela, visiveis.map(a => a[coluna]).filter(Boolean), 'id,nome')));
+    const itens = visiveis.map(a => ({
       agendamentoId: a.id, data: String(a.data), horario: String(a.horario).slice(0, 5), status: a.status,
       clienteNome: nome(clientes, a.cliente_id), servicoNome: nome(servicos, a.servico_id), profissionalNome: nome(profissionais, a.profissional_id),
       criadoEm: criadoEm.get(a.id) || null

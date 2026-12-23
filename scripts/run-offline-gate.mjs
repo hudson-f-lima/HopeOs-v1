@@ -9,6 +9,7 @@ export const flowGateTests = Object.freeze([
   'metas-ganhos-ux-gate.test.js',
   's0-2-rbac-lgpd-perf-gate.test.js',
   'comandas-pagination-gate.test.js',
+  'paginacao-estavel-gate.test.js',
   'escalas-ficha-ui-gate.test.js',
   'onda05-boot-producao-gate.test.js',
   'm21-recursos-waitlist-gate.test.js',
