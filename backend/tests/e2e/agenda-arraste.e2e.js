@@ -100,9 +100,20 @@ async function irPara(p, data) {
   console.log('PRÉVIA livre:', JSON.stringify(pv2));
   confere('prévia livre mostra início–fim e profissional', pv2 && /livre/.test(pv2.cls) && pv2.texto.includes('09:00–09:30 · Bruno'), JSON.stringify(pv2));
   confere('soltar grava em Bruno 09:00', JSON.stringify(resumo(await ativosDe(cli[0]))) === JSON.stringify(['Bruno 09:00']), JSON.stringify(resumo(await ativosDe(cli[0]))));
-  const desfazer = p.locator('.toast .toast-action-btn', { hasText: 'Desfazer' });
-  confere('aviso com "Desfazer" aparece', await desfazer.count() === 1);
-  await desfazer.click(); await p.waitForTimeout(1300);
+  // O aviso só sai depois de reler a semana, então pode chegar após a gravação. Espera limitada a 5 s
+  // desde o soltar (arrastar() já gastou 1,3 s). Exige um único aviso, o desta remarcação.
+  const LIMITE_AVISO_MS = 5000 - 1300;
+  const idMovido = (await ativosDe(cli[0]))[0].id;
+  const avisos = p.locator('.toast', { has: p.locator('.toast-action-btn', { hasText: 'Desfazer' }) });
+  const apareceu = await avisos.first().waitFor({ state: 'visible', timeout: LIMITE_AVISO_MS }).then(() => true, () => false);
+  const textos = await avisos.allInnerTexts();
+  confere('aviso com "Desfazer" aparece', apareceu && textos.length === 1 && textos[0].includes('Remarcado para 09:00 com Bruno.'), JSON.stringify(textos));
+  const [resposta] = await Promise.all([
+    p.waitForResponse(r => r.request().method() === 'PATCH' && r.url().endsWith(`/agenda/${idMovido}/status`), { timeout: 5000 }).catch(() => null),
+    avisos.locator('.toast-action-btn').click({ timeout: 5000 })
+  ]);
+  confere('"Desfazer" remarca no servidor o card movido', resposta?.status() === 200, String(resposta?.status()));
+  await p.waitForTimeout(1300);
   confere('desfazer volta para Ana 09:00 (no servidor)', JSON.stringify(resumo(await ativosDe(cli[0]))) === JSON.stringify(['Ana 09:00']), JSON.stringify(resumo(await ativosDe(cli[0]))));
 
   // 3) Destino ocupado: prévia vermelha com o nome; soltar PERGUNTA (D-087). Cancelar não muda nada;
