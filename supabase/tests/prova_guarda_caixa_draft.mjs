@@ -15,6 +15,7 @@ const UP = bloco('up'); const DOWN = bloco('down');
 const trocar = (sql, de, para) => { if (sql.split(de).length !== 2) throw new Error('Alvo do controle mudou: ' + de.slice(0, 60)); return sql.replace(de, () => para); };
 const espera = ms => new Promise(r => setTimeout(r, ms));
 const abertas = new Set();
+process.env.PGCLIENTENCODING = 'UTF8';
 
 // Uma conexão psql persistente. Cada comando devolve { ok, sqlstate, erro, linhas }.
 class Sessao {
@@ -67,8 +68,8 @@ async function provar(origem, nome, up) {
     const estado = k => um(adm, `select string_agg(estado, ',' order by estado) from caixa_intencoes where chave = '${k}'`);
     const [x, y] = [new Sessao(banco), new Sessao(banco)];
 
-    const [legado, vazio, emCurso] = [uuid(), uuid(), uuid()];
-    await gravar(x, legado); await gravar(x, vazio, { o: '' });
+    const [legado, vazio, unicode, emCurso] = [uuid(), uuid(), uuid(), uuid()];
+    await gravar(x, legado); await gravar(x, vazio, { o: '' }); await gravar(x, unicode, { o: '\u00a0\u3000Sobra\u000b' });
     await um(x, 'begin'); await gravar(x, emCurso);
     const mig = new Sessao(banco, null); let aplicou = false;
     const aplicando = mig.sql(`\\set ON_ERROR_STOP on\n${up.replace(/;\s*$/, '')}`).then(r => { aplicou = true; return r; });
@@ -78,6 +79,28 @@ async function provar(origem, nome, up) {
     confere('M1 UP espera o fechamento em curso', esperou);
     confere('M2 histórico e em curso entram como EFETIVADA', await cancelar(x, legado) === 'EFETIVADA' && await cancelar(x, emCurso) === 'EFETIVADA');
     confere('M3 justificativa vazia no histórico equivale a nula', await cancelar(x, vazio) === 'EFETIVADA');
+
+    confere('M4 histórico com espaços Unicode nas pontas equivale ao texto aparado', await cancelar(x, unicode, { o: 'Sobra' }) === 'EFETIVADA' && await cancelar(x, unicode, { o: 'vSobra' }) === 'P0001 INTENCAO_DIVERGENTE');
+
+    { // Contrato de texto() do backend: String.prototype.trim(), e nada além disso.
+      const cp = c => String.fromCodePoint(c); const js = [];
+      for (let c = 1; c <= 0x10ffff; c++) if ((c < 0xd800 || c > 0xdfff) && cp(c).trim() === '') js.push(c);
+      const h = t => `public.caixa_pedido_hash('2026-11-10', 1, 0, ${t})`;
+      // Os controles varrem só a faixa que contém todos os espaços; a prova principal varre o Unicode inteiro.
+      const faixa = nome === 'normal' ? 'generate_series(1, 1114111)' : '(select generate_series(1, 12543) union all select 65279)';
+      const sql = await um(adm, `with base as materialized (select ${h("'Sobra'")} sobra, ${h('null')} nulo) select string_agg(c::text, ',' order by c) from ${faixa} v(c), base where c not between 55296 and 57343 and (${h("chr(c) || 'Sobra'")} = sobra or ${h("'Sobra' || chr(c)")} = sobra or ${h('chr(c)')} = nulo)`);
+      confere('H1 apara exatamente os caracteres do trim() do JavaScript', sql === js.join(), `${js.length} caracteres`);
+      const bordas = js.map(cp).join(''); const miolo = 'vírgula,  ação\u00a0日本 é e\u0301 😀 v'; const iguais = [];
+      for (const o of [`${bordas}${miolo}${bordas}`, miolo]) for (const reenvio of [miolo, `${bordas}${miolo}`]) { const k = uuid(); await gravar(x, k, { o }); iguais.push(await cancelar(y, k, { o: reenvio })); }
+      confere('H2 gatilho e RPC dão o mesmo hash, com ou sem espaços nas pontas', iguais.every(q => q === 'EFETIVADA'), iguais.join());
+      const k = uuid(); await gravar(x, k, { o: 'Sobra' }); const kn = uuid(); await gravar(x, kn); const distintas = [];
+      for (const o of ['vSobra', 'Sobrav', 'vSobrav', 'VSobra', '\u200bSobra']) distintas.push(await cancelar(y, k, { o }));
+      distintas.push(await cancelar(y, kn, { o: 'v' }), await cancelar(y, kn, { o: 'vvv' }));
+      confere('H3 letra v e outros caracteres visíveis nas pontas não colidem', distintas.every(q => q === 'P0001 INTENCAO_DIVERGENTE'), distintas.join());
+      const km = uuid(); await gravar(x, km, { o: miolo }); const internos = [];
+      for (const o of [miolo.replace('  ', ' '), miolo.replace('\u00a0', ' '), miolo.replace('ç', 'c'), miolo.replace('e\u0301', 'é'), miolo.replace('😀', '')]) internos.push(await cancelar(y, km, { o }));
+      confere('H4 miolo, acentos e Unicode são preservados', internos.every(q => q === 'P0001 INTENCAO_DIVERGENTE'), internos.join());
+    }
 
     const corrida = async (primeiro, segundo, desfecho) => {
       const k = uuid(); await um(x, 'begin'); const r1 = await primeiro(x, k);
@@ -173,11 +196,16 @@ const conflito = '  on conflict (empresa_id, operacao, chave) do nothing;';
 const semUnico = trocar(UP, ",\n  primary key (empresa_id, operacao, chave)\n", '\n').replaceAll(conflito, ';')
   .replaceAll('into strict', 'into').replaceAll("i.chave = new.idempotency_key;", "i.chave = new.idempotency_key order by i.estado desc limit 1;").replaceAll('i.chave = p_chave;', 'i.chave = p_chave order by i.estado limit 1;');
 const semCarga = trocar(UP, UP.slice(UP.indexOf('insert into public.caixa_intencoes (empresa_id, operacao, chave, estado, actor_id, competencia, contado_centavos, fundo_centavos, pedido_hash, created_at)'), UP.indexOf('-- Devolve só o desfecho')), '');
+const APARAR = UP.match(/btrim\(p_observacao, (E'[^']+')\)/)[1];
 const controles = [
   ['sem_unicidade', semUnico, ['C1', 'C2', 'C7']],
   ['sem_gatilho', trocar(UP, UP.match(/create trigger trg_caixa_fechamento_efetivar[\s\S]*?;/)[0], ''), ['C2', 'C3', 'C6']],
   ['sem_carga', semCarga, ['M2', 'M3']],
-  ['vazio_diferente_de_nulo', trocar(UP, "nullif(btrim(p_observacao, E' \\t\\n\\r\\f\\v'), '')", 'p_observacao'), ['M3', 'R1']],
+  ['vazio_diferente_de_nulo', trocar(UP, `nullif(btrim(p_observacao, ${APARAR}), '')`, 'p_observacao'), ['M3', 'R1']],
+  // Expressão anterior deste rascunho; até o PG16 ela também retirava a letra v.
+  ['aparar_antigo', trocar(UP, APARAR, "E' \\t\\n\\r\\f\\v'"), ['M4', 'H1', 'H2']],
+  // A mesma colisão do PG16, escrita sem escape para falhar em qualquer versão.
+  ['aparar_letra_v', trocar(UP, APARAR, `${APARAR} || 'v'`), ['M4', 'H1', 'H3']],
   ['sem_ator', trocar(UP, 'v.actor_id <> p_actor_id or ', ''), ['S1']],
   ['sem_vinculo', trocar(UP, "    raise exception 'ATOR_SEM_VINCULO' using errcode = 'P0001';", '    null;'), ['S2']],
 ];

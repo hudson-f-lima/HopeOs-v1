@@ -19,7 +19,7 @@ Um fechamento enviado sem justificativa pode ficar sem resposta e depois ser rec
 
 - **Um só desfecho:** a chave primária (empresa, operação, chave) decide. Quem chega depois espera o commit do outro.
 - **Todos os escritores:** o gatilho está no banco e cobre o insert direto de instâncias e PWAs antigas. Nenhuma RPC grava nessa tabela.
-- **Cancelar:** `caixa_fechamento_cancelar`, só `service_role`. Exige vínculo ativo, mesmo ator, empresa, dia, valores e texto. Nulo, vazio e só espaços são a mesma ausência de justificativa.
+- **Cancelar:** `caixa_fechamento_cancelar`, só `service_role`. Exige vínculo ativo, mesmo ator, empresa, dia, valores e texto. Nulo, vazio e só espaços são a mesma ausência de justificativa; o texto é aparado como no `trim()` do backend e o miolo não muda.
 - **D-099:** a resposta traz só o estado, nunca o esperado nem a diferença.
 - **D-013:** nenhum fechamento é criado, alterado ou estornado. O registro não é lançamento financeiro e guarda o hash do texto, não o texto.
 
@@ -36,7 +36,7 @@ Um fechamento enviado sem justificativa pode ficar sem resposta e depois ser rec
 5. Pré-checagem somente leitura em produção.
 
 ## Prova
-`TEST_DB=<banco com 001–046> node supabase/tests/prova_guarda_caixa_draft.mjs` extrai os blocos abaixo e roda em clones descartáveis: 24 verificações e 7 controles negativos. `supabase/tests/run.sh` a executa.
+`TEST_DB=<banco com 001–046> node supabase/tests/prova_guarda_caixa_draft.mjs` extrai os blocos abaixo e roda em clones descartáveis: 29 verificações e 9 controles negativos. `supabase/tests/run.sh` a executa.
 
 <!-- up -->
 ```sql
@@ -68,10 +68,11 @@ revoke all on table public.caixa_intencoes from public, anon, authenticated, ser
 grant select on table public.caixa_intencoes to service_role;
 
 -- Nulo, vazio e só espaços são a mesma ausência de justificativa. O texto não é guardado aqui, só o hash.
+-- Retira das pontas os mesmos 25 caracteres do trim() do backend. Sempre por código: E'\v' vira a letra v até o PG16.
 create function public.caixa_pedido_hash(p_data date, p_contado int, p_fundo int, p_observacao text)
 returns text language sql stable set search_path = '' as $$
   select encode(sha256(convert_to(jsonb_build_array('caixa-fechamento:v1', to_char(p_data, 'YYYY-MM-DD'), p_contado, p_fundo,
-    nullif(btrim(p_observacao, E' \t\n\r\f\v'), ''))::text, 'UTF8')), 'hex')
+    nullif(btrim(p_observacao, E'\u0009\u000A\u000B\u000C\u000D\u0020\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF'), ''))::text, 'UTF8')), 'hex')
 $$;
 
 -- No banco, para valer também para o insert direto de instâncias e clientes antigos.
