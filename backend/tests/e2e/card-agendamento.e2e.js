@@ -8,6 +8,8 @@
 //      vê "Profissional" editável.
 //   6) Troca de cliente: resposta atrasada da lista de espera não apaga a busca. O teste segura cada
 //      resposta real e a solta na ordem que quer: digitação rápida, busca apagada, fechar e reabrir, erro.
+//      Escolha que saiu da tela não vale: mudar a busca limpa e bloqueia o botão (nenhum envio).
+//      Aviso das regras: o reenvio leva o cliente e o motivo do primeiro envio, mesmo se a tela mudou.
 //   5) Camadas: Gestão → Clientes → "+ Novo" abre o modal por cima do painel; Esc fecha só o de cima.
 const { chromium } = require('playwright');
 const { irParaGestao } = require('./navegacao');
@@ -185,8 +187,25 @@ const topoEm = (p, sel) => p.evaluate(s => {
   await r.check('input[name="agcMotivo"][value="vaga_repassada"]');
   const dica = limpo(await r.textContent('#agcMotivoDica'));
   confere('passar a vaga explica que não conta contra quem desistiu', /não conta como falta nem como cancelamento tardio/.test(dica) && (await r.textContent('#agcSalvar')).trim() === 'Passar a vaga', dica);
-  await r.fill('#agcClienteBusca', 'Joana');
+  const envios = [];
+  r.on('request', q => { if (q.method() === 'POST' && /\/trocar-cliente$/.test(new URL(q.url()).pathname)) envios.push(q.postDataJSON()); });
+  const bloqueado = () => r.locator('#agcSalvar').isDisabled();
+  const tocarSalvar = async () => { await r.evaluate(() => document.getElementById('agcSalvar').click()); await assentar(); };
+  const motivo = () => r.locator('input[name="agcMotivo"]:checked').inputValue();
+  const retrato = async () => JSON.stringify((await db('agendamentos')).map(a => [a.id, a.cliente_id, a.status, a.data, a.horario]).sort());
+  const semEscolha = await bloqueado();
   await presas[0].soltar(); await assentar();
+  await r.fill('#agcClienteBusca', 'Bruna');
+  await r.click(`[data-agc-cliente="${daBarba.id}"]`);
+  const comEscolha = await bloqueado(); const agendaAntes = await retrato();
+  await r.fill('#agcClienteBusca', 'Joana'); await assentar();
+  const soJoana = await temChip(outro.id) && !await temChip(daBarba.id) && await r.locator('#agcClientes [aria-selected="true"]').count() === 0;
+  const semNovaEscolha = await bloqueado(); await tocarSalvar();
+  confere('escolher um cliente e mudar a busca: botão bloqueado, nenhum envio, agenda intacta, motivo mantido', semEscolha && !comEscolha && soJoana && semNovaEscolha
+    && envios.length === 0 && await retrato() === agendaAntes && await motivo() === 'vaga_repassada', JSON.stringify({ semEscolha, comEscolha, soJoana, semNovaEscolha, envios }));
+  await r.fill('#agcClienteBusca', 'Bruna'); await assentar();
+  confere('voltar à busca anterior não ressuscita a escolha', await temChip(daBarba.id) && await bloqueado() && await r.locator('#agcClientes .selected').count() === 0);
+  await r.fill('#agcClienteBusca', 'Joana');
   await r.click(`[data-agc-cliente="${outro.id}"]`);
   await r.click('#agcSalvar');
   await r.waitForSelector('#actionSheet', { state: 'hidden', timeout: 8000 }); await r.waitForTimeout(600);
@@ -197,6 +216,29 @@ const topoEm = (p, sel) => p.evaluate(s => {
   confere('vaga passada: novo cliente no mesmo horário "agendado"; anterior cancelado com vaga_repassada', novoT && novoT.status === 'agendado' && String(novoT.horario).startsWith('10:00')
     && novoT.profissional_id === movido.profissional_id && novoT.servico_id === movido.servico_id
     && agsT.find(a => a.id === movido.id).status === 'cancelado' && Boolean(evT));
+  confere('nova escolha explícita: um único envio, com o cliente visível', envios.length === 1 && envios[0].clienteId === outro.id && envios[0].motivo === 'vaga_repassada', JSON.stringify(envios));
+
+  // Aviso das regras: a tela muda enquanto o servidor responde; o reenvio segue a intenção original.
+  const regra = v => fetch(`${API}/api/empresa`, { method: 'PATCH', headers: adm, body: JSON.stringify({ agendaMaxFuturosRecepcao: v }) }).then(x => x.ok);
+  const regraLigada = await regra(1);
+  let soltarAviso; const seguraAviso = new Promise(ok => { soltarAviso = ok; });
+  await r.route('**/api/agenda/*/trocar-cliente', async rota => { const x = await rota.fetch(); if (envios.length === 1) await seguraAviso; await rota.fulfill({ response: x }); });
+  envios.length = 0;
+  await abrirTroca(novoT.id);
+  await r.fill('#agcClienteBusca', 'Bruna'); await r.click(`[data-agc-cliente="${daBarba.id}"]`);
+  await r.click('#agcSalvar'); await assentar();
+  await r.fill('#agcClienteBusca', 'Maria'); await r.click(`[data-agc-cliente="${naEspera.id}"]`);
+  await r.check('input[name="agcMotivo"][value="vaga_repassada"]');
+  const travado = await bloqueado(); await tocarSalvar();
+  confere('envio em andamento: escolher outro cliente não libera segundo envio', travado && envios.length === 1, String(envios.length));
+  soltarAviso(); await r.waitForSelector('#conflict-dialog[open]', { timeout: 8000 });
+  const pergunta = limpo(await r.textContent('#conflict-dialog'));
+  await r.click('#confirm-action-ok');
+  await r.waitForSelector('#actionSheet', { state: 'hidden', timeout: 8000 }); await r.waitForTimeout(600);
+  const agsR = await db('agendamentos'); const doPar = agsR.filter(a => a.cliente_id === daBarba.id && a.data === depois && String(a.horario).startsWith('10:00'));
+  confere('aviso aceito: o reenvio leva o mesmo cliente e motivo, e a pergunta diz quem entra', regraLigada && envios.length === 2 && envios.every(e => e.clienteId === daBarba.id && e.motivo === 'correcao') && envios[1].aceitarAvisos === true
+    && /Bruna Barba/.test(pergunta) && doPar.length === 1 && doPar[0].profissional_id === novoT.profissional_id && !agsR.some(a => a.cliente_id === naEspera.id), `${pergunta} | ${JSON.stringify(envios)}`);
+  await regra(null); await r.unroute('**/api/agenda/*/trocar-cliente');
 
   // 5) Camadas: Gestão → Clientes → + Novo por cima; Esc fecha só o de cima.
   await irParaGestao(r);

@@ -17,10 +17,10 @@ const EDITAVEL = ['agendado', 'confirmado'];
 
 // ---------- Regras da agenda (D-049) ----------
 // O servidor devolve 409 REGRAS_DA_AGENDA com os avisos; a recepção decide seguir (fica no histórico).
-export async function confirmarRegras(err) {
+export async function confirmarRegras(err, contexto = '') {
   if (!err || err.code !== 'REGRAS_DA_AGENDA') return false;
   const avisos = ((err.details && err.details.avisos) || []).map(a => a.mensagem);
-  return confirmAction({ title: 'Regras da agenda', message: avisos.join(' • ') + ' Seguir mesmo assim? Fica registrado como exceção.', confirmLabel: 'Seguir mesmo assim' });
+  return confirmAction({ title: 'Regras da agenda', message: contexto + avisos.join(' • ') + ' Seguir mesmo assim? Fica registrado como exceção.', confirmLabel: 'Seguir mesmo assim' });
 }
 
 // Regras do salão para a tela (prazo de cancelamento, alerta de atraso, "Cliente chegou").
@@ -146,7 +146,12 @@ export function abrirEditor(item, campoNome) {
   box.classList.remove('hidden');
   document.querySelectorAll('.agc-campo[data-editar]').forEach(b => b.classList.toggle('ativo', b.dataset.editar === campoNome));
   if (campoNome === 'quando') { sugerirLivres(); el('agcData').addEventListener('change', sugerirLivres); }
-  if (campoNome === 'cliente') { clienteEscolhido = null; dicaMotivo(); sugerirClientes(''); el('agcClienteBusca').addEventListener('input', ev => sugerirClientes(ev.target.value)); }
+  if (campoNome === 'cliente') {
+    clienteEscolhido = null; dicaMotivo(); sugerirClientes('');
+    // Mudar a busca desfaz a escolha: só vale o cliente tocado na lista que está na tela.
+    el('agcClienteBusca').addEventListener('input', ev => { clienteEscolhido = null; atualizarSalvar(); sugerirClientes(ev.target.value); });
+  }
+  atualizarSalvar();
   box.querySelector('select, input')?.focus();
 }
 
@@ -169,6 +174,12 @@ async function sugerirLivres() {
 
 // ---------- Troca de cliente (D-051) ----------
 let clienteEscolhido = null;
+let salvando = false;
+// Sem cliente escolhido ou com envio em andamento, não há o que salvar.
+function atualizarSalvar() {
+  const b = el('agcSalvar');
+  if (b) b.disabled = salvando || Boolean(alvo && alvo.campo === 'cliente' && !clienteEscolhido);
+}
 let esperaCache = null;
 const semAcento = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const sobrenome = n => semAcento(n).trim().split(/\s+/).slice(1).pop() || '';
@@ -214,13 +225,13 @@ async function sugerirClientes(busca) {
   box.innerHTML = html || '<p class="agc-dica">' + (termo.length >= 2 ? 'Nenhum cliente com esse nome. Cadastre em Clientes e volte aqui.' : 'Digite o nome para buscar.') + '</p>';
 }
 
-async function trocarCliente(item, extra = {}) {
-  const motivo = (document.querySelector('input[name="agcMotivo"]:checked') || {}).value;
-  if (!clienteEscolhido) throw new Error('Escolha o novo cliente.');
+// `troca` ({ clienteId, motivo }) é fixada no toque em salvar: o reenvio após o aviso não relê a tela.
+async function trocarCliente(item, troca, extra = {}) {
+  if (!troca.clienteId) throw new Error('Escolha o novo cliente.');
   try {
-    return await api('/agenda/' + encodeURIComponent(item.id) + '/trocar-cliente', { method: 'POST', body: { clienteId: clienteEscolhido, motivo, ...extra } });
+    return await api('/agenda/' + encodeURIComponent(item.id) + '/trocar-cliente', { method: 'POST', body: { ...troca, ...extra } });
   } catch (err) {
-    if (!extra.aceitarAvisos && await confirmarRegras(err)) return trocarCliente(item, { ...extra, aceitarAvisos: true });
+    if (!extra.aceitarAvisos && await confirmarRegras(err, 'Novo cliente: ' + findClienteNome(troca.clienteId) + '. ')) return trocarCliente(item, troca, { ...extra, aceitarAvisos: true });
     throw err;
   }
 }
@@ -259,11 +270,12 @@ async function reagendar(item, mudancas, extra = {}) {
 }
 
 async function salvar() {
+  if (salvando) return;
   const { item, campo: c } = alvo;
-  const botao = el('agcSalvar'); botao.disabled = true;
+  salvando = true; atualizarSalvar();
   try {
     if (c === 'cliente') {
-      await trocarCliente(item);
+      await trocarCliente(item, { clienteId: clienteEscolhido, motivo: (document.querySelector('input[name="agcMotivo"]:checked') || {}).value });
     } else if (c === 'duracao') {
       const d = Number(el('agcDuracao').value);
       if (!Number.isInteger(d) || d < 10 || d > 480) throw new Error('Duração entre 10 e 480 minutos.');
@@ -292,7 +304,7 @@ async function salvar() {
     await loadWeekAgenda();
   } catch (err) {
     erro(err.message);
-  } finally { if (el('agcSalvar')) botao.disabled = false; }
+  } finally { salvando = false; atualizarSalvar(); }
 }
 
 export function initCardAgendamento() {
@@ -313,7 +325,7 @@ export function initCardAgendamento() {
     if (ev.target.closest('#agcCancelar')) return fecharEditor();
     if (ev.target.closest('#agcSalvar')) return salvar();
     const cl = ev.target.closest('[data-agc-cliente]');
-    if (cl) { clienteEscolhido = cl.dataset.agcCliente; el('agcClientes').querySelectorAll('[data-agc-cliente]').forEach(x => { const on = x === cl; x.classList.toggle('selected', on); x.setAttribute('aria-selected', String(on)); }); return; }
+    if (cl) { clienteEscolhido = cl.dataset.agcCliente; el('agcClientes').querySelectorAll('[data-agc-cliente]').forEach(x => { const on = x === cl; x.classList.toggle('selected', on); x.setAttribute('aria-selected', String(on)); }); atualizarSalvar(); return; }
     if (ev.target.matches && ev.target.matches('input[name="agcMotivo"]')) return dicaMotivo();
     const h = ev.target.closest('[data-agc-hora]');
     if (h) { el('agcHora').value = h.dataset.agcHora; el('agcLivres').querySelectorAll('.chip').forEach(x => x.classList.toggle('selected', x === h)); return; }
