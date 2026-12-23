@@ -183,8 +183,11 @@ function dicaMotivo() {
 }
 // Sugestões: lista de espera do serviço, mesma família (sobrenome ou telefone), recentes do
 // profissional na semana; e a busca pelo nome.
+// Só a última busca do editor aberto desenha: resposta atrasada da lista de espera é descartada.
+let sugestaoSeq = 0;
 async function sugerirClientes(busca) {
-  const { item } = alvo;
+  const { item } = alvo; const box = el('agcClientes');
+  const seq = ++sugestaoSeq;
   const todos = (state.catalog.clientes || []).filter(c => c.ativo !== false && c.id !== item.cliente_id);
   const atual = (state.catalog.clientes || []).find(c => c.id === item.cliente_id) || {};
   const grupos = [];
@@ -193,9 +196,12 @@ async function sugerirClientes(busca) {
   else {
     if (sessionPode('espera:ver')) {
       if (!esperaCache || esperaCache.servico !== item.servico_id) {
-        esperaCache = { servico: item.servico_id, lista: await getListaEspera({ servicoId: item.servico_id, status: 'aguardando' }).catch(() => []) };
+        box.innerHTML = '<p class="agc-dica">Buscando sugestões…</p>';
+        const lista = await getListaEspera({ servicoId: item.servico_id, status: 'aguardando' }).catch(() => null);
+        if (seq !== sugestaoSeq || !box.isConnected) return;
+        esperaCache = lista && { servico: item.servico_id, lista }; // falha não fica guardada: a próxima abertura pede de novo
       }
-      const ids = esperaCache.lista.map(x => x.cliente_id);
+      const ids = (esperaCache ? esperaCache.lista : []).map(x => x.cliente_id);
       grupos.push(['Lista de espera deste serviço', todos.filter(c => ids.includes(c.id))]);
     }
     const sob = sobrenome(atual.nome); const tel = digitos(atual.whatsapp || atual.telefone);
@@ -205,7 +211,7 @@ async function sugerirClientes(busca) {
   }
   const html = grupos.filter(([, l]) => l.length).map(([t, l]) => '<p class="agc-grupo-tit">' + escapeHtml(t) + '</p>'
     + l.map(c => '<button type="button" class="chip' + (clienteEscolhido === c.id ? ' selected' : '') + '" role="option" aria-selected="' + (clienteEscolhido === c.id) + '" data-agc-cliente="' + escapeHtml(c.id) + '">' + escapeHtml(c.nome) + '</button>').join('')).join('');
-  el('agcClientes').innerHTML = html || '<p class="agc-dica">' + (termo.length >= 2 ? 'Nenhum cliente com esse nome. Cadastre em Clientes e volte aqui.' : 'Digite o nome para buscar.') + '</p>';
+  box.innerHTML = html || '<p class="agc-dica">' + (termo.length >= 2 ? 'Nenhum cliente com esse nome. Cadastre em Clientes e volte aqui.' : 'Digite o nome para buscar.') + '</p>';
 }
 
 async function trocarCliente(item, extra = {}) {

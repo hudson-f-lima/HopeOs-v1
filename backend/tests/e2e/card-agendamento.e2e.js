@@ -6,6 +6,8 @@
 //   3) Duração +15 pelo card.
 //   4) Recepção sem permissão de trocar profissional de outro? (recepção pode); profissional não
 //      vê "Profissional" editável.
+//   6) Troca de cliente: resposta atrasada da lista de espera não apaga a busca. O teste segura cada
+//      resposta real e a solta na ordem que quer: digitação rápida, busca apagada, fechar e reabrir, erro.
 //   5) Camadas: Gestão → Clientes → "+ Novo" abre o modal por cima do painel; Esc fecha só o de cima.
 const { chromium } = require('playwright');
 const { irParaGestao } = require('./navegacao');
@@ -114,21 +116,86 @@ const topoEm = (p, sel) => p.evaluate(s => {
 
   // 6) Troca de cliente (D-051): passar a vaga pela busca; o original fica cancelado com vaga repassada.
   const outro = (await (await fetch(`${API}/api/clientes`, { method: 'POST', headers: adm, body: JSON.stringify({ nome: 'Joana Vaga', whatsapp: '11 95555-1234' }) })).json()).data;
-  await r.goto(APP); await r.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 }); await r.waitForTimeout(800);
-  await irPara(r, depois);
-  await abrirCard(r, movido.id);
+  const criar = async (rota, body) => {
+    const x = await (await fetch(`${API}/api${rota}`, { method: 'POST', headers: adm, body: JSON.stringify(body) })).json();
+    if (!x.ok) throw new Error(`fixture ${rota}: ${JSON.stringify(x.error)}`);
+    return x.data;
+  };
+  const naEspera = await criar('/clientes', { nome: 'Maria Espera', whatsapp: '11 95555-2345' });
+  const daBarba = await criar('/clientes', { nome: 'Bruna Barba', whatsapp: '11 95555-3456' });
+  const outroHorario = await criar('/agenda', { clienteId: daBarba.id, servicoId: BARBA, profissionalId: ANA, data: depois, horario: '12:00' });
+  await criar('/lista-espera', { clienteId: naEspera.id, servicoId: BARBA });
+
+  const presas = [];
+  await r.route('**/api/lista-espera?*', async rota => {
+    const resposta = await rota.fetch(); // conteúdo do momento do pedido, com os cabeçalhos reais
+    presas.push({ servico: new URL(rota.request().url()).searchParams.get('servicoId'), soltar: () => rota.fulfill({ response: resposta }), falhar: () => rota.abort() });
+  });
+  const pedidos = async n => { for (let i = 0; i < 50 && presas.length < n; i++) await r.waitForTimeout(100); return presas.length === n; };
+  const assentar = () => r.waitForTimeout(400);
+  const abrirTroca = async id => { await abrirCard(r, id); await r.click('[data-editar="cliente"]'); await r.waitForSelector('#agcClienteBusca'); };
+  const recomecar = async () => {
+    await r.goto(APP); await r.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 }); await r.waitForTimeout(800);
+    await irPara(r, depois); presas.length = 0; await abrirTroca(movido.id); await pedidos(1);
+  };
+  const lista = async () => limpo(await r.textContent('#agcClientes'));
+  const temChip = async id => await r.locator(`[data-agc-cliente="${id}"]`).count() === 1;
+
+  await recomecar();
+  await r.locator('#agcClienteBusca').pressSequentially('Joana');
+  await presas[0].soltar(); await assentar();
+  confere('digitação rápida: a lista de espera atrasada não apaga a busca', await temChip(outro.id) && /^Busca/.test(await lista()), await lista());
+
+  await recomecar();
+  await r.fill('#agcClienteBusca', 'Joana');
+  await criar('/lista-espera', { clienteId: outro.id, servicoId: CORTE });
+  await r.fill('#agcClienteBusca', '');
+  const pediuDeNovo = await pedidos(2); const enquanto = await lista();
+  confere('busca apagada: o resultado antigo sai enquanto a lista de espera carrega', pediuDeNovo && !await temChip(outro.id) && /Buscando/.test(enquanto), enquanto);
+  await presas[1]?.soltar(); await assentar(); const nova = await lista();
+  await presas[0].soltar(); await assentar();
+  confere('fora de ordem: a resposta antiga não troca a lista de espera mais nova', /Lista de espera deste serviço/.test(nova) && await lista() === nova && await temChip(outro.id), `${nova} → ${await lista()}`);
+
+  await recomecar();
+  let errosAntes = r.erros.length;
+  await r.click('#agcCancelar'); await presas[0].soltar(); await assentar();
+  confere('editor fechado: a resposta atrasada não gera erro', r.erros.length === errosAntes && await r.isHidden('#agcEditor'), JSON.stringify(r.erros.slice(errosAntes)));
   await r.click('[data-editar="cliente"]'); await r.waitForSelector('#agcClienteBusca');
+  await pedidos(2); await presas[1]?.soltar(); await assentar();
+  confere('reaberto: a lista de espera aparece com o campo vazio', /Lista de espera deste serviço/.test(await lista()) && await temChip(outro.id), await lista());
+
+  await recomecar();
+  await r.keyboard.press('Escape'); await r.waitForSelector('#actionSheet', { state: 'hidden' });
+  await abrirTroca(outroHorario.id); await pedidos(2);
+  await presas[1]?.soltar(); await assentar(); await presas[0].soltar(); await assentar();
+  confere('outro agendamento aberto: não recebe a lista de espera do anterior', presas[1]?.servico === BARBA && await temChip(naEspera.id) && !await temChip(outro.id), await lista());
+
+  await recomecar();
+  errosAntes = r.erros.length;
+  await r.fill('#agcClienteBusca', 'Joana'); await presas[0].falhar(); await assentar();
+  confere('falha atrasada da lista de espera não apaga a busca', await temChip(outro.id) && r.erros.length === errosAntes, await lista());
+
+  await recomecar();
+  await presas[0].falhar(); await assentar(); const semEspera = await lista();
+  await r.click('#agcCancelar'); await r.click('[data-editar="cliente"]'); await r.waitForSelector('#agcClienteBusca');
+  const tentou = await pedidos(2); await presas[1]?.soltar(); await assentar();
+  confere('falha não vira lista vazia guardada: reabrir pede de novo', !/Lista de espera|Buscando/.test(semEspera) && tentou && await temChip(outro.id), `${semEspera} → ${await lista()}`);
+
+  await recomecar();
   await r.check('input[name="agcMotivo"][value="vaga_repassada"]');
   const dica = limpo(await r.textContent('#agcMotivoDica'));
   confere('passar a vaga explica que não conta contra quem desistiu', /não conta como falta nem como cancelamento tardio/.test(dica) && (await r.textContent('#agcSalvar')).trim() === 'Passar a vaga', dica);
   await r.fill('#agcClienteBusca', 'Joana');
+  await presas[0].soltar(); await assentar();
   await r.click(`[data-agc-cliente="${outro.id}"]`);
   await r.click('#agcSalvar');
   await r.waitForSelector('#actionSheet', { state: 'hidden', timeout: 8000 }); await r.waitForTimeout(600);
+  await r.unroute('**/api/lista-espera?*');
   const agsT = await db('agendamentos');
   const novoT = agsT.find(a => a.cliente_id === outro.id && a.data === depois);
   const evT = (await db('agendamento_eventos')).find(e => e.agendamento_id === movido.id && e.tipo === 'vaga_repassada');
   confere('vaga passada: novo cliente no mesmo horário "agendado"; anterior cancelado com vaga_repassada', novoT && novoT.status === 'agendado' && String(novoT.horario).startsWith('10:00')
+    && novoT.profissional_id === movido.profissional_id && novoT.servico_id === movido.servico_id
     && agsT.find(a => a.id === movido.id).status === 'cancelado' && Boolean(evT));
 
   // 5) Camadas: Gestão → Clientes → + Novo por cima; Esc fecha só o de cima.
