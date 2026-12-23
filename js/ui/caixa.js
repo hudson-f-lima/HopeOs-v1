@@ -13,6 +13,9 @@ import { createHopeDateCalendar, PAST_PRESETS } from './components/dateCalendar.
 import { formatRange, daysBetween, MAX_RANGE_DAYS } from '../calendar-grid.js';
 
 const el = id => document.getElementById(id);
+// Sessão vencida, limite de uso e timeout não dizem se uma tentativa anterior gravou: a chave fica,
+// para a nova tentativa não lançar em dobro.
+const recusaDefinitiva = err => err.status >= 400 && err.status < 500 && ![401, 408, 425, 429].includes(err.status);
 const fmtData = d => { const [a, m, dd] = String(d).split('-'); return `${dd}/${m}/${a}`; };
 
 // "75,50" / "75.50" / "75" → 7550. Vazio → null (sem conferência).
@@ -226,7 +229,7 @@ async function fecharCaixa() {
     await atualizarCaixa();
     msg.textContent = r.diferencaCentavos === 0 ? 'Caixa fechado. Conferido: confere.' : `Caixa fechado. Conferido: diferença ${centsToBRL(r.diferencaCentavos)}.`;
   } catch (err) {
-    if (err.status && err.status < 500) chaves.fechamento = null;
+    if (recusaDefinitiva(err)) chaves.fechamento = null;
     msg.textContent = err.message;
     if (err.code === 'JUSTIFICATIVA_OBRIGATORIA') el('caixaJustificativa').focus();
   } finally { botao.disabled = false; }
@@ -249,7 +252,7 @@ async function lancarAjuste() {
     msg.textContent = 'Lançado.';
     await atualizarCaixa();
   } catch (err) {
-    if (err.status && err.status < 500) chaves.ajuste = null;
+    if (recusaDefinitiva(err)) chaves.ajuste = null;
     msg.textContent = err.message;
   } finally { botao.disabled = false; }
 }

@@ -142,6 +142,10 @@ Campos de autoria (`created_by`, `updated_by`, `cancelled_by`, `actor_id`, `inte
 | `POST /api/onboarding/servicos` | `empresa:configurar` | `{ itens: [{ nome, categoria, valorCentavos, duracaoMin, comissaoPct }] }` (até 50); nome repetido é ignorado |
 | `POST /api/onboarding/formas` | `empresa:configurar` | `{ itens: [{ code, label, taxaPct, diasRecebimento }] }`; código repetido é ignorado |
 
+## Limite de uso autenticado e ID da requisição
+
+Toda resposta traz `X-Request-Id`, o mesmo valor de `req=` na linha de acesso do servidor. Com `API_RATE_LIMIT_MAX` maior que zero, cada ator (usuário ou integração, por empresa) que exceder o máximo em `API_RATE_LIMIT_WINDOW_SEC` recebe 429 `API_RATE_LIMITED` com `Retry-After` em segundos; a rota não executa. Padrão: desligado. Gate: `observabilidade-limite-gate`.
+
 ## Consultas públicas do Brasil (BrasilAPI; ViaCep reserva do CEP)
 Só o backend chama o fornecedor (o CSP da PWA não libera outro host). Sai do servidor apenas o CEP, o CNPJ ou o ano; o valor vai na query (o log de acesso guarda só o caminho) e nunca volta em mensagem de erro. Nada é gravado: a tela preenche e a pessoa salva. Cache em memória (CEP 30 dias, CNPJ 7 dias, feriados 30 dias), timeout de 4 s e `CONSULTAS_BRASIL_ENABLED=false` desliga tudo.
 | Rota | Ação RBAC | Resposta |

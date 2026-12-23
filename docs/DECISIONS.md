@@ -2670,3 +2670,12 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 6. Usar o ID persistido do estorno como identidade da operação. Individualizar cada efeito pelo estorno, lançamento ou lote de origem e tipo de compensação. A mesma unicidade vale para pendências. Reentrega ou repetição concorrente deve recuperar a apuração original, inclusive quando o saldo ou a validade do lote já tiver mudado.
 
 - **Escolhas confirmadas pelo Owner (2026-12-20)** — fiado já pago com vínculo comprovado vira crédito livre do cliente (item 3); cashback consumido, valor inconclusivo e ciclo absorvido sem evidência seguem para a fila de conciliação, sem débito automático e sem geração de fiado. Estornos anteriores à implementação não são reprocessados automaticamente; levantamento e eventual compensação exigem inventário somente leitura e autorização própria.
+
+## D-144 — Asaas como fornecedor de cobrança, limite de uso desligado e SQL reunido em campanha futura
+
+**Decidido pelo Platform Owner em 2026-12-23.** Sem migration, ativação ou contratação. A D-143 segue reservada para a proposta da 047.
+
+- **Cobrança** — Asaas é o fornecedor. Encerra a comparação aberta com GalaxPay e outros; confirma a direção de 2026-11-30 (D-113). O banco só aceita `stripe_b2b`, `stripe_connect` e `pix_psp` como provedor, então a ativação depende de migration. Não registrar cobrança do Asaas sob um provedor Stripe para contornar a restrição. Webhook, billing e outbox seguem bloqueados até sandbox, migration e Red Team próprios; a cobrança dos salões mantém os pré-requisitos de `INTEGRACOES_FUTURAS.md` §8.
+- **Limite de uso** — `API_RATE_LIMIT_MAX=0` em produção até haver medição do pico por usuário.
+- **E-mail transacional e entrada do salão** — aguardar; na retomada, escolher pelo melhor custo-benefício. Até lá, a entrada do salão continua assistida.
+- **Migrations** — nenhuma nova por enquanto. As pendências serão tratadas numa campanha futura, inventariada em `docs/planning/MIGRACOES_PENDENTES.md`. Cada arquivo continua exigindo autorização específica; esta decisão não autoriza SQL.

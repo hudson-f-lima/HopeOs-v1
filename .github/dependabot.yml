@@ -1,0 +1,21 @@
+# Atualização de dependências (docs/planning/BENCHMARK_KITS_SPEC.md, S2).
+# Abre PR para revisão; nunca mescla sozinho. Versão maior do npm é decisão manual.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directories: ['/', '/backend']
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 2
+    groups:
+      menores-e-correcoes:
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 2
+    groups:
+      actions:
+        patterns: ['*']

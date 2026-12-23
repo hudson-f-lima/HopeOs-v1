@@ -51,6 +51,9 @@ const env = {
   LOGIN_RATE_LIMIT_WINDOW_MIN: positiveInteger(process.env.LOGIN_RATE_LIMIT_WINDOW_MIN, 15),
   // Refresh tem um orçamento por IP separado do login para acomodar redes compartilhadas.
   AUTH_REFRESH_RATE_LIMIT_IP_MAX: positiveInteger(process.env.AUTH_REFRESH_RATE_LIMIT_IP_MAX, 120),
+  // Requisições autenticadas por ator em cada janela. 0 = desligado (padrão): medir o pico antes de ligar.
+  API_RATE_LIMIT_MAX: positiveInteger(process.env.API_RATE_LIMIT_MAX, 0),
+  API_RATE_LIMIT_WINDOW_SEC: positiveInteger(process.env.API_RATE_LIMIT_WINDOW_SEC, 60),
   APP_TIMEZONE: process.env.APP_TIMEZONE || 'America/Sao_Paulo',
   // Agendamento online (draft docs/planning/AGENDAMENTO_ONLINE_DRAFT.md, opção B):
   // mapa JSON {"slug": "<uuid da empresa>"} configurado no servidor. Vazio = feature
