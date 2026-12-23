@@ -27,7 +27,9 @@ const espera = ms => new Promise(r => setTimeout(r, ms));
 async function filho([raiz, modo, idsJson]) {
   const ids = JSON.parse(idsJson);
   const src = createRequire(join(raiz, 'backend/src/app.js'));
-  src('./config/clock').definirRelogio(() => new Date(`${DIA}T15:00:00Z`));
+  let agora = Date.parse(`${DIA}T15:00:00Z`);
+  src('./config/clock').definirRelogio(() => new Date(agora));
+  process.on('message', ms => { agora += ms; process.send('relogio'); });
   const { createMemoryIdentityStore, setIdentityStore } = src('./auth/identityStore');
   const pessoas = { admin: ids.A, recepcao: ids.R, profissional: ids.P };
   setIdentityStore(createMemoryIdentityStore({
@@ -112,7 +114,8 @@ async function principal() {
         const r = await fetch(`http://127.0.0.1:${porta}/api${rota}`, { method: 'POST', headers: { authorization: `Bearer h.${papel}.s`, 'content-type': 'application/json' }, body: JSON.stringify(body) });
         return { status: r.status, body: await r.json().catch(() => ({})) }; // rota inexistente responde HTML
       };
-      return { ids, post, linhas: k => Number(psql(`select count(*) from caixa_fechamentos where empresa_id = '${ids.E}' and idempotency_key = '${k}'`)) };
+      const avancar = ms => new Promise(r => { p.once('message', r); p.send(ms); });
+      return { ids, post, avancar, linhas: k => Number(psql(`select count(*) from caixa_fechamentos where empresa_id = '${ids.E}' and idempotency_key = '${k}'`)) };
     }
     const doctor = async () => {
       const { runDoctor } = createRequire(import.meta.url)(join(RAIZ, 'backend/scripts/ops/doctor.js'));
@@ -181,11 +184,22 @@ async function principal() {
       const [ra, rb] = [await a, await b];
       ok(titulo, confere(ra, rb, real.linhas(k)), `${ra.status} e ${rb.status}`);
     }
+    // Limite focal: o pedido 31 do minuto é recusado sem chegar ao banco; depois da janela, a mesma tentativa resolve.
+    await real.avancar(61_000);
+    const repetida = randomUUID(); const barrada = randomUUID();
+    const ate30 = []; for (let i = 0; i < 30; i++) ate30.push((await real.post('admin', CANCELAR, corpo(repetida))).body.data?.estado);
+    const recusa = await real.post('admin', CANCELAR, corpo(barrada));
+    const semRegistro = psql(`select count(*) from caixa_intencoes where chave = '${barrada}'`) === '0';
+    await real.avancar(60_000);
+    const depois = await real.post('admin', CANCELAR, corpo(barrada));
+    ok('limite: 30 cancelamentos iguais, o 31º dá 429 sem registro no banco, e a mesma chave resolve depois', ate30.every(e => e === 'CANCELADA') && recusa.status === 429 && recusa.body.error?.code === 'API_RATE_LIMITED' && semRegistro && depois.body.data?.estado === 'CANCELADA', `${recusa.status}`);
+
     let ambos = 0; let nenhum = 0; let gravadas = 0; const N = 60;
     const chaves = Array.from({ length: N }, () => randomUUID());
-    const rs = await Promise.all(chaves.map(k => { const t = f => espera(Math.random() * 400).then(f); return Promise.all([real.post('admin', FECHAR, corpo(k)), t(() => real.post('admin', CANCELAR, corpo(k))), t(() => real.post('admin', FECHAR, corpo(k)))]); }));
+    const rs = [];
+    for (let i = 0; i < N; i += 30) { await real.avancar(61_000); rs.push(...await Promise.all(chaves.slice(i, i + 30).map(k => { const t = f => espera(Math.random() * 400).then(f); return Promise.all([real.post('admin', FECHAR, corpo(k)), t(() => real.post('admin', CANCELAR, corpo(k))), t(() => real.post('admin', FECHAR, corpo(k)))]); }))); }
     chaves.forEach((k, i) => { const n = real.linhas(k); const c = rs[i].some(r => r.body.data?.estado === 'CANCELADA'); gravadas += n; if (n > 1 || (n && c)) ambos++; if (!n && !c) nenhum++; });
-    ok(`${N} corridas por HTTP: um só desfecho, dos dois tipos`, !ambos && !nenhum && gravadas > 0 && gravadas < N, `gravadas ${gravadas}, canceladas ${N - gravadas}`);
+    ok(`${N} corridas por HTTP: um só desfecho, dos dois tipos`, rs.flat().every(r => r.status !== 429) && !ambos && !nenhum && gravadas > 0 && gravadas < N, `gravadas ${gravadas}, canceladas ${N - gravadas}`);
   } finally {
     for (const p of filhos) p.kill();
     for (const s of servidores) { s.close(); s.closeAllConnections(); }

@@ -92,6 +92,20 @@ const confere = (nome, ok, extra = '') => { console.log(`${ok ? 'OK ' : 'FALHOU'
   confere('diálogo final diz o dia e os valores', dialogo.includes(br(ontem)) && /R\$\s2,00 contados e fundo de troco de R\$\s0,00/.test(dialogo));
   await p.click('#confirm-action-ok'); await mensagem(/Caixa fechado/);
   confere('grava no dia da tentativa, uma vez', JSON.stringify((await db('caixa_fechamentos')).map(l => [l.data, l.observacao])) === JSON.stringify([[hoje, 'Sobra conferida'], [ontem, 'Sobra de ontem']]));
+  // Limite das consultas (60 por minuto, relógio real): a tentativa fica guardada e recarregar não envia.
+  modo = 'nao-chega'; await fechar('4,00', 'Sobra conferida'); await p.waitForSelector(`${card}[data-estado="pendente"]`);
+  modo = 'normal';
+  const { 'content-length': _c, host: _o, ...sessao } = original.headers;
+  const gastos = await Promise.all(Array.from({ length: 60 }, () => fetch(`${API}/api/caixa/fechamentos/tentativa?idempotencyKey=x`, { headers: sessao })));
+  const barrada = p.waitForResponse(r => /fechamentos\/tentativa\?/.test(r.url()) && r.status() === 429);
+  await p.click(`${card} [data-caixa-acao="conferir"]`);
+  const r429 = await barrada; await p.waitForFunction(c => /Muitas requisições seguidas/.test(document.querySelector(c).textContent), card);
+  confere('consulta acima do teto: 429 com espera, e a tentativa continua pendente', gastos.some(r => r.status === 429) && r429.headers()['retry-after'] === '60' && (await p.getAttribute(card, 'data-estado')) === 'pendente');
+  const antesDoLimite = enviados.length;
+  await p.reload(); await abrir(); await p.waitForSelector(`${card}[data-estado="pendente"]`);
+  confere('recarga com a consulta limitada: continua guardada e nada é enviado', enviados.length === antesDoLimite && (await db('caixa_fechamentos')).length === 2);
+  await p.click(`${card} [data-caixa-acao="retomar"]`); await mensagem(/Caixa fechado/);
+  confere('reenviar a mesma tentativa grava uma vez, mesmo com a consulta limitada', (await db('caixa_fechamentos')).length === 3 && enviados.at(-1).chave === enviados.at(-2).chave && !(await p.isVisible(card)));
   confere('sem erro de página nem violação de CSP', !erros.length && !(await p.evaluate(() => window.__csp.length)), JSON.stringify(erros));
   await b.close();
   if (falhas.length) { console.log(`\n${falhas.length} falha(s): ${falhas.join('; ')}`); process.exit(1); }

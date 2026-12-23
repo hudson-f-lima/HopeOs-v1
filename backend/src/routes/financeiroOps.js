@@ -4,6 +4,7 @@
 const express = require('express');
 const { createAppError } = require('../errors');
 const { authorize, assertOwn, assertNaoProprioDinheiro, pode } = require('../auth/rbac');
+const { criarLimiteDeRota } = require('../middleware/limiteUso');
 const { env, pagamentosEquipeLiberados } = require('../config/env');
 const clock = require('../config/clock');
 const { agoraNoFuso } = require('../engines/SlotEngine');
@@ -173,6 +174,16 @@ async function repetirOuGravar({ req, repo, tabela, key, igual, publicar, montar
   }
 }
 
+// Limite das rotas de tentativa: por pessoa, empresa e família, para que esgotar uma não trave as outras. Os POSTs
+// que gravam ficam de fora: reenviar a mesma tentativa resolve mesmo com a consulta limitada. Recusado, nada é
+// lido nem gravado, e o aparelho mantém a tentativa. HIPÓTESE a homologar antes do deploy: cada
+// ação da tela consulta todas as pendências (27 consultas num minuto intenso medido no gate), e 60 dá o dobro de
+// folga; cancelar é um pedido por toque, e 30 já excede o uso humano. PARCIAL: em memória, por instância; zera no restart.
+const limiteConsultaAjuste = criarLimiteDeRota({ max: 60, janelaSeg: 60 });
+const limiteConsultaFechamento = criarLimiteDeRota({ max: 60, janelaSeg: 60 });
+const limiteCancelamento = criarLimiteDeRota({ max: 30, janelaSeg: 60 });
+function limparLimitesCaixa() { for (const l of [limiteConsultaAjuste, limiteConsultaFechamento, limiteCancelamento]) l.limpar(); }
+
 // Só leitura: diz se a tentativa da própria pessoa foi gravada. "Não gravado" vale para o instante da consulta.
 async function consultarTentativa(req, res, tabela, publicar) {
   const key = chave(req.query.idempotencyKey);
@@ -181,7 +192,7 @@ async function consultarTentativa(req, res, tabela, publicar) {
   res.set('Cache-Control', 'no-store').json({ ok: true, data: { gravado: Boolean(e), lancamento: e ? publicar(e) : null, hoje: hoje() } });
 }
 
-router.get('/caixa/ajustes/tentativa', authorize('caixa:movimentar'), async (req, res, next) => {
+router.get('/caixa/ajustes/tentativa', limiteConsultaAjuste, authorize('caixa:movimentar'), async (req, res, next) => {
   try { await consultarTentativa(req, res, 'caixa_ajustes', ajustePublico); } catch (err) { next(err); }
 });
 
@@ -228,7 +239,7 @@ const exigirJustificativa = () => createAppError('JUSTIFICATIVA_OBRIGATORIA', `H
 
 const saidaFechamento = req => (pode(req.auth, 'painel:financeiro') ? fechamentoPublico : fechamentoCego);
 
-router.get('/caixa/fechamentos/tentativa', authorize('caixa:fechar'), async (req, res, next) => {
+router.get('/caixa/fechamentos/tentativa', limiteConsultaFechamento, authorize('caixa:fechar'), async (req, res, next) => {
   try { await consultarTentativa(req, res, 'caixa_fechamentos', saidaFechamento(req)); } catch (err) { next(err); }
 });
 
@@ -255,7 +266,7 @@ async function canceladaPelaPessoa(repo, req, p) {
 // Pede ao banco o desfecho único da tentativa: EFETIVADA (já gravada; nada muda) ou CANCELADA (nenhum envio com
 // esta chave grava mais). Qualquer outra resposta é erro, e a tentativa continua pendente no aparelho. O pedido
 // volta na resposta para a tela conferir que o desfecho é dela. Sem esperado nem diferença (D-099).
-router.post('/caixa/fechamentos/tentativa/cancelar', authorize('caixa:fechar'), async (req, res, next) => {
+router.post('/caixa/fechamentos/tentativa/cancelar', limiteCancelamento, authorize('caixa:fechar'), async (req, res, next) => {
   try {
     const p = pedidoDeFechamento(req, { exigirData: true });
     const { empresa_id: empresaId, actor_id: atorId } = req.auth;
@@ -836,4 +847,4 @@ router.get('/contas/equipe/corte', authorize('comissoes:pagar'), async (req, res
   } catch (err) { next(err); }
 });
 
-module.exports = { resolverEscopoUnidade, financeiroOpsRouter: router, resumoDoDia, recebimentosCarteiraDoPeriodo, fechamentoPublico, dataValida, resetRecusasCegas, MAX_RECUSAS_CEGAS };
+module.exports = { resolverEscopoUnidade, financeiroOpsRouter: router, resumoDoDia, recebimentosCarteiraDoPeriodo, fechamentoPublico, dataValida, resetRecusasCegas, limparLimitesCaixa, MAX_RECUSAS_CEGAS };

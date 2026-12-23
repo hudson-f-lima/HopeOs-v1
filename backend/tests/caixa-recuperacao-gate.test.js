@@ -19,11 +19,12 @@ const { createMemoryIdentityStore, setIdentityStore } = require('../src/auth/ide
 const { setAuthProvider } = require('../src/auth/provider');
 const { SupabaseRepository } = require('../src/repositories/SupabaseRepository');
 const { app } = require('../src/app');
+const { limparLimitesCaixa } = require('../src/routes/financeiroOps');
 
 const JS = resolve(__dirname, '../../apps/business/js');
 const TELA = readFileSync(resolve(JS, 'ui/caixa.js'), 'utf8').replace(/^import [\s\S]*?;$/gm, '').replace(/^export /gm, '');
-const [E, EB, UN, UNB, ADMIN, RECEP, PROF, OUTRO] = Array.from({ length: 8 }, randomUUID);
-const TOKENS = { 'h.admin.s': ADMIN, 'h.recep.s': RECEP, 'h.prof.s': PROF, 'h.outro.s': OUTRO };
+const [E, EB, UN, UNB, ADMIN, RECEP, PROF, OUTRO, DUAS] = Array.from({ length: 9 }, randomUUID);
+const TOKENS = { 'h.admin.s': ADMIN, 'h.recep.s': RECEP, 'h.prof.s': PROF, 'h.outro.s': OUTRO, 'h.duas.s': DUAS };
 const DIA = '2026-11-10';
 const MIN = 60_000;
 let agora, server, base, db, criarRegistroDoCaixa;
@@ -34,8 +35,8 @@ before(async () => {
   setIdentityStore(createMemoryIdentityStore({
     app_users: Object.values(TOKENS).map(id => ({ id, email: `${id}@example.test`, ativo: true })),
     unidades: [{ id: UN, empresa_id: E, ativo: true }, { id: UNB, empresa_id: EB, ativo: true }],
-    empresa_memberships: [[ADMIN, E, 'admin'], [RECEP, E, 'recepcao'], [PROF, E, 'profissional'], [OUTRO, EB, 'admin']]
-      .map(([user_id, empresa_id, role]) => ({ id: 'm-' + user_id, user_id, empresa_id, role, status: 'ativo' })),
+    empresa_memberships: [[ADMIN, E, 'admin'], [RECEP, E, 'recepcao'], [PROF, E, 'profissional'], [OUTRO, EB, 'admin'], [DUAS, E, 'admin'], [DUAS, EB, 'admin']]
+      .map(([user_id, empresa_id, role]) => ({ id: `m-${user_id}${user_id === DUAS ? empresa_id : ''}`, user_id, empresa_id, role, status: 'ativo' })),
     membership_units: [RECEP, PROF].map(u => ({ membership_id: 'm-' + u, unit_id: UN }))
   }));
   setAuthProvider({ getUser: async t => ({ id: TOKENS[t] }) });
@@ -48,6 +49,7 @@ const emCurso = []; // envios segurados: terminam antes de o servidor fechar
 const presas = []; // gravações seguradas: soltas no fim mesmo se um teste falhar
 beforeEach(() => {
   agora = Date.parse(`${DIA}T15:00:00Z`);
+  limparLimitesCaixa(); // o relógio volta a cada teste
   db = installMemoryBackend({ empresas: [{ id: E, nome: 'A' }, { id: EB, nome: 'B' }], comandos: [], comando_pagamentos: [], caixa_movimentos: [], formas_pagamento: [], caixa_ajustes: [], caixa_fechamentos: [] });
 });
 
@@ -649,8 +651,10 @@ test('R27 duas abas: a que ficou para trás não reenvia nem solta a tentativa n
 test('R28 duas abas cancelando e reenviando juntas: um só desfecho', async () => {
   comGuarda();
   for (let i = 0; i < 20; i++) {
+    agora += MIN; // cada rodada no seu minuto: aqui se prova a disputa, não o limite (R40)
     const k = randomUUID(); const body = { data: DIA, contadoDinheiroCentavos: 7000 + i, fundoTrocoCentavos: 0, observacao: 'Sobra conferida', idempotencyKey: k };
     const rs = await Promise.all(Array.from({ length: 6 }, (_, j) => chamar('h.admin.s', (i + j) % 2 ? CANCELAR : '/caixa/fechamentos', { method: 'POST', body })));
+    assert.ok(rs.every(r => r.status !== 429));
     const gravou = db.caixa_fechamentos.filter(f => f.idempotency_key === k).length;
     const estados = new Set(rs.map(r => r.body.data?.estado).filter(Boolean));
     assert.deepEqual([...estados], [gravou ? 'EFETIVADA' : 'CANCELADA']);
@@ -829,4 +833,138 @@ test('R39 a oferta não atravessa sessão, dia escolhido, recarga nem outra aba'
   p.state.session = { principal: 'user', user_id: RECEP, empresa_id: E };
   await p.irAoDia();
   assert.deepEqual([p.diaNaTela(), formulario(p), p.recargas], [DIA, [777, 88, 'Texto de hoje'], []], 'a outra sessão não tem o dia nem o formulário trocados');
+});
+
+// ---------- Limite focal das rotas de tentativa (D-144 segue: o limite global continua desligado) ----------
+const FAMILIAS = {
+  'consulta de ajuste': { teto: 60, rota: '/caixa/ajustes/tentativa?idempotencyKey=k' },
+  'consulta de fechamento': { teto: 60, rota: '/caixa/fechamentos/tentativa?idempotencyKey=k' },
+  cancelamento: { teto: 30, rota: CANCELAR, body: { data: DIA, contadoDinheiroCentavos: 0, fundoTrocoCentavos: 0, idempotencyKey: 'k' } }
+};
+const pedir = async ({ rota, body }, { token = 'h.admin.s', empresa, headers = {} } = {}) => {
+  const r = await fetch(base + rota, { method: body ? 'POST' : 'GET', headers: { ...(token ? { authorization: 'Bearer ' + token } : {}), ...(empresa ? { 'x-empresa-id': empresa } : {}), 'content-type': 'application/json', ...headers }, body: body && JSON.stringify(body) });
+  return { status: r.status, espera: r.headers.get('retry-after'), codigo: (await r.json()).error?.code };
+};
+const gastar = async (familia, opcoes) => { for (let i = 0; i < familia.teto; i++) assert.equal((await pedir(familia, opcoes)).status, 200, `pedido ${i + 1}`); };
+// Conta o que chega ao banco durante `acao`.
+async function acessos(acao) {
+  const P = SupabaseRepository.prototype; const originais = { list: P.list, insert: P.insert, cancelarFechamentoCaixa: P.cancelarFechamentoCaixa }; let n = 0;
+  for (const [nome, f] of Object.entries(originais)) P[nome] = function (...a) { n++; return f.apply(this, a); };
+  try { await acao(); } finally { Object.assign(P, originais); }
+  return n;
+}
+
+for (const [nome, familia] of Object.entries(FAMILIAS)) {
+  test(`R40 ${nome}: o pedido ${familia.teto + 1} no minuto recebe 429 com espera, sem tocar o banco; a janela libera`, async () => {
+    comGuarda();
+    await gastar(familia);
+    const antes = structuredClone(db.caixa_intencoes);
+    const n = await acessos(async () => assert.deepEqual(await pedir(familia), { status: 429, espera: '60', codigo: 'API_RATE_LIMITED' }));
+    assert.equal(n, 0);
+    assert.deepEqual(db.caixa_intencoes, antes);
+    agora += 59_999; assert.equal((await pedir(familia)).status, 429);
+    agora += 1; assert.equal((await pedir(familia)).status, 200, 'recusas não prolongam a espera');
+  });
+
+  test(`R41 ${nome}: isolado por pessoa, empresa e família; cabeçalho, query e corpo não dão outro teto`, async () => {
+    comGuarda();
+    await gastar(familia, { token: 'h.duas.s', empresa: E });
+    const daPessoa = (extra = {}, f = familia) => pedir(f, { token: 'h.duas.s', empresa: E, ...extra });
+    assert.equal((await daPessoa()).status, 429);
+    assert.equal((await pedir({ ...familia, body: familia.body && { ...familia.body, idempotencyKey: 'da-colega' } })).status, 200, 'colega da mesma empresa');
+    assert.equal((await daPessoa({ empresa: EB })).status, 200, 'a mesma pessoa em outra empresa');
+    for (const [outra, f] of Object.entries(FAMILIAS)) if (outra !== nome) assert.equal((await daPessoa({}, f)).status, 200, outra);
+    for (const headers of [{ 'x-forwarded-for': '203.0.113.9' }, { 'x-user-id': RECEP }, { 'x-request-id': 'novo' }]) assert.equal((await daPessoa({ headers })).status, 429);
+    const sep = familia.rota.includes('?') ? '&' : '?';
+    assert.equal((await daPessoa({}, { ...familia, rota: `${familia.rota}${sep}empresa_id=${EB}&actor_id=${RECEP}` })).status, 429);
+    assert.equal((await daPessoa({}, { ...familia, rota: familia.rota.replace('/tentativa', '/tentativa/').replace('//', '/') })).status, 429, 'barra a mais');
+    assert.equal((await daPessoa({}, { ...familia, rota: familia.rota.replace('caixa', 'CAIXA') })).status, 429, 'maiúsculas');
+    if (familia.body) assert.equal((await daPessoa({}, { ...familia, body: { ...familia.body, idempotencyKey: 'outra', empresaId: EB } })).status, 429);
+  });
+
+  test(`R42 ${nome}: 200 pedidos juntos passam exatamente ${familia.teto}; sem papel segue 403 e sem sessão 401, sem gastar o teto alheio`, async () => {
+    comGuarda();
+    const rs = await Promise.all(Array.from({ length: 200 }, () => pedir(familia)));
+    assert.deepEqual([200, 429].map(s => rs.filter(r => r.status === s).length), [familia.teto, 200 - familia.teto]);
+    assert.equal((await pedir(familia, { token: 'h.prof.s' })).status, 403);
+    for (let i = 0; i <= familia.teto; i++) assert.equal((await pedir(familia, { token: null })).status, 401);
+    assert.equal((await pedir({ ...familia, body: familia.body && { ...familia.body, idempotencyKey: 'r' } }, { token: 'h.recep.s' })).status, 200);
+  });
+}
+
+test('R43 consulta limitada na tela: a tentativa e a chave ficam guardadas, recarregar não envia, e depois da janela resolve', async () => {
+  const disco = aparelho();
+  const p = abrir(disco, { posts: [503] });
+  await p.fechamento(5000, 'Sobra conferida');
+  await gastarTela(FAMILIAS['consulta de fechamento']);
+  const guardada = [...disco.valores.values()];
+  const q = abrir(disco);
+  await q.recuperar();
+  await q.agir('fechamento', 'conferir');
+  assert.match(q.no('caixaPendenteFechamento').innerHTML, /Muitas requisições seguidas[\s\S]*pode já ter sido gravado/);
+  assert.deepEqual([q.estado('fechamento'), q.enviados.length, db.caixa_fechamentos.length], ['pendente', 0, 0]);
+  assert.deepEqual([...disco.valores.values()], guardada, 'mesma tentativa, mesma chave');
+  // Fechar não tem este teto: quem está limitado na consulta ainda resolve reenviando a mesma tentativa.
+  await q.agir('fechamento', 'retomar');
+  assert.deepEqual([db.caixa_fechamentos.map(f => f.idempotency_key), disco.valores.size], [[p.enviados[0].idempotencyKey], 0]);
+});
+async function gastarTela(familia, opcoes) { for (let i = 0; i < familia.teto; i++) await pedir(familia, opcoes); }
+
+test('R44 cancelamento limitado na tela: nada é cancelado nem solto; depois da janela, recarrega e cancela a mesma', async () => {
+  comGuarda();
+  const disco = aparelho();
+  const { p } = await presaPorJustificativa(disco);
+  await gastarTela({ teto: 30, rota: CANCELAR, body: { ...FAMILIAS.cancelamento.body, idempotencyKey: 'outra' } });
+  const guardada = [...disco.valores.values()];
+  await p.agir('fechamento', 'cancelar');
+  assert.match(p.no('caixaPendenteFechamento').innerHTML, /Cancelamento não confirmado\. Muitas requisições seguidas/);
+  assert.deepEqual([p.estado('fechamento'), ofereceCancelar(p), db.caixa_intencoes.some(i => i.chave === p.enviados[0].idempotencyKey)], ['pendente', true, false]);
+  assert.deepEqual([...disco.valores.values()], guardada);
+  agora += 60_000;
+  const q = abrir(disco);
+  await q.recuperar();
+  await q.agir('fechamento', 'cancelar');
+  assert.deepEqual([q.enviados[0].idempotencyKey, q.estado('fechamento'), disco.valores.size], [p.enviados[0].idempotencyKey, null, 0]);
+  assert.equal(db.caixa_intencoes.find(i => i.chave === p.enviados[0].idempotencyKey).estado, 'CANCELADA');
+});
+
+test('R45 ajuste limitado na consulta: nada é guardado nem lançado, e o que a pessoa digitou fica', async () => {
+  const disco = aparelho();
+  const p = abrir(disco);
+  await gastarTela(FAMILIAS['consulta de ajuste']);
+  await p.ajuste(5000, 'Depósito');
+  assert.match(p.msg('ajuste'), /Não lançado: Muitas requisições seguidas/);
+  assert.deepEqual([p.enviados.length, disco.valores.size, db.caixa_ajustes.length, p.no('caixaAjusteMotivo').value], [0, 0, 0, 'Depósito']);
+  agora += 60_000;
+  await p.ajuste(5000, 'Depósito');
+  assert.equal(db.caixa_ajustes.length, 1);
+});
+
+test('R46 ritmo intenso e legítimo num minuto cabe no teto: 3 dias pendentes, 2 abas, recargas, reenvios e cancelamentos', async t => {
+  comGuarda();
+  const disco = aparelho();
+  const respostas = []; const original = globalThis.fetch;
+  globalThis.fetch = async (url, o) => { const r = await original(url, o); if (/tentativa/.test(url)) respostas.push([new URL(url).pathname, r.status]); return r; };
+  try {
+    for (const dia of ['2026-11-08', '2026-11-09', DIA]) { const p = abrir(disco, { posts: [503] }); p.dia(dia); await p.fechamento(5000); }
+    for (let i = 0; i < 2; i++) await abrir(disco).recuperar();
+    const p = abrir(disco);
+    await p.recuperar();
+    for (let i = 0; i < 3; i++) await p.agir('fechamento', 'retomar', i);
+    for (let i = 0; i < 3; i++) await p.agir('fechamento', 'cancelar', 0);
+    assert.deepEqual([p.estado('fechamento'), disco.valores.size], [null, 0]);
+  } finally { globalThis.fetch = original; }
+  assert.ok(respostas.every(([, s]) => s === 200));
+  const consultas = respostas.filter(([r]) => /fechamentos\/tentativa$/.test(r)).length;
+  t.diagnostic(`ritmo intenso: ${consultas} consultas e ${respostas.length - consultas} cancelamentos no minuto (tetos 60 e 30)`);
+  assert.ok(consultas * 2 <= 60, 'folga de pelo menos o dobro');
+});
+
+test('R47 limite declarado: vale por processo. Reinício ou segunda instância abre um teto novo; não é cota global', () => {
+  const { criarLimiteDeRota } = require('../src/middleware/limiteUso');
+  const auth = { principal_type: 'user', empresa_id: E, user_id: ADMIN };
+  const passam = limite => Array.from({ length: 50 }, () => { let erro; limite({ auth }, { setHeader() {} }, e => { erro = e; }); return !erro; }).filter(Boolean).length;
+  const instancias = [0, 1].map(() => criarLimiteDeRota({ max: 30, janelaSeg: 60, clock: () => 1000 }));
+  assert.deepEqual(instancias.map(passam), [30, 30]);
+  assert.throws(() => criarLimiteDeRota({ max: 0, janelaSeg: 60 }), /teto/, 'não nasce desligado');
 });
