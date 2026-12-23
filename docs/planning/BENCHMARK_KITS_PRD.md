@@ -44,7 +44,8 @@ tenant por cabeçalho e políticas RLS para acesso direto do cliente ao banco.
 | Alertas antigos do CodeQL geram ruído | média | baixo | Triagem fora deste PR; o check não é obrigatório |
 | PRs do Dependabot consomem CI | média | baixo | Mensal, agrupado, no máximo 2 abertos por ecossistema |
 
-## Decisões do Owner pendentes
-1. Fornecedor de cobrança: destrava a rota de webhook, o billing e o outbox.
-2. Valor de `API_RATE_LIMIT_MAX` em produção, com base em medição.
-3. Fornecedor de SMTP e modelo de entrada do salão (assistida ou autocadastro).
+## Decisões do Owner (D-144, 2026-12-23)
+1. Cobrança: Asaas. A ativação espera sandbox, migration e Red Team.
+2. `API_RATE_LIMIT_MAX`: desligado até medir o pico por usuário.
+3. E-mail e autocadastro: aguardar; escolher por custo-benefício. Sem migration por enquanto
+   ([inventário](MIGRACOES_PENDENTES.md)).
