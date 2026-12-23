@@ -2679,3 +2679,10 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 - **Limite de uso** — `API_RATE_LIMIT_MAX=0` em produção até haver medição do pico por usuário.
 - **E-mail transacional e entrada do salão** — aguardar; na retomada, escolher pelo melhor custo-benefício. Até lá, a entrada do salão continua assistida.
 - **Migrations** — nenhuma nova por enquanto. As pendências serão tratadas numa campanha futura, inventariada em `docs/planning/MIGRACOES_PENDENTES.md`. Cada arquivo continua exigindo autorização específica; esta decisão não autoriza SQL.
+
+## D-145 — Guarda do fechamento de caixa: só a preparação em PR rascunho
+
+- **Autorização do Platform Owner, 2026-12-23** — exceção à D-144 somente para preparar o SQL da guarda (efetivar ou cancelar uma tentativa de fechamento), com rollback, gates e validação isolada, em PR rascunho separado.
+- **Não autorizado** — merge, número de migration, lock, SQL remoto, aplicação em produção e liberação do #235. A promoção exige nova decisão.
+- **Fonte técnica** — `docs/planning/CAIXA_GUARDA_FECHAMENTO_DRAFT.md`.
+- **Inalterado** — D-013, D-099, limite de uso da D-144 e migrations 001–046.
