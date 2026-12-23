@@ -80,8 +80,8 @@ function aparelho() {
 function abrir(disco, { token = 'h.admin.s', posts = [], gets = [], apiReal = null, gestao = true } = {}) {
   const nos = new Map();
   const no = id => {
-    let html = ''; // como no DOM: texto e HTML são o mesmo conteúdo
-    if (!nos.has(id)) nos.set(id, { value: '', get textContent() { return html.replace(/<[^>]*>/g, ''); }, set textContent(t) { html = String(t); }, get innerHTML() { return html; }, set innerHTML(t) { html = String(t); }, dataset: {}, cents: null, classList: { add() {}, remove() {}, toggle() {} }, focus() { pagina.foco = id; }, querySelector: () => ({ focus() { pagina.foco = `${id} button`; } }) });
+    let html = ''; // como no DOM, texto e HTML são o mesmo conteúdo; aqui o texto vem com a marcação
+    if (!nos.has(id)) nos.set(id, { value: '', get textContent() { return html; }, set textContent(t) { html = String(t); }, get innerHTML() { return html; }, set innerHTML(t) { html = String(t); }, dataset: {}, cents: null, classList: { add() {}, remove() {}, toggle() {} }, focus() { pagina.foco = id; }, querySelector: () => ({ focus() { pagina.foco = `${id} button`; } }) });
     return nos.get(id);
   };
   const sessao = { principal: 'user', user_id: TOKENS[token], empresa_id: token === 'h.outro.s' ? EB : E };
