@@ -71,6 +71,7 @@ function aparelho() {
 }
 
 // Uma página aberta. `posts`/`gets`: falhas consumidas em ordem. 'perde' = o servidor grava e a resposta some;
+// { segura } = o envio fica parado no servidor, já dentro da gravação, e a pessoa vê queda de rede;
 // { gravaE: status } = grava e a resposta vira esse status; número = recusa sem chegar à rota; função = altera a resposta. Vazio = rede normal.
 function abrir(disco, { token = 'h.admin.s', posts = [], gets = [] } = {}) {
   const nos = new Map();
@@ -84,6 +85,11 @@ function abrir(disco, { token = 'h.admin.s', posts = [], gets = [] } = {}) {
     const falha = (method === 'POST' ? posts : gets).shift();
     if (method === 'POST') pagina.enviados.push(structuredClone(body));
     if (typeof falha === 'number') throw erro(falha);
+    if (falha?.segura) {
+      falha.fim = chamar(token, path, { method, body });
+      await falha.segura.chegou;
+      throw erro(503, 'Tempo esgotado');
+    }
     const r = await chamar(token, path, { method, body });
     if (falha === 'perde') throw erro(503, 'Tempo esgotado');
     if (falha?.gravaE) throw erro(falha.gravaE);
@@ -94,7 +100,7 @@ function abrir(disco, { token = 'h.admin.s', posts = [], gets = [] } = {}) {
     document: { getElementById: no }, state: pagina.state, api, getSession: () => pagina.state.session,
     sessionPode: () => true, readCents: n => n.cents, resetMasked: n => { n.cents = null; }, centsToBRL: c => 'R$ ' + c,
     escapeHtml: String, confirmAction: async () => pagina.confirma, genIdempotencyKey: () => randomUUID(),
-    criarRegistroDoCaixa: () => criarRegistroDoCaixa({ transacao: disco.transacao, agora: () => agora })
+    criarRegistroDoCaixa: () => criarRegistroDoCaixa({ transacao: disco.transacao })
   });
   vm.runInContext(TELA, contexto);
   contexto.__dia = DIA;
@@ -170,21 +176,22 @@ for (const op of ['ajuste', 'fechamento']) {
     assert.match(p.msg(op), /Lançado|Caixa fechado/);
   });
 
-  test(`R03 ${op}: "não encontrado" só vira Não lançado depois do prazo; descartar exige isso e o novo grava um`, async () => {
+  test(`R03 ${op}: "não localizado" nunca vira "não lançado", nem com o tempo; a mesma tentativa resolve`, async () => {
     const disco = aparelho();
     const p = abrir(disco, { posts: [503] });
     await LANCAR[op](p);
-    agora += 2 * MIN;
-    await p.agir(op, 'descartar');
-    assert.equal(p.estado(op), 'pendente', 'envio ainda pode chegar');
-    assert.equal(disco.valores.size, 1);
-    agora += MIN;
-    await p.agir(op, 'conferir');
-    assert.equal(p.estado(op), 'nao-lancado');
-    await p.agir(op, 'descartar');
-    assert.deepEqual([p.estado(op), disco.valores.size, db[TABELA[op]].length], [null, 0, 0]);
-    await LANCAR[op](p);
-    assert.equal(db[TABELA[op]].length, 1);
+    for (const espera of [2 * MIN, 3 * MIN, 24 * 60 * MIN - 5 * MIN]) {
+      agora += espera;
+      await p.agir(op, 'conferir');
+      await p.agir(op, 'descartar');
+      assert.deepEqual([p.estado(op), disco.valores.size], ['pendente', 1]);
+      const card = p.no(op === 'ajuste' ? 'caixaPendenteAjuste' : 'caixaPendenteFechamento').innerHTML;
+      assert.match(card, /Não localizado no servidor até agora/);
+      assert.doesNotMatch(card, /<b>Não lançado|Descartar/);
+    }
+    agora = Date.parse(`${DIA}T15:10:00Z`);
+    await p.agir(op, 'retomar');
+    assert.deepEqual([db[TABELA[op]].length, disco.valores.size, p.estado(op)], [1, 0, null]);
   });
 
   test(`R04 ${op}: resposta 200 que não confere com o pedido não vira sucesso`, async () => {
@@ -232,11 +239,43 @@ test('R07 virada do dia: gravado ontem é reconhecido; não gravado não entra n
   await p.agir('ajuste', 'retomar');
   assert.equal(db.caixa_ajustes.length, 1, 'não lança o pedido do dia 11 no dia 12');
   assert.match(p.no('caixaPendenteAjuste').innerHTML, /12\/11\/2026/);
-  agora += 3 * MIN;
-  await p.agir('ajuste', 'descartar');
   await p.ajuste(900, 'Café');
-  assert.deepEqual(db.caixa_ajustes.map(a => a.data), [DIA, '2026-11-12']);
+  assert.deepEqual([p.estado('ajuste'), db.caixa_ajustes.length], ['pendente', 1], 'recusa por dia não prova o destino do primeiro envio');
 });
+
+// Para a primeira gravação do caixa no último passo antes do banco, até `soltar()`.
+function segurarGravacao() {
+  const P = SupabaseRepository.prototype; const inserir = P.insert;
+  let avisar; let soltar;
+  const chegou = new Promise(r => { avisar = r; }); const livre = new Promise(r => { soltar = r; });
+  P.insert = async function (...a) { P.insert = inserir; avisar(); await livre; return inserir.apply(this, a); };
+  return { chegou, soltar };
+}
+
+for (const op of ['ajuste', 'fechamento']) {
+  test(`R16 ${op}: gravação atrasada além de 3 min → não descarta, não abre outra, e termina com um efeito`, async () => {
+    const disco = aparelho();
+    const segura = segurarGravacao(); const envio = { segura };
+    const p = abrir(disco, { posts: [envio] });
+    await LANCAR[op](p);
+    agora += 180_001;
+    await p.agir(op, 'conferir');
+    const estado = p.estado(op);
+    await p.agir(op, 'descartar');
+    const q = abrir(disco); // recarga e segunda aba
+    await q.recuperar();
+    await LANCAR[op](q);
+    segura.soltar();
+    assert.equal((await envio.fim).status, 201);
+    assert.equal(db[TABELA[op]].length, 1, 'um efeito');
+    assert.deepEqual([estado, q.enviados.length], ['pendente', 0]);
+    await q.agir(op, 'conferir');
+    assert.equal(q.estado(op), 'lancado');
+    await q.agir(op, 'entendi');
+    await LANCAR[op](q);
+    assert.equal(db[TABELA[op]].length, 2, 'outro igual, legítimo, continua possível');
+  });
+}
 
 test('R08 troca de usuário ou empresa: não vê, não herda nem reenvia; o dono reencontra', async () => {
   const disco = aparelho();
@@ -288,18 +327,33 @@ test('R10 concorrência: duas abas disputam uma intenção; seis POSTs iguais gr
   }
 });
 
-test('R11 outra aba reenviou: o descarte com base na consulta antiga é recusado', async () => {
+test('R11 duas abas: "Entendi" na tela antiga não solta a intenção nova da outra aba', async () => {
   const disco = aparelho();
-  const reg = criarRegistroDoCaixa({ transacao: disco.transacao, agora: () => agora });
-  const sessao = { principal: 'user', user_id: ADMIN, empresa_id: E };
-  const dados = { tipo: 'sangria', valorCentavos: 1, motivo: 'abc', data: DIA, idempotencyKey: 'k' };
-  const t = await reg.iniciar(sessao, 'ajuste', dados);
-  agora += 5 * MIN;
-  const visto = await reg.ler(sessao, 'ajuste');
-  await reg.iniciar(sessao, 'ajuste', { ...dados, valorCentavos: 999 }, t.id);
-  agora += 5 * MIN;
-  assert.equal(await reg.descartar(sessao, 'ajuste', visto), false);
-  assert.equal((await reg.ler(sessao, 'ajuste')).payload.valorCentavos, 1, 'o pedido original não muda');
+  await abrir(disco, { posts: ['perde'], gets: [null, 503] }).ajuste(5000, 'Depósito');
+  const [a, b] = [abrir(disco), abrir(disco)];
+  await a.recuperar(); await b.recuperar();
+  await b.agir('ajuste', 'entendi');
+  b.posts.push(503);
+  await b.ajuste(700, 'Café');
+  await a.agir('ajuste', 'entendi');
+  assert.deepEqual([a.estado('ajuste'), disco.valores.size], ['pendente', 1]);
+  await a.agir('ajuste', 'retomar');
+  assert.deepEqual(db.caixa_ajustes.map(x => x.valor_centavos), [5000, 700]);
+});
+
+test('R17 virada do dia: o envio que já passou pela conferência ainda grava depois da recusa do reenvio', async () => {
+  const disco = aparelho();
+  const segura = segurarGravacao(); const envio = { segura };
+  const p = abrir(disco, { posts: [envio] });
+  await p.ajuste(5000, 'Depósito');
+  agora = Date.parse('2026-11-11T12:00:00Z');
+  await p.agir('ajuste', 'retomar');
+  assert.equal(p.estado('ajuste'), 'pendente');
+  await p.ajuste(5000, 'Depósito');
+  segura.soltar(); await envio.fim;
+  await p.agir('ajuste', 'conferir');
+  assert.equal(p.estado('ajuste'), 'lancado');
+  assert.deepEqual(db.caixa_ajustes.map(a => a.data), [DIA]);
 });
 
 test('R12 justificativa obrigatória: a recusa provada solta a chave; com envio incerto antes, não solta', async () => {
