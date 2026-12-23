@@ -1,0 +1,270 @@
+#!/usr/bin/env node
+// Classificador de risco de PR em SOMBRA (docs/planning/CD_GATE_RISCO_DRAFT.md).
+// Só lê a API do GitHub e imprime PASS_CANDIDATE, HALT ou REQUIRES_OWNER. Não mescla, não publica, não escreve.
+// Texto do PR (corpo, título, etiquetas) só pode restringir. Fonte sem resposta é HALT.
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+
+export const REPO = 'hudson-f-lima/HopeOs-v1';
+const R = `repos/${REPO}`;
+const GATE = 'scripts/cd-risk-gate.mjs';
+const FONTE = readFileSync(new URL(import.meta.url));
+const GATE_BLOB = createHash('sha1').update(`blob ${FONTE.length}\0`).update(FONTE).digest('hex');
+const MONITOR_MAX_MIN = 60; // o cron do monitor é de 30 em 30 minutos
+
+// ---------- Cliente somente leitura ----------
+const CAMINHOS = [/^branches\/main$/, /^pulls\/\d+$/, /^pulls\/\d+\/(files|commits|reviews)\?[\w=&]+$/, /^pulls\/\d+\/ccr\/review_threads$/,
+  /^pulls\?[\w=&]+$/, /^git\/commits\/[0-9a-f]{40}$/, /^compare\/[0-9a-f]{40}\.\.\.[0-9a-f]{40}$/, /^commits\/[0-9a-f]{40}\/check-runs\?[\w=&]+$/,
+  /^actions\/jobs\/\d+\/logs$/, /^actions\/workflows\/monitor\.yml\/runs\?[\w=&]+$/, /^code-scanning\/alerts\?[\w=&/]+$/,
+  /^deployments\?[\w=&-]+$/, /^deployments\/\d+\/statuses\?[\w=&]+$/, /^contents\/scripts\/cd-risk-gate\.mjs\?ref=main$/];
+const gh = args => new Promise((ok, erro) => execFile('gh', args, { maxBuffer: 64 * 1024 * 1024, timeout: 60_000 },
+  (e, stdout, stderr) => e ? erro(new Error(/HTTP \d{3}/.exec(stderr)?.[0] ?? 'sem resposta')) : ok(stdout)));
+export function criarApi(rodar = gh) {
+  const texto = async caminho => {
+    if (!caminho.startsWith(`${R}/`) || !CAMINHOS.some(c => c.test(caminho.slice(R.length + 1)))) throw new Error('caminho recusado');
+    return rodar(['api', '--method', 'GET', caminho]);
+  };
+  return { texto, json: async caminho => JSON.parse(await texto(caminho)) };
+}
+
+// ---------- Matriz de risco: vale a maior classe entre todos os arquivos; desconhecido é ALTO ----------
+const ORDEM = ['BAIXO', 'MEDIO', 'ALTO', 'IRREVERSIVEL'];
+const PROVAS = {
+  BANCO: ['PG17 isolado: up, down e reaplicação', 'concorrência e lock_timeout', 'compatibilidade N/N-1 da API', 'invariantes e conciliação', 'pré-checagem somente leitura em produção', 'backup recente com restauração conferida', 'correção por migration nova'],
+  FINANCEIRO: ['conciliação em centavos', 'ledger imutável e cotaParte (D-013)', 'idempotência e concorrência', 'Playwright com usuário fictício'],
+  AUTH: ['RBAC e isolamento por empresa/unidade', 'Supabase Auth/PostgREST isolado', 'Red Team'],
+  GATE: ['revisão de quem não executou', 'controle negativo do gate alterado', 'execução do gate da main, não o do PR'],
+  DEPENDENCIA: ['homologação de Auth e PostgREST com a versão nova', 'procedência e SHA fixado', 'npm audit'],
+  PLATAFORMA: ['CSP/CORS e cache conferidos', 'smoke após publicação', 'reversão da publicação ensaiada'],
+  BACKEND: ['contrato da API N/N-1', 'commit publicado conhecido', 'smoke após publicação'],
+  EVIDENCIA: ['confirmar que nenhuma auditoria ou evidência do Owner foi perdida'],
+  DESCONHECIDO: ['classificar o caminho na matriz antes de liberar']
+};
+const PROIBIDO = /(^|\/)\.env(?!\.example$)(\.|$)|^(backend\/)?data\/.*\.json$/;
+const SEGREDO = /-----BEGIN [A-Z ]*PRIVATE KEY|\bsb_secret_\w{16,}|\bgh[pousr]_\w{30,}|\bgithub_pat_\w{30,}|\bAKIA[0-9A-Z]{16}\b|\bsk_live_\w{16,}/;
+const REGRAS = [
+  [/^supabase\/(migrations|rollback)\/|^supabase\/migrations\.lock$|^backend\/.*\.sql$/, 'ALTO', 'BANCO'],
+  [/^\.github\/|^scripts\/|^\.claude|^(AGENTS|CLAUDE|CODEX|TESTING)\.md$|^docs\/DECISIONS\.md$|^supabase\/tests\/|^tests\/cd-risk-gate|^backend\/tests\/e2e\/(run-all|select-cases|navegacao)\.js$|^backend\/scripts\//, 'ALTO', 'GATE'],
+  [/(^|\/)package(-lock)?\.json$|(^|\/)vendor\/|^\.node-version$/, 'ALTO', 'DEPENDENCIA'],
+  [/^render\.yaml$|(^|\/)Dockerfile$|(^|\/)(service-worker|sw-cliente)\.js$|\.html$|(^|\/)config\.json$|(^|\/)manifest[\w-]*\.json$/, 'ALTO', 'PLATAFORMA', f => !f.nome.startsWith('docs/')],
+  [/^docs\/.+\.md$/, 'ALTO', 'EVIDENCIA', f => f.status === 'removed' || /^docs\/(audit|historico)\//.test(f.nome)],
+  [/^(docs\/.+|CHANGELOG|README|ARCHITECTURE|RUNBOOK|TASKS|HANDOFF)\.md$/, 'BAIXO', 'DOCUMENTACAO'],
+  [/^(tests|backend\/tests)\/.+\.(test\.mjs|test\.js|e2e\.js)$/, 'MEDIO', 'TESTE_NOVO', f => f.status === 'added'],
+  [/^(tests|backend\/tests)\//, 'ALTO', 'GATE'],
+  [/^(apps\/(business|client)\/)?css\/[\w-]+\.css$/, 'MEDIO', 'UI'],
+  [/^(apps\/business\/)?js\/ui\/(tema|toast|graficoComposicao|painelRitmo|painelPeriodo|painelPreferencias|components\/dateCalendar)\.js$/, 'MEDIO', 'UI'],
+  [/auth|sess|login|permiss|rbac|tenant|context-storage|security|middleware/i, 'ALTO', 'AUTH'],
+  [/caixa|checkout|comand|comiss|financ|finance|ledger|cotaParte|margem|estorno|pagamento|pagar|ganho|assinat|assinante|plano|carteira|meta|dinheiro|preco|gorjeta/i, 'ALTO', 'FINANCEIRO'],
+  [/^backend\//, 'ALTO', 'BACKEND']
+];
+// Heurística que só sobe o risco: SQL dinâmico ou ilegível conta como destrutivo.
+const DESTRUTIVO = /\b(drop\s+(table|column|schema|type|function|trigger|policy|constraint|view|materialized)|truncate|delete\s+from|update\s+[\w."]+\s+(\w+\s+)?set|alter\s+column|disable\s+(trigger|row)|session_replication_role|execute\s+(?!function|procedure|on\b)|rename\s+(to|column))/i;
+const linhas = (patch, sinal) => patch.split('\n').filter(l => l.startsWith(sinal)).map(l => l.slice(1));
+const soVersaoDoCache = f => /(^|\/)service-worker\.js$/.test(f.nome) && f.status === 'modified' && Boolean(f.patch)
+  && [...linhas(f.patch, '+'), ...linhas(f.patch, '-')].every(l => /^const CACHE_NAME = '[\w.-]+';$/.test(l));
+function classificarArquivo(f) {
+  if (soVersaoDoCache(f)) return ['MEDIO', 'UI'];
+  const [, classe, dominio] = REGRAS.find(([re, , , se]) => re.test(f.nome) && (!se || se(f))) ?? [null, 'ALTO', 'DESCONHECIDO'];
+  if (/^supabase\/migrations\//.test(f.nome)) {
+    const sql = f.patch && linhas(f.patch, '+').join('\n').replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--.*$/gm, ' ');
+    if (!sql || DESTRUTIVO.test(sql)) return ['IRREVERSIVEL', dominio];
+  }
+  return [classe, dominio];
+}
+
+// ---------- Coleta ----------
+const GATES = ['Gates offline (sem Supabase)', 'Migrations + gates SQL (Postgres 16)', 'Integração Financeira (Postgres 17)', 'CodeQL (JavaScript)',
+  ...[1, 2, 3, 4].map(n => `E2E da PWA (shard ${n}/4)`)];
+const AGREGADOR = 'E2E da PWA (Playwright + CSP do render.yaml)'; // sem checkout próprio: vale junto dos shards
+const PROTEGIDOS = [GATES[0], GATES[1], AGREGADOR];
+const ACTIONS = 'github-actions';
+const EXIGIDOS = [...[...GATES, AGREGADOR].map(n => [n, ACTIONS]), ['CodeQL', 'github-advanced-security']];
+/** Última execução por app+nome. Uma reexecução vermelha invalida o verde anterior do mesmo SHA. */
+function ultimos(checks) {
+  const m = new Map();
+  for (const c of [...checks].sort((a, b) => String(a.started_at).localeCompare(String(b.started_at)) || a.id - b.id)) m.set(`${c.app?.slug}|${c.name}`, c);
+  return m;
+}
+const passou = c => c.status === 'completed' && c.conclusion === 'success';
+
+async function coletar(numero, api) {
+  const ev = {}, falhas = [];
+  const fonte = async (nome, ler) => {
+    try { ev[nome] = await ler(); } catch (e) { falhas.push(`${nome}: ${/^HTTP \d{3}/.exec(e?.message)?.[0] ?? 'sem resposta válida'}`); }
+  };
+  const lista = async (caminho, extrair = x => x) => {
+    const tudo = [];
+    for (let pagina = 1; pagina <= 30; pagina++) {
+      const bruto = await api.json(`${R}/${caminho}${caminho.includes('?') ? '&' : '?'}per_page=100&page=${pagina}`);
+      const parte = extrair(bruto);
+      if (!Array.isArray(parte)) throw new Error('formato');
+      tudo.push(...parte);
+      if (parte.length < 100) {
+        if (Number.isInteger(bruto.total_count) && bruto.total_count !== tudo.length) throw new Error('truncado');
+        return tudo;
+      }
+    }
+    throw new Error('truncado');
+  };
+  const checksDe = sha => lista(`commits/${sha}/check-runs?filter=all`, x => x.check_runs);
+  const lerPr = () => api.json(`${R}/pulls/${numero}`);
+  const lerMain = () => api.json(`${R}/branches/main`);
+
+  await Promise.all([fonte('pr', lerPr), fonte('main', lerMain)]);
+  if (!ev.pr?.head?.sha || !ev.main?.commit?.sha) return { ev, falhas: falhas.length ? falhas : ['pr/main: formato'] };
+  const head = ev.pr.head.sha, main = ev.main.commit.sha;
+  await Promise.all([
+    fonte('merge', () => api.json(`${R}/git/commits/${ev.pr.merge_commit_sha}`)),
+    fonte('compare', () => api.json(`${R}/compare/${main}...${head}`)),
+    fonte('arquivos', async () => (await lista(`pulls/${numero}/files`)).flatMap(f => [
+      { nome: f.filename, status: f.status, patch: f.patch },
+      ...(f.previous_filename ? [{ nome: f.previous_filename, status: 'removed', patch: f.patch ?? '', origemDeRename: true }] : [])])),
+    fonte('commits', () => lista(`pulls/${numero}/commits`)),
+    fonte('reviews', () => lista(`pulls/${numero}/reviews`)),
+    fonte('conversas', async () => { const t = await api.json(`${R}/pulls/${numero}/ccr/review_threads`); if (!Array.isArray(t)) throw new Error('formato'); return t; }),
+    fonte('abertos', () => lista('pulls?state=open')),
+    fonte('alertas', () => lista(`code-scanning/alerts?state=open&ref=refs/pull/${numero}/merge`)),
+    fonte('checks', () => checksDe(head)),
+    fonte('checksBase', () => checksDe(main)),
+    fonte('publicacao', async () => {
+      const [d] = await api.json(`${R}/deployments?environment=github-pages&per_page=1`);
+      if (!d) return null;
+      const [s] = await api.json(`${R}/deployments/${d.id}/statuses?per_page=1`);
+      return { sha: d.sha, estado: s?.state };
+    }),
+    fonte('monitor', async () => (await api.json(`${R}/actions/workflows/monitor.yml/runs?per_page=1`)).workflow_runs[0] ?? null),
+    fonte('gateMain', async () => (await api.json(`${R}/contents/${GATE}?ref=main`)).sha)
+  ]);
+  // O log do checkout diz qual merge o job testou. Só a primeira ocorrência vale: vem antes de qualquer código do PR.
+  if (ev.checks) {
+    ev.ci = {};
+    const atuais = ultimos(ev.checks);
+    await Promise.all(GATES.map(async nome => {
+      const c = atuais.get(`${ACTIONS}|${nome}`);
+      if (c) await fonte(`log ${nome}`, async () => {
+        const texto = await api.texto(`${R}/actions/jobs/${c.id}/logs`);
+        const m = /HEAD is now at [0-9a-f]+ Merge ([0-9a-f]{40}) into ([0-9a-f]{40})/.exec(texto);
+        ev.ci[nome] = { head: m?.[1] ?? null, base: m?.[2] ?? null, e2e: /\[e2e\] mode=(\w+) /.exec(texto)?.[1] ?? null };
+      });
+    }));
+  }
+  const refs = [...new Set([...`${ev.pr.title}\n${ev.pr.body ?? ''}`.matchAll(/(?:depend\w*|ap[óo]s|aguard\w*|requer\w*|bloquead\w* por|blocked by)[^.\n]{0,60}?#(\d+)/gi)].map(x => Number(x[1])))].filter(n => n !== numero);
+  ev.dependencias = await Promise.all(refs.map(async n => {
+    try { return { n, mesclado: (await api.json(`${R}/pulls/${n}`)).merged === true }; } catch { return { n, mesclado: false }; }
+  }));
+  await fonte('fim', async () => { const [p, m] = await Promise.all([lerPr(), lerMain()]); return { head: p.head.sha, main: m.commit.sha, draft: p.draft, estado: p.state }; });
+  return { ev, falhas };
+}
+
+// ---------- Decisão ----------
+const canonico = v => Array.isArray(v) ? v.map(canonico) : v && typeof v === 'object'
+  ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canonico(v[k])])) : v;
+export async function avaliarPr(numero, { api = criarApi(), agora = new Date() } = {}) {
+  const { ev, falhas } = await coletar(numero, api);
+  const halts = [], notas = [];
+  const halt = (codigo, detalhe = '') => halts.push({ codigo, detalhe: String(detalhe) });
+  for (const f of falhas) halt('FONTE_DESCONHECIDA', f);
+  const { pr, main, merge } = ev;
+  const arquivos = (ev.arquivos ?? []).map(f => { const [classe, dominio] = classificarArquivo(f); return { ...f, classe, dominio }; });
+  const classe = arquivos.length ? ORDEM[Math.max(...arquivos.map(f => ORDEM.indexOf(f.classe)))] : 'IRREVERSIVEL';
+  const alto = ORDEM.indexOf(classe) >= ORDEM.indexOf('ALTO');
+  const dominios = [...new Set(arquivos.map(f => f.dominio))].sort();
+
+  if (pr?.head?.sha && main?.commit?.sha) {
+    const head = pr.head.sha, base = main.commit.sha;
+    // 1. Identidade do que seria mesclado
+    if (merge) {
+      const pais = merge.parents?.map(p => p.sha) ?? [];
+      if (pais[0] !== base) halt('BASE_DIVERGENTE', 'o merge calculado não parte da main atual');
+      if (pais.length !== 2 || pais[1] !== head) halt('MERGE_DIVERGENTE', 'o merge calculado não contém o head atual');
+    }
+    if (ev.compare && ev.compare.behind_by !== 0) halt('BRANCH_ATRASADA', `${ev.compare.behind_by} commit(s) atrás da main`);
+    if (ev.fim && (ev.fim.head !== head || ev.fim.main !== base || ev.fim.draft !== pr.draft || ev.fim.estado !== pr.state)) halt('MUDOU_DURANTE_COLETA');
+    // 2. Estado e dependências
+    if (pr.state !== 'open') halt('PR_NAO_ABERTO', pr.state);
+    if (pr.draft !== false) halt('PR_DRAFT');
+    if (pr.mergeable !== true) halt('CONFLITO_OU_DESCONHECIDO', `mergeable=${pr.mergeable}`);
+    if (pr.base?.ref !== 'main') halt('PR_EMPILHADO', pr.base?.ref);
+    if (pr.head.repo?.full_name !== REPO) halt('PR_DE_FORK');
+    for (const d of ev.dependencias ?? []) if (!d.mesclado) halt('DEPENDENCIA_ABERTA', `#${d.n}`);
+    const meus = new Set((ev.commits ?? []).map(c => c.sha));
+    for (const o of ev.abertos ?? []) if (o.number !== numero && meus.has(o.head.sha)) halt('CONTEM_PR_ABERTO', `#${o.number}`);
+    const texto = `${pr.title}\n${pr.body ?? ''}`;
+    if (/n[ãa]o\s+(mescl|fazer\s+merge)|do\s+not\s+merge/i.test(texto) || /^\s*[-*]\s*\[ \]/m.test(texto)) halt('BLOQUEIO_DECLARADO', 'corpo ou título do PR');
+    // 3. Gates no SHA
+    if (ev.checks) {
+      const atuais = ultimos(ev.checks);
+      const exigidos = new Set();
+      for (const [nome, app] of EXIGIDOS) {
+        const c = atuais.get(`${app}|${nome}`); exigidos.add(`${app}|${nome}`);
+        if (!c) halt('CHECK_AUSENTE', nome);
+        else if (!passou(c)) halt('CHECK_NAO_PASS', `${nome}: ${c.conclusion ?? c.status}`);
+      }
+      for (const [chave, c] of atuais) if (!exigidos.has(chave) && !passou(c)) {
+        if (c.status === 'completed' && ['skipped', 'neutral'].includes(c.conclusion)) notas.push(`${c.name}: ${c.conclusion}, não conta como prova`);
+        else halt('CHECK_EXTRA_NAO_PASS', `${c.name}: ${c.conclusion ?? c.status}`);
+      }
+      for (const [nome, ci] of Object.entries(ev.ci)) {
+        if (ci.head !== head || ci.base !== base) halt('CI_DE_OUTRO_SHA', nome);
+        if (classe !== 'BAIXO' && nome.startsWith('E2E') && ci.e2e !== 'full') halt('E2E_PARCIAL', `${nome}: ${ci.e2e}`);
+      }
+    }
+    // 4. Revisão, conversas e alertas. Só conta quem tem vínculo com o repositório público.
+    const porPessoa = new Map();
+    for (const r of [...(ev.reviews ?? [])].sort((a, b) => String(a.submitted_at).localeCompare(String(b.submitted_at))))
+      if (['OWNER', 'MEMBER', 'COLLABORATOR'].includes(r.author_association) && r.state !== 'COMMENTED') porPessoa.set(r.user?.login, r);
+    const vigentes = [...porPessoa.values()];
+    if (vigentes.some(r => r.state === 'CHANGES_REQUESTED')) halt('REVISAO_REPROVA');
+    if (classe === 'MEDIO' && !vigentes.some(r => r.state === 'APPROVED' && r.commit_id === head && r.user?.login !== pr.user?.login)) halt('REVISAO_INDEPENDENTE_AUSENTE');
+    const conversas = (ev.conversas ?? []).filter(t => t.resolved !== true).length;
+    if (conversas) halt('CONVERSA_ABERTA', conversas);
+    for (const a of ev.alertas ?? []) if (!['low', 'medium'].includes(a.rule?.security_severity_level)) halt('ALERTA_ABERTO', `#${a.number}`);
+    // 5. Produção e reversão
+    if ('publicacao' in ev && (ev.publicacao?.sha !== base || ev.publicacao?.estado !== 'success')) halt('CD_DESCONHECIDO', 'GitHub Pages não confirma a main atual');
+    if (arquivos.some(f => f.nome.startsWith('backend/') && !f.nome.startsWith('backend/tests/'))) halt('CD_API_DESCONHECIDO', 'nenhuma fonte legível informa o commit da API em produção');
+    if ('monitor' in ev) {
+      const idade = (agora - new Date(ev.monitor?.created_at ?? NaN)) / 60_000;
+      if (!ev.monitor || !passou(ev.monitor) || !(idade >= 0 && idade <= MONITOR_MAX_MIN)) halt('MONITOR_NAO_PASS', ev.monitor ? `${ev.monitor.conclusion}, há ${Math.round(idade)} min` : 'sem execução');
+    }
+    if (ev.checksBase) {
+      const daBase = ultimos(ev.checksBase);
+      const ruins = [...GATES, AGREGADOR].filter(n => { const c = daBase.get(`${ACTIONS}|${n}`); return !c || !passou(c); });
+      if (ruins.length) halt('REVERSAO_NAO_PROVADA', `a main atual não tem verde: ${ruins.join(', ')}`);
+    }
+    const exigidosMain = main.protection?.required_status_checks;
+    if (!main.protected || exigidosMain?.enforcement_level !== 'everyone' || !PROTEGIDOS.every(n => exigidosMain.contexts?.includes(n))) halt('PROTECAO_INSUFICIENTE');
+    // 6. O próprio gate precisa ser o da main, não o da branch avaliada
+    if ('gateMain' in ev && ev.gateMain !== GATE_BLOB) halt('GATE_FORA_DA_MAIN');
+    // 7. Conteúdo
+    if (ev.arquivos && ev.arquivos.filter(f => !f.origemDeRename).length !== pr.changed_files) halt('ARQUIVOS_INCOMPLETOS');
+    for (const f of arquivos) {
+      if (PROIBIDO.test(f.nome) || SEGREDO.test(linhas(f.patch ?? '', '+').join('\n'))) halt('CONTEUDO_PROIBIDO', f.nome);
+      if (f.patch === undefined && ORDEM.indexOf(f.classe) < ORDEM.indexOf('ALTO')) halt('PATCH_AUSENTE', f.nome);
+      if (/^supabase\/migrations\//.test(f.nome) && f.status !== 'added') halt('MIGRATION_PUBLICADA_ALTERADA', f.nome);
+    }
+  }
+  const decisao = halts.length ? 'HALT' : alto ? 'REQUIRES_OWNER' : 'PASS_CANDIDATE';
+  return {
+    modo: 'SOMBRA', autoriza_release: false, pr: numero, decisao, classe, exige_owner: alto, dominios,
+    halts, notas, provas_exigidas: [...new Set(dominios.flatMap(d => PROVAS[d] ?? []))],
+    certificado: {
+      head_sha: pr?.head?.sha ?? null, base_sha: main?.commit?.sha ?? null, merge_sha: merge?.sha ?? null, merge_tree: merge?.tree?.sha ?? null,
+      gate_blob: GATE_BLOB,
+      checks: [...ultimos(ev.checks ?? []).values()].map(c => ({ id: c.id, app: c.app?.slug, nome: c.name, resultado: c.conclusion ?? c.status })),
+      emitido_em: agora.toISOString(), evidencia_sha256: createHash('sha256').update(JSON.stringify(canonico({ ev, falhas: [...falhas].sort() }))).digest('hex')
+    }
+  };
+}
+
+export async function executar(args, dependencias) {
+  if (args.length !== 2 || args[0] !== '--pr' || !/^[1-9]\d{0,6}$/.test(args[1])) return { exit: 2, saida: 'Uso: node scripts/cd-risk-gate.mjs --pr <número>' };
+  const r = await avaliarPr(Number(args[1]), dependencias);
+  return { exit: { PASS_CANDIDATE: 0, HALT: 1, REQUIRES_OWNER: 4 }[r.decisao], saida: JSON.stringify(r, null, 2) };
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const r = await executar(process.argv.slice(2)).catch(() => ({ exit: 1, saida: '{"modo":"SOMBRA","decisao":"HALT","halts":[{"codigo":"FALHA_INTERNA"}]}' }));
+  (r.exit === 2 ? console.error : console.log)(r.saida);
+  process.exitCode = r.exit;
+}

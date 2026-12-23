@@ -95,3 +95,7 @@ Os jobs `Gates offline`, `E2E da PWA` e `Migrations + gates SQL` estão em [`.gi
 `node scripts/check-saida-readiness.mjs --json --check-parity` lê somente o lock/arquivos locais e executa a fixture D-137 no modo alvo, em diretório temporário vazio e com ambiente controlado. Não consulta produção nem aplica SQL. Exits: 1 bloqueado, 2 uso inválido, 3 desconhecido/infra, 0 apenas PARCIAL local; nenhum exit libera pagamentos. Na base 6efb412, exit 1 é esperado (045 ausente e leitores divergentes). Desde o PR 5 a fixture `d137-paridade-saldo-equipe.test.js` exige a paridade por padrão (sem `D137_ENFORCE_PARITY`) e o readiness deve ler `paridade_d137: PASS`; `liberacao_pagamentos` continua `false` até o PR 6.
 
 `node --test --test-reporter=dot tests/saida-readiness.test.mjs` comprova o contrato e controles negativos; a suíte da raiz já integra `npm run test:architecture`. Hashes UP/DOWN corretos não certificam semântica SQL ou aplicação remota. Snapshot identifica commit base e árvore limpa/alterada. Saída bruta do processo filho não é publicada.
+
+## Gate de risco em sombra (local, sem migration)
+
+`node --test tests/cd-risk-gate.test.mjs` (já em `npm run test:architecture`) prova a classificação com a API do GitHub simulada; `node scripts/cd-risk-gate.mjs --pr <n>` lê o PR real. O resultado nunca autoriza merge. Controle negativo: retirar uma regra por vez do script faz a suíte falhar (61 de 61 mutações em 23/12). [Matriz e limites](docs/planning/CD_GATE_RISCO_DRAFT.md)
