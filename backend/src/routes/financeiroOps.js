@@ -151,18 +151,58 @@ async function resumoDoDia(repo, data, { fundoTrocoCentavos = 0, contadoDinheiro
   return aplicarAjustesCaixa(buildFechamentoCaixa({ data, comandos, pagamentos, movimentos, formasPagamento }), { ajustes, fundoTrocoCentavos, contadoDinheiroCentavos, recebimentos, formasPagamento });
 }
 
+// Recuperação de tentativas do caixa. A mesma chave só devolve o já gravado se o lançamento for o mesmo por
+// inteiro (autor, dia, valores e texto); senão, 409 com o que está gravado, para a pessoa decidir.
+// `caixaNaoGravado` é a prova de que ESTE envio não gravou: só sai depois de conferir a chave no banco.
+const ajustePublico = a => ({ id: a.id, data: String(a.data), tipo: a.tipo, valorCentavos: a.valor_centavos, motivo: a.motivo });
+const semGravar = extra => ({ caixaNaoGravado: true, ...extra });
+
+async function repetirOuGravar({ req, repo, tabela, key, igual, publicar, montar }) {
+  const mesma = e => e.actor_id === req.auth.actor_id && igual(e);
+  try {
+    const ja = await idempotente(repo, tabela, key, mesma);
+    if (ja) return { linha: ja, repetido: true };
+    return await gravar(repo, tabela, { ...(await montar()), idempotency_key: key, actor_id: req.auth.actor_id }, mesma);
+  } catch (err) {
+    if (!err || err.code !== 'IDEMPOTENCY_MISMATCH') throw err;
+    const [e] = await repo.list(tabela, { empresa_id: repo.empresaId, idempotency_key: key, actor_id: req.auth.actor_id });
+    throw createAppError('IDEMPOTENCY_MISMATCH', 'Esta tentativa já foi gravada com outros dados. Confira o que está lançado antes de lançar de novo.', 409, { lancamento: e ? publicar(e) : null });
+  }
+}
+
+// Só leitura: diz se a tentativa da própria pessoa foi gravada. "Não gravado" vale para o instante da consulta.
+async function consultarTentativa(req, res, tabela, publicar) {
+  const key = chave(req.query.idempotencyKey);
+  const repo = new SupabaseRepository(req.auth.empresa_id);
+  const [e] = await repo.list(tabela, { empresa_id: repo.empresaId, idempotency_key: key, actor_id: req.auth.actor_id });
+  res.set('Cache-Control', 'no-store').json({ ok: true, data: { gravado: Boolean(e), lancamento: e ? publicar(e) : null, hoje: hoje() } });
+}
+
+router.get('/caixa/ajustes/tentativa', authorize('caixa:movimentar'), async (req, res, next) => {
+  try { await consultarTentativa(req, res, 'caixa_ajustes', ajustePublico); } catch (err) { next(err); }
+});
+
 router.post('/caixa/ajustes', authorize('caixa:movimentar'), async (req, res, next) => {
   try {
-    const b = corpo(req, ['tipo', 'valorCentavos', 'motivo', 'idempotencyKey']);
+    const b = corpo(req, ['tipo', 'valorCentavos', 'motivo', 'data', 'idempotencyKey']);
     const key = chave(b.idempotencyKey);
     if (!['sangria', 'suprimento'].includes(b.tipo)) throw invalido('tipo', 'tipo deve ser sangria ou suprimento.');
     const valor = centavos(b.valorCentavos, 'valorCentavos');
     const motivo = texto(b.motivo, 'motivo', { min: 3, max: 300 });
+    // Dia em que a pessoa pediu o lançamento. O ajuste continua sendo só do dia corrente: se o dia virou
+    // antes de gravar, recusa em vez de lançar no dia errado. Sem o campo (PWA antiga), vale hoje.
+    const data = b.data === undefined ? null : dataValida(b.data);
     const repo = new SupabaseRepository(req.auth.empresa_id);
-    const igual = e => e.tipo === b.tipo && e.valor_centavos === valor;
-    const ja = await idempotente(repo, 'caixa_ajustes', key, igual);
-    const { linha, repetido } = ja ? { linha: ja, repetido: true } : await gravar(repo, 'caixa_ajustes', { data: hoje(), tipo: b.tipo, valor_centavos: valor, motivo, idempotency_key: key, actor_id: req.auth.actor_id }, igual);
-    res.status(repetido ? 200 : 201).json({ ok: true, data: { id: linha.id, data: String(linha.data), tipo: linha.tipo, valorCentavos: linha.valor_centavos, motivo: linha.motivo, idempotente: repetido } });
+    const { linha, repetido } = await repetirOuGravar({
+      req, repo, tabela: 'caixa_ajustes', key, publicar: ajustePublico,
+      igual: e => e.tipo === b.tipo && e.valor_centavos === valor && e.motivo === motivo && (data === null || String(e.data) === data),
+      montar: () => {
+        const dia = hoje();
+        if (data !== null && data !== dia) throw createAppError('CAIXA_DIA_DIFERENTE', `O dia do caixa agora é ${dia.split('-').reverse().join('/')}. Nada foi lançado.`, 409, semGravar({ hoje: dia }));
+        return { data: dia, tipo: b.tipo, valor_centavos: valor, motivo };
+      }
+    });
+    res.status(repetido ? 200 : 201).json({ ok: true, data: { ...ajustePublico(linha), idempotente: repetido } });
   } catch (err) { next(err); }
 });
 
@@ -181,7 +221,13 @@ const JUSTIFICATIVA_MIN = 5;
 const MAX_RECUSAS_CEGAS = 3;
 const recusasCegas = new Map();
 function resetRecusasCegas() { recusasCegas.clear(); }
-const exigirJustificativa = () => createAppError('JUSTIFICATIVA_OBRIGATORIA', `Há diferença entre o dinheiro contado e o esperado. Escreva a justificativa (de ${JUSTIFICATIVA_MIN} a 500 caracteres) para fechar o caixa.`, 422, { field: 'observacao' });
+const exigirJustificativa = () => createAppError('JUSTIFICATIVA_OBRIGATORIA', `Há diferença entre o dinheiro contado e o esperado. Escreva a justificativa (de ${JUSTIFICATIVA_MIN} a 500 caracteres) para fechar o caixa.`, 422, semGravar({ field: 'observacao' }));
+
+const saidaFechamento = req => (pode(req.auth, 'painel:financeiro') ? fechamentoPublico : fechamentoCego);
+
+router.get('/caixa/fechamentos/tentativa', authorize('caixa:fechar'), async (req, res, next) => {
+  try { await consultarTentativa(req, res, 'caixa_fechamentos', saidaFechamento(req)); } catch (err) { next(err); }
+});
 
 router.post('/caixa/fechamentos', authorize('caixa:fechar'), async (req, res, next) => {
   try {
@@ -194,28 +240,30 @@ router.post('/caixa/fechamentos', authorize('caixa:fechar'), async (req, res, ne
     const observacao = texto(b.observacao, 'observacao', { max: 500 });
     const repo = new SupabaseRepository(req.auth.empresa_id);
     const cego = !pode(req.auth, 'painel:financeiro');
-    const saida = cego ? fechamentoCego : fechamentoPublico;
-    const igual = e => String(e.data) === data && e.contado_dinheiro_centavos === contado && e.fundo_troco_centavos === fundo;
-    const ja = await idempotente(repo, 'caixa_fechamentos', key, igual);
-    if (ja) return res.json({ ok: true, data: { ...saida(ja), idempotente: true } });
-    // O esperado é calculado AQUI, na hora: o cliente só informa o contado e o fundo.
-    const r = await resumoDoDia(repo, data, { fundoTrocoCentavos: fundo, contadoDinheiroCentavos: contado, recebimentos: await recebimentosCarteiraDoPeriodo(req, data, data) });
-    const chaveRecusa = `${repo.empresaId}|${req.auth.actor_id}|${data}`;
-    const semJustificativa = !observacao || observacao.length < JUSTIFICATIVA_MIN;
-    if (semJustificativa && cego && (recusasCegas.get(chaveRecusa) || 0) >= MAX_RECUSAS_CEGAS) throw exigirJustificativa();
-    if (semJustificativa && r.dinheiro.diferencaCentavos !== 0) {
-      if (cego) {
-        if (recusasCegas.size > 10000) recusasCegas.clear();
-        recusasCegas.set(chaveRecusa, (recusasCegas.get(chaveRecusa) || 0) + 1);
+    const saida = saidaFechamento(req);
+    const { linha, repetido } = await repetirOuGravar({
+      req, repo, tabela: 'caixa_fechamentos', key, publicar: saida,
+      igual: e => String(e.data) === data && e.contado_dinheiro_centavos === contado && e.fundo_troco_centavos === fundo && (e.observacao || null) === (observacao || null),
+      montar: async () => {
+        // O esperado é calculado AQUI, na hora: o cliente só informa o contado e o fundo.
+        const r = await resumoDoDia(repo, data, { fundoTrocoCentavos: fundo, contadoDinheiroCentavos: contado, recebimentos: await recebimentosCarteiraDoPeriodo(req, data, data) });
+        const chaveRecusa = `${repo.empresaId}|${req.auth.actor_id}|${data}`;
+        const semJustificativa = !observacao || observacao.length < JUSTIFICATIVA_MIN;
+        if (semJustificativa && cego && (recusasCegas.get(chaveRecusa) || 0) >= MAX_RECUSAS_CEGAS) throw exigirJustificativa();
+        if (semJustificativa && r.dinheiro.diferencaCentavos !== 0) {
+          if (cego) {
+            if (recusasCegas.size > 10000) recusasCegas.clear();
+            recusasCegas.set(chaveRecusa, (recusasCegas.get(chaveRecusa) || 0) + 1);
+          }
+          throw exigirJustificativa();
+        }
+        return {
+          data, fundo_troco_centavos: fundo, esperado_dinheiro_centavos: r.dinheiro.esperadoCentavos, contado_dinheiro_centavos: contado, diferenca_centavos: r.dinheiro.diferencaCentavos,
+          total_bruto_centavos: r.totalBrutoCentavos, quantidade_comandas: r.quantidadeComandas, observacao,
+          snapshot: { porForma: r.porForma, estornos: r.estornos, ajustes: r.ajustes, saldoDoDiaCentavos: r.saldoDoDiaCentavos, ledgerConsistente: r.ledger.consistente }
+        };
       }
-      throw exigirJustificativa();
-    }
-    const { linha, repetido } = await gravar(repo, 'caixa_fechamentos', {
-      data, fundo_troco_centavos: fundo, esperado_dinheiro_centavos: r.dinheiro.esperadoCentavos, contado_dinheiro_centavos: contado, diferenca_centavos: r.dinheiro.diferencaCentavos,
-      total_bruto_centavos: r.totalBrutoCentavos, quantidade_comandas: r.quantidadeComandas, observacao,
-      snapshot: { porForma: r.porForma, estornos: r.estornos, ajustes: r.ajustes, saldoDoDiaCentavos: r.saldoDoDiaCentavos, ledgerConsistente: r.ledger.consistente },
-      idempotency_key: key, actor_id: req.auth.actor_id
-    }, igual);
+    });
     res.status(repetido ? 200 : 201).json({ ok: true, data: { ...saida(linha), idempotente: repetido } });
   } catch (err) { next(err); }
 });

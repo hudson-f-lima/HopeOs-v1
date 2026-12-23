@@ -76,6 +76,8 @@ PR 5 (virada de leitura D-137, zero migration): `node --test backend/tests/pr5-d
 
 Leitura paginada estável (zero migration): `node --test backend/tests/paginacao-estavel-gate.test.js` (no agregado `scripts/run-offline-gate.mjs`) prova que uma gravação entre páginas não perde nem repete linhas, que a lista de uma página mantém a ordem do banco com uma consulta só e que `CHAVES_SEM_ID` acompanha as migrations; o C302 de `meu-agendamento-gate` prova que `/agenda/online-novos` não lê cadastros sem evento novo. Controles negativos dirigidos: sem o recomeço pela chave primária, sem uma tabela no mapa ou lendo cadastros inteiros, o gate falha.
 
+Recuperação do caixa (zero migration): `node --test backend/tests/caixa-recuperacao-gate.test.js` (no agregado) usa a tela e a rota reais com falhas de rede injetadas e prova um efeito por intenção; `node backend/tests/e2e/run-all.js caixa-recuperacao` repete resposta perdida e recarga com IndexedDB real. Controles negativos dirigidos: soltar a chave por status, ignorar envios incertos, descartar sem prazo, reenviar sozinho na recarga, comparar sem motivo, observação ou autor, lançar em outro dia e tirar a unicidade da chave fazem o gate falhar.
+
 Preflight **somente leitura**, em ambiente autorizado antes da futura promoção da 045: ambas as contagens precisam ser zero. Qualquer resultado diferente bloqueia a promoção e exige plano de reconciliação próprio; não apagar lotes nem fabricar auditoria. Não executado remotamente nesta preparação.
 
 ```sql

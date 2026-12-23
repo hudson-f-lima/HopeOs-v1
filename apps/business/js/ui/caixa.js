@@ -5,17 +5,15 @@
 // Contagem cega (D-099): sem a gestão do caixa (painel:financeiro), o servidor não manda o esperado
 // antes do fechamento; a recepção conta, digita e fecha, e só então vê "Conferido: diferença R$ X".
 // O período (vários dias) é só da gestão. Com diferença, a justificativa é obrigatória.
-import { api, StaleContextError } from '../api.js';
-import { sessionRoleIn, stateBus, sessionPode } from '../state.js';
+import { api, getSession, StaleContextError } from '../api.js';
+import { state, sessionRoleIn, stateBus, sessionPode } from '../state.js';
+import { criarRegistroDoCaixa } from '../caixa-pending.js';
 import { escapeHtml, centsToBRL, genIdempotencyKey, confirmAction, todayStr } from '../utils.js';
 import { readCents, resetMasked } from '../components/number-mask.js';
 import { createHopeDateCalendar, PAST_PRESETS } from './components/dateCalendar.js';
 import { formatRange, daysBetween, MAX_RANGE_DAYS } from '../calendar-grid.js';
 
 const el = id => document.getElementById(id);
-// Sessão vencida, limite de uso e timeout não dizem se uma tentativa anterior gravou: a chave fica,
-// para a nova tentativa não lançar em dobro.
-const recusaDefinitiva = err => err.status >= 400 && err.status < 500 && ![401, 408, 425, 429].includes(err.status);
 const fmtData = d => { const [a, m, dd] = String(d).split('-'); return `${dd}/${m}/${a}`; };
 
 // "75,50" / "75.50" / "75" → 7550. Vazio → null (sem conferência).
@@ -198,73 +196,227 @@ export async function atualizarCaixa() {
   }
 }
 
-// Uma chave por intenção: se a rede cair e a pessoa tentar de novo, não grava duas vezes.
-const chaves = { fechamento: null, ajuste: null };
 let hojeDoSalao = null;
 
-async function fecharCaixa() {
-  const msg = el('caixaFechamentoMsg');
-  msg.textContent = '';
-  const contado = readCents(el('caixaContado'));
-  const fundo = readCents(el('caixaFundo'));
-  if (contado === null || Number.isNaN(contado)) { msg.textContent = 'Informe o dinheiro contado para fechar o caixa.'; return; }
-  if (Number.isNaN(fundo)) { msg.textContent = 'Fundo de troco inválido.'; return; }
-  const justificativa = el('caixaJustificativa').value.trim();
-  if (justificativa.length > 500) { msg.textContent = 'A justificativa tem no máximo 500 caracteres.'; return; }
-  const ok = await confirmAction({ title: 'Fechar caixa do dia', message: `Gravar o fechamento com ${centsToBRL(contado)} contados? O registro não pode ser alterado depois; para corrigir, feche de novo.`, confirmLabel: 'Fechar caixa' });
-  if (!ok) return;
-  const botao = el('btnFecharCaixa');
-  botao.disabled = true;
-  chaves.fechamento = chaves.fechamento || genIdempotencyKey();
-  try {
-    const body = { contadoDinheiroCentavos: contado, fundoTrocoCentavos: fundo || 0, idempotencyKey: chaves.fechamento };
-    if (justificativa) body.observacao = justificativa;
-    const dia = diaEscolhido();
-    if (!dia) { msg.textContent = 'Escolha um dia para fechar o caixa.'; return; }
-    body.data = dia;
-    const r = await api('/caixa/fechamentos', { method: 'POST', body });
-    chaves.fechamento = null;
-    el('caixaJustificativa').value = '';
-    // Depois de atualizar (atualizarCaixa limpa a mensagem ao trocar de modo).
-    await atualizarCaixa();
-    msg.textContent = r.diferencaCentavos === 0 ? 'Caixa fechado. Conferido: confere.' : `Caixa fechado. Conferido: diferença ${centsToBRL(r.diferencaCentavos)}.`;
-  } catch (err) {
-    if (recusaDefinitiva(err)) chaves.fechamento = null;
-    msg.textContent = err.message;
-    if (err.code === 'JUSTIFICATIVA_OBRIGATORIA') el('caixaJustificativa').focus();
-  } finally { botao.disabled = false; }
+// ---------- Recuperação de tentativas ----------
+// Cada lançamento é uma intenção gravada no aparelho ANTES do envio (caixa-pending.js). Se a resposta não
+// chega, a tela não adivinha pelo status HTTP: pergunta ao servidor se aquela chave foi gravada. Enquanto a
+// intenção não se resolve, outra da mesma operação não sai. Nada é reenviado sem o toque da pessoa.
+const registros = criarRegistroDoCaixa();
+const enviando = { ajuste: false, fechamento: false };
+const NOME_AJUSTE = { sangria: 'Sangria', suprimento: 'Suprimento' };
+
+// `descrever` devolve texto puro; mostrarPendencia escapa ao compor o HTML.
+const OPERACOES = {
+  ajuste: {
+    rota: '/caixa/ajustes', card: 'caixaPendenteAjuste', msg: 'caixaAjusteMsg', botao: 'btnLancarAjuste',
+    descrever: d => `${NOME_AJUSTE[d.tipo] || 'Lançamento'} de ${centsToBRL(d.valorCentavos)} em ${fmtData(d.data)}: ` + d.motivo,
+    confere: (r, p) => Boolean(r?.id) && r.tipo === p.tipo && r.valorCentavos === p.valorCentavos && r.motivo === p.motivo && r.data === p.data,
+    limparFormulario(p) {
+      if (el('caixaAjusteTipo').value !== p.tipo || readCents(el('caixaAjusteValor')) !== p.valorCentavos || el('caixaAjusteMotivo').value.trim() !== p.motivo) return;
+      resetMasked(el('caixaAjusteValor')); el('caixaAjusteMotivo').value = '';
+    }
+  },
+  fechamento: {
+    rota: '/caixa/fechamentos', card: 'caixaPendenteFechamento', msg: 'caixaFechamentoMsg', botao: 'btnFecharCaixa',
+    descrever: d => `Fechamento de ${fmtData(d.data)} com ${centsToBRL(d.contadoDinheiroCentavos)} contados` + (d.observacao ? ': ' + d.observacao : ''),
+    confere: (r, p) => Boolean(r?.id) && r.data === p.data && r.contadoDinheiroCentavos === p.contadoDinheiroCentavos && r.fundoTrocoCentavos === p.fundoTrocoCentavos && (r.observacao || null) === (p.observacao || null),
+    limparFormulario(p) { if (el('caixaJustificativa').value.trim() === (p.observacao || '')) el('caixaJustificativa').value = ''; }
+  }
+};
+const rotaDaTentativa = (op, chave) => `${OPERACOES[op].rota}/tentativa?idempotencyKey=${encodeURIComponent(chave)}`;
+const mesmaSessao = sessao => Boolean(sessao) && state.session === sessao && getSession()?.empresa_id === sessao.empresa_id;
+
+const ESTADOS = {
+  lancado: { titulo: 'Já lançado', acoes: [['entendi', 'Entendi, liberar novo lançamento']] },
+  pendente: { titulo: 'Pendente de confirmação', acoes: [['conferir', 'Conferir de novo'], ['retomar', 'Enviar a mesma tentativa']] },
+  'nao-lancado': { titulo: 'Não lançado', acoes: [['retomar', 'Lançar agora'], ['descartar', 'Descartar']] }
+};
+function mostrarPendencia(op, estado, dados, explicacao) {
+  const card = el(OPERACOES[op].card);
+  card.dataset.estado = estado;
+  card.innerHTML = `<b>${escapeHtml(ESTADOS[estado].titulo)}</b>
+    <p class="body-sm">${escapeHtml(OPERACOES[op].descrever(dados))}</p>
+    <p class="body-sm text-tertiary">${escapeHtml(explicacao)}</p>
+    <div class="caixa-pendente-acoes">${ESTADOS[estado].acoes.map(([acao, rotulo], i) => `<button type="button" class="btn ${i ? 'btn-secondary' : 'btn-primary'}" data-caixa-acao="${acao}">${escapeHtml(rotulo)}</button>`).join('')}</div>`;
+  card.classList.remove('hidden');
+}
+function esconderPendencia(op) {
+  const card = el(OPERACOES[op].card);
+  delete card.dataset.estado; card.innerHTML = ''; card.classList.add('hidden');
 }
 
-async function lancarAjuste() {
-  const msg = el('caixaAjusteMsg');
-  msg.textContent = '';
-  const valor = readCents(el('caixaAjusteValor'));
-  const motivo = el('caixaAjusteMotivo').value.trim();
-  if (valor === null || Number.isNaN(valor) || valor <= 0) { msg.textContent = 'Informe o valor. Use, por exemplo, 50,00.'; return; }
-  if (motivo.length < 3) { msg.textContent = 'Informe o motivo (pelo menos 3 letras).'; return; }
-  const botao = el('btnLancarAjuste');
-  botao.disabled = true;
-  chaves.ajuste = chaves.ajuste || genIdempotencyKey();
+// Pergunta ao servidor pela tentativa guardada e mostra um dos três estados. Só lê.
+async function reconciliar(op, sessao, causa = '') {
+  const pendente = await registros.ler(sessao, op);
+  if (!mesmaSessao(sessao)) return;
+  if (!pendente) { esconderPendencia(op); return; }
+  const nota = causa ? `${causa} ` : '';
+  let consulta;
   try {
-    await api('/caixa/ajustes', { method: 'POST', body: { tipo: el('caixaAjusteTipo').value, valorCentavos: valor, motivo, idempotencyKey: chaves.ajuste } });
-    chaves.ajuste = null;
-    resetMasked(el('caixaAjusteValor')); el('caixaAjusteMotivo').value = '';
-    msg.textContent = 'Lançado.';
-    await atualizarCaixa();
+    consulta = await api(rotaDaTentativa(op, pendente.payload.idempotencyKey));
   } catch (err) {
-    if (recusaDefinitiva(err)) chaves.ajuste = null;
-    msg.textContent = err.message;
-  } finally { botao.disabled = false; }
+    if (mesmaSessao(sessao)) mostrarPendencia(op, 'pendente', pendente.payload, `Não foi possível conferir com o servidor. ${causa && causa !== err.message ? nota : ''}${err.message} Este lançamento pode já ter sido gravado.`);
+    return;
+  }
+  if (!mesmaSessao(sessao)) return;
+  if (consulta?.gravado === true && consulta.lancamento?.id) {
+    OPERACOES[op].limparFormulario(pendente.payload);
+    mostrarPendencia(op, 'lancado', consulta.lancamento, 'O servidor confirmou este registro. Para lançar outro, mesmo que igual, libere e preencha de novo.');
+  } else if (consulta?.gravado === false && registros.podeDescartar(pendente)) {
+    mostrarPendencia(op, 'nao-lancado', pendente.payload, `${nota}O servidor não encontrou este lançamento.`);
+  } else {
+    mostrarPendencia(op, 'pendente', pendente.payload, `${nota}O servidor ainda não encontrou este lançamento, mas o envio pode estar a caminho. Confira de novo em alguns minutos. Enviar a mesma tentativa não lança em dobro.`);
+  }
+}
+
+// Envia uma tentativa já guardada. Devolve o registro confirmado ou null.
+async function enviar(op, sessao, tentativa) {
+  const o = OPERACOES[op];
+  const msg = el(o.msg);
+  let r;
+  try {
+    r = await api(o.rota, { method: 'POST', body: tentativa.payload });
+    if (!o.confere(r, tentativa.payload)) throw new Error('A resposta do servidor não confirmou o lançamento.');
+  } catch (err) {
+    // Só a prova do servidor, para todos os envios desta tentativa, permite soltar a chave.
+    let liberou = false;
+    if (err.details?.caixaNaoGravado === true) {
+      try { liberou = await tentativa.recusar(); } catch { /* sem acesso ao aparelho, continua pendente */ }
+    }
+    if (!mesmaSessao(sessao)) return null;
+    if (liberou) {
+      esconderPendencia(op);
+      msg.textContent = err.message;
+      if (err.code === 'JUSTIFICATIVA_OBRIGATORIA') el('caixaJustificativa').focus();
+      return null;
+    }
+    msg.textContent = '';
+    await reconciliar(op, sessao, err.message);
+    return null;
+  }
+  // Se o aparelho falhar aqui, a tentativa segue guardada e aparece depois como "Já lançado".
+  try { await registros.confirmar(sessao, op, tentativa.id); } catch { /* idem */ }
+  if (!mesmaSessao(sessao)) return null;
+  o.limparFormulario(tentativa.payload);
+  esconderPendencia(op);
+  await atualizarCaixa();
+  // Depois de atualizar (atualizarCaixa limpa a mensagem ao trocar de modo).
+  msg.textContent = op === 'ajuste' ? 'Lançado.'
+    : r.diferencaCentavos === 0 ? 'Caixa fechado. Conferido: confere.' : `Caixa fechado. Conferido: diferença ${centsToBRL(r.diferencaCentavos)}.`;
+  return r;
+}
+
+// Uma operação por vez em cada tipo; erro inesperado (armazenamento, conexão) aparece na mensagem dela.
+async function comBloqueio(op, acao) {
+  if (enviando[op]) return;
+  const sessao = state.session;
+  enviando[op] = true;
+  el(OPERACOES[op].botao).disabled = true;
+  try { await acao(sessao); }
+  catch (err) { if (mesmaSessao(sessao)) el(OPERACOES[op].msg).textContent = err.message; }
+  finally { enviando[op] = false; el(OPERACOES[op].botao).disabled = false; }
+}
+
+async function lancarIntencao(op, sessao, dados) {
+  const tentativa = await registros.iniciar(sessao, op, dados);
+  if (!mesmaSessao(sessao)) return;
+  if (!tentativa.iniciou) {
+    await reconciliar(op, sessao);
+    if (mesmaSessao(sessao)) el(OPERACOES[op].msg).textContent = 'Nada novo foi enviado: resolva antes o lançamento anterior, mostrado acima.';
+    return;
+  }
+  await enviar(op, sessao, tentativa);
+}
+
+function agirNaPendencia(op, acao) {
+  return comBloqueio(op, async sessao => {
+    el(OPERACOES[op].msg).textContent = '';
+    const pendente = await registros.ler(sessao, op);
+    if (!mesmaSessao(sessao)) return;
+    if (!pendente || acao === 'conferir') { await reconciliar(op, sessao); return; }
+    if (acao === 'entendi') {
+      await registros.confirmar(sessao, op, pendente.id);
+      esconderPendencia(op);
+      await atualizarCaixa();
+    } else if (acao === 'retomar') {
+      const tentativa = await registros.iniciar(sessao, op, pendente.payload, pendente.id);
+      if (!mesmaSessao(sessao)) return;
+      if (tentativa.iniciou) await enviar(op, sessao, tentativa); else await reconciliar(op, sessao);
+    } else if (acao === 'descartar') {
+      const ok = await confirmAction({ title: 'Descartar lançamento', message: `${OPERACOES[op].descrever(pendente.payload)}. Ele não foi gravado e deixará de aparecer aqui.`, confirmLabel: 'Descartar', danger: true });
+      if (!ok || !mesmaSessao(sessao)) return;
+      // Confere outra vez na hora; se outra aba reenviou nesse meio tempo, nada é descartado.
+      const consulta = await api(rotaDaTentativa(op, pendente.payload.idempotencyKey));
+      const descartou = consulta?.gravado === false && await registros.descartar(sessao, op, pendente);
+      if (!mesmaSessao(sessao)) return;
+      if (descartou) { esconderPendencia(op); el(OPERACOES[op].msg).textContent = 'Tentativa descartada. Nada foi lançado.'; }
+      else await reconciliar(op, sessao);
+    }
+  });
+}
+
+function fecharCaixa() {
+  return comBloqueio('fechamento', async sessao => {
+    const msg = el('caixaFechamentoMsg');
+    msg.textContent = '';
+    const contado = readCents(el('caixaContado'));
+    const fundo = readCents(el('caixaFundo'));
+    if (contado === null || Number.isNaN(contado)) { msg.textContent = 'Informe o dinheiro contado para fechar o caixa.'; return; }
+    if (Number.isNaN(fundo)) { msg.textContent = 'Fundo de troco inválido.'; return; }
+    const observacao = el('caixaJustificativa').value.trim();
+    if (observacao.length > 500) { msg.textContent = 'A justificativa tem no máximo 500 caracteres.'; return; }
+    const data = diaEscolhido();
+    if (!data) { msg.textContent = 'Escolha um dia para fechar o caixa.'; return; }
+    const ok = await confirmAction({ title: 'Fechar caixa do dia', message: `Gravar o fechamento com ${centsToBRL(contado)} contados? O registro não pode ser alterado depois; para corrigir, feche de novo.`, confirmLabel: 'Fechar caixa' });
+    if (!ok || !mesmaSessao(sessao)) return;
+    await lancarIntencao('fechamento', sessao, { data, contadoDinheiroCentavos: contado, fundoTrocoCentavos: fundo || 0, ...(observacao ? { observacao } : {}), idempotencyKey: genIdempotencyKey() });
+  });
+}
+
+function lancarAjuste() {
+  return comBloqueio('ajuste', async sessao => {
+    const msg = el('caixaAjusteMsg');
+    msg.textContent = '';
+    const tipo = el('caixaAjusteTipo').value;
+    const valor = readCents(el('caixaAjusteValor'));
+    const motivo = el('caixaAjusteMotivo').value.trim();
+    if (valor === null || Number.isNaN(valor) || valor <= 0) { msg.textContent = 'Informe o valor. Use, por exemplo, 50,00.'; return; }
+    if (motivo.length < 3) { msg.textContent = 'Informe o motivo (pelo menos 3 letras).'; return; }
+    // O dia do lançamento é o do salão, dito pelo servidor; o relógio do aparelho não decide.
+    const idempotencyKey = genIdempotencyKey();
+    let dia;
+    try { dia = (await api(rotaDaTentativa('ajuste', idempotencyKey))).hoje; }
+    catch (err) { throw new Error(`Não lançado: ${err.message}`, { cause: err }); }
+    if (!mesmaSessao(sessao)) return;
+    await lancarIntencao('ajuste', sessao, { tipo, valorCentavos: valor, motivo, data: dia, idempotencyKey });
+  });
+}
+
+// Ao abrir a página: mostra o que ficou sem resposta. Só consulta, nunca reenvia.
+async function recuperarPendencias() {
+  const sessao = state.session;
+  for (const op of Object.keys(OPERACOES)) {
+    try { await reconciliar(op, sessao); }
+    catch (err) { if (mesmaSessao(sessao)) el(OPERACOES[op].msg).textContent = err.message; }
+  }
 }
 
 export function initCaixa() {
   if (!sessionPode('caixa:conferir')) return;
   el('cardCaixa')?.classList.remove('hidden');
   el('btnFecharCaixa').addEventListener('click', fecharCaixa);
+  for (const op of Object.keys(OPERACOES)) {
+    el(OPERACOES[op].card).addEventListener('click', ev => {
+      const botao = ev.target.closest('[data-caixa-acao]');
+      if (botao) agirNaPendencia(op, botao.dataset.caixaAcao);
+    });
+  }
   el('caixaAjusteForm').addEventListener('submit', ev => { ev.preventDefault(); lancarAjuste(); });
   el('caixaForm').addEventListener('submit', ev => { ev.preventDefault(); atualizarCaixa(); });
   seletor = createHopeDateCalendar(el('caixaPeriodo'), {
     mode: 'range', presets: PAST_PRESETS, today: todayStr, maxDate: todayStr, maxRangeDays: MAX_RANGE_DAYS,
     label: 'Período do caixa', onSelect: () => atualizarCaixa()
   });
+  recuperarPendencias();
 }

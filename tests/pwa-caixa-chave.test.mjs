@@ -1,47 +1,61 @@
-// A chave de idempotência do caixa só é trocada quando o servidor recusou de vez.
-// Sequência perigosa: gravou e a resposta se perdeu → recusa temporária → nova tentativa.
-// Com chave nova na última, a sangria seria lançada duas vezes.
+// A chave de idempotência do caixa nunca é trocada por causa do status HTTP: só a prova do servidor
+// (`caixaNaoGravado`) ou a confirmação solta a tentativa. A recuperação completa, com rota e persistência,
+// está em backend/tests/caixa-recuperacao-gate.test.js.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
+import { criarRegistroDoCaixa } from '../apps/business/js/caixa-pending.js';
 
-const erro = status => Object.assign(new Error('falha'), status ? { status } : {});
+const erro = (status, details = null) => Object.assign(new Error('falha'), { status, details });
 
-// Executa a mesma ação três vezes: resposta perdida, `meio` e sucesso. Devolve as chaves enviadas.
-async function chavesEnviadas(acao, meio) {
+// Três envios: resposta perdida (ou nada), `meio` e sucesso. Devolve as chaves enviadas.
+async function chavesEnviadas(op, primeira, meio) {
   const campos = new Map();
   const document = { getElementById(id) {
-    if (!campos.has(id)) campos.set(id, { value: 'motivo de teste', textContent: '', focus() {} });
+    if (!campos.has(id)) campos.set(id, { value: 'motivo de teste', textContent: '', dataset: {}, focus() {}, classList: { add() {}, remove() {} } });
     return campos.get(id);
   } };
-  const respostas = [erro(), erro(meio), null];
+  const valores = new Map();
+  const transacao = async (chave, _gravar, decidir) => {
+    const { retorno, registro } = decidir(valores.get(chave));
+    if (registro === null) valores.delete(chave); else if (registro !== undefined) valores.set(chave, registro);
+    return retorno;
+  };
+  const respostas = [primeira, meio, null].filter(x => x !== undefined);
   const enviadas = [];
   let n = 0;
+  const state = { session: { principal: 'user', user_id: 'u', empresa_id: 'e' } };
   const contexto = vm.createContext({
-    document, sessionPode: () => true, readCents: () => 5000, resetMasked() {}, centsToBRL: String,
+    document, state, getSession: () => state.session, criarRegistroDoCaixa: () => criarRegistroDoCaixa({ transacao }),
+    sessionPode: () => true, readCents: () => 5000, resetMasked() {}, centsToBRL: String, escapeHtml: String,
     confirmAction: async () => true, genIdempotencyKey: () => `chave-${++n}`,
-    api: async (_url, { body }) => {
+    api: async (_url, { body } = {}) => {
+      if (!body) return { gravado: false, lancamento: null, hoje: '2026-12-21' };
       enviadas.push(body.idempotencyKey);
       const falha = respostas.shift();
       if (falha) throw falha;
-      return { diferencaCentavos: 0 };
+      return { id: 'x', diferencaCentavos: 0, ...body };
     }
   });
   vm.runInContext(readFileSync(new URL('../apps/business/js/ui/caixa.js', import.meta.url), 'utf8')
     .replace(/^import [\s\S]*?;$/gm, '').replace(/^export /gm, ''), contexto);
   vm.runInContext("atualizarCaixa = async () => {}; seletor = { getSelection: () => ({ start: '2026-12-21', end: '2026-12-21' }) };", contexto);
-  for (let i = 0; i < 3; i++) await vm.runInContext(`${acao}()`, contexto);
+  const total = respostas.length;
+  for (let i = 0; i < total; i++) await vm.runInContext(valores.size ? `agirNaPendencia('${op}', 'retomar')` : { ajuste: 'lancarAjuste()', fechamento: 'fecharCaixa()' }[op], contexto);
   return enviadas;
 }
 
-for (const acao of ['lancarAjuste', 'fecharCaixa']) {
-  for (const status of [401, 408, 425, 429, 503]) {
-    test(`${acao}: resposta perdida e depois ${status} mantém a mesma chave`, async () => {
-      assert.deepEqual(await chavesEnviadas(acao, status), ['chave-1', 'chave-1', 'chave-1']);
+for (const op of ['ajuste', 'fechamento']) {
+  for (const status of [401, 403, 408, 409, 422, 425, 429, 503]) {
+    test(`${op}: resposta perdida e depois ${status} mantém a mesma chave`, async () => {
+      assert.deepEqual(await chavesEnviadas(op, erro(), erro(status)), ['chave-1', 'chave-1', 'chave-1']);
     });
   }
-  test(`${acao}: recusa definitiva (422) libera uma chave nova`, async () => {
-    assert.deepEqual(await chavesEnviadas(acao, 422), ['chave-1', 'chave-1', 'chave-2']);
+  test(`${op}: recusa provada depois de resposta perdida ainda mantém a chave`, async () => {
+    assert.deepEqual(await chavesEnviadas(op, erro(), erro(422, { caixaNaoGravado: true })), ['chave-1', 'chave-1', 'chave-1']);
+  });
+  test(`${op}: recusa provada no único envio libera uma chave nova`, async () => {
+    assert.deepEqual(await chavesEnviadas(op, undefined, erro(422, { caixaNaoGravado: true })), ['chave-1', 'chave-2']);
   });
 }
