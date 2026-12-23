@@ -169,6 +169,25 @@ test('BUG-03 estorno de outra unidade e origem indeterminada são recusados ante
   assert.equal(compensacao.net_cents, '-500');
 });
 
+test('046 preview e fechamento recusam grupo multiunidade antes de gravar', async () => {
+  const ids = [randomUUID(), randomUUID()];
+  db.agendamentos.push(...ids.map((id, i) => ({
+    ...agenda(id, i ? B : A, CLIENTE_CHECKOUT, 'em_atendimento'), servico_id: SERV
+  })));
+  const antes = structuredClone([db.agendamentos, db.comandos, db.caixa_movimentos, store.state]);
+  for (const acao of ['preview', 'close']) {
+    const resposta = await req('/checkout/' + acao, 'admin', 'POST', {
+      clienteId: CLIENTE_CHECKOUT, agendamentoIds: ids, idempotencyKey: randomUUID(),
+      itens: [{ tipo: 'servico', servicoId: SERV, profissionalId: PA }],
+      payments: [{ formaCode: 'pix', valorCentavos: 6000 }]
+    });
+    assert.equal(resposta.status, 409, JSON.stringify(resposta.json));
+    assert.equal(resposta.json.error.code, 'AGENDAMENTO_ESCOPO_INVALIDO');
+  }
+  assert.deepEqual([db.agendamentos, db.comandos, db.caixa_movimentos, store.state], antes);
+  db.agendamentos = db.agendamentos.filter(a => !ids.includes(a.id));
+});
+
 test('RT-01 checkout sem sinal respeita a unidade autorizada e selecionada antes de escrever', async () => {
   const fechar = (actor, unidade) => req('/checkout/close', actor, 'POST', {
     clienteId: CLIENTE_CHECKOUT, agendamentoId: AG_ABERTA, idempotencyKey: randomUUID(),

@@ -76,6 +76,7 @@ const tokens = { 'h.admin.s': ADMIN, 'h.recep.s': RECEP, 'h.prof.s': PROFU, 'h.a
 setAuthProvider({ async getUser(t) { if (!tokens[t]) throw createAppError('UNAUTHENTICATED', 'x', 401); return { id: tokens[t] }; } });
 
 const db = installMemoryBackend({
+  unidades: [{ id: UNIT, empresa_id: E, nome: 'U', ativo: true }],
   empresas: [{ id: E, nome: 'A', horario_por_dia: {} }, { id: EB, nome: 'B', horario_por_dia: {} }],
   servicos: [{ id: SERV, empresa_id: E, nome: 'Corte', valor_centavos: 3000, duracao_min: 30, comissao_pct: 40, ativo: true }],
   profissionais: [

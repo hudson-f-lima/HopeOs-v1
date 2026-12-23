@@ -35,9 +35,10 @@ const PROD = 'b0000000-0000-4000-8000-0000000000f2';
 const CLI = 'd0000000-0000-4000-8000-0000000000f1';
 const uuid = n => `90000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 
+const unidade = { id: 'f0000000-0000-4000-8000-0000000000f1', empresa_id: E, nome: 'U', ativo: true };
 setIdentityStore(createMemoryIdentityStore({
   app_users: [ADMIN, RECEP].map(id => ({ id, email: `${id}@t`, nome: id, ativo: true })),
-  unidades: [{ id: 'f0000000-0000-4000-8000-0000000000f1', empresa_id: E, nome: 'U', ativo: true }],
+  unidades: [unidade],
   empresa_memberships: [
     { id: 'm1', empresa_id: E, user_id: ADMIN, role: 'admin', status: 'ativo' },
     { id: 'm2', empresa_id: E, user_id: RECEP, role: 'recepcao', status: 'ativo' }
@@ -51,6 +52,7 @@ const semana = { seg: { ativo: true, inicio: '09:00', fim: '18:00' }, ter: { ati
 const ag = (n, status, extra = {}) => ({ id: uuid(n), empresa_id: E, cliente_id: CLI, servico_id: SERV, profissional_id: PROF, data: HOJE, horario: '10:00:00', duracao_min: 30, status, ...extra });
 
 const db = installMemoryBackend({
+  unidades: [unidade],
   empresas: [{ id: E, nome: 'Salão J', slot_padrao: 30, horario_por_dia: semana, intervalo_almoco: true, almoco_inicio: '12:00', almoco_fim: '13:00' }],
   formas_pagamento: [
     { empresa_id: E, code: 'pix', label: 'Pix', taxa_pct: 0, taxa_fixa_centavos: 0, dias_recebimento: 0, ativo: true },

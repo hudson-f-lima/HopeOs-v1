@@ -2644,6 +2644,7 @@ Pedido do Platform Owner na missão Kortex Intelligence Dashboard. Implementaç�
 - **Provas exigidas no PR-4b** — runner oficial com `WITH_ROLLBACK=1` (PG16) e job PG17; disputas reais de agenda e de cota com exatamente um vencedor; controles negativos removendo a PK do vínculo e a recontagem; rollback e reaplicação; lock e hashes atualizados; Red Team antes do merge.
 - **Flag** — `EQUIPE_PAGAMENTOS_LIBERADOS=false` até merge, deploy e confirmação da 046 em produção.
 - **Imutabilidade** — migrations, rollbacks e hashes 001–045 inalterados.
+Implementação: PR #223
 
 ## D-142 — Compensação da carteira do cliente e conciliação de ciclos absorvidos
 

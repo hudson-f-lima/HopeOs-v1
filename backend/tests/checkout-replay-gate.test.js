@@ -11,9 +11,11 @@ const { SupabaseRepository } = require('../src/repositories/SupabaseRepository')
 const { comandoIdDoAgendamento } = require('../src/services/CheckoutReplay');
 const E = randomUUID(), B = randomUUID(), U = randomUUID(), U2 = randomUUID(), UB = randomUUID(), P = randomUUID(), PROF = randomUUID(), S = randomUUID(), G = randomUUID();
 const usuarioProfissional = randomUUID();
+const unidade = { id: randomUUID(), empresa_id: E, ativo: true };
 let server, base, saved, originalPreview;
 const body = { idempotencyKey: randomUUID(), itens: [{ tipo: 'produto', produtoId: P, quantidade: 1 }], payments: [{ formaCode: 'pix', valorCentavos: 1000 }], gorjetaCentavos: 0 };
 const db = installMemoryBackend({
+  unidades: [unidade],
   empresas: [{ id: E, nome: 'A' }, { id: B, nome: 'B' }],
   produtos: [{ id: P, empresa_id: E, nome: 'Produto', ativo: true, controla_estoque: true, estoque_atual: 1, preco_venda_centavos: 1000, custo_unitario_centavos: 200 }],
   servicos: [{ id: S, empresa_id: E, nome: 'Corte', ativo: true, valor_centavos: 1000, duracao_min: 30 }],
@@ -25,8 +27,8 @@ const db = installMemoryBackend({
 before(async () => {
   setIdentityStore(createMemoryIdentityStore({
     app_users: [U, U2, UB, usuarioProfissional].map(id => ({ id, email: id+'@example.test', ativo: true })),
-    unidades: [{ id: 'unidade-p', empresa_id: E, ativo: true }],
-    membership_units: [{ membership_id: 'vinculo-p', unit_id: 'unidade-p' }],
+    unidades: [unidade],
+    membership_units: [{ membership_id: 'vinculo-p', unit_id: unidade.id }],
     empresa_memberships: [
       ...[[U,E],[U2,E],[UB,B]].map(([user_id,empresa_id]) => ({ id: randomUUID(), user_id, empresa_id, role: 'admin', status: 'ativo' })),
       { id: 'vinculo-p', user_id: usuarioProfissional, empresa_id: E, role: 'profissional', profissional_id: PROF, status: 'ativo' }
@@ -206,6 +208,8 @@ test('respeita comprovante histórico com ID aleatório, inclusive grafia antiga
   db.comandos.push({ id, empresa_id: E, actor_id: U, idempotency_key: pedido.idempotencyKey, status: 'fechado',
     snapshot: { request: { raw: { ...pedido, agendamentoId: ` ${agendamento.id.toUpperCase()} ` } }, preview: originalPreview } });
 
+  // Recibo pré-046 já alcançado pela carga histórica da migration.
+  db.checkout_agendamentos_046.push({ empresa_id: E, agendamento_id: agendamento.id, comando_id: id, unidade_id: agendamento.unidade_id ?? null });
   const outro = await post({ ...pedido, idempotencyKey: randomUUID() }, 'h.other.s');
   assert.equal(outro.status, 409);
   assert.equal(outro.body.error.code, 'AGENDAMENTO_COMANDA_JA_FECHADA');

@@ -83,6 +83,10 @@ async function escolher(p, campo, texto) {
   const usos = await db('assinatura_usos');
   const itens = await db('comando_itens');
   const item = usos[0] && itens.find(i => i.id === usos[0].comando_item_id);
+  const vinculos = await db('checkout_agendamentos_046');
+  if (!Array.isArray(vinculos) || vinculos.some(v => v.comando_id === item?.comando_id)) {
+    errs.push('a venda avulsa de assinatura ganhou vínculo com a agenda');
+  }
   console.log('BANCO: usos', usos.length, '| tipo', usos[0] && usos[0].tipo, '| item a', item && item.preco_unitario_centavos, '| pagamentos da comanda', (await db('comando_pagamentos')).filter(x => item && x.comando_id === item.comando_id).length);
   if (usos.length !== 1 || usos[0].tipo !== 'coberto' || !item || item.preco_unitario_centavos !== 0) errs.push('uso não gravado preso ao item a R$ 0');
 

@@ -63,6 +63,7 @@ const plano = extra => ({ empresa_id: A, periodicidade: 'mensal', tipo_venciment
   tolerancia_dias: 7, comissao_regra: 'rateio', comissao_percentual: 50, fora_regra_acao: 'cobrar_percentual_consumir', fora_regra_percentual: 50, fora_regra_teto_ciclo: 2,
   fora_regra_exige_aprovacao: false, arquivado_em: null, ...extra });
 const db = installMemoryBackend({
+  unidades: [{ id: UNIT, empresa_id: A, nome: 'U', ativo: true }],
   empresas: [{ id: A, nome: 'Salão Alfa' }, { id: B, nome: 'Salão Beta' }],
   servicos: [
     { id: CORTE, empresa_id: A, nome: 'Corte', valor_centavos: 6000, duracao_min: 30, ativo: true },
@@ -345,8 +346,29 @@ test('C06 caso do dono: agendamento de QUARTA fechado na SEGUNDA vale pela data 
   const fechou = await request('POST', '/api/checkout/close', { token: 'h.admin.a', body: { clienteId: CLI5, agendamentoId: agId, itens: [corte(BRUNO, { assinaturaId: cli5 })], payments: [] } });
   assert.strictEqual(fechou.status, 201, fechou.raw);
   assert.strictEqual(usosDe(cli5).filter(x => x.consome_uso).length, usosAntes + 1);
-  assert.strictEqual(usosDe(cli5).pop().tipo, 'coberto');
+  const ultimoUso = usosDe(cli5).pop();
+  assert.strictEqual(ultimoUso.tipo, 'coberto');
+  assert.strictEqual(ultimoUso.data, '2026-11-18', 'uso no dia civil da agenda');
+  assert.strictEqual(db.comandos.find(c => c.id === ultimoUso.comando_id).data, '2026-11-16', 'caixa no dia do fechamento');
   assert.strictEqual(db.agendamentos.find(x => x.id === agId).status, 'concluido', 'o agendamento é concluído pelo checkout, como sempre');
+});
+
+test('046 venda avulsa conserva o dia da venda ao avaliar a cobertura na virada de São Paulo', async () => {
+  // Segunda à noite: 50% fora do plano. Uma segunda leitura cairia na terça coberta.
+  let leituras = 0;
+  clock.definirRelogio(() => new Date(leituras++ === 0 ? '2026-11-17T02:59:59.999Z' : '2026-11-17T03:00:00Z'));
+  try {
+    const r = await request('POST', '/api/checkout/close', { token: 'h.admin.a', body: {
+      clienteId: CLI5, itens: [corte(BRUNO, { assinaturaId: cli5 })],
+      payments: [{ formaCode: 'pix', valorCentavos: 3000 }]
+    } });
+    assert.strictEqual(r.status, 201, r.raw);
+    const comando = db.comandos.find(c => c.id === r.data.data.saved.comandoId);
+    assert.strictEqual(comando.data, '2026-11-16');
+    const uso = usosDe(cli5).find(u => u.comando_id === comando.id);
+    assert.strictEqual(uso.tipo, 'fora_da_regra');
+    assert.strictEqual(uso.data, comando.data);
+  } finally { em(HOJE.toISOString()); }
 });
 
 // --- Controle negativo -------------------------------------------------------

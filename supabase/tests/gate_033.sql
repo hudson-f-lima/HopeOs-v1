@@ -63,6 +63,8 @@ declare
   v_ag_1  text := '11111111-1111-4111-8111-111111111331';
   v_ag_2  text := '11111111-1111-4111-8111-111111111332';
   v_ag_3  text := '11111111-1111-4111-8111-111111111333';
+  v_ag_dentro text := '11111111-1111-4111-8111-111111111334';
+  v_ag_outra  text := '11111111-1111-4111-8111-111111111335';
   v_cmd_espacos uuid := '22222222-2222-4222-8222-222222222331';
   v_cmd_grupo   uuid := '22222222-2222-4222-8222-222222222332';
   v_cmd_pk      uuid := '22222222-2222-4222-8222-222222222333';
@@ -72,6 +74,13 @@ declare
   v_plan text;
 begin
   insert into public.empresas (id, nome) values (v_emp_a, 'Gate 033 A'), (v_emp_b, 'Gate 033 B');
+
+  insert into public.agendamentos (id, empresa_id, data, horario) values
+    (v_ag_1::uuid, v_emp_a, '2026-11-01', '09:00'),
+    (v_ag_2::uuid, v_emp_a, '2026-11-01', '10:00'),
+    (v_ag_3::uuid, v_emp_a, '2026-11-01', '11:00'),
+    (v_ag_dentro::uuid, v_emp_a, '2026-11-01', '12:00'),
+    (v_ag_outra::uuid, v_emp_b, '2026-11-01', '09:00');
 
   -- 1) Recibo fora da janela com espaços e maiúsculas no agendamentoId
   insert into public.comandos (id, empresa_id, data, status, snapshot) values
@@ -84,16 +93,16 @@ begin
     (v_cmd_pk, v_emp_a, '2026-12-06', 'fechado', '{}'::jsonb),
   -- 4) Recibo DENTRO da janela [2026-11-01, 2026-11-30]: não deve sair
     (v_cmd_dentro, v_emp_a, '2026-11-15', 'fechado',
-     jsonb_build_object('request', jsonb_build_object('raw', jsonb_build_object('agendamentoId', v_ag_1)))),
-  -- 5) Recibo de OUTRA empresa com mesmo agendamentoId: nunca pode vazar
+     jsonb_build_object('request', jsonb_build_object('raw', jsonb_build_object('agendamentoId', v_ag_dentro)))),
+  -- 5) Recibo de OUTRA empresa com agendamentoId consultado: nunca pode vazar
     (v_cmd_outra, v_emp_b, '2026-12-05', 'fechado',
-     jsonb_build_object('request', jsonb_build_object('raw', jsonb_build_object('agendamentoId', v_ag_1))));
+     jsonb_build_object('request', jsonb_build_object('raw', jsonb_build_object('agendamentoId', v_ag_outra))));
 
   select array_agg(r.id order by r.id)
     into v_ids
   from public.comandas_por_agendamentos(
     v_emp_a,
-    array[v_ag_1, v_ag_2],
+    array[v_ag_1, v_ag_2, v_ag_dentro, v_ag_outra],
     array[v_cmd_pk],
     '2026-11-01'::date,
     '2026-11-30'::date

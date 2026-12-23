@@ -66,7 +66,7 @@ const CASOS = [
   { nome: 'finops', env: { EQUIPE_PAGAMENTOS_LIBERADOS: 'true' } },
   { nome: 'metas' },
   { nome: 'comanda' },
-  { nome: 'comandas-navegacao' },
+  { nome: 'comandas-navegacao' }, // 046: fechamento unitário e agrupado na unidade da sessão.
   { nome: 'comandas-periodo' },
   { nome: 'estorno-periodo' },
   { nome: 'caixa-periodo' },
@@ -127,7 +127,7 @@ const CASOS = [
   { nome: 'atendimento' },
   { nome: 'planos' },
   { nome: 'assinantes' },
-  { nome: 'assinatura-comanda' },
+  { nome: 'assinatura-comanda' }, // 046: venda avulsa coberta não vincula o horário do cliente.
   { nome: 'fichas-cadastros' },
   { nome: 'checkout-onda05', env: { EQUIPE_PAGAMENTOS_LIBERADOS: 'true' } },
   { nome: 'caixa-carteira-d131' },

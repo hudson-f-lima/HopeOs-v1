@@ -43,6 +43,8 @@ export const flowGateTests = Object.freeze([
   'perf-pwa-waterfall-gate.test.js',
   'painel-lentes-m28-gate.test.js',
   'p2a-backend-hardening-gate.test.js',
+  'checkout-046-repository.test.js',
+  'checkout-046-memory.test.js',
   'hotfix-h-balcao-ledger-gate.test.js',
   'd137-paridade-saldo-equipe.test.js',
   'cloud-run-prep-gate.test.js',

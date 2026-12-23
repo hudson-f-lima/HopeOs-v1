@@ -40,6 +40,7 @@ const semana = { dom: dia, seg: dia, ter: dia, qua: dia, qui: dia, sex: dia, sab
 const hoje = agoraNoFuso(env.APP_TIMEZONE).data;
 
 const db = installMemoryBackend({
+  unidades: [{ id: UNIDADE, empresa_id: E, nome: 'Unidade principal', ativo: true }],
   empresas: [{ id: E, nome: 'Salão Dev', whatsapp: '11999990000', slot_padrao: 30, horario_por_dia: semana, intervalo_almoco: false, buffer_min: 0, regua_alerta_faltas: 2, regua_sinal_faltas: 3, salao_parceiro: false,
     // Colunas da migration 016 com os padrões do banco (link desligado).
     online_slug: null, online_ativo: false, online_antecedencia_min: 120, online_janela_dias: 30, online_cancelamento_prazo_min: 120, online_max_futuros: 2, online_mostrar_preco: true, privacidade_contato: null }],
@@ -90,7 +91,7 @@ const contas = [
 const store = createMemoryIdentityStore({
   empresas: db.empresas,
   app_users: contas.map(c => ({ id: c.id, email: c.email, nome: c.nome, ativo: true })),
-  unidades: [{ id: UNIDADE, empresa_id: E, nome: 'Unidade principal', ativo: true }],
+  unidades: db.unidades,
   empresa_memberships: contas.filter(c => c.role).map(c => ({ id: randomUUID(), empresa_id: E, user_id: c.id, role: c.role, status: 'ativo', profissional_id: c.profissional_id || null }))
 });
 store.db.membership_units = store.db.empresa_memberships.filter(m => ['recepcao', 'profissional'].includes(m.role)).map(m => ({ membership_id: m.id, unit_id: UNIDADE }));
