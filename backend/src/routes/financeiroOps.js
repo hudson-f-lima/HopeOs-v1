@@ -157,14 +157,17 @@ async function resumoDoDia(repo, data, { fundoTrocoCentavos = 0, contadoDinheiro
 const ajustePublico = a => ({ id: a.id, data: String(a.data), tipo: a.tipo, valorCentavos: a.valor_centavos, motivo: a.motivo });
 const semGravar = extra => ({ caixaNaoGravado: true, ...extra });
 
-async function repetirOuGravar({ req, repo, tabela, key, igual, publicar, montar }) {
+async function repetirOuGravar({ req, repo, tabela, key, igual, publicar, montar, ehDaPessoa }) {
   const mesma = e => e.actor_id === req.auth.actor_id && igual(e);
   try {
     const ja = await idempotente(repo, tabela, key, mesma);
     if (ja) return { linha: ja, repetido: true };
     return await gravar(repo, tabela, { ...(await montar()), idempotency_key: key, actor_id: req.auth.actor_id }, mesma);
   } catch (err) {
-    if (!err || err.code !== 'IDEMPOTENCY_MISMATCH') throw err;
+    // A guarda recusa a chave sem dizer de quem é. Só quem abriu a tentativa sabe que ela não é mais aceita.
+    if (err?.code === 'CAIXA_TENTATIVA_NAO_ACEITA') {
+      if (await ehDaPessoa()) throw err;
+    } else if (!err || err.code !== 'IDEMPOTENCY_MISMATCH') throw err;
     const [e] = await repo.list(tabela, { empresa_id: repo.empresaId, idempotency_key: key, actor_id: req.auth.actor_id });
     throw createAppError('IDEMPOTENCY_MISMATCH', 'Esta tentativa já foi gravada com outros dados. Confira o que está lançado antes de lançar de novo.', 409, { lancamento: e ? publicar(e) : null });
   }
@@ -229,21 +232,56 @@ router.get('/caixa/fechamentos/tentativa', authorize('caixa:fechar'), async (req
   try { await consultarTentativa(req, res, 'caixa_fechamentos', saidaFechamento(req)); } catch (err) { next(err); }
 });
 
+// O mesmo pedido vale para fechar e para cancelar a tentativa: validação e normalização num lugar só.
+function pedidoDeFechamento(req, { exigirData = false } = {}) {
+  const b = corpo(req, ['data', 'contadoDinheiroCentavos', 'fundoTrocoCentavos', 'observacao', 'idempotencyKey']);
+  const key = chave(b.idempotencyKey);
+  const data = b.data === undefined && !exigirData ? hoje() : dataValida(b.data);
+  if (data > hoje()) throw createAppError('INVALID_DATE', 'Não é possível fechar um dia futuro.', 422, { field: 'data' });
+  const contado = centavos(b.contadoDinheiroCentavos, 'contadoDinheiroCentavos', { min: 0 });
+  const fundo = b.fundoTrocoCentavos === undefined ? 0 : centavos(b.fundoTrocoCentavos, 'fundoTrocoCentavos', { min: 0 });
+  return { key, data, contado, fundo, observacao: texto(b.observacao, 'observacao', { max: 500 }) };
+}
+const mesmoFechamento = (e, p) => String(e.data) === p.data && e.contado_dinheiro_centavos === p.contado && e.fundo_troco_centavos === p.fundo && (e.observacao || null) === (p.observacao || null);
+
+const cancelarNoBanco = (repo, req, p) => repo.cancelarFechamentoCaixa({ actorId: req.auth.actor_id, chave: p.key, data: p.data, contado: p.contado, fundo: p.fundo, observacao: p.observacao });
+// Só depois de o banco recusar a chave por já estar cancelada: o desfecho é imutável, e repetir o cancelamento
+// não muda nada, apenas confere pessoa e pedido.
+async function canceladaPelaPessoa(repo, req, p) {
+  try { return (await cancelarNoBanco(repo, req, p)) === 'CANCELADA'; }
+  catch (err) { if (err.code === 'CAIXA_TENTATIVA_DIVERGENTE') return false; throw err; }
+}
+
+// Pede ao banco o desfecho único da tentativa: EFETIVADA (já gravada; nada muda) ou CANCELADA (nenhum envio com
+// esta chave grava mais). Qualquer outra resposta é erro, e a tentativa continua pendente no aparelho. O pedido
+// volta na resposta para a tela conferir que o desfecho é dela. Sem esperado nem diferença (D-099).
+router.post('/caixa/fechamentos/tentativa/cancelar', authorize('caixa:fechar'), async (req, res, next) => {
+  try {
+    const p = pedidoDeFechamento(req, { exigirData: true });
+    const { empresa_id: empresaId, actor_id: atorId } = req.auth;
+    const repo = new SupabaseRepository(empresaId);
+    const estado = await cancelarNoBanco(repo, req, p);
+    let lancamento = null;
+    if (estado === 'EFETIVADA') {
+      const [e] = await repo.list('caixa_fechamentos', { empresa_id: empresaId, idempotency_key: p.key, actor_id: atorId });
+      if (e && mesmoFechamento(e, p)) lancamento = { id: e.id, data: String(e.data), contadoDinheiroCentavos: e.contado_dinheiro_centavos, fundoTrocoCentavos: e.fundo_troco_centavos, observacao: e.observacao || null };
+    }
+    if (estado !== 'CANCELADA' && !lancamento) throw createAppError('CAIXA_DESFECHO_NAO_CONFIRMADO', 'O servidor não confirmou o resultado desta tentativa. Tente de novo.', 503);
+    const pedido = { empresaId, atorId, idempotencyKey: p.key, data: p.data, contadoDinheiroCentavos: p.contado, fundoTrocoCentavos: p.fundo, observacao: p.observacao || null };
+    res.set('Cache-Control', 'no-store').json({ ok: true, data: { estado, pedido, lancamento } });
+  } catch (err) { next(err); }
+});
+
 router.post('/caixa/fechamentos', authorize('caixa:fechar'), async (req, res, next) => {
   try {
-    const b = corpo(req, ['data', 'contadoDinheiroCentavos', 'fundoTrocoCentavos', 'observacao', 'idempotencyKey']);
-    const key = chave(b.idempotencyKey);
-    const data = b.data === undefined ? hoje() : dataValida(b.data);
-    if (data > hoje()) throw createAppError('INVALID_DATE', 'Não é possível fechar um dia futuro.', 422, { field: 'data' });
-    const contado = centavos(b.contadoDinheiroCentavos, 'contadoDinheiroCentavos', { min: 0 });
-    const fundo = b.fundoTrocoCentavos === undefined ? 0 : centavos(b.fundoTrocoCentavos, 'fundoTrocoCentavos', { min: 0 });
-    const observacao = texto(b.observacao, 'observacao', { max: 500 });
+    const pedido = pedidoDeFechamento(req);
+    const { key, data, contado, fundo, observacao } = pedido;
     const repo = new SupabaseRepository(req.auth.empresa_id);
     const cego = !pode(req.auth, 'painel:financeiro');
     const saida = saidaFechamento(req);
     const { linha, repetido } = await repetirOuGravar({
       req, repo, tabela: 'caixa_fechamentos', key, publicar: saida,
-      igual: e => String(e.data) === data && e.contado_dinheiro_centavos === contado && e.fundo_troco_centavos === fundo && (e.observacao || null) === (observacao || null),
+      igual: e => mesmoFechamento(e, pedido), ehDaPessoa: () => canceladaPelaPessoa(repo, req, pedido),
       montar: async () => {
         // O esperado é calculado AQUI, na hora: o cliente só informa o contado e o fundo.
         const r = await resumoDoDia(repo, data, { fundoTrocoCentavos: fundo, contadoDinheiroCentavos: contado, recebimentos: await recebimentosCarteiraDoPeriodo(req, data, data) });

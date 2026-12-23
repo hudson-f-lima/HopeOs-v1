@@ -3,7 +3,8 @@
 // de ontem continua guardada, com o pedido e a data originais, e não prende o caixa de hoje.
 // Guarda só o pedido; nunca token, nome ou e-mail da sessão.
 // Não existe descarte: um envio sem resposta pode ser gravado a qualquer momento, e nem "não localizado" nem
-// tempo decorrido provam o contrário. A intenção sai daqui só gravada ou com todos os envios recusados.
+// tempo decorrido provam o contrário. A intenção sai daqui só gravada, com todos os envios recusados ou com o
+// cancelamento confirmado pelo servidor (fechamento).
 import { chaveDoContexto } from './context-storage.js';
 import { transacionar } from './checkout-pending.js';
 
@@ -21,7 +22,7 @@ function dadosDaTentativa(operacao, dados) {
 
 function lerRegistro(operacao, r) {
   if (typeof r?.id !== 'string' || !Number.isSafeInteger(r.semRecusa) || r.semRecusa < 1) throw new Error('Tentativa de caixa inválida.');
-  return { id: r.id, payload: dadosDaTentativa(operacao, r.payload || {}), semRecusa: r.semRecusa };
+  return { id: r.id, payload: dadosDaTentativa(operacao, r.payload || {}), semRecusa: r.semRecusa, ...(r.cancelavel === true ? { cancelavel: true } : {}) };
 }
 
 // Todas ficam num só registro, para a decisão ser atômica entre abas. O formato anterior guardava uma só.
@@ -74,6 +75,15 @@ export function criarRegistroDoCaixa({ transacao = transacionar } = {}) {
       };
     },
 
+    // Guarda que esta tentativa só avança cancelando, para a opção sobreviver à recarga.
+    oferecerCancelamento: (sessao, operacao, id) => executar(sessao, operacao, true, pendentes => {
+      const r = pendentes.find(x => x.id === id);
+      if (!r) return {};
+      r.cancelavel = true;
+      return { registro: guardar(pendentes) };
+    }),
+
+    // Solta só esta tentativa: já gravada ou com o cancelamento confirmado.
     confirmar: (sessao, operacao, id) => executar(sessao, operacao, true, pendentes => (
       pendentes.some(r => r.id === id) ? { registro: guardar(pendentes.filter(r => r.id !== id)) } : {}))
   };

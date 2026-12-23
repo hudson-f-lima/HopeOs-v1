@@ -40,6 +40,7 @@ const semana = { dom: dia, seg: dia, ter: dia, qua: dia, qui: dia, sex: dia, sab
 const hoje = agoraNoFuso(env.APP_TIMEZONE).data;
 
 const db = installMemoryBackend({
+  caixa_intencoes: [], // guarda do fechamento de caixa (rascunho do PR #236), para o E2E do cancelamento
   unidades: [{ id: UNIDADE, empresa_id: E, nome: 'Unidade principal', ativo: true }],
   empresas: [{ id: E, nome: 'Salão Dev', whatsapp: '11999990000', slot_padrao: 30, horario_por_dia: semana, intervalo_almoco: false, buffer_min: 0, regua_alerta_faltas: 2, regua_sinal_faltas: 3, salao_parceiro: false,
     // Colunas da migration 016 com os padrões do banco (link desligado).

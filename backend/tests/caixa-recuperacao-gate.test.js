@@ -43,7 +43,8 @@ before(async () => {
   await new Promise(r => server.once('listening', r));
   base = `http://127.0.0.1:${server.address().port}/api`;
 });
-after(() => { setIdentityStore(); setAuthProvider(); clock.definirRelogio(); presas.forEach(soltar => soltar()); server.close(); server.closeAllConnections(); });
+after(async () => { presas.forEach(soltar => soltar()); await Promise.allSettled(emCurso); setIdentityStore(); setAuthProvider(); clock.definirRelogio(); server.close(); server.closeAllConnections(); });
+const emCurso = []; // envios segurados: terminam antes de o servidor fechar
 const presas = []; // gravações seguradas: soltas no fim mesmo se um teste falhar
 beforeEach(() => {
   agora = Date.parse(`${DIA}T15:00:00Z`);
@@ -77,17 +78,18 @@ function aparelho() {
 function abrir(disco, { token = 'h.admin.s', posts = [], gets = [], apiReal = null } = {}) {
   const nos = new Map();
   const no = id => {
-    if (!nos.has(id)) nos.set(id, { value: '', textContent: '', innerHTML: '', dataset: {}, cents: null, classList: { add() {}, remove() {}, toggle() {} }, focus() { pagina.foco = id; } });
+    if (!nos.has(id)) nos.set(id, { value: '', textContent: '', innerHTML: '', dataset: {}, cents: null, classList: { add() {}, remove() {}, toggle() {} }, focus() { pagina.foco = id; }, querySelector: () => ({ focus() { pagina.foco = `${id} button`; } }) });
     return nos.get(id);
   };
   const sessao = { principal: 'user', user_id: TOKENS[token], empresa_id: token === 'h.outro.s' ? EB : E };
-  const pagina = { no, posts, gets, enviados: [], foco: null, state: { session: sessao }, confirma: true };
+  const pagina = { no, posts, gets, enviados: [], rotas: [], foco: null, state: { session: sessao }, confirma: true };
   const api = async (path, { method = 'GET', body } = {}) => {
     const falha = (method === 'POST' ? posts : gets).shift();
-    if (method === 'POST') pagina.enviados.push(structuredClone(body));
+    if (method === 'POST') { pagina.enviados.push(structuredClone(body)); pagina.rotas.push(path); }
     if (typeof falha === 'number') throw erro(falha);
     if (falha?.segura) {
       falha.fim = chamar(token, path, { method, body });
+      emCurso.push(falha.fim);
       await falha.segura.chegou;
       throw erro(503, 'Tempo esgotado');
     }
@@ -100,7 +102,7 @@ function abrir(disco, { token = 'h.admin.s', posts = [], gets = [], apiReal = nu
   const contexto = vm.createContext({
     document: { getElementById: no }, state: pagina.state, api: apiReal || api, getSession: () => pagina.state.session,
     sessionPode: () => true, readCents: n => n.cents, resetMasked: n => { n.cents = null; }, centsToBRL: c => 'R$ ' + c,
-    escapeHtml: String, confirmAction: async () => pagina.confirma, genIdempotencyKey: () => randomUUID(),
+    escapeHtml: String, CSS: { escape: String }, confirmAction: async () => pagina.confirma, genIdempotencyKey: () => randomUUID(),
     criarRegistroDoCaixa: () => criarRegistroDoCaixa({ transacao: disco.transacao })
   });
   vm.runInContext(TELA, contexto);
@@ -512,4 +514,221 @@ test('R14 consulta da tentativa: RBAC, só a própria pessoa e empresa, contagem
     assert.equal((await consultar(null)).status, 401);
   }
   assert.deepEqual([db.caixa_ajustes.length, db.caixa_fechamentos.length], [1, 1]);
+});
+
+// ---------- Cancelar uma tentativa de fechamento (guarda do rascunho #236, aqui no dublê) ----------
+// O mesmo roteiro da rota roda contra PostgreSQL e PostgREST reais em scripts/prova-caixa-cancelamento.mjs.
+const CANCELAR = '/caixa/fechamentos/tentativa/cancelar';
+const comGuarda = () => { db = installMemoryBackend({ ...db, caixa_intencoes: [] }); };
+// Fechamento sem diferença parado na gravação; uma sangria muda o esperado e o reenvio passa a exigir justificativa.
+async function presaPorJustificativa(disco, { token } = {}) {
+  const segura = segurarGravacao(); const envio = { segura };
+  const p = abrir(disco, { token, posts: [envio] });
+  await p.fechamento(0);
+  await p.ajuste(5000, 'Depósito');
+  assert.ok(!/data-caixa-acao="cancelar"/.test(p.no('caixaPendenteFechamento').innerHTML), 'sem exigência, não oferece cancelar');
+  await p.agir('fechamento', 'retomar', p.cartoes('fechamento').findIndex(c => c.id === p.enviados[0].idempotencyKey));
+  return { p, envio, segura };
+}
+const ofereceCancelar = p => /data-caixa-acao="cancelar">Cancelar esta tentativa</.test(p.no('caixaPendenteFechamento').innerHTML);
+
+test('R22 cancelar vence: o envio atrasado não grava, e só depois sai um fechamento novo, com outra chave', async () => {
+  comGuarda();
+  const disco = aparelho();
+  const { p, envio, segura } = await presaPorJustificativa(disco);
+  assert.deepEqual([p.estado('fechamento'), ofereceCancelar(p)], ['pendente', true]);
+  assert.equal(db.caixa_intencoes.length, 0, 'nada é cancelado sozinho');
+  await p.fechamento(0, 'Sangria conferida');
+  assert.match(p.msg('fechamento'), /Nada novo foi enviado/, 'antes do desfecho, outro não sai');
+
+  const q = abrir(disco);
+  await q.recuperar();
+  assert.deepEqual([ofereceCancelar(q), q.enviados.length], [true, 0], 'a opção sobrevive à recarga e nada é enviado');
+  await q.agir('fechamento', 'cancelar');
+  assert.deepEqual(q.rotas, [CANCELAR], 'cancelar não reenvia nem cria outra tentativa');
+  assert.deepEqual([q.estado('fechamento'), disco.valores.size, q.foco], [null, 0, 'caixaJustificativa']);
+  assert.match(q.msg('fechamento'), /10\/11\/2026 cancelada: ela não será gravada/);
+
+  segura.soltar();
+  const atrasado = await envio.fim;
+  assert.deepEqual([atrasado.status, atrasado.body.error.code, atrasado.body.error.details], [409, 'CAIXA_TENTATIVA_NAO_ACEITA', null]);
+  assert.equal(db.caixa_fechamentos.length, 0);
+  await q.fechamento(0, 'Sangria conferida');
+  assert.equal(db.caixa_fechamentos.length, 1);
+  assert.notEqual(db.caixa_fechamentos[0].idempotency_key, p.enviados[0].idempotencyKey);
+});
+
+test('R23 gravação vence: cancelar mostra o fechamento existente e não duplica', async () => {
+  comGuarda();
+  const disco = aparelho();
+  const { p, envio, segura } = await presaPorJustificativa(disco);
+  segura.soltar(); assert.equal((await envio.fim).status, 201);
+  const antes = structuredClone(db.caixa_fechamentos);
+  await p.agir('fechamento', 'cancelar');
+  assert.deepEqual([p.estado('fechamento'), disco.valores.size], ['lancado', 1]);
+  assert.match(p.msg('fechamento'), /Nada foi cancelado: este fechamento já estava gravado/);
+  assert.deepEqual(db.caixa_fechamentos, antes, 'D-013: o gravado não muda');
+  await p.agir('fechamento', 'entendi');
+  assert.equal(disco.valores.size, 0);
+});
+
+const alterar = mudar => r => { const x = structuredClone(r); mudar(x); return x; };
+const incertos = {
+  401: 401, 403: 403, 'API antiga (404)': 404, 409: 409, 429: 429, 503: 503, 'resposta perdida': 'perde', 'corpo vazio': () => ({}),
+  'sem o pedido': alterar(r => { delete r.pedido; }), 'outra chave': alterar(r => { r.pedido.idempotencyKey = 'x'; }), 'outra empresa': alterar(r => { r.pedido.empresaId = EB; }),
+  'outra pessoa': alterar(r => { r.pedido.atorId = RECEP; }), 'outro dia': alterar(r => { r.pedido.data = '2026-11-09'; }), 'outro valor': alterar(r => { r.pedido.contadoDinheiroCentavos = 1; }),
+  'outro fundo': alterar(r => { r.pedido.fundoTrocoCentavos = 1; }), 'outro texto': alterar(r => { r.pedido.observacao = 'x'; }),
+  'estado desconhecido': alterar(r => { r.estado = 'PENDENTE'; }), 'EFETIVADA sem o fechamento': alterar(r => { r.estado = 'EFETIVADA'; })
+};
+for (const [nome, falha] of Object.entries(incertos)) {
+  test(`R24 cancelamento sem confirmação exata (${nome}) → continua pendente, e repetir resolve`, async () => {
+    comGuarda();
+    const disco = aparelho();
+    const { p } = await presaPorJustificativa(disco);
+    const guardada = [...disco.valores.values()];
+    p.posts.push(falha);
+    await p.agir('fechamento', 'cancelar');
+    assert.deepEqual([p.estado('fechamento'), ofereceCancelar(p), p.foco], ['pendente', true, 'caixaPendenteFechamento button']);
+    assert.match(p.no('caixaPendenteFechamento').innerHTML, /Cancelamento não confirmado/);
+    assert.deepEqual([...disco.valores.values()], guardada);
+    await p.fechamento(0, 'Sangria conferida');
+    assert.equal(db.caixa_fechamentos.length, 0, 'nenhuma nova antes do desfecho');
+    const q = abrir(disco);
+    await q.recuperar();
+    await q.agir('fechamento', 'cancelar');
+    assert.deepEqual([q.estado('fechamento'), disco.valores.size, db.caixa_intencoes.length], [null, 0, 1]);
+  });
+}
+
+test('R25 banco sem a guarda: 503, nada muda e a tentativa continua', async () => {
+  const disco = aparelho();
+  const { p, envio, segura } = await presaPorJustificativa(disco);
+  await p.agir('fechamento', 'cancelar');
+  assert.deepEqual([p.estado('fechamento'), disco.valores.size], ['pendente', 1]);
+  assert.match(p.no('caixaPendenteFechamento').innerHTML, /ainda não está disponível/);
+  segura.soltar(); assert.equal((await envio.fim).status, 201, 'sem a guarda o atrasado grava: soltar seria duplicar');
+  await p.agir('fechamento', 'conferir');
+  assert.equal(p.estado('fechamento'), 'lancado');
+});
+
+test('R26 cancelamento confirmado, mas o aparelho não apaga → continua guardada e repetir dá o mesmo desfecho', async () => {
+  comGuarda();
+  const disco = aparelho();
+  const { p } = await presaPorJustificativa(disco);
+  const real = disco.transacao;
+  const q = abrir({ valores: disco.valores, transacao: (c, gravar, d) => (gravar ? Promise.reject(new Error('cheio')) : real(c, gravar, d)) });
+  await q.recuperar(); await q.agir('fechamento', 'cancelar');
+  assert.equal(disco.valores.size, 1);
+  await p.agir('fechamento', 'cancelar');
+  assert.deepEqual([disco.valores.size, db.caixa_intencoes.map(i => i.estado)], [0, ['CANCELADA']]);
+});
+
+test('R27 duas abas: a que ficou para trás não reenvia nem solta a tentativa nova', async () => {
+  comGuarda();
+  const disco = aparelho();
+  const { p } = await presaPorJustificativa(disco);
+  const b = abrir(disco); await b.recuperar(); // cartão da antiga
+  await p.agir('fechamento', 'cancelar');
+  p.posts.push('perde');
+  await p.fechamento(0, 'Sangria conferida'); // nova intenção, gravada, sem resposta
+  const antes = [...disco.valores.values()];
+  for (const acao of ['cancelar', 'retomar']) {
+    b.no('caixaPendenteFechamento').innerHTML = `data-caixa-tentativa="${p.enviados[0].idempotencyKey}" data-estado="pendente"`;
+    await b.agir('fechamento', acao);
+  }
+  assert.deepEqual([b.enviados.length, [...disco.valores.values()]], [0, antes]);
+  assert.equal(db.caixa_fechamentos.length, 1);
+});
+
+test('R28 duas abas cancelando e reenviando juntas: um só desfecho', async () => {
+  comGuarda();
+  for (let i = 0; i < 20; i++) {
+    const k = randomUUID(); const body = { data: DIA, contadoDinheiroCentavos: 7000 + i, fundoTrocoCentavos: 0, observacao: 'Sobra conferida', idempotencyKey: k };
+    const rs = await Promise.all(Array.from({ length: 6 }, (_, j) => chamar('h.admin.s', (i + j) % 2 ? CANCELAR : '/caixa/fechamentos', { method: 'POST', body })));
+    const gravou = db.caixa_fechamentos.filter(f => f.idempotency_key === k).length;
+    const estados = new Set(rs.map(r => r.body.data?.estado).filter(Boolean));
+    assert.deepEqual([...estados], [gravou ? 'EFETIVADA' : 'CANCELADA']);
+  }
+});
+
+test('R29 isolamento: cancelar a de hoje não toca a de ontem, nem a de outra pessoa ou empresa', async () => {
+  comGuarda();
+  const disco = aparelho();
+  const ontem = abrir(disco, { posts: [503] }); ontem.dia('2026-11-09');
+  await ontem.fechamento(300, 'Ontem conferido');
+  for (const token of ['h.recep.s', 'h.outro.s']) await abrir(disco, { token, posts: [503] }).fechamento(400, 'Outro conferido');
+  const { p } = await presaPorJustificativa(disco);
+  const hoje = p.cartoes('fechamento').findIndex(c => c.id === p.enviados[0].idempotencyKey);
+  await p.agir('fechamento', 'cancelar', hoje);
+  assert.deepEqual(p.cartoes('fechamento').map(c => c.id), [ontem.enviados[0].idempotencyKey]);
+  assert.equal(disco.valores.size, 3);
+  assert.deepEqual(db.caixa_intencoes.map(i => i.chave), [p.enviados[0].idempotencyKey]);
+});
+
+test('R30 rota de cancelamento: papel, empresa, pessoa e pedido; nada do desfecho alheio nem do esperado', async () => {
+  comGuarda();
+  const pedido = { data: DIA, contadoDinheiroCentavos: 5000, fundoTrocoCentavos: 0, observacao: 'Sobra conferida' };
+  const post = (token, rota, body) => chamar(token, rota, { method: 'POST', body });
+  const gravada = { ...pedido, idempotencyKey: 'gravada' }; const cancelada = { ...pedido, idempotencyKey: 'cancelada' };
+  assert.equal((await post('h.recep.s', '/caixa/fechamentos', gravada)).status, 201);
+  const efetivada = await post('h.recep.s', CANCELAR, gravada);
+  assert.deepEqual([efetivada.status, efetivada.body.data.estado, efetivada.body.data.pedido.atorId], [200, 'EFETIVADA', RECEP]);
+  const c = await post('h.recep.s', CANCELAR, { ...cancelada, observacao: '  Sobra conferida\u00a0' });
+  assert.deepEqual(c.body.data, { estado: 'CANCELADA', pedido: { empresaId: E, atorId: RECEP, idempotencyKey: 'cancelada', ...pedido }, lancamento: null });
+  for (const r of [efetivada, c]) assert.ok(!/esperado|diferen|bruto/i.test(JSON.stringify(r.body)), 'D-099');
+  assert.equal((await post('h.recep.s', CANCELAR, cancelada)).body.data.estado, 'CANCELADA', 'repetir dá o mesmo');
+
+  // Outra pessoa, ou outro pedido: a mesma recusa para gravada e cancelada, sem dizer qual é.
+  for (const [token, muda] of [['h.admin.s', {}], ['h.recep.s', { contadoDinheiroCentavos: 1 }], ['h.recep.s', { data: '2026-11-09' }], ['h.recep.s', { fundoTrocoCentavos: 1 }], ['h.recep.s', { observacao: 'Outra coisa' }]]) {
+    const [a, b] = [await post(token, CANCELAR, { ...gravada, ...muda }), await post(token, CANCELAR, { ...cancelada, ...muda })];
+    assert.deepEqual([a.status, a.body.error.code, a.body], [409, 'CAIXA_TENTATIVA_DIVERGENTE', b.body]);
+  }
+  const [envioA, envioB] = [await post('h.admin.s', '/caixa/fechamentos', gravada), await post('h.admin.s', '/caixa/fechamentos', cancelada)];
+  assert.deepEqual([envioA.status, envioA.body], [409, envioB.body], 'reenvio com chave alheia também não revela');
+  assert.equal((await post('h.outro.s', CANCELAR, cancelada)).body.data.estado, 'CANCELADA', 'outra empresa é outro espaço de chaves');
+
+  assert.equal((await post('h.prof.s', CANCELAR, cancelada)).status, 403);
+  assert.equal((await post(null, CANCELAR, cancelada)).status, 401);
+  const n = db.caixa_intencoes.length;
+  for (const ruim of [{ data: undefined }, { data: '2026-13-01' }, { data: '2999-01-01' }, { contadoDinheiroCentavos: -1 }, { contadoDinheiroCentavos: 1.5 }, { fundoTrocoCentavos: '0' }, { observacao: 'x'.repeat(501) }, { idempotencyKey: '' }, { empresaId: EB }, { actorId: ADMIN }, { extra: 1 }]) {
+    assert.equal((await post('h.recep.s', CANCELAR, { ...cancelada, idempotencyKey: 'ruim', ...ruim })).status, 422, JSON.stringify(ruim));
+  }
+  assert.deepEqual([db.caixa_intencoes.length, db.caixa_fechamentos.length], [n, 1]);
+});
+
+test('R31 desfecho incompleto do banco nunca vira resultado', async () => {
+  comGuarda();
+  const P = SupabaseRepository.prototype; const real = P.cancelarFechamentoCaixa;
+  const body = { data: DIA, contadoDinheiroCentavos: 1, idempotencyKey: 'k' };
+  try {
+    for (const estado of [null, undefined, '', 'PENDENTE', 'EFETIVADA']) {
+      P.cancelarFechamentoCaixa = async () => estado;
+      const r = await chamar('h.admin.s', CANCELAR, { method: 'POST', body });
+      assert.deepEqual([r.status, r.body.error.code], [503, 'CAIXA_DESFECHO_NAO_CONFIRMADO'], String(estado));
+    }
+  } finally { P.cancelarFechamentoCaixa = real; }
+});
+
+test('R32 sessão trocada durante o cancelamento: a tela nova não muda, e a tentativa da pessoa se resolve', async () => {
+  comGuarda();
+  const disco = aparelho();
+  const { p } = await presaPorJustificativa(disco);
+  p.posts.push(r => { p.state.session = { principal: 'user', user_id: RECEP, empresa_id: E }; return r; });
+  await p.agir('fechamento', 'cancelar');
+  assert.equal(p.msg('fechamento'), '');
+  assert.equal(disco.valores.size, 0, 'o desfecho confirmado é da pessoa que pediu');
+});
+
+test('R33 cancelou sem saber e reenvia a mesma: a recusa não vira desfecho; cancelar de novo confirma', async () => {
+  comGuarda();
+  const disco = aparelho();
+  const { p } = await presaPorJustificativa(disco);
+  p.posts.push('perde');
+  await p.agir('fechamento', 'cancelar');
+  db.caixa_ajustes.length = 0; // sem diferença, o reenvio chega até a guarda
+  await p.agir('fechamento', 'retomar');
+  assert.deepEqual([p.estado('fechamento'), ofereceCancelar(p), disco.valores.size, db.caixa_fechamentos.length], ['pendente', true, 1, 0]);
+  assert.match(p.no('caixaPendenteFechamento').innerHTML, /não aceita mais o envio/);
+  await p.agir('fechamento', 'cancelar');
+  assert.deepEqual([p.estado('fechamento'), disco.valores.size], [null, 0]);
 });

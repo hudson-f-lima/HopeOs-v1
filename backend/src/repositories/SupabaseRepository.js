@@ -27,6 +27,20 @@ function mapCheckoutError(error) {
   return createAppError(error.message, message, status);
 }
 
+// Guarda do fechamento de caixa (rascunho do PR #236): recusas do banco → erro da API. Nenhuma diz o desfecho da
+// tentativa, porque a chave pode ser de outra pessoa ou de outro pedido.
+const naoAceita = () => createAppError('CAIXA_TENTATIVA_NAO_ACEITA', 'O servidor não aceita mais o envio desta tentativa. Para confirmar o resultado, use "Cancelar esta tentativa".', 409);
+const cancelamentoErrors = {
+  INTENCAO_DIVERGENTE: () => createAppError('CAIXA_TENTATIVA_DIVERGENTE', 'O servidor não reconheceu esta tentativa com estes dados. Nada foi cancelado.', 409),
+  ATOR_SEM_VINCULO: () => createAppError('CAIXA_SEM_VINCULO', 'Seu acesso a esta empresa não está ativo. Nada foi cancelado.', 403)
+};
+function mapCancelamentoError(error) {
+  // Sem a função, o banco não tem a guarda: cancelar aqui não impediria a gravação tardia.
+  if (['PGRST202', '42883'].includes(error?.code)) return createAppError('CAIXA_CANCELAMENTO_INDISPONIVEL', 'O cancelamento de tentativas ainda não está disponível. Nada foi cancelado.', 503);
+  return (error?.code === 'P0001' && cancelamentoErrors[error.message]?.()) || error;
+}
+const mapInsertError = (table, error) => (table === 'caixa_fechamentos' && error.code === 'P0001' && error.message === 'INTENCAO_CANCELADA' ? naoAceita() : error);
+
 // Tabelas sem coluna `id`: a chave primária que dá ordem estável à leitura paginada.
 // paginacao-estavel-gate confere este mapa contra as migrations.
 const CHAVES_SEM_ID = {
@@ -165,8 +179,17 @@ class SupabaseRepository {
     const { empresa_id: _ignoredEmpresaId, empresaId: _ignoredEmpresaIdCamel, ...safePayload } = payload;
     const row = { id: payload.id || randomUUID(), ...safePayload, empresa_id: this.empresaId };
     const { data, error } = await this.supabase.from(table).insert(row).select('*').single();
-    if (error) throw error;
+    if (error) throw mapInsertError(table, error);
     return data;
+  }
+
+  // Devolve EFETIVADA ou CANCELADA. Depois de CANCELADA, o banco recusa qualquer envio com esta chave.
+  async cancelarFechamentoCaixa({ actorId, chave, data, contado, fundo, observacao }) {
+    const { data: estado, error } = await this.supabase.rpc('caixa_fechamento_cancelar', {
+      p_empresa_id: this.empresaId, p_actor_id: actorId, p_chave: chave, p_data: data, p_contado: contado, p_fundo: fundo, p_observacao: observacao
+    });
+    if (error) throw mapCancelamentoError(error);
+    return estado;
   }
 
   async insertScoped(table, payload) {
@@ -964,4 +987,4 @@ function erroDaAgenda(error) {
   return error;
 }
 
-module.exports = { CHAVES_SEM_ID, SupabaseRepository, mapEstornoError, erroDaAgenda };
+module.exports = { CHAVES_SEM_ID, SupabaseRepository, mapEstornoError, mapCancelamentoError, mapInsertError, erroDaAgenda };

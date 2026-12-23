@@ -231,25 +231,30 @@ const ESTADOS = {
   lancado: { titulo: 'Já lançado', acoes: [['entendi', 'Entendi, liberar novo lançamento']] },
   pendente: { titulo: 'Pendente de confirmação', acoes: [['conferir', 'Conferir de novo'], ['retomar', 'Enviar a mesma tentativa']] }
 };
-function cartaoDaTentativa({ id, estado, texto, explicacao }) {
+const CANCELAR = ['cancelar', 'Cancelar esta tentativa'];
+// Recusas que mostram que reenviar igual não resolve. Nenhuma prova o desfecho: quem decide é o cancelamento.
+const PEDEM_CANCELAMENTO = ['JUSTIFICATIVA_OBRIGATORIA', 'CAIXA_TENTATIVA_NAO_ACEITA'];
+function cartaoDaTentativa({ id, estado, texto, explicacao, cancelavel }) {
+  const acoes = cancelavel ? [CANCELAR, ...ESTADOS[estado].acoes] : ESTADOS[estado].acoes;
   return `<div class="caixa-pendente-item" data-caixa-tentativa="${escapeHtml(id)}" data-estado="${estado}">
     <b>${escapeHtml(ESTADOS[estado].titulo)}</b>
     <p class="body-sm">${escapeHtml(texto)}</p>
     <p class="body-sm text-tertiary">${escapeHtml(explicacao)}</p>
-    <div class="caixa-pendente-acoes">${ESTADOS[estado].acoes.map(([acao, rotulo], i) => `<button type="button" class="btn ${i ? 'btn-secondary' : 'btn-primary'}" data-caixa-acao="${acao}">${escapeHtml(rotulo)}</button>`).join('')}</div>
+    <div class="caixa-pendente-acoes">${acoes.map(([acao, rotulo], i) => `<button type="button" class="btn ${i ? 'btn-secondary' : 'btn-primary'}" data-caixa-acao="${acao}">${escapeHtml(rotulo)}</button>`).join('')}</div>
   </div>`;
 }
 
 // Pergunta ao servidor por uma tentativa guardada e diz como mostrá-la.
 async function conferirTentativa(op, pendente, causa) {
   const { id, payload } = pendente;
+  const cancelavel = op === 'fechamento' && pendente.cancelavel === true;
   const texto = OPERACOES[op].descrever(payload);
   const nota = causa ? `${causa} ` : '';
   let consulta;
   try {
     consulta = await api(rotaDaTentativa(op, payload.idempotencyKey));
   } catch (err) {
-    return { id, estado: 'pendente', texto, explicacao: `Não foi possível conferir com o servidor. ${causa !== err.message ? nota : ''}${err.message} Este lançamento pode já ter sido gravado.` };
+    return { id, estado: 'pendente', texto, cancelavel, explicacao: `Não foi possível conferir com o servidor. ${causa !== err.message ? nota : ''}${err.message} Este lançamento pode já ter sido gravado.` };
   }
   if (consulta?.gravado === true && consulta.lancamento?.id) {
     return { id, estado: 'lancado', payload, texto: OPERACOES[op].descrever(consulta.lancamento), explicacao: 'O servidor confirmou este registro. Para lançar outro, mesmo que igual, libere e preencha de novo.' };
@@ -258,7 +263,7 @@ async function conferirTentativa(op, pendente, causa) {
   const alcance = ajusteDeOutroDia
     ? 'Ele é de outro dia e não impede os lançamentos de hoje, mas ainda pode aparecer com a data dele: confira antes de lançar o mesmo dinheiro outra vez.'
     : `Até a confirmação, outro ${op === 'ajuste' ? 'ajuste' : 'fechamento'} deste dia fica bloqueado aqui.`;
-  return { id, estado: 'pendente', texto, explicacao: `${nota}Não localizado no servidor até agora, o que não prova que não foi lançado: o envio pode ser gravado depois. Enviar a mesma tentativa não lança em dobro nem muda a data. ${alcance}` };
+  return { id, estado: 'pendente', texto, cancelavel, explicacao: `${nota}Não localizado no servidor até agora, o que não prova que não foi lançado: o envio pode ser gravado depois. Enviar a mesma tentativa não lança em dobro nem muda a data. ${alcance}${cancelavel ? ' Para fechar com outros dados, cancele esta tentativa: a nova só sai depois que o servidor confirmar.' : ''}` };
 }
 
 // Mostra o que o aparelho guarda desta operação, conferido com o servidor. Só lê. `causa` explica a última
@@ -301,6 +306,9 @@ async function enviar(op, sessao, tentativa) {
       return null;
     }
     msg.textContent = '';
+    if (op === 'fechamento' && PEDEM_CANCELAMENTO.includes(err.code)) {
+      try { await registros.oferecerCancelamento(sessao, op, tentativa.id); } catch { /* sem a opção, reenviar a mesma tentativa a oferece de novo */ }
+    }
     await reconciliar(op, sessao, err.message, tentativa.id);
     return null;
   }
@@ -315,6 +323,35 @@ async function enviar(op, sessao, tentativa) {
   msg.textContent = op === 'ajuste' ? 'Lançado.'
     : r.diferencaCentavos === 0 ? 'Caixa fechado. Conferido: confere.' : `Caixa fechado. Conferido: diferença ${centsToBRL(r.diferencaCentavos)}.`;
   return r;
+}
+
+// O desfecho só vale se for desta empresa, desta pessoa e deste pedido inteiro.
+function desfechoConfere(r, sessao, p) {
+  const eco = r?.pedido;
+  return Boolean(eco) && eco.empresaId === sessao.empresa_id && eco.atorId === sessao.user_id && eco.idempotencyKey === p.idempotencyKey
+    && OPERACOES.fechamento.confere({ ...eco, id: eco.idempotencyKey }, p)
+    && (r.estado === 'CANCELADA' || (r.estado === 'EFETIVADA' && OPERACOES.fechamento.confere(r.lancamento, p)));
+}
+
+// Pede o cancelamento com o pedido guardado. Sem desfecho confirmado, a tentativa continua como estava.
+async function cancelarTentativa(op, sessao, { id, payload }) {
+  let r;
+  try {
+    r = await api('/caixa/fechamentos/tentativa/cancelar', { method: 'POST', body: payload, retryOnAuth: false });
+    if (!desfechoConfere(r, sessao, payload)) throw new Error('A resposta do servidor não confirmou o cancelamento.');
+  } catch (err) {
+    if (!mesmaSessao(sessao)) return;
+    await reconciliar(op, sessao, `Cancelamento não confirmado. ${err.message}`, id);
+    if (mesmaSessao(sessao)) el(OPERACOES[op].card).querySelector(`[data-caixa-tentativa="${CSS.escape(id)}"] button`)?.focus();
+    return;
+  }
+  if (r.estado === 'CANCELADA') await registros.confirmar(sessao, op, id);
+  if (!mesmaSessao(sessao)) return;
+  await reconciliar(op, sessao);
+  if (!mesmaSessao(sessao)) return;
+  if (r.estado === 'EFETIVADA') { el(OPERACOES[op].msg).textContent = 'Nada foi cancelado: este fechamento já estava gravado.'; return; }
+  el(OPERACOES[op].msg).textContent = `Tentativa de ${fmtData(payload.data)} cancelada: ela não será gravada. Para fechar esse dia, confira os valores, escreva a justificativa e toque em Fechar caixa.`;
+  el('caixaJustificativa').focus();
 }
 
 // Uma operação por vez em cada tipo; erro inesperado (armazenamento, conexão) aparece na mensagem dela.
@@ -350,6 +387,8 @@ function agirNaPendencia(op, acao, id) {
       await registros.confirmar(sessao, op, pendente.id);
       await reconciliar(op, sessao);
       await atualizarCaixa();
+    } else if (acao === 'cancelar' && op === 'fechamento') {
+      await cancelarTentativa(op, sessao, pendente);
     } else if (acao === 'retomar') {
       const tentativa = await registros.iniciar(sessao, op, pendente.payload, pendente.id);
       if (!mesmaSessao(sessao)) return;
