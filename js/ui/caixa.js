@@ -204,7 +204,6 @@ let hojeDoSalao = null;
 // intenção não se resolve, outra da mesma operação não sai. Nada é reenviado sem o toque da pessoa.
 const registros = criarRegistroDoCaixa();
 const enviando = { ajuste: false, fechamento: false };
-const confirmada = {}; // por operação, a tentativa que o servidor confirmou nesta página
 const NOME_AJUSTE = { sangria: 'Sangria', suprimento: 'Suprimento' };
 
 // `descrever` devolve texto puro; mostrarPendencia escapa ao compor o HTML.
@@ -232,41 +231,50 @@ const ESTADOS = {
   lancado: { titulo: 'Já lançado', acoes: [['entendi', 'Entendi, liberar novo lançamento']] },
   pendente: { titulo: 'Pendente de confirmação', acoes: [['conferir', 'Conferir de novo'], ['retomar', 'Enviar a mesma tentativa']] }
 };
-function mostrarPendencia(op, estado, dados, explicacao) {
-  const card = el(OPERACOES[op].card);
-  card.dataset.estado = estado;
-  card.innerHTML = `<b>${escapeHtml(ESTADOS[estado].titulo)}</b>
-    <p class="body-sm">${escapeHtml(OPERACOES[op].descrever(dados))}</p>
+function cartaoDaTentativa({ id, estado, texto, explicacao }) {
+  return `<div class="caixa-pendente-item" data-caixa-tentativa="${escapeHtml(id)}" data-estado="${estado}">
+    <b>${escapeHtml(ESTADOS[estado].titulo)}</b>
+    <p class="body-sm">${escapeHtml(texto)}</p>
     <p class="body-sm text-tertiary">${escapeHtml(explicacao)}</p>
-    <div class="caixa-pendente-acoes">${ESTADOS[estado].acoes.map(([acao, rotulo], i) => `<button type="button" class="btn ${i ? 'btn-secondary' : 'btn-primary'}" data-caixa-acao="${acao}">${escapeHtml(rotulo)}</button>`).join('')}</div>`;
-  card.classList.remove('hidden');
-}
-function esconderPendencia(op) {
-  const card = el(OPERACOES[op].card);
-  delete card.dataset.estado; card.innerHTML = ''; card.classList.add('hidden');
+    <div class="caixa-pendente-acoes">${ESTADOS[estado].acoes.map(([acao, rotulo], i) => `<button type="button" class="btn ${i ? 'btn-secondary' : 'btn-primary'}" data-caixa-acao="${acao}">${escapeHtml(rotulo)}</button>`).join('')}</div>
+  </div>`;
 }
 
-// Pergunta ao servidor pela tentativa guardada e mostra se foi gravada. Só lê.
-async function reconciliar(op, sessao, causa = '') {
-  const pendente = await registros.ler(sessao, op);
-  if (!mesmaSessao(sessao)) return;
-  if (!pendente) { esconderPendencia(op); return; }
+// Pergunta ao servidor por uma tentativa guardada e diz como mostrá-la.
+async function conferirTentativa(op, pendente, causa) {
+  const { id, payload } = pendente;
+  const texto = OPERACOES[op].descrever(payload);
   const nota = causa ? `${causa} ` : '';
   let consulta;
   try {
-    consulta = await api(rotaDaTentativa(op, pendente.payload.idempotencyKey));
+    consulta = await api(rotaDaTentativa(op, payload.idempotencyKey));
   } catch (err) {
-    if (mesmaSessao(sessao)) mostrarPendencia(op, 'pendente', pendente.payload, `Não foi possível conferir com o servidor. ${causa && causa !== err.message ? nota : ''}${err.message} Este lançamento pode já ter sido gravado.`);
-    return;
+    return { id, estado: 'pendente', texto, explicacao: `Não foi possível conferir com o servidor. ${causa !== err.message ? nota : ''}${err.message} Este lançamento pode já ter sido gravado.` };
   }
-  if (!mesmaSessao(sessao)) return;
   if (consulta?.gravado === true && consulta.lancamento?.id) {
-    confirmada[op] = pendente.id;
-    OPERACOES[op].limparFormulario(pendente.payload);
-    mostrarPendencia(op, 'lancado', consulta.lancamento, 'O servidor confirmou este registro. Para lançar outro, mesmo que igual, libere e preencha de novo.');
-  } else {
-    mostrarPendencia(op, 'pendente', pendente.payload, `${nota}Não localizado no servidor até agora, o que não prova que não foi lançado: o envio pode ser gravado depois. Enviar a mesma tentativa não lança em dobro. Até a confirmação, outro lançamento deste tipo fica bloqueado aqui.`);
+    return { id, estado: 'lancado', payload, texto: OPERACOES[op].descrever(consulta.lancamento), explicacao: 'O servidor confirmou este registro. Para lançar outro, mesmo que igual, libere e preencha de novo.' };
   }
+  const ajusteDeOutroDia = op === 'ajuste' && consulta?.hoje !== payload.data;
+  const alcance = ajusteDeOutroDia
+    ? 'Ele é de outro dia e não impede os lançamentos de hoje, mas ainda pode aparecer com a data dele: confira antes de lançar o mesmo dinheiro outra vez.'
+    : `Até a confirmação, outro ${op === 'ajuste' ? 'ajuste' : 'fechamento'} deste dia fica bloqueado aqui.`;
+  return { id, estado: 'pendente', texto, explicacao: `${nota}Não localizado no servidor até agora, o que não prova que não foi lançado: o envio pode ser gravado depois. Enviar a mesma tentativa não lança em dobro nem muda a data. ${alcance}` };
+}
+
+// Mostra o que o aparelho guarda desta operação, conferido com o servidor. Só lê. `causa` explica a última
+// falha da tentativa `causaId`. Uma consulta mais nova vence a que ainda está em curso.
+const rodada = { ajuste: 0, fechamento: 0 };
+async function reconciliar(op, sessao, causa = '', causaId = null) {
+  const vez = ++rodada[op];
+  const pendentes = await registros.listar(sessao, op);
+  const itens = await Promise.all(pendentes.map(p => conferirTentativa(op, p, p.id === causaId ? causa : '')));
+  if (!mesmaSessao(sessao) || vez !== rodada[op]) return;
+  for (const item of itens) if (item.estado === 'lancado') OPERACOES[op].limparFormulario(item.payload);
+  const card = el(OPERACOES[op].card);
+  card.innerHTML = itens.map(cartaoDaTentativa).join('');
+  if (itens.length) card.dataset.estado = itens.some(i => i.estado === 'pendente') ? 'pendente' : 'lancado';
+  else delete card.dataset.estado;
+  card.classList.toggle('hidden', !itens.length);
 }
 
 // Envia uma tentativa já guardada. Devolve o registro confirmado ou null.
@@ -275,7 +283,8 @@ async function enviar(op, sessao, tentativa) {
   const msg = el(o.msg);
   let r;
   try {
-    r = await api(o.rota, { method: 'POST', body: tentativa.payload });
+    // Um 401 não prova que nada foi gravado: a repetição automática do api.js seria um envio fora da conta.
+    r = await api(o.rota, { method: 'POST', body: tentativa.payload, retryOnAuth: false });
     if (!o.confere(r, tentativa.payload)) throw new Error('A resposta do servidor não confirmou o lançamento.');
   } catch (err) {
     // Só a prova do servidor, para todos os envios desta tentativa, permite soltar a chave.
@@ -285,21 +294,23 @@ async function enviar(op, sessao, tentativa) {
     }
     if (!mesmaSessao(sessao)) return null;
     if (liberou) {
-      esconderPendencia(op);
+      await reconciliar(op, sessao);
+      if (!mesmaSessao(sessao)) return null;
       msg.textContent = `Não lançado. ${err.message}`;
       if (err.code === 'JUSTIFICATIVA_OBRIGATORIA') el('caixaJustificativa').focus();
       return null;
     }
     msg.textContent = '';
-    await reconciliar(op, sessao, err.message);
+    await reconciliar(op, sessao, err.message, tentativa.id);
     return null;
   }
   // Se o aparelho falhar aqui, a tentativa segue guardada e aparece depois como "Já lançado".
   try { await registros.confirmar(sessao, op, tentativa.id); } catch { /* idem */ }
   if (!mesmaSessao(sessao)) return null;
   o.limparFormulario(tentativa.payload);
-  esconderPendencia(op);
+  try { await reconciliar(op, sessao); } catch { /* o lançamento está gravado; a lista volta ao recarregar */ }
   await atualizarCaixa();
+  if (!mesmaSessao(sessao)) return null;
   // Depois de atualizar (atualizarCaixa limpa a mensagem ao trocar de modo).
   msg.textContent = op === 'ajuste' ? 'Lançado.'
     : r.diferencaCentavos === 0 ? 'Caixa fechado. Conferido: confere.' : `Caixa fechado. Conferido: diferença ${centsToBRL(r.diferencaCentavos)}.`;
@@ -322,23 +333,22 @@ async function lancarIntencao(op, sessao, dados) {
   if (!mesmaSessao(sessao)) return;
   if (!tentativa.iniciou) {
     await reconciliar(op, sessao);
-    if (mesmaSessao(sessao)) el(OPERACOES[op].msg).textContent = 'Nada novo foi enviado: resolva antes o lançamento anterior, mostrado acima.';
+    if (mesmaSessao(sessao)) el(OPERACOES[op].msg).textContent = 'Nada novo foi enviado: resolva antes o lançamento anterior deste dia, mostrado acima.';
     return;
   }
   await enviar(op, sessao, tentativa);
 }
 
-function agirNaPendencia(op, acao) {
+function agirNaPendencia(op, acao, id) {
   return comBloqueio(op, async sessao => {
     el(OPERACOES[op].msg).textContent = '';
-    const pendente = await registros.ler(sessao, op);
+    // Só a tentativa do cartão tocado; se outra aba já a resolveu, a lista é refeita.
+    const pendente = (await registros.listar(sessao, op)).find(p => p.id === id);
     if (!mesmaSessao(sessao)) return;
     if (!pendente || acao === 'conferir') { await reconciliar(op, sessao); return; }
     if (acao === 'entendi') {
-      // Outra aba pode ter aberto uma intenção nova: só sai a que o servidor confirmou nesta tela.
-      if (confirmada[op] !== pendente.id) { await reconciliar(op, sessao); return; }
       await registros.confirmar(sessao, op, pendente.id);
-      esconderPendencia(op);
+      await reconciliar(op, sessao);
       await atualizarCaixa();
     } else if (acao === 'retomar') {
       const tentativa = await registros.iniciar(sessao, op, pendente.payload, pendente.id);
@@ -401,7 +411,7 @@ export function initCaixa() {
   for (const op of Object.keys(OPERACOES)) {
     el(OPERACOES[op].card).addEventListener('click', ev => {
       const botao = ev.target.closest('[data-caixa-acao]');
-      if (botao) agirNaPendencia(op, botao.dataset.caixaAcao);
+      if (botao) agirNaPendencia(op, botao.dataset.caixaAcao, botao.closest('[data-caixa-tentativa]').dataset.caixaTentativa);
     });
   }
   el('caixaAjusteForm').addEventListener('submit', ev => { ev.preventDefault(); lancarAjuste(); });

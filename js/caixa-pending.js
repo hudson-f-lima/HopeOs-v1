@@ -1,5 +1,6 @@
 // Intenções de caixa (sangria, suprimento e fechamento) guardadas no aparelho antes do envio, para
-// sobreviver a queda de rede, recarga e sessão vencida. Uma por operação, pessoa e empresa.
+// sobreviver a queda de rede, recarga e sessão vencida. Uma por dia do caixa, operação, pessoa e empresa: a
+// de ontem continua guardada, com o pedido e a data originais, e não prende o caixa de hoje.
 // Guarda só o pedido; nunca token, nome ou e-mail da sessão.
 // Não existe descarte: um envio sem resposta pode ser gravado a qualquer momento, e nem "não localizado" nem
 // tempo decorrido provam o contrário. A intenção sai daqui só gravada ou com todos os envios recusados.
@@ -18,36 +19,43 @@ function dadosDaTentativa(operacao, dados) {
   return payload;
 }
 
-function lerRegistro(operacao, bruto) {
-  if (bruto === undefined) return null;
-  const r = JSON.parse(bruto);
+function lerRegistro(operacao, r) {
   if (typeof r?.id !== 'string' || !Number.isSafeInteger(r.semRecusa) || r.semRecusa < 1) throw new Error('Tentativa de caixa inválida.');
   return { id: r.id, payload: dadosDaTentativa(operacao, r.payload || {}), semRecusa: r.semRecusa };
 }
+
+// Todas ficam num só registro, para a decisão ser atômica entre abas. O formato anterior guardava uma só.
+function lerPendentes(operacao, bruto) {
+  if (bruto === undefined) return [];
+  const guardado = JSON.parse(bruto);
+  return (Array.isArray(guardado) ? guardado : [guardado]).map(r => lerRegistro(operacao, r));
+}
+const guardar = pendentes => (pendentes.length ? JSON.stringify(pendentes) : null);
 
 export function criarRegistroDoCaixa({ transacao = transacionar } = {}) {
   async function executar(sessao, operacao, gravar, decidir) {
     const chave = chaveDoContexto(`caixa-${operacao}`, sessao);
     if (!chave || !CAMPOS[operacao]) throw new Error('Entre na sua conta e escolha uma empresa para usar o caixa.');
     try {
-      return await transacao(chave, gravar, bruto => decidir(lerRegistro(operacao, bruto)));
+      return await transacao(chave, gravar, bruto => decidir(lerPendentes(operacao, bruto)));
     } catch (err) {
       throw new Error('O navegador não conseguiu guardar ou ler o lançamento neste aparelho, e nada foi enviado agora. Verifique o armazenamento e tente de novo.', { cause: err });
     }
   }
 
   return {
-    ler: (sessao, operacao) => executar(sessao, operacao, false, r => ({ retorno: r })),
+    listar: (sessao, operacao) => executar(sessao, operacao, false, pendentes => ({ retorno: pendentes })),
 
-    // Sem `retomarId` abre uma intenção nova, só se não houver outra sem resolver. Com ele, conta mais um
+    // Sem `retomarId` abre uma intenção nova, só se não houver outra sem resolver no mesmo dia. Com ele, conta mais um
     // envio da MESMA intenção: o pedido guardado é o que vale, não o que a tela tem agora.
     async iniciar(sessao, operacao, dados, retomarId = null) {
       const nova = dadosDaTentativa(operacao, dados);
-      const reserva = await executar(sessao, operacao, true, pendente => {
-        if (retomarId ? pendente?.id !== retomarId : pendente) return { retorno: { iniciou: false } };
+      const reserva = await executar(sessao, operacao, true, pendentes => {
+        const pendente = pendentes.find(r => (retomarId ? r.id === retomarId : r.payload.data === nova.data));
+        if (retomarId ? !pendente : pendente) return { retorno: { iniciou: false } };
         const r = pendente || { id: nova.idempotencyKey, payload: nova, semRecusa: 0 };
         r.semRecusa += 1;
-        return { retorno: { ...r, iniciou: true }, registro: JSON.stringify(r) };
+        return { retorno: { ...r, iniciou: true }, registro: guardar(pendente ? pendentes : [...pendentes, r]) };
       });
       if (!reserva.iniciou) return reserva;
       let recusa;
@@ -55,16 +63,18 @@ export function criarRegistroDoCaixa({ transacao = transacionar } = {}) {
         id: reserva.id, payload: reserva.payload, iniciou: true,
         // O servidor provou que este envio não gravou. A intenção só é solta quando nenhum outro ficou incerto.
         recusar() {
-          recusa ??= executar(sessao, operacao, true, r => {
-            if (!r || r.id !== reserva.id) return { retorno: false };
+          recusa ??= executar(sessao, operacao, true, pendentes => {
+            const r = pendentes.find(x => x.id === reserva.id);
+            if (!r) return { retorno: false };
             r.semRecusa -= 1;
-            return { retorno: r.semRecusa === 0, registro: r.semRecusa === 0 ? null : JSON.stringify(r) };
+            return { retorno: r.semRecusa === 0, registro: guardar(pendentes.filter(x => x.semRecusa > 0)) };
           });
           return recusa;
         }
       };
     },
 
-    confirmar: (sessao, operacao, id) => executar(sessao, operacao, true, r => (r?.id === id ? { registro: null } : {}))
+    confirmar: (sessao, operacao, id) => executar(sessao, operacao, true, pendentes => (
+      pendentes.some(r => r.id === id) ? { registro: guardar(pendentes.filter(r => r.id !== id)) } : {}))
   };
 }

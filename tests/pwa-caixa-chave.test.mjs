@@ -13,7 +13,7 @@ const erro = (status, details = null) => Object.assign(new Error('falha'), { sta
 async function chavesEnviadas(op, primeira, meio) {
   const campos = new Map();
   const document = { getElementById(id) {
-    if (!campos.has(id)) campos.set(id, { value: 'motivo de teste', textContent: '', dataset: {}, focus() {}, classList: { add() {}, remove() {} } });
+    if (!campos.has(id)) campos.set(id, { value: 'motivo de teste', textContent: '', dataset: {}, focus() {}, classList: { add() {}, remove() {}, toggle() {} } });
     return campos.get(id);
   } };
   const valores = new Map();
@@ -42,7 +42,7 @@ async function chavesEnviadas(op, primeira, meio) {
     .replace(/^import [\s\S]*?;$/gm, '').replace(/^export /gm, ''), contexto);
   vm.runInContext("atualizarCaixa = async () => {}; seletor = { getSelection: () => ({ start: '2026-12-21', end: '2026-12-21' }) };", contexto);
   const total = respostas.length;
-  for (let i = 0; i < total; i++) await vm.runInContext(valores.size ? `agirNaPendencia('${op}', 'retomar')` : { ajuste: 'lancarAjuste()', fechamento: 'fecharCaixa()' }[op], contexto);
+  for (let i = 0; i < total; i++) await vm.runInContext(valores.size ? `agirNaPendencia('${op}', 'retomar', 'chave-1')` : { ajuste: 'lancarAjuste()', fechamento: 'fecharCaixa()' }[op], contexto);
   return enviadas;
 }
 

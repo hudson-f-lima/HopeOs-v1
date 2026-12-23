@@ -43,7 +43,8 @@ before(async () => {
   await new Promise(r => server.once('listening', r));
   base = `http://127.0.0.1:${server.address().port}/api`;
 });
-after(() => { setIdentityStore(); setAuthProvider(); clock.definirRelogio(); server.close(); });
+after(() => { setIdentityStore(); setAuthProvider(); clock.definirRelogio(); presas.forEach(soltar => soltar()); server.close(); server.closeAllConnections(); });
+const presas = []; // gravações seguradas: soltas no fim mesmo se um teste falhar
 beforeEach(() => {
   agora = Date.parse(`${DIA}T15:00:00Z`);
   db = installMemoryBackend({ empresas: [{ id: E, nome: 'A' }, { id: EB, nome: 'B' }], comandos: [], comando_pagamentos: [], caixa_movimentos: [], formas_pagamento: [], caixa_ajustes: [], caixa_fechamentos: [] });
@@ -73,7 +74,7 @@ function aparelho() {
 // Uma página aberta. `posts`/`gets`: falhas consumidas em ordem. 'perde' = o servidor grava e a resposta some;
 // { segura } = o envio fica parado no servidor, já dentro da gravação, e a pessoa vê queda de rede;
 // { gravaE: status } = grava e a resposta vira esse status; número = recusa sem chegar à rota; função = altera a resposta. Vazio = rede normal.
-function abrir(disco, { token = 'h.admin.s', posts = [], gets = [] } = {}) {
+function abrir(disco, { token = 'h.admin.s', posts = [], gets = [], apiReal = null } = {}) {
   const nos = new Map();
   const no = id => {
     if (!nos.has(id)) nos.set(id, { value: '', textContent: '', innerHTML: '', dataset: {}, cents: null, classList: { add() {}, remove() {}, toggle() {} }, focus() { pagina.foco = id; } });
@@ -97,7 +98,7 @@ function abrir(disco, { token = 'h.admin.s', posts = [], gets = [] } = {}) {
     return typeof falha === 'function' ? falha(r.body.data) : r.body.data;
   };
   const contexto = vm.createContext({
-    document: { getElementById: no }, state: pagina.state, api, getSession: () => pagina.state.session,
+    document: { getElementById: no }, state: pagina.state, api: apiReal || api, getSession: () => pagina.state.session,
     sessionPode: () => true, readCents: n => n.cents, resetMasked: n => { n.cents = null; }, centsToBRL: c => 'R$ ' + c,
     escapeHtml: String, confirmAction: async () => pagina.confirma, genIdempotencyKey: () => randomUUID(),
     criarRegistroDoCaixa: () => criarRegistroDoCaixa({ transacao: disco.transacao })
@@ -106,8 +107,11 @@ function abrir(disco, { token = 'h.admin.s', posts = [], gets = [] } = {}) {
   contexto.__dia = DIA;
   vm.runInContext('atualizarCaixa = async () => {}; seletor = { getSelection: () => ({ start: __dia, end: __dia }) };', contexto);
   const rodar = codigo => vm.runInContext(codigo, contexto);
+  pagina.dia = d => { contexto.__dia = d; };
   pagina.recuperar = () => rodar("typeof recuperarPendencias === 'function' && recuperarPendencias()");
-  pagina.agir = (op, acao) => rodar(`agirNaPendencia('${op}', '${acao}')`);
+  // Como o clique: a tentativa é a do cartão mostrado (a `n`-ésima, quando há de mais de um dia).
+  pagina.cartoes = op => [...no(op === 'ajuste' ? 'caixaPendenteAjuste' : 'caixaPendenteFechamento').innerHTML.matchAll(/data-caixa-tentativa="([^"]+)" data-estado="([^"]+)"/g)].map(([, id, estado]) => ({ id, estado }));
+  pagina.agir = (op, acao, n = 0) => rodar(`agirNaPendencia('${op}', '${acao}', ${JSON.stringify(pagina.cartoes(op)[n]?.id)})`);
   pagina.ajuste = (valor, motivo, tipo = 'sangria') => {
     no('caixaAjusteTipo').value = tipo; no('caixaAjusteValor').cents = valor; no('caixaAjusteMotivo').value = motivo;
     return rodar('lancarAjuste()');
@@ -239,8 +243,15 @@ test('R07 virada do dia: gravado ontem é reconhecido; não gravado não entra n
   await p.agir('ajuste', 'retomar');
   assert.equal(db.caixa_ajustes.length, 1, 'não lança o pedido do dia 11 no dia 12');
   assert.match(p.no('caixaPendenteAjuste').innerHTML, /12\/11\/2026/);
+  assert.equal(p.estado('ajuste'), 'pendente', 'recusa por dia não prova o destino do primeiro envio');
   await p.ajuste(900, 'Café');
-  assert.deepEqual([p.estado('ajuste'), db.caixa_ajustes.length], ['pendente', 1], 'recusa por dia não prova o destino do primeiro envio');
+  assert.deepEqual(db.caixa_ajustes.map(a => a.data), [DIA, '2026-11-12'], 'hoje opera');
+  const q = abrir(disco);
+  await q.recuperar();
+  assert.equal(q.estado('ajuste'), 'pendente', 'a de ontem continua guardada');
+  await q.agir('ajuste', 'retomar');
+  assert.equal(q.enviados[0].data, '2026-11-11', 'o reenvio não muda a data');
+  assert.equal(db.caixa_ajustes.length, 2);
 });
 
 // Para a primeira gravação do caixa no último passo antes do banco, até `soltar()`.
@@ -248,6 +259,7 @@ function segurarGravacao() {
   const P = SupabaseRepository.prototype; const inserir = P.insert;
   let avisar; let soltar;
   const chegou = new Promise(r => { avisar = r; }); const livre = new Promise(r => { soltar = r; });
+  presas.push(soltar);
   P.insert = async function (...a) { P.insert = inserir; avisar(); await livre; return inserir.apply(this, a); };
   return { chegou, soltar };
 }
@@ -350,10 +362,99 @@ test('R17 virada do dia: o envio que já passou pela conferência ainda grava de
   await p.agir('ajuste', 'retomar');
   assert.equal(p.estado('ajuste'), 'pendente');
   await p.ajuste(5000, 'Depósito');
+  assert.deepEqual(db.caixa_ajustes.map(a => a.data), ['2026-11-11']);
   segura.soltar(); await envio.fim;
   await p.agir('ajuste', 'conferir');
   assert.equal(p.estado('ajuste'), 'lancado');
-  assert.deepEqual(db.caixa_ajustes.map(a => a.data), [DIA]);
+  assert.deepEqual(db.caixa_ajustes.map(a => a.data).sort(), [DIA, '2026-11-11'], 'uma por intenção, cada uma no seu dia');
+  assert.equal(new Set(db.caixa_ajustes.map(a => a.idempotency_key)).size, 2);
+});
+
+test('R18 api.js real: 401 com gravação em curso não gera segundo POST escondido nem solta a intenção', async () => {
+  const fetchReal = globalThis.fetch; const antes = { window: globalThis.window, document: globalThis.document };
+  const guarda = () => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, String(v)), removeItem: k => m.delete(k) }; };
+  const API = 'http://127.0.0.1:3399/api';
+  const segura = segurarGravacao(); const posts = []; let atrasado; let renovacoes = 0;
+  const ok = data => Response.json({ ok: true, data });
+  const credencial = () => ok({ access_token: 'h.admin.s', refresh_token: 'r', expires_in: 3600 });
+  globalThis.window = Object.assign(new EventTarget(), { location: new URL(`http://127.0.0.1:5599/index.html?apiBase=${API}`), localStorage: guarda(), sessionStorage: guarda(), crypto: globalThis.crypto, history: { replaceState() {} } });
+  globalThis.document = new EventTarget();
+  globalThis.fetch = async (alvo, pedido) => {
+    if (!String(alvo).startsWith(API)) return fetchReal(alvo, pedido);
+    const rota = alvo.slice(API.length);
+    if (rota === '/auth/config') return ok({ supabaseUrl: null, publishableKey: null, providers: {} });
+    if (rota === '/auth/login') return credencial();
+    if (rota === '/auth/refresh') { renovacoes++; return credencial(); }
+    const { signal: _, ...resto } = pedido || {};
+    if (resto.method !== 'POST') return fetchReal(base + rota, resto);
+    posts.push(JSON.parse(resto.body));
+    if (posts.length > 1) return fetchReal(base + rota, resto);
+    atrasado = fetchReal(base + rota, resto);
+    await segura.chegou;
+    agora = Date.parse('2026-11-11T12:00:00Z'); // o dia vira com o primeiro envio parado na gravação
+    return Response.json({ ok: false, error: { code: 'UNAUTHENTICATED', message: 'Sessão vencida' } }, { status: 401 });
+  };
+  try {
+    const m = await import(pathToFileURL(resolve(JS, 'api.js')).href + '?gate=caixa');
+    await m.loadConfig(); await m.login('a@example.test', 'x');
+    const disco = aparelho();
+    await abrir(disco, { apiReal: m.api }).ajuste(5000, 'Depósito');
+    const [enviados, guardadas] = [posts.length, disco.valores.size];
+    segura.soltar(); assert.equal((await atrasado).status, 201);
+    assert.deepEqual([enviados, guardadas], [1, 1], `POSTs e intenções guardadas (renovações: ${renovacoes})`);
+    const q = abrir(disco); // depois de entrar de novo
+    await q.recuperar();
+    assert.equal(q.estado('ajuste'), 'lancado');
+    assert.deepEqual(db.caixa_ajustes.map(a => a.data), [DIA]);
+  } finally { segura.soltar(); globalThis.fetch = fetchReal; Object.assign(globalThis, antes); }
+});
+
+test('R19 dias diferentes: hoje opera com a de ontem guardada, em abas, atores e empresas isolados', async () => {
+  const disco = aparelho();
+  await abrir(disco, { posts: [503] }).ajuste(5000, 'Depósito');
+  agora = Date.parse('2026-11-11T12:00:00Z');
+  const [a, b] = [abrir(disco, { posts: ['perde', 503] }), abrir(disco, { posts: ['perde', 503] })];
+  await Promise.all([a.ajuste(5000, 'Depósito'), b.ajuste(5000, 'Depósito')]);
+  assert.equal(a.enviados.length + b.enviados.length, 1, 'uma intenção aberta por dia, mesmo com duas abas');
+  await a.agir('ajuste', 'conferir');
+  assert.deepEqual(a.cartoes('ajuste').map(c => c.estado), ['pendente', 'lancado']);
+  assert.match(a.no('caixaPendenteAjuste').innerHTML, /10\/11\/2026[\s\S]*não impede[\s\S]*11\/11\/2026/i);
+  for (const token of ['h.recep.s', 'h.outro.s']) {
+    const p = abrir(disco, { token });
+    await p.recuperar();
+    assert.equal(p.estado('ajuste'), null);
+  }
+  await a.agir('ajuste', 'entendi', 1);
+  assert.deepEqual(a.cartoes('ajuste').map(c => c.estado), ['pendente'], 'liberar a de hoje não solta a de ontem');
+  assert.deepEqual(db.caixa_ajustes.map(x => x.data), ['2026-11-11']);
+});
+
+test('R20 fechamento: a pendência prende só a própria competência', async () => {
+  const p = abrir(aparelho(), { posts: [503] });
+  await p.fechamento(5000, 'Sobra conferida');
+  await p.fechamento(5000, 'Sobra conferida');
+  assert.equal(p.enviados.length, 1);
+  p.dia('2026-11-09');
+  await p.fechamento(5000, 'Sobra conferida');
+  assert.deepEqual(db.caixa_fechamentos.map(f => f.data), ['2026-11-09']);
+  assert.deepEqual(p.cartoes('fechamento').length, 1);
+});
+
+test('R21 registro da versão anterior (uma só tentativa) é lido, não bloqueia hoje e não se perde', async () => {
+  const disco = aparelho();
+  await abrir(disco, { posts: [503] }).ajuste(5000, 'Depósito');
+  const [chave] = disco.valores.keys();
+  const guardado = JSON.parse(disco.valores.get(chave));
+  const antigo = Array.isArray(guardado) ? guardado[0] : guardado;
+  disco.valores.set(chave, JSON.stringify({ ...antigo, ultimoEnvioEm: agora }));
+  agora = Date.parse('2026-11-11T12:00:00Z');
+  const p = abrir(disco);
+  await p.recuperar();
+  assert.equal(p.estado('ajuste'), 'pendente');
+  await p.ajuste(700, 'Café');
+  assert.deepEqual(db.caixa_ajustes.map(a => a.data), ['2026-11-11']);
+  await p.recuperar();
+  assert.match(p.no('caixaPendenteAjuste').innerHTML, /R\$ 5000/);
 });
 
 test('R12 justificativa obrigatória: a recusa provada solta a chave; com envio incerto antes, não solta', async () => {
