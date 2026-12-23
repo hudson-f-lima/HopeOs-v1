@@ -78,8 +78,9 @@ function classificarArquivo(f) {
 const GATES = ['Gates offline (sem Supabase)', 'Migrations + gates SQL (Postgres 16)', 'Integração Financeira (Postgres 17)', 'CodeQL (JavaScript)',
   ...[1, 2, 3, 4].map(n => `E2E da PWA (shard ${n}/4)`)];
 const AGREGADOR = 'E2E da PWA (Playwright + CSP do render.yaml)'; // sem checkout próprio: vale junto dos shards
-const PROTEGIDOS = [GATES[0], GATES[1], AGREGADOR];
 const ACTIONS = 'github-actions';
+// Nome e app que a proteção da main precisa exigir. O CodeQL vale pelo resultado (57789), não pelo job, que passa mesmo com alerta.
+const PROTEGIDOS = [[GATES[0], 15368], [GATES[1], 15368], [AGREGADOR, 15368], [GATES[2], 15368], ['CodeQL', 57789]];
 const EXIGIDOS = [...[...GATES, AGREGADOR].map(n => [n, ACTIONS]), ['CodeQL', 'github-advanced-security']];
 /** Última execução por app+nome. Uma reexecução vermelha invalida o verde anterior do mesmo SHA. */
 function ultimos(checks) {
@@ -88,6 +89,9 @@ function ultimos(checks) {
   return m;
 }
 const passou = c => c.status === 'completed' && c.conclusion === 'success';
+
+const ehSha = v => typeof v === 'string' && /^[0-9a-f]{40}$/.test(v);
+const exigir = (ok, v) => { if (!ok) throw new Error('payload incompleto'); return v; };
 
 async function coletar(numero, api) {
   const ev = {}, falhas = [];
@@ -108,23 +112,29 @@ async function coletar(numero, api) {
     }
     throw new Error('truncado');
   };
-  const checksDe = sha => lista(`commits/${sha}/check-runs?filter=all`, x => x.check_runs);
-  const lerPr = () => api.json(`${R}/pulls/${numero}`);
-  const lerMain = () => api.json(`${R}/branches/main`);
+  const checksDe = async sha => { const l = await lista(`commits/${sha}/check-runs?filter=all`, x => x.check_runs); return exigir(l.every(c => c.head_sha === sha), l); };
+  const lerPr = async () => { const p = await api.json(`${R}/pulls/${numero}`); return exigir(p?.number === numero && ehSha(p.head?.sha), p); };
+  const lerMain = async () => { const m = await api.json(`${R}/branches/main`); return exigir(ehSha(m?.commit?.sha), m); };
 
   await Promise.all([fonte('pr', lerPr), fonte('main', lerMain)]);
-  if (!ev.pr?.head?.sha || !ev.main?.commit?.sha) return { ev, falhas: falhas.length ? falhas : ['pr/main: formato'] };
+  if (!ev.pr || !ev.main) return { ev, falhas };
   const head = ev.pr.head.sha, main = ev.main.commit.sha;
   await Promise.all([
-    fonte('merge', () => api.json(`${R}/git/commits/${ev.pr.merge_commit_sha}`)),
-    fonte('compare', () => api.json(`${R}/compare/${main}...${head}`)),
+    fonte('merge', async () => {
+      const m = await api.json(`${R}/git/commits/${ev.pr.merge_commit_sha}`);
+      return exigir(ehSha(m?.sha) && ehSha(m.tree?.sha) && Array.isArray(m.parents) && m.parents.every(p => ehSha(p?.sha)), m);
+    }),
+    fonte('compare', async () => {
+      const c = await api.json(`${R}/compare/${main}...${head}`);
+      return exigir(Number.isInteger(c?.behind_by) && ehSha(c.merge_base_commit?.sha), c);
+    }),
     fonte('arquivos', async () => (await lista(`pulls/${numero}/files`)).flatMap(f => [
       { nome: f.filename, status: f.status, patch: f.patch },
       ...(f.previous_filename ? [{ nome: f.previous_filename, status: 'removed', patch: f.patch ?? '', origemDeRename: true }] : [])])),
-    fonte('commits', () => lista(`pulls/${numero}/commits`)),
+    fonte('commits', async () => { const l = await lista(`pulls/${numero}/commits`); return exigir(l.some(c => c.sha === head), l); }),
     fonte('reviews', () => lista(`pulls/${numero}/reviews`)),
     fonte('conversas', async () => { const t = await api.json(`${R}/pulls/${numero}/ccr/review_threads`); if (!Array.isArray(t)) throw new Error('formato'); return t; }),
-    fonte('abertos', () => lista('pulls?state=open')),
+    fonte('abertos', async () => { const l = await lista('pulls?state=open'); return exigir(ev.pr.state !== 'open' || l.some(o => o.number === numero), l); }),
     fonte('alertas', () => lista(`code-scanning/alerts?state=open&ref=refs/pull/${numero}/merge`)),
     fonte('checks', () => checksDe(head)),
     fonte('checksBase', () => checksDe(main)),
@@ -159,6 +169,8 @@ async function coletar(numero, api) {
 }
 
 // ---------- Decisão ----------
+// Fixo no código: nenhuma API prova um ensaio de volta, então nenhum campo de PR ou evidência o declara feito.
+const BLOQUEIOS_AUTOMACAO = ['ROLLBACK_NAO_ENSAIADO: não há fonte verificável de reversão ensaiada', 'POLITICA_NAO_ATIVADA: modo sombra'];
 const canonico = v => Array.isArray(v) ? v.map(canonico) : v && typeof v === 'object'
   ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canonico(v[k])])) : v;
 export async function avaliarPr(numero, { api = criarApi(), agora = new Date() } = {}) {
@@ -176,11 +188,11 @@ export async function avaliarPr(numero, { api = criarApi(), agora = new Date() }
     const head = pr.head.sha, base = main.commit.sha;
     // 1. Identidade do que seria mesclado
     if (merge) {
-      const pais = merge.parents?.map(p => p.sha) ?? [];
+      const pais = merge.parents.map(p => p.sha);
       if (pais[0] !== base) halt('BASE_DIVERGENTE', 'o merge calculado não parte da main atual');
-      if (pais.length !== 2 || pais[1] !== head) halt('MERGE_DIVERGENTE', 'o merge calculado não contém o head atual');
+      if (merge.sha !== pr.merge_commit_sha || pais.length !== 2 || pais[1] !== head) halt('MERGE_DIVERGENTE', 'o merge calculado não é o deste PR com o head atual');
     }
-    if (ev.compare && ev.compare.behind_by !== 0) halt('BRANCH_ATRASADA', `${ev.compare.behind_by} commit(s) atrás da main`);
+    if (ev.compare && (ev.compare.behind_by !== 0 || ev.compare.merge_base_commit.sha !== base)) halt('BRANCH_ATRASADA', `${ev.compare.behind_by} commit(s) atrás da main`);
     if (ev.fim && (ev.fim.head !== head || ev.fim.main !== base || ev.fim.draft !== pr.draft || ev.fim.estado !== pr.state)) halt('MUDOU_DURANTE_COLETA');
     // 2. Estado e dependências
     if (pr.state !== 'open') halt('PR_NAO_ABERTO', pr.state);
@@ -217,11 +229,11 @@ export async function avaliarPr(numero, { api = criarApi(), agora = new Date() }
       if (['OWNER', 'MEMBER', 'COLLABORATOR'].includes(r.author_association) && r.state !== 'COMMENTED') porPessoa.set(r.user?.login, r);
     const vigentes = [...porPessoa.values()];
     if (vigentes.some(r => r.state === 'CHANGES_REQUESTED')) halt('REVISAO_REPROVA');
-    if (classe === 'MEDIO' && !vigentes.some(r => r.state === 'APPROVED' && r.commit_id === head && r.user?.login !== pr.user?.login)) halt('REVISAO_INDEPENDENTE_AUSENTE');
+    if (!alto && !vigentes.some(r => r.state === 'APPROVED' && r.commit_id === head && r.user?.login && pr.user?.login && r.user.login !== pr.user.login)) halt('REVISAO_INDEPENDENTE_AUSENTE');
     const conversas = (ev.conversas ?? []).filter(t => t.resolved !== true).length;
     if (conversas) halt('CONVERSA_ABERTA', conversas);
     for (const a of ev.alertas ?? []) if (!['low', 'medium'].includes(a.rule?.security_severity_level)) halt('ALERTA_ABERTO', `#${a.number}`);
-    // 5. Produção e reversão
+    // 5. Produção e ponto de partida. Base verde é pré-condição; não prova que a volta funciona.
     if ('publicacao' in ev && (ev.publicacao?.sha !== base || ev.publicacao?.estado !== 'success')) halt('CD_DESCONHECIDO', 'GitHub Pages não confirma a main atual');
     if (arquivos.some(f => f.nome.startsWith('backend/') && !f.nome.startsWith('backend/tests/'))) halt('CD_API_DESCONHECIDO', 'nenhuma fonte legível informa o commit da API em produção');
     if ('monitor' in ev) {
@@ -231,10 +243,10 @@ export async function avaliarPr(numero, { api = criarApi(), agora = new Date() }
     if (ev.checksBase) {
       const daBase = ultimos(ev.checksBase);
       const ruins = [...GATES, AGREGADOR].filter(n => { const c = daBase.get(`${ACTIONS}|${n}`); return !c || !passou(c); });
-      if (ruins.length) halt('REVERSAO_NAO_PROVADA', `a main atual não tem verde: ${ruins.join(', ')}`);
+      if (ruins.length) halt('BASE_NAO_VERDE', `a main atual não tem verde: ${ruins.join(', ')}`);
     }
     const exigidosMain = main.protection?.required_status_checks;
-    if (!main.protected || exigidosMain?.enforcement_level !== 'everyone' || !PROTEGIDOS.every(n => exigidosMain.contexts?.includes(n))) halt('PROTECAO_INSUFICIENTE');
+    if (!main.protected || exigidosMain?.enforcement_level !== 'everyone' || !PROTEGIDOS.every(([n, app]) => exigidosMain.checks?.some(c => c.context === n && c.app_id === app))) halt('PROTECAO_INSUFICIENTE', 'a main precisa exigir de todos os 5 gates, com o app de origem');
     // 6. O próprio gate precisa ser o da main, não o da branch avaliada
     if ('gateMain' in ev && ev.gateMain !== GATE_BLOB) halt('GATE_FORA_DA_MAIN');
     // 7. Conteúdo
@@ -248,6 +260,7 @@ export async function avaliarPr(numero, { api = criarApi(), agora = new Date() }
   const decisao = halts.length ? 'HALT' : alto ? 'REQUIRES_OWNER' : 'PASS_CANDIDATE';
   return {
     modo: 'SOMBRA', autoriza_release: false, pr: numero, decisao, classe, exige_owner: alto, dominios,
+    automacao_permitida: false, bloqueios_automacao: BLOQUEIOS_AUTOMACAO,
     halts, notas, provas_exigidas: [...new Set(dominios.flatMap(d => PROVAS[d] ?? []))],
     certificado: {
       head_sha: pr?.head?.sha ?? null, base_sha: main?.commit?.sha ?? null, merge_sha: merge?.sha ?? null, merge_tree: merge?.tree?.sha ?? null,

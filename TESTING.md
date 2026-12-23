@@ -98,4 +98,4 @@ Os jobs `Gates offline`, `E2E da PWA` e `Migrations + gates SQL` estão em [`.gi
 
 ## Gate de risco em sombra (local, sem migration)
 
-`node --test tests/cd-risk-gate.test.mjs` (já em `npm run test:architecture`) prova a classificação com a API do GitHub simulada; `node scripts/cd-risk-gate.mjs --pr <n>` lê o PR real. O resultado nunca autoriza merge. Controle negativo: retirar uma regra por vez do script faz a suíte falhar (61 de 61 mutações em 23/12). [Matriz e limites](docs/planning/CD_GATE_RISCO_DRAFT.md)
+`node --test tests/cd-risk-gate.test.mjs` (já em `npm run test:architecture`) prova a classificação com a API do GitHub simulada; `node scripts/cd-risk-gate.mjs --pr <n>` lê o PR real. O resultado nunca autoriza merge. Controle negativo: retirar uma regra por vez do script faz a suíte falhar (78 de 78 mutações em 23/12). [Matriz e limites](docs/planning/CD_GATE_RISCO_DRAFT.md)

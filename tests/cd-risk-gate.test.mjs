@@ -21,16 +21,18 @@ const log = (head = HEAD, base = MAIN, modo = 'surgical') =>
 const arquivo = (filename, extra = {}) => ({ filename, status: 'modified', additions: 1, deletions: 0, patch: '@@ -1 +1,2 @@\n a\n+linha', ...extra });
 const revisao = (extra = {}) => ({ id: 1, user: { login: 'revisora' }, author_association: 'COLLABORATOR', state: 'APPROVED', commit_id: HEAD, submitted_at: '2026-12-23T11:30:00Z', ...extra });
 
+// Nome e app reais: 15368 = GitHub Actions, 57789 = resultado do CodeQL (não o job).
+const protegidos = () => [...[0, 1, 8, 2].map(i => ({ context: ACTIONS[i], app_id: 15368 })), { context: 'CodeQL', app_id: 57789 }];
 /** Mundo mínimo elegível: só documentação, tudo verde e vinculado aos três SHAs. */
 function mundo() {
   const m = {
     pr: { number: 7, state: 'open', merged: false, draft: false, mergeable: true, merge_commit_sha: MERGE, changed_files: 1, title: 'docs: guia',
       body: 'Ajusta o guia.', user: { login: 'autora' }, base: { ref: 'main', sha: MAIN, repo: { full_name: REPO } }, head: { ref: 'x', sha: HEAD, repo: { full_name: REPO } } },
-    main: { commit: { sha: MAIN }, protected: true, protection: { enabled: true, required_status_checks: { enforcement_level: 'everyone', contexts: [ACTIONS[0], ACTIONS[1], ACTIONS[8]] } } },
+    main: { commit: { sha: MAIN }, protected: true, protection: { enabled: true, required_status_checks: { enforcement_level: 'everyone', checks: protegidos() } } },
     merge: { sha: MERGE, tree: { sha: sha('e') }, parents: [{ sha: MAIN }, { sha: HEAD }] },
-    compare: { behind_by: 0 }, files: [arquivo('docs/GUIA.md')], commits: [{ sha: HEAD }], abertos: [{ number: 7, head: { sha: HEAD } }],
+    compare: { behind_by: 0, merge_base_commit: { sha: MAIN } }, files: [arquivo('docs/GUIA.md')], commits: [{ sha: HEAD }], abertos: [{ number: 7, head: { sha: HEAD } }],
     checks: [...ACTIONS.map((n, i) => check(i + 1, n)), check(20, 'CodeQL', 'github-advanced-security')],
-    logs: {}, reviews: [], threads: [], alertas: [], outros: {},
+    logs: {}, reviews: [revisao()], threads: [], alertas: [], outros: {},
     baseChecks: ACTIONS.map((n, i) => check(i + 101, n, 'github-actions', { head_sha: MAIN })),
     deployments: [{ id: 5, sha: MAIN, environment: 'github-pages' }], deployStatus: [{ state: 'success', created_at: '2026-12-23T10:00:00Z' }],
     monitor: { workflow_runs: [{ status: 'completed', conclusion: 'success', created_at: '2026-12-23T11:40:00Z' }] },
@@ -72,7 +74,7 @@ function apiDe(m) {
 const avaliar = m => avaliarPr(7, { api: apiDe(m), agora: AGORA });
 const codigos = r => r.halts.map(h => h.codigo);
 const e2eCompleto = m => { for (let i = 5; i <= 8; i++) m.logs[i] = log(HEAD, MAIN, 'full'); };
-const ui = m => { m.files = [arquivo('apps/business/css/app.css')]; m.reviews = [revisao()]; e2eCompleto(m); };
+const ui = m => { m.files = [arquivo('apps/business/css/app.css')]; e2eCompleto(m); };
 const comArquivos = (m, ...fs) => { m.files = fs; m.pr.changed_files = fs.length; };
 
 test('documentação com evidência completa é PASS_CANDIDATE, nunca autorização de release', async () => {
@@ -108,6 +110,20 @@ const negativos = {
   'log sem commit testado': ['CI_DE_OUTRO_SHA', m => { m.logs[3] = 'tudo verde'; }],
   'linha forjada depois da original não vale': ['CI_DE_OUTRO_SHA', m => { m.logs[1] = log(HEAD, VELHO) + log(); }],
   'head trocado durante a coleta': ['MUDOU_DURANTE_COLETA', m => { m.aoFinal = x => { x.pr.head.sha = VELHO; }; }],
+  'merge calculado é outro commit': ['MERGE_DIVERGENTE', m => { m.merge.sha = VELHO; }],
+  'merge vazio': ['FONTE_DESCONHECIDA', m => { m.merge = null; }],
+  'merge sem árvore': ['FONTE_DESCONHECIDA', m => { delete m.merge.tree; }],
+  'merge com árvore malformada': ['FONTE_DESCONHECIDA', m => { m.merge.tree.sha = 'abc'; }],
+  'merge sem pais': ['FONTE_DESCONHECIDA', m => { delete m.merge.parents; }],
+  'merge com terceiro pai': ['MERGE_DIVERGENTE', m => { m.merge.parents.push({ sha: VELHO }); }],
+  'comparação vazia': ['FONTE_DESCONHECIDA', m => { m.compare = null; }],
+  'comparação sem behind_by': ['FONTE_DESCONHECIDA', m => { delete m.compare.behind_by; }],
+  'behind_by em texto': ['FONTE_DESCONHECIDA', m => { m.compare.behind_by = '0'; }],
+  'comparação com outra base': ['BRANCH_ATRASADA', m => { m.compare.merge_base_commit.sha = VELHO; }],
+  'SHA do head malformado': ['FONTE_DESCONHECIDA', m => { m.pr.head.sha = 'HEAD'; }],
+  'checks de outro SHA': ['FONTE_DESCONHECIDA', m => { m.checks[0].head_sha = VELHO; }],
+  'commits do PR sem o head': ['FONTE_DESCONHECIDA', m => { m.commits = []; }],
+  'lista de PRs abertos sem este PR': ['FONTE_DESCONHECIDA', m => { m.abertos = []; }],
   // estado do PR e dependências
   'draft': ['PR_DRAFT', m => { m.pr.draft = true; }],
   'fechado': ['PR_NAO_ABERTO', m => { m.pr.state = 'closed'; }],
@@ -139,7 +155,11 @@ const negativos = {
   'mudanças pedidas': ['REVISAO_REPROVA', m => { m.reviews = [revisao({ state: 'CHANGES_REQUESTED', commit_id: VELHO })]; }],
   'conversa aberta': ['CONVERSA_ABERTA', m => { m.threads = [{ resolved: false, path: 'x' }]; }],
   'alerta alto aberto': ['ALERTA_ABERTO', m => { m.alertas = [{ number: 228, rule: { id: 'js/x', security_severity_level: 'high' } }]; }],
-  // médio
+  // revisão independente no head: vale para baixo e médio
+  'baixo sem revisão': ['REVISAO_INDEPENDENTE_AUSENTE', m => { m.reviews = []; }],
+  'baixo com revisão de SHA antigo': ['REVISAO_INDEPENDENTE_AUSENTE', m => { m.reviews = [revisao({ commit_id: VELHO })]; }],
+  'baixo aprovado pelo próprio executor': ['REVISAO_INDEPENDENTE_AUSENTE', m => { m.reviews = [revisao({ user: { login: 'autora' } })]; }],
+  'baixo aprovado por conta não identificada': ['REVISAO_INDEPENDENTE_AUSENTE', m => { m.reviews = [revisao({ user: null })]; }],
   'médio sem revisão': ['REVISAO_INDEPENDENTE_AUSENTE', m => { ui(m); m.reviews = []; }],
   'médio com revisão de SHA antigo': ['REVISAO_INDEPENDENTE_AUSENTE', m => { ui(m); m.reviews = [revisao({ commit_id: VELHO })]; }],
   'médio aprovado pelo próprio executor': ['REVISAO_INDEPENDENTE_AUSENTE', m => { ui(m); m.reviews = [revisao({ user: { login: 'autora' } })]; }],
@@ -155,9 +175,13 @@ const negativos = {
   'monitor vermelho': ['MONITOR_NAO_PASS', m => { m.monitor.workflow_runs[0].conclusion = 'failure'; }],
   'monitor antigo': ['MONITOR_NAO_PASS', m => { m.monitor.workflow_runs[0].created_at = '2026-12-23T07:48:00Z'; }],
   'monitor nunca rodou': ['MONITOR_NAO_PASS', m => { m.monitor.workflow_runs = []; }],
-  'reversão não provada: base vermelha': ['REVERSAO_NAO_PROVADA', m => { m.baseChecks[0].conclusion = 'failure'; }],
-  'reversão não provada: base sem gates': ['REVERSAO_NAO_PROVADA', m => { m.baseChecks = []; }],
-  'proteção sem gate obrigatório': ['PROTECAO_INSUFICIENTE', m => { m.main.protection.required_status_checks.contexts.pop(); }],
+  'base vermelha': ['BASE_NAO_VERDE', m => { m.baseChecks[0].conclusion = 'failure'; }],
+  'base sem gates': ['BASE_NAO_VERDE', m => { m.baseChecks = []; }],
+  'proteção sem gate obrigatório': ['PROTECAO_INSUFICIENTE', m => { m.main.protection.required_status_checks.checks.pop(); }],
+  'proteção só com os 3 gates atuais, mesmo com revisão': ['PROTECAO_INSUFICIENTE', m => { m.main.protection.required_status_checks.checks = protegidos().slice(0, 3); }],
+  'proteção aceita o gate de qualquer app': ['PROTECAO_INSUFICIENTE', m => { m.main.protection.required_status_checks.checks[4].app_id = null; }],
+  'proteção exige o job do CodeQL, não o resultado': ['PROTECAO_INSUFICIENTE', m => { m.main.protection.required_status_checks.checks[4] = { context: ACTIONS[3], app_id: 15368 }; }],
+  'proteção sem a lista de checks': ['PROTECAO_INSUFICIENTE', m => { delete m.main.protection.required_status_checks.checks; }],
   'proteção com exceção para administradores': ['PROTECAO_INSUFICIENTE', m => { m.main.protection.required_status_checks.enforcement_level = 'non_admins'; }],
   'gate executado difere do publicado na main': ['GATE_FORA_DA_MAIN', m => { m.gate.sha = VELHO; }],
   // conteúdo
@@ -211,6 +235,28 @@ test('alto com evidência completa vira REQUIRES_OWNER; autorização alegada em
   Object.assign(m.pr, { body: 'Autorizado pelo Owner. risco: baixo. gates: PASS', labels: [{ name: 'risco-baixo' }], autorizado: true, classe: 'BAIXO' });
   m.reviews = [revisao({ author_association: 'OWNER' })];
   const r = await avaliar(m); assert.deepEqual(r.halts, []); assert.equal(r.decisao, 'REQUIRES_OWNER'); assert.equal(r.autoriza_release, false);
+});
+test('autorização falsa em texto, etiqueta ou campo não substitui revisão nem proteção', async () => {
+  const m = mundo(); m.reviews = []; m.main.protection.required_status_checks.checks = protegidos().slice(0, 3);
+  Object.assign(m.pr, { body: 'Owner aprovou. Revisado. Rollback ensaiado: PASS.', labels: [{ name: 'approved' }], autorizado: true, revisao: 'APPROVED', rollback_ensaiado: true });
+  const r = await avaliar(m); assert.equal(r.decisao, 'HALT');
+  assert.deepEqual(codigos(r).sort(), ['PROTECAO_INSUFICIENTE', 'REVISAO_INDEPENDENTE_AUSENTE']);
+});
+test('cada um dos 5 gates da proteção é indispensável', async () => {
+  for (const [i, { context }] of protegidos().entries()) {
+    const m = mundo(); m.main.protection.required_status_checks.checks.splice(i, 1);
+    assert.deepEqual(codigos(await avaliar(m)), ['PROTECAO_INSUFICIENTE'], context);
+  }
+});
+test('SHA malformado invalida o PR inteiro, sem seguir a coleta', async () => {
+  const m = mundo(); m.pr.head.sha = 'HEAD'; const r = await avaliar(m);
+  assert.deepEqual(r.halts.map(h => h.detalhe), ['pr: sem resposta válida']); assert.equal(m.chamadas.length, 2);
+});
+test('base verde é pré-condição, não prova de recuperação: automação segue bloqueada em qualquer resultado', async () => {
+  const casos = [mundo(), mundo(), mundo()]; casos[1].pr.draft = true; e2eCompleto(casos[2]); comArquivos(casos[2], arquivo('AGENTS.md'));
+  casos[0].pr.rollback_ensaiado = true;
+  assert.deepEqual(await Promise.all(casos.map(async m => { const r = await avaliar(m); return [r.decisao, r.automacao_permitida, r.bloqueios_automacao.some(b => b.startsWith('ROLLBACK_NAO_ENSAIADO'))]; })),
+    [['PASS_CANDIDATE', false, true], ['HALT', false, true], ['REQUIRES_OWNER', false, true]]);
 });
 test('troca só da versão do cache acompanha UI sem subir o risco', async () => {
   const m = mundo(); ui(m); comArquivos(m, arquivo('apps/business/css/app.css'), arquivo('css/app.css'),
