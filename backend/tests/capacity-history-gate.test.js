@@ -611,12 +611,16 @@ test('HOPE-CAPACITY-COVERAGE-01: meia-noite/fuso, lacunas, escala estimada, hora
   for (const [nome, ent] of lacunasCruzadas) {
     const out = diagnosticarCapacidadeHistorica(ent, SEG2, SEG2, { hoje: HOJE_REF });
     const f9c = out.porDiaSemanaFaixaHora.find(f => f.diaSemana === 1 && f.hora === 9);
+    const h9c = out.porFaixaHora.find(f => f.hora === 9);
+    // Novos bloqueios afetam SOMENTE diasComDados/diasDistintosComprovados; coberturaIncompleta legada permanece intacta.
     assert.equal(f9c.diasComDados, null, nome);
     assert.equal(f9c.diagnostico.diasDistintosComprovados, false, nome);
-    assert.equal(f9c.diagnostico.coberturaIncompleta, true, nome);
+    assert.equal(f9c.diagnostico.coberturaIncompleta, false, `${nome}: coberturaIncompleta legada em porDiaSemanaFaixaHora`);
+    assert.equal(h9c.diagnostico.coberturaIncompleta, false, `${nome}: coberturaIncompleta legada em porFaixaHora`);
+    assert.equal(out.diagnostico.coberturaIncompleta, true, `${nome}: topo mantém coberturaIncompleta=true`);
   }
 
-  // Atividade (A_h>0) sob escala estimada com J_h=0, D_h=0 em SEG1 + SEG2 reconstruída => faixa (dow=1, h=9) falha fechado.
+  // Atividade (A_h>0) sob escala estimada com J_h=0, D_h=0 em SEG1 + SEG2 reconstruída => falha prova de dias sem alterar coberturaIncompleta legada.
   const regH = (d, ini, fim) => ({ diaSemana: d, inicio: ini, fim, aCadaSemanas: 1, semanaAncora: null });
   const histMisto = criarEscalaHistorica({
     semanal: semanalBase, fuso: FUSO, empresaId: EMP,
@@ -629,9 +633,76 @@ test('HOPE-CAPACITY-COVERAGE-01: meia-noite/fuso, lacunas, escala estimada, hora
     comandos: [], comandoItens: []
   }, SEG1, SEG2, { hoje: HOJE_REF });
   const f9Est = rAtivEstimada.porDiaSemanaFaixaHora.find(f => f.diaSemana === 1 && f.hora === 9);
+  const h9Est = rAtivEstimada.porFaixaHora.find(f => f.hora === 9);
   assert.equal(f9Est.diasComDados, null);
   assert.equal(f9Est.diagnostico.diasDistintosComprovados, false);
-  assert.equal(f9Est.diagnostico.coberturaIncompleta, true);
+  assert.equal(f9Est.diagnostico.coberturaIncompleta, false);
+  assert.equal(h9Est.diagnostico.coberturaIncompleta, false);
+
+  // Paridade DTO completa sem os 2 campos novos (diasComDados e diasDistintosComprovados) para cenário com lacuna em outro profissional.
+  const outComLacunaP2 = diagnosticarCapacidadeHistorica(lacunasCruzadas[0][1], SEG2, SEG2, { hoje: HOJE_REF });
+  const f9Stripped = outComLacunaP2.porDiaSemanaFaixaHora.find(f => f.diaSemana === 1 && f.hora === 9);
+  const f14Stripped = outComLacunaP2.porDiaSemanaFaixaHora.find(f => f.diaSemana === 1 && f.hora === 14);
+  const h9 = outComLacunaP2.porFaixaHora.find(f => f.hora === 9);
+  const h14 = outComLacunaP2.porFaixaHora.find(f => f.hora === 14);
+  assert.deepEqual(h9.diagnostico, {
+    coberturaIncompleta: false,
+    escalaEstimada: false,
+    ausenciaHora: false,
+    ausenciaUnidade: false,
+    reservavelDisponivel: true
+  });
+  assert.equal(h14.diagnostico.coberturaIncompleta, true);
+  assert.equal(f14Stripped.diagnostico.coberturaIncompleta, true);
+  const { diasDistintosComprovados: _d9, ...diagLegadoF9 } = f9Stripped.diagnostico;
+  assert.deepEqual(diagLegadoF9, {
+    coberturaIncompleta: false,
+    escalaEstimada: false,
+    ausenciaHora: false,
+    ausenciaUnidade: false,
+    reservavelDisponivel: true
+  });
+});
+
+test('HOPE-CAPACITY-COVERAGE-01: fonte ausente (undefined/null) bloqueia prova nova e preserva paridade DTO vs [] explícito', () => {
+  const HOJE_REF = '2026-11-30';
+  const semanalBase = [regra(null, 1, '09:00', '10:00'), regra('p1', 1, '09:00', '10:00')];
+  const histBase = criarEscalaHistorica({
+    semanal: semanalBase, fuso: FUSO, empresaId: EMP,
+    eventos: [{ id: 'ev1', acao: 'excecao_criar', profissional_id: 'p1', created_at: '2026-11-01T12:00:00Z', antes: [], depois: [] }]
+  });
+  const baseLimpa = {
+    profissionais: [prof('p1')],
+    empresa: { id: EMP, slot_padrao: 30, buffer_min: 0, disponibilidade: { semanal: semanalBase, excecoes: [], historico: histBase } },
+    agendamentos: [], comandos: [], comandoItens: []
+  };
+  const stripNovosCampos = dto => ({
+    ...dto,
+    porDiaSemanaFaixaHora: dto.porDiaSemanaFaixaHora.map(({ diasComDados, diagnostico, ...rest }) => {
+      const { diasDistintosComprovados, ...diagLegado } = diagnostico;
+      return { ...rest, diagnostico: diagLegado };
+    })
+  });
+
+  const comArraysExplicitos = diagnosticarCapacidadeHistorica(baseLimpa, SEG2, SEG2, { hoje: HOJE_REF });
+  const fExp = comArraysExplicitos.porDiaSemanaFaixaHora.find(f => f.diaSemana === 1 && f.hora === 9);
+  assert.deepEqual(fExp.diasComDados, [SEG2]);
+  assert.equal(fExp.diagnostico.diasDistintosComprovados, true);
+  const esperadoBaseSemNovos = stripNovosCampos(comArraysExplicitos);
+
+  for (const campo of ['agendamentos', 'comandos', 'comandoItens']) {
+    for (const ausenteVal of [undefined, null]) {
+      const entAusente = { ...baseLimpa };
+      if (ausenteVal === undefined) delete entAusente[campo];
+      else entAusente[campo] = null;
+      const outAus = diagnosticarCapacidadeHistorica(entAusente, SEG2, SEG2, { hoje: HOJE_REF });
+      const fAus = outAus.porDiaSemanaFaixaHora.find(f => f.diaSemana === 1 && f.hora === 9);
+      assert.equal(fAus.diasComDados, null, `${campo}=${String(ausenteVal)}`);
+      assert.equal(fAus.diagnostico.diasDistintosComprovados, false, `${campo}=${String(ausenteVal)}`);
+      assert.equal(fAus.diagnostico.coberturaIncompleta, false, `${campo}=${String(ausenteVal)}: coberturaIncompleta legada intacta`);
+      assert.deepEqual(stripNovosCampos(outAus), esperadoBaseSemNovos, `paridade DTO com ${campo}=${String(ausenteVal)}`);
+    }
+  }
 });
 
 test('HOPE-CAPACITY-COVERAGE-01: paridade DTO anterior (sem PII/taxas/campos extras fora de porDiaSemanaFaixaHora) e benchmark leve 6 meses', () => {

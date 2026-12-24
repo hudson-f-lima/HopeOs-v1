@@ -88,9 +88,9 @@ function contarAgendamentosIncompletos(agendamentos, de, ate) {
 }
 
 function prepararEscopoUnidade(entrada, de, ate, unidadeId) {
-  const agendamentos = entrada.agendamentos || [];
-  const comandos = entrada.comandos || [];
-  const comandoItens = entrada.comandoItens || [];
+  const agendamentos = Array.isArray(entrada.agendamentos) ? entrada.agendamentos : [];
+  const comandos = Array.isArray(entrada.comandos) ? entrada.comandos : [];
+  const comandoItens = Array.isArray(entrada.comandoItens) ? entrada.comandoItens : [];
   const profissionais = entrada.profissionais || [];
   const empresa = entrada.empresa || {};
 
@@ -165,7 +165,7 @@ function prepararEscopoUnidade(entrada, de, ate, unidadeId) {
       comandos: comandosFiltrados,
       comandoItens: comandoItens.filter(i => i && idsComandos.has(i.comando_id))
     };
-  })() : entrada;
+  })() : { ...entrada, agendamentos, comandos, comandoItens };
 
   return {
     entradaEscopo,
@@ -224,10 +224,10 @@ function finalizarAcumulador(acc, ausenciaUnidade, opcoes = {}) {
     contemDataFutura, semProvaEscalaNaFaixa, diasComDadosSet, ...base
   } = acc;
   const lacunaNoDow = Boolean(opcoes.dowComLacunaExecucao && opcoes.dowComLacunaExecucao.has(base.diaSemana));
-  const coberturaIncompleta = escalaEstimada || ausenciaHora || ausenciaUnidade || dadosIncompletos
-    || !reservavelDisponivel || lacunaNoDow || semProvaEscalaNaFaixa;
+  const coberturaLegada = escalaEstimada || ausenciaHora || ausenciaUnidade || dadosIncompletos
+    || !reservavelDisponivel;
   const diagnostico = {
-    coberturaIncompleta,
+    coberturaIncompleta: coberturaLegada,
     escalaEstimada,
     ausenciaHora,
     ausenciaUnidade,
@@ -240,7 +240,13 @@ function finalizarAcumulador(acc, ausenciaUnidade, opcoes = {}) {
       diagnostico
     };
   }
-  const comprovavel = !coberturaIncompleta && !contemDataFutura && Boolean(opcoes.hojeValido) && !opcoes.unidadeId;
+  // Novos bloqueios afetam somente a prova de dias distintos (sem alterar coberturaIncompleta legada nem inventar histórico as-of sob D-107).
+  const provaDiasIncompleta = coberturaLegada || lacunaNoDow || semProvaEscalaNaFaixa;
+  const comprovavel = !provaDiasIncompleta
+    && !contemDataFutura
+    && Boolean(opcoes.hojeValido)
+    && Boolean(opcoes.fontesExecucaoExplicitas)
+    && !opcoes.unidadeId;
   const diasComDados = comprovavel ? [...diasComDadosSet].sort() : null;
   diagnostico.diasDistintosComprovados = comprovavel && diasComDados.length > 0;
   return {
@@ -309,6 +315,9 @@ function diagnosticarCapacidadeHistorica(entrada = {}, de, ate, opcoes = {}) {
     };
   }
 
+  const fontesExecucaoExplicitas = Array.isArray(entrada?.agendamentos)
+    && Array.isArray(entrada?.comandos)
+    && Array.isArray(entrada?.comandoItens);
   const escopo = prepararEscopoUnidade(entrada, de, ate, unidadeId);
   const realizadas = ocupacaoPorProfissionalDia(escopo.entradaEscopo, de, ate, { incluirDetalheDiagnostico: true });
   const grade = analisarGrade(escopo.entradaEscopo, de, ate, {
@@ -413,7 +422,8 @@ function diagnosticarCapacidadeHistorica(entrada = {}, de, ate, opcoes = {}) {
         || r.data > hojeValido
         || (r.data === hojeValido && (minutoAtualValido === null || faixa.end > minutoAtualValido));
       const semProvaEscalaNaFaixa = (jH > 0 || dH > 0 || aH > 0 || gH > 0) && escalaNaoComprovada;
-      const dataComprovada = dH > 0
+      const dataComprovada = fontesExecucaoExplicitas
+        && dH > 0
         && !semProvaEscalaNaFaixa
         && !ausenciaHora
         && !dadosIncompletos
@@ -479,7 +489,9 @@ function diagnosticarCapacidadeHistorica(entrada = {}, de, ate, opcoes = {}) {
       .map(acc => finalizarAcumulador(acc, escopo.ausenciaUnidade)),
     porDiaSemanaFaixaHora: [...porDiaSemanaFaixaMapa.values()]
       .sort((a, b) => a.diaSemana - b.diaSemana || a.hora - b.hora)
-      .map(acc => finalizarAcumulador(acc, escopo.ausenciaUnidade, { unidadeId, hojeValido, dowComLacunaExecucao })),
+      .map(acc => finalizarAcumulador(acc, escopo.ausenciaUnidade, {
+        unidadeId, hojeValido, dowComLacunaExecucao, fontesExecucaoExplicitas
+      })),
     totais: finalizarAcumulador(totaisAcc, escopo.ausenciaUnidade),
     diagnostico: {
       escopoUnidade: unidadeId,
