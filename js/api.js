@@ -544,18 +544,44 @@ export async function api(path, options = {}) {
   if (!session) return expireSession(context);
   const send = async active => {
     assertContext(context);
-    const { res, json } = await fetchWithTimeout(API_BASE + path, {
-      headers: {
-        'Content-Type': 'application/json',
-        ...(options.headers || {}),
-        ...authHeaders(active)
-      },
-      method: options.method || 'GET',
-      body: options.body ? JSON.stringify(options.body) : undefined,
-      timeoutMs: options.timeoutMs,
-      cache: 'no-store',
-      signal: context.signal
-    });
+    let requestSignal = context.signal;
+    let cleanupAbort = null;
+    if (options.signal) {
+      if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.any === 'function') {
+        requestSignal = AbortSignal.any([context.signal, options.signal]);
+      } else {
+        const merged = new AbortController();
+        const abortMerged = () => merged.abort();
+        if (context.signal.aborted || options.signal.aborted) abortMerged();
+        else {
+          context.signal.addEventListener('abort', abortMerged, { once: true });
+          options.signal.addEventListener('abort', abortMerged, { once: true });
+          cleanupAbort = () => {
+            context.signal.removeEventListener('abort', abortMerged);
+            options.signal.removeEventListener('abort', abortMerged);
+          };
+        }
+        requestSignal = merged.signal;
+      }
+    }
+    let res;
+    let json;
+    try {
+      ({ res, json } = await fetchWithTimeout(API_BASE + path, {
+        headers: {
+          'Content-Type': 'application/json',
+          ...(options.headers || {}),
+          ...authHeaders(active)
+        },
+        method: options.method || 'GET',
+        body: options.body ? JSON.stringify(options.body) : undefined,
+        timeoutMs: options.timeoutMs,
+        cache: 'no-store',
+        signal: requestSignal
+      }));
+    } finally {
+      if (cleanupAbort) cleanupAbort();
+    }
     assertContext(context);
     return { res, json };
   };
