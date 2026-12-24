@@ -53,12 +53,17 @@ function minutosSimultaneos(intervalos) {
   return total;
 }
 
-function medirDia(linha, profissional, empresa) {
+function medirDia(linha, profissional, empresa, incluirDetalheDiagnostico = false) {
   const { jornada, disponiveis, fonteEscala } = escala(profissional, empresa, linha.data);
   linha.fonteEscala = fonteEscala || 'estimada';
-  const executados = normalizar(linha.intervalosExecutados);
-  linha.minutosSobrepostos = minutosSimultaneos(linha.intervalosExecutados);
+  const brutos = linha.intervalosExecutados;
+  const executados = normalizar(brutos);
+  linha.minutosSobrepostos = minutosSimultaneos(brutos);
   linha.intervalosExecutados = executados;
+  if (incluirDetalheDiagnostico) {
+    linha.intervalosJornada = jornada;
+    linha.intervalosExecutadosBrutos = brutos;
+  }
   linha.intervalosDisponiveis = disponiveis;
   linha.minutosDisponiveis = minutos(disponiveis);
   linha.minutosPreenchidos = minutos(intersecao(executados, disponiveis));
@@ -76,7 +81,7 @@ function medirDia(linha, profissional, empresa) {
   linha.minutosEmPausasBloqueios = linha.minutosForaDaEscala - linha.minutosAntesExpediente - linha.minutosAposExpediente;
 }
 
-function ocupacaoPorProfissionalDia(entrada, de, ate) {
+function ocupacaoPorProfissionalDia(entrada, de, ate, opcoes = {}) {
   const fontes = eventosDeProducao(entrada);
   const profissionais = new Map((entrada.profissionais || []).filter(Boolean).map(p => [p.id, p]));
   const dias = new Map(datasDoPeriodo(de, ate).map(data => [data, new Map()]));
@@ -133,7 +138,7 @@ function ocupacaoPorProfissionalDia(entrada, de, ate) {
     for (const linha of equipe.values()) {
       const p = profissionais.get(linha.profissionalId);
       const aplicarEscala = p && (p.ativo !== false || linha.minutosRealizados > 0 || linha.servicosSemDuracao > 0);
-      medirDia(linha, aplicarEscala ? p : null, entrada.empresa || {});
+      medirDia(linha, aplicarEscala ? p : null, entrada.empresa || {}, Boolean(opcoes.incluirDetalheDiagnostico));
       linhas.push(linha);
     }
   }
