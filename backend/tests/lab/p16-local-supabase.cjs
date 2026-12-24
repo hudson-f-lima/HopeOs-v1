@@ -22,7 +22,7 @@ function guard(ok,label) { if(!ok) throw Error('LAB_GUARD: '+label); }
   const sk=f.SERVICE_ROLE_KEY||f.SECRET_KEY, pk=f.PUBLISHABLE_KEY||f.ANON_KEY;
   guard(sk&&pk&&sk!==pk,'separate generated keys');
   const {offlineEnv}=await import('../../../scripts/run-offline-gate.mjs');
-  Object.assign(process.env,offlineEnv({}),{NODE_ENV:'test',PORT:'0',SUPABASE_URL:api.origin,DATABASE_URL:db.href,
+  Object.assign(process.env,offlineEnv({}),{NODE_ENV:'test',PORT:'3399',CORS_ORIGIN:'http://127.0.0.1:5599',APP_PUBLIC_URL:'http://127.0.0.1:5599/index.html',SUPABASE_URL:api.origin,DATABASE_URL:db.href,
     SUPABASE_SECRET_KEY:sk,SUPABASE_SERVICE_ROLE_KEY:'',SUPABASE_PUBLISHABLE_KEY:pk,LEMBRETES_INTERVALO_MS:'0',PUBLIC_BOOKING_LINKS:'',API_ACCESS_TOKEN:'',APP_TIMEZONE:'America/Sao_Paulo'});
   const {createClient}=require('@supabase/supabase-js'),{Pool}=require('pg');
   const {opcoesPoolPostgres}=require('../../src/db/postgresPool'), {app}=require('../../src/app'), {iniciarServidor}=require('../../src/server');
@@ -31,7 +31,7 @@ function guard(ok,label) { if(!ok) throw Error('LAB_GUARD: '+label); }
   const svc=createClient(api.origin,sk,policy);
   const pub=jwt=>createClient(api.origin,pk,{...policy,...(jwt?{global:{headers:{Authorization:'Bearer '+jwt}}}:{})});
   const pool=new Pool(opcoesPoolPostgres(db.href)), query=async(sql,args)=>(await pool.query(sql,args)).rows;
-  let server,base;
+  let server,base,browser;
   try{
     const [{version,dia,db:dbname}]=await query("select current_setting('server_version_num')::int version,current_date::text dia,current_database() db");
     guard(Math.trunc(version/10000)===17&&dbname==='postgres','PG17 local');
@@ -49,7 +49,7 @@ function guard(ok,label) { if(!ok) throw Error('LAB_GUARD: '+label); }
     const ok=(r,status,label)=>{assert.equal(r.status,status,label+' '+(r.json.error?.code||''));assert.equal(r.json.ok,true,label);return r.json.data;};
     async function seed(label){
       const empresa=randomUUID(),unidade=randomUUID(),prof=randomUUID(),servico=randomUUID(),email=randomUUID()+'@example.invalid',password=randomBytes(24).toString('hex');
-      const {data,error}=await svc.auth.admin.createUser({email,password,email_confirm:true,user_metadata:{nome:'Lab '+label}});
+      const {data,error}=await svc.auth.admin.createUser({email,password,email_confirm:true,user_metadata:{nome:'Lab '+label},app_metadata:{hopeos_privacy:{versao:'2026-11-10',aceito_em:new Date().toISOString()}}});
       assert.ok(!error&&data.user?.id,'local auth createUser');const actor=data.user.id;
       assert.deepEqual(await query('select id from public.app_users where id=$1',[actor]),[{id:actor}]);
       const c=await pool.connect();
@@ -70,7 +70,7 @@ function guard(ok,label) { if(!ok) throw Error('LAB_GUARD: '+label); }
       const login=ok(await http('/auth/login',{email,password}),200,'app real login');
       assert.equal(login.user.id,actor);assert.ok(login.access_token?.split('.').length===3);
       const token=login.access_token,call=(route,body)=>http(route,body,token,empresa,unidade);
-      return {empresa,unidade,prof,servico,token,call};
+      return {empresa,unidade,prof,servico,token,call,email,password};
     }
     const a=await seed('A'),b=await seed('B');
     const sum=(rows,key)=>rows.reduce((n,r)=>n+BigInt(r[key]),0n);
@@ -118,6 +118,39 @@ function guard(ok,label) { if(!ok) throw Error('LAB_GUARD: '+label); }
     assert.ok(anon.error&&!anon.data);
     assert.deepEqual(await query('select deposit_pct from public.no_show_governance_policies where empresa_id=any($1::uuid[]) order by empresa_id',[[a.empresa,b.empresa]]),[{deposit_pct:30},{deposit_pct:30}]);
     console.log('PASS Auth + PostgREST + RLS real local, 040 unchanged.');
+
+    // Same real local API/DB, now through PWA and existing CSP-serving helper.
+    const {chromium}=require('playwright');
+    const {abrirFolha}=require('../e2e/navegacao');
+    browser=await chromium.launch();
+    const ctx=await browser.newContext({viewport:{width:390,height:844},timezoneId:'America/Sao_Paulo',acceptDownloads:true,serviceWorkers:'block'});
+    const page=await ctx.newPage(), errors=[], outside=[];
+    await ctx.route('**/*', route=>{
+      const u=new URL(route.request().url());
+      if(['http:','https:'].includes(u.protocol)&&!['127.0.0.1','localhost','[::1]'].includes(u.hostname)){outside.push(u.origin);return route.abort();}
+      return route.continue();
+    });
+    await page.addInitScript(()=>{window.__labCsp=[];document.addEventListener('securitypolicyviolation',e=>window.__labCsp.push(e.violatedDirective));});
+    page.on('pageerror',e=>errors.push(e.name));
+    page.on('response',r=>{if(r.status()>=400)errors.push(String(r.status())+' '+new URL(r.url()).pathname);});
+    await page.clock.setFixedTime(new Date(dia+'T12:00:00-03:00'));
+    await page.goto('http://127.0.0.1:5599/index.html?apiBase=http://127.0.0.1:3399/api');
+    await page.waitForSelector('#loginScreen:not(.hidden)',{timeout:15000});
+    await page.fill('#loginEmail',a.email);await page.fill('#loginSenha',a.password);
+    await page.click('#btnLogin');await page.waitForSelector('#appRoot:not(.hidden)',{timeout:15000});
+    await page.click('#navDashboard');await abrirFolha(page,'dinheiro');
+    await page.waitForSelector('#dbCotaPartePanel:not(.hidden)',{timeout:10000});
+    async function exportRows(){
+      const [d]=await Promise.all([page.waitForEvent('download',{timeout:10000}),page.click('#btnExportarContador')]);
+      assert.equal(d.suggestedFilename(),'servicos-prestados-'+dia.slice(0,7)+'.csv');
+      const csv=fs.readFileSync(await d.path(),'utf8');
+      assert.equal(csv.charCodeAt(0),0xFEFF);
+      const lines=csv.trim().split('\r\n').slice(1).map(l=>l.split(';'));
+      assert.ok(!lines.some(l=>l[2]===y.id),'tenant B absent in browser CSV');
+      return lines.filter(l=>l[2]===x.id).map(l=>[l[1],l[7]]).sort();
+    }
+    assert.deepEqual(await exportRows(),[['venda','10,00']]);
+    console.log('PASS browser real login and original CSV for same order.');
     const shut=ok(await a.call('/caixa/fechamentos',{data:dia,contadoDinheiroCentavos:0,idempotencyKey:'p16-caixa/'+x.id}),201,'cash close');
     assert.equal(shut.quantidadeComandas,1);assert.equal(shut.diferencaCentavos,0);
     const body={tipo:'total',idempotencyKey:'p16-estorno/'+x.id,motivoCodigo:'erro_lancamento',motivo:'Lab synthetic'};
@@ -135,8 +168,33 @@ function guard(ok,label) { if(!ok) throw Error('LAB_GUARD: '+label); }
     assert.equal(lines.reduce((n,l)=>n+l.valorCentavos,0),0);
     const fiscal=ok(await a.call('/relatorios/servicos-prestados?mes='+dia.slice(0,7)),200,'fiscal report');
     assert.deepEqual(fiscal.linhas.filter(l=>l.comandaId===x.id).map(l=>[l.lancamento,l.valorCentavos]).sort(),[['estorno',-1000],['venda',1000]]);
-    console.log('PASS P1.6 local same order; browser/CSV NOT_RUN here.');
+
+    assert.deepEqual(await exportRows(),[['estorno',"'\u002d10,00"],['venda','10,00']]);
+    assert.deepEqual(errors,[],'browser HTTP/runtime errors');
+    assert.deepEqual(await page.evaluate(()=>window.__labCsp),[],'CSP violations');
+    assert.deepEqual(outside,[],'external origin attempts (blocked by lab)');
+    await browser.close();browser=null;
+    console.log('PASS browser reversal CSV, same API/PG, CSP and runtime.');
+
+    // Additional A2 exists in same company; restricted reception only belongs to A1.
+    const unit2=randomUUID(),member=randomUUID(),email=randomUUID()+'@example.invalid',password=randomBytes(24).toString('hex');
+    const auth=await svc.auth.admin.createUser({email,password,email_confirm:true,user_metadata:{nome:'Lab recepção'}});
+    assert.ok(!auth.error&&auth.data.user?.id);
+    await query('insert into public.unidades(id,empresa_id,nome) values($1,$2,$3)',[unit2,a.empresa,'Lab A2']);
+    await query('insert into public.no_show_governance_policies(empresa_id,unidade_id) values($1,$2)',[a.empresa,unit2]);
+    await query("insert into public.empresa_memberships(id,empresa_id,user_id,role) values($1,$2,$3,'recepcao')",[member,a.empresa,auth.data.user.id]);
+    await query('insert into public.membership_units(membership_id,unit_id) values($1,$2)',[member,a.unidade]);
+    const restricted=ok(await http('/auth/login',{email,password}),200,'restricted real login');
+    const allow=await http('/agenda?data='+dia,null,restricted.access_token,a.empresa,a.unidade);
+    assert.equal(allow.status,200);
+    const refuse=await http('/agenda?data='+dia,null,restricted.access_token,a.empresa,unit2);
+    assert.ok([403,404].includes(refuse.status),'same-tenant unauthorized unit denied');
+    const direct=await pub(restricted.access_token).from('no_show_governance_policies').select('empresa_id,unidade_id');
+    assert.ifError(direct.error);assert.deepEqual(direct.data,[{empresa_id:a.empresa,unidade_id:a.unidade}]);
+    console.log('PASS same-tenant A1/A2 HTTP+RLS negative control.');
+    console.log('PASS P1.6 local same order + real browser CSV.');
   }finally{
+    if(browser)await browser.close();
     if(server?.listening)await new Promise(resolve=>server.close(resolve));
     clock.definirRelogio();await pool.end();
   }

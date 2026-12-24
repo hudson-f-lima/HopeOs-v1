@@ -11,7 +11,7 @@ permissions:
 jobs:
   local-only:
     if: github.head_ref == 'chore/p16-supabase-local-lab' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -33,6 +33,7 @@ jobs:
           cli() { (cd "$lab"; env -i PATH="$PATH" HOME="$lab/home" TMPDIR="$lab" CI=true npx --yes supabase@3.8.0 "$@"); }
           cleanup() {
             [[ "$lab" == "$RUNNER_TEMP"/hope-p16.* ]] || return 1
+            if [[ -n "${static_pid:-}" ]]; then kill "$static_pid" 2>/dev/null || true; wait "$static_pid" 2>/dev/null || true; fi
             cli stop --no-backup >"$lab/stop.log" 2>&1 || echo 'Local stop incomplete; ephemeral runner will be discarded.'
             rm -rf -- "$lab"
           }
@@ -41,6 +42,11 @@ jobs:
           bash "$root/supabase/tests/check_migrations.sh"
           ! compgen -G "$root/supabase/migrations/047_*" >/dev/null
           npm --prefix backend ci --no-audit --no-fund
+          npm ci --no-audit --no-fund
+          mkdir -p "$lab/pw"
+          npm --prefix "$lab/pw" install --no-audit --no-fund playwright@1.56.1
+          PLAYWRIGHT_BROWSERS_PATH="$lab/chromium" "$lab/pw/node_modules/.bin/playwright" install --with-deps chromium
+          node scripts/build-apps.mjs legacy
           cli --version
           cli init >"$lab/init.log" 2>&1
           [[ -d "$lab/supabase" ]]
@@ -58,4 +64,6 @@ jobs:
           cli status -o env >"$lab/status.env"
           # Container names/image tags only; never inspect environments or print keys.
           docker ps --format '{{.Names}} {{.Image}}' | grep hope-p16-local-lab
-          env -i PATH="$PATH" HOME="$lab/home" TZ=UTC LAB_ROOT="$lab" LAB_STATUS_FILE="$lab/status.env" KORTEX_TEST_DB_DISPOSABLE=1 node "$root/backend/tests/lab/p16-local-supabase.cjs"
+          python3 -I "$root/backend/tests/e2e/static-server.py" --root "$root/dist/legacy" --render "$root/render.yaml" --port 5599 --connect-extra http://127.0.0.1:3399 --connect-extra http://127.0.0.1:54321 >"$lab/static.log" 2>&1 &
+          static_pid=$!
+          env -i PATH="$PATH" HOME="$lab/home" TZ=UTC NODE_PATH="$lab/pw/node_modules" PLAYWRIGHT_BROWSERS_PATH="$lab/chromium" LAB_ROOT="$lab" LAB_STATUS_FILE="$lab/status.env" KORTEX_TEST_DB_DISPOSABLE=1 node "$root/backend/tests/lab/p16-local-supabase.cjs"
