@@ -99,7 +99,8 @@ function calcular({ bases, itemScope, isSubscriber, cashbackFrozen }, politica) 
 
   if (cashback === 0) {
     let motivo = 'TETO_ZERO';
-    if (doHelper === 0) motivo = helper.reason;
+    // O helper devolve MARGIN_FLOOR_REACHED também quando a própria regra vale zero.
+    if (doHelper === 0) motivo = helper.raw_cashback_cents === '0' ? 'VALOR_REGRA_ZERO' : helper.reason;
     else if (politica.orcamentoRemanescenteSimuladoCentavos === 0) motivo = 'ORCAMENTO_ESGOTADO';
     return { limites, recomendacao: null, motivos: [motivo] };
   }
@@ -161,10 +162,10 @@ function bloqueioHistorico(historico, { unidadeId, dataReferencia, politica }) {
 }
 
 function motivoDaFaixa({ D, F, R, observacoes, diagnostico }, amostraMinima) {
-  if (!Number.isSafeInteger(D) || !Number.isSafeInteger(F)) return 'QUALIDADE_INDISPONIVEL';
+  if (!Number.isSafeInteger(D) || !Number.isSafeInteger(F) || F > D) return 'QUALIDADE_INDISPONIVEL';
   if (D <= 0 || F <= 0) return 'SEM_OCIOSIDADE';
   if (!Number.isSafeInteger(R) || R < 0) return 'R_DESCONHECIDO';
-  if (!diagnostico) return 'QUALIDADE_INDISPONIVEL';
+  if (R > F || !diagnostico) return 'QUALIDADE_INDISPONIVEL';
   if (diagnostico.escalaEstimada !== false) return 'ESCALA_NAO_COMPROVADA';
   if (diagnostico.coberturaIncompleta !== false || diagnostico.ausenciaHora !== false
     || diagnostico.ausenciaUnidade !== false || diagnostico.reservavelDisponivel !== true) {
@@ -177,6 +178,7 @@ function motivoDaFaixa({ D, F, R, observacoes, diagnostico }, amostraMinima) {
 }
 
 function lerCandidatos(candidatos) {
+  if (!ausente(candidatos) && !Array.isArray(candidatos)) rejeitar('candidatos');
   const porId = new Map();
   for (const c of candidatos || []) {
     const id = texto(c?.id, 'candidatos.id');

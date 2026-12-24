@@ -332,3 +332,26 @@ test('módulo puro: depende só do helper M11, das datas do motor e do erro comu
   assert.deepEqual(deps, ['../engines/insights/occupancy', '../errors', './CashbackYieldService']);
   assert.doesNotMatch(fonte, /creditCashbackForPaidOrder|Date\.now|new Date\(\)|process\.env|Math\.random/);
 });
+
+test('regra com valor zero informa o motivo certo, não piso de margem', () => {
+  const r = simularCashbackEssencial(entrada({ politica: politica({ regra: regra({ cashback_value_cents_or_bps: 0 }) }) }));
+  assert.equal(r.recomendacao, null);
+  assert.deepEqual(r.motivos, ['VALOR_REGRA_ZERO']);
+});
+
+test('inteligente: faixa impossível (F>D ou R>F) é qualidade indisponível', () => {
+  for (const item of [faixa(2, 10, 60, 900, 30), faixa(2, 10, 240, 60, 90)]) {
+    const r = simularCashbackInteligente(inteligente({ historico: historico([item]) }));
+    assert.equal(r.recomendacao, null);
+    assert.deepEqual(r.descartados, [{ ref: '2|10', motivo: 'QUALIDADE_INDISPONIVEL' }]);
+  }
+});
+
+test('inteligente: candidatos que não são lista rejeitam com erro tipado', () => {
+  for (const candidatos of [{}, 'c1', 5]) {
+    assert.throws(
+      () => simularCashbackInteligente(inteligente({ candidatos })),
+      { code: 'SIMULACAO_ENTRADA_INVALIDA' }
+    );
+  }
+});
