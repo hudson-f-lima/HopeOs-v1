@@ -85,7 +85,7 @@
     "test:oportunidades": "node --test tests/oportunidades-gate.test.js",
     "test:painel-desempenho": "node --test tests/painel-desempenho-gate.test.js",
     "test:ocupacao-leitura": "node --test tests/ocupacao-leitura-gate.test.js",
-    "test:ficha-cliente": "node --test tests/ficha-cliente-gate.test.js",
+    "test:ficha-cliente": "node --test tests/ficha-cliente-gate.test.js tests/profissional-foto-type-guard-gate.test.js",
     "test:caixa-periodo": "node tests/caixa-periodo-gate.test.js"
   },
   "dependencies": {
