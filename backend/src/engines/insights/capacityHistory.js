@@ -9,9 +9,15 @@ const { idsAgendaDoRecibo } = require('./eventosProducao');
 const { addDays, isClosedCommand } = require('./retention');
 
 const DIA = 1440;
+const DATA_ISO = /^(\d{4})-(\d{2})-(\d{2})$/;
 const HORA_VALIDA = /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d(?:\.\d+)?)?$/;
 const chave = (data, id) => `${data}|${id}`;
 const diaSemana = data => new Date(`${data}T00:00:00Z`).getUTCDay();
+const dataCivilValida = v => {
+  if (typeof v !== 'string' || !DATA_ISO.test(v)) return false;
+  const ms = Date.parse(`${v}T00:00:00Z`);
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === v;
+};
 const minutos = intervalos => (intervalos || []).reduce((total, i) => total + i.end - i.start, 0);
 const temUnidade = r => typeof r?.unidade_id === 'string' && r.unidade_id.trim().length > 0;
 const razao = (num, den) => (den > 0 && num !== null ? num / den : null);
@@ -171,7 +177,7 @@ function prepararEscopoUnidade(entrada, de, ate, unidadeId) {
   };
 }
 
-function novoAcumulador(chaves) {
+function novoAcumulador(chaves, opcoes = {}) {
   return {
     ...chaves,
     J: 0, B: 0, D: 0, G: 0, F: 0, R: 0, A: 0, U: 0, S: 0,
@@ -180,7 +186,10 @@ function novoAcumulador(chaves) {
     reservavelDisponivel: true,
     escalaEstimada: false,
     ausenciaHora: false,
-    dadosIncompletos: false
+    dadosIncompletos: false,
+    contemDataFutura: false,
+    semProvaEscalaNaFaixa: false,
+    diasComDadosSet: opcoes.rastrearDiasDistintos ? new Set() : null
   };
 }
 
@@ -204,20 +213,41 @@ function acumular(acc, item) {
   if (item.escalaEstimada) acc.escalaEstimada = true;
   if (item.ausenciaHora) acc.ausenciaHora = true;
   if (item.dadosIncompletos) acc.dadosIncompletos = true;
+  if (item.dataFutura) acc.contemDataFutura = true;
+  if (item.semProvaEscalaNaFaixa) acc.semProvaEscalaNaFaixa = true;
+  if (acc.diasComDadosSet && item.dataComprovada) acc.diasComDadosSet.add(item.dataComprovada);
 }
 
-function finalizarAcumulador(acc, ausenciaUnidade) {
-  const { reservavelDisponivel, escalaEstimada, ausenciaHora, dadosIncompletos, ...base } = acc;
+function finalizarAcumulador(acc, ausenciaUnidade, opcoes = {}) {
+  const {
+    reservavelDisponivel, escalaEstimada, ausenciaHora, dadosIncompletos,
+    contemDataFutura, semProvaEscalaNaFaixa, diasComDadosSet, ...base
+  } = acc;
+  const lacunaNoDow = Boolean(opcoes.dowComLacunaExecucao && opcoes.dowComLacunaExecucao.has(base.diaSemana));
+  const coberturaIncompleta = escalaEstimada || ausenciaHora || ausenciaUnidade || dadosIncompletos
+    || !reservavelDisponivel || lacunaNoDow || semProvaEscalaNaFaixa;
+  const diagnostico = {
+    coberturaIncompleta,
+    escalaEstimada,
+    ausenciaHora,
+    ausenciaUnidade,
+    reservavelDisponivel
+  };
+  if (!diasComDadosSet) {
+    return {
+      ...base,
+      razoes: calcularRazoes(base),
+      diagnostico
+    };
+  }
+  const comprovavel = !coberturaIncompleta && !contemDataFutura && Boolean(opcoes.hojeValido) && !opcoes.unidadeId;
+  const diasComDados = comprovavel ? [...diasComDadosSet].sort() : null;
+  diagnostico.diasDistintosComprovados = comprovavel && diasComDados.length > 0;
   return {
     ...base,
+    diasComDados,
     razoes: calcularRazoes(base),
-    diagnostico: {
-      coberturaIncompleta: escalaEstimada || ausenciaHora || ausenciaUnidade || dadosIncompletos || !reservavelDisponivel,
-      escalaEstimada,
-      ausenciaHora,
-      ausenciaUnidade,
-      reservavelDisponivel
-    }
+    diagnostico
   };
 }
 
@@ -290,10 +320,13 @@ function diagnosticarCapacidadeHistorica(entrada = {}, de, ate, opcoes = {}) {
   const gradePorChave = new Map(grade.map(g => [chave(g.data, g.profissionalId), g]));
   const incompletosPorChave = contarAgendamentosIncompletos(escopo.entradaEscopo.agendamentos, de, ate);
 
+  const hojeValido = dataCivilValida(opcoes.hoje) ? opcoes.hoje : null;
+  const minutoAtualValido = Number.isFinite(opcoes.minutoAtual) ? opcoes.minutoAtual : null;
   const porProfissionalDia = [];
   const porDiaSemanaMapa = new Map();
   const porFaixaHoraMapa = new Map();
   const porDiaSemanaFaixaMapa = new Map();
+  const dowComLacunaExecucao = new Set();
   const totaisAcc = novoAcumulador({});
 
   let totalAgendamentosSemHorario = 0;
@@ -333,6 +366,7 @@ function diagnosticarCapacidadeHistorica(entrada = {}, de, ate, opcoes = {}) {
     const R = reservavelPermitido ? (gTotais ? gTotais.minutosLivres : 0) : null;
 
     const dow = diaSemana(r.data);
+    if (ausenciaHora || dadosIncompletos) dowComLacunaExecucao.add(dow);
     const escalaNaoComprovada = r.fonteEscala !== 'reconstruida';
     const escalaEstimadaLinha = (J > 0 || D > 0) && escalaNaoComprovada;
     const coberturaIncompletaLinha = escalaEstimadaLinha || ausenciaHora || escopo.ausenciaUnidade
@@ -375,12 +409,29 @@ function diagnosticarCapacidadeHistorica(entrada = {}, de, ate, opcoes = {}) {
       const uH = minutos(intersecao(executados, [faixa]));
       const sH = aH - uH;
 
+      const dataFutura = !hojeValido
+        || r.data > hojeValido
+        || (r.data === hojeValido && (minutoAtualValido === null || faixa.end > minutoAtualValido));
+      const semProvaEscalaNaFaixa = (jH > 0 || dH > 0 || aH > 0 || gH > 0) && escalaNaoComprovada;
+      const dataComprovada = dH > 0
+        && !semProvaEscalaNaFaixa
+        && !ausenciaHora
+        && !dadosIncompletos
+        && !escopo.ausenciaUnidade
+        && reservavelPermitido
+        && !dataFutura
+        && !unidadeId
+        ? r.data
+        : null;
       const itemHora = {
         J: jH, B: bH, D: dH, G: gH, F: fH, R: rH, A: aH, U: uH, S: sH,
         minutosSemHorario: 0,
         escalaEstimada: (jH > 0 || dH > 0) && escalaNaoComprovada,
         ausenciaHora,
-        dadosIncompletos
+        dadosIncompletos,
+        dataFutura,
+        semProvaEscalaNaFaixa,
+        dataComprovada
       };
       if (!porFaixaHoraMapa.has(h)) {
         porFaixaHoraMapa.set(h, novoAcumulador({
@@ -396,7 +447,7 @@ function diagnosticarCapacidadeHistorica(entrada = {}, de, ate, opcoes = {}) {
           diaSemana: dow,
           hora: h,
           faixa: `${String(h).padStart(2, '0')}:00-${String(h + 1).padStart(2, '0')}:00`
-        }));
+        }, { rastrearDiasDistintos: true }));
       }
       acumular(porDiaSemanaFaixaMapa.get(chaveDowHora), itemHora);
     }
@@ -428,7 +479,7 @@ function diagnosticarCapacidadeHistorica(entrada = {}, de, ate, opcoes = {}) {
       .map(acc => finalizarAcumulador(acc, escopo.ausenciaUnidade)),
     porDiaSemanaFaixaHora: [...porDiaSemanaFaixaMapa.values()]
       .sort((a, b) => a.diaSemana - b.diaSemana || a.hora - b.hora)
-      .map(acc => finalizarAcumulador(acc, escopo.ausenciaUnidade)),
+      .map(acc => finalizarAcumulador(acc, escopo.ausenciaUnidade, { unidadeId, hojeValido, dowComLacunaExecucao })),
     totais: finalizarAcumulador(totaisAcc, escopo.ausenciaUnidade),
     diagnostico: {
       escopoUnidade: unidadeId,

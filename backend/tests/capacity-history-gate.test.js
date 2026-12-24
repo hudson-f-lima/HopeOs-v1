@@ -425,3 +425,252 @@ test('revisão: consistência em D=0 (J=0 vs J>0 bloqueado), datas inválidas/in
   assert.equal(semDur.diagnostico.contadores.agendamentosSemDuracao, 1);
 });
 
+test('HOPE-CAPACITY-COVERAGE-01: 4 profs no mesmo dia conta 1; 4 datas semanais conta 4; dia fechado/bloqueado excluído', () => {
+  const TER_W1 = '2026-11-03';
+  const TER_W2 = '2026-11-10';
+  const TER_W3 = '2026-11-17';
+  const TER_W4 = '2026-11-24';
+  const HOJE_REF = '2026-11-25';
+
+  // 4 profissionais na MESMA terça (2026-11-17) às 09h -> observacoes=4, diasComDados=[TER_W3] (1 dia!).
+  const profs4 = ['p1', 'p2', 'p3', 'p4'];
+  const semanal4 = [regra(null, 2, '09:00', '10:00'), ...profs4.map(id => regra(id, 2, '09:00', '10:00'))];
+  const hist4 = criarEscalaHistorica({
+    semanal: semanal4, fuso: FUSO, empresaId: EMP,
+    eventos: profs4.map((id, i) => ({ id: `e${i}`, acao: 'excecao_criar', profissional_id: id, created_at: '2026-11-01T12:00:00Z', antes: [], depois: [] }))
+  });
+  const rMesmoDia = diagnosticarCapacidadeHistorica({
+    profissionais: profs4.map(id => prof(id)),
+    empresa: { id: EMP, slot_padrao: 30, buffer_min: 0, disponibilidade: { semanal: semanal4, excecoes: [], historico: hist4 } },
+    agendamentos: [], comandos: [], comandoItens: []
+  }, TER_W3, TER_W3, { hoje: HOJE_REF });
+  const fMesmoDia = rMesmoDia.porDiaSemanaFaixaHora.find(f => f.diaSemana === 2 && f.hora === 9);
+  assert.equal(fMesmoDia.observacoes, 4);
+  assert.deepEqual(fMesmoDia.diasComDados, [TER_W3]);
+  assert.equal(fMesmoDia.diagnostico.diasDistintosComprovados, true);
+
+  // 1 profissional em 4 terças distintas (03, 10, 17, 24) com 10h bloqueada integralmente na 1ª terça -> 09h=4 dias, 10h=3 dias; 11h bloqueada todas=0 dias.
+  const semanal1 = [regra(null, 2, '09:00', '12:00'), regra('p1', 2, '09:00', '12:00')];
+  const excecoes1 = [
+    exc('p1', 'bloqueio', TER_W1, '10:00', '11:00'),
+    exc('p1', 'bloqueio', TER_W1, '11:00', '12:00'),
+    exc('p1', 'bloqueio', TER_W2, '11:00', '12:00'),
+    exc('p1', 'bloqueio', TER_W3, '11:00', '12:00'),
+    exc('p1', 'bloqueio', TER_W4, '11:00', '12:00')
+  ];
+  const hist1 = criarEscalaHistorica({
+    semanal: semanal1, fuso: FUSO, empresaId: EMP,
+    eventos: [{ id: 'e0', acao: 'excecao_criar', profissional_id: 'p1', created_at: '2026-11-01T12:00:00Z', antes: [], depois: [] }]
+  });
+  const r4Semanas = diagnosticarCapacidadeHistorica({
+    profissionais: [prof('p1')],
+    empresa: { id: EMP, slot_padrao: 30, buffer_min: 0, disponibilidade: { semanal: semanal1, excecoes: excecoes1, historico: hist1 } },
+    agendamentos: [], comandos: [], comandoItens: []
+  }, TER_W1, TER_W4, { hoje: HOJE_REF });
+
+  const f9 = r4Semanas.porDiaSemanaFaixaHora.find(f => f.diaSemana === 2 && f.hora === 9);
+  const f10 = r4Semanas.porDiaSemanaFaixaHora.find(f => f.diaSemana === 2 && f.hora === 10);
+  const f11 = r4Semanas.porDiaSemanaFaixaHora.find(f => f.diaSemana === 2 && f.hora === 11);
+  assert.deepEqual(f9.diasComDados, [TER_W1, TER_W2, TER_W3, TER_W4]);
+  assert.equal(f9.diagnostico.diasDistintosComprovados, true);
+  assert.deepEqual(f10.diasComDados, [TER_W2, TER_W3, TER_W4]);
+  assert.equal(f10.diagnostico.diasDistintosComprovados, true);
+  assert.deepEqual(f11.diasComDados, []);
+  assert.equal(f11.diagnostico.diasDistintosComprovados, false);
+  // Domingo fechado não entra em porDiaSemanaFaixaHora.
+  assert.equal(r4Semanas.porDiaSemanaFaixaHora.some(f => f.diaSemana === 0), false);
+});
+
+test('HOPE-CAPACITY-COVERAGE-01: meia-noite/fuso, lacunas, escala estimada, hora/duração/unidade ausentes, futuro e unidade real sem prova', () => {
+  const HOJE_REF = '2026-11-25';
+  const semanalMN = [
+    regra(null, 1, '23:00', '24:00'), regra('p1', 1, '23:00', '24:00'),
+    regra(null, 2, '00:00', '01:00'), regra('p1', 2, '00:00', '01:00')
+  ];
+  const histMN = criarEscalaHistorica({
+    semanal: semanalMN, fuso: FUSO, empresaId: EMP,
+    eventos: [{ id: 'e0', acao: 'excecao_criar', profissional_id: 'p1', created_at: '2026-11-01T12:00:00Z', antes: [], depois: [] }]
+  });
+  const rMN = diagnosticarCapacidadeHistorica({
+    profissionais: [prof('p1')],
+    empresa: { id: EMP, slot_padrao: 30, buffer_min: 0, disponibilidade: { semanal: semanalMN, excecoes: [], historico: histMN } },
+    agendamentos: [ag('mn1', SEG2, '23:30', 60, 'concluido')],
+    comandos: [], comandoItens: []
+  }, SEG2, TER2, { hoje: HOJE_REF });
+  const f23 = rMN.porDiaSemanaFaixaHora.find(f => f.diaSemana === 1 && f.hora === 23);
+  const f00 = rMN.porDiaSemanaFaixaHora.find(f => f.diaSemana === 2 && f.hora === 0);
+  assert.deepEqual(f23.diasComDados, [SEG2]);
+  assert.equal(f23.diagnostico.diasDistintosComprovados, true);
+  assert.deepEqual(f00.diasComDados, [TER2]);
+  assert.equal(f00.diagnostico.diasDistintosComprovados, true);
+
+  // Virada de meia-noite para dia fechado (TER2 00h sem expediente -> D=0): TER2 não conta como dia com capacidade comprovada.
+  const semanalSoSeg = [regra(null, 1, '23:00', '24:00'), regra('p1', 1, '23:00', '24:00')];
+  const histSoSeg = criarEscalaHistorica({
+    semanal: semanalSoSeg, fuso: FUSO, empresaId: EMP,
+    eventos: [{ id: 'e0', acao: 'excecao_criar', profissional_id: 'p1', created_at: '2026-11-01T12:00:00Z', antes: [], depois: [] }]
+  });
+  const rMNFechado = diagnosticarCapacidadeHistorica({
+    profissionais: [prof('p1')],
+    empresa: { id: EMP, slot_padrao: 30, buffer_min: 0, disponibilidade: { semanal: semanalSoSeg, excecoes: [], historico: histSoSeg } },
+    agendamentos: [ag('mn2', SEG2, '23:30', 60, 'concluido')],
+    comandos: [], comandoItens: []
+  }, SEG2, TER2, { hoje: HOJE_REF });
+  const f00Fechado = rMNFechado.porDiaSemanaFaixaHora.find(f => f.diaSemana === 2 && f.hora === 0);
+  assert.equal(f00Fechado.D, 0);
+  assert.deepEqual(f00Fechado.diasComDados, []);
+  assert.equal(f00Fechado.diagnostico.diasDistintosComprovados, false);
+
+  // Cenários que DEVEM falhar fechado (diasComDados === null && diasDistintosComprovados === false):
+  const semanalBase = [regra(null, 1, '09:00', '10:00'), regra('p1', 1, '09:00', '10:00')];
+  const histBase = criarEscalaHistorica({
+    semanal: semanalBase, fuso: FUSO, empresaId: EMP,
+    eventos: [{ id: 'e0', acao: 'excecao_criar', profissional_id: 'p1', created_at: '2026-11-01T12:00:00Z', antes: [], depois: [] }]
+  });
+  const baseLimpa = {
+    profissionais: [prof('p1')],
+    empresa: { id: EMP, slot_padrao: 30, buffer_min: 0, disponibilidade: { semanal: semanalBase, excecoes: [], historico: histBase } },
+    agendamentos: [], comandos: [], comandoItens: []
+  };
+  const cenariosSemProva = [
+    ['escala estimada', { ...baseLimpa, empresa: { ...baseLimpa.empresa, disponibilidade: { semanal: semanalBase, excecoes: [] } } }, SEG2, SEG2, { hoje: HOJE_REF }],
+    ['ausenciaHora', { ...baseLimpa, agendamentos: [ag('sh', SEG2, null, 30, 'concluido')] }, SEG2, SEG2, { hoje: HOJE_REF }],
+    ['ausenciaDuracao', { ...baseLimpa, agendamentos: [ag('sd', SEG2, '09:00', null, 'confirmado')] }, SEG2, SEG2, { hoje: HOJE_REF }],
+    ['ausenciaUnidade', { ...baseLimpa, agendamentos: [ag('su', SEG2, '09:00', 30, 'concluido', { unidade_id: null })] }, SEG2, SEG2, { hoje: HOJE_REF }],
+    ['data futura', baseLimpa, SEG2, '2026-11-30', { hoje: HOJE_REF }],
+    ['hoje omitido', baseLimpa, SEG2, SEG2, {}],
+    ['hoje invalido', baseLimpa, SEG2, SEG2, { hoje: '2026-02-30' }],
+    ['hoje sem minutoAtual', baseLimpa, SEG2, SEG2, { hoje: SEG2 }],
+    ['recorte unidade', baseLimpa, SEG2, SEG2, { unidadeId: UNI1, hoje: HOJE_REF }],
+    ['reservavelDisponivel false (prof inativo em hoje)', {
+      ...baseLimpa,
+      profissionais: [prof('p1', { ativo: false })],
+      agendamentos: [ag('in1', SEG2, '09:00', 30, 'concluido')]
+    }, SEG2, SEG2, { hoje: SEG2, minutoAtual: 1440 }]
+  ];
+  for (const [nome, ent, deC, ateC, opts] of cenariosSemProva) {
+    const out = diagnosticarCapacidadeHistorica(ent, deC, ateC, opts);
+    const faixa = out.porDiaSemanaFaixaHora.find(f => f.diaSemana === 1 && f.hora === 9);
+    assert.ok(faixa, nome);
+    assert.equal(faixa.diasComDados, null, nome);
+    assert.equal(faixa.diagnostico.diasDistintosComprovados, false, nome);
+  }
+
+  // Hoje em curso com minutoAtual=600 (10:00): 09h (end=600<=600) é passada e comprovada; 10h e 11h são futuras -> null/false.
+  const semanal3h = [regra(null, 1, '09:00', '12:00'), regra('p1', 1, '09:00', '12:00')];
+  const hist3h = criarEscalaHistorica({
+    semanal: semanal3h, fuso: FUSO, empresaId: EMP,
+    eventos: [{ id: 'e0', acao: 'excecao_criar', profissional_id: 'p1', created_at: '2026-11-01T12:00:00Z', antes: [], depois: [] }]
+  });
+  const rHojeCurso = diagnosticarCapacidadeHistorica({
+    profissionais: [prof('p1')],
+    empresa: { id: EMP, slot_padrao: 30, buffer_min: 0, disponibilidade: { semanal: semanal3h, excecoes: [], historico: hist3h } },
+    agendamentos: [], comandos: [], comandoItens: []
+  }, SEG2, SEG2, { hoje: SEG2, minutoAtual: 600 });
+  const fh9 = rHojeCurso.porDiaSemanaFaixaHora.find(f => f.diaSemana === 1 && f.hora === 9);
+  const fh10 = rHojeCurso.porDiaSemanaFaixaHora.find(f => f.diaSemana === 1 && f.hora === 10);
+  const fh11 = rHojeCurso.porDiaSemanaFaixaHora.find(f => f.diaSemana === 1 && f.hora === 11);
+  assert.deepEqual(fh9.diasComDados, [SEG2]);
+  assert.equal(fh9.diagnostico.diasDistintosComprovados, true);
+  assert.equal(fh10.diasComDados, null);
+  assert.equal(fh10.diagnostico.diasDistintosComprovados, false);
+  assert.equal(fh11.diasComDados, null);
+  assert.equal(fh11.diagnostico.diasDistintosComprovados, false);
+
+  // Lacunas em outro profissional (p2 de folga ou em outra hora) ou pendência sem profissional (profissional_id=null) invalidam 09h de p1 no mesmo dia.
+  const semanalP1P2 = [
+    regra(null, 1, '09:00', '15:00'),
+    regra('p1', 1, '09:00', '10:00'),
+    regra('p2', 1, '14:00', '15:00')
+  ];
+  const histP1P2 = criarEscalaHistorica({
+    semanal: semanalP1P2, fuso: FUSO, empresaId: EMP,
+    eventos: [
+      { id: 'ep1', acao: 'excecao_criar', profissional_id: 'p1', created_at: '2026-11-01T12:00:00Z', antes: [], depois: [] },
+      { id: 'ep2', acao: 'excecao_criar', profissional_id: 'p2', created_at: '2026-11-01T12:00:00Z', antes: [], depois: [] }
+    ]
+  });
+  const baseP1P2 = {
+    profissionais: [prof('p1'), prof('p2')],
+    empresa: { id: EMP, slot_padrao: 30, buffer_min: 0, disponibilidade: { semanal: semanalP1P2, excecoes: [], historico: histP1P2 } },
+    agendamentos: [], comandos: [], comandoItens: []
+  };
+  const lacunasCruzadas = [
+    ['p2 outra faixa com agendamento sem duracao', { ...baseP1P2, agendamentos: [ag('p2sd', SEG2, '09:00', null, 'confirmado', { profissional_id: 'p2' })] }],
+    ['p2 de folga com ausenciaHora', {
+      ...baseP1P2,
+      empresa: { ...baseP1P2.empresa, disponibilidade: { semanal: semanalBase, excecoes: [], historico: histBase } },
+      agendamentos: [ag('p2sh', SEG2, null, 30, 'concluido', { profissional_id: 'p2' })]
+    }],
+    ['comanda fechada sem duracao e profissional_id null', {
+      ...baseP1P2,
+      comandos: [{ id: 'cmd1', empresa_id: EMP, unidade_id: UNI1, data: SEG2, status: 'fechado' }],
+      comandoItens: [{ id: 'it1', comando_id: 'cmd1', tipo: 'servico', profissional_id: null, servico_id: 's1', duracao_min: null, quantidade: 1 }]
+    }]
+  ];
+  for (const [nome, ent] of lacunasCruzadas) {
+    const out = diagnosticarCapacidadeHistorica(ent, SEG2, SEG2, { hoje: HOJE_REF });
+    const f9c = out.porDiaSemanaFaixaHora.find(f => f.diaSemana === 1 && f.hora === 9);
+    assert.equal(f9c.diasComDados, null, nome);
+    assert.equal(f9c.diagnostico.diasDistintosComprovados, false, nome);
+    assert.equal(f9c.diagnostico.coberturaIncompleta, true, nome);
+  }
+
+  // Atividade (A_h>0) sob escala estimada com J_h=0, D_h=0 em SEG1 + SEG2 reconstruída => faixa (dow=1, h=9) falha fechado.
+  const regH = (d, ini, fim) => ({ diaSemana: d, inicio: ini, fim, aCadaSemanas: 1, semanaAncora: null });
+  const histMisto = criarEscalaHistorica({
+    semanal: semanalBase, fuso: FUSO, empresaId: EMP,
+    eventos: [{ id: 'em1', acao: 'semanal_definir', profissional_id: 'p1', created_at: '2026-11-20T12:00:00Z', antes: [regH(1, '14:00', '15:00')] }]
+  });
+  const rAtivEstimada = diagnosticarCapacidadeHistorica({
+    profissionais: [prof('p1')],
+    empresa: { id: EMP, slot_padrao: 30, buffer_min: 0, disponibilidade: { semanal: semanalBase, excecoes: [], historico: histMisto } },
+    agendamentos: [ag('ae1', SEG1, '09:00', 60, 'concluido')],
+    comandos: [], comandoItens: []
+  }, SEG1, SEG2, { hoje: HOJE_REF });
+  const f9Est = rAtivEstimada.porDiaSemanaFaixaHora.find(f => f.diaSemana === 1 && f.hora === 9);
+  assert.equal(f9Est.diasComDados, null);
+  assert.equal(f9Est.diagnostico.diasDistintosComprovados, false);
+  assert.equal(f9Est.diagnostico.coberturaIncompleta, true);
+});
+
+test('HOPE-CAPACITY-COVERAGE-01: paridade DTO anterior (sem PII/taxas/campos extras fora de porDiaSemanaFaixaHora) e benchmark leve 6 meses', () => {
+  const profs = Array.from({ length: 10 }, (_, i) => prof(`p${i + 1}`));
+  const semanal = [
+    ...[1, 2, 3, 4, 5].map(d => regra(null, d, '09:00', '18:00')),
+    ...profs.flatMap(p => [1, 2, 3, 4, 5].map(d => regra(p.id, d, '09:00', '18:00')))
+  ];
+  const hist = criarEscalaHistorica({
+    semanal, fuso: FUSO, empresaId: EMP,
+    eventos: profs.map((p, i) => ({ id: `ev${i}`, acao: 'excecao_criar', profissional_id: p.id, created_at: '2026-01-01T12:00:00Z', antes: [], depois: [] }))
+  });
+  const entradaBench = {
+    profissionais: profs,
+    empresa: { id: EMP, slot_padrao: 30, buffer_min: 0, disponibilidade: { semanal, excecoes: [], historico: hist } },
+    agendamentos: [], comandos: [], comandoItens: []
+  };
+
+  const t0 = performance.now();
+  const r = diagnosticarCapacidadeHistorica(entradaBench, '2026-05-01', '2026-10-31', { hoje: '2026-11-01' });
+  const elapsedMs = performance.now() - t0;
+  assert.ok(elapsedMs < 3000, `benchmark 6m x 10 profs levou ${Math.round(elapsedMs)}ms`);
+
+  // Paridade DTO: diasComDados e diasDistintosComprovados existem APENAS em porDiaSemanaFaixaHora.
+  assert.equal('diasComDados' in r.totais, false);
+  assert.equal('diasDistintosComprovados' in r.totais.diagnostico, false);
+  assert.equal('diasComDados' in r.porDiaSemana[0], false);
+  assert.equal('diasComDados' in r.porFaixaHora[0], false);
+  assert.equal('diasComDados' in r.porProfissionalDia[0], false);
+
+  const fSeg9 = r.porDiaSemanaFaixaHora.find(f => f.diaSemana === 1 && f.hora === 9);
+  assert.equal(fSeg9.diagnostico.diasDistintosComprovados, true);
+  assert.equal(fSeg9.diasComDados.length, 26); // 26 segundas entre 2026-05-01 e 2026-10-31
+  assert.equal(fSeg9.observacoes, 260); // 10 profs x 26 segundas
+  assert.equal(new Set(fSeg9.diasComDados).size, fSeg9.diasComDados.length);
+  // Sem PII nem taxas/financeiro na faixa.
+  const chavesFaixa = Object.keys(fSeg9);
+  for (const proibido of ['nome', 'email', 'telefone', 'cpf', 'taxa', 'preco', 'cashback', 'comissao']) {
+    assert.equal(chavesFaixa.includes(proibido), false);
+  }
+});
+
