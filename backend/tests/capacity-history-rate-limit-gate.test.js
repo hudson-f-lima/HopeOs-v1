@@ -17,6 +17,7 @@ const { installMemoryBackend } = require('../src/dev/memoryBackend');
 const { createMemoryIdentityStore, setIdentityStore } = require('../src/auth/identityStore');
 const { setAuthProvider } = require('../src/auth/provider');
 const { generateCredential } = require('../src/auth/credentials');
+const { InsightsService } = require('../src/services/InsightsService');
 
 const A = randomUUID(), B = randomUUID(), UA = randomUUID(), UA2 = randomUUID(), UB = randomUUID();
 const usuarios = Object.fromEntries(['limite', 'colega', 'janela', 'rbac', 'escopo', 'recepcao'].map(n => [n, randomUUID()]));
@@ -100,12 +101,25 @@ test('a janela expira em 60 s', async t => {
   assert.equal((await pedir(jwt('janela'))).status, 200);
 });
 
-test('sem sessão é 401 e sem painel:financeiro é 403, sem chegar ao limitador', async () => {
+test('sem sessão é 401 antes do limitador', async () => {
   const semSessao = await pedir(null);
   assert.equal(semSessao.status, 401);
   assert.equal(semSessao.headers.get('ratelimit'), null);
-  assert.deepEqual(await gastar(31, jwt('recepcao')), todos(31, 403));
-  assert.equal((await pedir(jwt('recepcao'))).headers.get('ratelimit'), null);
+});
+
+test('sem painel:financeiro: 30 respostas 403, a 31ª é 429 e o diagnóstico nunca executa', async t => {
+  const diagnostico = t.mock.method(InsightsService.prototype, 'loadCapacityHistory');
+  const primeira = await pedir(jwt('recepcao'));
+  assert.equal(primeira.status, 403);
+  assert.match(primeira.headers.get('ratelimit'), /r=29;/);
+  assert.deepEqual(await gastar(29, jwt('recepcao')), todos(29, 403));
+  const excesso = await pedir(jwt('recepcao'));
+  assert.equal(excesso.status, 429);
+  assert.ok(Number(excesso.headers.get('retry-after')) > 0);
+  assert.equal(diagnostico.mock.callCount(), 0);
+  // A cota gasta é a do próprio ator: quem tem permissão segue.
+  assert.equal((await pedir(jwt('rbac'))).status, 200);
+  assert.equal(diagnostico.mock.callCount(), 1);
 });
 
 test('unidade de outra empresa continua recusada', async () => {

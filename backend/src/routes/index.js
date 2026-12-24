@@ -1779,7 +1779,7 @@ router.get('/insights/occupancy', authorize('painel:operacional'), async (req, r
   } catch (err) { next(err); }
 });
 
-router.get('/insights/capacity-history', authorize('painel:financeiro'), exigirAtorCapacidadeHistorica, rateLimitCapacityHistory, handleCapacityHistory);
+router.get('/insights/capacity-history', exigirAtorCapacidadeHistorica, rateLimitCapacityHistory, authorize('painel:financeiro'), handleCapacityHistory);
 
 router.get('/insights/margin', authorize('painel:financeiro'), async (req, res, next) => {
   try {

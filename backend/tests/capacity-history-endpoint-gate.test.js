@@ -305,10 +305,10 @@ test('integração verificada: unidade inexistente para principal de integraçã
   );
 });
 
-test('fiação da rota GET /insights/capacity-history em routes/index.js (authorize + ator + rate-limit) e loadCapacityHistory em InsightsService.js', () => {
+test('fiação da rota GET /insights/capacity-history em routes/index.js (ator + rate-limit + authorize) e loadCapacityHistory em InsightsService.js', () => {
   const routesSrc = readFileSync(resolve(__dirname, '../src/routes/index.js'), 'utf8');
   const serviceSrc = readFileSync(resolve(__dirname, '../src/services/InsightsService.js'), 'utf8');
-  assert.match(routesSrc, /router\.get\('\/insights\/capacity-history',\s*authorize\('painel:financeiro'\),\s*exigirAtorCapacidadeHistorica,\s*rateLimitCapacityHistory,\s*handleCapacityHistory\)/);
+  assert.match(routesSrc, /router\.get\('\/insights\/capacity-history',\s*exigirAtorCapacidadeHistorica,\s*rateLimitCapacityHistory,\s*authorize\('painel:financeiro'\),\s*handleCapacityHistory\)/);
   assert.match(serviceSrc, /async loadCapacityHistory\(dataFrom,\s*dataTo,\s*opcoes = \{\}\)/);
   assert.match(serviceSrc, /executarDiagnosticoCapacidadeHistorica\(this\.repo,\s*dataFrom,\s*dataTo,\s*opcoes\)/);
 });
