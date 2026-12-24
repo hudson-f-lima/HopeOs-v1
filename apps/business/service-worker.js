@@ -1,5 +1,5 @@
 // HOPE OS PWA — cache do app shell só. Nunca cacheia /api/* (dados sempre do backend real).
-const CACHE_NAME = 'hope-os-shell-v1-160-agenda-escolha';
+const CACHE_NAME = 'hope-os-shell-v1-161-precache-reload';
 const SHELL_ASSETS = [
   './index.html',
   './manifest.json',
@@ -22,6 +22,7 @@ const SHELL_ASSETS = [
   './css/painel-periodo.css',
   './css/decisao-rendimento.css',
   './js/app.js',
+  './js/app.js?v=ts1783742622', // a URL exata que o index.html pede; os dois mudam juntos
   './js/api.js',
   './js/api-base.js',
   './js/runtime-config.js',
@@ -104,7 +105,8 @@ self.addEventListener('message', (event) => {
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(SHELL_ASSETS))
+      // 'reload': o cache HTTP do navegador (max-age da hospedagem) não pode encher a versão nova com arquivo velho.
+      .then((cache) => cache.addAll(SHELL_ASSETS.map((url) => new Request(new URL(url, self.registration.scope), { cache: 'reload' }))))
       .then(() => self.skipWaiting())
   );
 });
