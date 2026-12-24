@@ -11,6 +11,7 @@ const {
   simularCashbackInteligente
 } = require('../src/growth/CapacityCashbackSimulation');
 const { diagnosticarCapacidadeHistorica } = require('../src/engines/insights/capacityHistory');
+const { executarDiagnosticoCapacidadeHistorica } = require('../src/services/CapacityHistoryEndpoint');
 const { criarEscalaHistorica } = require('../src/engines/escalaHistorica');
 
 const UNI = 'uni-centro';
@@ -18,9 +19,14 @@ const HOJE = '2030-03-11';
 const TER = '2030-03-12'; // terça (diaSemana 2)
 const QUA = '2030-03-13'; // quarta (diaSemana 3)
 
+const DIAS_POR_DOW = {
+  2: ['2030-02-05', '2030-02-12', '2030-02-19', '2030-02-26'],
+  3: ['2030-02-06', '2030-02-13', '2030-02-20', '2030-02-27']
+};
+
 const regra = (extra = {}) => ({
-  rule_type: 'off_peak_cashback', is_active: true, cashback_type: 'fixed',
-  cashback_value_cents_or_bps: 1500, min_margin_floor_bps: 3000, ...extra
+  rule_type: 'off_peak_cashback', eligible_scope: 'off_peak_service', is_active: true,
+  cashback_type: 'fixed', cashback_value_cents_or_bps: 1500, min_margin_floor_bps: 3000, ...extra
 });
 const politica = (extra = {}) => ({
   regra: regra(),
@@ -29,7 +35,8 @@ const politica = (extra = {}) => ({
   orcamentoRemanescenteSimuladoCentavos: 500,
   validade: { de: HOJE, ate: '2030-03-31' },
   janelaMinimaDias: 28,
-  amostraMinima: 4,
+  amostraMinimaProfissionalDia: 4,
+  diasDistintosMinimos: 4,
   ...extra
 });
 const cenario = (extra = {}) => ({
@@ -48,16 +55,20 @@ const entrada = (extra = {}) => ({
 
 const faixa = (diaSemana, hora, D, F, R, extra = {}) => ({
   diaSemana, hora, D, F, R, observacoes: 6,
+  diasComDados: DIAS_POR_DOW[diaSemana] || ['2030-02-05', '2030-02-12', '2030-02-19', '2030-02-26'],
   diagnostico: {
     coberturaIncompleta: false, escalaEstimada: false, ausenciaHora: false,
-    ausenciaUnidade: false, reservavelDisponivel: R !== null
+    ausenciaUnidade: false, reservavelDisponivel: R !== null, diasDistintosComprovados: true
   },
   ...extra
 });
 const historico = (faixas, diagnostico = {}, periodo = { de: '2030-02-01', ate: '2030-03-10' }) => ({
   periodo,
   porDiaSemanaFaixaHora: faixas,
-  diagnostico: { escopoUnidade: UNI, unidadeInferida: false, ausenciaUnidade: false, ...diagnostico }
+  diagnostico: {
+    escopo: 'unidade', escopoUnidade: UNI, contratoUnidadeConfiavel: true,
+    unidadeInferida: false, ausenciaUnidade: false, ...diagnostico
+  }
 });
 const candidato = (id, data, hora, extra = {}) => ({ id, unidadeId: UNI, data, hora, elegivelAgenda: true, ...extra });
 const inteligente = (extra = {}) => entrada({
@@ -71,7 +82,7 @@ const congelar = valor => {
   return Object.freeze(valor);
 };
 
-test('essencial: limite = min(helper M11, cap, orçamento) e margem antes/depois', () => {
+test('essencial: M11 pós-pago preserva preço cheio/efetivo 10000 e separa cashback/custo benefício e margem', () => {
   const r = simularCashbackEssencial(congelar(entrada()));
   assert.equal(r.simulacao, true);
   assert.equal(r.auto_executavel, false);
@@ -87,7 +98,8 @@ test('essencial: limite = min(helper M11, cap, orçamento) e margem antes/depois
     capAtendimentoCentavos: 800, capPercentualCentavos: 10000, orcamentoSimuladoCentavos: 500
   });
   assert.deepEqual(r.recomendacao, {
-    cashbackCentavos: 500, precoCheioCentavos: 10000, precoEfetivoCentavos: 9500, comissaoCentavos: 5000,
+    cashbackCentavos: 500, custoBeneficioCentavos: 500,
+    precoCheioCentavos: 10000, precoEfetivoCentavos: 10000, comissaoCentavos: 5000,
     margemAntesCentavos: 4000, margemDepoisCentavos: 3500
   });
   assert.deepEqual(r.motivos, ['ELEGIVEL', 'LIMITE_ORCAMENTO']);
@@ -153,7 +165,7 @@ test('taxa de outra unidade é rejeitada', () => {
   );
 });
 
-test('política ausente, incompleta ou fora da validade não recomenda', () => {
+test('política ausente, incompleta (incl. eligible_scope) ou fora da validade não recomenda', () => {
   const sem = (extra, motivo) => {
     const r = simularCashbackEssencial(entrada(extra));
     assert.equal(r.recomendacao, null, motivo);
@@ -163,10 +175,44 @@ test('política ausente, incompleta ou fora da validade não recomenda', () => {
   for (const campo of ['capAtendimentoCentavos', 'capPrecoBps', 'orcamentoRemanescenteSimuladoCentavos', 'validade']) {
     sem({ politica: politica({ [campo]: null }) }, 'POLITICA_INCOMPLETA');
   }
+  sem({ politica: politica({ regra: regra({ eligible_scope: undefined }) }) }, 'POLITICA_INCOMPLETA');
+  sem({ politica: politica({ regra: regra({ eligible_scope: null }) }) }, 'POLITICA_INCOMPLETA');
   sem({ politica: politica({ regra: regra({ min_margin_floor_bps: undefined }) }) }, 'POLITICA_INCOMPLETA');
   sem({ politica: politica({ regra: regra({ cashback_value_cents_or_bps: null }) }) }, 'POLITICA_INCOMPLETA');
   sem({ politica: politica({ validade: { de: '2030-04-01', ate: '2030-04-30' } }) }, 'FORA_DA_VALIDADE');
   sem({ politica: politica({ validade: { de: '2030-02-01', ate: '2030-03-10' } }) }, 'FORA_DA_VALIDADE');
+});
+
+test('escopo da regra deve ser explícito e compatível com cenario.itemScope (fail closed)', () => {
+  // Policy retail_product_vip + item off_peak_service => bloqueado!
+  const divergente = simularCashbackEssencial(entrada({
+    politica: politica({ regra: regra({ eligible_scope: 'retail_product_vip' }) }),
+    cenario: cenario({ itemScope: 'off_peak_service' })
+  }));
+  assert.equal(divergente.recomendacao, null);
+  assert.deepEqual(divergente.motivos, ['ESCOPO_INCOMPATIVEL']);
+
+  // Policy retail_product_vip + item retail_product_vip (mesmo assinante) => elegível!
+  const compativel = simularCashbackEssencial(entrada({
+    politica: politica({ regra: regra({ eligible_scope: 'retail_product_vip' }) }),
+    cenario: cenario({ itemScope: 'retail_product_vip', isSubscriber: true })
+  }));
+  assert.equal(compativel.recomendacao.cashbackCentavos, 500);
+  assert.equal(compativel.recomendacao.precoEfetivoCentavos, 10000);
+
+  // Regra com escopo desconhecido fora do contrato M11 => fail closed.
+  const desconhecido = simularCashbackEssencial(entrada({
+    politica: politica({ regra: regra({ eligible_scope: 'todos' }) }),
+    cenario: cenario({ itemScope: 'off_peak_service' })
+  }));
+  assert.equal(desconhecido.recomendacao, null);
+  assert.deepEqual(desconhecido.motivos, ['ESCOPO_INCOMPATIVEL']);
+
+  // Regra com escopo malformado (vazio/espaço) => erro tipado.
+  assert.throws(
+    () => simularCashbackEssencial(entrada({ politica: politica({ regra: regra({ eligible_scope: '   ' }) }) })),
+    { code: 'SIMULACAO_ENTRADA_INVALIDA' }
+  );
 });
 
 test('política presente mas malformada rejeita', () => {
@@ -218,31 +264,70 @@ test('inteligente: ranqueia faixas ociosas por F/D, deduplica e preserva preço 
   assert.equal(r.simulacao, true);
   assert.equal(r.auto_executavel, false);
   assert.deepEqual(r.periodos.historico, { de: '2030-02-01', ate: '2030-03-10' });
-  assert.deepEqual(r.faixas.map(f => [f.posicao, f.diaSemana, f.hora, f.F, f.D, f.R]), [
-    [1, 3, 9, 45, 60, 30],
-    [2, 2, 10, 120, 240, 90],
-    [3, 2, 14, 60, 120, 60]
+  assert.deepEqual(r.faixas.map(f => [f.posicao, f.diaSemana, f.hora, f.F, f.D, f.R, f.diasDistintos]), [
+    [1, 3, 9, 45, 60, 30, 4],
+    [2, 2, 10, 120, 240, 90, 4],
+    [3, 2, 14, 60, 120, 60, 4]
   ]);
   assert.deepEqual(r.faixas[0].candidatos, [{ id: 'c-qua9', data: QUA, hora: 9 }]);
   const essencial = simularCashbackEssencial(entrada());
   assert.deepEqual(r.recomendacao, essencial.recomendacao);
   assert.equal(r.recomendacao.precoCheioCentavos, 10000);
+  assert.equal(r.recomendacao.precoEfetivoCentavos, 10000);
   assert.equal(r.recomendacao.comissaoCentavos, 5000);
   assert.deepEqual(r.motivos, ['ELEGIVEL', 'LIMITE_ORCAMENTO']);
   assert.deepEqual(r.descartados, []);
 });
 
-test('inteligente: R desconhecido, R zero, sem ociosidade, escala e amostra descartam a faixa', () => {
+test('inteligente: 4 profissionais num ÚNICO dia + 27 vazios e DTO #249 sem prova de dias distintos bloqueiam', () => {
+  // 4 profissionais no mesmo dia (observacoes=4, diasComDados=1) em janela de 28+ dias: NÃO passa!
+  const umDiaQuatroProfs = faixa(2, 10, 240, 180, 180, {
+    observacoes: 4,
+    diasComDados: ['2030-02-05']
+  });
+  const r1 = simularCashbackInteligente(inteligente({ historico: historico([umDiaQuatroProfs]) }));
+  assert.equal(r1.recomendacao, null);
+  assert.deepEqual(r1.faixas, []);
+  assert.deepEqual(r1.descartados, [{ ref: '2|10', motivo: 'DIAS_DISTINTOS_INSUFICIENTES' }]);
+
+  // DTO atual #249 não traz diasComDados nem diasDistintosComprovados => nunca inventar dias a partir de observacoes!
+  const dto249SemProva = faixa(2, 10, 240, 180, 180, {
+    observacoes: 12,
+    diasComDados: undefined,
+    diagnostico: {
+      coberturaIncompleta: false, escalaEstimada: false, ausenciaHora: false,
+      ausenciaUnidade: false, reservavelDisponivel: true
+    }
+  });
+  const r2 = simularCashbackInteligente(inteligente({ historico: historico([dto249SemProva]) }));
+  assert.equal(r2.recomendacao, null);
+  assert.deepEqual(r2.faixas, []);
+  assert.deepEqual(r2.descartados, [{ ref: '2|10', motivo: 'DIAS_DISTINTOS_INDISPONIVEIS' }]);
+
+  // Prova contraditória (data fora do período, diaSemana errado, ou diasDistintos > observacoes) => QUALIDADE_INDISPONIVEL.
+  const invalidas = [
+    faixa(2, 10, 240, 180, 180, { diasComDados: ['2030-01-29', '2030-02-05', '2030-02-12', '2030-02-19'] }), // fora periodo.de
+    faixa(2, 10, 240, 180, 180, { diasComDados: ['2030-02-06', '2030-02-13', '2030-02-20', '2030-02-27'] }), // quarta em faixa de terça
+    faixa(2, 10, 240, 180, 180, { observacoes: 3, diasComDados: ['2030-02-05', '2030-02-12', '2030-02-19', '2030-02-26'] }) // 4 dias > 3 obs
+  ];
+  for (const item of invalidas) {
+    const r = simularCashbackInteligente(inteligente({ historico: historico([item]) }));
+    assert.equal(r.recomendacao, null);
+    assert.deepEqual(r.descartados, [{ ref: '2|10', motivo: 'QUALIDADE_INDISPONIVEL' }]);
+  }
+});
+
+test('inteligente: R desconhecido, R zero, sem ociosidade, escala e amostra profissional-dia descartam a faixa', () => {
   const casos = [
     [faixa(2, 10, 240, 180, null), 'R_DESCONHECIDO'],
     [faixa(2, 10, 240, 180, 0), 'SEM_RESERVAVEL'],
     [faixa(2, 10, 240, 0, 0), 'SEM_OCIOSIDADE'],
     [faixa(2, 10, 0, 0, 0), 'SEM_OCIOSIDADE'],
-    [faixa(2, 10, 240, 180, 180, { observacoes: 3 }), 'AMOSTRA_INSUFICIENTE'],
+    [faixa(2, 10, 240, 180, 180, { observacoes: 3, diasComDados: ['2030-02-05', '2030-02-12', '2030-02-19'] }), 'AMOSTRA_INSUFICIENTE'],
     [faixa(2, 10, 240, 180, 180, {
       diagnostico: {
         coberturaIncompleta: true, escalaEstimada: true, ausenciaHora: false,
-        ausenciaUnidade: false, reservavelDisponivel: true
+        ausenciaUnidade: false, reservavelDisponivel: true, diasDistintosComprovados: true
       }
     }), 'ESCALA_NAO_COMPROVADA'],
     [faixa(2, 10, 240, 180, 180, { diagnostico: undefined }), 'QUALIDADE_INDISPONIVEL']
@@ -272,7 +357,7 @@ test('inteligente: candidato precisa ser futuro, da unidade, na validade e eleg�
   }
 });
 
-test('inteligente: política de amostra, janela e qualidade do histórico', () => {
+test('inteligente: política de amostra, janela e unidade estrita (incl. contraditórios)', () => {
   const motivos = extra => {
     const r = simularCashbackInteligente(inteligente(extra));
     assert.equal(r.recomendacao, null);
@@ -280,11 +365,22 @@ test('inteligente: política de amostra, janela e qualidade do histórico', () =
     return r.motivos;
   };
   assert.deepEqual(motivos({ politica: politica({ janelaMinimaDias: null }) }), ['POLITICA_INCOMPLETA']);
-  assert.deepEqual(motivos({ politica: politica({ amostraMinima: undefined }) }), ['POLITICA_INCOMPLETA']);
+  assert.deepEqual(motivos({ politica: politica({ amostraMinimaProfissionalDia: undefined }) }), ['POLITICA_INCOMPLETA']);
+  assert.deepEqual(motivos({ politica: politica({ diasDistintosMinimos: null }) }), ['POLITICA_INCOMPLETA']);
   assert.deepEqual(motivos({ politica: politica({ janelaMinimaDias: 39 }) }), ['JANELA_INSUFICIENTE']);
   assert.deepEqual(motivos({ historico: null }), ['QUALIDADE_INDISPONIVEL']);
-  for (const diag of [{ escopoUnidade: null }, { escopoUnidade: 'uni-sul' }, { unidadeInferida: true }, { ausenciaUnidade: true }]) {
-    assert.deepEqual(motivos({ historico: historico([faixa(2, 10, 240, 180, 180)], diag) }), ['UNIDADE_NAO_CONFIAVEL']);
+  for (const diag of [
+    { escopo: 'empresa' },
+    { escopo: undefined },
+    { contratoUnidadeConfiavel: false },
+    { contratoUnidadeConfiavel: null },
+    { contratoUnidadeConfiavel: undefined },
+    { contratoUnidadeConfiavel: true, ausenciaUnidade: true },
+    { contratoUnidadeConfiavel: true, unidadeInferida: true },
+    { escopoUnidade: null },
+    { escopoUnidade: 'uni-sul' }
+  ]) {
+    assert.deepEqual(motivos({ historico: historico([faixa(2, 10, 240, 180, 180)], diag) }), ['UNIDADE_NAO_CONFIAVEL'], JSON.stringify(diag));
   }
   assert.deepEqual(
     motivos({ historico: historico([faixa(2, 10, 240, 180, 180)], {}, { de: '2030-02-01', ate: HOJE }) }),
@@ -301,9 +397,11 @@ test('inteligente: entradas duplicadas divergentes rejeitam', () => {
   })), { code: 'SIMULACAO_ENTRADA_INVALIDA' });
 });
 
-// Contrato com o motor real (#246/#249): o recorte por unidade descarta a trilha de escala,
-// então o histórico por unidade sai "estimado" e a simulação não recomenda.
-test('saída real do diagnóstico por unidade não comprova escala: sem recomendação', () => {
+// Contrato real com motor (#246) e endpoint conservador (#249):
+// 1) Motor real por unidade descarta trilha -> UNIDADE_NAO_CONFIAVEL;
+// 2) Endpoint real #249 em escopo unidade retorna contratoUnidadeConfiavel=false -> UNIDADE_NAO_CONFIAVEL;
+// 3) Mesmo saída real #246 completa não possui prova de dias distintos por faixa -> DIAS_DISTINTOS_INDISPONIVEIS.
+test('saída real do diagnóstico (#246) e do endpoint conservador (#249): inteligente indisponível sem prova', async () => {
   const EMP = 'emp-sim';
   const semanal = [null, 'p1'].map(profissional_id => ({
     empresa_id: EMP, unidade_id: UNI, profissional_id, dia_semana: 2,
@@ -313,17 +411,52 @@ test('saída real do diagnóstico por unidade não comprova escala: sem recomend
     semanal, fuso: 'America/Sao_Paulo', empresaId: EMP,
     eventos: [{ id: 'e0', acao: 'excecao_criar', profissional_id: 'p1', created_at: '2030-01-01T12:00:00Z', antes: [], depois: [] }]
   });
-  const real = diagnosticarCapacidadeHistorica({
+  const real246 = diagnosticarCapacidadeHistorica({
     profissionais: [{ id: 'p1', nome: 'P1', ativo: true, escala_publicada_em: '2030-01-01T00:00:00Z' }],
     empresa: { id: EMP, slot_padrao: 30, buffer_min: 0, disponibilidade: { semanal, excecoes: [], historico: trilha } },
     agendamentos: [], comandos: [], comandoItens: []
   }, '2030-02-01', '2030-03-10', { unidadeId: UNI, hoje: HOJE });
-  assert.ok(real.porDiaSemanaFaixaHora.some(f => f.F > 0));
+  assert.ok(real246.porDiaSemanaFaixaHora.some(f => f.F > 0));
 
-  const r = simularCashbackInteligente(inteligente({ historico: real }));
-  assert.equal(r.recomendacao, null);
-  assert.equal(real.diagnostico.escalaEstimada, true);
-  assert.deepEqual(r.motivos, ['UNIDADE_NAO_CONFIAVEL']);
+  const r246 = simularCashbackInteligente(inteligente({ historico: real246 }));
+  assert.equal(r246.recomendacao, null);
+  assert.equal(real246.diagnostico.escalaEstimada, true);
+  assert.deepEqual(r246.motivos, ['UNIDADE_NAO_CONFIAVEL']);
+
+  // Endpoint real #249 conservador (repositório sintético em memória, zero I/O).
+  const repoSintetico = {
+    empresaId: EMP,
+    async list(tabela) {
+      if (tabela === 'profissionais') return [{ id: 'p1', nome: 'P1', ativo: true, escala_publicada_em: '2030-01-01T00:00:00Z' }];
+      return [];
+    },
+    async empresaComDisponibilidade() {
+      return { id: EMP, slot_padrao: 30, buffer_min: 0, disponibilidade: { semanal, excecoes: [] } };
+    }
+  };
+  const real249 = await executarDiagnosticoCapacidadeHistorica(repoSintetico, '2030-02-01', '2030-03-10', {
+    unidadeId: UNI, hoje: HOJE, verificarUnidadeNoBanco: false
+  });
+  assert.equal(real249.diagnostico.escopo, 'unidade');
+  assert.equal(real249.diagnostico.contratoUnidadeConfiavel, false);
+  const r249 = simularCashbackInteligente(inteligente({ historico: real249 }));
+  assert.equal(r249.recomendacao, null);
+  assert.deepEqual(r249.motivos, ['UNIDADE_NAO_CONFIAVEL']);
+
+  // Mesmo se um DTO #246 reconstruído tivesse contrato de unidade confiável, falta prova de dias distintos por faixa.
+  const realEmpresa = diagnosticarCapacidadeHistorica({
+    profissionais: [{ id: 'p1', nome: 'P1', ativo: true, escala_publicada_em: '2030-01-01T00:00:00Z' }],
+    empresa: { id: EMP, slot_padrao: 30, buffer_min: 0, disponibilidade: { semanal, excecoes: [], historico: trilha } },
+    agendamentos: [], comandos: [], comandoItens: []
+  }, '2030-02-01', '2030-03-10', { hoje: HOJE });
+  const rSemDias = simularCashbackInteligente(inteligente({
+    historico: {
+      ...realEmpresa,
+      diagnostico: { ...realEmpresa.diagnostico, escopo: 'unidade', escopoUnidade: UNI, contratoUnidadeConfiavel: true, ausenciaUnidade: false }
+    }
+  }));
+  assert.equal(rSemDias.recomendacao, null);
+  assert.ok(rSemDias.descartados.some(d => d.ref === '2|10' && d.motivo === 'DIAS_DISTINTOS_INDISPONIVEIS'));
 });
 
 test('módulo puro: depende só do helper M11, das datas do motor e do erro comum', () => {
