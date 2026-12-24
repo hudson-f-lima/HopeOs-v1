@@ -63,6 +63,47 @@ test('H05 /api/health continua igual e não consulta o banco', async () => {
   assert.strictEqual(r.status, 200); assert.strictEqual(r.data.ok, true); assert.strictEqual(n, 0);
 });
 
+
+test('H06 /api/health informa somente o SHA completo da publicação Render (sem autenticação)', async () => {
+  const anterior = process.env.RENDER_GIT_COMMIT;
+  try {
+    const sha = 'abcdef0123456789abcdef0123456789abcdef01';
+    process.env.RENDER_GIT_COMMIT = sha;
+    const r = await get('/api/health?commit_sha=forjado');
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(r.data.ok, true);
+    assert.strictEqual(r.data.app, 'HOPE OS V1 API');
+    assert.ok(Number.isFinite(Date.parse(r.data.time)));
+    assert.strictEqual(r.data.commit_sha, sha);
+    assert.deepStrictEqual(Object.keys(r.data).sort(), ['app', 'commit_sha', 'ok', 'time']);
+    process.env.RENDER_GIT_COMMIT = sha.toUpperCase();
+    assert.strictEqual((await get('/api/health')).data.commit_sha, sha);
+  } finally {
+    if (anterior === undefined) delete process.env.RENDER_GIT_COMMIT;
+    else process.env.RENDER_GIT_COMMIT = anterior;
+  }
+});
+
+test('H07 /api/health sem SHA ou com SHA inválido não afirma revisão nem vaza o valor', async () => {
+  const anterior = process.env.RENDER_GIT_COMMIT;
+  try {
+    for (const valor of [undefined, '', 'abcdef0', 'g'.repeat(40), 'a'.repeat(41), 'a'.repeat(40) + '\n', 'fixture-segredo']) {
+      if (valor === undefined) delete process.env.RENDER_GIT_COMMIT;
+      else process.env.RENDER_GIT_COMMIT = valor;
+      const r = await get('/api/health');
+      assert.strictEqual(r.status, 200);
+      assert.strictEqual(r.data.ok, true);
+      assert.strictEqual(r.data.commit_sha, null);
+      if (valor === 'fixture-segredo') assert.ok(!r.raw.includes(valor));
+    }
+    const banco = await get('/api/health/banco');
+    assert.ok(!Object.hasOwn(banco.data, 'commit_sha'));
+  } finally {
+    if (anterior === undefined) delete process.env.RENDER_GIT_COMMIT;
+    else process.env.RENDER_GIT_COMMIT = anterior;
+  }
+});
+
 (async () => {
   const origErr = console.error; console.error = () => {};
   const server = app.listen(0);
