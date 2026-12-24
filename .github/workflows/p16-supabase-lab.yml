@@ -1,0 +1,61 @@
+name: P1.6 Supabase local lab (temporary)
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+    paths:
+      - .github/workflows/p16-supabase-lab.yml
+      - backend/tests/lab/p16-local-supabase.cjs
+permissions:
+  contents: read
+jobs:
+  local-only:
+    if: github.head_ref == 'chore/p16-supabase-local-lab' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - name: Disposable local stack (no hosted credentials)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          root="$PWD"
+          lab="$(mktemp -d "$RUNNER_TEMP/hope-p16.XXXXXX")"
+          [[ "$lab" == "$RUNNER_TEMP"/hope-p16.* ]]
+          chmod 700 "$lab"
+          umask 077
+          mkdir "$lab/home"
+          cli() { (cd "$lab"; env -i PATH="$PATH" HOME="$lab/home" TMPDIR="$lab" CI=true npx --yes supabase@3.8.0 "$@"); }
+          cleanup() {
+            [[ "$lab" == "$RUNNER_TEMP"/hope-p16.* ]] || return 1
+            cli stop --no-backup >"$lab/stop.log" 2>&1 || echo 'Local stop incomplete; ephemeral runner will be discarded.'
+            rm -rf -- "$lab"
+          }
+          trap cleanup EXIT
+          [[ ! -e "$root/.env" && ! -e "$root/backend/.env" ]]
+          bash "$root/supabase/tests/check_migrations.sh"
+          ! compgen -G "$root/supabase/migrations/047_*" >/dev/null
+          npm --prefix backend ci --no-audit --no-fund
+          cli --version
+          cli init >"$lab/init.log" 2>&1
+          [[ -d "$lab/supabase" ]]
+          rm -f "$lab/supabase/config.toml" "$lab/supabase/config.jsonc" "$lab/supabase/config.json"
+          cat >"$lab/supabase/config.json" <<'CONFIG'
+          {"project_id":"hope-p16-local-lab","api":{"enabled":true,"port":54321,"schemas":["public"],"extra_search_path":["public","extensions"],"max_rows":1000},"db":{"port":54322,"major_version":17,"seed":{"enabled":false}},"auth":{"enabled":true,"site_url":"http://127.0.0.1:5599","enable_signup":false}}
+          CONFIG
+          mkdir -p "$lab/supabase/migrations"
+          cp "$root"/supabase/migrations/[0-9][0-9][0-9]_*.sql "$lab/supabase/migrations/"
+          compgen -G "$lab/supabase/migrations/046_*" >/dev/null
+          if ! cli start -x studio,edge-runtime,realtime,imgproxy,storage-api,postgres-meta,logflare,vector,supavisor >"$lab/start.log" 2>&1; then
+            echo 'NOT_RUN: Supabase local start failed (no hosted fallback).'
+            exit 1
+          fi
+          cli status -o env >"$lab/status.env"
+          # Container names/image tags only; never inspect environments or print keys.
+          docker ps --format '{{.Names}} {{.Image}}' | grep hope-p16-local-lab
+          env -i PATH="$PATH" HOME="$lab/home" TZ=UTC LAB_ROOT="$lab" LAB_STATUS_FILE="$lab/status.env" KORTEX_TEST_DB_DISPOSABLE=1 node "$root/backend/tests/lab/p16-local-supabase.cjs"
