@@ -122,7 +122,7 @@ Em `927d41a`, cinco evidências incompletas davam `PASS_CANDIDATE`: sem revisão
 
 **Próxima prioridade, fora deste PR:** corrida na troca de cliente da agenda. `sugerirClientes('')` espera `/api/lista-espera` (`apps/business/js/ui/agendaCard.js:196`) e, se a resposta chega depois da busca digitada, apaga o resultado. Para reproduzir: no E2E `card-agendamento`, atrasar essa rota em 1,5 s com `page.route` e esperar 2,5 s depois de digitar "Joana"; o clique falha na `main` `9251c38`. Descartar a resposta antiga corrigiu na cópia isolada.
 
-**Situação em 2026-12-24:** corrigido em PR próprio, #240; ver o estado lá.
+**Situação em 2026-12-24:** corrigido na `main` pelo #242, que integrou o #240 e o #241.
 
 ## 9. Revisão independente RED-02 (2026-12-24)
 Em `88196ac`, 27 cenários negativos novos não davam HALT: CodeQL da base ausente ou vermelho, proteção sem `strict` ou com bypass, CI de outro merge com os mesmos pais e monitor de outro SHA. Todos agora dão HALT. O bloqueio do monitor é fixo porque não há fonte; nenhum campo foi inventado.
@@ -135,3 +135,45 @@ Em `88196ac`, 27 cenários negativos novos não davam HALT: CodeQL da base ausen
 1. Este PR **não pode ser aprovado pelo próprio gate**: ele altera o gate, é ALTO, e a versão executada ainda não está na `main`. Valem CI, revisão independente e decisão do Owner.
 2. Se o Owner mesclar, rodar à mão o arquivo da `main` sobre **outro** PR, conferindo que `gate_blob` é o blob da `main`.
 3. O resultado esperado é HALT em todos, até as lacunas 1, 2, 3 e 10 fecharem. Um `PASS_CANDIDATE` antes disso é defeito do gate.
+
+## 10. Decisão do Owner e classe de UI estrita (2026-12-24)
+Fonte: [comentário no #239](https://github.com/hudson-f-lima/HopeOs-v1/pull/239#issuecomment-8020721884), confirmado pelo Owner. **É política registrada, ainda não homologada nem ativa.** O gate, a sombra e os campos sempre `false` não mudam.
+
+**Decisão:**
+- **Laboratório:** o HopeOs é MVP, ainda fora da operação da empresa. Isso não prova que um deploy ou banco compartilhado seja descartável. Teste destrutivo (concorrência, up/down/reaplicação, estorno simulado, falha, restauração) só em ambiente com isolamento **comprovado antes**: dados sintéticos, credenciais próprias e nenhuma conexão com produção.
+- **AppBarber:** somente leitura. Nenhuma escrita, lançamento ou configuração.
+- **Autorização:** a que é válida vale para o seu escopo e não precisa ser repetida.
+- **Incidente:** bloquear o que depende dele e seguir com o que é independente e seguro. Automático, só recuperação não destrutiva, já comprovada e autorizada. Uma correção focal, com evidência nova, e revalidar antes de retomar.
+- **Nunca sem autorização específica:** restaurar dados reais, operação destrutiva, mudar regra fiscal ou financeira, mudar proteções. Migration aplicada é imutável; corrige-se com migration nova.
+
+**Classe candidata "UI estrita":** correção reversível de interface, inclusive no checkout, sem mudar regra financeira, backend, dados ou permissões. Só pode ser automatizada depois de tudo isto: política homologada, revisão independente, regressão demonstrada, gates verdes no SHA final e recuperação testada.
+- Mudança de regra financeira ou de cobertura **de negócio** exige sempre aprovação específica, mesmo que só toque a tela.
+- Correção que altera o **valor exibido**, sem mudar a regra, é no máximo candidata após a homologação. Até lá, o Owner aprova cada uma.
+
+**Caso de referência, #244** (`02efa06`, mesclado em `df4d4bb`): a tela perdia a cobertura do plano se o item fosse adicionado durante a consulta. A regra não mudou, mas o valor exibido sim (R$ 60,00 para R$ 36,00 ou R$ 0,00).
+
+| Evidência | Resultado |
+|---|---|
+| Regressão e inversão | Falha sem a correção, passa com ela |
+| Reversão local do commit | Árvore idêntica à base |
+| `main` `df4d4bb` | CI `51510035324` e CodeQL `51510035418` verdes |
+| Publicação | GET 200; blobs de `js/ui/checkout.js` (`a6776346`) e `service-worker.js` (`58cbe1db`) iguais aos da `main`; cache 162 com `reload` |
+
+**Sombra seletiva** (API simulada; o diff do #244 é o real; um desvio por caso):
+
+| Caso | Resultado |
+|---|---|
+| #244 com todas as evidências verdes | `REQUIRES_OWNER`, ALTO |
+| #244 com CI de outro head, base antiga, gate diferente da `main`, E2E vermelho, proteção ou comparação incompleta | HALT nos seis |
+| CSS mais backend, regra financeira ou permissão | HALT, ALTO |
+| CSS mais service worker sem o `reload` | `REQUIRES_OWNER`, ALTO |
+| CSS com patch ausente | HALT |
+| CSS sozinho, tudo verde | `PASS_CANDIDATE`, automação `false` |
+| Gate real, só leitura, sobre o #244 já mesclado | HALT, como esperado: PR fechado e fontes 403 |
+
+**Lacunas novas, que impedem promover a classe** (somam-se às da seção 6):
+1. **Valor exibido:** a matriz decide pelo nome do arquivo. `painelRitmo.js` e `graficoComposicao.js` mostram dinheiro e são MEDIO; mudar o valor neles pode dar `PASS_CANDIDATE`. Devem ir para ALTO, em PR próprio do gate.
+2. **Cache:** mudar CSS ou tela sem trocar `CACHE_NAME` não é apontado pelo gate.
+3. **Checkout:** continua ALTO por nome. O gate não distingue correção de tela de mudança de regra; a distinção exige revisão humana ou independente.
+4. **Recuperação:** o #244 provou só a reversão local. Falta ensaiar a volta de uma publicação, com o service worker já instalado no aparelho.
+5. **Revisão do #244:** o GitHub não tem nenhuma revisão registrada nele; ver lacuna 5 da seção 6.
