@@ -74,6 +74,8 @@
     "js/ui/painelResumo.js",
     "js/ui/painelRitmo.js",
     "js/ui/painelSaude.js",
+    "js/ui/painelCapacidadeHistoricaModel.js",
+    "js/ui/painelCapacidadeHistorica.js",
     "js/ui/painelSobDemanda.js",
     "js/ui/permissoes.js",
     "js/ui/planos.js",
