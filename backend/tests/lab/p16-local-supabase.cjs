@@ -55,13 +55,16 @@ function guard(ok,label) { if(!ok) throw Error('LAB_GUARD: '+label); }
       const c=await pool.connect();
       try{
         await c.query('begin');
-        await c.query('insert into public.empresas(id,nome) values($1,$2)',[empresa,'Lab '+label]);
+        await c.query('insert into public.empresas(id,nome,telefone) values($1,$2,$3)',[empresa,'Lab '+label,'11999990000']);
         await c.query('insert into public.unidades(id,empresa_id,nome) values($1,$2,$3)',[unidade,empresa,'Lab unidade']);
         await c.query("insert into public.empresa_memberships(empresa_id,user_id,role) values($1,$2,'admin')",[empresa,actor]);
-        await c.query('insert into public.profissionais(id,empresa_id,nome) values($1,$2,$3)',[prof,empresa,'Lab prof']);
+        await c.query('insert into public.profissionais(id,empresa_id,nome,escala_publicada_em,escala_publicada_por) values($1,$2,$3,now(),$4)',[prof,empresa,'Lab prof',actor]);
         await c.query('insert into public.servicos(id,empresa_id,nome,valor_centavos,comissao_pct) values($1,$2,$3,1000,50)',[servico,empresa,'Lab corte']);
         await c.query('insert into public.profissional_servicos(empresa_id,profissional_id,servico_id) values($1,$2,$3)',[empresa,prof,servico]);
         await c.query("insert into public.formas_pagamento(empresa_id,code,label,taxa_pct,taxa_fixa_centavos,dias_recebimento,ativo) values($1,'pix','Pix',0,0,0,true)",[empresa]);
+        // Onboarding deriva dados e escala reais (013); não desviar da tela.
+        await c.query("insert into public.disponibilidade_semanal(empresa_id,unidade_id,profissional_id,dia_semana,inicio,fim,created_by) select $1,$2,null,d,'09:00','18:00',$3 from generate_series(0,6) d",[empresa,unidade,actor]);
+        await c.query("insert into public.disponibilidade_semanal(empresa_id,unidade_id,profissional_id,dia_semana,inicio,fim,created_by) select $1,$2,$3,d,'09:00','18:00',$4 from generate_series(0,6) d",[empresa,unidade,prof,actor]);
         await c.query('insert into public.no_show_governance_policies(empresa_id,unidade_id) values($1,$2)',[empresa,unidade]);
         await c.query('commit');
       }catch(e){await c.query('rollback');throw e;}finally{c.release();}
@@ -119,6 +122,7 @@ function guard(ok,label) { if(!ok) throw Error('LAB_GUARD: '+label); }
     assert.deepEqual(await query('select deposit_pct from public.no_show_governance_policies where empresa_id=any($1::uuid[]) order by empresa_id',[[a.empresa,b.empresa]]),[{deposit_pct:30},{deposit_pct:30}]);
     console.log('PASS Auth + PostgREST + RLS real local, 040 unchanged.');
 
+    assert.equal(ok(await a.call('/onboarding/status'),200,'fixture onboarding').completo,true,'fixture must satisfy real setup');
     // Same real local API/DB, now through PWA and existing CSP-serving helper.
     const {chromium}=require('playwright');
     const {abrirFolha}=require('../e2e/navegacao');
