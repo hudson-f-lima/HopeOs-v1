@@ -1,9 +1,8 @@
 // Endpoint GET /api/insights/capacity-history (HOPE-CAPACITY-NEXT / HOPE-CAPACITY-249-SECURITY-FIX).
-// Somente leitura; reutiliza diagnosticarCapacidadeHistorica (#246), InsightsService e security/rateLimit.js.
+// Somente leitura; reutiliza diagnosticarCapacidadeHistorica (#246), InsightsService e express-rate-limit (na rota).
 // Janela até 6 meses civis; desconhecido = null; isolamento estrito por unidade sem vazar dados globais/U2.
 const { createAppError } = require('../errors');
 const { escopoUnidadeAgenda } = require('../security/agendaUnidade');
-const { criarLimitador } = require('../security/rateLimit');
 const { diagnosticarCapacidadeHistorica } = require('../engines/insights/capacityHistory');
 const { CAMPOS_AGENDA_PRODUCAO, CAMPOS_COMANDA_PRODUCAO, CAMPOS_ITEM_PRODUCAO } = require('../engines/insights/eventosProducao');
 const { addDays } = require('../engines/insights/retention');
@@ -14,7 +13,7 @@ const DATA_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const ANO_MINIMO_HISTORICO = 1970;
 const MAX_MESES_JANELA = 6;
 const RATE_LIMIT_MAX_PADRAO = 30;
-const RATE_LIMIT_JANELA_SEG_PADRAO = 60;
+const RATE_LIMIT_JANELA_MS_PADRAO = 60000;
 const CAMPOS_AGENDA_CAPACIDADE = `${CAMPOS_AGENDA_PRODUCAO},unidade_id`;
 
 function parseDataCivil(valor) {
@@ -125,22 +124,27 @@ function resolverEscopoCapacidadeHistorica(auth, query = {}) {
   return { empresaId: auth.empresa_id, unidadeId: null, escopo: 'empresa', verificarUnidadeNoBanco: false };
 }
 
-function criarRateLimitCapacidadeHistorica({
-  max = RATE_LIMIT_MAX_PADRAO,
-  janelaSeg = RATE_LIMIT_JANELA_SEG_PADRAO,
-  clock = Date.now
-} = {}) {
-  const limitador = criarLimitador();
-  function rateLimitCapacityHistory(req, res, next) {
-    if (!req.auth) return next();
-    const { principal_type: tipo, empresa_id: empresa, user_id: usuario, credential_id: credencial } = req.auth;
-    const chave = `capacity-history|${tipo}|${empresa}|${usuario || credencial || 'anon'}`;
-    if (!limitador.excedeu(chave, max, janelaSeg * 1000, clock())) return next();
-    res.setHeader('Retry-After', String(janelaSeg));
-    return next(createAppError('API_RATE_LIMITED', 'Muitas consultas de diagnóstico em sequência. Aguarde um instante.', 429));
-  }
-  rateLimitCapacityHistory.limpar = () => limitador.limpar();
-  return rateLimitCapacityHistory;
+// Ator efetivo da sessão. Sem IP, query, header ou chave substituta: incompleto é 401.
+function atorCapacidadeHistorica(auth) {
+  const { principal_type: tipo, empresa_id: empresa, user_id: usuario, credential_id: credencial } = auth || {};
+  const ator = tipo === 'user' ? usuario : tipo === 'integration' ? credencial : null;
+  if (typeof empresa !== 'string' || !empresa || typeof ator !== 'string' || !ator) return null;
+  return [tipo, empresa, ator];
+}
+
+function exigirAtorCapacidadeHistorica(req, res, next) {
+  if (atorCapacidadeHistorica(req.auth)) return next();
+  return next(createAppError('UNAUTHENTICATED', 'Sessão inválida.', 401));
+}
+
+// Só usar depois de exigirAtorCapacidadeHistorica.
+function chaveLimiteCapacidadeHistorica(req) {
+  return JSON.stringify(atorCapacidadeHistorica(req.auth));
+}
+
+// O express-rate-limit já definiu Retry-After quando chama este handler.
+function recusarExcessoCapacidadeHistorica(req, res, next) {
+  next(createAppError('API_RATE_LIMITED', 'Muitas consultas de diagnóstico em sequência. Aguarde um instante.', 429));
 }
 
 function marcarDiagnosticoUnidade(item) {
@@ -321,11 +325,13 @@ function criarHandlerCapacidadeHistorica({ criarServico, agora }) {
 module.exports = {
   MAX_MESES_JANELA,
   RATE_LIMIT_MAX_PADRAO,
-  RATE_LIMIT_JANELA_SEG_PADRAO,
+  RATE_LIMIT_JANELA_MS_PADRAO,
   CAMPOS_AGENDA_CAPACIDADE,
   validarJanelaCapacidadeHistorica,
   resolverEscopoCapacidadeHistorica,
-  criarRateLimitCapacidadeHistorica,
+  exigirAtorCapacidadeHistorica,
+  chaveLimiteCapacidadeHistorica,
+  recusarExcessoCapacidadeHistorica,
   executarDiagnosticoCapacidadeHistorica,
   criarHandlerCapacidadeHistorica
 };

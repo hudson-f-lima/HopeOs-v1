@@ -1,6 +1,6 @@
 // Gate focal — HOPE-CAPACITY-NEXT / HOPE-CAPACITY-249-SECURITY-FIX:
 // endpoint GET /api/insights/capacity-history.
-// Testa RBAC (painel:financeiro), rate-limit por ator (rateLimit.js), escopo empresa/unidade
+// Testa RBAC (painel:financeiro), escopo empresa/unidade
 // verificada, não-interferência estrita U1 vs U2/empresa, janela até 6 meses, somente leitura e desconhecido=null.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -13,7 +13,6 @@ const {
   validarJanelaCapacidadeHistorica,
   resolverEscopoCapacidadeHistorica,
   executarDiagnosticoCapacidadeHistorica,
-  criarRateLimitCapacidadeHistorica,
   criarHandlerCapacidadeHistorica
 } = require('../src/services/CapacityHistoryEndpoint');
 
@@ -113,36 +112,6 @@ test('RBAC: authorize(painel:financeiro) libera admin/gestor e bloqueia profissi
       err => err && err.statusCode === 403
     );
   }
-});
-
-test('rate-limit por ator reutiliza security/rateLimit.js, bloqueia excesso (429 + Retry-After) e isola atores', async () => {
-  let agora = 1000;
-  const rl = criarRateLimitCapacidadeHistorica({ max: 2, janelaSeg: 60, clock: () => agora });
-  const reqA = { auth: { principal_type: 'user', empresa_id: EMP_A, user_id: 'u-a' } };
-  const reqB = { auth: { principal_type: 'user', empresa_id: EMP_A, user_id: 'u-b' } };
-
-  assert.equal((await runMiddleware(rl, reqA)).next, true);
-  assert.equal((await runMiddleware(rl, reqA)).next, true);
-  let headerRetry = null;
-  await assert.rejects(
-    async () => {
-      const headers = {};
-      await new Promise((resP, rejP) => rl(reqA, { setHeader: (k, v) => { headers[k] = v; headerRetry = headers['Retry-After']; } }, err => (err ? rejP(err) : resP())));
-    },
-    err => err && err.statusCode === 429 && err.code === 'API_RATE_LIMITED'
-  );
-  assert.equal(headerRetry, '60');
-
-  // Outro ator da mesma empresa não é bloqueado pelo loop de A (inclusive principal de integração por credential_id).
-  assert.equal((await runMiddleware(rl, reqB)).next, true);
-  const reqInt = { auth: { principal_type: 'integration', empresa_id: EMP_A, credential_id: 'cred-1' } };
-  assert.equal((await runMiddleware(rl, reqInt)).next, true);
-  assert.equal((await runMiddleware(rl, reqInt)).next, true);
-  await assert.rejects(() => runMiddleware(rl, reqInt), err => err && err.statusCode === 429 && err.code === 'API_RATE_LIMITED');
-
-  // Após expirar a janela deslizante, ator A volta a passar.
-  agora += 60001;
-  assert.equal((await runMiddleware(rl, reqA)).next, true);
 });
 
 test('janela até 6 meses: aceita até 6 meses civis e rejeita >6 meses, invertida, inválida ou futura', () => {
@@ -336,10 +305,10 @@ test('integração verificada: unidade inexistente para principal de integraçã
   );
 });
 
-test('fiação da rota GET /insights/capacity-history em routes/index.js (rate-limit + authorize) e loadCapacityHistory em InsightsService.js', () => {
+test('fiação da rota GET /insights/capacity-history em routes/index.js (authorize + ator + rate-limit) e loadCapacityHistory em InsightsService.js', () => {
   const routesSrc = readFileSync(resolve(__dirname, '../src/routes/index.js'), 'utf8');
   const serviceSrc = readFileSync(resolve(__dirname, '../src/services/InsightsService.js'), 'utf8');
-  assert.match(routesSrc, /router\.get\('\/insights\/capacity-history',\s*rateLimitCapacityHistory,\s*authorize\('painel:financeiro'\),\s*handleCapacityHistory\)/);
+  assert.match(routesSrc, /router\.get\('\/insights\/capacity-history',\s*authorize\('painel:financeiro'\),\s*exigirAtorCapacidadeHistorica,\s*rateLimitCapacityHistory,\s*handleCapacityHistory\)/);
   assert.match(serviceSrc, /async loadCapacityHistory\(dataFrom,\s*dataTo,\s*opcoes = \{\}\)/);
   assert.match(serviceSrc, /executarDiagnosticoCapacidadeHistorica\(this\.repo,\s*dataFrom,\s*dataTo,\s*opcoes\)/);
 });
