@@ -533,7 +533,6 @@ function sincronizarCobertura() {
   const sessao = state.session;
   const identidade = sessionIdentity(getSession());
   const continua = () => pedido === pedidoDeCobertura && chaveDaCobertura() === chave && mesmoContexto(sessao, identidade);
-  const naLista = state.comandaItens.length;
   const itens = [...state.comandaItens, ...camposSemErro()].map(item => ({ ...item }));
   const clienteId = state.fuzzyCliente?.getValue() || null;
   const consulta = clienteId && sessionPode('assinatura:ver') && itens.some(i => i.tipo === 'servico' && !i.semPlano);
@@ -550,6 +549,9 @@ function sincronizarCobertura() {
   queueMicrotask(updateSubmitButtonState);
   atualizarCobertura(itens, clienteId, state.agendamentoIdParaCheckout, continua).then(() => {
     if (!continua()) return;
+    // Conta agora, não na partida: um item pode ter ido dos campos para a lista durante a consulta.
+    // A chave igual garante os mesmos serviços na mesma ordem.
+    const naLista = state.comandaItens.length;
     const daLista = itens.slice(0, naLista);
     const dosCampos = itens.slice(naLista);
     const mudou = coberturaMudou(state.comandaItens, daLista) || dosCampos.some(i => i.assinaturaId);
