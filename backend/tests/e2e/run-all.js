@@ -35,6 +35,7 @@ const CASOS = [
   { nome: 'monorepo', env: { DEV_PUBLIC_SLUG: 'salao-dev', CORS_ORIGIN: 'http://127.0.0.1:5599,http://127.0.0.1:5601,http://127.0.0.1:5602' } },
   { nome: 'csp' },
   { nome: 'seguranca-pwa' },
+  { nome: 'pwa-cache-http', env: { CORS_ORIGIN: 'http://127.0.0.1:5603' } },
   { nome: 'login', env: { API_ACCESS_TOKEN: 'dev', LEGACY_TOKEN_AUTH_ENABLED: 'true' } },
   { nome: 'equipe' },
   { nome: 'convite' },
