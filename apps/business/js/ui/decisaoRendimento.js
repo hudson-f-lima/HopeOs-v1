@@ -7,6 +7,10 @@ const eventos = new WeakMap();
 onAuthContextChanged(() => {
   for (const id of ['painelDecisaoRendimento', 'desempenhoDecisaoRendimento']) ocultarDecisaoRendimento(id);
 });
+// O Painel reaproveita a mesma resposta nos resumos do Raio-X (sem segundo pedido).
+const avisarMetricas = (id, detalhe) => {
+  if (id === 'painelDecisaoRendimento') stateBus.dispatchEvent(new CustomEvent('metricas:dados', { detail: detalhe }));
+};
 const podeVer = () => Boolean(state.session && sessionPode('painel:financeiro'));
 const dinheiro = valor => Number.isFinite(valor) ? centsToBRL(valor) : 'Sem base';
 
@@ -21,6 +25,7 @@ export function ocultarDecisaoRendimento(id) {
   const card = document.getElementById(id);
   if (!card) return;
   pedidos.set(card, {});
+  avisarMetricas(id, null);
   card.hidden = true;
   card.replaceChildren();
 }
@@ -35,11 +40,13 @@ export async function atualizarDecisaoRendimento(id, rota, inicio, fim) {
   card.hidden = false;
   card.replaceChildren(texto('p', 'Carregando rendimento…'));
   card.setAttribute('aria-busy', 'true');
+  avisarMetricas(id, null);
   try {
     const dados = await api(rota + '?' + new URLSearchParams({ start_date: inicio, end_date: fim }));
     if (!ativo()) return;
     const decisao = dados.decisao_rendimento;
     if (!decisao || decisao.estado === 'sem_permissao') { ocultarDecisaoRendimento(id); return; }
+    avisarMetricas(id, { inicio, fim, dados });
     const detalhe = decisao.detalhamento || {};
     const periodo = detalhe.periodo || dados.periodo || {};
     card.replaceChildren(texto('h3', decisao.estado === 'dados_insuficientes' ? 'Dados insuficientes' : decisao.titulo));
@@ -71,6 +78,7 @@ export async function atualizarDecisaoRendimento(id, rota, inicio, fim) {
   } catch (erro) {
     if (!ativo() || erro instanceof StaleContextError) return;
     if (erro.status === 403) { ocultarDecisaoRendimento(id); return; }
+    avisarMetricas(id, { erro: true });
     card.replaceChildren(texto('h3', 'Rendimento indisponível'), texto('p', navigator.onLine
       ? 'Não foi possível carregar. Tente novamente.'
       : 'Sem conexão. Reconecte-se e tente novamente.'));
