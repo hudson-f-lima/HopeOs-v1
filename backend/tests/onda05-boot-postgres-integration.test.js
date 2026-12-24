@@ -68,7 +68,7 @@ async function seedFixture() {
     await client.query('rollback');
     throw error;
   } finally { client.release(); }
-  return { empresa, unidade, cliente, profissional, order,
+  return { empresa, unidade, cliente, profissional, servico, order,
     scope: { empresa_id: empresa.id, unidade_id: unidade.id } };
 }
 
@@ -242,3 +242,132 @@ for (const [name, received, delta, available, debt] of [
       [fixture.order.id]), error => error.code === 'P0001');
   });
 }
+
+test('P1.6 PG17: mesma comanda HTTP, ledger automático e estorno (Auth e transporte auxiliar sintéticos)', async t => {
+  const fixture = await seedFixture();
+  const { empresa, unidade, cliente, profissional, servico } = fixture;
+  const actor = randomUUID();
+  const agendaId = randomUUID();
+  const otherEmpresa = randomUUID();
+  const { rows: [{ dia }] } = await fixturePool.query('select current_date::text as dia');
+  // A RPC de estorno usa a data do próprio banco, não o relógio fixo do teste de carteira.
+  clock.definirRelogio(() => new Date(dia + 'T12:00:00-03:00'));
+  t.after(() => clock.definirRelogio(() => new Date(NOW)));
+  await fixturePool.query('insert into public.empresas(id,nome) values($1,$2)', [otherEmpresa, 'Tenant sem acesso']);
+  await fixturePool.query('insert into public.app_users(id,email,nome) values($1,$2,$3)', [actor, actor + '@example.invalid', 'Gestor sintético']);
+  await fixturePool.query("insert into public.empresa_memberships(empresa_id,user_id,role) values($1,$2,'admin')", [empresa.id, actor]);
+  await fixturePool.query('update public.servicos set comissao_pct=50 where id=$1 and empresa_id=$2', [servico.id, empresa.id]);
+  await fixturePool.query('insert into public.profissional_servicos(empresa_id,profissional_id,servico_id) values($1,$2,$3)', [empresa.id, profissional.id, servico.id]);
+  await fixturePool.query("insert into public.formas_pagamento(empresa_id,code,label,taxa_pct,taxa_fixa_centavos,dias_recebimento,ativo) values($1,'pix','Pix',0,0,0,true)", [empresa.id]);
+  await fixturePool.query(`insert into public.agendamentos(id,empresa_id,unidade_id,cliente_id,profissional_id,servico_id,data,horario,duracao_min,status,valor_centavos)
+    values($1,$2,$3,$4,$5,$6,$7,'10:00',30,'agendado',1000)`, [agendaId, empresa.id, unidade.id, cliente.id, profissional.id, servico.id, dia]);
+  setIdentityStore(createMemoryIdentityStore({
+    app_users: [{ id: actor, ativo: true }], empresas: [empresa], unidades: [unidade],
+    empresa_memberships: [{ id: randomUUID(), empresa_id: empresa.id, user_id: actor, role: 'admin', status: 'ativo' }]
+  }));
+  setAuthProvider({ async getUser() { return { id: actor }; } });
+
+  // O boot já usa PG17 para as RPCs financeiras. Sem PostgREST no runner, só as
+  // leituras auxiliares e o transporte de status/evento são adaptados nesta fixture.
+  // Deliberadamente restrito a tabelas/filtros conhecidos e a um tenant sintético.
+  const tables = new Set(['servicos','produtos','profissionais','profissional_servicos','formas_pagamento','cargos','servico_categorias',
+    'clientes','unidades','agendamentos','comandos','comando_itens','comando_gorjetas','comissao_pagamentos',
+    'comanda_estornos','comanda_estorno_itens','comanda_estorno_gorjetas','assinatura_planos','assinaturas',
+    'assinatura_cobrancas','assinatura_usos','assinatura_usos_estornos']);
+  const keys = new Set(['empresa_id','id','idempotency_key','comando_id','profissional_id']);
+  t.mock.method(SupabaseRepository.prototype, 'list', async function (table, filters = {}, options = {}) {
+    assert.equal(this.empresaId, empresa.id, 'tenant fixture');
+    assert.ok(tables.has(table), 'tabela auxiliar fora do escopo: ' + table);
+    assert.ok(Object.keys(options).every(k => ['ids','campos','ordem'].includes(k)), 'opção auxiliar não implementada');
+    const values = [empresa.id];
+    const clauses = ['empresa_id=$1'];
+    for (const [k,v] of Object.entries(filters)) {
+      assert.ok(keys.has(k), 'filtro auxiliar não implementado: ' + k);
+      if (k === 'empresa_id') { assert.equal(v, empresa.id); continue; }
+      if (v === null || v === undefined) continue;
+      values.push(v); clauses.push(k + '=$' + values.length);
+    }
+    if (options.ids) { values.push(options.ids); clauses.push('id=any($' + values.length + '::uuid[])'); }
+    const { rows } = await fixturePool.query('select to_jsonb(x) as data from public.' + table + ' x where ' + clauses.join(' and '), values);
+    return rows.map(r => r.data);
+  });
+  t.mock.method(SupabaseRepository.prototype, 'temComandaDoAgendamento', async function (id) {
+    assert.equal(this.empresaId, empresa.id);
+    return (await fixturePool.query('select 1 from public.checkout_agendamentos_046 where empresa_id=$1 and agendamento_id=$2', [empresa.id,id])).rowCount > 0;
+  });
+  t.mock.method(SupabaseRepository.prototype, 'atualizarStatusAgendamentoSe', async function (id, de, patch, atendimento) {
+    assert.equal(this.empresaId, empresa.id);
+    assert.equal(patch.status, 'concluido');
+    const { rows } = await fixturePool.query(`update public.agendamentos set status=$3,updated_at=$4,updated_by=$5
+      where empresa_id=$1 and id=$2 and status=any($6::text[]) and cliente_id is not distinct from $7::uuid and profissional_id=$8
+      returning to_jsonb(agendamentos) as data`, [empresa.id,id,patch.status,patch.updated_at,patch.updated_by,de,atendimento.cliente_id,atendimento.profissional_id]);
+    return rows[0]?.data ?? null;
+  });
+  t.mock.method(SupabaseRepository.prototype, 'registrarEventoAgenda', async function ({ agendamentoId, tipo, payload }) {
+    assert.equal(this.empresaId, empresa.id);
+    const { rows } = await fixturePool.query(`insert into public.agendamento_eventos(empresa_id,agendamento_id,tipo,payload)
+      values($1,$2,$3,$4::jsonb) returning id`, [empresa.id,agendamentoId,tipo,JSON.stringify(payload)]);
+    return rows[0];
+  });
+
+  async function http(path, body, tenant = empresa.id) {
+    const response = await fetch(base + path, {
+      method: body ? 'POST' : 'GET',
+      headers: { authorization: 'Bearer h.postgres-fixture.s', 'x-empresa-id': tenant,
+        'x-unidade-id': unidade.id, ...(body ? { 'content-type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined
+    });
+    return { status: response.status, json: await response.json() };
+  }
+  const pedido = { clienteId: cliente.id, agendamentoId: agendaId, idempotencyKey: 'p16-pg/' + agendaId,
+    itens: [{ tipo: 'servico', servicoId: servico.id, profissionalId: profissional.id }],
+    payments: [{ formaCode: 'pix', valorCentavos: 1100 }], gorjetaCentavos: 100 };
+  const close = await http('/checkout/close', pedido);
+  assert.equal(close.status, 201, JSON.stringify(close.json.error));
+  const id = close.json.data.saved.comandoId;
+  assert.equal(close.json.data.vinculoAgenda?.aplicado, true);
+  const sql = async (statement, params = [empresa.id,id]) => (await fixturePool.query(statement, params)).rows;
+  assert.deepEqual(await sql('select cliente_id from public.comandos where empresa_id=$1 and id=$2'), [{ cliente_id: cliente.id }]);
+  assert.deepEqual(await sql('select agendamento_id,unidade_id from public.checkout_agendamentos_046 where empresa_id=$1 and comando_id=$2'), [{ agendamento_id: agendaId, unidade_id: unidade.id }]);
+  assert.deepEqual(await sql('select status from public.agendamentos where empresa_id=$1 and id=$2', [empresa.id,agendaId]), [{ status: 'concluido' }]);
+  const ledger = () => sql('select id,source_type,source_id,net_cents::text,tax_classification from public.professional_wallet_ledger where empresa_id=$1 and unidade_id=$2 and professional_id=$3 order by id', [empresa.id,unidade.id,profissional.id]);
+  const caixa = () => sql('select id,valor_centavos::text from public.caixa_movimentos where empresa_id=$1 and comando_id=$2 order by id');
+  const original = () => sql('select to_jsonb(x) as item from public.comando_itens x where empresa_id=$1 and comando_id=$2 order by id');
+  const soma = (rows,key) => rows.reduce((n,r) => n + BigInt(r[key]), 0n);
+  const before = { ledger: await ledger(), caixa: await caixa(), itens: await original() };
+  assert.equal(before.itens.length, 1);
+  assert.ok(before.ledger.some(l => l.source_type === 'comando_item' && l.source_id === before.itens[0].item.id && l.net_cents === '500'));
+  assert.equal(soma(before.ledger,'net_cents'), 600n, 'M16 automático, antes de qualquer ecossistema');
+  assert.ok(before.caixa.some(m => BigInt(m.valor_centavos) > 0n));
+  const replay = await http('/checkout/close', pedido);
+  assert.equal(replay.status, 201, JSON.stringify(replay.json.error));
+  assert.equal(replay.json.data.saved.comandoId, id);
+  const conflito = await http('/checkout/close', { ...pedido, agendamentoId: randomUUID() });
+  assert.equal(conflito.status,409); assert.equal(conflito.json.error.code,'IDEMPOTENCY_MISMATCH');
+  const denied = await http('/checkout/close', pedido, otherEmpresa);
+  assert.ok([403,404].includes(denied.status), 'tenant sem vínculo deve ser recusado');
+  assert.deepEqual({ ledger: await ledger(), caixa: await caixa(), itens: await original() }, before);
+  const estornoBody = { tipo:'total', idempotencyKey:'p16-estorno/' + agendaId, motivoCodigo:'erro_lancamento', motivo:'Fixture PG17' };
+  const est = await http('/comandas/' + id + '/estorno', estornoBody);
+  assert.equal(est.status,201,JSON.stringify(est.json.error));
+  const reversed = { ledger: await ledger(), caixa: await caixa(), itens: await original() };
+  assert.deepEqual(reversed.itens,before.itens,'histórico original imutável');
+  assert.ok(reversed.caixa.some(m => BigInt(m.valor_centavos) < 0n));
+  assert.equal(soma(reversed.caixa,'valor_centavos'),0n);
+  assert.ok(reversed.ledger.some(l => BigInt(l.net_cents) < 0n));
+  assert.equal(soma(reversed.ledger,'net_cents'),0n);
+  for (const row of before.ledger) assert.ok(reversed.ledger.some(r => r.id === row.id && r.net_cents === row.net_cents));
+  const again = await http('/comandas/' + id + '/estorno', estornoBody);
+  assert.equal(again.status,200,JSON.stringify(again.json.error));
+  assert.equal(again.json.data.estornoId,est.json.data.estornoId);
+  assert.deepEqual({ ledger: await ledger(), caixa: await caixa(), itens: await original() }, reversed);
+  const gains = await http('/relatorios/meus-ganhos?mes=' + dia.slice(0,7) + '&profissionalId=' + profissional.id);
+  assert.equal(gains.status,200,JSON.stringify(gains.json.error));
+  const lines = gains.json.data.extrato.linhas.filter(l => l.comandaId === id);
+  assert.ok(lines.some(l => l.lancamento === 'venda' && l.valorCentavos > 0));
+  assert.ok(lines.some(l => l.lancamento === 'estorno' && l.valorCentavos < 0));
+  assert.equal(lines.reduce((n,l) => n + l.valorCentavos,0),0);
+  const fiscal = await http('/relatorios/servicos-prestados?mes=' + dia.slice(0,7));
+  assert.equal(fiscal.status,200,JSON.stringify(fiscal.json.error));
+  assert.deepEqual(fiscal.json.data.linhas.filter(l => l.comandaId === id).map(l => [l.lancamento,l.valorCentavos]).sort(), [['estorno',-1000],['venda',1000]]);
+});
