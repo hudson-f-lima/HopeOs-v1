@@ -18,7 +18,8 @@ const MONITOR_MAX_MIN = 60; // o cron do monitor é de 30 em 30 minutos
 const CAMINHOS = [/^branches\/main$/, /^branches\/main\/protection$/, /^pulls\/\d+$/, /^pulls\/\d+\/(files|commits|reviews)\?[\w=&]+$/, /^pulls\/\d+\/ccr\/review_threads$/,
   /^pulls\?[\w=&]+$/, /^git\/commits\/[0-9a-f]{40}$/, /^compare\/[0-9a-f]{40}\.\.\.[0-9a-f]{40}$/, /^commits\/[0-9a-f]{40}\/check-runs\?[\w=&]+$/,
   /^actions\/jobs\/\d+\/logs$/, /^actions\/workflows\/monitor\.yml\/runs\?[\w=&]+$/, /^code-scanning\/alerts\?[\w=&/]+$/,
-  /^deployments\?[\w=&-]+$/, /^deployments\/\d+\/statuses\?[\w=&]+$/, /^contents\/scripts\/cd-risk-gate\.mjs\?ref=main$/];
+  /^deployments\?[\w=&-]+$/, /^deployments\/\d+\/statuses\?[\w=&]+$/, /^contents\/scripts\/cd-risk-gate\.mjs\?ref=main$/,
+  /^contents\/backend\/src\/routes\/index\.js\?ref=[0-9a-f]{40}$/];
 const gh = args => new Promise((ok, erro) => execFile('gh', args, { maxBuffer: 64 * 1024 * 1024, timeout: 60_000 },
   (e, stdout, stderr) => e ? erro(new Error(/HTTP \d{3}/.exec(stderr)?.[0] ?? 'sem resposta')) : ok(stdout)));
 export function criarApi(rodar = gh) {
@@ -95,7 +96,148 @@ function soRegistraTeste(f, novos) {
   const a = linhas(f.patch, '+'), d = linhas(f.patch, '-');
   return a.length > 0 && a.length === d.length && a.every((l, i) => /^\s*"test:[\w:-]+": "/.test(l) && l !== d[i] && novos.reduce((s, n) => s.replace(` ${n.nome.slice('backend/'.length)}`, ''), l) === d[i]);
 }
+// ---------- UI_CONSULTA_EXISTENTE (HOPE-CD-003) ----------
+// Contrato fechado: só consulta GET que a BASE já serve com o RBAC indicado. Endpoint novo entra aqui por PR próprio do gate.
+const ROTAS_ARQUIVO = 'backend/src/routes/index.js';
+const CONSULTAS_APROVADAS = { '/insights/capacity-history': 'painel:financeiro' };
+const rotaNaBase = (fonte, rota, permissao) => (fonte ?? '').split('\n').some(l => l.startsWith(`router.get('${rota}',`) && l.includes(`authorize('${permissao}')`));
+const MODULO = /^(apps\/business\/)?js\/ui\/[\w/-]+\.js$/, TELA_CONSULTA = /^(apps\/business\/)?(js\/(api|app|ui\/[\w/-]+)\.js|css\/[\w-]+\.css|index\.html|service-worker\.js)$/;
+const E2E = /^backend\/tests\/e2e\/[\w-]+\.e2e\.js$/, MANIFESTO = 'scripts/public-assets.json', RUNNER = 'backend/tests/e2e/run-all.js', SELETOR = 'tests/e2e-select.test.mjs';
+const moduloNovo = f => MODULO.test(f.nome) && f.status === 'added';
+const HTML_ATIVO = /<(script|form|iframe|object|embed|meta|link|base)\b|(^|[\s/"'])on\w+\s*=|formaction|https?:|javascript:/i;
+/** Transporte é contrato fechado: a única troca aceita em api.js é o AbortSignal opt-in, nesta ordem (indentação e comentário de linha à parte). */
+const TRANSPORTE_ANTES = `const { res, json } = await fetchWithTimeout(API_BASE + path, {
+headers: {
+'Content-Type': 'application/json',
+...(options.headers || {}),
+...authHeaders(active)
+},
+method: options.method || 'GET',
+body: options.body ? JSON.stringify(options.body) : undefined,
+timeoutMs: options.timeoutMs,
+cache: 'no-store',
+signal: context.signal
+});`;
+const TRANSPORTE_DEPOIS = `let requestSignal = context.signal;
+let cleanupAbort = null;
+if (options.signal) {
+if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.any === 'function') {
+requestSignal = AbortSignal.any([context.signal, options.signal]);
+} else {
+const merged = new AbortController();
+const abortMerged = () => merged.abort();
+if (context.signal.aborted || options.signal.aborted) abortMerged();
+else {
+context.signal.addEventListener('abort', abortMerged, { once: true });
+options.signal.addEventListener('abort', abortMerged, { once: true });
+cleanupAbort = () => {
+context.signal.removeEventListener('abort', abortMerged);
+options.signal.removeEventListener('abort', abortMerged);
+};
+}
+requestSignal = merged.signal;
+}
+}
+let res;
+let json;
+try {
+({ res, json } = await fetchWithTimeout(API_BASE + path, {
+headers: {
+'Content-Type': 'application/json',
+...(options.headers || {}),
+...authHeaders(active)
+},
+method: options.method || 'GET',
+body: options.body ? JSON.stringify(options.body) : undefined,
+timeoutMs: options.timeoutMs,
+cache: 'no-store',
+signal: requestSignal
+}));
+} finally {
+if (cleanupAbort) cleanupAbort();
+}`;
+const sequencia = ls => ls.filter(l => !inerte(l)).map(l => l.trim()).join('\n');
+// Import do módulo novo: só a linha inteira nesta forma. O que mencionar import/from de outro jeito reprova.
+const IMPORTA = /^\s*(import\b|\}\s*from\b)|\bfrom\s*['"]|\bimport\s*['"]/, IMPORT_LIMPO = /^\s*import \{ ([\w ,]+) \} from '(\.{1,2}\/[\w./-]+\.js)';\s*$/;
+const DO_CLIENTE = ['api', 'onAuthContextChanged', 'StaleContextError'];
+const MUTA_SESSAO = /(state\??\.session(\??\.\w+)*\s*(\[|(\?\?|\|\||&&)?=(?!=))|Object\.assign\(\s*state\b|state\??\.session[\w?.]*\.(push|splice)\(|\b(sessionPode|podeVer)\s*=[^=])/;
+/** Linhas pareadas que só diferem em números, todos somados da mesma quantidade de casos novos. */
+const soContagem = (a, d, k) => a.length === d.length && a.every((l, i) => {
+  const x = l.split(/(\d+)/), y = d[i].split(/(\d+)/);
+  return /\b(length|size|suites)\b/.test(d[i]) && x.length === y.length && x.every((p, j) => p === y[j] || (j % 2 === 1 && Number(p) === Number(y[j]) + k));
+}) && a.some((l, i) => l !== d[i]);
 const CLASSES = {
+  UI_CONSULTA_EXISTENTE: {
+    seleciona: arqs => arqs.some(f => moduloNovo(f) && linhas(f.patch ?? '', '+').some(l => /from\s+'\.\.\/(\.\.\/)*api\.js'/.test(l))),
+    cabe: f => nucleo(TELA_CONSULTA, f),
+    extra: f => E2E.test(f.nome) || [MANIFESTO, RUNNER, SELETOR].includes(f.nome) || (/^tests\/[\w-]+\.test\.mjs$/.test(f.nome) && f.status === 'added'),
+    atesta: ['o endpoint devolve a este papel o mesmo que já devolvia na base: nenhum dado financeiro novo na tela', 'nenhum caminho do módulo escreve, inclusive por função importada',
+      'método, corpo, cabeçalhos, autenticação e cache do transporte são os de antes, com e sem sinal', 'o E2E novo exercita o papel sem permissão', 'nenhum endereço é montado em tempo de execução (a busca só vê literais que começam com /)', 'o bloco do transporte está dentro de send() e nada mais chama o endpoint com outro método'],
+    conferir(arqs, rep, duvida, todos, base) {
+      const modulos = todos.filter(moduloNovo), publicos = modulos.filter(f => !f.nome.startsWith('apps/')).map(f => f.nome);
+      const e2eNovos = todos.filter(f => E2E.test(f.nome) && f.status === 'added').map(f => f.nome.split('/').pop().slice(0, -'.e2e.js'.length));
+      const usadas = new Set();
+      /** O arquivo acrescenta exatamente estas linhas, uma vez cada, e não remove nada. */
+      const exatas = (a, d, esperadas) => !d.length && a.map(l => l.trim().replace(/,$/, '')).sort().join('\n') === [...esperadas].sort().join('\n');
+      for (const f of arqs) {
+        const a = linhas(f.patch, '+'), d = linhas(f.patch, '-'), novas = a.filter(l => !inerte(l)), tem = re => novas.some(l => re.test(l));
+        if (f.nome === MANIFESTO) { if (!exatas(a, d, publicos.map(n => `"${n}"`))) rep('MANIFESTO_INCOERENTE', f.nome); continue; }
+        if (f.nome === RUNNER) { if (!exatas(a, d, e2eNovos.map(n => `{ nome: '${n}' }`))) rep('RUNNER_ALTERADO', f.nome); continue; }
+        if (f.nome === SELETOR) { if (!soContagem(a, d, e2eNovos.length)) rep('TESTE_ENFRAQUECIDO', f.nome); continue; }
+        if (/^(backend\/)?tests\//.test(f.nome)) {
+          // Teste novo do repositório termina em process.exit(<resultado>); saída fixa em verde é que reprova.
+          if (f.status !== 'added' || tem(/\.(skip|only|todo)\b|process\.exit\(\s*0?\s*\)|child_process|^return\b/)) rep('TESTE_ENFRAQUECIDO', f.nome);
+          duvida(f, novas);
+          continue;
+        }
+        const gemeo = f.nome.startsWith('apps/business/') ? f.nome.slice(14) : `apps/business/${f.nome}`;
+        if (!f.sha || todos.find(o => o.nome === gemeo)?.sha !== f.sha) rep('ESPELHO_DIVERGENTE', f.nome);
+        if (/service-worker\.js$/.test(f.nome)) {
+          const cache = l => /^const CACHE_NAME = 'hope-os-shell-v1-\d+-[\w-]+';$/.test(l), versao = ls => Number(/-v1-(\d+)-/.exec(ls.find(cache) ?? '')?.[1] ?? NaN);
+          const shell = modulos.filter(m => m.nome.startsWith('apps/') === f.nome.startsWith('apps/')).map(m => `'./${m.nome.replace('apps/business/', '')}'`);
+          if (!(versao(a) > versao(d))) rep('CACHE_NAO_AVANCOU', f.nome);
+          if (!exatas(a.filter(l => !cache(l)), d.filter(l => !cache(l)), shell)) rep('SERVICE_WORKER_ALEM_DO_CACHE', f.nome);
+          continue;
+        }
+        if (/\.css$/.test(f.nome)) { if (d.length) rep('CSS_ALEM_DO_ACRESCIMO', f.nome); if (tem(/url\(|@import|expression/i)) rep('DEPENDENCIA_NOVA', f.nome); duvida(f, novas); continue; }
+        if (/\.html$/.test(f.nome)) { if (d.length) rep('HTML_REMOVIDO', f.nome); if (tem(HTML_ATIVO)) rep('CODIGO_ATIVO', f.nome); duvida(f, a); continue; }
+        if (tem(/localStorage|sessionStorage|indexedDB|\bcaches\b|\.cookie|setInterval|serviceWorker|postMessage/)) rep('EFEITO_PERSISTENTE', f.nome);
+        if (tem(/\beval\b|\bFunction\(|document\.write|globalThis|window\[|createElement\(\s*'script|setAttribute\(\s*'on|\blocation\b|\bimport\s*\(/)) rep('CODIGO_ATIVO', f.nome);
+        if (tem(/\b(XMLHttpRequest|sendBeacon|WebSocket|EventSource)\b|\.submit\(|requestSubmit|\.click\(/) || tem(/['"`](POST|PUT|PATCH|DELETE)['"`]/i)) rep('ESCRITA', f.nome);
+        if (/(^|\/)js\/api\.js$/.test(f.nome)) { if (sequencia(d) !== TRANSPORTE_ANTES || sequencia(a) !== TRANSPORTE_DEPOIS) rep('TRANSPORTE_ALTERADO', f.nome); duvida(f, [...a, ...d]); continue; }
+        if (/(^|\/)js\/app\.js$/.test(f.nome)) {
+          const inicia = modulos.flatMap(m => {
+            const caminho = m.nome.replace(/^(apps\/business\/)?js\//, './');
+            if (m.nome.startsWith('apps/') !== f.nome.startsWith('apps/')) return [];
+            const nome = a.map(l => new RegExp(`^import \\{ (init\\w+) \\} from '${caminho.replace(/\./g, '\\.')}';$`).exec(l)?.[1]).find(Boolean);
+            return nome ? [`import { ${nome} } from '${caminho}';`, `${nome}();`] : [];
+          });
+          if (!inicia.length || !exatas(a, d, inicia)) rep('APP_ALEM_DO_INICIALIZADOR', f.nome);
+          duvida(f, a);
+          continue;
+        }
+        if (!moduloNovo(f)) rep('MODULO_EXISTENTE_ALTERADO', f.nome);
+        if (tem(/\b(method|body)\b|\bfetch\b/)) rep('ESCRITA', f.nome);
+        if (tem(/centsToBRL|R\$|entavos|[cC]ents\b|comiss|pre[cç]o|receita|fatur|saldo|margem|ticket|\bvalor_/i)) rep('DADO_FINANCEIRO', f.nome);
+        if (tem(MUTA_SESSAO) || novas.some(l => [...l.matchAll(/sessionPode\(([^)]*)\)/g)].some(m => !Object.values(CONSULTAS_APROVADAS).some(p => m[1] === `'${p}'`)))) rep('RBAC_ALTERADO', f.nome);
+        for (const l of novas) {
+          if (IMPORTA.test(l)) {
+            const imp = IMPORT_LIMPO.exec(l);
+            if (!imp) rep('DEPENDENCIA_NOVA', f.nome);
+            else if (/(^|\/)api\.js$/.test(imp[2]) && imp[1].split(',').some(n => !DO_CLIENTE.includes(n.trim()))) rep('ESCRITA', f.nome);
+            if (imp) continue;
+          }
+          if (/https?:\/\//.test(l)) rep('DEPENDENCIA_NOVA', f.nome);
+          for (const m of l.matchAll(/['"`](\/[^'"`?\s>]*)/g)) if (Object.hasOwn(CONSULTAS_APROVADAS, m[1])) usadas.add(m[1]); else rep('ENDPOINT_NAO_APROVADO', f.nome);
+        }
+        duvida(f, novas);
+      }
+      if (!todos.some(f => f.nome === MANIFESTO)) rep('MANIFESTO_INCOERENTE', 'módulo novo fora de scripts/public-assets.json');
+      if (!e2eNovos.length) rep('TESTE_AUSENTE', 'falta E2E novo');
+      if (!usadas.size) rep('ENDPOINT_NAO_APROVADO', 'nenhuma consulta do contrato é usada');
+      for (const rota of usadas) if (!rotaNaBase(base, rota, CONSULTAS_APROVADAS[rota])) rep('ENDPOINT_NAO_COMPROVADO', `${rota} com ${CONSULTAS_APROVADAS[rota]} não lido na base`);
+    }
+  },
   UI_LEITURA: {
     cabe: f => nucleo(TELA, f), extra: f => /^backend\/tests\/e2e\/[\w-]+\.e2e\.js$/.test(f.nome),
     atesta: ['cada número exibido tem a mesma fonte e o mesmo recorte de antes', 'nenhum papel passou a ver mais', 'nenhum pedido novo por caminho indireto'],
@@ -183,8 +325,9 @@ const CLASSES = {
     }
   }
 };
-function avaliarEfeito(arquivos) {
-  const nome = Object.keys(CLASSES).find(c => arquivos.some(CLASSES[c].cabe));
+const classeDe = arquivos => Object.keys(CLASSES).find(c => CLASSES[c].seleciona?.(arquivos) ?? arquivos.some(CLASSES[c].cabe));
+function avaliarEfeito(arquivos, rotasBase) {
+  const nome = classeDe(arquivos);
   if (!nome) return null;
   const c = CLASSES[nome], reprovas = new Set(), rep = (codigo, onde) => reprovas.add(`${codigo}: ${onde}`);
   const aConferir = [], duvida = (f, ls) => { const n = ls.filter(l => l.trim()).length; if (n) aConferir.push(`${f.nome}: ${n} linha(s)`); };
@@ -201,7 +344,7 @@ function avaliarEfeito(arquivos) {
     if (!novos.some(f => /\b(test|it)\(/.test(corpo(f)) && /\bassert\b/.test(corpo(f)) && pacote.includes(f.nome.slice('backend/'.length)))) rep('TESTE_AUSENTE', 'falta teste novo, com asserção e registrado');
     for (const f of novos) if (/child_process|process\.exit/.test(corpo(f))) rep('DEPENDENCIA_NOVA', f.nome);
   }
-  c.conferir(legiveis.filter(f => c.cabe(f) || c.extra?.(f)), rep, duvida, legiveis);
+  c.conferir(legiveis.filter(f => c.cabe(f) || c.extra?.(f)), rep, duvida, legiveis, rotasBase);
   return { classe: nome, homologada: false, situacao: reprovas.size ? 'REPROVADA' : aConferir.length ? 'A_CONFERIR' : 'COMPROVADA', reprovas: [...reprovas].sort(), a_conferir: aConferir.filter(x => !aConferir.includes(`apps/business/${x}`)), revisor_atesta: c.atesta };
 }
 
@@ -291,6 +434,11 @@ async function coletar(numero, api) {
     fonte('monitor', async () => (await api.json(`${R}/actions/workflows/monitor.yml/runs?per_page=1`)).workflow_runs[0] ?? null),
     fonte('gateMain', async () => (await api.json(`${R}/contents/${GATE}?ref=main`)).sha)
   ]);
+  // Só a classe de consulta precisa provar a rota, e só pela base: o código do PR não entra.
+  if (ev.arquivos && classeDe(ev.arquivos) === 'UI_CONSULTA_EXISTENTE') await fonte('rotasBase', async () => {
+    const r = await api.json(`${R}/contents/${ROTAS_ARQUIVO}?ref=${main}`);
+    return exigir(r?.encoding === 'base64' && typeof r.content === 'string' && r.content.length > 0, Buffer.from(r.content, 'base64').toString('utf8'));
+  });
   // O log do checkout diz qual merge o job testou: SHA completo no fetch, pais no HEAD. Só a primeira ocorrência vale: vem antes de qualquer código do PR.
   if (ev.checks) {
     ev.ci = {};
@@ -345,7 +493,7 @@ export async function avaliarPr(numero, { api = criarApi(), agora = new Date(), 
   const arquivos = (ev.arquivos ?? []).map(f => { const [classe, dominio] = classificarArquivo(f); return { ...f, classe, dominio }; });
   const classe = arquivos.length ? ORDEM[Math.max(...arquivos.map(f => ORDEM.indexOf(f.classe)))] : 'IRREVERSIVEL';
   const alto = ORDEM.indexOf(classe) >= ORDEM.indexOf('ALTO');
-  const candidata = avaliarEfeito(arquivos);
+  const candidata = avaliarEfeito(arquivos, ev.rotasBase);
   let independente = false;
   const dominios = [...new Set(arquivos.map(f => f.dominio))].sort();
 
