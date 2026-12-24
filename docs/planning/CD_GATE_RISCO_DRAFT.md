@@ -14,7 +14,8 @@
 
 Banco e API partem do mesmo merge, sem ordem garantida (inferência, confiança média). Por isso toda migration precisa funcionar com a API anterior e com a nova.
 
-**Autoridade:** checks obrigatórios da `main` são três (`Gates offline`, `E2E da PWA`, `Migrations + gates SQL`), exigidos de todos. CodeQL e Integração Financeira **não** são obrigatórios, e o gate dá HALT enquanto não forem. `strict` e `enforce_admins` foram conferidos em 02/12; hoje a API responde 403.
+**Autoridade (conferida em 2026-12-24):** a `main` exige de todos os cinco checks, com o app de origem: `Gates offline`, `E2E da PWA`, `Migrations + gates SQL`, `Integração Financeira` (GitHub Actions) e `CodeQL` (GitHub Advanced Security). Isso a API pública da branch confirma.
+O Owner informou, pela tela do GitHub em 23/12 às 22:58 BRT: `strict` ligado, administradores sem bypass, PR obrigatório, force push e exclusão desligados. O gate **não** consegue ler esses campos: `branches/main/protection` responde 403 à identidade atual, e isso é HALT. Declaração não entra como evidência.
 
 ## 2. Matriz de risco e gates
 Vale a maior classe entre todos os arquivos, inclusive o nome antigo de um renomeado. Caminho fora da matriz é ALTO. A fonte é `REGRAS` em [`scripts/cd-risk-gate.mjs`](../../scripts/cd-risk-gate.mjs).
@@ -27,13 +28,13 @@ Vale a maior classe entre todos os arquivos, inclusive o nome antigo de um renom
 | IRREVERSIVEL | Migration destrutiva, com SQL dinâmico ou diff ilegível | `REQUIRES_OWNER`, com autorização específica, provas e risco residual escritos |
 
 **Todos os PRs precisam de:**
-- **Identidade:** commit de merge igual ao informado pelo PR, com árvore e exatamente dois pais (`main` atual e head atual); branch zero commits atrás; e o log de cada job prova que testou esse par.
+- **Identidade:** commit de merge igual ao informado pelo PR, com árvore e exatamente dois pais (`main` atual e head atual); branch zero commits atrás; e o log de cada job traz o SHA completo desse merge no `fetch` do checkout. SHA igual garante a mesma árvore; mesmos pais com outro merge é HALT.
 - **Gates:** última execução `success`, do app esperado. Erro, pendente, `skipped`, `neutral`, cancelado, ausente ou desconhecido é HALT.
-- **Proteção:** a `main` exige de todos, com o app de origem, `Gates offline (sem Supabase)`, `Migrations + gates SQL (Postgres 16)`, `E2E da PWA (Playwright + CSP do render.yaml)`, `Integração Financeira (Postgres 17)` e `CodeQL` (o resultado, não o job `CodeQL (JavaScript)`).
+- **Proteção:** a `main` exige de todos, com o app de origem, `Gates offline (sem Supabase)`, `Migrations + gates SQL (Postgres 16)`, `E2E da PWA (Playwright + CSP do render.yaml)`, `Integração Financeira (Postgres 17)` e `CodeQL` (o resultado, não o job `CodeQL (JavaScript)`). A proteção detalhada precisa trazer `strict` e administradores ligados, PR obrigatório, lista de bypass **informada e vazia**, force push e exclusão desligados. Campo ausente é HALT.
 - **PR:** aberto, fora de rascunho, sem conflito, dependência, commit de outro PR aberto, conversa ou caixa `[ ]` pendente.
 - **Segurança:** nenhum alerta aberto alto, crítico ou sem severidade no merge.
-- **Produção:** Pages na `main` atual e monitor verde há no máximo 60 minutos.
-- **Base verde:** a `main` atual tem todos os gates verdes. É **pré-condição, não prova de recuperação**.
+- **Produção:** Pages na `main` atual; monitor verde há no máximo 60 minutos, rodado na `main` atual depois da publicação dela. O commit da API não tem fonte, então `MONITOR_SEM_SHA_DE_PRODUCAO` é HALT fixo na CLI.
+- **Base verde:** a `main` atual tem todos os gates verdes, inclusive o resultado `CodeQL`. É **pré-condição, não prova de recuperação**.
 - **Resposta completa:** campo ausente, vazio ou malformado na API é HALT.
 - **Gate:** o arquivo executado é igual ao da `main`.
 
@@ -68,7 +69,7 @@ Procedimento de backup: [`RUNBOOK_BACKUP.md`](../RUNBOOK_BACKUP.md). O que muda 
 6. **Depois de publicar:** conferir SHA no ar, `/api/health`, `/api/health/banco`, login e PWA; observar por 30 minutos (hipótese a calibrar). Vermelho interrompe a fila e chama o Owner.
 
 ## 5. Pilotos (somente leitura, 2026-12-23)
-Todos com base `9251c38`. Todos também dão HALT por alertas ilegíveis (403), gate fora da `main` e proteção com 3 dos 5 gates.
+Retrato daquela data; a proteção mudou depois (seção 1). Todos com base `9251c38`. Todos também dão HALT por alertas ilegíveis (403), gate fora da `main` e proteção com 3 dos 5 gates.
 
 | PR · head | Classe | O que mais impede | Observação |
 |---|---|---|---|
@@ -84,15 +85,16 @@ Todos com base `9251c38`. Todos também dão HALT por alertas ilegíveis (403), 
 
 | # | Lacuna | Evidência | Quem resolve |
 |---|---|---|---|
-| 1 | Ler alertas do CodeQL | API 403 | Owner: `security-events: read` para a identidade do gate |
-| 2 | Exigir CodeQL e Integração Financeira na `main` | #238 | Owner, na proteção |
-| 3 | Saber o commit da API no ar | Nenhuma fonte | PR próprio: expor o commit em `/api/health` |
+| 1 | Ler alertas do CodeQL | O Owner lê pela tela; a API responde 403 à identidade do gate | Owner: `security-events: read` para essa identidade |
+| 2 | Ler a proteção detalhada | Os cinco checks já são exigidos (**resolvido em 23/12**). `strict`, administradores e bypass: API 403 | Owner: leitura de administração (`administration: read`) para a identidade do gate. Na primeira leitura real, conferir se a lista de bypass vem vazia ou ausente: ausente é HALT |
+| 3 | Saber o commit da API no ar | `/api/health` devolve só `ok`, `app` e `time`. O monitor não lê versão, e o `head_sha` dele é o do workflow, não o da produção | PR próprio: expor o commit em `/api/health` e fazer o monitor conferi-lo. Só então retirar o HALT fixo |
 | 4 | Monitor no ritmo previsto | Cron pede 48 execuções/dia; as 30 últimas cobrem 6,7 dias (cerca de 4,5/dia), com intervalo de até 10 h | Fonte externa; o UptimeRobot já é citado nas decisões |
 | 5 | Revisor independente | PRs do agente saem na conta do Owner, e o GitHub não aceita aprovar o próprio PR | Identidade separada para o executor; sem ela, nem BAIXO passa |
-| 6 | Reversão ensaiada, com registro verificável | Nenhuma API prova | Ensaio isolado e formato de registro, em PR próprio |
+| 6 | Reversão ensaiada, com registro verificável | Ensaio local só deste PR (seção 9); nenhuma API prova | Formato de registro verificável, em PR próprio |
 | 7 | Backup recente e automático | Último em 13/12 | Owner (D-021) |
 | 8 | Confirmação de SQL aplicado | Check do Supabase inconclusivo | Leitura autorizada do histórico de migrations |
 | 9 | Conversas do PR fora deste ambiente | A rota `ccr/review_threads` só existe aqui | Trocar por GraphQL ao ativar |
+| 10 | Resultado do CodeQL na base | Nos 8 últimos commits da `main` não há check `CodeQL` do app 57789, só o job `CodeQL (JavaScript)`; ele aparece nos PRs. `code-scanning/analyses` responde 403 | Definir com a lacuna 1 uma fonte legível para a `main`. Até lá, `BASE_NAO_VERDE` em todo PR |
 
 **Etapas, cada uma com autorização do Owner:**
 1. **Sombra manual** (este PR).
@@ -119,3 +121,17 @@ Ao aplicar, a regra de uma correção focal substitui "Máximo de duas tentativa
 Em `927d41a`, cinco evidências incompletas davam `PASS_CANDIDATE`: sem revisão em BAIXO, merge vazio, comparação vazia, proteção com 3 gates e merge sem árvore. As cinco agora dão HALT, com teste para cada uma.
 
 **Próxima prioridade, fora deste PR:** corrida na troca de cliente da agenda. `sugerirClientes('')` espera `/api/lista-espera` (`apps/business/js/ui/agendaCard.js:196`) e, se a resposta chega depois da busca digitada, apaga o resultado. Para reproduzir: no E2E `card-agendamento`, atrasar essa rota em 1,5 s com `page.route` e esperar 2,5 s depois de digitar "Joana"; o clique falha na `main` `9251c38`. Descartar a resposta antiga corrigiu na cópia isolada.
+
+**Situação em 2026-12-24:** corrigido em PR próprio, #240; ver o estado lá.
+
+## 9. Revisão independente RED-02 (2026-12-24)
+Em `88196ac`, 27 cenários negativos novos não davam HALT: CodeQL da base ausente ou vermelho, proteção sem `strict` ou com bypass, CI de outro merge com os mesmos pais e monitor de outro SHA. Todos agora dão HALT. O bloqueio do monitor é fixo porque não há fonte; nenhum campo foi inventado.
+
+**Limite do esquema:** os campos da proteção seguem a documentação do GitHub; o payload real ainda não foi lido (403).
+
+**Ensaio de reversão, só local:** em worktree descartável, reverter todos os commits deste PR devolve a árvore exata da base, com `test:architecture` e `compat:check` verdes. Prova que o PR sai sem resto. Não prova reversão de publicação, de API nem de banco, e por isso `ROLLBACK_NAO_ENSAIADO` continua.
+
+**Candidato de início em sombra (não ativado):**
+1. Este PR **não pode ser aprovado pelo próprio gate**: ele altera o gate, é ALTO, e a versão executada ainda não está na `main`. Valem CI, revisão independente e decisão do Owner.
+2. Se o Owner mesclar, rodar à mão o arquivo da `main` sobre **outro** PR, conferindo que `gate_blob` é o blob da `main`.
+3. O resultado esperado é HALT em todos, até as lacunas 1, 2, 3 e 10 fecharem. Um `PASS_CANDIDATE` antes disso é defeito do gate.

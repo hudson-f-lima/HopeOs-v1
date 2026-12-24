@@ -15,7 +15,7 @@ const GATE_BLOB = createHash('sha1').update(`blob ${FONTE.length}\0`).update(FON
 const MONITOR_MAX_MIN = 60; // o cron do monitor é de 30 em 30 minutos
 
 // ---------- Cliente somente leitura ----------
-const CAMINHOS = [/^branches\/main$/, /^pulls\/\d+$/, /^pulls\/\d+\/(files|commits|reviews)\?[\w=&]+$/, /^pulls\/\d+\/ccr\/review_threads$/,
+const CAMINHOS = [/^branches\/main$/, /^branches\/main\/protection$/, /^pulls\/\d+$/, /^pulls\/\d+\/(files|commits|reviews)\?[\w=&]+$/, /^pulls\/\d+\/ccr\/review_threads$/,
   /^pulls\?[\w=&]+$/, /^git\/commits\/[0-9a-f]{40}$/, /^compare\/[0-9a-f]{40}\.\.\.[0-9a-f]{40}$/, /^commits\/[0-9a-f]{40}\/check-runs\?[\w=&]+$/,
   /^actions\/jobs\/\d+\/logs$/, /^actions\/workflows\/monitor\.yml\/runs\?[\w=&]+$/, /^code-scanning\/alerts\?[\w=&/]+$/,
   /^deployments\?[\w=&-]+$/, /^deployments\/\d+\/statuses\?[\w=&]+$/, /^contents\/scripts\/cd-risk-gate\.mjs\?ref=main$/];
@@ -88,6 +88,15 @@ function ultimos(checks) {
   for (const c of [...checks].sort((a, b) => String(a.started_at).localeCompare(String(b.started_at)) || a.id - b.id)) m.set(`${c.app?.slug}|${c.name}`, c);
   return m;
 }
+const exigeOs5 = s => PROTEGIDOS.every(([n, app]) => s?.checks?.some(c => c.context === n && c.app_id === app));
+/** O que falta na proteção detalhada. Só o valor exato conta: campo ausente é falta, inclusive a lista de quem pode pular o PR. */
+function faltasDaProtecao(p) {
+  const bypass = p.required_pull_request_reviews?.bypass_pull_request_allowances;
+  return [['5 gates com o app de origem', exigeOs5(p.required_status_checks)], ['branch atualizada (strict)', p.required_status_checks.strict === true],
+    ['regra vale para administradores', p.enforce_admins?.enabled === true],
+    ['PR obrigatório, com lista de bypass informada e vazia', ['users', 'teams', 'apps'].every(k => Array.isArray(bypass?.[k]) && bypass[k].length === 0)],
+    ['force push desligado', p.allow_force_pushes?.enabled === false], ['exclusão desligada', p.allow_deletions?.enabled === false]].filter(([, ok]) => !ok).map(([n]) => n);
+}
 const passou = c => c.status === 'completed' && c.conclusion === 'success';
 
 const ehSha = v => typeof v === 'string' && /^[0-9a-f]{40}$/.test(v);
@@ -120,6 +129,7 @@ async function coletar(numero, api) {
   if (!ev.pr || !ev.main) return { ev, falhas };
   const head = ev.pr.head.sha, main = ev.main.commit.sha;
   await Promise.all([
+    fonte('protecao', async () => { const p = await api.json(`${R}/branches/main/protection`); return exigir(p?.required_status_checks && typeof p.required_status_checks === 'object', p); }),
     fonte('merge', async () => {
       const m = await api.json(`${R}/git/commits/${ev.pr.merge_commit_sha}`);
       return exigir(ehSha(m?.sha) && ehSha(m.tree?.sha) && Array.isArray(m.parents) && m.parents.every(p => ehSha(p?.sha)), m);
@@ -142,12 +152,12 @@ async function coletar(numero, api) {
       const [d] = await api.json(`${R}/deployments?environment=github-pages&per_page=1`);
       if (!d) return null;
       const [s] = await api.json(`${R}/deployments/${d.id}/statuses?per_page=1`);
-      return { sha: d.sha, estado: s?.state };
+      return { sha: d.sha, estado: s?.state, em: s?.created_at };
     }),
     fonte('monitor', async () => (await api.json(`${R}/actions/workflows/monitor.yml/runs?per_page=1`)).workflow_runs[0] ?? null),
     fonte('gateMain', async () => (await api.json(`${R}/contents/${GATE}?ref=main`)).sha)
   ]);
-  // O log do checkout diz qual merge o job testou. Só a primeira ocorrência vale: vem antes de qualquer código do PR.
+  // O log do checkout diz qual merge o job testou: SHA completo no fetch, pais no HEAD. Só a primeira ocorrência vale: vem antes de qualquer código do PR.
   if (ev.checks) {
     ev.ci = {};
     const atuais = ultimos(ev.checks);
@@ -155,8 +165,9 @@ async function coletar(numero, api) {
       const c = atuais.get(`${ACTIONS}|${nome}`);
       if (c) await fonte(`log ${nome}`, async () => {
         const texto = await api.texto(`${R}/actions/jobs/${c.id}/logs`);
-        const m = /HEAD is now at [0-9a-f]+ Merge ([0-9a-f]{40}) into ([0-9a-f]{40})/.exec(texto);
-        ev.ci[nome] = { head: m?.[1] ?? null, base: m?.[2] ?? null, e2e: /\[e2e\] mode=(\w+) /.exec(texto)?.[1] ?? null };
+        const f = /\+([0-9a-f]{40}):refs\/remotes\/pull\/(\d+)\/merge\b/.exec(texto);
+        const m = /HEAD is now at ([0-9a-f]{7,40}) Merge ([0-9a-f]{40}) into ([0-9a-f]{40})/.exec(texto);
+        ev.ci[nome] = { merge: f && m && Number(f[2]) === numero && f[1].startsWith(m[1]) ? f[1] : null, head: m?.[2] ?? null, base: m?.[3] ?? null, e2e: /\[e2e\] mode=(\w+) /.exec(texto)?.[1] ?? null };
       });
     }));
   }
@@ -171,13 +182,17 @@ async function coletar(numero, api) {
 // ---------- Decisão ----------
 // Fixo no código: nenhuma API prova um ensaio de volta, então nenhum campo de PR ou evidência o declara feito.
 const BLOQUEIOS_AUTOMACAO = ['ROLLBACK_NAO_ENSAIADO: não há fonte verificável de reversão ensaiada', 'POLITICA_NAO_ATIVADA: modo sombra'];
+// Fato conferido em 2026-12-24: monitor.yml só testa se API, login e PWA respondem; /api/health não traz commit, e o head_sha do run é o do workflow.
+// Fica fixo até existir uma fonte real. Só os testes passam outra lista; a CLI não.
+const BLOQUEIOS_DE_FONTE = [['MONITOR_SEM_SHA_DE_PRODUCAO', 'o monitor não informa o commit que a API está servindo']];
 const canonico = v => Array.isArray(v) ? v.map(canonico) : v && typeof v === 'object'
   ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canonico(v[k])])) : v;
-export async function avaliarPr(numero, { api = criarApi(), agora = new Date() } = {}) {
+export async function avaliarPr(numero, { api = criarApi(), agora = new Date(), bloqueiosDeFonte = BLOQUEIOS_DE_FONTE } = {}) {
   const { ev, falhas } = await coletar(numero, api);
   const halts = [], notas = [];
   const halt = (codigo, detalhe = '') => halts.push({ codigo, detalhe: String(detalhe) });
   for (const f of falhas) halt('FONTE_DESCONHECIDA', f);
+  for (const [codigo, detalhe] of bloqueiosDeFonte) halt(codigo, detalhe);
   const { pr, main, merge } = ev;
   const arquivos = (ev.arquivos ?? []).map(f => { const [classe, dominio] = classificarArquivo(f); return { ...f, classe, dominio }; });
   const classe = arquivos.length ? ORDEM[Math.max(...arquivos.map(f => ORDEM.indexOf(f.classe)))] : 'IRREVERSIVEL';
@@ -220,6 +235,8 @@ export async function avaliarPr(numero, { api = criarApi(), agora = new Date() }
       }
       for (const [nome, ci] of Object.entries(ev.ci)) {
         if (ci.head !== head || ci.base !== base) halt('CI_DE_OUTRO_SHA', nome);
+        // SHA igual implica a mesma árvore, que é a do certificado.
+        if (!ci.merge || ci.merge !== merge?.sha) halt('MERGE_NAO_TESTADO', nome);
         if (classe !== 'BAIXO' && nome.startsWith('E2E') && ci.e2e !== 'full') halt('E2E_PARCIAL', `${nome}: ${ci.e2e}`);
       }
     }
@@ -239,14 +256,18 @@ export async function avaliarPr(numero, { api = criarApi(), agora = new Date() }
     if ('monitor' in ev) {
       const idade = (agora - new Date(ev.monitor?.created_at ?? NaN)) / 60_000;
       if (!ev.monitor || !passou(ev.monitor) || !(idade >= 0 && idade <= MONITOR_MAX_MIN)) halt('MONITOR_NAO_PASS', ev.monitor ? `${ev.monitor.conclusion}, há ${Math.round(idade)} min` : 'sem execução');
+      // Liga a sondagem à main atual e à publicação da PWA. O commit da API segue sem fonte (BLOQUEIOS_DE_FONTE).
+      if (ev.monitor && (ev.monitor.head_sha !== base || ev.monitor.head_branch !== 'main' || !(new Date(ev.monitor.created_at) >= new Date(ev.publicacao?.em ?? NaN)))) halt('MONITOR_DE_OUTRO_SHA', 'não rodou na main atual depois da publicação dela');
     }
     if (ev.checksBase) {
       const daBase = ultimos(ev.checksBase);
-      const ruins = [...GATES, AGREGADOR].filter(n => { const c = daBase.get(`${ACTIONS}|${n}`); return !c || !passou(c); });
+      const ruins = EXIGIDOS.filter(([n, app]) => { const c = daBase.get(`${app}|${n}`); return !c || !passou(c); }).map(([n]) => n);
       if (ruins.length) halt('BASE_NAO_VERDE', `a main atual não tem verde: ${ruins.join(', ')}`);
     }
     const exigidosMain = main.protection?.required_status_checks;
-    if (!main.protected || exigidosMain?.enforcement_level !== 'everyone' || !PROTEGIDOS.every(([n, app]) => exigidosMain.checks?.some(c => c.context === n && c.app_id === app))) halt('PROTECAO_INSUFICIENTE', 'a main precisa exigir de todos os 5 gates, com o app de origem');
+    if (!main.protected || exigidosMain?.enforcement_level !== 'everyone' || !exigeOs5(exigidosMain)) halt('PROTECAO_INSUFICIENTE', 'a main precisa exigir de todos os 5 gates, com o app de origem');
+    const faltas = ev.protecao ? faltasDaProtecao(ev.protecao) : [];
+    if (faltas.length) halt('PROTECAO_INSUFICIENTE', `falta provar: ${faltas.join('; ')}`);
     // 6. O próprio gate precisa ser o da main, não o da branch avaliada
     if ('gateMain' in ev && ev.gateMain !== GATE_BLOB) halt('GATE_FORA_DA_MAIN');
     // 7. Conteúdo

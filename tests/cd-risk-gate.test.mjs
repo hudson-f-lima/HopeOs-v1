@@ -16,26 +16,32 @@ const ACTIONS = ['Gates offline (sem Supabase)', 'Migrations + gates SQL (Postgr
   'CodeQL (JavaScript)', ...[1, 2, 3, 4].map(n => `E2E da PWA (shard ${n}/4)`), 'E2E da PWA (Playwright + CSP do render.yaml)'];
 const check = (id, name, slug = 'github-actions', extra = {}) => ({ id, name, app: { slug }, status: 'completed', conclusion: 'success',
   started_at: '2026-12-23T11:00:00Z', head_sha: HEAD, ...extra });
-const log = (head = HEAD, base = MAIN, modo = 'surgical') =>
-  `2026-12-23T11:00:01.0Z HEAD is now at ccccccc Merge ${head} into ${base}\n2026-12-23T11:00:02.0Z   E2E_MODE: surgical\n2026-12-23T11:00:03.0Z [e2e] mode=${modo} shard=1/4 (22/88 suites)\n`;
+// Formato real do actions/checkout: o fetch traz o SHA completo do merge antes de qualquer código do PR.
+const log = (head = HEAD, base = MAIN, modo = 'surgical', merge = MERGE, pr = 7) =>
+  `2026-12-23T11:00:00.0Z [command]/usr/bin/git fetch --depth=1 origin +${merge}:refs/remotes/pull/${pr}/merge\n2026-12-23T11:00:01.0Z HEAD is now at ${merge.slice(0, 7)} Merge ${head} into ${base}\n2026-12-23T11:00:02.0Z   E2E_MODE: surgical\n2026-12-23T11:00:03.0Z [e2e] mode=${modo} shard=1/4 (22/88 suites)\n`;
 const arquivo = (filename, extra = {}) => ({ filename, status: 'modified', additions: 1, deletions: 0, patch: '@@ -1 +1,2 @@\n a\n+linha', ...extra });
 const revisao = (extra = {}) => ({ id: 1, user: { login: 'revisora' }, author_association: 'COLLABORATOR', state: 'APPROVED', commit_id: HEAD, submitted_at: '2026-12-23T11:30:00Z', ...extra });
 
 // Nome e app reais: 15368 = GitHub Actions, 57789 = resultado do CodeQL (não o job).
 const protegidos = () => [...[0, 1, 8, 2].map(i => ({ context: ACTIONS[i], app_id: 15368 })), { context: 'CodeQL', app_id: 57789 }];
+/** GET /branches/main/protection, pelo esquema da documentação do GitHub. O payload real ainda responde 403. */
+const protecaoCompleta = () => ({ required_status_checks: { strict: true, contexts: protegidos().map(c => c.context), checks: protegidos() }, enforce_admins: { enabled: true },
+  required_pull_request_reviews: { required_approving_review_count: 0, bypass_pull_request_allowances: { users: [], teams: [], apps: [] } },
+  allow_force_pushes: { enabled: false }, allow_deletions: { enabled: false } });
 /** Mundo mínimo elegível: só documentação, tudo verde e vinculado aos três SHAs. */
 function mundo() {
   const m = {
     pr: { number: 7, state: 'open', merged: false, draft: false, mergeable: true, merge_commit_sha: MERGE, changed_files: 1, title: 'docs: guia',
       body: 'Ajusta o guia.', user: { login: 'autora' }, base: { ref: 'main', sha: MAIN, repo: { full_name: REPO } }, head: { ref: 'x', sha: HEAD, repo: { full_name: REPO } } },
     main: { commit: { sha: MAIN }, protected: true, protection: { enabled: true, required_status_checks: { enforcement_level: 'everyone', checks: protegidos() } } },
+    protecao: protecaoCompleta(),
     merge: { sha: MERGE, tree: { sha: sha('e') }, parents: [{ sha: MAIN }, { sha: HEAD }] },
     compare: { behind_by: 0, merge_base_commit: { sha: MAIN } }, files: [arquivo('docs/GUIA.md')], commits: [{ sha: HEAD }], abertos: [{ number: 7, head: { sha: HEAD } }],
     checks: [...ACTIONS.map((n, i) => check(i + 1, n)), check(20, 'CodeQL', 'github-advanced-security')],
     logs: {}, reviews: [revisao()], threads: [], alertas: [], outros: {},
-    baseChecks: ACTIONS.map((n, i) => check(i + 101, n, 'github-actions', { head_sha: MAIN })),
+    baseChecks: [...ACTIONS.map((n, i) => check(i + 101, n, 'github-actions', { head_sha: MAIN })), check(120, 'CodeQL', 'github-advanced-security', { head_sha: MAIN })],
     deployments: [{ id: 5, sha: MAIN, environment: 'github-pages' }], deployStatus: [{ state: 'success', created_at: '2026-12-23T10:00:00Z' }],
-    monitor: { workflow_runs: [{ status: 'completed', conclusion: 'success', created_at: '2026-12-23T11:40:00Z' }] },
+    monitor: { workflow_runs: [{ status: 'completed', conclusion: 'success', created_at: '2026-12-23T11:40:00Z', head_sha: MAIN, head_branch: 'main', event: 'schedule' }] },
     gate: { sha: blob(fonteGate) }, falha: {}, chamadas: [], aoFinal: null
   };
   for (let i = 1; i <= 8; i++) m.logs[i] = log();
@@ -51,6 +57,7 @@ function apiDe(m) {
     const fatia = l => l.slice((pagina - 1) * 100, pagina * 100);
     if (p === 'pulls/7') { if (++leiturasPr > 1 && m.aoFinal) m.aoFinal(m); return structuredClone(m.pr); }
     if (p === 'branches/main') return structuredClone(m.main);
+    if (p === 'branches/main/protection') return structuredClone(m.protecao);
     if (p === `git/commits/${MERGE}`) return m.merge;
     if (p.startsWith('compare/')) return m.compare;
     if (p === 'pulls/7/files') return fatia(m.files);
@@ -71,7 +78,9 @@ function apiDe(m) {
   };
   return { json: async c => responder(c), texto: async c => responder(c) };
 }
-const avaliar = m => avaliarPr(7, { api: apiDe(m), agora: AGORA });
+// O bloqueio fixo do monitor (sem SHA de produção) fica fora só aqui, para exercitar as demais regras. A CLI não tem essa opção.
+const deps = (api, extra = {}) => ({ api, agora: AGORA, bloqueiosDeFonte: [], ...extra });
+const avaliar = m => avaliarPr(7, deps(apiDe(m)));
 const codigos = r => r.halts.map(h => h.codigo);
 const e2eCompleto = m => { for (let i = 5; i <= 8; i++) m.logs[i] = log(HEAD, MAIN, 'full'); };
 const ui = m => { m.files = [arquivo('apps/business/css/app.css')]; e2eCompleto(m); };
@@ -93,7 +102,7 @@ test('certificado muda quando a evidência muda e é igual para a mesma evidênc
   const a = await avaliar(mundo()), b = await avaliar(mundo()); assert.equal(a.certificado.evidencia_sha256, b.certificado.evidencia_sha256);
   // A ordem de chegada das respostas da rede não pode mudar o certificado.
   const base = apiDe(mundo()); let n = 0; const atraso = f => async c => { await new Promise(ok => setTimeout(ok, 40 - (n++ % 20) * 2)); return f(c); };
-  const lento = await avaliarPr(7, { api: { json: atraso(base.json), texto: atraso(base.texto) }, agora: AGORA });
+  const lento = await avaliarPr(7, deps({ json: atraso(base.json), texto: atraso(base.texto) }));
   assert.equal(lento.certificado.evidencia_sha256, a.certificado.evidencia_sha256);
   const m = mundo(); m.checks[0].id = 999; m.logs[999] = log();
   assert.notEqual((await avaliar(m)).certificado.evidencia_sha256, a.certificado.evidencia_sha256);
@@ -177,6 +186,32 @@ const negativos = {
   'monitor nunca rodou': ['MONITOR_NAO_PASS', m => { m.monitor.workflow_runs = []; }],
   'base vermelha': ['BASE_NAO_VERDE', m => { m.baseChecks[0].conclusion = 'failure'; }],
   'base sem gates': ['BASE_NAO_VERDE', m => { m.baseChecks = []; }],
+  // RED-02: base com CodeQL, proteção completa, merge exato e monitor ligado ao SHA
+  'RED-02 base com CodeQL vermelho': ['BASE_NAO_VERDE', m => { m.baseChecks.at(-1).conclusion = 'failure'; }],
+  'RED-02 base sem resultado do CodeQL (só o job)': ['BASE_NAO_VERDE', m => { m.baseChecks.pop(); }],
+  'RED-02 base com CodeQL publicado por outro app': ['BASE_NAO_VERDE', m => { m.baseChecks.at(-1).app.slug = 'github-actions'; }],
+  'RED-02 proteção sem strict': ['PROTECAO_INSUFICIENTE', m => { m.protecao.required_status_checks.strict = false; }],
+  'RED-02 proteção com strict ausente': ['PROTECAO_INSUFICIENTE', m => { delete m.protecao.required_status_checks.strict; }],
+  'RED-02 administradores fora da regra': ['PROTECAO_INSUFICIENTE', m => { m.protecao.enforce_admins.enabled = false; }],
+  'RED-02 enforce_admins ausente': ['PROTECAO_INSUFICIENTE', m => { delete m.protecao.enforce_admins; }],
+  'RED-02 PR não obrigatório': ['PROTECAO_INSUFICIENTE', m => { delete m.protecao.required_pull_request_reviews; }],
+  'RED-02 pessoa com bypass de PR': ['PROTECAO_INSUFICIENTE', m => { m.protecao.required_pull_request_reviews.bypass_pull_request_allowances.users.push({ login: 'x' }); }],
+  'RED-02 app com bypass de PR': ['PROTECAO_INSUFICIENTE', m => { m.protecao.required_pull_request_reviews.bypass_pull_request_allowances.apps.push({ slug: 'x' }); }],
+  'RED-02 bypass não informado': ['PROTECAO_INSUFICIENTE', m => { delete m.protecao.required_pull_request_reviews.bypass_pull_request_allowances; }],
+  'RED-02 force push permitido': ['PROTECAO_INSUFICIENTE', m => { m.protecao.allow_force_pushes.enabled = true; }],
+  'RED-02 exclusão permitida': ['PROTECAO_INSUFICIENTE', m => { m.protecao.allow_deletions.enabled = true; }],
+  'RED-02 proteção detalhada sem um dos gates': ['PROTECAO_INSUFICIENTE', m => { m.protecao.required_status_checks.checks.pop(); }],
+  'RED-02 proteção detalhada vazia': ['FONTE_DESCONHECIDA', m => { m.protecao = null; }],
+  'RED-02 CI testou outro merge com os mesmos pais': ['MERGE_NAO_TESTADO', m => { m.logs[1] = log(HEAD, MAIN, 'surgical', VELHO); }],
+  'RED-02 log sem o SHA completo do merge': ['MERGE_NAO_TESTADO', m => { m.logs[2] = m.logs[2].split('\n').slice(1).join('\n'); }],
+  'RED-02 merge de outro PR no log': ['MERGE_NAO_TESTADO', m => { m.logs[3] = log(HEAD, MAIN, 'surgical', MERGE, 8); }],
+  'RED-02 merge forjado depois do original': ['MERGE_NAO_TESTADO', m => { m.logs[4] = log(HEAD, MAIN, 'surgical', VELHO) + log(); }],
+  'RED-02 fetch e checkout divergentes': ['MERGE_NAO_TESTADO', m => { m.logs[1] = m.logs[1].replace('at ccccccc', 'at ddddddd'); }],
+  'RED-02 monitor de outro SHA': ['MONITOR_DE_OUTRO_SHA', m => { m.monitor.workflow_runs[0].head_sha = VELHO; }],
+  'RED-02 monitor sem SHA': ['MONITOR_DE_OUTRO_SHA', m => { delete m.monitor.workflow_runs[0].head_sha; }],
+  'RED-02 monitor de outra branch': ['MONITOR_DE_OUTRO_SHA', m => { m.monitor.workflow_runs[0].head_branch = 'feat/x'; }],
+  'RED-02 monitor anterior à publicação': ['MONITOR_DE_OUTRO_SHA', m => { m.deployStatus[0].created_at = '2026-12-23T11:50:00Z'; }],
+  'RED-02 publicação sem data': ['MONITOR_DE_OUTRO_SHA', m => { delete m.deployStatus[0].created_at; }],
   'proteção sem gate obrigatório': ['PROTECAO_INSUFICIENTE', m => { m.main.protection.required_status_checks.checks.pop(); }],
   'proteção só com os 3 gates atuais, mesmo com revisão': ['PROTECAO_INSUFICIENTE', m => { m.main.protection.required_status_checks.checks = protegidos().slice(0, 3); }],
   'proteção aceita o gate de qualquer app': ['PROTECAO_INSUFICIENTE', m => { m.main.protection.required_status_checks.checks[4].app_id = null; }],
@@ -197,7 +232,7 @@ for (const [nome, [codigo, estragar]] of Object.entries(negativos)) test(`HALT �
 });
 
 const fontes = { 'pulls/7/files': 1, 'pulls/7/commits': 1, 'pulls/7/reviews': 1, review_threads: 1, 'code-scanning/alerts': 1, [`commits/${HEAD}/check-runs`]: 1,
-  [`commits/${MAIN}/check-runs`]: 1, 'compare/': 1, 'git/commits/': 1, 'branches/main': 1, 'pulls?': 1, deployments: 1, 'monitor.yml': 1, 'contents/': 1, 'actions/jobs/1/': 1 };
+  [`commits/${MAIN}/check-runs`]: 1, 'compare/': 1, 'git/commits/': 1, 'branches/main': 1, 'branches/main/protection': 1, 'pulls?': 1, deployments: 1, 'monitor.yml': 1, 'contents/': 1, 'actions/jobs/1/': 1 };
 for (const trecho of Object.keys(fontes)) test(`HALT · API indisponível (403): ${trecho.replace(/[ab]{40}/, '<sha>')}`, async () => {
   const m = mundo(); m.falha[trecho] = 'HTTP 403'; const r = await avaliar(m);
   assert.equal(r.decisao, 'HALT'); assert.ok(codigos(r).includes('FONTE_DESCONHECIDA'), String(codigos(r)));
@@ -290,6 +325,15 @@ test('CLI recusa atestado em arquivo, atalhos e uso inválido; falha total é HA
   for (const args of [[], ['--force'], ['--pr'], ['--pr', '0'], ['--pr', '7;x'], ['--pr', '7', '--evidence', 'x.json'], ['--snapshot', 'x.json']]) assert.equal((await executar(args)).exit, 2);
   const r = await executar(['--pr', '7'], { api: { json: async () => { throw new Error('token-privado HTTP 401'); }, texto: async () => '' }, agora: AGORA });
   assert.equal(r.exit, 1); assert.equal(JSON.parse(r.saida).decisao, 'HALT'); assert.ok(!r.saida.includes('token-privado'));
-  const ok = await executar(['--pr', '7'], { api: apiDe(mundo()), agora: AGORA }); assert.equal(ok.exit, 0);
-  const m = mundo(); e2eCompleto(m); comArquivos(m, arquivo('AGENTS.md')); assert.equal((await executar(['--pr', '7'], { api: apiDe(m), agora: AGORA })).exit, 4);
+  const ok = await executar(['--pr', '7'], deps(apiDe(mundo()))); assert.equal(ok.exit, 0);
+  const m = mundo(); e2eCompleto(m); comArquivos(m, arquivo('AGENTS.md')); assert.equal((await executar(['--pr', '7'], deps(apiDe(m)))).exit, 4);
+});
+test('RED-02 monitor não informa o commit em produção: com tudo verde, a CLI ainda dá HALT', async () => {
+  const r = await executar(['--pr', '7'], { api: apiDe(mundo()), agora: AGORA }); const saida = JSON.parse(r.saida);
+  assert.equal(r.exit, 1); assert.deepEqual(codigos(saida), ['MONITOR_SEM_SHA_DE_PRODUCAO']);
+  assert.deepEqual([saida.autoriza_release, saida.automacao_permitida], [false, false]);
+});
+test('RED-02 nenhum argumento ou variável de ambiente retira o bloqueio do monitor', async () => {
+  for (const args of [['--pr', '7', '--sem-bloqueio'], ['--pr', '7', 'bloqueiosDeFonte=[]']]) assert.equal((await executar(args)).exit, 2);
+  assert.doesNotMatch(fonteGate.toString(), /process\.env/);
 });
