@@ -3,6 +3,7 @@
 // Requer: node backend/scripts/dev-memory-api.js (seed padrão) + PWA em :5599.
 const { autorizacaoAdmin } = require('./sessao-fixture');
 const fs = require('fs');
+const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 const { abrirFolha } = require('./navegacao');
 const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
@@ -27,11 +28,37 @@ async function entrar(b, email) {
 }
 
 (async () => {
+  // P1.6: somente o runner local com a API de memória e dados sintéticos.
+  for (const origem of [API, WEB]) assert.match(origem, /^http:\/\/127\.0\.0\.1:\d+$/, 'destino deve ser loopback');
   const servicos = await db('servicos'); const profs = await db('profissionais');
   const corte = servicos.find(s => s.nome === 'Corte'); const barba = servicos.find(s => s.nome === 'Barba');
   const ana = profs.find(p => p.nome === 'Ana'); const outro = profs.find(p => p.id !== ana.id);
   const c1 = await preparar('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-gn-1', itens: [{ tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }], payments: [{ formaCode: 'pix', valorCentavos: 5000 }], gorjetaCentavos: 1000 });
-  const c2 = await preparar('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-gn-2', itens: [{ tipo: 'servico', servicoId: corte.id, profissionalId: outro.id }], payments: [{ formaCode: 'pix', valorCentavos: 6500 }], gorjetaCentavos: 500 });
+  const ag = (await db('agendamentos')).find(a => a.data === hojeSP && a.status === 'agendado' && a.servico_id === corte.id && a.profissional_id === outro.id);
+  assert.ok(ag, 'agenda sintética do mesmo cliente/profissional');
+  const pedido = { data: hojeSP, clienteId: ag.cliente_id, agendamentoId: ag.id, idempotencyKey: 'e2e-gn-2', itens: [{ tipo: 'servico', servicoId: corte.id, profissionalId: outro.id }], payments: [{ formaCode: 'pix', valorCentavos: 6500 }], gorjetaCentavos: 500 };
+  const c2 = await preparar('/checkout/close', pedido);
+  assert.ok(c2.ok, JSON.stringify(c2.error));
+  const id = c2.data.saved.comandoId;
+  const vinculos = async () => (await db('checkout_agendamentos_046')).filter(v => v.agendamento_id === ag.id);
+  assert.equal((await vinculos()).length, 1);
+  assert.equal((await vinculos())[0].comando_id, id);
+  assert.equal((await db('agendamentos')).find(a => a.id === ag.id).status, 'concluido');
+  const tabelas = ['comandos', 'comando_itens', 'comando_pagamentos', 'caixa_movimentos', 'checkout_agendamentos_046'];
+  const contagens = async () => Promise.all(tabelas.map(async t => (await db(t)).length));
+  const antesReplay = await contagens();
+  const replay = await preparar('/checkout/close', pedido);
+  assert.ok(replay.ok);
+  assert.equal(replay.data.saved.comandoId, id);
+  const conflito = await preparar('/checkout/close', { ...pedido, agendamentoId: require('node:crypto').randomUUID() });
+  assert.equal(conflito.ok, false);
+  assert.equal(conflito.error.code, 'IDEMPOTENCY_MISMATCH');
+  assert.deepEqual(await contagens(), antesReplay, 'replay e chave divergente não geram efeitos novos');
+  const fechamento = await preparar('/caixa/fechamentos', { data: hojeSP, contadoDinheiroCentavos: 0, idempotencyKey: 'p16-caixa' });
+  assert.ok(fechamento.ok, JSON.stringify(fechamento.error));
+  assert.equal(fechamento.data.quantidadeComandas, 2);
+  assert.equal(fechamento.data.diferencaCentavos, 0);
+  console.log('P1.6 memória: vínculo único, replay, conflito e fechamento persistido OK');
   confere('checkouts do seed', c1.ok && c2.ok, JSON.stringify([c1.error, c2.error]));
   const itens = await db('comando_itens'); const gorjetas = await db('comando_gorjetas');
   const esperadoAna = itens.filter(i => i.profissional_id === ana.id).reduce((s, i) => s + i.comissao_centavos, 0) + gorjetas.filter(g => g.profissional_id === ana.id).reduce((s, g) => s + g.valor_liquido_centavos, 0);
@@ -100,6 +127,26 @@ async function entrar(b, email) {
   confere('CSV: BOM + cabeçalho + 2 linhas', csv.charCodeAt(0) === 0xFEFF && linhas.length === 3 && linhas[0].includes('Cota-parte salão (R$)'), `${linhas.length} linhas`);
   confere('CSV: valores em reais com vírgula', linhas.some(l => l.includes(';40,00;')) && linhas.some(l => l.includes(';60,00;')), linhas.slice(1).join(' | '));
   confere('CSV: mensagem de confirmação', /2 linha\(s\) exportada/.test(await admin.textContent('#exportarContadorMsg')));
+  // Mesma comanda: estorno total preserva venda original, vínculo e fechamento.
+  const original = (await db('comando_itens')).filter(i => i.comando_id === id);
+  const movComanda = async () => (await db('caixa_movimentos')).filter(m => m.comando_id === id);
+  const estorno = await preparar(`/comandas/${id}/estorno`, { tipo: 'total', idempotencyKey: 'p16-estorno', motivoCodigo: 'erro_lancamento', motivo: 'Estorno da jornada sintética' });
+  assert.ok(estorno.ok, JSON.stringify(estorno.error));
+  assert.deepEqual((await db('comando_itens')).filter(i => i.comando_id === id), original);
+  assert.equal((await vinculos()).length, 1);
+  assert.equal((await vinculos())[0].comando_id, id);
+  assert.equal((await movComanda()).reduce((n,m) => n + Number(m.valor_centavos), 0), 0);
+  assert.equal((await db('caixa_fechamentos')).filter(f => f.id === fechamento.data.id).length, 1);
+  const ganhos = await preparar(`/relatorios/meus-ganhos?mes=${hojeSP.slice(0,7)}&profissionalId=${outro.id}`);
+  assert.ok(ganhos.ok, JSON.stringify(ganhos.error));
+  const extrato = ganhos.data.extrato.linhas.filter(l => l.comandaId === id);
+  assert.ok(extrato.some(l => l.lancamento === 'venda' && l.valorCentavos > 0));
+  assert.ok(extrato.some(l => l.lancamento === 'estorno' && l.valorCentavos < 0));
+  assert.equal(extrato.reduce((n,l) => n + l.valorCentavos, 0), 0);
+  const [apos] = await Promise.all([admin.waitForEvent('download', { timeout: 10000 }), admin.click('#btnExportarContador')]);
+  const linhasApos = fs.readFileSync(await apos.path(), 'utf8').trim().split('\r\n').slice(1).map(l => l.split(';')).filter(l => l[2] === id);
+  assert.deepEqual(linhasApos.map(l => [l[1],l[7]]).sort(), [['estorno','-60,00'],['venda','60,00']]);
+  console.log('P1.6 memória: estorno, extrato, caixa e CSV da mesma comanda reconciliados');
   console.log('ADMIN erros:', JSON.stringify(admin.erros));
 
   await b.close();
