@@ -124,6 +124,8 @@ Base auditada: `9976d7d78e9768b6a978a4854d329c74c6e3052f`. Preserva o registro h
 
 **Decisão confirmada:** comissão incide sobre o preço efetivo do serviço, inclusive o adicional autorizado; não sobre o valor pago como sinal nem sobre o saldo. O sinal compõe o pagamento, não é desconto nem nova venda. Preservar percentual, modelo, rateio, cota-parte e reconhecimento existentes; hipóteses não constituem política ativa. A alíquota do exemplo não deve virar configuração padrão.
 
+**Backlog futuro (Owner, 24/12/2026):** manter a modalidade unificada como única opção na versão atual. Avaliar posteriormente modalidade configurável de adicional segregado, preservando ambas as escolhas quando homologadas. Antes de implementar a alternativa, definir destinatário e base de comissão do adicional, cota-parte, incidência fiscal, conciliação, estorno e exibição ao cliente; não presumir regra financeira nem ativar configuração agora.
+
 **Intenção gerencial:** ao analisar feriado/horário extra, partir de serviço/profissional e preço autoritativo, informar hipóteses de adicional e sinal e visualizar total, sinal, saldo e base de comissão em uma revisão claramente marcada como simulação. Não perguntar preço já existente; não inferir unidade, disponibilidade, elegibilidade ou preço quando não comprovados. Sem consumidor apropriado demonstrado, não criar motor, rota, botão, configuração ou interface isolada.
 
 | Evidência na base | Reuso e limite |
