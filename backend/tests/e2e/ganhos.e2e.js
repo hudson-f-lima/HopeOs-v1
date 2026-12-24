@@ -145,7 +145,20 @@ async function entrar(b, email) {
   assert.equal(extrato.reduce((n,l) => n + l.valorCentavos, 0), 0);
   const [apos] = await Promise.all([admin.waitForEvent('download', { timeout: 10000 }), admin.click('#btnExportarContador')]);
   const linhasApos = fs.readFileSync(await apos.path(), 'utf8').trim().split('\r\n').slice(1).map(l => l.split(';')).filter(l => l[2] === id);
-  assert.deepEqual(linhasApos.map(l => [l[1],l[7]]).sort(), [['estorno','-60,00'],['venda','60,00']]);
+  // toCsv neutraliza TODO texto iniciado por '-' com apóstrofo; preserve o
+  // escape no arquivo (proteção contra fórmulas), não trate como crédito.
+  assert.deepEqual(linhasApos.map(l => [l[1],l[7]]).sort(), [['estorno', "'-60,00"],['venda','60,00']]);
+  const relatorio = await preparar(`/relatorios/servicos-prestados?mes=${hojeSP.slice(0,7)}`);
+  assert.ok(relatorio.ok, JSON.stringify(relatorio.error));
+  const valoresApi = relatorio.data.linhas.filter(l => l.comandaId === id).map(l => [l.lancamento, l.valorCentavos]).sort();
+  assert.deepEqual(valoresApi, [['estorno', -6000], ['venda', 6000]]);
+  const valoresCsv = linhasApos.map(l => {
+    const decimal = /^('|)(-?)([0-9]+),([0-9]{2})$/.exec(l[7]);
+    assert.ok(decimal, 'decimal da fixture CSV');
+    return [l[1], (decimal[2] === '-' ? -1 : 1) * (Number(decimal[3]) * 100 + Number(decimal[4]))];
+  }).sort();
+  assert.deepEqual(valoresCsv, valoresApi);
+  assert.equal(valoresCsv.reduce((n,l) => n + l[1], 0), 0);
   console.log('P1.6 memória: estorno, extrato, caixa e CSV da mesma comanda reconciliados');
   console.log('ADMIN erros:', JSON.stringify(admin.erros));
 
