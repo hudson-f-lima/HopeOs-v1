@@ -1751,6 +1751,12 @@ function periodoInsights(query) {
   return { from, to, hoje, minutoAtual };
 }
 
+const { criarHandlerCapacidadeHistorica } = require('../services/CapacityHistoryEndpoint');
+const handleCapacityHistory = criarHandlerCapacidadeHistorica({
+  criarServico: empresaId => new InsightsService(empresaId),
+  agora: () => agoraNoFuso(env.APP_TIMEZONE, clock.agora())
+});
+
 router.get('/insights/occupancy', authorize('painel:operacional'), async (req, res, next) => {
   try {
     const { from, to, hoje, minutoAtual } = periodoInsights(req.query);
@@ -1759,6 +1765,8 @@ router.get('/insights/occupancy', authorize('painel:operacional'), async (req, r
     res.json({ ok: true, data });
   } catch (err) { next(err); }
 });
+
+router.get('/insights/capacity-history', authorize('painel:financeiro'), handleCapacityHistory);
 
 router.get('/insights/margin', authorize('painel:financeiro'), async (req, res, next) => {
   try {
