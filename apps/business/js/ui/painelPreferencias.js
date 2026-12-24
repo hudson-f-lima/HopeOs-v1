@@ -59,7 +59,10 @@ export function aplicarPreferencias() {
     c.classList.toggle('bento-fixado', prefs.fixados.includes(id));
   }
   const raio = el('painelRaioX'); // o Raio-X acompanha o cartão Dinheiro, onde quer que ele fique
-  if (raio) el('bentoDinheiro')?.after(raio);
+  if (raio) {
+    raio.classList.toggle(CLASSE_OCULTO, prefs.ocultos.includes('bentoDinheiro'));
+    el('bentoDinheiro')?.after(raio);
+  }
   renderPainelPersonalizar();
 }
 

@@ -225,6 +225,14 @@ const avisoDoMes = (texto, mes) => norm(texto).startsWith('Mostrando ' + mesTxt(
     await a.screenshot({ path: path.join(SHOTS, 'raio-x-1280.png') });
     await a.setViewportSize({ width: 390, height: 844 });
   }
+  // Preferência: esconder o cartão Dinheiro esconde o Raio-X junto (e restaurar devolve os dois).
+  const marcarDinheiro = async v => { await a.locator('#personalizarLista [data-cartao="bentoDinheiro"] input[data-pref="mostrar"]').setChecked(v); await a.waitForTimeout(100); };
+  await a.click('#btnPersonalizarPainel');
+  await marcarDinheiro(false);
+  confere('raio-x: esconder Dinheiro nas preferências esconde o Raio-X', !(await a.isVisible('#bentoDinheiro')) && !(await a.isVisible('#painelRaioX')));
+  await marcarDinheiro(true);
+  confere('raio-x: restaurar Dinheiro devolve o Raio-X', await a.isVisible('#bentoDinheiro') && await a.isVisible('#painelRaioX'));
+  await a.click('#btnPersonalizarPainel');
   await a.click('#painelLentes [data-lente="hoje"]');
   confere('raio-x: some nas outras lentes', !(await a.isVisible('#painelRaioX')));
   confere('gestor sem erro de página nem 4xx/5xx', a.errs.length === 0, a.errs.join(' | '));
