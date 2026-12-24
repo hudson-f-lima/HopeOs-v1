@@ -165,3 +165,22 @@ O gate lê o **diff** e responde no campo `candidata`. A classe continua ALTO e 
 1. **Revisor:** qual identidade separada conta como independente.
 2. **Recuperação:** proposta: em motor e segurança, base verde e já publicada; em UI, um ensaio com service worker instalado, válido enquanto só o `CACHE_NAME` mudar.
 3. **Fontes:** fechar as lacunas 1, 2, 3 e 10. Sem elas, tudo segue HALT.
+
+## 10. Subclasse candidata `UI_CONSULTA_EXISTENTE` (HOPE-CD-003, 2026-12-24, sombra)
+Tela nova que só lê um endpoint que a base já serve. Entra quando o PR cria módulo em `js/ui/` que importa `api.js`. Classe ALTO, `homologada: false`, nenhuma liberação. O melhor resultado é `A_CONFERIR`: busca por texto não prova comportamento.
+
+**Contrato (`CONSULTAS_APROVADAS`):** só `/insights/capacity-history` com `painel:financeiro`. O gate lê `backend/src/routes/index.js` **no SHA da base** e exige a linha `router.get` com esse `authorize`; sem a leitura, reprova. Endpoint novo no contrato é PR próprio do gate.
+
+| Arquivo | Aceito |
+|---|---|
+| Módulo novo | Literais de caminho só do contrato, `sessionPode` só com a permissão dele, import relativo em uma linha; de `api.js`, só `api`, `onAuthContextChanged`, `StaleContextError` |
+| `js/api.js` | Só a transformação exata do AbortSignal opt-in, em sequência. Base que já a tem não aceita outra mudança |
+| `js/app.js`, `service-worker.js`, `public-assets.json` | Só inicializador; só `CACHE_NAME` maior e os módulos novos; só os módulos novos |
+| CSS, `index.html` | Só acréscimo, sem recurso externo nem código ativo |
+| Testes e runner | E2E novo obrigatório e registrado em `CASOS`; contagem de suites somada do mesmo número; teste existente não muda |
+
+**Caso real (diff do #250, demais fontes vazias):** `A_CONFERIR`, zero reprovas. O SHA dele não está no código e não autoriza nada.
+
+**Limites que o revisor cobre:** endereço montado em tempo de execução; escrita por função importada de outro módulo; posição do bloco dentro de `api.js`; CSS que esconde elemento; `<img>` de outro host; campo financeiro que a tela passe a exibir com nome fora da lista; rota dentro de comentário de bloco na base.
+
+**Continua sem fonte:** proteção detalhada e alertas respondem 403, e não há revisor com identidade GitHub separada. Sem isso, o gate real segue em HALT.
