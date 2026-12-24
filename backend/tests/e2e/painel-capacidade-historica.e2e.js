@@ -174,17 +174,31 @@ async function entrar(b, email, { viewport = { width: 360, height: 800 } } = {})
     await a.getAttribute('#lenteFinanceiro', 'aria-selected') === 'true'
     && await a.evaluate(() => document.activeElement?.id === 'raioOcupacao'));
 
-  // ---- 2. Fixture sintética: grade/legenda, bloqueio parcial, teclado/a11y, 360px e desktop ----
+  // ---- 2. Fixture sintética por query (from/to): grade/legenda, dedup mesmo chip, 360px e desktop ----
   let modoRota = 'ok';
   let p1Liberar = null;
   let p1Iniciada = null;
   let p1PromessaInicio = null;
   let falharProxima = false;
+  let divergirPeriodoProxima = false;
+
+  const comPeriodo = (base, de, ate) => ({ ...base, periodo: { de, ate } });
 
   await a.route('**/api/insights/capacity-history*', async route => {
+    const u = new URL(route.request().url());
+    const qFrom = u.searchParams.get('from') || INI_ATUAL;
+    const qTo = u.searchParams.get('to') || hojeSP;
     if (falharProxima) {
       falharProxima = false;
       await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ ok: false, error: { code: 'INTERNAL_ERROR', message: 'Falha simulada' } }) }).catch(() => {});
+      return;
+    }
+    if (divergirPeriodoProxima) {
+      divergirPeriodoProxima = false;
+      // Envia período diferente da janela solicitada para provar rejeição do envelope divergente.
+      const deErrado = qFrom === INI_ATUAL ? INI_ANT : INI_ATUAL;
+      const ateErrado = qTo === hojeSP ? FIM_ANT : hojeSP;
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, data: comPeriodo(FIXTURE_ALT, deErrado, ateErrado) }) }).catch(() => {});
       return;
     }
     if (modoRota === 'race-p1') {
@@ -192,20 +206,26 @@ async function entrar(b, email, { viewport = { width: 360, height: 800 } } = {})
       const trava = new Promise(resolve => { p1Liberar = resolve; });
       if (p1Iniciada) p1Iniciada();
       await trava;
-      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, data: FIXTURE_OK }) }).catch(() => {});
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, data: comPeriodo(FIXTURE_OK, qFrom, qTo) }) }).catch(() => {});
       return;
     }
     const mapa = { ok: FIXTURE_OK, alt: FIXTURE_ALT, unidade: FIXTURE_UNIDADE_LACUNA, incompleta: FIXTURE_INCOMPLETA };
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, data: mapa[modoRota] || FIXTURE_OK }) }).catch(() => {});
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, data: comPeriodo(mapa[modoRota] || FIXTURE_OK, qFrom, qTo) }) }).catch(() => {});
   });
 
-  // Troca período para invalidar o cache da primeira abertura real e carregar FIXTURE_OK.
+  // Troca período com folha fechada NÃO chama /insights/capacity-history; abrir carrega last_month com periodo.de/ate exato.
+  const nAntesTrocaFechada = a.pedidos.length;
   await a.click('#painelPeriodo [data-atalho="last_month"]');
   await a.waitForTimeout(200);
+  confere('troca de período com folha fechada não consulta /insights/capacity-history',
+    !a.pedidos.slice(nAntesTrocaFechada).some(x => x.startsWith('/api/insights/capacity-history')));
+
   await a.click('#raioOcupacao');
   await a.waitForSelector('#capacidadeHistoricaCorpo .cap-heatmap', { timeout: 10000 });
 
   const corpoOk = await a.textContent('#capacidadeHistoricaCorpo');
+  confere('período renderizado bate com a query last_month solicitada',
+    corpoOk.includes(`${INI_ANT} a ${FIM_ANT}`), corpoOk.slice(0, 80));
   confere('legenda e destaques exibem ocupado/parcial/livre/bloqueado/desconhecido e melhores/piores',
     /Ocupado/.test(corpoOk) && /Parcial/.test(corpoOk) && /Livre/.test(corpoOk) && /Bloqueado/.test(corpoOk) && /Desconhecido/.test(corpoOk)
     && /Segunda/.test(corpoOk) && /Terça/.test(corpoOk) && /09:00-10:00/.test(corpoOk) && /14:00-15:00/.test(corpoOk));
@@ -249,6 +269,22 @@ async function entrar(b, email, { viewport = { width: 360, height: 800 } } = {})
   await a.setViewportSize({ width: 360, height: 800 });
   await fecharFolhas(a);
 
+  // REPRO BLOQUEANTE (#250): fechar, tocar novamente o MESMO chip ativo (last_month), reabrir em <30s.
+  // Deve preservar mapa renderizado e cache (ZERO novo fetch com folha fechada nem na reabertura).
+  const nMesmoChip = a.pedidos.length;
+  await a.click('#painelPeriodo [data-atalho="last_month"]');
+  await a.waitForTimeout(200);
+  confere('mesmo chip com folha fechada não dispara fetch',
+    !a.pedidos.slice(nMesmoChip).some(x => x.startsWith('/api/insights/capacity-history')));
+  await a.click('#raioOcupacao');
+  await a.waitForSelector('#folhaAgenda:not(.hidden)');
+  await a.waitForTimeout(300);
+  confere('reabrir em <30s após mesmo chip preserva mapa renderizado e dedup de cache (zero fetch extra)',
+    await a.isVisible('#capacidadeHistoricaCorpo .cap-heatmap')
+    && (await a.textContent('#capacidadeHistoricaCorpo')).includes(`${INI_ANT} a ${FIM_ANT}`)
+    && !a.pedidos.slice(nMesmoChip).some(x => x.startsWith('/api/insights/capacity-history')));
+  await fecharFolhas(a);
+
   // ---- 3. Null / lacunas: escopo unidade não confiável e coberturaIncompleta/R===null ----
   modoRota = 'unidade';
   await a.click('#painelPeriodo [data-atalho="month_to_date"]');
@@ -274,7 +310,7 @@ async function entrar(b, email, { viewport = { width: 360, height: 800 } } = {})
     && /Não presumido livre/.test(await a.textContent('#capacidadeHistoricaCorpo')));
   await fecharFolhas(a);
 
-  // ---- 4. Abort/race na troca de período + controle negativo + erro limpa UI antiga + retry ----
+  // ---- 4. Abort/race na troca de período + divergência de envelope + erro limpa UI antiga + retry ----
   modoRota = 'race-p1';
   p1PromessaInicio = new Promise(resolve => { p1Iniciada = resolve; });
   await a.click('#painelPeriodo [data-atalho="month_to_date"]');
@@ -291,24 +327,40 @@ async function entrar(b, email, { viewport = { width: 360, height: 800 } } = {})
   await a.waitForTimeout(250);
   const txtAlt = await a.textContent('#capacidadeHistoricaCorpo');
   confere('CONTROLE NEGATIVO + abort/race: troca de período exibe P2 (Sexta 85%) e P1 atrasada não sobrescreve',
-    /Sexta/.test(txtAlt) && /85%/.test(txtAlt) && txtAlt.includes(INI_ANT) && !/71,4%/.test(txtAlt), txtAlt.slice(0, 140));
+    /Sexta/.test(txtAlt) && /85%/.test(txtAlt) && txtAlt.includes(`${INI_ANT} a ${FIM_ANT}`) && !/71,4%/.test(txtAlt), txtAlt.slice(0, 140));
   await fecharFolhas(a);
 
-  // Erro limpa números antigos e botão retry recupera.
-  a.erroEsperado = r => r.url().includes('/api/insights/capacity-history') && r.status() === 500;
-  falharProxima = true;
+  // Envelope periodo.de/ate divergente da janela solicitada: nunca renderiza período errado e permite retry.
+  divergirPeriodoProxima = true;
   modoRota = 'ok';
   await a.click('#painelPeriodo [data-atalho="month_to_date"]');
   await a.waitForTimeout(150);
   await a.click('#raioOcupacao');
   await a.waitForSelector('#capacidadeHistoricaCorpo [role="alert"]', { timeout: 10000 });
-  const txtErro = await a.textContent('#capacidadeHistoricaCorpo');
-  const retryH = await a.locator('#capacidadeHistoricaCorpo .btn.btn-secondary.cap-retry').evaluate(n => n.getBoundingClientRect().height);
-  confere('erro limpa UI antiga (zero números de P2) e exibe retry >= 44px',
-    !/Sexta|85%/.test(txtErro) && !txtErro.includes(INI_ANT) && retryH >= 44, `${Math.round(retryH)}px`);
+  const txtDiverg = await a.textContent('#capacidadeHistoricaCorpo');
+  confere('envelope periodo.de/ate divergente não renderiza período errado e exibe alerta + retry',
+    /diverge/i.test(txtDiverg) && !txtDiverg.includes(INI_ANT) && !/Sexta|85%/.test(txtDiverg));
   await a.click('#capacidadeHistoricaCorpo [data-cap-retry]');
   await a.waitForSelector('#capacidadeHistoricaCorpo .cap-heatmap', { timeout: 10000 });
-  confere('retry recupera os dados após erro', /Segunda/.test(await a.textContent('#capacidadeHistoricaCorpo')));
+  confere('retry após divergência de envelope carrega o período MTD correto',
+    (await a.textContent('#capacidadeHistoricaCorpo')).includes(`${INI_ATUAL} a ${hojeSP}`));
+  await fecharFolhas(a);
+
+  // Erro 500 limpa números antigos e botão retry recupera.
+  a.erroEsperado = r => r.url().includes('/api/insights/capacity-history') && r.status() === 500;
+  falharProxima = true;
+  modoRota = 'alt';
+  await a.click('#painelPeriodo [data-atalho="last_month"]');
+  await a.waitForTimeout(150);
+  await a.click('#raioOcupacao');
+  await a.waitForSelector('#capacidadeHistoricaCorpo [role="alert"]', { timeout: 10000 });
+  const txtErro = await a.textContent('#capacidadeHistoricaCorpo');
+  const retryH = await a.locator('#capacidadeHistoricaCorpo .btn.btn-secondary.cap-retry').evaluate(n => n.getBoundingClientRect().height);
+  confere('erro limpa UI antiga (zero números anteriores) e exibe retry >= 44px',
+    !/Segunda|71,4%/.test(txtErro) && !txtErro.includes(`${INI_ATUAL} a ${hojeSP}`) && retryH >= 44, `${Math.round(retryH)}px`);
+  await a.click('#capacidadeHistoricaCorpo [data-cap-retry]');
+  await a.waitForSelector('#capacidadeHistoricaCorpo .cap-heatmap', { timeout: 10000 });
+  confere('retry recupera os dados após erro 500', /Sexta/.test(await a.textContent('#capacidadeHistoricaCorpo')));
   a.erroEsperado = null;
   await fecharFolhas(a);
   await a.unroute('**/api/insights/capacity-history*');

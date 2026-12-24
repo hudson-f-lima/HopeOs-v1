@@ -328,3 +328,97 @@ test('integração estrutural: sem tela/menu novo, dentro de folhaAgenda, painel
   assert.match(apiJs, /removeEventListener\('abort', abortMerged\)/);
   assert.doesNotMatch(css, /--surface-2/);
 });
+
+test('troca de período com MESMA chave/escopo preserva corpo e dedup sem fetch; chave ou escopo diferente limpa sem fetch com folha fechada', async () => {
+  const dom = makeFakeDom();
+  let periodoAtual = { inicio: '2026-11-01', fim: '2026-11-23' };
+  let escopoAtual = 'u1|emp1|all|admin';
+  let pode = true;
+  let chamadas = 0;
+  let recargas = 0;
+  const ctrl = criarControladorCapacidadeHistorica({
+    doc: dom,
+    podeFinanceiro: () => pode,
+    obterPeriodo: () => periodoAtual,
+    obterHoje: () => '2026-11-25',
+    obterEscopo: () => escopoAtual,
+    chamarApi: async url => {
+      chamadas++;
+      const p = new URLSearchParams(url.split('?')[1]);
+      return { ...FIXTURE_EMPRESA_OK, periodo: { de: p.get('from'), ate: p.get('to') } };
+    }
+  });
+
+  assert.equal(await ctrl.carregar(), true);
+  assert.equal(chamadas, 1);
+  const htmlInicial = dom.getElementById('capacidadeHistoricaCorpo').innerHTML;
+  assert.match(htmlInicial, /2026-11-01 a 2026-11-23/);
+
+  // Folha fechada + toque no MESMO chip de período: preserva DOM renderizado (para reabertura em <30s via cache) e não busca.
+  ctrl.aoMudarPeriodo({ folhaAberta: false, recarregar: () => { recargas++; } });
+  assert.equal(dom.getElementById('capacidadeHistoricaCorpo').innerHTML, htmlInicial);
+  assert.equal(chamadas, 1);
+  assert.equal(recargas, 0);
+
+  // Folha aberta + toque no MESMO chip de período: dedup, sem recarga nem fetch duplicado.
+  ctrl.aoMudarPeriodo({ folhaAberta: true, recarregar: () => { recargas++; } });
+  assert.equal(recargas, 0);
+  assert.equal(chamadas, 1);
+
+  // Folha fechada + período DIFERENTE: limpa corpo antigo e NÃO busca enquanto fechado.
+  periodoAtual = { inicio: '2026-10-01', fim: '2026-10-31' };
+  ctrl.aoMudarPeriodo({ folhaAberta: false, recarregar: () => { recargas++; } });
+  assert.equal(dom.getElementById('capacidadeHistoricaCorpo').innerHTML, '');
+  assert.equal(chamadas, 1);
+  assert.equal(recargas, 0);
+
+  // Carrega novo período e depois muda SOMENTE o escopo/permissão com folha fechada -> limpa.
+  assert.equal(await ctrl.carregar(), true);
+  assert.match(dom.getElementById('capacidadeHistoricaCorpo').innerHTML, /2026-10-01 a 2026-10-31/);
+  escopoAtual = 'u1|emp1|u2|gerente';
+  ctrl.aoMudarPeriodo({ folhaAberta: false, recarregar: () => { recargas++; } });
+  assert.equal(dom.getElementById('capacidadeHistoricaCorpo').innerHTML, '');
+
+  // Folha aberta + período diferente: dispara recarga.
+  periodoAtual = { inicio: '2026-09-01', fim: '2026-09-30' };
+  ctrl.aoMudarPeriodo({ folhaAberta: true, recarregar: () => { recargas++; } });
+  assert.equal(recargas, 1);
+
+  // Perda de permissão oculta e limpa imediatamente.
+  pode = false;
+  ctrl.aoMudarPeriodo({ folhaAberta: true, recarregar: () => { recargas++; } });
+  assert.equal(dom.getElementById('capacidadeHistoricaBloco').classList.contains('hidden'), true);
+  assert.equal(dom.getElementById('capacidadeHistoricaCorpo').innerHTML, '');
+});
+
+test('controle negativo: resposta com periodo.de/ate divergente da janela solicitada não renderiza período errado, limpa UI e permite retry', async () => {
+  const dom = makeFakeDom();
+  let tentativa = 0;
+  const ctrl = criarControladorCapacidadeHistorica({
+    doc: dom,
+    podeFinanceiro: () => true,
+    obterPeriodo: () => ({ inicio: '2026-10-01', fim: '2026-10-31' }),
+    obterHoje: () => '2026-11-25',
+    obterEscopo: () => 'u1|emp1|all|admin',
+    chamarApi: async () => {
+      tentativa++;
+      if (tentativa === 1) {
+        // Resposta com período MTD quando pediu outubro (divergente!)
+        return { ...FIXTURE_EMPRESA_OK, periodo: { de: '2026-11-01', ate: '2026-11-25' } };
+      }
+      return { ...FIXTURE_EMPRESA_OK, periodo: { de: '2026-10-01', ate: '2026-10-31' } };
+    }
+  });
+
+  // Tentativa 1: divergência -> retorna false (não cacheia), mostra role="alert" + retry, NÃO renderiza 2026-11-01.
+  assert.equal(await ctrl.carregar(), false);
+  const htmlErro = dom.getElementById('capacidadeHistoricaCorpo').innerHTML;
+  assert.match(htmlErro, /role="alert"/);
+  assert.match(htmlErro, /data-cap-retry/);
+  assert.doesNotMatch(htmlErro, /2026-11-01|71,4%/);
+  assert.equal(dom.getElementById('capacidadeHistoricaBloco').getAttribute('aria-busy'), null);
+
+  // Tentativa 2 (retry): período bate -> renderiza outubro corretamente.
+  assert.equal(await ctrl.carregar(), true);
+  assert.match(dom.getElementById('capacidadeHistoricaCorpo').innerHTML, /2026-10-01 a 2026-10-31/);
+});

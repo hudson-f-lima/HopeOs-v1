@@ -35,8 +35,10 @@ export function initPainelCapacidadeHistorica() {
 
   onAuthContextChanged(() => controladorSingleton.limparPorTrocaContexto());
   stateBus.addEventListener('painel:periodo', () => {
-    if (folhaAberta('folhaAgenda')) recarregarDetalhe('capacidadeHistorica');
-    else controladorSingleton.limparPorTrocaPeriodo();
+    controladorSingleton.aoMudarPeriodo({
+      folhaAberta: folhaAberta('folhaAgenda'),
+      recarregar: () => recarregarDetalhe('capacidadeHistorica')
+    });
   });
 
   bloco.addEventListener('click', ev => {

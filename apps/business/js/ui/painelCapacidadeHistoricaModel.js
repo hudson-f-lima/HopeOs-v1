@@ -350,17 +350,26 @@ export function criarControladorCapacidadeHistorica({
 } = {}) {
   let pedido = 0;
   let controladorAtivo = null;
+  let chaveRenderizada = null;
+  let chaveEmVoo = null;
 
   const el = id => (doc ? doc.getElementById(id) : null);
+
+  function chaveAtual(escopo = obterEscopo()) {
+    const { inicio, fim } = obterPeriodo() || {};
+    return `${inicio || ''}|${fim || ''}|${escopo}`;
+  }
 
   function abortarAtivo() {
     if (controladorAtivo) {
       controladorAtivo.abort();
       controladorAtivo = null;
     }
+    chaveEmVoo = null;
   }
 
   function limparCorpo() {
+    chaveRenderizada = null;
     const bloco = el('capacidadeHistoricaBloco');
     const corpo = el('capacidadeHistoricaCorpo');
     if (bloco) bloco.removeAttribute('aria-busy');
@@ -379,7 +388,19 @@ export function criarControladorCapacidadeHistorica({
     ocultarELimpar();
   }
 
-  function limparPorTrocaPeriodo() {
+  function aoMudarPeriodo({ folhaAberta = false, recarregar = null } = {}) {
+    if (!podeFinanceiro()) {
+      limparPorTrocaContexto();
+      return;
+    }
+    const atual = chaveAtual();
+    const mesmaEmVoo = Boolean(controladorAtivo) && atual === chaveEmVoo;
+    const mesmaRenderizada = !controladorAtivo && chaveRenderizada !== null && atual === chaveRenderizada;
+    if (mesmaEmVoo || mesmaRenderizada) return;
+    if (folhaAberta && typeof recarregar === 'function') {
+      recarregar();
+      return;
+    }
     pedido++;
     abortarAtivo();
     limparCorpo();
@@ -399,24 +420,27 @@ export function criarControladorCapacidadeHistorica({
     abortarAtivo();
     const meuPedido = ++pedido;
     const meuEscopo = obterEscopo();
+    const { inicio, fim } = obterPeriodo() || {};
+    const minhaChave = `${inicio || ''}|${fim || ''}|${meuEscopo}`;
     bloco.classList.remove('hidden');
 
-    const { inicio, fim } = obterPeriodo();
     const janela = avaliarJanelaCompartilhada(inicio, fim, obterHoje());
     if (!janela.compativel) {
       bloco.removeAttribute('aria-busy');
       corpo.replaceChildren();
       corpo.innerHTML = renderEstadoIncompativelHtml(janela.motivo);
+      chaveRenderizada = minhaChave;
       return true;
     }
 
     // Limpa números antigos antes da nova consulta (erro nunca exibe UI antiga).
-    corpo.replaceChildren();
+    limparCorpo();
     corpo.innerHTML = '<p class="empty-state">Carregando diagnóstico histórico…</p>';
     bloco.setAttribute('aria-busy', 'true');
 
     const controller = new AbortController();
     controladorAtivo = controller;
+    chaveEmVoo = minhaChave;
     const params = new URLSearchParams({ from: janela.from, to: janela.to });
 
     try {
@@ -424,9 +448,15 @@ export function criarControladorCapacidadeHistorica({
       if (meuPedido !== pedido || controller.signal.aborted) return false;
       if (meuEscopo !== obterEscopo()) { limparCorpo(); return false; }
       if (!podeFinanceiro()) { ocultarELimpar(); return true; }
+      if (!dados || dados.periodo?.de !== janela.from || dados.periodo?.ate !== janela.to) {
+        const erroPeriodo = new Error('Período retornado divergente da janela solicitada.');
+        erroPeriodo.code = 'PERIODO_DIVERGENTE';
+        throw erroPeriodo;
+      }
       const modelo = montarModeloCapacidadeHistorica(dados);
       corpo.innerHTML = renderCapacidadeHistoricaHtml(modelo);
       bloco.removeAttribute('aria-busy');
+      chaveRenderizada = minhaChave;
       return true;
     } catch (erro) {
       if (meuPedido !== pedido || controller.signal.aborted) return false;
@@ -438,18 +468,22 @@ export function criarControladorCapacidadeHistorica({
         ocultarELimpar();
         return true;
       }
-      corpo.replaceChildren();
+      limparCorpo();
       corpo.innerHTML = renderEstadoErroHtml(
         erro && erro.status === 429
           ? 'Muitas consultas seguidas. Aguarde um instante e tente novamente.'
-          : 'Não foi possível carregar o diagnóstico histórico agora.'
+          : erro && erro.code === 'PERIODO_DIVERGENTE'
+            ? 'O período retornado diverge do período selecionado. Tente novamente.'
+            : 'Não foi possível carregar o diagnóstico histórico agora.'
       );
-      bloco.removeAttribute('aria-busy');
       return false;
     } finally {
-      if (controladorAtivo === controller) controladorAtivo = null;
+      if (controladorAtivo === controller) {
+        controladorAtivo = null;
+        chaveEmVoo = null;
+      }
     }
   }
 
-  return { carregar, limparPorTrocaContexto, limparPorTrocaPeriodo };
+  return { carregar, limparPorTrocaContexto, aoMudarPeriodo };
 }
