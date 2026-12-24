@@ -171,6 +171,70 @@ const avisoDoMes = (texto, mes) => norm(texto).startsWith('Mostrando ' + mesTxt(
   const mesmoMes = semana.every(x => !x.startsWith('/api/cockpit') && !x.startsWith('/api/relatorios/cota-parte'));
   // Se a semana começou no mês anterior, o fim continua neste mês: o mês das contas mensais não muda.
   confere('"Esta semana" (mesmo mês do fim): ocupação consultada de novo, Cockpit e cota-parte não', pediu(semana, '/api/insights/occupancy') && mesmoMes, semana.join(' '));
+
+  // ---- Raio-X gerencial (lente Financeiro): fonte e recorte de cada número, sem stale, sem inventar zero ----
+  await a.click('#painelPeriodo [data-atalho="month_to_date"]');
+  await a.click('#painelLentes [data-lente="financeiro"]');
+  await a.waitForFunction(() => /\d/.test(document.getElementById('raioTicketValor')?.textContent || ''), null, { timeout: 10000 }).catch(() => {});
+  const metr = await apiGet(token, `/painel/metricas?start_date=${INI_ATUAL}&end_date=${hojeSP}`);
+  const txt = async id => norm(await a.textContent('#' + id, { timeout: 2000 }).catch(() => 'AUSENTE'));
+  confere('raio-x: visível só na lente Financeiro', await a.isVisible('#painelRaioX'));
+  const fonte = await txt('bentoDinheiroFonte');
+  confere('raio-x: faturamento diz fonte, mês, parcial e escopo', fonte.includes(mesTxt(MES_ATUAL)) && /parcial/.test(fonte) && /empresa/i.test(fonte) && /comandas fechadas/i.test(fonte), fonte);
+  confere('raio-x: ticket = /painel/metricas do período', digitos(await txt('raioTicketValor')) === digitos((metr.ticket_medio_limpo_cents / 100).toFixed(2))
+    && (await txt('raioTicketLinha')).includes(`${ddmm(INI_ATUAL)} a ${ddmm(hojeSP)}`), await txt('raioTicketValor') + ' | ' + await txt('raioTicketLinha'));
+  confere('raio-x: comandas do mês = /cockpit', await txt('raioComandasValor') === String(ckAtual.faturamento.comandas) && /mês/.test(await txt('raioComandasLinha')), await txt('raioComandasValor'));
+  confere('raio-x: assinaturas rotuladas como posição atual da empresa', await txt('raioAssinaturasValor') === String(ckAtual.recorrencia.ativos) && /posição atual · empresa/i.test(await txt('raioAssinaturasLinha')), await txt('raioAssinaturasLinha'));
+  const metrAnt = await apiGet(token, `/painel/metricas?start_date=${INI_ANT}&end_date=${FIM_ANT}`);
+  confere('CONTROLE NEGATIVO: o conferidor do ticket reprova contra a API do outro período', digitos(await txt('raioTicketValor')) !== digitos((metrAnt.ticket_medio_limpo_cents / 100).toFixed(2)));
+  const medidas = await a.$$eval('#painelRaioX .raio-card', ns => ns.map(n => n.getBoundingClientRect()).map(r => [r.width, r.height]));
+  confere('raio-x: 4 resumos, alvos ≥ 44px, sem rolagem horizontal em 390px', medidas.length === 4 && medidas.every(([w, h]) => w >= 44 && h >= 44)
+    && await a.evaluate(() => document.documentElement.scrollWidth <= innerWidth), JSON.stringify(medidas));
+  for (const [id, folha] of [['raioTicket', 'folhaDinheiro'], ['raioOcupacao', 'folhaAgenda']]) {
+    const abriu = await a.click('#' + id, { timeout: 2000 }).then(() => a.isVisible('#' + folha)).catch(() => false);
+    confere(`raio-x: 1 toque em ${id} abre ${folha}`, abriu);
+    await fecharFolhas(a);
+    confere(`raio-x: fechar ${folha} mantém a lente Financeiro`, await a.getAttribute('#lenteFinanceiro', 'aria-selected') === 'true');
+  }
+  // Troca de período com a resposta presa: o número antigo não pode continuar na tela.
+  let soltar; const trava = new Promise(r => { soltar = r; });
+  const prender = async rota => { await trava; await rota.continue(); };
+  await a.route('**/api/painel/metricas?*', prender);
+  await a.route('**/api/cockpit?mes=*', prender);
+  await a.click('#painelPeriodo [data-atalho="last_month"]');
+  await a.waitForTimeout(400);
+  const presos = [await txt('raioTicketValor'), await txt('bentoDinheiroValor'), await txt('raioComandasValor')];
+  confere('raio-x: trocar o período não deixa número antigo na tela', presos.every(v => v === '…'), presos.join(' | '));
+  soltar();
+  await a.waitForFunction(() => !/…/.test(document.getElementById('raioTicketValor')?.textContent || '…') && !/…/.test(document.getElementById('raioComandasValor').textContent), null, { timeout: 10000 }).catch(() => {});
+  await a.unroute('**/api/painel/metricas?*'); await a.unroute('**/api/cockpit?mes=*');
+  confere('raio-x: mês passado é "mês completo" e assinaturas não viram número antigo', /mês completo/.test(await txt('bentoDinheiroFonte')) && await txt('raioAssinaturasValor') === '—', await txt('bentoDinheiroFonte'));
+  // KPI ausente é "—", nunca 0.
+  await a.route('**/api/painel/metricas?*', async rota => {
+    const resp = await rota.fetch(); const corpo = await resp.json();
+    corpo.data.ticket_medio_limpo_cents = null; corpo.data.ocupacao_pct = null;
+    await rota.fulfill({ response: resp, json: corpo });
+  });
+  await a.click('#painelPeriodo [data-atalho="month_to_date"]');
+  await a.waitForFunction(() => document.getElementById('raioTicketValor')?.textContent === '—', null, { timeout: 10000 }).catch(() => {});
+  confere('raio-x: KPI ausente vira "—", não 0', await txt('raioTicketValor') === '—' && await txt('raioOcupacaoValor') === '—', await txt('raioTicketValor'));
+  await a.unroute('**/api/painel/metricas?*');
+  if (SHOTS) {
+    await a.screenshot({ path: path.join(SHOTS, 'raio-x-390.png'), fullPage: true });
+    await a.setViewportSize({ width: 1280, height: 900 }); await a.waitForTimeout(300);
+    await a.screenshot({ path: path.join(SHOTS, 'raio-x-1280.png') });
+    await a.setViewportSize({ width: 390, height: 844 });
+  }
+  // Preferência: esconder o cartão Dinheiro esconde o Raio-X junto (e restaurar devolve os dois).
+  const marcarDinheiro = async v => { await a.locator('#personalizarLista [data-cartao="bentoDinheiro"] input[data-pref="mostrar"]').setChecked(v); await a.waitForTimeout(100); };
+  await a.click('#btnPersonalizarPainel');
+  await marcarDinheiro(false);
+  confere('raio-x: esconder Dinheiro nas preferências esconde o Raio-X', !(await a.isVisible('#bentoDinheiro')) && !(await a.isVisible('#painelRaioX')));
+  await marcarDinheiro(true);
+  confere('raio-x: restaurar Dinheiro devolve o Raio-X', await a.isVisible('#bentoDinheiro') && await a.isVisible('#painelRaioX'));
+  await a.click('#btnPersonalizarPainel');
+  await a.click('#painelLentes [data-lente="hoje"]');
+  confere('raio-x: some nas outras lentes', !(await a.isVisible('#painelRaioX')));
   confere('gestor sem erro de página nem 4xx/5xx', a.errs.length === 0, a.errs.join(' | '));
 
   // ---- Recepção ----
@@ -186,6 +250,8 @@ const avisoDoMes = (texto, mes) => norm(texto).startsWith('Mostrando ' + mesTxt(
   confere('recepção: Agenda confere com a API no mesmo período', occR.realizada && occR.realizada.de === INI_ANT);
   const daRecepcao = pedidosDesde(r, m0);
   confere('recepção: nenhuma rota de gestão chamada ao trocar', !daRecepcao.some(x => /\/api\/(cockpit|insights\/margin|relatorios\/)/.test(x)), daRecepcao.join(' '));
+  const domRaio = await r.evaluate(() => { const n = document.getElementById('painelRaioX'); return { existe: !!n, visivel: !!n && n.getClientRects().length > 0, texto: [...(n?.querySelectorAll('.bento-valor,.bento-linha') || [])].map(x => x.textContent).join('') }; });
+  confere('recepção: raio-x sem dinheiro no DOM e sem pedir métricas', domRaio.existe && !domRaio.visivel && domRaio.texto === '' && !r.pedidos.some(x => /\/api\/(painel\/metricas|cockpit)/.test(x)), JSON.stringify(domRaio));
   confere('recepção sem erro de página nem 4xx/5xx', r.errs.length === 0, r.errs.join(' | '));
   confere('sem rolagem horizontal em 390px', await r.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   const alvos = await r.locator('#painelPeriodo .hcal-chip').evaluateAll(ns => ns.map(n => n.getBoundingClientRect().height));

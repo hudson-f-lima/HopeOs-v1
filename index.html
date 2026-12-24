@@ -497,7 +497,23 @@
           <span class="bento-linha" id="bentoDinheiroLinha">Carregando…</span>
           <span class="bento-barra hidden" id="bentoDinheiroBarra" aria-hidden="true"><span id="bentoDinheiroBarraValor"></span></span>
           <span class="comp-face hidden" id="bentoDinheiroComp"></span>
+          <span class="bento-linha" id="bentoDinheiroFonte" hidden></span>
         </button>
+        <!-- Raio-X gerencial: resumos da lente Financeiro (só painel:financeiro). Textos entram pelo painelBento.js. -->
+        <div class="raio" id="painelRaioX" role="group" aria-label="Raio-X do salão" hidden>
+          <button type="button" class="raio-card" id="raioTicket" data-folha="folhaDinheiro" aria-haspopup="dialog" aria-controls="folhaDinheiro">
+            <span class="bento-titulo">Ticket médio</span><span class="bento-valor" id="raioTicketValor"></span><span class="bento-linha" id="raioTicketLinha"></span>
+          </button>
+          <button type="button" class="raio-card" id="raioOcupacao" data-folha="folhaAgenda" aria-haspopup="dialog" aria-controls="folhaAgenda">
+            <span class="bento-titulo">Ocupação</span><span class="bento-valor" id="raioOcupacaoValor"></span><span class="bento-linha" id="raioOcupacaoLinha"></span>
+          </button>
+          <button type="button" class="raio-card" id="raioComandas" data-folha="folhaDinheiro" aria-haspopup="dialog" aria-controls="folhaDinheiro">
+            <span class="bento-titulo">Comandas</span><span class="bento-valor" id="raioComandasValor"></span><span class="bento-linha" id="raioComandasLinha"></span>
+          </button>
+          <button type="button" class="raio-card" id="raioAssinaturas" data-folha="folhaDinheiro" aria-haspopup="dialog" aria-controls="folhaDinheiro">
+            <span class="bento-titulo">Assinaturas</span><span class="bento-valor" id="raioAssinaturasValor"></span><span class="bento-linha" id="raioAssinaturasLinha"></span>
+          </button>
+        </div>
         <button type="button" class="bento-card bento-ambar hidden" id="bentoCaixa" data-folha="folhaCaixa" aria-haspopup="dialog" aria-controls="folhaCaixa">
           <span class="bento-titulo">Caixa de hoje</span>
           <span class="bento-valor" id="bentoCaixaValor">…</span>
