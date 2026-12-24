@@ -168,3 +168,36 @@ A matriz de testes da SPEC e o PROMPT_DEV devem referenciar este PRD sem transfo
 7. Iniciar janela de 30 dias quando a operação completa estiver apta. Uma falha que exija voltar ao App Barber para operar invalida a continuidade a ser atestada; o Owner registra causa, correção e nova janela.
 
 **Não é rollback financeiro:** reverter binário não apaga pagamentos/baixas consumadas. Fluxos compensatórios continuam disponíveis e auditáveis. Nenhum script de readiness deve executar compensação ou forçar estado para fazer um gate passar.
+
+## Apêndice A — Evolução por intenção e Kaizen (24/12/2026)
+
+**Base auditada:** `main@df4d4bbafd0e41760b27875b6a4118107b679c98`. **Status:** recomendações de produto aprovadas pelo Owner; contratos abaixo são planejamento, não ordem para ativar, alterar regras financeiras/fiscais, promover migrations ou operar dados reais. Em conflito, decisão vigente e estado verificado prevalecem.
+
+| Prioridade | Entrega / reutilização | Gate de avanço |
+|---|---|---|
+| P0 | #244 integrado e PWA publicada; 046 aplicada segundo estado registrado | Testemunho agenda→comanda→caixa→Ganhos→estorno/CSV; vínculo, cobertura, concorrência e reversão sem duplicidade |
+| P0 | D-137/#207 integrado em `7cbd54c`; #235–238/047 conforme dependências | Paridade por profissional/unidade e proteções vigentes; não liberar pagamentos por CI isolado |
+| P1 | #245 Raio-X (`65d0bc1`); #246 capacidade histórica (`8dd2e40`), ambos draft | CI SHA final, revisão independente, recuperação; proveniência da unidade e completude por faixa; nenhum KPI inventado |
+| P1 | Fechamento de sábado, assinaturas/pacotes, contas a pagar | Reutilizar M16, 048/049 e extratos; ciclo liberado ≠ previsto; quatro sábados e 30 dias para saída operacional |
+| P1 paralelo | Checkout feliz, jornada cliente e demo isolada | Medir toques reais, preservar validações; sem desviar a estabilização |
+| P2 | Estoque, DRE/sócios, yield e retenção | Contratos/finanças comprovados, nenhuma ativação automática; P3 Hope Fiscal e expansão |
+
+### Experiência: um fato, uma intenção
+- **Checkout:** meta de 2 toques do atendimento já preenchido até confirmar, Pix sugerido (não presumido). Preservar prévia/revalidação, cobertura, preço por profissional, gorjeta/produto/divisão, permissão, idempotência e tratamento de exceções. Nunca fechar no carregamento pendente.
+- **Cliente:** meta de 3 toques até revisão, confirmação à parte; sem preferência e melhores horários, múltiplos serviços sequenciais, duração correta, dia fechado distinto de lotado, preço revisado e reserva atômica. Medir cenário equivalente, não omitir passos de identificação.
+- **Demo pública:** sem cadastro; mesma UI, motores e contratos, tenant/sandbox por sessão, fixtures fictícias de 45 dias com exceções, reset por sessão/expiração, quotas; nenhum acesso a produção, PII, PSP, mensagens, NFS-e, chaves ou egress a provedores. Não criar motor paralelo. Provar isolamento e ausência de efeitos reais.
+- **Cadastro 5S:** rascunho permitido; bloquear só ação dependente de dado obrigatório; foto/EAN não devem impedir operação válida sem necessidade. Sinalizar lacuna e causa raiz.
+
+### Financeiro/fiscal — somente propostas
+- **DRE/sócios:** pergunta “Quanto posso retirar sem comprometer minha empresa?”; lucro por competência, liquidação/caixa, obrigações futuras, reserva gerencial e participação/retiradas segregadas. Distribuição ≠ pró-labore ≠ comissão/cota-parte. Dados insuficientes → indisponível; não confundir contribuição com lucro. Regras contábeis, disponibilidade distribuível, percentuais e autorização de retirada exigem validação do Owner/contador.
+- **Estoque:** custo médio histórico de entradas, snapshot de custo no consumo/venda/estorno, unidade/grama/ml e conversões comprovadas; compra→entrada→obrigação/baixa por referência única, reutilizando 049 (048 é pacotes). Não deduzir compra novamente como CMV; uso interno/perda distinto. Auditar motores atuais primeiro.
+- **PIX:** candidatos por nome/valor/horário não são prova. Baixa apenas com evidência transacional inequívoca (E2EId/txid ou evidência equivalente), correspondência única, liquidação comprovada e deduplicação. Parcelas/excedentes/estornos com trilha; ambiguidade → exceção. Cartão por valor/horário isolados jamais confirma.
+- **Cota-parte:** todas as formas de recebimento, competência, natureza, estornos e escopo profissional/unidade/CNPJ; separar receita reconhecida, recebido e repasse e preservar `cotaParte.js`/ledger. Nunca excluir dinheiro por meio de pagamento. [Lei do Salão-Parceiro](https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2016/lei/l13352.htm) e [IN SF/SUREM 11/2025](https://legislacao.prefeitura.sp.gov.br/instrucao-normativa-secretaria-municipal-da-fazenda-sf-surem-11-de-24-de-setembro-de-2025); validação fiscal por contador. Hope Fiscal permanece planejamento, emissão não autorizada.
+- **Assinatura:** valor por ciclo pago/liberado e usos válidos; provisório identificado, não receita duplicada em checkout. Dunning B2C gentil e configurável, sem recobrança/cancelamento não autorizados; distinguir B2B existente.
+- **Yield:** um fluxo modular M11 + capacidade da #246 + política/sinal existentes. Essencial configurável; Inteligente opt-in somente com escopo/amostra/custos comprovados. Limites de cashback/premium/depósito, margem conservadora, budget e preço congelado; preservar cota-parte, sem canibalizar demanda natural. PSP/concorrência/estornos precisam de prova; política financeira específica ainda pendente.
+
+### Evidência do benchmark e melhoria contínua
+- [BarbeVia demo](https://barbevia.com.br/demo) (24/12, dados fictícios): acesso 1 clique, checkout 2 cliques com lançamento vinculado no caixa, DRE competência e reserva, custo médio/histórico e compras a prazo, prévia de comissão e jornada 3 toques até revisão. **Não copiar:** duas origens manuais de venda sem prova de unicidade, fechado rotulado lotado, 60 min ofertado em passos de 30 min; bases DRE/comissão tiveram diferença não explicada na tela. Não se inferem garantias internas do concorrente.
+- PDCA de negócio quinzenal: hipótese Pareto → baseline → fatia autorizada → métricas → manter/ajustar/retirar. Medir toques, tempo utilizável p50/p95, erros/retrabalho, ocupação incremental, margem e divergências em centavos. Não atrasar gate técnico crítico por prazo arbitrário.
+- Gates por fatia: controle negativo, paridade API/UI, RBAC e isolamento, concorrência/retry/estorno quando aplicável, mobile/teclado/44px/AA, build/compat/gate focal e CI obrigatório, revisão independente, recuperação verificada. Demo: zero efeito externo/reset. Financeiro: reconciliação integral e validação contábil.
+- Consultar `AGENTS.md`, seção ativa de `PROJECT_STATE.md`, `SAIDA_APPBARBER_V5_SPEC.md`, `MIGRACOES_PENDENTES.md`, 046/047 e `TESTING.md`. Registrar existente/reutilizado/alterado/prova; não duplicar tarefa, regra, engine ou migration. Este apêndice não modifica autorização vigente.
