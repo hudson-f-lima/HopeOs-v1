@@ -1,6 +1,7 @@
-// Gate focal — HOPE-CAPACITY-NEXT: endpoint GET /api/insights/capacity-history.
-// Testa RBAC (painel:financeiro), escopo empresa/unidade verificada, janela até 6 meses,
-// somente leitura (zero escrita), desconhecido=null e testes negativos concretos para lacunas de unidade.
+// Gate focal — HOPE-CAPACITY-NEXT / HOPE-CAPACITY-249-SECURITY-FIX:
+// endpoint GET /api/insights/capacity-history.
+// Testa RBAC (painel:financeiro), rate-limit por ator (rateLimit.js), escopo empresa/unidade
+// verificada, não-interferência estrita U1 vs U2/empresa, janela até 6 meses, somente leitura e desconhecido=null.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
@@ -12,6 +13,7 @@ const {
   validarJanelaCapacidadeHistorica,
   resolverEscopoCapacidadeHistorica,
   executarDiagnosticoCapacidadeHistorica,
+  criarRateLimitCapacidadeHistorica,
   criarHandlerCapacidadeHistorica
 } = require('../src/services/CapacityHistoryEndpoint');
 
@@ -19,7 +21,9 @@ const EMP_A = '11111111-1111-4111-8111-111111111111';
 const UNI_1 = 'aaaaaaaa-1111-4111-8111-111111111111';
 const UNI_2 = 'bbbbbbbb-2222-4222-8222-222222222222';
 const UNI_OUTRA = 'cccccccc-3333-4333-8333-333333333333';
-const PROF_1 = 'dddddddd-1111-4111-8111-111111111111';
+const PROF_U1 = 'dddddddd-1111-4111-8111-111111111111';
+const PROF_U2 = 'eeeeeeee-2222-4222-8222-222222222222';
+const PROF_SEM_UNI = 'ffffffff-3333-4333-8333-333333333333';
 const FUSO = 'America/Sao_Paulo';
 const SEG = '2026-11-23';
 const HOJE = '2026-11-25';
@@ -27,9 +31,12 @@ const HOJE = '2026-11-25';
 function runMiddleware(mw, req) {
   return new Promise((resolvePromise, rejectPromise) => {
     let settled = false;
+    const headers = {};
     const res = {
       statusCode: 200,
       body: null,
+      headers,
+      setHeader(k, v) { headers[k] = v; },
       json(payload) {
         if (!settled) { settled = true; this.body = payload; resolvePromise({ res: this }); }
       }
@@ -52,8 +59,20 @@ function makeReadOnlyRepo({ agendamentos = [], comandos = [], comandoItens = [],
   const repo = {
     empresaId: EMP_A,
     async list(tabela, filtro, opcoes = {}) {
-      chamadas.push({ metodo: 'list', tabela, filtro, campos: opcoes.campos || null });
-      if (tabela === 'agendamentos') return agendamentos;
+      chamadas.push({
+        metodo: 'list',
+        tabela,
+        filtro,
+        campos: opcoes.campos || null,
+        unidadeIds: opcoes.unidadeIds || null,
+        incluirSemUnidade: opcoes.incluirSemUnidade ?? null
+      });
+      if (tabela === 'agendamentos') {
+        return agendamentos.filter(a => {
+          if (!opcoes.unidadeIds) return true;
+          return a.unidade_id ? opcoes.unidadeIds.includes(a.unidade_id) : Boolean(opcoes.incluirSemUnidade);
+        });
+      }
       if (tabela === 'comandos') return comandos;
       if (tabela === 'profissionais') return profissionais;
       if (tabela === 'unidades') return unidades;
@@ -96,6 +115,36 @@ test('RBAC: authorize(painel:financeiro) libera admin/gestor e bloqueia profissi
   }
 });
 
+test('rate-limit por ator reutiliza security/rateLimit.js, bloqueia excesso (429 + Retry-After) e isola atores', async () => {
+  let agora = 1000;
+  const rl = criarRateLimitCapacidadeHistorica({ max: 2, janelaSeg: 60, clock: () => agora });
+  const reqA = { auth: { principal_type: 'user', empresa_id: EMP_A, user_id: 'u-a' } };
+  const reqB = { auth: { principal_type: 'user', empresa_id: EMP_A, user_id: 'u-b' } };
+
+  assert.equal((await runMiddleware(rl, reqA)).next, true);
+  assert.equal((await runMiddleware(rl, reqA)).next, true);
+  let headerRetry = null;
+  await assert.rejects(
+    async () => {
+      const headers = {};
+      await new Promise((resP, rejP) => rl(reqA, { setHeader: (k, v) => { headers[k] = v; headerRetry = headers['Retry-After']; } }, err => (err ? rejP(err) : resP())));
+    },
+    err => err && err.statusCode === 429 && err.code === 'API_RATE_LIMITED'
+  );
+  assert.equal(headerRetry, '60');
+
+  // Outro ator da mesma empresa não é bloqueado pelo loop de A (inclusive principal de integração por credential_id).
+  assert.equal((await runMiddleware(rl, reqB)).next, true);
+  const reqInt = { auth: { principal_type: 'integration', empresa_id: EMP_A, credential_id: 'cred-1' } };
+  assert.equal((await runMiddleware(rl, reqInt)).next, true);
+  assert.equal((await runMiddleware(rl, reqInt)).next, true);
+  await assert.rejects(() => runMiddleware(rl, reqInt), err => err && err.statusCode === 429 && err.code === 'API_RATE_LIMITED');
+
+  // Após expirar a janela deslizante, ator A volta a passar.
+  agora += 60001;
+  assert.equal((await runMiddleware(rl, reqA)).next, true);
+});
+
 test('janela até 6 meses: aceita até 6 meses civis e rejeita >6 meses, invertida, inválida ou futura', () => {
   assert.deepEqual(
     validarJanelaCapacidadeHistorica({ from: '2026-01-01', to: '2026-06-30' }, '2026-12-31'),
@@ -105,10 +154,8 @@ test('janela até 6 meses: aceita até 6 meses civis e rejeita >6 meses, inverti
     validarJanelaCapacidadeHistorica({ from: '2026-07-01', to: '2026-12-31' }, '2026-12-31'),
     { from: '2026-07-01', to: '2026-12-31' }
   );
-  // Padrão sem query: hoje..hoje.
   assert.deepEqual(validarJanelaCapacidadeHistorica({}, HOJE), { from: HOJE, to: HOJE });
 
-  // Controles negativos: 6 meses + 1 dia, futuro, invertida, inválida, array tampering.
   assert.throws(() => validarJanelaCapacidadeHistorica({ from: '2026-01-01', to: '2026-07-01' }, '2026-12-31'), { statusCode: 422, code: 'RANGE_TOO_LONG' });
   assert.throws(() => validarJanelaCapacidadeHistorica({ from: '2026-11-01', to: '2026-11-26' }, HOJE), { statusCode: 422, code: 'INVALID_PERIOD' });
   assert.throws(() => validarJanelaCapacidadeHistorica({ from: '2026-11-20', to: '2026-11-10' }, HOJE), { statusCode: 400, code: 'INVALID_DATES' });
@@ -124,12 +171,10 @@ test('escopo empresa/unidade verificada: tenant só de req.auth, bloqueia unidad
   assert.deepEqual(resolverEscopoCapacidadeHistorica(adminAll, { unidadeId: UNI_1 }), {
     empresaId: EMP_A, unidadeId: UNI_1, escopo: 'unidade', verificarUnidadeNoBanco: false
   });
-  // Header X-Unidade-Id já validado prevalece quando query não envia unidadeId.
   assert.deepEqual(resolverEscopoCapacidadeHistorica({ ...adminAll, unit_id: UNI_2 }, {}), {
     empresaId: EMP_A, unidadeId: UNI_2, escopo: 'unidade', verificarUnidadeNoBanco: false
   });
 
-  // Controles negativos: tentativa de forjar empresa_id, unidade não autorizada, conflito header/query, array tampering, acesso parcial multi-unidade.
   assert.throws(() => resolverEscopoCapacidadeHistorica(adminAll, { empresa_id: EMP_A }), { statusCode: 422, code: 'INVALID_SCOPE' });
   assert.throws(() => resolverEscopoCapacidadeHistorica(adminAll, { empresaId: EMP_A }), { statusCode: 422, code: 'INVALID_SCOPE' });
   assert.throws(() => resolverEscopoCapacidadeHistorica(adminAll, { unidadeId: UNI_OUTRA }), { statusCode: 403, code: 'UNIT_NOT_AUTHORIZED' });
@@ -137,96 +182,125 @@ test('escopo empresa/unidade verificada: tenant só de req.auth, bloqueia unidad
   assert.throws(() => resolverEscopoCapacidadeHistorica(adminAll, { unidadeId: [UNI_1] }), { statusCode: 400, code: 'INVALID_UNIT_ID' });
   assert.throws(() => resolverEscopoCapacidadeHistorica(adminAll, { unidadeId: 'nao-uuid' }), { statusCode: 400, code: 'INVALID_UNIT_ID' });
 
-  // Usuário com acesso parcial (1 de 2 unidades) não pode consultar escopo empresa; fica restrito à única unidade.
   const parcial1 = { principal_type: 'user', empresa_id: EMP_A, role: 'gestor', unit_ids: [UNI_1], unit_total: 2, unit_id: null };
   assert.deepEqual(resolverEscopoCapacidadeHistorica(parcial1, {}), {
     empresaId: EMP_A, unidadeId: UNI_1, escopo: 'unidade', verificarUnidadeNoBanco: false
   });
-  // Usuário com acesso parcial a 2 de 3 unidades precisa escolher unidade explícita (422 UNIT_REQUIRED).
   const parcial2 = { principal_type: 'user', empresa_id: EMP_A, role: 'gestor', unit_ids: [UNI_1, UNI_2], unit_total: 3, unit_id: null };
   assert.throws(() => resolverEscopoCapacidadeHistorica(parcial2, {}), { statusCode: 422, code: 'UNIT_REQUIRED' });
 });
 
-test('controle negativo de contrato de unidade: sem unidade_id em 013/comandos não inventa capacidade (D=0, razões null, contratoUnidadeConfiavel=false)', async () => {
-  // Cenário real do schema atual do HopeOs: disponibilidade_semanal (013) com unidade_id=null,
-  // disponibilidade_eventos (013) sem unidade_id, comandos (001) sem unidade_id e agendamentos mistos.
-  const { repo, chamadas, mutacoes } = makeReadOnlyRepo({
-    profissionais: [{ id: PROF_1, nome: 'Ana', ativo: true, escala_publicada_em: '2026-01-01T00:00:00Z' }],
+test('P1 isolamento estrito U1 vs U2 e registros sem unidade: não-interferência, suprime contadores globais (null) e omite profissionais sem vínculo', async () => {
+  // Mundo 1: somente dados da U1 (PROF_U1 com agendamento em U1, sem escala por unidade).
+  const mundo1 = makeReadOnlyRepo({
+    profissionais: [{ id: PROF_U1, nome: 'Ana U1', ativo: true, escala_publicada_em: '2026-01-01T00:00:00Z' }],
+    empresa: { id: EMP_A, slot_padrao: 30, disponibilidade: { semanal: [], excecoes: [] } },
+    agendamentos: [
+      { id: 'a-u1', empresa_id: EMP_A, unidade_id: UNI_1, data: SEG, status: 'concluido', profissional_id: PROF_U1, servico_id: 's1', cliente_id: 'c1', horario: '09:00', duracao_min: 60 }
+    ]
+  });
+
+  // Mundo 2: mesmos dados da U1 + dados pesados de U2 (PROF_U2), profissional sem vínculo (PROF_SEM_UNI),
+  // agendamentos sem unidade, comandas globais e regras 013 sem unidade_id + eventos empresariais.
+  const mundo2 = makeReadOnlyRepo({
+    profissionais: [
+      { id: PROF_U1, nome: 'Ana U1', ativo: true, escala_publicada_em: '2026-01-01T00:00:00Z' },
+      { id: PROF_U2, nome: 'Bia U2', ativo: true, escala_publicada_em: '2026-01-01T00:00:00Z' },
+      { id: PROF_SEM_UNI, nome: 'Caio Global', ativo: true, escala_publicada_em: '2026-01-01T00:00:00Z' }
+    ],
     empresa: {
       id: EMP_A, slot_padrao: 30,
       disponibilidade: {
         semanal: [
           { empresa_id: EMP_A, unidade_id: null, profissional_id: null, dia_semana: 1, inicio: '09:00', fim: '17:00' },
-          { empresa_id: EMP_A, unidade_id: null, profissional_id: PROF_1, dia_semana: 1, inicio: '09:00', fim: '17:00' }
+          { empresa_id: EMP_A, unidade_id: null, profissional_id: PROF_U1, dia_semana: 1, inicio: '09:00', fim: '17:00' },
+          { empresa_id: EMP_A, unidade_id: UNI_2, profissional_id: PROF_U2, dia_semana: 1, inicio: '09:00', fim: '17:00' }
         ],
         excecoes: []
       }
     },
-    eventos: [
-      { acao: 'excecao_criar', profissional_id: PROF_1, created_at: '2026-11-01T12:00:00Z', antes: [] }
-    ],
+    eventos: [{ acao: 'excecao_criar', profissional_id: PROF_U1, created_at: '2026-11-01T12:00:00Z', antes: [] }],
     agendamentos: [
-      { id: 'a1', empresa_id: EMP_A, unidade_id: UNI_1, data: SEG, status: 'concluido', profissional_id: PROF_1, servico_id: 's1', cliente_id: 'c1', horario: '09:00', duracao_min: 60 },
-      { id: 'a2', empresa_id: EMP_A, unidade_id: null, data: SEG, status: 'concluido', profissional_id: PROF_1, servico_id: 's1', cliente_id: 'c2', horario: '10:00', duracao_min: 60 }
+      { id: 'a-u1', empresa_id: EMP_A, unidade_id: UNI_1, data: SEG, status: 'concluido', profissional_id: PROF_U1, servico_id: 's1', cliente_id: 'c1', horario: '09:00', duracao_min: 60 },
+      { id: 'a-u2', empresa_id: EMP_A, unidade_id: UNI_2, data: SEG, status: 'concluido', profissional_id: PROF_U2, servico_id: 's1', cliente_id: 'c2', horario: '10:00', duracao_min: 90 },
+      { id: 'a-null', empresa_id: EMP_A, unidade_id: null, data: SEG, status: 'concluido', profissional_id: PROF_SEM_UNI, servico_id: 's1', cliente_id: 'c3', horario: '11:00', duracao_min: 45 }
     ],
     comandos: [
-      { id: 'cmd1', empresa_id: EMP_A, data: SEG, status: 'fechado', cliente_id: 'c1' }
+      { id: 'cmd1', empresa_id: EMP_A, data: SEG, status: 'fechado', cliente_id: 'c1' },
+      { id: 'cmd2', empresa_id: EMP_A, data: SEG, status: 'fechado', cliente_id: 'c2' }
     ],
     comandoItens: [
-      { id: 'it1', comando_id: 'cmd1', tipo: 'servico', profissional_id: PROF_1, servico_id: 's1', duracao_min: 60, quantidade: 1 }
+      { id: 'it1', comando_id: 'cmd1', tipo: 'servico', profissional_id: PROF_U1, servico_id: 's1', duracao_min: 60, quantidade: 1 },
+      { id: 'it2', comando_id: 'cmd2', tipo: 'servico', profissional_id: PROF_U2, servico_id: 's1', duracao_min: 90, quantidade: 1 }
     ]
   });
 
-  const data = await executarDiagnosticoCapacidadeHistorica(repo, SEG, SEG, { unidadeId: UNI_1, hoje: HOJE });
+  const r1 = await executarDiagnosticoCapacidadeHistorica(mundo1.repo, SEG, SEG, { unidadeId: UNI_1, hoje: HOJE });
+  const r2 = await executarDiagnosticoCapacidadeHistorica(mundo2.repo, SEG, SEG, { unidadeId: UNI_1, hoje: HOJE });
 
-  // Zero escrita em banco e não anexa trilha empresarial (disponibilidade_eventos) em escopo de unidade.
-  assert.deepEqual(mutacoes, []);
-  assert.equal(chamadas.some(c => c.metodo === 'anexarEscalaHistorica'), false);
-  // Nunca solicita coluna inexistente comandos.unidade_id.
-  const chamadaComandos = chamadas.find(c => c.metodo === 'list' && c.tabela === 'comandos');
-  assert.ok(chamadaComandos && !String(chamadaComandos.campos || '').includes('unidade_id'));
-  // Solicita agendamentos.unidade_id (040).
-  const chamadaAgendas = chamadas.find(c => c.metodo === 'list' && c.tabela === 'agendamentos');
-  assert.ok(chamadaAgendas && String(chamadaAgendas.campos || '').includes('unidade_id'));
+  // Não-interferência exata: dados de U2 e registros sem unidade não alteram um único campo da resposta de U1.
+  assert.deepEqual(r2, r1);
 
-  // Desconhecido = null; zero inferência de escala ou unidade.
-  assert.equal(data.totais.D, 0);
-  assert.equal(data.totais.razoes.ocupacaoGrade, null);
-  assert.equal(data.totais.razoes.folga, null);
-  assert.equal(data.totais.razoes.ocupacaoExecutada, null);
-  assert.equal(data.diagnostico.escopo, 'unidade');
-  assert.equal(data.diagnostico.escopoUnidade, UNI_1);
-  assert.equal(data.diagnostico.unidadeInferida, false);
-  assert.equal(data.diagnostico.ausenciaUnidade, true);
-  assert.equal(data.diagnostico.coberturaIncompleta, true);
-  assert.equal(data.diagnostico.contratoUnidadeConfiavel, false);
-  assert.ok(data.diagnostico.lacunasContratoUnidade.includes('disponibilidade_eventos_sem_unidade_id'));
-  assert.ok(data.diagnostico.lacunasContratoUnidade.includes('regras_escala_sem_unidade_id'));
-  assert.ok(data.diagnostico.lacunasContratoUnidade.includes('comandos_sem_unidade_id'));
-  assert.ok(data.diagnostico.lacunasContratoUnidade.includes('agendamentos_sem_unidade_id'));
+  // Zero escrita, zero anexarEscalaHistorica, zero consulta global de comandos, agendamentos filtrados no repo.
+  assert.deepEqual(mundo2.mutacoes, []);
+  assert.equal(mundo2.chamadas.some(c => c.metodo === 'anexarEscalaHistorica'), false);
+  assert.equal(mundo2.chamadas.some(c => c.metodo === 'list' && c.tabela === 'comandos'), false);
+  const chamadasAgendas = mundo2.chamadas.filter(c => c.metodo === 'list' && c.tabela === 'agendamentos');
+  assert.equal(chamadasAgendas.length, 2);
+  for (const ch of chamadasAgendas) {
+    assert.deepEqual(ch.unidadeIds, [UNI_1]);
+    assert.equal(ch.incluirSemUnidade, false);
+  }
+
+  // Profissionais sem vínculo comprovado com U1 (PROF_U2 e PROF_SEM_UNI) nunca aparecem.
+  const idsExpostos = r2.porProfissionalDia.map(l => l.profissionalId);
+  assert.deepEqual(idsExpostos, [PROF_U1]);
+  assert.equal(idsExpostos.includes(PROF_U2), false);
+  assert.equal(idsExpostos.includes(PROF_SEM_UNI), false);
+
+  // Contadores empresariais não atribuíveis são suprimidos como null (nunca números globais).
+  assert.equal(r2.diagnostico.contadores.agendamentosSemUnidade, null);
+  assert.equal(r2.diagnostico.contadores.comandosSemUnidade, null);
+  assert.equal(r2.diagnostico.contadores.regrasEscalaSemUnidade, null);
+
+  // Desconhecido = null e lacunas de contrato explícitas.
+  assert.equal(r2.totais.D, 0);
+  assert.equal(r2.totais.razoes.ocupacaoGrade, null);
+  assert.equal(r2.totais.razoes.folga, null);
+  assert.equal(r2.diagnostico.escopo, 'unidade');
+  assert.equal(r2.diagnostico.escopoUnidade, UNI_1);
+  assert.equal(r2.diagnostico.unidadeInferida, false);
+  assert.equal(r2.diagnostico.ausenciaUnidade, true);
+  assert.equal(r2.diagnostico.coberturaIncompleta, true);
+  assert.equal(r2.diagnostico.contratoUnidadeConfiavel, false);
+  assert.ok(r2.diagnostico.lacunasContratoUnidade.includes('disponibilidade_eventos_sem_unidade_id'));
+  assert.ok(r2.diagnostico.lacunasContratoUnidade.includes('comandos_sem_unidade_id'));
+  assert.ok(r2.diagnostico.lacunasContratoUnidade.includes('profissionais_sem_unidade_id'));
+  assert.ok(r2.diagnostico.lacunasContratoUnidade.includes('regras_escala_sem_unidade_id'));
+  assert.ok(r2.diagnostico.lacunasContratoUnidade.includes('agendamentos_sem_unidade_id_suprimidos'));
 });
 
 test('escopo empresa reutiliza escalaHistorica e handler retorna { ok: true, data } sem escrita em banco', async () => {
   const { repo, chamadas, mutacoes } = makeReadOnlyRepo({
-    profissionais: [{ id: PROF_1, nome: 'Ana', ativo: true, escala_publicada_em: '2026-01-01T00:00:00Z' }],
+    profissionais: [{ id: PROF_U1, nome: 'Ana', ativo: true, escala_publicada_em: '2026-01-01T00:00:00Z' }],
     empresa: {
       id: EMP_A, slot_padrao: 30,
       disponibilidade: {
         semanal: [
           { empresa_id: EMP_A, unidade_id: UNI_1, profissional_id: null, dia_semana: 1, inicio: '09:00', fim: '17:00' },
-          { empresa_id: EMP_A, unidade_id: UNI_1, profissional_id: PROF_1, dia_semana: 1, inicio: '09:00', fim: '17:00' }
+          { empresa_id: EMP_A, unidade_id: UNI_1, profissional_id: PROF_U1, dia_semana: 1, inicio: '09:00', fim: '17:00' }
         ],
         excecoes: [
-          { empresa_id: EMP_A, unidade_id: UNI_1, profissional_id: PROF_1, tipo: 'bloqueio', data_inicio: SEG, data_fim: SEG, inicio: '12:00', fim: '13:00' }
+          { empresa_id: EMP_A, unidade_id: UNI_1, profissional_id: PROF_U1, tipo: 'bloqueio', data_inicio: SEG, data_fim: SEG, inicio: '12:00', fim: '13:00' }
         ]
       }
     },
     eventos: [
-      { acao: 'excecao_criar', profissional_id: PROF_1, created_at: '2026-11-01T12:00:00Z', antes: [] }
+      { acao: 'excecao_criar', profissional_id: PROF_U1, created_at: '2026-11-01T12:00:00Z', antes: [] }
     ],
     agendamentos: [
-      { id: 'a1', empresa_id: EMP_A, unidade_id: UNI_1, data: SEG, status: 'concluido', profissional_id: PROF_1, servico_id: 's1', cliente_id: 'c1', horario: '09:00', duracao_min: 180 },
-      { id: 'a2', empresa_id: EMP_A, unidade_id: UNI_1, data: SEG, status: 'confirmado', profissional_id: PROF_1, servico_id: 's1', cliente_id: 'c2', horario: '13:00', duracao_min: 120 }
+      { id: 'a1', empresa_id: EMP_A, unidade_id: UNI_1, data: SEG, status: 'concluido', profissional_id: PROF_U1, servico_id: 's1', cliente_id: 'c1', horario: '09:00', duracao_min: 180 },
+      { id: 'a2', empresa_id: EMP_A, unidade_id: UNI_1, data: SEG, status: 'confirmado', profissional_id: PROF_U1, servico_id: 's1', cliente_id: 'c2', horario: '13:00', duracao_min: 120 }
     ]
   });
 
@@ -262,38 +336,34 @@ test('integração verificada: unidade inexistente para principal de integraçã
   );
 });
 
-test('fiação da rota GET /insights/capacity-history em routes/index.js e loadCapacityHistory em InsightsService.js', () => {
+test('fiação da rota GET /insights/capacity-history em routes/index.js (rate-limit + authorize) e loadCapacityHistory em InsightsService.js', () => {
   const routesSrc = readFileSync(resolve(__dirname, '../src/routes/index.js'), 'utf8');
   const serviceSrc = readFileSync(resolve(__dirname, '../src/services/InsightsService.js'), 'utf8');
-  assert.match(routesSrc, /router\.get\('\/insights\/capacity-history',\s*authorize\('painel:financeiro'\)/);
+  assert.match(routesSrc, /router\.get\('\/insights\/capacity-history',\s*rateLimitCapacityHistory,\s*authorize\('painel:financeiro'\),\s*handleCapacityHistory\)/);
   assert.match(serviceSrc, /async loadCapacityHistory\(dataFrom,\s*dataTo,\s*opcoes = \{\}\)/);
   assert.match(serviceSrc, /executarDiagnosticoCapacidadeHistorica\(this\.repo,\s*dataFrom,\s*dataTo,\s*opcoes\)/);
 });
 
 test('revisão: bloqueia bypass Date.UTC (0001..1901), valida bordas 31/08 e 29/02, bloqueia unidade_id[] e recorta hoje por minutoAtual', async () => {
-  // Controle negativo crítico: anos < 1970 (ex. 0001-01-01..1901-06-30) nunca burlando teto de 6 meses.
   assert.throws(() => validarJanelaCapacidadeHistorica({ from: '0001-01-01', to: '1901-06-30' }, HOJE), { statusCode: 400, code: 'INVALID_DATES' });
   assert.throws(() => validarJanelaCapacidadeHistorica({ from: '0000-01-01', to: '0000-01-02' }, HOJE), { statusCode: 400, code: 'INVALID_DATES' });
 
-  // Bordas civis: 31/08 + 6m -> 28/02 (27/02 aceito, 28/02 rejeitado) e 29/02 bissexto.
   assert.deepEqual(validarJanelaCapacidadeHistorica({ from: '2026-08-31', to: '2027-02-27' }, '2027-03-01'), { from: '2026-08-31', to: '2027-02-27' });
   assert.throws(() => validarJanelaCapacidadeHistorica({ from: '2026-08-31', to: '2027-02-28' }, '2027-03-01'), { statusCode: 422, code: 'RANGE_TOO_LONG' });
   assert.deepEqual(validarJanelaCapacidadeHistorica({ from: '2024-02-29', to: '2024-08-28' }, '2026-11-25'), { from: '2024-02-29', to: '2024-08-28' });
   assert.throws(() => validarJanelaCapacidadeHistorica({ from: '2024-02-29', to: '2024-08-29' }, '2026-11-25'), { statusCode: 422, code: 'RANGE_TOO_LONG' });
 
-  // Coexistência unidadeId + unidade_id[] deve ser rejeitada (400 INVALID_UNIT_ID), nunca aceita via String().
   const adminAll = { principal_type: 'user', empresa_id: EMP_A, role: 'admin', unit_ids: [UNI_1], unit_total: 1, unit_id: null };
   assert.throws(() => resolverEscopoCapacidadeHistorica(adminAll, { unidadeId: UNI_1, unidade_id: [UNI_1] }), { statusCode: 400, code: 'INVALID_UNIT_ID' });
 
-  // from === hoje com minutoAtual = 600 (10:00) recorta R reservável em occupancy.analisarGrade (09:00-12:00 => R=120, F=180).
   const { repo } = makeReadOnlyRepo({
-    profissionais: [{ id: PROF_1, nome: 'Ana', ativo: true, escala_publicada_em: '2026-01-01T00:00:00Z' }],
+    profissionais: [{ id: PROF_U1, nome: 'Ana', ativo: true, escala_publicada_em: '2026-01-01T00:00:00Z' }],
     empresa: {
       id: EMP_A, slot_padrao: 30,
       disponibilidade: {
         semanal: [
           { empresa_id: EMP_A, unidade_id: UNI_1, profissional_id: null, dia_semana: 1, inicio: '09:00', fim: '12:00' },
-          { empresa_id: EMP_A, unidade_id: UNI_1, profissional_id: PROF_1, dia_semana: 1, inicio: '09:00', fim: '12:00' }
+          { empresa_id: EMP_A, unidade_id: UNI_1, profissional_id: PROF_U1, dia_semana: 1, inicio: '09:00', fim: '12:00' }
         ],
         excecoes: []
       }
@@ -302,4 +372,3 @@ test('revisão: bloqueia bypass Date.UTC (0001..1901), valida bordas 31/08 e 29/
   const diaAtual = await executarDiagnosticoCapacidadeHistorica(repo, SEG, SEG, { hoje: SEG, minutoAtual: 600 });
   assert.deepEqual([diaAtual.totais.D, diaAtual.totais.F, diaAtual.totais.R], [180, 180, 120]);
 });
-

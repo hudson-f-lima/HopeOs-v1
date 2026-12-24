@@ -1751,7 +1751,8 @@ function periodoInsights(query) {
   return { from, to, hoje, minutoAtual };
 }
 
-const { criarHandlerCapacidadeHistorica } = require('../services/CapacityHistoryEndpoint');
+const { criarHandlerCapacidadeHistorica, criarRateLimitCapacidadeHistorica } = require('../services/CapacityHistoryEndpoint');
+const rateLimitCapacityHistory = criarRateLimitCapacidadeHistorica();
 const handleCapacityHistory = criarHandlerCapacidadeHistorica({
   criarServico: empresaId => new InsightsService(empresaId),
   agora: () => agoraNoFuso(env.APP_TIMEZONE, clock.agora())
@@ -1766,7 +1767,7 @@ router.get('/insights/occupancy', authorize('painel:operacional'), async (req, r
   } catch (err) { next(err); }
 });
 
-router.get('/insights/capacity-history', authorize('painel:financeiro'), handleCapacityHistory);
+router.get('/insights/capacity-history', rateLimitCapacityHistory, authorize('painel:financeiro'), handleCapacityHistory);
 
 router.get('/insights/margin', authorize('painel:financeiro'), async (req, res, next) => {
   try {

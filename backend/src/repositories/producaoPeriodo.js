@@ -11,10 +11,10 @@ async function porLotes(repo, tabela, campos, opcao, valores, extra = {}) {
   }))).flat();
 }
 
-async function agendamentosLongosAnteriores(repo, vespera, bufferMin = 0, camposAgenda = CAMPOS_AGENDA_PRODUCAO) {
+async function agendamentosLongosAnteriores(repo, vespera, bufferMin = 0, camposAgenda = CAMPOS_AGENDA_PRODUCAO, opcoesExtras = {}) {
   // A duração dos encaixes antigos não tem teto na coluna da agenda.
   const anteriores = await repo.list('agendamentos', { empresa_id: repo.empresaId }, {
-    campos: camposAgenda, fim: addDays(vespera, -1), duracaoMaiorQue: 1440 - bufferMin, ordem: 'id'
+    ...opcoesExtras, campos: camposAgenda, fim: addDays(vespera, -1), duracaoMaiorQue: 1440 - bufferMin, ordem: 'id'
   });
   return anteriores.filter(a => {
     const [h, m] = String(a.horario || '').split(':').map(Number);

@@ -1,17 +1,20 @@
-// Endpoint GET /api/insights/capacity-history (HOPE-CAPACITY-NEXT).
-// Somente leitura; reutiliza diagnosticarCapacidadeHistorica (#246) e InsightsService.
-// Janela até 6 meses civis; desconhecido = null; nunca reconstrói histórico ausente por unidade.
+// Endpoint GET /api/insights/capacity-history (HOPE-CAPACITY-NEXT / HOPE-CAPACITY-249-SECURITY-FIX).
+// Somente leitura; reutiliza diagnosticarCapacidadeHistorica (#246), InsightsService e security/rateLimit.js.
+// Janela até 6 meses civis; desconhecido = null; isolamento estrito por unidade sem vazar dados globais/U2.
 const { createAppError } = require('../errors');
 const { escopoUnidadeAgenda } = require('../security/agendaUnidade');
+const { criarLimitador } = require('../security/rateLimit');
 const { diagnosticarCapacidadeHistorica } = require('../engines/insights/capacityHistory');
 const { CAMPOS_AGENDA_PRODUCAO, CAMPOS_COMANDA_PRODUCAO, CAMPOS_ITEM_PRODUCAO } = require('../engines/insights/eventosProducao');
 const { addDays } = require('../engines/insights/retention');
-const { carregarVinculosDeProducao } = require('../repositories/producaoPeriodo');
+const { carregarVinculosDeProducao, agendamentosLongosAnteriores } = require('../repositories/producaoPeriodo');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATA_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const ANO_MINIMO_HISTORICO = 1970;
 const MAX_MESES_JANELA = 6;
+const RATE_LIMIT_MAX_PADRAO = 30;
+const RATE_LIMIT_JANELA_SEG_PADRAO = 60;
 const CAMPOS_AGENDA_CAPACIDADE = `${CAMPOS_AGENDA_PRODUCAO},unidade_id`;
 
 function parseDataCivil(valor) {
@@ -122,20 +125,77 @@ function resolverEscopoCapacidadeHistorica(auth, query = {}) {
   return { empresaId: auth.empresa_id, unidadeId: null, escopo: 'empresa', verificarUnidadeNoBanco: false };
 }
 
-function diagnosticarLacunasUnidade(unidadeId, diagnostico) {
-  if (!unidadeId) {
-    return { contratoUnidadeConfiavel: null, lacunasContratoUnidade: [] };
+function criarRateLimitCapacidadeHistorica({
+  max = RATE_LIMIT_MAX_PADRAO,
+  janelaSeg = RATE_LIMIT_JANELA_SEG_PADRAO,
+  clock = Date.now
+} = {}) {
+  const limitador = criarLimitador();
+  function rateLimitCapacityHistory(req, res, next) {
+    if (!req.auth) return next();
+    const { principal_type: tipo, empresa_id: empresa, user_id: usuario, credential_id: credencial } = req.auth;
+    const chave = `capacity-history|${tipo}|${empresa}|${usuario || credencial || 'anon'}`;
+    if (!limitador.excedeu(chave, max, janelaSeg * 1000, clock())) return next();
+    res.setHeader('Retry-After', String(janelaSeg));
+    return next(createAppError('API_RATE_LIMITED', 'Muitas consultas de diagnóstico em sequência. Aguarde um instante.', 429));
   }
-  // Trilha 013 (disponibilidade_eventos) não carrega unidade_id: nunca reconstruir histórico ausente por unidade.
-  const lacunas = ['disponibilidade_eventos_sem_unidade_id'];
-  const c = diagnostico.contadores || {};
-  if (c.regrasEscalaSemUnidade > 0) lacunas.push('regras_escala_sem_unidade_id');
-  if (c.comandosSemUnidade > 0) lacunas.push('comandos_sem_unidade_id');
-  if (c.agendamentosSemUnidade > 0) lacunas.push('agendamentos_sem_unidade_id');
+  rateLimitCapacityHistory.limpar = () => limitador.limpar();
+  return rateLimitCapacityHistory;
+}
+
+function marcarDiagnosticoUnidade(item) {
   return {
-    contratoUnidadeConfiavel: false,
-    lacunasContratoUnidade: lacunas
+    ...item,
+    diagnostico: {
+      ...item.diagnostico,
+      coberturaIncompleta: true,
+      ausenciaUnidade: true
+    }
   };
+}
+
+function projetarEscopoUnidadeEstrito({ agendamentos, profissionais, config, unidadeId }) {
+  const porId = new Map();
+  for (const a of agendamentos || []) {
+    if (a && a.unidade_id === unidadeId && a.id && !porId.has(a.id)) porId.set(a.id, a);
+  }
+  const agendamentosUnidade = [...porId.values()];
+
+  let empresaUnidade;
+  let temEscalaUnidade = false;
+  if (config && config.disponibilidade) {
+    const semanal = (config.disponibilidade.semanal || []).filter(r => r && r.unidade_id === unidadeId);
+    const excecoes = (config.disponibilidade.excecoes || []).filter(e => e && e.unidade_id === unidadeId);
+    temEscalaUnidade = semanal.length > 0 || excecoes.length > 0;
+    empresaUnidade = { ...config, disponibilidade: { semanal, excecoes } };
+  } else {
+    temEscalaUnidade = Boolean(config && config.unidade_id === unidadeId);
+    empresaUnidade = temEscalaUnidade
+      ? config
+      : { ...(config || {}), horario_por_dia: {}, horario_inicio: null, horario_fim: null };
+  }
+
+  // Somente profissionais com vínculo comprovado com a unidade entram na projeção (nunca enumerar U2/globais).
+  const profsComprovados = new Set();
+  for (const a of agendamentosUnidade) if (a.profissional_id) profsComprovados.add(a.profissional_id);
+  if (empresaUnidade.disponibilidade) {
+    for (const r of empresaUnidade.disponibilidade.semanal) if (r.profissional_id) profsComprovados.add(r.profissional_id);
+    for (const e of empresaUnidade.disponibilidade.excecoes) if (e.profissional_id) profsComprovados.add(e.profissional_id);
+  }
+  const profissionaisUnidade = (profissionais || []).filter(
+    p => p && (p.unidade_id === unidadeId || profsComprovados.has(p.id))
+  );
+
+  // Lacunas estruturais derivadas apenas do contrato e da própria unidade (zero vazamento de contagens globais).
+  const lacunasContratoUnidade = [
+    'disponibilidade_eventos_sem_unidade_id',
+    'comandos_sem_unidade_id',
+    'profissionais_sem_unidade_id',
+    'agendamentos_sem_unidade_id_suprimidos'
+  ];
+  if (!temEscalaUnidade) lacunasContratoUnidade.push('regras_escala_sem_unidade_id');
+
+  return { agendamentosUnidade, profissionaisUnidade, empresaUnidade, lacunasContratoUnidade };
 }
 
 async function executarDiagnosticoCapacidadeHistorica(repo, dataFrom, dataTo, opcoes = {}) {
@@ -155,6 +215,60 @@ async function executarDiagnosticoCapacidadeHistorica(repo, dataFrom, dataTo, op
 
   const filtro = { empresa_id: repo.empresaId };
   const inicio = addDays(dataFrom, -1);
+
+  if (unidadeVerificada) {
+    const filtroUnidade = { unidadeIds: [unidadeVerificada], incluirSemUnidade: false };
+    const [agenda, profissionais, config] = await Promise.all([
+      repo.list('agendamentos', filtro, { ...filtroUnidade, inicio, fim: addDays(dataTo, 1), ordem: 'id', campos: CAMPOS_AGENDA_CAPACIDADE }),
+      repo.list('profissionais', filtro, { ordem: 'id', campos: 'id,nome,ativo,horario,escala_publicada_em' }),
+      repo.empresaComDisponibilidade()
+    ]);
+    const longos = await agendamentosLongosAnteriores(repo, inicio, (config && config.buffer_min) || 0, CAMPOS_AGENDA_CAPACIDADE, filtroUnidade);
+    const {
+      agendamentosUnidade,
+      profissionaisUnidade,
+      empresaUnidade,
+      lacunasContratoUnidade
+    } = projetarEscopoUnidadeEstrito({
+      agendamentos: agenda.concat(longos),
+      profissionais,
+      config,
+      unidadeId: unidadeVerificada
+    });
+
+    const resultado = diagnosticarCapacidadeHistorica(
+      { agendamentos: agendamentosUnidade, comandos: [], comandoItens: [], profissionais: profissionaisUnidade, empresa: empresaUnidade },
+      dataFrom,
+      dataTo,
+      { unidadeId: unidadeVerificada, hoje, minutoAtual }
+    );
+
+    return {
+      ...resultado,
+      porProfissionalDia: resultado.porProfissionalDia.map(marcarDiagnosticoUnidade),
+      porDiaSemana: resultado.porDiaSemana.map(marcarDiagnosticoUnidade),
+      porFaixaHora: resultado.porFaixaHora.map(marcarDiagnosticoUnidade),
+      porDiaSemanaFaixaHora: resultado.porDiaSemanaFaixaHora.map(marcarDiagnosticoUnidade),
+      totais: marcarDiagnosticoUnidade(resultado.totais),
+      diagnostico: {
+        ...resultado.diagnostico,
+        escopo: 'unidade',
+        escopoUnidade: unidadeVerificada,
+        unidadeInferida: false,
+        ausenciaUnidade: true,
+        coberturaIncompleta: true,
+        contratoUnidadeConfiavel: false,
+        lacunasContratoUnidade,
+        contadores: {
+          ...resultado.diagnostico.contadores,
+          agendamentosSemUnidade: null,
+          comandosSemUnidade: null,
+          regrasEscalaSemUnidade: null
+        }
+      }
+    };
+  }
+
   const [agenda, vendas, profissionais, config] = await Promise.all([
     repo.list('agendamentos', filtro, { inicio, fim: addDays(dataTo, 1), ordem: 'id', campos: CAMPOS_AGENDA_CAPACIDADE }),
     repo.list('comandos', filtro, { inicio, fim: dataTo, ordem: 'id', campos: CAMPOS_COMANDA_PRODUCAO }),
@@ -162,8 +276,7 @@ async function executarDiagnosticoCapacidadeHistorica(repo, dataFrom, dataTo, op
     repo.empresaComDisponibilidade()
   ]);
 
-  // Nunca anexar trilha empresarial (disponibilidade_eventos sem unidade_id) em escopo de unidade.
-  const empresa = (!unidadeVerificada ? await repo.anexarEscalaHistorica(config) : config) || {};
+  const empresa = (await repo.anexarEscalaHistorica(config)) || {};
   const fontes = await carregarVinculosDeProducao(
     repo, agenda, vendas, inicio, dataTo, { inicio, fim: dataTo }, empresa.buffer_min || 0, CAMPOS_AGENDA_CAPACIDADE
   );
@@ -173,16 +286,16 @@ async function executarDiagnosticoCapacidadeHistorica(repo, dataFrom, dataTo, op
     { agendamentos: fontes.agendamentos, comandos: fontes.comandos, comandoItens, profissionais, empresa },
     dataFrom,
     dataTo,
-    { unidadeId: unidadeVerificada, hoje, minutoAtual }
+    { unidadeId: null, hoje, minutoAtual }
   );
 
-  const contratoUnidade = diagnosticarLacunasUnidade(unidadeVerificada, resultado.diagnostico);
   return {
     ...resultado,
     diagnostico: {
       ...resultado.diagnostico,
-      escopo: unidadeVerificada ? 'unidade' : 'empresa',
-      ...contratoUnidade
+      escopo: 'empresa',
+      contratoUnidadeConfiavel: null,
+      lacunasContratoUnidade: []
     }
   };
 }
@@ -207,9 +320,12 @@ function criarHandlerCapacidadeHistorica({ criarServico, agora }) {
 
 module.exports = {
   MAX_MESES_JANELA,
+  RATE_LIMIT_MAX_PADRAO,
+  RATE_LIMIT_JANELA_SEG_PADRAO,
   CAMPOS_AGENDA_CAPACIDADE,
   validarJanelaCapacidadeHistorica,
   resolverEscopoCapacidadeHistorica,
+  criarRateLimitCapacidadeHistorica,
   executarDiagnosticoCapacidadeHistorica,
   criarHandlerCapacidadeHistorica
 };
