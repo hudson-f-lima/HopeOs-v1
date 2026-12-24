@@ -400,7 +400,7 @@ test('inteligente: entradas duplicadas divergentes rejeitam', () => {
 // Contrato real com motor (#246) e endpoint conservador (#249):
 // 1) Motor real por unidade descarta trilha -> UNIDADE_NAO_CONFIAVEL;
 // 2) Endpoint real #249 em escopo unidade retorna contratoUnidadeConfiavel=false -> UNIDADE_NAO_CONFIAVEL;
-// 3) Mesmo saída real #246 completa não possui prova de dias distintos por faixa -> DIAS_DISTINTOS_INDISPONIVEIS.
+// 3) Empresa real nunca vira unidade; uma fixture unitária sem prova de dias permanece indisponível.
 test('saída real do diagnóstico (#246) e do endpoint conservador (#249): inteligente indisponível sem prova', async () => {
   const EMP = 'emp-sim';
   const semanal = [null, 'p1'].map(profissional_id => ({
@@ -443,18 +443,22 @@ test('saída real do diagnóstico (#246) e do endpoint conservador (#249): intel
   assert.equal(r249.recomendacao, null);
   assert.deepEqual(r249.motivos, ['UNIDADE_NAO_CONFIAVEL']);
 
-  // Mesmo se um DTO #246 reconstruído tivesse contrato de unidade confiável, falta prova de dias distintos por faixa.
+  // #253 pode provar dias distintos de empresa, nunca a origem por unidade. Não reclassificar o DTO real.
   const realEmpresa = diagnosticarCapacidadeHistorica({
     profissionais: [{ id: 'p1', nome: 'P1', ativo: true, escala_publicada_em: '2030-01-01T00:00:00Z' }],
     empresa: { id: EMP, slot_padrao: 30, buffer_min: 0, disponibilidade: { semanal, excecoes: [], historico: trilha } },
     agendamentos: [], comandos: [], comandoItens: []
   }, '2030-02-01', '2030-03-10', { hoje: HOJE });
-  const rSemDias = simularCashbackInteligente(inteligente({
-    historico: {
-      ...realEmpresa,
-      diagnostico: { ...realEmpresa.diagnostico, escopo: 'unidade', escopoUnidade: UNI, contratoUnidadeConfiavel: true, ausenciaUnidade: false }
-    }
-  }));
+  assert.ok(realEmpresa.porDiaSemanaFaixaHora.some(f => f.diasComDados?.length > 0 && f.diagnostico.diasDistintosComprovados));
+  const rEmpresa = simularCashbackInteligente(inteligente({ historico: realEmpresa }));
+  assert.equal(rEmpresa.recomendacao, null);
+  assert.deepEqual(rEmpresa.motivos, ['UNIDADE_NAO_CONFIAVEL']);
+
+  // Fixture hipotética de futuro contrato unitário confiável, mas ainda sem prova por faixa.
+  const faixaSemDias = faixa(2, 10, 240, 180, 180);
+  delete faixaSemDias.diasComDados;
+  delete faixaSemDias.diagnostico.diasDistintosComprovados;
+  const rSemDias = simularCashbackInteligente(inteligente({ historico: historico([faixaSemDias]) }));
   assert.equal(rSemDias.recomendacao, null);
   assert.ok(rSemDias.descartados.some(d => d.ref === '2|10' && d.motivo === 'DIAS_DISTINTOS_INDISPONIVEIS'));
 });

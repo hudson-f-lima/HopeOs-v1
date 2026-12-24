@@ -341,3 +341,44 @@ test('revisão: bloqueia bypass Date.UTC (0001..1901), valida bordas 31/08 e 29/
   const diaAtual = await executarDiagnosticoCapacidadeHistorica(repo, SEG, SEG, { hoje: SEG, minutoAtual: 600 });
   assert.deepEqual([diaAtual.totais.D, diaAtual.totais.F, diaAtual.totais.R], [180, 180, 120]);
 });
+
+test('HOPE-CAPACITY-COVERAGE-01 (#249): escopo unidade mantém diasDistintosComprovados=false/diasComDados=null; empresa reconstruída expõe dias comprovados', async () => {
+  const semanal = [
+    { empresa_id: EMP_A, unidade_id: UNI_1, profissional_id: null, dia_semana: 1, inicio: '09:00', fim: '13:00' },
+    { empresa_id: EMP_A, unidade_id: UNI_1, profissional_id: PROF_U1, dia_semana: 1, inicio: '09:00', fim: '13:00' }
+  ];
+  const excecoes = [
+    { empresa_id: EMP_A, unidade_id: UNI_1, profissional_id: PROF_U1, tipo: 'bloqueio', data_inicio: SEG, data_fim: SEG, inicio: '12:00', fim: '13:00' }
+  ];
+  const { repo, mutacoes } = makeReadOnlyRepo({
+    profissionais: [{ id: PROF_U1, nome: 'Ana', ativo: true, escala_publicada_em: '2026-01-01T00:00:00Z' }],
+    empresa: { id: EMP_A, slot_padrao: 30, disponibilidade: { semanal, excecoes } },
+    eventos: [{ acao: 'excecao_criar', profissional_id: PROF_U1, created_at: '2026-11-01T12:00:00Z', antes: [] }],
+    agendamentos: [
+      { id: 'a1', empresa_id: EMP_A, unidade_id: UNI_1, data: SEG, status: 'concluido', profissional_id: PROF_U1, servico_id: 's1', cliente_id: 'c1', horario: '09:00', duracao_min: 60 }
+    ]
+  });
+
+  // Escopo unidade real (#249): permanece conservador e sem prova de dias distintos.
+  const outUni = await executarDiagnosticoCapacidadeHistorica(repo, SEG, SEG, { unidadeId: UNI_1, hoje: HOJE });
+  assert.equal(outUni.diagnostico.escopo, 'unidade');
+  assert.equal(outUni.diagnostico.contratoUnidadeConfiavel, false);
+  assert.equal(outUni.diagnostico.ausenciaUnidade, true);
+  assert.ok(outUni.porDiaSemanaFaixaHora.length > 0);
+  for (const f of outUni.porDiaSemanaFaixaHora) {
+    assert.equal(f.diasComDados, null);
+    assert.equal(f.diagnostico.diasDistintosComprovados, false);
+  }
+
+  // Escopo empresa real (#249): expõe diasComDados comprovados em faixas abertas (D_h>0) e []/false em 12h bloqueada.
+  const outEmp = await executarDiagnosticoCapacidadeHistorica(repo, SEG, SEG, { unidadeId: null, hoje: HOJE });
+  assert.equal(outEmp.diagnostico.escopo, 'empresa');
+  assert.equal(outEmp.diagnostico.contratoUnidadeConfiavel, null);
+  const f9 = outEmp.porDiaSemanaFaixaHora.find(f => f.diaSemana === 1 && f.hora === 9);
+  const f12 = outEmp.porDiaSemanaFaixaHora.find(f => f.diaSemana === 1 && f.hora === 12);
+  assert.deepEqual(f9.diasComDados, [SEG]);
+  assert.equal(f9.diagnostico.diasDistintosComprovados, true);
+  assert.deepEqual(f12.diasComDados, []);
+  assert.equal(f12.diagnostico.diasDistintosComprovados, false);
+  assert.deepEqual(mutacoes, []);
+});
