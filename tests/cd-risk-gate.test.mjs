@@ -519,3 +519,138 @@ test('CD-002 motores e serviços de dinheiro não formam classe', async () => {
 test('CD-002 lista de arquivos incompleta reprova a classe', async () => {
   const r = await efeito(motor(), m => { m.pr.changed_files = 99; }); assert.equal(r.candidata.situacao, 'REPROVADA'); assert.ok(r.candidata.evidencias_ausentes.includes('PR_ESTAVEL'));
 });
+
+// ---------- HOPE-CD-003: UI_CONSULTA_EXISTENTE. Fixture sintética no formato do #250; nenhum SHA real autoriza nada. ----------
+const ROTA = "router.get('/insights/capacity-history', exigirAtor, limite, authorize('painel:financeiro'), handle);";
+const hunk = (...ls) => `@@ -1,9 +1,9 @@\n${ls.join('\n')}`;
+const acresc = (...ls) => hunk(...ls.map(l => `+${l}`));
+const espelhado = (nome, extra) => [`apps/business/${nome}`, nome].map(n => arquivo(n, { sha: blob(Buffer.from(extra.patch)), ...extra }));
+const API = hunk(...["const { res, json } = await fetchWithTimeout(API_BASE + path, {", "headers: {", "'Content-Type': 'application/json',", "...(options.headers || {}),", "...authHeaders(active)", "},", "method: options.method || 'GET',", "body: options.body ? JSON.stringify(options.body) : undefined,", "timeoutMs: options.timeoutMs,", "cache: 'no-store',", "signal: context.signal", "});"].map(l => `-    ${l}`), ...["let requestSignal = context.signal;", "let cleanupAbort = null;", "if (options.signal) {", "if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.any === 'function') {", "requestSignal = AbortSignal.any([context.signal, options.signal]);", "} else {", "const merged = new AbortController();", "const abortMerged = () => merged.abort();", "if (context.signal.aborted || options.signal.aborted) abortMerged();", "else {", "context.signal.addEventListener('abort', abortMerged, { once: true });", "options.signal.addEventListener('abort', abortMerged, { once: true });", "cleanupAbort = () => {", "context.signal.removeEventListener('abort', abortMerged);", "options.signal.removeEventListener('abort', abortMerged);", "};", "}", "requestSignal = merged.signal;", "}", "}", "let res;", "let json;", "try {", "({ res, json } = await fetchWithTimeout(API_BASE + path, {", "headers: {", "'Content-Type': 'application/json',", "...(options.headers || {}),", "...authHeaders(active)", "},", "method: options.method || 'GET',", "body: options.body ? JSON.stringify(options.body) : undefined,", "timeoutMs: options.timeoutMs,", "cache: 'no-store',", "signal: requestSignal", "}));", "} finally {", "if (cleanupAbort) cleanupAbort();", "}"].map(l => `+    ${l}`));
+const MODULO = ["import { api } from '../api.js';", "import { sessionPode } from '../state.js';",
+  'export function initPainelNovo() {', "  if (!sessionPode('painel:financeiro')) return;", "  return api('/insights/capacity-history?from=' + encodeURIComponent('x'), { signal: new AbortController().signal });", '}'];
+const consulta = () => [
+  ...espelhado('js/ui/painelNovo.js', { status: 'added', patch: acresc(...MODULO) }),
+  ...espelhado('js/api.js', { patch: API }),
+  ...espelhado('js/app.js', { patch: acresc("import { initPainelNovo } from './ui/painelNovo.js';", '    initPainelNovo();') }),
+  ...espelhado('css/painel-lentes.css', { patch: acresc('.novo{display:flex}') }),
+  ...espelhado('index.html', { patch: acresc('<section id="novo" class="hidden"></section>') }),
+  ...espelhado('service-worker.js', { patch: hunk("-const CACHE_NAME = 'hope-os-shell-v1-163-a';", "+const CACHE_NAME = 'hope-os-shell-v1-164-b';", "+  './js/ui/painelNovo.js',") }),
+  arquivo('scripts/public-assets.json', { patch: acresc('    "js/ui/painelNovo.js",') }),
+  arquivo('backend/tests/e2e/painel-novo.e2e.js', { status: 'added', patch: acresc('await page.goto(url);', '      return;', '  process.exit(falhas || erros.length ? 1 : 0);') }),
+  arquivo('backend/tests/e2e/run-all.js', { patch: acresc("  { nome: 'painel-novo' },") }),
+  arquivo('tests/e2e-select.test.mjs', { patch: hunk('-    assert.equal(result.cases.length, 89);', '+    assert.equal(result.cases.length, 90);') }),
+  arquivo('tests/painel-novo-ui.test.mjs', { status: 'added', patch: acresc("test('x', () => assert.ok(1));") })];
+const rotas = fonte => ({ encoding: 'base64', content: Buffer.from(fonte).toString('base64') });
+const nova = async (fs = consulta(), estragar) => {
+  const m = mundo(); e2eCompleto(m); comArquivos(m, ...fs); m.rotas = rotas(`const x = 1;\n${ROTA}\n`); estragar?.(m);
+  const api = apiDe(m), json = async c => {
+    if (!c.includes('contents/backend/src/routes/index.js')) return api.json(c);
+    m.chamadas.push(c); if (m.falha.rotas) throw new Error(m.falha.rotas); return m.rotas;
+  };
+  return { m, r: await avaliarPr(7, deps({ json, texto: api.texto })) };
+};
+const em = (nome, extra) => fs => fs.map(f => f.filename.endsWith(nome) ? { ...f, ...(typeof extra === 'function' ? extra(f) : extra) } : f);
+const acrescenta = (nome, ...ls) => em(nome, f => ({ patch: `${f.patch}\n${ls.map(l => `+${l}`).join('\n')}` }));
+const sem = nome => fs => fs.filter(f => !f.filename.endsWith(nome));
+
+test('UI_CONSULTA_EXISTENTE: consulta GET aprovada na base é candidata em sombra, sempre a conferir', async () => {
+  const { r, m } = await nova();
+  assert.equal(r.candidata.classe, 'UI_CONSULTA_EXISTENTE'); assert.deepEqual(r.candidata.reprovas, []); assert.equal(r.candidata.situacao, 'A_CONFERIR');
+  assert.equal(r.candidata.homologada, false); assert.equal(r.automacao_permitida, false); assert.equal(r.autoriza_release, false);
+  assert.equal(r.classe, 'ALTO'); assert.equal(r.decisao, 'REQUIRES_OWNER'); assert.deepEqual(r.halts, []);
+  assert.deepEqual(r.candidata.evidencias_ausentes, ['RECUPERACAO_NAO_ENSAIADA']); assert.ok(r.candidata.revisor_atesta.length);
+  assert.ok(m.chamadas.includes(`${R}/contents/backend/src/routes/index.js?ref=${MAIN}`));
+});
+test('UI_CONSULTA_EXISTENTE: o cliente lê as rotas só por SHA exato', async () => {
+  const api = criarApi(async () => '{}');
+  await api.json(`${R}/contents/backend/src/routes/index.js?ref=${MAIN}`);
+  for (const c of ['contents/backend/src/routes/index.js?ref=main', `contents/backend/src/server.js?ref=${MAIN}`]) await assert.rejects(api.json(`${R}/${c}`), /caminho recusado/);
+});
+
+const reprovados = {
+  'POST no módulo': ['ESCRITA', acrescenta('painelNovo.js', "  api('/insights/capacity-history', { method: 'POST' });")],
+  'escrita local': ['EFEITO_PERSISTENTE', acrescenta('painelNovo.js', "  localStorage.setItem('a', '1');")],
+  'RBAC alterado': ['RBAC_ALTERADO', acrescenta('painelNovo.js', "  if (sessionPode('painel:ver')) return;")],
+  'sessão reescrita': ['RBAC_ALTERADO', acrescenta('painelNovo.js', '  state.session = { role: 1 };')],
+  'endpoint não aprovado': ['ENDPOINT_NAO_APROVADO', acrescenta('painelNovo.js', "  api('/insights/margin');")],
+  'dado monetário sensível': ['DADO_FINANCEIRO', acrescenta('painelNovo.js', '  el.textContent = centsToBRL(d.comissao);')],
+  'código ativo': ['CODIGO_ATIVO', acrescenta('painelNovo.js', '  eval(d);')],
+  'backend no PR': ['FORA_DA_CLASSE', fs => [...fs, arquivo('backend/src/routes/index.js')]],
+  'teste existente enfraquecido': ['TESTE_ENFRAQUECIDO', fs => [...fs, arquivo('backend/tests/e2e/login.e2e.js', { patch: hunk('-assert(x);') })]],
+  'teste novo com skip': ['TESTE_ENFRAQUECIDO', acrescenta('painel-novo.e2e.js', 'test.skip();')],
+  'teste novo que sai verde': ['TESTE_ENFRAQUECIDO', acrescenta('painel-novo.e2e.js', '  process.exit(0);')],
+  'manifesto com linha errada': ['MANIFESTO_INCOERENTE', acrescenta('public-assets.json', '    "js/outro.js",')],
+  'CSS com recurso externo': ['DEPENDENCIA_NOVA', acrescenta('painel-lentes.css', '.a{background:url(x.png)}')],
+  'HTML removido': ['HTML_REMOVIDO', em('index.html', { patch: hunk('-<div></div>') })],
+  'canal de escrita': ['ESCRITA', acrescenta('painelNovo.js', '  navigator.sendBeacon(u, d);')],
+  'verbo solto': ['ESCRITA', acrescenta('painelNovo.js', "  const verbo = 'DELETE';")],
+  'método indireto': ['ESCRITA', acrescenta('painelNovo.js', "  api(u, { method: m });")],
+  'módulo existente alterado': ['MODULO_EXISTENTE_ALTERADO', fs => [...fs, ...espelhado('js/ui/antigo.js', { patch: acresc('x();') })]],
+  'import externo': ['DEPENDENCIA_NOVA', acrescenta('painelNovo.js', "import { a } from 'pacote';")],
+  'import de escrita do cliente': ['ESCRITA', acrescenta('painelNovo.js', "import { enfileirarEscrita } from '../api.js';")],
+  'URL absoluta': ['DEPENDENCIA_NOVA', acrescenta('painelNovo.js', "  const u = 'https://exemplo.test/x';")],
+  'módulo sem espelho': ['ESPELHO_DIVERGENTE', fs => fs.filter(f => f.filename !== 'js/ui/painelNovo.js')],
+  'endpoint montado sem literal': ['ENDPOINT_NAO_APROVADO', em('painelNovo.js', f => ({ patch: f.patch.replace("'/insights/capacity-history?from='", 'rota') }))],
+  'RED api: opções espalhadas no fetch': ['TRANSPORTE_ALTERADO', em('js/api.js', f => ({ patch: f.patch.replace('+    signal: requestSignal', '+    ...options.init,\n+    signal: requestSignal') }))],
+  'RED api: método por índice': ['TRANSPORTE_ALTERADO', acrescenta('js/api.js', "    options['method'] = 'PO' + 'ST';")],
+  'RED api: sinal da sessão sobrescrito depois': ['TRANSPORTE_ALTERADO', acrescenta('js/api.js', '    requestSignal = options.signal;')],
+  'RED api: comentário de bloco': ['TRANSPORTE_ALTERADO', acrescenta('js/api.js', '    /*')],
+  'RED api: guarda movida': ['TRANSPORTE_ALTERADO', em('js/api.js', f => ({ patch: `@@ -1 +1 @@\n-    assertContext(context);\n${f.patch}\n+    assertContext(context);` }))],
+  'RED import multilinha de escrita': ['DEPENDENCIA_NOVA', acrescenta('painelNovo.js', 'import {', '  enfileirarEscrita', "} from '../api.js';")],
+  'RED dois imports na linha': ['DEPENDENCIA_NOVA', acrescenta('painelNovo.js', "import { enfileirarEscrita } from '../api.js'; import { a } from './a.js';")],
+  'RED import com aspas duplas': ['DEPENDENCIA_NOVA', acrescenta('painelNovo.js', 'import { a } from "pacote";')],
+  'RED import só de efeito': ['DEPENDENCIA_NOVA', acrescenta('painelNovo.js', "import './outro.js';")],
+  'RED endpoint atrás de comentário com from': ['DEPENDENCIA_NOVA', acrescenta('painelNovo.js', "export const x = () => api('/insights/margin'); // from './a.js'")],
+  'RED endpoint na linha do import': ['DEPENDENCIA_NOVA', acrescenta('painelNovo.js', "import { a } from './a.js'; api('/insights/margin');")],
+  'RED método sem literal': ['ESCRITA', acrescenta('painelNovo.js', '  api(u, { method, body });')],
+  'RED sessão por índice': ['RBAC_ALTERADO', acrescenta('painelNovo.js', "  state.session['role'] = v;")],
+  'RED sessão por Object.assign': ['RBAC_ALTERADO', acrescenta('painelNovo.js', '  Object.assign(state.session, v);')],
+  'RED sessão com atribuição opcional': ['RBAC_ALTERADO', acrescenta('painelNovo.js', '  state.session.role ??= v;')],
+  'RED cache de outro prefixo': ['CACHE_NAO_AVANCOU', em('service-worker.js', { patch: hunk("-const CACHE_NAME = 'hope-os-shell-v1-163-a';", "+const CACHE_NAME = 'x-v1-999-z';", "+  './js/ui/painelNovo.js',") })],
+  'RED api: guarda só removida': ['TRANSPORTE_ALTERADO', em('js/api.js', f => ({ patch: `@@ -1 +0,0 @@\n-    assertContext(context);\n${f.patch}` }))],
+  'runner sem um caso': ['RUNNER_ALTERADO', em('run-all.js', { patch: hunk("-  { nome: 'login' },", "+  { nome: 'painel-novo' },") })],
+  'contagem incoerente': ['TESTE_ENFRAQUECIDO', em('e2e-select.test.mjs', { patch: hunk('-    assert.equal(result.cases.length, 89);', '+    assert.equal(result.cases.length, 89);') })],
+  'asserção trocada': ['TESTE_ENFRAQUECIDO', em('e2e-select.test.mjs', { patch: hunk('-    assert.equal(result.cases.length, 89);', '+    assert.ok(result.cases.length, 90);') })],
+  'sem E2E novo': ['TESTE_AUSENTE', fs => sem('e2e-select.test.mjs')(sem('run-all.js')(sem('painel-novo.e2e.js')(fs)))],
+  'cache repetido': ['CACHE_NAO_AVANCOU', em('service-worker.js', { patch: hunk("-const CACHE_NAME = 'hope-os-shell-v1-163-a';", "+const CACHE_NAME = 'hope-os-shell-v1-163-b';", "+  './js/ui/painelNovo.js',") })],
+  'módulo fora do shell': ['SERVICE_WORKER_ALEM_DO_CACHE', em('service-worker.js', { patch: hunk("-const CACHE_NAME = 'hope-os-shell-v1-163-a';", "+const CACHE_NAME = 'hope-os-shell-v1-164-b';") })],
+  'service worker com código': ['SERVICE_WORKER_ALEM_DO_CACHE', acrescenta('service-worker.js', 'self.x = 1;')],
+  'espelho divergente': ['ESPELHO_DIVERGENTE', fs => fs.map(f => f.filename === 'js/api.js' ? { ...f, sha: VELHO } : f)],
+  'manifesto omitido': ['MANIFESTO_INCOERENTE', sem('public-assets.json')],
+  'método do transporte trocado': ['TRANSPORTE_ALTERADO', acrescenta('js/api.js', "      method: 'POST',")],
+  'header novo': ['TRANSPORTE_ALTERADO', acrescenta('js/api.js', "      headers: { x: '1' },")],
+  'cache do transporte removido': ['TRANSPORTE_ALTERADO', em('js/api.js', f => ({ patch: f.patch.replace('\n+    cache: \'no-store\',', '') }))],
+  'sinal da sessão descartado': ['TRANSPORTE_ALTERADO', em('js/api.js', f => ({ patch: f.patch.replace('let requestSignal = context.signal;', 'let requestSignal = options.signal;') }))],
+  'app.js além do inicializador': ['APP_ALEM_DO_INICIALIZADOR', acrescenta('js/app.js', '    apagarTudo();')],
+  'CSS removido': ['CSS_ALEM_DO_ACRESCIMO', em('painel-lentes.css', { patch: hunk('-.hidden{display:none}') })],
+  'HTML com script': ['CODIGO_ATIVO', acrescenta('index.html', '<script src="x.js"></script>')]
+};
+for (const [nome, [codigo, estragar]] of Object.entries(reprovados)) test(`UI_CONSULTA_EXISTENTE reprova · ${nome}`, async () => {
+  const { r } = await nova(estragar(consulta()));
+  assert.equal(r.candidata.classe, 'UI_CONSULTA_EXISTENTE'); assert.equal(r.candidata.situacao, 'REPROVADA'); assert.notEqual(r.decisao, 'PASS_CANDIDATE');
+  assert.ok(r.candidata.reprovas.some(x => x.startsWith(codigo)), `esperado ${codigo}, veio ${r.candidata.reprovas}`);
+});
+const semProvaNaBase = {
+  'rota ausente na base': m => { m.rotas = rotas('const x = 1;'); },
+  'rota comentada na base': m => { m.rotas = rotas(`// ${ROTA}`); },
+  'rota com outra permissão': m => { m.rotas = rotas(ROTA.replace('painel:financeiro', 'painel:ver')); },
+  'rota que não é GET': m => { m.rotas = rotas(ROTA.replace('router.get', 'router.post')); },
+  'fonte das rotas indisponível': m => { m.falha.rotas = 'HTTP 403'; }
+};
+for (const [nome, estragar] of Object.entries(semProvaNaBase)) test(`UI_CONSULTA_EXISTENTE reprova · ${nome}`, async () => {
+  const { r } = await nova(consulta(), estragar);
+  assert.equal(r.candidata.situacao, 'REPROVADA'); assert.ok(r.candidata.reprovas.some(x => x.startsWith('ENDPOINT_NAO_COMPROVADO')), String(r.candidata.reprovas));
+});
+const faltas = {
+  'head obsoleto no CI': ['GATES_NO_MERGE', m => { m.logs[1] = log(VELHO, MAIN, 'full'); }],
+  'base avançou': ['GATES_NO_MERGE', m => { m.main.commit.sha = VELHO; }],
+  'diff trocado durante a coleta': ['PR_ESTAVEL', m => { m.aoFinal = x => { x.pr.head.sha = VELHO; }; }],
+  'gate ausente': ['GATES_NO_MERGE', m => { m.checks = m.checks.filter(c => c.name !== ACTIONS[0]); }],
+  'gate vermelho': ['GATES_NO_MERGE', m => { m.checks[0].conclusion = 'failure'; }],
+  'auto-revisão': ['REVISOR_INDEPENDENTE', m => { m.reviews = [revisao({ user: { login: 'autora' } })]; }]
+};
+for (const [nome, [falta, estragar]] of Object.entries(faltas)) test(`UI_CONSULTA_EXISTENTE sem evidência · ${nome}`, async () => {
+  const { r } = await nova(consulta(), estragar);
+  assert.equal(r.candidata.classe, 'UI_CONSULTA_EXISTENTE');
+  assert.ok(r.candidata.evidencias_ausentes.includes(falta), String(r.candidata.evidencias_ausentes)); assert.equal(r.candidata.homologada, false);
+});
