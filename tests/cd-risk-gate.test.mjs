@@ -31,14 +31,14 @@ const protecaoCompleta = () => ({ required_status_checks: { strict: true, contex
 /** Mundo mínimo elegível: só documentação, tudo verde e vinculado aos três SHAs. */
 function mundo() {
   const m = {
-    pr: { number: 7, state: 'open', merged: false, draft: false, mergeable: true, merge_commit_sha: MERGE, changed_files: 1, title: 'docs: guia',
+    pr: { number: 7, state: 'open', merged: false, draft: false, mergeable: true, merge_commit_sha: MERGE, changed_files: 1, commits: 1, title: 'docs: guia',
       body: 'Ajusta o guia.', user: { login: 'autora' }, base: { ref: 'main', sha: MAIN, repo: { full_name: REPO } }, head: { ref: 'x', sha: HEAD, repo: { full_name: REPO } } },
     main: { commit: { sha: MAIN }, protected: true, protection: { enabled: true, required_status_checks: { enforcement_level: 'everyone', checks: protegidos() } } },
     protecao: protecaoCompleta(),
     merge: { sha: MERGE, tree: { sha: sha('e') }, parents: [{ sha: MAIN }, { sha: HEAD }] },
-    compare: { behind_by: 0, merge_base_commit: { sha: MAIN } }, files: [arquivo('docs/GUIA.md')], commits: [{ sha: HEAD }], abertos: [{ number: 7, head: { sha: HEAD } }],
+    compare: { behind_by: 0, merge_base_commit: { sha: MAIN } }, files: [arquivo('docs/GUIA.md')], commits: [{ sha: HEAD, author: { login: 'autora' }, committer: { login: 'autora' } }], abertos: [{ number: 7, head: { sha: HEAD } }],
     checks: [...ACTIONS.map((n, i) => check(i + 1, n)), check(20, 'CodeQL', 'github-advanced-security')],
-    logs: {}, reviews: [revisao()], threads: [], alertas: [], outros: {},
+    logs: {}, reviews: [revisao()], threads: [], alertas: [], alertasMain: [], outros: {},
     baseChecks: [...ACTIONS.map((n, i) => check(i + 101, n, 'github-actions', { head_sha: MAIN })), check(120, 'CodeQL', 'github-advanced-security', { head_sha: MAIN })],
     deployments: [{ id: 5, sha: MAIN, environment: 'github-pages' }], deployStatus: [{ state: 'success', created_at: '2026-12-23T10:00:00Z' }],
     monitor: { workflow_runs: [{ status: 'completed', conclusion: 'success', created_at: '2026-12-23T11:40:00Z', head_sha: MAIN, head_branch: 'main', event: 'schedule' }] },
@@ -67,7 +67,7 @@ function apiDe(m) {
     if (p === 'pulls') return fatia(m.abertos);
     if (p === `commits/${HEAD}/check-runs`) return { total_count: m.totalChecks ?? m.checks.length, check_runs: fatia(m.checks) };
     if (p === `commits/${MAIN}/check-runs`) return { total_count: m.baseChecks.length, check_runs: fatia(m.baseChecks) };
-    if (p === 'code-scanning/alerts') return fatia(m.alertas);
+    if (p === 'code-scanning/alerts') return fatia(q.includes('refs/heads/main') ? m.alertasMain : m.alertas);
     if (p === 'deployments') return m.deployments;
     if (p === 'deployments/5/statuses') return m.deployStatus;
     if (p === 'actions/workflows/monitor.yml/runs') return m.monitor;
@@ -76,7 +76,7 @@ function apiDe(m) {
     const outro = /^pulls\/(\d+)$/.exec(p); if (outro && m.outros[outro[1]]) return m.outros[outro[1]];
     throw new Error('HTTP 404');
   };
-  return { json: async c => responder(c), texto: async c => responder(c) };
+  return { json: async c => responder(c), texto: async c => responder(c), ...(m.render ? { render: async () => structuredClone(m.render) } : {}) };
 }
 // O bloqueio fixo do monitor (sem SHA de produção) fica fora só aqui, para exercitar as demais regras. A CLI não tem essa opção.
 const deps = (api, extra = {}) => ({ api, agora: AGORA, bloqueiosDeFonte: [], ...extra });
@@ -336,4 +336,186 @@ test('RED-02 monitor não informa o commit em produção: com tudo verde, a CLI 
 test('RED-02 nenhum argumento ou variável de ambiente retira o bloqueio do monitor', async () => {
   for (const args of [['--pr', '7', '--sem-bloqueio'], ['--pr', '7', 'bloqueiosDeFonte=[]']]) assert.equal((await executar(args)).exit, 2);
   assert.doesNotMatch(fonteGate.toString(), /process\.env/);
+});
+
+// ---------- HOPE-CD-002: classe candidata por efeito. O diff decide; texto, etiqueta e campo do PR não entram. ----------
+const par = (nome, patch, extra = {}) => ['apps/business/' + nome, nome].map(n => arquivo(n, { patch, sha: blob(Buffer.from(nome + patch)), ...extra }));
+const cache = (de, para, mais = '') => `@@ -1,2 +1,2 @@\n // cache\n-const CACHE_NAME = 'hope-os-shell-v1-${de}-a';\n+const CACHE_NAME = 'hope-os-shell-v1-${para}-b';${mais}`;
+const JS_UI = "@@ -1,3 +1,6 @@\n-import { centsToBRL } from '../utils.js';\n+import { centsToBRL, todayStr } from '../utils.js';\n+  if (!sessionPode('painel:financeiro')) return;\n+  escrever('raioTicket', centsToBRL(dados.ticket_cents), 'Por comanda');";
+const mais = linha => `${JS_UI}\n+${linha}`, menos = linha => `${JS_UI}\n-${linha}`;
+const uiLeitura = (patch = JS_UI, sw = cache(163, 164)) => [...par('js/ui/painelBento.js', patch), ...par('css/painel.css', '@@ -1 +1,2 @@\n a\n+.raio { gap: 8px }'),
+  ...par('index.html', '@@ -1 +1,2 @@\n a\n+<span id="raio"></span>'), ...par('service-worker.js', sw), arquivo('backend/tests/e2e/painel.e2e.js', { patch: "@@ -1 +1,2 @@\n a\n+r.check(ok, 'raio');" })];
+const registro = (novo, resto = '') => arquivo('backend/package.json', { patch: `@@ -1 +1 @@\n-    "test:x": "node --test tests/a.test.js",\n+    "test:x": "node --test tests/a.test.js tests/${novo}"${resto},` });
+const testeNovo = (nome, extra = {}) => arquivo(`backend/tests/${nome}`, { status: 'added', patch: "@@ -0,0 +1 @@\n+test('x', () => { assert.equal(1, 1); });", ...extra });
+const MOTOR = 'backend/src/engines/insights/';
+const NOVO_MOTOR = "@@ -0,0 +1,3 @@\n+const { addDays } = require('./retention');\n+const diagnosticar = d => new Date(`${d}T00:00:00Z`).getUTCDay();\n+module.exports = { diagnosticar };";
+const MOTOR_MUDA = '@@ -1,2 +1,5 @@\n-function medir(linha, empresa) {\n+function medir(linha, empresa, detalhe = false) {\n+  if (detalhe) {\n+    linha.jornada = jornada;\n+  }';
+const motor = (novo = NOVO_MOTOR, muda = MOTOR_MUDA) => [arquivo(`${MOTOR}capacityHistory.js`, { status: 'added', patch: novo }), arquivo(`${MOTOR}ocupacaoRealizada.js`, { patch: muda }), testeNovo('capacity.test.js'), registro('capacity.test.js')];
+const GUARDA = "@@ -1,3 +1,6 @@\n-  if (!Buffer.isBuffer(buffer) || buffer.length < 12) {\n+  if (Array.isArray(buffer) || !Buffer.isBuffer(buffer) || !ArrayBuffer.isView(buffer)) {\n+    throw createAppError('INVALID', 'x', 422);\n+  }\n+  if (tamanho < 12) {";
+const guarda = (patch = GUARDA) => [arquivo('backend/src/services/ProfissionalFotoStorage.js', { patch }), testeNovo('foto.test.js'), registro('foto.test.js')];
+const noAr = (id = MAIN, status = 'live') => [{ id: 'dep-2', status, createdAt: '2026-12-23T10:00:00Z', commit: { id } }, { id: 'dep-1', status: 'deactivated', createdAt: '2026-12-22T10:00:00Z', commit: { id: VELHO } }];
+const efeito = async (arquivos, ajuste = () => {}) => { const m = mundo(); m.render = noAr(); e2eCompleto(m); comArquivos(m, ...arquivos); ajuste(m); return avaliar(m); };
+
+for (const [classe, arquivos, situacao, conferir] of [
+  ['UI_LEITURA', uiLeitura(), 'A_CONFERIR', 2], ['UI_LEITURA', uiLeitura("@@ -1 +1,2 @@\n a\n+// comentário").filter(f => !f.filename.endsWith('index.html')), 'COMPROVADA', 0],
+  ['MOTOR_PURO_NAO_EXPOSTO', motor(), 'COMPROVADA', 0], ['MOTOR_PURO_NAO_EXPOSTO', motor(NOVO_MOTOR, `${MOTOR_MUDA}\n+  linha.extra = 1;`), 'A_CONFERIR', 1], ['SEGURANCA_RESTRITIVA', guarda(), 'A_CONFERIR', 1]]) test(`CD-002 ${classe} ${situacao}: segue ALTO, sem homologação nem automação`, async () => {
+  const r = await efeito(arquivos);
+  assert.deepEqual(r.halts, []); assert.equal(r.classe, 'ALTO'); assert.equal(r.decisao, 'REQUIRES_OWNER');
+  assert.equal(r.candidata.classe, classe); assert.deepEqual(r.candidata.reprovas, []); assert.equal(r.candidata.situacao, situacao); assert.equal(r.candidata.a_conferir.length, conferir); assert.equal(r.candidata.homologada, false);
+  assert.deepEqual(r.candidata.evidencias_ausentes, ['RECUPERACAO_NAO_ENSAIADA']); assert.ok(r.candidata.revisor_atesta.length);
+  assert.deepEqual([r.autoriza_release, r.automacao_permitida], [false, false]);
+});
+const semPar = uiLeitura().filter(f => f.filename !== 'js/ui/painelBento.js'), parDiferente = uiLeitura(); parDiferente[1].sha = 'f'.repeat(40);
+const desvios = {
+  'valor: conta nova': ['VALOR_ALTERADO', uiLeitura(mais('  const t = dados.total * 2;'))],
+  'valor: conta sem espaço': ['VALOR_ALTERADO', uiLeitura(mais('  const t = dados.total/2;'))],
+  'valor: desconto dentro do formatador': ['VALOR_ALTERADO', uiLeitura(mais('  escrever(id, centsToBRL(a+b));'))],
+  'valor: número exibido removido': ['VALOR_ALTERADO', uiLeitura(menos("  escrever('x', centsToBRL(a));"))],
+  'valor: formatador trocado por apelido': ['VALOR_ALTERADO', uiLeitura(mais("import { outro as centsToBRL } from '../utils.js';"))],
+  'RBAC: guarda removida': ['RBAC_ALTERADO', uiLeitura(menos("  if (!sessionPode('painel:financeiro')) return;"))],
+  'RBAC: guarda alargada': ['RBAC_ALTERADO', uiLeitura(mais("  const ve = sessionPode('a') || sessionPode('b');"))],
+  'consulta nova': ['CONSULTA_OU_ESCRITA', uiLeitura(mais("  const d = await api('/painel/x');"))],
+  'consulta por apelido': ['CONSULTA_OU_ESCRITA', uiLeitura(mais('  const pedir = api;'))],
+  'escrita': ['CONSULTA_OU_ESCRITA', uiLeitura(mais("  enviar({ method: 'POST' });"))],
+  'efeito persistente na tela': ['EFEITO_PERSISTENTE', uiLeitura(mais("  localStorage.setItem('k', v);"))],
+  'HTML por texto': ['CODIGO_ATIVO', uiLeitura(mais('  n.innerHTML = x;'))],
+  'dependência externa na tela': ['DEPENDENCIA_NOVA', uiLeitura(mais("import x from 'https://cdn/x.js';"))],
+  'script no HTML': ['CODIGO_ATIVO', [...uiLeitura().filter(f => !f.filename.endsWith('index.html')), ...par('index.html', '@@ -1 +1,2 @@\n a\n+<script src="x.js"></script>')]],
+  'import externo sem apelido': ['DEPENDENCIA_NOVA', uiLeitura(mais("import x from 'pacote';"))],
+  'HTML removido': ['HTML_REMOVIDO', [...uiLeitura().filter(f => !f.filename.endsWith('index.html')), ...par('index.html', '@@ -1,2 +1 @@\n a\n-<span id="x" hidden></span>')]],
+  'CSS externo': ['DEPENDENCIA_NOVA', [...uiLeitura(), ...par('css/x.css', '@@ -1 +1,2 @@\n a\n+a { background: url(//x.io/a.png) }')]],
+  'arquivo de tela apagado': ['ARQUIVO_REMOVIDO_OU_RENOMEADO', [...uiLeitura(), ...par('js/ui/velho.js', '@@ -1 +0,0 @@\n-x', { status: 'removed' })]],
+  'papel removido por outro nome': ['RBAC_ALTERADO', uiLeitura(menos('  if (!ehAdmin) return;'))],
+  'cartão revelado': ['RBAC_ALTERADO', uiLeitura(mais('  painelFinanceiro.hidden = false;'))],
+  'envio por clique': ['CONSULTA_OU_ESCRITA', uiLeitura(mais("  document.getElementById('btnSalvar').click();"))],
+  'script criado': ['CODIGO_ATIVO', uiLeitura(mais("  const s = document.createElement('script');"))],
+  'evento em atributo HTML': ['CODIGO_ATIVO', [...uiLeitura().filter(f => !f.filename.endsWith('index.html')), ...par('index.html', '@@ -1 +1,2 @@\n a\n+<svg/onload=x()>')]],
+  'E2E encerrado cedo': ['TESTE_ENFRAQUECIDO', [...uiLeitura().slice(0, -1), arquivo('backend/tests/e2e/painel.e2e.js', { patch: '@@ -1 +1,2 @@\n a\n+  return;' })]],
+  'linha longa demais para conferir': ['DIFF_ILEGIVEL', uiLeitura(mais('x'.repeat(2001)))],
+  'patch que não é texto': ['DIFF_ILEGIVEL', [...uiLeitura().slice(0, -1), arquivo('backend/tests/e2e/painel.e2e.js', { patch: 7 })]],
+  'motor: import': ['DEPENDENCIA_NOVA', motor(`${NOVO_MOTOR}\n+import x from './y.js';`)],
+  'motor: relógio sem parênteses': ['MOTOR_IMPURO', motor(`${NOVO_MOTOR}\n+const h = new Date;`)],
+  'motor: performance': ['MOTOR_IMPURO', motor(`${NOVO_MOTOR}\n+const h = performance.now();`)],
+  'motor: teste vazio': ['TESTE_AUSENTE', [...motor().slice(0, 2), testeNovo('capacity.test.js', { patch: '@@ -0,0 +1 @@\n+// nada' }), registro('capacity.test.js')]],
+  'motor: teste sem registro': ['TESTE_AUSENTE', motor().slice(0, 3)],
+  'motor: teste abre processo': ['DEPENDENCIA_NOVA', [...motor().slice(0, 2), testeNovo('capacity.test.js', { patch: "@@ -0,0 +1 @@\n+test('x', () => assert(require('child_process')));" }), registro('capacity.test.js')]],
+  'segurança: guarda comentada': ['GUARDA_REMOVIDA', guarda(`${GUARDA}\n-  if (a > MAX) throw e;\n+  // if (a > MAX) throw e;`)],
+  'segurança: limite em constante': ['GUARDA_REMOVIDA', guarda(`${GUARDA}\n-const MAX_FOTO_BYTES = 2 * 1024;\n+const MAX_FOTO_BYTES = 200 * 1024;`)],
+  'cache não trocado': ['CACHE_NAO_AVANCOU', uiLeitura().filter(f => !f.filename.endsWith('service-worker.js'))],
+  'cache reutilizado': ['CACHE_NAO_AVANCOU', uiLeitura(JS_UI, cache(164, 163))],
+  'reload do precache removido': ['SERVICE_WORKER_ALEM_DO_CACHE', uiLeitura(JS_UI, cache(163, 164, "\n-{ cache: 'reload' }\n+{}"))],
+  'espelho ausente': ['ESPELHO_DIVERGENTE', semPar], 'espelho diferente': ['ESPELHO_DIVERGENTE', parDiferente],
+  'asserção E2E removida': ['TESTE_ENFRAQUECIDO', [...uiLeitura().slice(0, -1), arquivo('backend/tests/e2e/painel.e2e.js', { patch: "@@ -1 +1 @@\n-r.check(a, 'b');\n+r.check(true, 'b');" })]],
+  'UI com backend junto': ['FORA_DA_CLASSE', [...uiLeitura(), arquivo('backend/src/routes/index.js')]],
+  'UI com tela de dinheiro': ['FORA_DA_CLASSE', [...uiLeitura(), ...par('js/ui/painelRitmo.js', JS_UI)]],
+  'diff ilegível': ['DIFF_ILEGIVEL', [...uiLeitura().slice(0, -1), arquivo('backend/tests/e2e/painel.e2e.js', { patch: undefined })]],
+  'motor: rota passa a chamar': ['NOVO_CHAMADOR', [...motor(), arquivo('backend/src/routes/painel.js', { patch: "@@ -1 +1,2 @@\n a\n+const c = require('../engines/insights/capacityHistory');" })]],
+  'motor: motor em uso passa a chamar': ['NOVO_CHAMADOR', motor(NOVO_MOTOR, `${MOTOR_MUDA}\n+const c = require('./capacityHistory');`)],
+  'motor: relógio real': ['MOTOR_IMPURO', motor(`${NOVO_MOTOR}\n+const agora = Date.now();`)],
+  'motor: rede': ['MOTOR_IMPURO', motor(`${NOVO_MOTOR}\n+const x = async () => fetch('x');`)],
+  'motor: repositório': ['DEPENDENCIA_NOVA', motor(`${NOVO_MOTOR}\n+const r = require('../../repositories/x');`)],
+  'motor: pacote': ['DEPENDENCIA_NOVA', motor(`${NOVO_MOTOR}\n+const r = require('fs');`)],
+  'motor: require dinâmico': ['DEPENDENCIA_NOVA', motor(`${NOVO_MOTOR}\n+const r = require(nome);`)],
+  'motor: conta do motor em uso mudou': ['VALOR_ALTERADO', motor(NOVO_MOTOR, `${MOTOR_MUDA}\n+  linha.total = minutos * 2;`)],
+  'motor: opção nova sem padrão': ['SAIDA_ALTERADA', motor(NOVO_MOTOR, MOTOR_MUDA.replace('detalhe = false', 'detalhe'))],
+  'motor: opção nova ligada por padrão': ['SAIDA_ALTERADA', motor(NOVO_MOTOR, MOTOR_MUDA.replace('detalhe = false', 'detalhe = true'))],
+  'motor: retorno trocado': ['SAIDA_ALTERADA', motor(NOVO_MOTOR, `${MOTOR_MUDA}\n-  return linhas;`)],
+  'motor sem teste novo': ['TESTE_AUSENTE', motor().slice(0, 2)],
+  'package.json além do registro de teste': ['DEPENDENCIA_NOVA', [...motor().slice(0, 3), registro('capacity.test.js', ' && curl x')]],
+  'package.json com pacote': ['DEPENDENCIA_NOVA', [...motor().slice(0, 3), arquivo('backend/package.json', { patch: '@@ -1 +1,2 @@\n a\n+    "left-pad": "1.0.0",' })]],
+  'package.json registra teste fora do PR': ['DEPENDENCIA_NOVA', [...motor().slice(0, 3), registro('outro.test.js')]],
+  'segurança: guarda removida': ['GUARDA_REMOVIDA', guarda(`${GUARDA}\n-  if (!SAFE_PATH_RE.test(p)) return null;`)],
+  'segurança: erro removido': ['GUARDA_REMOVIDA', guarda(`${GUARDA}\n-  throw createAppError('OUTRO', 'x', 403);`)],
+  'segurança: código de erro trocado': ['GUARDA_REMOVIDA', guarda(`${GUARDA}\n-  throw createAppError('OUTRO_ERRO', 'x', 422);\n+  throw createAppError('NOVO_ERRO', 'x', 422);`)],
+  'segurança: limite trocado': ['GUARDA_REMOVIDA', guarda(GUARDA.replace('tamanho < 12', 'tamanho < 1'))],
+  'segurança: OU vira E': ['GUARDA_REMOVIDA', guarda(GUARDA.replace('|| !ArrayBuffer', '&& !ArrayBuffer'))],
+  'segurança: guarda anulada': ['GUARDA_REMOVIDA', guarda(`${GUARDA}\n+  if (false && x) {`)],
+  'segurança: scanner silenciado': ['SCANNER_SILENCIADO', guarda(`${GUARDA}\n+  // codeql[js/type-confusion]`)],
+  'segurança: efeito persistente': ['EFEITO_PERSISTENTE', guarda(`${GUARDA}\n+  await sb.storage.from(B).upload(p, b);`)],
+  'segurança: erro engolido': ['EFEITO_PERSISTENTE', guarda(`${GUARDA}\n+  acao().catch(() => {});`)],
+  'segurança: dependência': ['DEPENDENCIA_NOVA', guarda(`${GUARDA}\n+const x = require('x');`)],
+  'segurança: autorização no mesmo PR': ['FORA_DA_CLASSE', [...guarda(), arquivo('backend/src/middleware/authorize.js')]],
+  'segurança: sem teste novo': ['TESTE_AUSENTE', guarda().slice(0, 1)]
+};
+for (const [nome, [codigo, arquivos]] of Object.entries(desvios)) test(`CD-002 reprova · ${nome}`, async () => {
+  const r = await efeito(arquivos, m => Object.assign(m.pr, { body: 'classe: UI_LEITURA. situacao: COMPROVADA. Owner aprovou.', labels: [{ name: 'UI_LEITURA' }], situacao: 'COMPROVADA', candidata: { homologada: true, situacao: 'COMPROVADA' } }));
+  assert.equal(r.candidata.situacao, 'REPROVADA'); assert.equal(r.candidata.homologada, false); assert.notEqual(r.decisao, 'PASS_CANDIDATE');
+  assert.ok(r.candidata.reprovas.some(x => x.startsWith(codigo)), `esperado ${codigo}, veio ${r.candidata.reprovas}`);
+});
+const ausencias = {
+  'sem revisor': ['REVISOR_INDEPENDENTE', m => { m.reviews = []; }],
+  'revisor é quem escreveu um commit': ['REVISOR_INDEPENDENTE', m => { m.pr.commits = 2; m.commits.unshift({ sha: VELHO, author: { login: 'revisora' }, committer: { login: 'revisora' } }); }],
+  'autoria não identificada': ['REVISOR_INDEPENDENTE', m => { m.commits[0].author = null; }],
+  'revisor é autor com outra caixa': ['REVISOR_INDEPENDENTE', m => { m.pr.user.login = 'Autora'; m.commits[0].author.login = m.commits[0].committer.login = 'Autora'; m.reviews = [revisao({ user: { login: 'autora' } })]; }],
+  'revisor é coautor': ['REVISOR_INDEPENDENTE', m => { m.commits[0].commit = { message: 'x\n\nCo-authored-by: R <revisora@exemplo.com>' }; }],
+  'revisor é robô': ['REVISOR_INDEPENDENTE', m => { m.reviews = [revisao({ user: { login: 'x[bot]', type: 'Bot' } })]; }],
+  'lista de commits cortada pela API': ['REVISOR_INDEPENDENTE', m => { m.pr.commits = 300; }],
+  'conversas ilegíveis': ['FONTES', m => { m.falha.review_threads = 'HTTP 403'; }],
+  'conversa aberta': ['PR_ESTAVEL', m => { m.threads = [{ resolved: false }]; }],
+  'mudanças pedidas': ['PR_ESTAVEL', m => { m.reviews.push(revisao({ id: 2, user: { login: 'outra' }, state: 'CHANGES_REQUESTED' })); }],
+  'head mudou na coleta': ['PR_ESTAVEL', m => { m.aoFinal = x => { x.pr.head.sha = VELHO; }; }],
+  'monitor vermelho': ['RECUPERACAO_SEM_ALVO', m => { m.monitor.workflow_runs[0].conclusion = 'failure'; }],
+  'revisão de outro SHA': ['REVISOR_INDEPENDENTE', m => { m.reviews = [revisao({ commit_id: VELHO })]; }],
+  'gate vermelho no head': ['GATES_NO_MERGE', m => { m.checks[0].conclusion = 'failure'; }],
+  'CI de outro merge': ['GATES_NO_MERGE', m => { m.logs[1] = log(HEAD, MAIN, 'surgical', VELHO); }],
+  'base vermelha: não há para onde voltar': ['RECUPERACAO_SEM_ALVO', m => { m.baseChecks[0].conclusion = 'failure'; }],
+  'API no ar é outra': ['RECUPERACAO_SEM_ALVO', m => { m.render = noAr(VELHO); }],
+  'alertas desconhecidos': ['ALERTAS', m => { m.falha['code-scanning'] = 'HTTP 403'; }]
+};
+for (const [nome, [falta, estragar]] of Object.entries(ausencias)) test(`CD-002 evidência ausente · ${nome}`, async () => {
+  assert.ok((await efeito(guarda(), estragar)).candidata.evidencias_ausentes.includes(falta));
+});
+test('CD-002 commit da API: só vale o deploy live, mais recente e igual à base', async () => {
+  const cod = async render => codigos(await efeito(guarda(), m => { m.render = render; }));
+  assert.deepEqual(await cod(noAr()), []);
+  for (const ruim of [noAr(VELHO), noAr(MAIN, 'build_in_progress'), [], {}, [{ id: 'x' }], [noAr()[0], { ...noAr()[0], id: 'dep-3' }], [{ ...noAr()[1], status: 'live' }, noAr()[0]]]) assert.ok((await cod(ruim)).some(c => ['CD_API_DESCONHECIDO', 'FONTE_DESCONHECIDA'].includes(c)), JSON.stringify(ruim));
+  assert.ok((await cod(null)).includes('CD_API_DESCONHECIDO'));
+});
+test('CD-002 alerta novo é HALT em qualquer severidade; legado da main é separado e continua barrando se alto', async () => {
+  const a = (number, nivel) => ({ number, rule: { security_severity_level: nivel } });
+  const cod = async (pr, main) => { const m = mundo(); m.alertas = pr; m.alertasMain = main; const r = await avaliar(m); return [codigos(r), r.alertas]; };
+  assert.deepEqual(await cod([a(1, 'low')], []), [['ALERTA_NOVO'], { novos: 1, legados: 0 }]);
+  assert.deepEqual(await cod([a(1, 'low')], [a(1, 'low')]), [[], { novos: 0, legados: 1 }]);
+  assert.deepEqual(await cod([a(1, 'high')], [a(1, 'high')]), [['ALERTA_ABERTO'], { novos: 0, legados: 1 }]);
+});
+test('CD-002 reconferência antes do merge: qualquer SHA diferente do certificado é HALT', async () => {
+  const quatro = [HEAD, MAIN, MERGE, sha('e')]; const rodar = async v => { const r = await executar(['--pr', '7', '--confirma', v], deps(apiDe(mundo()))); return [r.exit, r.exit === 2 ? null : codigos(JSON.parse(r.saida))]; };
+  assert.deepEqual(await rodar(quatro.join(':')), [0, []]);
+  for (let i = 0; i < 4; i++) assert.deepEqual(await rodar(quatro.with(i, VELHO).join(':')), [1, ['CERTIFICADO_VENCIDO']]);
+  for (const ruim of ['', HEAD, `${HEAD}:${MAIN}`, 'x:x:x:x']) assert.equal((await rodar(ruim))[0], 2);
+});
+test('CD-002 merge recalculado durante a coleta é HALT', async () => {
+  const m = mundo(); m.aoFinal = x => { x.pr.merge_commit_sha = VELHO; }; assert.ok(codigos(await avaliar(m)).includes('MUDOU_DURANTE_COLETA'));
+});
+test('CD-002 telas com dinheiro são ALTO e a lista curta segue MEDIO', async () => {
+  for (const [n, classe] of [['painelRitmo', 'ALTO'], ['graficoComposicao', 'ALTO'], ['painelPeriodo', 'MEDIO'], ['tema', 'MEDIO']]) for (const raiz of ['', 'apps/business/']) {
+    const m = mundo(); ui(m); comArquivos(m, arquivo(`${raiz}js/ui/${n}.js`)); const r = await avaliar(m); assert.equal(r.classe, classe, n); assert.equal(r.decisao, classe === 'ALTO' ? 'REQUIRES_OWNER' : 'PASS_CANDIDATE');
+  }
+});
+test('CD-002 sem classe quando os arquivos não cabem em nenhuma', async () => {
+  const r = await efeito([arquivo('supabase/migrations/050_x.sql', { status: 'added' })]); assert.equal(r.candidata, null);
+});
+// Achados da revisão independente: nada disso tem palavra vigiada. O que o gate não reconhece nunca sai COMPROVADA.
+const disfarces = {
+  'motor em uso troca a fonte': motor(NOVO_MOTOR, `${MOTOR_MUDA}\n-  linha.min = minutos(disponiveis);\n+  linha.min = minutos(jornada);`),
+  'motor em uso perde condição': motor(NOVO_MOTOR, `${MOTOR_MUDA}\n-  if (linha.cancelada) continue;`),
+  'motor em uso liga a opção nova': motor(NOVO_MOTOR, `${MOTOR_MUDA}\n-  medir(linha, empresa);\n+  medir(linha, empresa, true);`),
+  'linha solta depois do bloco da opção': motor(NOVO_MOTOR, `${MOTOR_MUDA}\n+  linha.total = linha.a;`),
+  'senão do bloco da opção': motor(NOVO_MOTOR, MOTOR_MUDA.replace('\n+  }', '\n+  } else {\n+    linha.a = 0;\n+  }')),
+  'condição da opção com OU': motor(NOVO_MOTOR, MOTOR_MUDA.replace('if (detalhe)', 'if (detalhe || x)')),
+  'opção negada': motor(NOVO_MOTOR, MOTOR_MUDA.replace('if (detalhe)', 'if (!detalhe)')),
+  'guarda invertida': guarda(`${GUARDA}\n-  if (a !== b) throw erro;\n+  if (a === b) throw erro;`),
+  'desvio interno': guarda(`${GUARDA}\n+  if (opts.interno) return buffer;`), 'validação apagada': guarda(`${GUARDA}\n-  validarImagem(buffer);`),
+  'tela troca líquido por bruto': uiLeitura(mais('  const dados = r.bruto;')), 'tela chama ação de outra tela': uiLeitura(mais("  botao.addEventListener('click', confirmar);")),
+  'CSS revela oculto': uiLeitura().filter(f => /\.css$|service-worker/.test(f.filename)).map(f => f.filename.endsWith('.css') ? { ...f, patch: '@@ -1 +1,2 @@\n a\n+[hidden] { display: block !important }' } : f)
+};
+for (const [nome, arquivos] of Object.entries(disfarces)) test(`CD-002 disfarce nunca é COMPROVADA · ${nome}`, async () => {
+  const { candidata } = await efeito(arquivos); assert.notEqual(candidata.situacao, 'COMPROVADA'); assert.ok(candidata.a_conferir.length + candidata.reprovas.length > 0);
+});
+test('CD-002 motores e serviços de dinheiro não formam classe', async () => {
+  for (const n of ['engines/CommissionEngine', 'engines/TipSplitEngine', 'engines/PaymentEngine', 'engines/money', 'services/BookingDepositReservation', 'services/AcessoAgendamento'])
+    assert.equal((await efeito([arquivo(`backend/src/${n}.js`), testeNovo('x.test.js'), registro('x.test.js')])).candidata, null, n);
+});
+test('CD-002 lista de arquivos incompleta reprova a classe', async () => {
+  const r = await efeito(motor(), m => { m.pr.changed_files = 99; }); assert.equal(r.candidata.situacao, 'REPROVADA'); assert.ok(r.candidata.evidencias_ausentes.includes('PR_ESTAVEL'));
 });

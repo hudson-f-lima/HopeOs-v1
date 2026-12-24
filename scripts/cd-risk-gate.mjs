@@ -54,9 +54,9 @@ const REGRAS = [
   [/^(tests|backend\/tests)\/.+\.(test\.mjs|test\.js|e2e\.js)$/, 'MEDIO', 'TESTE_NOVO', f => f.status === 'added'],
   [/^(tests|backend\/tests)\//, 'ALTO', 'GATE'],
   [/^(apps\/(business|client)\/)?css\/[\w-]+\.css$/, 'MEDIO', 'UI'],
-  [/^(apps\/business\/)?js\/ui\/(tema|toast|graficoComposicao|painelRitmo|painelPeriodo|painelPreferencias|components\/dateCalendar)\.js$/, 'MEDIO', 'UI'],
+  [/^(apps\/business\/)?js\/ui\/(tema|toast|painelPeriodo|painelPreferencias|components\/dateCalendar)\.js$/, 'MEDIO', 'UI'],
   [/auth|sess|login|permiss|rbac|tenant|context-storage|security|middleware/i, 'ALTO', 'AUTH'],
-  [/caixa|checkout|comand|comiss|financ|finance|ledger|cotaParte|margem|estorno|pagamento|pagar|ganho|assinat|assinante|plano|carteira|meta|dinheiro|preco|gorjeta/i, 'ALTO', 'FINANCEIRO'],
+  [/caixa|checkout|comand|comiss|financ|finance|ledger|cotaParte|margem|estorno|pagamento|pagar|ganho|assinat|assinante|plano|carteira|meta|dinheiro|preco|gorjeta|graficoComposicao|painelRitmo|cashflow|margin|receita|commission|payment|money|deposit|tipsplit/i, 'ALTO', 'FINANCEIRO'],
   [/^backend\//, 'ALTO', 'BACKEND']
 ];
 // Heurística que só sobe o risco: SQL dinâmico ou ilegível conta como destrutivo.
@@ -72,6 +72,137 @@ function classificarArquivo(f) {
     if (!sql || DESTRUTIVO.test(sql)) return ['IRREVERSIVEL', dominio];
   }
   return [classe, dominio];
+}
+
+// ---------- Classe candidata por EFEITO ----------
+// Só informa: não rebaixa a classe, não muda a decisão e não homologa. Lê apenas o diff; texto, etiqueta e campo do PR não entram.
+// REPROVADA: achou efeito proibido. A_CONFERIR: há linha que o gate não reconhece, e o revisor precisa atestar cada uma.
+// COMPROVADA: toda linha é de forma reconhecida como inofensiva. Na dúvida, A_CONFERIR; nunca o contrário.
+const TELA = /^(apps\/business\/)?(js\/ui\/[\w/-]+\.js|css\/[\w-]+\.css|index\.html|service-worker\.js)$/;
+const MOTOR = /^backend\/src\/engines\/insights\/[\w-]+\.js$/, SERVICO = /^backend\/src\/services\/(ProfissionalFoto|EmpresaLogo)Storage\.js$/, TESTE = /^backend\/tests\/[\w-]+\.test\.js$/;
+const SENSIVEL = ['FINANCEIRO', 'AUTH', 'BANCO'];
+const nucleo = (re, f) => re.test(f.nome) && !SENSIVEL.includes(f.dominio);
+const semTexto = l => l.replace(/(['"])(?:\\.|(?!\1).)*\1/g, "''").replace(/\/\/.*$/, '');
+const CONTA = /[\w)\]]\s*[*/%]\s*[\w(]|[\w)\]]\s*-\s*[\w(]|[+*/-]=|\+\+|--|\+\s*\d|Math\.|\breduce\(|toFixed|parseInt|parseFloat|\bNumber\(|centsToBRL\([^()]*[^\w.()\s\]]|(entavos|[cC]ents)\s*=[^=]/;
+const PERSISTE = [/\.(upload|remove|insert|update|upsert|delete|rpc|set|from)\(/g, /writeFile|appendFile/g, /\bfetch\(/g, /process\.env/g, /\bcatch\b/g];
+const GUARDAS = [/\bif\s*\(/g, /\bthrow\b/g, /Buffer\.isBuffer/g, /_RE\.test\(/g, /\btypeof\b/g, /\bauthorize\b/g, /\breturn null\b/g, /empresa_?id/gi, /createAppError/g];
+const inerte = l => /^\s*(\/\/.*)?$/.test(l);
+const LINHA_MAX = 2000; // acima disso ninguém confere e a busca fica lenta
+const conta = (ls, re) => (ls.join('\n').match(re) ?? []).length;
+const achados = (ls, re) => ls.flatMap(l => [...l.matchAll(re)].map(m => m[0].replace(/\s+/g, '')));
+/** package.json só pode ganhar, num script test:*, arquivos de teste criados neste mesmo PR. */
+function soRegistraTeste(f, novos) {
+  const a = linhas(f.patch, '+'), d = linhas(f.patch, '-');
+  return a.length > 0 && a.length === d.length && a.every((l, i) => /^\s*"test:[\w:-]+": "/.test(l) && l !== d[i] && novos.reduce((s, n) => s.replace(` ${n.nome.slice('backend/'.length)}`, ''), l) === d[i]);
+}
+const CLASSES = {
+  UI_LEITURA: {
+    cabe: f => nucleo(TELA, f), extra: f => /^backend\/tests\/e2e\/[\w-]+\.e2e\.js$/.test(f.nome),
+    atesta: ['cada número exibido tem a mesma fonte e o mesmo recorte de antes', 'nenhum papel passou a ver mais', 'nenhum pedido novo por caminho indireto'],
+    conferir(arqs, rep, duvida) {
+      for (const f of arqs) {
+        const a = linhas(f.patch, '+'), d = linhas(f.patch, '-'), tem = (re, ls = a) => ls.some(l => re.test(l));
+        if (/^backend\//.test(f.nome)) { if (d.length || tem(/\.(skip|only)\b|process\.exit|^\s*return\s*;/)) rep('TESTE_ENFRAQUECIDO', f.nome); continue; }
+        const gemeo = f.nome.startsWith('apps/business/') ? f.nome.slice(14) : `apps/business/${f.nome}`;
+        if (!f.sha || arqs.find(o => o.nome === gemeo)?.sha !== f.sha) rep('ESPELHO_DIVERGENTE', f.nome);
+        if (/service-worker\.js$/.test(f.nome)) { if (!soVersaoDoCache(f)) rep('SERVICE_WORKER_ALEM_DO_CACHE', f.nome); continue; }
+        if (/\.css$/.test(f.nome)) { if (tem(/url\(|@import|expression/i)) rep('DEPENDENCIA_NOVA', f.nome); duvida(f, [...d, ...a.filter(l => /hidden|!important|display|visibility|content|opacity|position|z-index|\/\*|\*\//i.test(l))]); continue; }
+        if (/\.html$/.test(f.nome)) {
+          if (d.length) rep('HTML_REMOVIDO', f.nome);
+          if (tem(/<(script|form|iframe|object|embed|meta|link|base)\b|(^|[\s/"'])on\w+\s*=|formaction|https?:|javascript:/i)) rep('CODIGO_ATIVO', f.nome);
+          duvida(f, [...a, ...d]);
+          continue;
+        }
+        const muda = [...a, ...d], imp = l => /^\s*import\b/.test(l);
+        if (a.some(l => imp(l) && !/from\s+'\.{1,2}\/[\w./-]+';?\s*$/.test(l))) rep('DEPENDENCIA_NOVA', f.nome);
+        if (tem(/\b(api|fetch|XMLHttpRequest|sendBeacon|WebSocket|EventSource|URLSearchParams)\b|\bimport\s*\(|['"`]\/\w|\bmethod\s*:|\.click\(|\b(requestS|s)ubmit\(/, muda)) rep('CONSULTA_OU_ESCRITA', f.nome);
+        if (tem(/sessionPode|\bpode\w*|permiss|authorize|papel|\brole\b|ehAdmin/i, d) || tem(/\.hidden\s*=\s*false/) || tem(/sessionPode[^;]*\|\||\|\|[^;]*sessionPode|(sessionPode|state\.session|podeVer)\s*=[^=]/)) rep('RBAC_ALTERADO', f.nome);
+        if (a.some(l => !imp(l) && CONTA.test(semTexto(l))) || a.some(l => imp(l) && /\bas\b/.test(l)) || d.some(l => !imp(l) && (CONTA.test(semTexto(l)) || /centsToBRL|centavos|cents|escrever\(|textContent|pct\(|dinheiro/i.test(l)))) rep('VALOR_ALTERADO', f.nome);
+        if (tem(/localStorage|sessionStorage|indexedDB|\bcaches\b|\.cookie|setInterval|serviceWorker|postMessage/, muda)) rep('EFEITO_PERSISTENTE', f.nome);
+        if (tem(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\b|\bFunction\(|globalThis|window\[|createElement\('script|setAttribute\('on|\blocation\b|\\x[0-9a-f]{2}|\\u[0-9a-f{]/i)) rep('CODIGO_ATIVO', f.nome);
+        duvida(f, muda.filter(l => !inerte(l) && !(imp(l) && /from\s+'\.\.\/(utils|state)\.js';?\s*$/.test(l))));
+      }
+      const versao = (f, sinal) => Number(/-v1-(\d+)-/.exec(linhas(f.patch, sinal).join('\n'))?.[1] ?? NaN);
+      if (!arqs.some(f => /service-worker\.js$/.test(f.nome) && versao(f, '+') > versao(f, '-'))) rep('CACHE_NAO_AVANCOU', 'service-worker.js');
+    }
+  },
+  MOTOR_PURO_NAO_EXPOSTO: {
+    cabe: f => nucleo(MOTOR, f) && ['added', 'modified'].includes(f.status), backend: true,
+    atesta: ['sem a opção nova, a saída do motor em uso é idêntica (testes antigos intactos e verdes)', 'nenhuma rota, tela ou tarefa alcança o motor novo'],
+    conferir(arqs, rep, duvida, todos) {
+      for (const f of arqs.filter(x => MOTOR.test(x.nome))) {
+        const a = linhas(f.patch, '+'), d = linhas(f.patch, '-');
+        if (a.some(l => /\bprocess\b|\bconsole\b|\bfetch\b|\basync\b|\bawait\b|Date\.now|new Date\b(?!\s*\([^)\s])|\bperformance\b|\bcrypto\b|Math\.random|\bglobal(This)?\b|\beval\b|\bFunction\(|setTimeout|setInterval|\bPromise\b/.test(l))) rep('MOTOR_IMPURO', f.nome);
+        for (const l of a) {
+          if (/\bimport\b/.test(semTexto(l))) rep('DEPENDENCIA_NOVA', f.nome);
+          if (!/\brequire\b/.test(semTexto(l))) continue;
+          const alvos = [...l.matchAll(/\brequire\('(\.{1,2}\/[\w./-]+)'\)/g)].map(m => new URL(m[1], `file:///${f.nome}`).pathname);
+          if (alvos.length !== conta([semTexto(l)], /\brequire\b/g) || alvos.some(x => !x.startsWith('/backend/src/engines/'))) rep('DEPENDENCIA_NOVA', f.nome);
+        }
+        if (f.status === 'added') {
+          const nome = f.nome.split('/').pop().slice(0, -3);
+          for (const o of todos) if (o !== f && !o.nome.startsWith('backend/tests/') && linhas(o.patch ?? '', '+').some(l => o.nome !== 'backend/package.json' && l.includes(nome))) rep('NOVO_CHAMADOR', o.nome);
+          continue;
+        }
+        if ([...a, ...d].some(l => CONTA.test(semTexto(l)))) rep('VALOR_ALTERADO', f.nome);
+        const ASSINA = /^\s*(?:async\s+)?function\s+(\w+)\((.*)\)\s*\{\s*$/, params = s => s.split(',').map(x => x.trim()).filter(Boolean);
+        const reconhecidas = new Set(), opcoes = new Set();
+        for (const l of d) {
+          const antes = ASSINA.exec(l);
+          if (!antes) { if (/\breturn\b|=>|module\.exports|\bfunction\b/.test(l)) rep('SAIDA_ALTERADA', f.nome); continue; }
+          const depois = a.map(x => ASSINA.exec(x)).find(x => x?.[1] === antes[1]), velhos = params(antes[2]), novos = params(depois?.[2] ?? '');
+          reconhecidas.add(l);
+          if (!depois || velhos.some((v, i) => novos[i] !== v) || novos.slice(velhos.length).some(x => !/^\w+ = (false|\{\})$/.test(x))) rep('SAIDA_ALTERADA', f.nome);
+          else { reconhecidas.add(depois[0]); for (const x of novos.slice(velhos.length)) opcoes.add(x.split(' ')[0]); }
+        }
+        // Linha nova só é reconhecida dentro de `if (<opção nova>) { ... }`, contíguo no diff e sem outro bloco dentro.
+        const sobra = d.filter(l => !reconhecidas.has(l)), corpo = f.patch.split('\n');
+        for (let i = 0, dentro = false; i < corpo.length; i++) {
+          const l = corpo[i].slice(1), nova = corpo[i][0] === '+';
+          if (dentro) { if (nova && /^\s*\}\s*$/.test(l)) dentro = false; else if (!nova || /[{}]|\b(return|throw|continue|break)\b/.test(l)) { dentro = false; sobra.push(l); } continue; }
+          if (!nova || inerte(l) || reconhecidas.has(l)) continue;
+          const abre = /^\s*if \((\w+)\) \{\s*$/.exec(l);
+          if (abre && opcoes.has(abre[1])) dentro = true; else sobra.push(l);
+        }
+        duvida(f, sobra);
+      }
+    }
+  },
+  SEGURANCA_RESTRITIVA: {
+    cabe: f => nucleo(SERVICO, f) && f.status === 'modified', backend: true,
+    atesta: ['toda entrada recusada antes continua recusada, com o mesmo erro', 'nenhuma entrada inválida passou a ser aceita', 'o alerta fechou por correção, não por dispensa'],
+    conferir(arqs, rep, duvida) {
+      for (const f of arqs.filter(x => SERVICO.test(x.nome))) {
+        const vivas = s => linhas(f.patch, s).filter(l => !inerte(l)), a = vivas('+'), d = vivas('-'), falta = re => { const tem = new Set(achados(a, re)); return achados(d, re).some(x => !tem.has(x)); };
+        if (GUARDAS.some(re => conta(a, re) < conta(d, re)) || falta(/(?<!=)[<>]=?\s*[\w.]+/g) || d.some(l => /^\s*const [A-Z_]+ =/.test(l)) || falta(/'[A-Z]+(?:_[A-Z]+)+'|\b[45]\d\d\b/g)
+          || a.some(l => /\bif\s*\(.*!\s*[\w.]+.*&&|\bif\s*\(.*&&\s*!|\b(true|false)\s*(&&|\|\|)|(&&|\|\|)\s*(true|false)\b|\bif\s*\(\s*(true|false|0|1)\b/.test(l))) rep('GUARDA_REMOVIDA', f.nome);
+        if (PERSISTE.some(re => conta(a, re) > conta(d, re))) rep('EFEITO_PERSISTENTE', f.nome);
+        if (a.some(l => /\brequire\b|\bimport\b/.test(semTexto(l)))) rep('DEPENDENCIA_NOVA', f.nome);
+        duvida(f, [...a, ...d]); // nenhuma troca de guarda é reconhecida sozinha: contar guardas não prova que recusam o mesmo
+      }
+    }
+  }
+};
+function avaliarEfeito(arquivos) {
+  const nome = Object.keys(CLASSES).find(c => arquivos.some(CLASSES[c].cabe));
+  if (!nome) return null;
+  const c = CLASSES[nome], reprovas = new Set(), rep = (codigo, onde) => reprovas.add(`${codigo}: ${onde}`);
+  const aConferir = [], duvida = (f, ls) => { const n = ls.filter(l => l.trim()).length; if (n) aConferir.push(`${f.nome}: ${n} linha(s)`); };
+  const novos = arquivos.filter(f => TESTE.test(f.nome) && f.status === 'added');
+  const legiveis = arquivos.filter(f => { const ok = Boolean(f.patch) && f.patch.split('\n').every(l => l.length <= LINHA_MAX); if (!ok) rep('DIFF_ILEGIVEL', f.nome); return ok; });
+  for (const f of legiveis) {
+    if (f.status === 'removed' || f.origemDeRename || f.status === 'renamed') rep('ARQUIVO_REMOVIDO_OU_RENOMEADO', f.nome);
+    if (linhas(f.patch, '+').some(l => /codeql\s*\[|\blgtm\b|eslint-disable|nosemgrep|@ts-(ignore|nocheck)|NOSONAR/i.test(l))) rep('SCANNER_SILENCIADO', f.nome);
+    if (c.backend && f.nome === 'backend/package.json') { if (!soRegistraTeste(f, novos)) rep('DEPENDENCIA_NOVA', f.nome); }
+    else if (!c.cabe(f) && !c.extra?.(f) && !(c.backend && novos.includes(f))) rep('FORA_DA_CLASSE', f.nome);
+  }
+  if (c.backend) {
+    const pacote = linhas(legiveis.find(f => f.nome === 'backend/package.json')?.patch ?? '', '+').join('\n'), corpo = f => linhas(f.patch ?? '', '+').join('\n');
+    if (!novos.some(f => /\b(test|it)\(/.test(corpo(f)) && /\bassert\b/.test(corpo(f)) && pacote.includes(f.nome.slice('backend/'.length)))) rep('TESTE_AUSENTE', 'falta teste novo, com asserção e registrado');
+    for (const f of novos) if (/child_process|process\.exit/.test(corpo(f))) rep('DEPENDENCIA_NOVA', f.nome);
+  }
+  c.conferir(legiveis.filter(f => c.cabe(f) || c.extra?.(f)), rep, duvida, legiveis);
+  return { classe: nome, homologada: false, situacao: reprovas.size ? 'REPROVADA' : aConferir.length ? 'A_CONFERIR' : 'COMPROVADA', reprovas: [...reprovas].sort(), a_conferir: aConferir.filter(x => !aConferir.includes(`apps/business/${x}`)), revisor_atesta: c.atesta };
 }
 
 // ---------- Coleta ----------
@@ -139,13 +270,16 @@ async function coletar(numero, api) {
       return exigir(Number.isInteger(c?.behind_by) && ehSha(c.merge_base_commit?.sha), c);
     }),
     fonte('arquivos', async () => (await lista(`pulls/${numero}/files`)).flatMap(f => [
-      { nome: f.filename, status: f.status, patch: f.patch },
-      ...(f.previous_filename ? [{ nome: f.previous_filename, status: 'removed', patch: f.patch ?? '', origemDeRename: true }] : [])])),
+      { nome: f.filename, status: f.status, patch: typeof f.patch === 'string' ? f.patch : undefined, sha: f.sha },
+      ...(f.previous_filename ? [{ nome: f.previous_filename, status: 'removed', patch: typeof f.patch === 'string' ? f.patch : '', origemDeRename: true }] : [])])),
     fonte('commits', async () => { const l = await lista(`pulls/${numero}/commits`); return exigir(l.some(c => c.sha === head), l); }),
     fonte('reviews', () => lista(`pulls/${numero}/reviews`)),
     fonte('conversas', async () => { const t = await api.json(`${R}/pulls/${numero}/ccr/review_threads`); if (!Array.isArray(t)) throw new Error('formato'); return t; }),
     fonte('abertos', async () => { const l = await lista('pulls?state=open'); return exigir(ev.pr.state !== 'open' || l.some(o => o.number === numero), l); }),
     fonte('alertas', () => lista(`code-scanning/alerts?state=open&ref=refs/pull/${numero}/merge`)),
+    fonte('alertasMain', () => lista('code-scanning/alerts?state=open&ref=refs/heads/main')),
+    // Deploys do serviço no Render, em leitura. A CLI não tem essa fonte: sem ela, backend segue HALT. Os deployments do Render no GitHub são de outro serviço e não valem.
+    ...(api.render ? [fonte('render', async () => { const l = await api.render(); return exigir(Array.isArray(l) && l.length > 0 && l.every(x => ehSha(x?.commit?.id) && x.status && !Number.isNaN(Date.parse(x.createdAt))), l); })] : []),
     fonte('checks', () => checksDe(head)),
     fonte('checksBase', () => checksDe(main)),
     fonte('publicacao', async () => {
@@ -175,11 +309,25 @@ async function coletar(numero, api) {
   ev.dependencias = await Promise.all(refs.map(async n => {
     try { return { n, mesclado: (await api.json(`${R}/pulls/${n}`)).merged === true }; } catch { return { n, mesclado: false }; }
   }));
-  await fonte('fim', async () => { const [p, m] = await Promise.all([lerPr(), lerMain()]); return { head: p.head.sha, main: m.commit.sha, draft: p.draft, estado: p.state }; });
+  await fonte('fim', async () => { const [p, m] = await Promise.all([lerPr(), lerMain()]); return { head: p.head.sha, main: m.commit.sha, merge: p.merge_commit_sha, draft: p.draft, estado: p.state }; });
   return { ev, falhas };
 }
 
 // ---------- Decisão ----------
+const novosAlertas = ev => ev.alertas.filter(a => !ev.alertasMain.some(b => b.number === a.number));
+/** Só vale se o deploy mais recente é o único live e publica exatamente a base. */
+function apiNaBase(deploys, base) {
+  const [ultimo] = [...(deploys ?? [])].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  return ultimo?.status === 'live' && ultimo.commit.id === base && deploys.filter(d => d.status === 'live').length === 1;
+}
+const SEM_GATE = /^(CHECK_|CI_DE_OUTRO_SHA|MERGE_NAO_TESTADO|MERGE_DIVERGENTE|BASE_DIVERGENTE|BRANCH_ATRASADA|E2E_PARCIAL)/, SEM_ALVO = /^(BASE_NAO_VERDE|CD_|MONITOR_)/;
+const INSTAVEL = /^(MUDOU_DURANTE_COLETA|ARQUIVOS_INCOMPLETOS|CONVERSA_ABERTA|REVISAO_REPROVA|CERTIFICADO_VENCIDO)$/;
+/** O que falta para a classe. O ensaio de volta não tem fonte legível, então consta sempre. */
+const ausentes = (ev, halts, independente) => {
+  const tem = re => halts.some(h => re.test(h.codigo)), sem = (...ns) => ns.some(n => !(n in ev));
+  return [['FONTES', tem(/^FONTE_/)], ['PR_ESTAVEL', tem(INSTAVEL)], ['REVISOR_INDEPENDENTE', !independente], ['GATES_NO_MERGE', tem(SEM_GATE) || sem('checks', 'merge', 'compare') || GATES.some(n => !ev.ci?.[n])], ['ALERTAS', tem(/^ALERTA_/) || sem('alertas', 'alertasMain')],
+    ['RECUPERACAO_SEM_ALVO', tem(SEM_ALVO) || sem('checksBase', 'publicacao')], ['RECUPERACAO_NAO_ENSAIADA', true]].filter(([, falta]) => falta).map(([n]) => n);
+};
 // Fixo no código: nenhuma API prova um ensaio de volta, então nenhum campo de PR ou evidência o declara feito.
 const BLOQUEIOS_AUTOMACAO = ['ROLLBACK_NAO_ENSAIADO: não há fonte verificável de reversão ensaiada', 'POLITICA_NAO_ATIVADA: modo sombra'];
 // Fato conferido em 2026-12-24: monitor.yml só testa se API, login e PWA respondem; /api/health não traz commit, e o head_sha do run é o do workflow.
@@ -187,7 +335,7 @@ const BLOQUEIOS_AUTOMACAO = ['ROLLBACK_NAO_ENSAIADO: não há fonte verificável
 const BLOQUEIOS_DE_FONTE = [['MONITOR_SEM_SHA_DE_PRODUCAO', 'o monitor não informa o commit que a API está servindo']];
 const canonico = v => Array.isArray(v) ? v.map(canonico) : v && typeof v === 'object'
   ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canonico(v[k])])) : v;
-export async function avaliarPr(numero, { api = criarApi(), agora = new Date(), bloqueiosDeFonte = BLOQUEIOS_DE_FONTE } = {}) {
+export async function avaliarPr(numero, { api = criarApi(), agora = new Date(), bloqueiosDeFonte = BLOQUEIOS_DE_FONTE, confirma = null } = {}) {
   const { ev, falhas } = await coletar(numero, api);
   const halts = [], notas = [];
   const halt = (codigo, detalhe = '') => halts.push({ codigo, detalhe: String(detalhe) });
@@ -197,6 +345,8 @@ export async function avaliarPr(numero, { api = criarApi(), agora = new Date(), 
   const arquivos = (ev.arquivos ?? []).map(f => { const [classe, dominio] = classificarArquivo(f); return { ...f, classe, dominio }; });
   const classe = arquivos.length ? ORDEM[Math.max(...arquivos.map(f => ORDEM.indexOf(f.classe)))] : 'IRREVERSIVEL';
   const alto = ORDEM.indexOf(classe) >= ORDEM.indexOf('ALTO');
+  const candidata = avaliarEfeito(arquivos);
+  let independente = false;
   const dominios = [...new Set(arquivos.map(f => f.dominio))].sort();
 
   if (pr?.head?.sha && main?.commit?.sha) {
@@ -208,7 +358,9 @@ export async function avaliarPr(numero, { api = criarApi(), agora = new Date(), 
       if (merge.sha !== pr.merge_commit_sha || pais.length !== 2 || pais[1] !== head) halt('MERGE_DIVERGENTE', 'o merge calculado não é o deste PR com o head atual');
     }
     if (ev.compare && (ev.compare.behind_by !== 0 || ev.compare.merge_base_commit.sha !== base)) halt('BRANCH_ATRASADA', `${ev.compare.behind_by} commit(s) atrás da main`);
-    if (ev.fim && (ev.fim.head !== head || ev.fim.main !== base || ev.fim.draft !== pr.draft || ev.fim.estado !== pr.state)) halt('MUDOU_DURANTE_COLETA');
+    if (ev.fim && (ev.fim.head !== head || ev.fim.main !== base || ev.fim.merge !== pr.merge_commit_sha || ev.fim.draft !== pr.draft || ev.fim.estado !== pr.state)) halt('MUDOU_DURANTE_COLETA');
+    // Reconferência imediatamente antes do merge: os quatro SHAs do certificado lido pelo Owner ainda são os atuais.
+    if (confirma && confirma.join() !== [head, base, merge?.sha, merge?.tree?.sha].join()) halt('CERTIFICADO_VENCIDO', 'head, base, merge ou árvore mudou');
     // 2. Estado e dependências
     if (pr.state !== 'open') halt('PR_NAO_ABERTO', pr.state);
     if (pr.draft !== false) halt('PR_DRAFT');
@@ -246,13 +398,19 @@ export async function avaliarPr(numero, { api = criarApi(), agora = new Date(), 
       if (['OWNER', 'MEMBER', 'COLLABORATOR'].includes(r.author_association) && r.state !== 'COMMENTED') porPessoa.set(r.user?.login, r);
     const vigentes = [...porPessoa.values()];
     if (vigentes.some(r => r.state === 'CHANGES_REQUESTED')) halt('REVISAO_REPROVA');
-    if (!alto && !vigentes.some(r => r.state === 'APPROVED' && r.commit_id === head && r.user?.login && pr.user?.login && r.user.login !== pr.user.login)) halt('REVISAO_INDEPENDENTE_AUSENTE');
+    // Independente = pessoa que não abriu o PR nem escreveu ou coassinou commit nele. Autoria desconhecida ou lista cortada impede a prova.
+    const autores = [pr.user?.login, ...(ev.commits ?? []).flatMap(c => [c.author?.login, c.committer?.login])].map(l => l?.toLowerCase());
+    const coautor = (ev.commits ?? []).some(c => [...String(c.commit?.message ?? '').matchAll(/^co-authored-by:.*$/gim)].some(m => !/<noreply@anthropic\.com>\s*$/i.test(m[0])));
+    independente = Boolean(ev.commits) && ev.commits.length === pr.commits && !coautor && autores.every(Boolean)
+      && vigentes.some(r => r.state === 'APPROVED' && r.commit_id === head && r.user?.login && r.user.type !== 'Bot' && !autores.includes(r.user.login.toLowerCase()));
+    if (!alto && !independente) halt('REVISAO_INDEPENDENTE_AUSENTE');
     const conversas = (ev.conversas ?? []).filter(t => t.resolved !== true).length;
     if (conversas) halt('CONVERSA_ABERTA', conversas);
     for (const a of ev.alertas ?? []) if (!['low', 'medium'].includes(a.rule?.security_severity_level)) halt('ALERTA_ABERTO', `#${a.number}`);
+    if (ev.alertas && ev.alertasMain) for (const a of novosAlertas(ev)) halt('ALERTA_NOVO', `#${a.number}`);
     // 5. Produção e ponto de partida. Base verde é pré-condição; não prova que a volta funciona.
     if ('publicacao' in ev && (ev.publicacao?.sha !== base || ev.publicacao?.estado !== 'success')) halt('CD_DESCONHECIDO', 'GitHub Pages não confirma a main atual');
-    if (arquivos.some(f => f.nome.startsWith('backend/') && !f.nome.startsWith('backend/tests/'))) halt('CD_API_DESCONHECIDO', 'nenhuma fonte legível informa o commit da API em produção');
+    if (arquivos.some(f => f.nome.startsWith('backend/') && !f.nome.startsWith('backend/tests/')) && !apiNaBase(ev.render, base)) halt('CD_API_DESCONHECIDO', 'nenhuma fonte legível confirma a main atual na API em produção');
     if ('monitor' in ev) {
       const idade = (agora - new Date(ev.monitor?.created_at ?? NaN)) / 60_000;
       if (!ev.monitor || !passou(ev.monitor) || !(idade >= 0 && idade <= MONITOR_MAX_MIN)) halt('MONITOR_NAO_PASS', ev.monitor ? `${ev.monitor.conclusion}, há ${Math.round(idade)} min` : 'sem execução');
@@ -278,10 +436,13 @@ export async function avaliarPr(numero, { api = criarApi(), agora = new Date(), 
       if (/^supabase\/migrations\//.test(f.nome) && f.status !== 'added') halt('MIGRATION_PUBLICADA_ALTERADA', f.nome);
     }
   }
+  if (candidata && halts.some(h => ['ARQUIVOS_INCOMPLETOS', 'MUDOU_DURANTE_COLETA'].includes(h.codigo))) { candidata.situacao = 'REPROVADA'; candidata.reprovas.push('DIFF_INCOMPLETO: a lista de arquivos não é confiável'); }
   const decisao = halts.length ? 'HALT' : alto ? 'REQUIRES_OWNER' : 'PASS_CANDIDATE';
   return {
     modo: 'SOMBRA', autoriza_release: false, pr: numero, decisao, classe, exige_owner: alto, dominios,
     automacao_permitida: false, bloqueios_automacao: BLOQUEIOS_AUTOMACAO,
+    candidata: candidata && { ...candidata, evidencias_ausentes: ausentes(ev, halts, independente) },
+    alertas: ev.alertas && ev.alertasMain ? { novos: novosAlertas(ev).length, legados: ev.alertas.length - novosAlertas(ev).length } : null,
     halts, notas, provas_exigidas: [...new Set(dominios.flatMap(d => PROVAS[d] ?? []))],
     certificado: {
       head_sha: pr?.head?.sha ?? null, base_sha: main?.commit?.sha ?? null, merge_sha: merge?.sha ?? null, merge_tree: merge?.tree?.sha ?? null,
@@ -293,8 +454,9 @@ export async function avaliarPr(numero, { api = criarApi(), agora = new Date(), 
 }
 
 export async function executar(args, dependencias) {
-  if (args.length !== 2 || args[0] !== '--pr' || !/^[1-9]\d{0,6}$/.test(args[1])) return { exit: 2, saida: 'Uso: node scripts/cd-risk-gate.mjs --pr <número>' };
-  const r = await avaliarPr(Number(args[1]), dependencias);
+  const confirma = args.length === 4 && args[2] === '--confirma' && /^[0-9a-f]{40}(:[0-9a-f]{40}){3}$/.test(args[3]) ? args[3].split(':') : null;
+  if ((args.length !== 2 && !confirma) || args[0] !== '--pr' || !/^[1-9]\d{0,6}$/.test(args[1])) return { exit: 2, saida: 'Uso: node scripts/cd-risk-gate.mjs --pr <número> [--confirma <head>:<base>:<merge>:<árvore>]' };
+  const r = await avaliarPr(Number(args[1]), { ...dependencias, confirma });
   return { exit: { PASS_CANDIDATE: 0, HALT: 1, REQUIRES_OWNER: 4 }[r.decisao], saida: JSON.stringify(r, null, 2) };
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -1,6 +1,6 @@
 # Produção contínua por risco — DRAFT, modo SOMBRA (HOPE-CD-001)
 
-**Situação em 2026-12-23, base `9251c38`:** proposta e classificador local. Nada ativo: sem workflow, sem merge automático, sem mudança de configuração, AGENTS.md intacto.
+**Situação em 2026-12-24, base `783c806` (HOPE-CD-002):** proposta e classificador local, com três classes candidatas para homologação (seção 9). Nada ativo: sem workflow, sem merge automático, sem mudança de configuração, AGENTS.md intacto.
 `PASS_CANDIDATE` quer dizer "nada encontrado contra". **Não autoriza merge nem release** (`autoriza_release` e `automacao_permitida` são sempre `false`).
 
 ## 1. O que o merge na `main` faz hoje
@@ -9,7 +9,7 @@
 |---|---|---|
 | PWA (GitHub Pages) | Publica a árvore inteira do repositório | REAL: `deployments` informa SHA e resultado |
 | Banco (Supabase) | Aplica migration nova em produção (D-010) | PARCIAL: check `Supabase Preview` da `main` tem um `success` e dois `in_progress` que nunca fecharam |
-| API (Render) | Publica o backend, conforme os documentos | DESCONHECIDO: nenhuma fonte lida informa o commit no ar |
+| API (Render) | Publica o backend, conforme os documentos | PARCIAL: o conector do Render informa o commit `live`; o gate pela linha de comando não o alcança (lacuna 3) |
 | API (Cloud Run) | Nenhum: só `workflow_dispatch`, com aprovação do environment | D-139 DRAFT |
 
 Banco e API partem do mesmo merge, sem ordem garantida (inferência, confiança média). Por isso toda migration precisa funcionar com a API anterior e com a nova.
@@ -23,7 +23,7 @@ Vale a maior classe entre todos os arquivos, inclusive o nome antigo de um renom
 | Classe | O que entra | Melhor resultado possível |
 |---|---|---|
 | BAIXO | Markdown comum | `PASS_CANDIDATE` |
-| MEDIO | CSS, lista curta de telas sem dinheiro nem sessão, teste novo, troca só de `CACHE_NAME` | `PASS_CANDIDATE`, com E2E completo |
+| MEDIO | CSS, lista curta de telas sem dinheiro nem sessão (`painelRitmo` e `graficoComposicao` agora são ALTO), teste novo, troca só de `CACHE_NAME` | `PASS_CANDIDATE`, com E2E completo |
 | ALTO | Banco, dinheiro, sessão/RBAC, backend, dependência, plataforma, workflow, teste existente, AGENTS, DECISIONS, evidência datada e o próprio gate | `REQUIRES_OWNER` nesta etapa; ver etapa 5 |
 | IRREVERSIVEL | Migration destrutiva, com SQL dinâmico ou diff ilegível | `REQUIRES_OWNER`, com autorização específica, provas e risco residual escritos |
 
@@ -32,13 +32,13 @@ Vale a maior classe entre todos os arquivos, inclusive o nome antigo de um renom
 - **Gates:** última execução `success`, do app esperado. Erro, pendente, `skipped`, `neutral`, cancelado, ausente ou desconhecido é HALT.
 - **Proteção:** a `main` exige de todos, com o app de origem, `Gates offline (sem Supabase)`, `Migrations + gates SQL (Postgres 16)`, `E2E da PWA (Playwright + CSP do render.yaml)`, `Integração Financeira (Postgres 17)` e `CodeQL` (o resultado, não o job `CodeQL (JavaScript)`). A proteção detalhada precisa trazer `strict` e administradores ligados, PR obrigatório, lista de bypass **informada e vazia**, force push e exclusão desligados. Campo ausente é HALT.
 - **PR:** aberto, fora de rascunho, sem conflito, dependência, commit de outro PR aberto, conversa ou caixa `[ ]` pendente.
-- **Segurança:** nenhum alerta aberto alto, crítico ou sem severidade no merge.
+- **Segurança:** alerta que não existe na `main` é `ALERTA_NOVO`, HALT em qualquer severidade. Alerta legado alto, crítico ou sem severidade continua HALT (`ALERTA_ABERTO`); aceitá-lo exige decisão própria. Lista ilegível é HALT.
 - **Produção:** Pages na `main` atual; monitor verde há no máximo 60 minutos, rodado na `main` atual depois da publicação dela. O commit da API não tem fonte, então `MONITOR_SEM_SHA_DE_PRODUCAO` é HALT fixo na CLI.
 - **Base verde:** a `main` atual tem todos os gates verdes, inclusive o resultado `CodeQL`. É **pré-condição, não prova de recuperação**.
 - **Resposta completa:** campo ausente, vazio ou malformado na API é HALT.
 - **Gate:** o arquivo executado é igual ao da `main`.
 
-**BAIXO e MEDIO** exigem ainda aprovação no head atual, de colaborador que não seja o autor do PR.
+**BAIXO e MEDIO** exigem ainda aprovação no head atual, de colaborador que não abriu o PR **nem escreveu ou coassinou commit nele**, e que não seja robô. Autoria desconhecida ou lista de commits cortada impede a prova.
 
 **Reversão ensaiada:** nenhuma API prova isso. O resultado traz sempre `ROLLBACK_NAO_ENSAIADO` em `bloqueios_automacao`, e nenhum campo ou texto o remove. Sem ensaio registrado e verificável, a automação futura fica bloqueada, inclusive para BAIXO.
 
@@ -55,6 +55,12 @@ Texto, etiqueta ou campo do PR só restringe, nunca libera. Não existe opção 
 node scripts/cd-risk-gate.mjs --pr 232
 ```
 
+Imediatamente antes do merge, repetir com os quatro SHAs do certificado lido; qualquer diferença é HALT `CERTIFICADO_VENCIDO`:
+
+```bash
+node scripts/cd-risk-gate.mjs --pr 232 --confirma <head>:<base>:<merge>:<árvore>
+```
+
 Exit: `0` PASS_CANDIDATE, `1` HALT, `2` uso inválido, `4` REQUIRES_OWNER. O cliente só faz GET, em lista fechada de caminhos deste repositório.
 O certificado traz head, base, merge, árvore do merge, blob do gate, id e resultado de cada check e o SHA-256 da evidência. Vale só para esse trio de SHAs: qualquer push ou avanço da `main` o invalida. Não é assinado; quem decide deve gerar de novo, não aceitar cópia.
 
@@ -68,18 +74,12 @@ Procedimento de backup: [`RUNBOOK_BACKUP.md`](../RUNBOOK_BACKUP.md). O que muda 
 5. **Perda total:** restauração é operação do Owner, em projeto novo ou vazio. Nunca automática. Logins (`auth`) não estão no backup.
 6. **Depois de publicar:** conferir SHA no ar, `/api/health`, `/api/health/banco`, login e PWA; observar por 30 minutos (hipótese a calibrar). Vermelho interrompe a fila e chama o Owner.
 
-## 5. Pilotos (somente leitura, 2026-12-23)
-Retrato daquela data; a proteção mudou depois (seção 1). Todos com base `9251c38`. Todos também dão HALT por alertas ilegíveis (403), gate fora da `main` e proteção com 3 dos 5 gates.
-
-| PR · head | Classe | O que mais impede | Observação |
-|---|---|---|---|
-| #232 · `0fabe3c` | ALTO, banco | Rascunho; pendências no corpo: prova da 046 com comanda real, pré-checagem e integrações externas | **CI todo verde e GitHub `clean`**: CI verde não basta |
-| #238 · `9fedb66` | ALTO, dinheiro e sessão | Rascunho; depende do #236; contém #235 e #237; CodeQL reprovado; 3 conversas abertas; tetos a homologar | **Os 3 checks obrigatórios estão verdes.** O job `CodeQL (JavaScript)` passa mesmo com o resultado `CodeQL` reprovado |
-| #234 · `b80e9df` | ALTO, dependência | E2E shard 3 cancelado e agregador vermelho na última execução; commit da API desconhecido | Há verdes antigos no mesmo SHA; o gate usa o mais recente. Falta homologar Auth/PostgREST |
-| #233 · `099b8c1` | ALTO, gate | Só os bloqueios comuns | Com eles resolvidos, vira `REQUIRES_OWNER`: muda CI, CodeQL e a action de login do deploy, que o CI do PR não exercita |
-
-**047 (#232), PostgreSQL 16 descartável:** up, down e reaplicação com exit 0. Leitura direta por `authenticated`: 4 tabelas antes, 0 após o up, **4 de novo após o down**. Desfazer só um índice por SQL novo manteve 0. Conclusão: corrigir a 047 por roll-forward, não pelo down.
-**Baixo risco:** o caso elegível é sintético, nos testes. Nenhum PR aberto é candidato.
+## 5. Pilotos (somente leitura, 2026-12-23, base `9251c38`)
+Quatro PRs, todos HALT. O detalhe está no histórico deste arquivo.
+- **#232 (banco):** CI todo verde e GitHub `clean`, com pré-checagem de produção pendente. CI verde não basta. No PostgreSQL 16 descartável, o down da 047 **reabre** leitura direta de 4 tabelas: corrigir por migration nova, não pelo down.
+- **#238 (dinheiro e sessão):** checks obrigatórios verdes com o resultado `CodeQL` reprovado; o job `CodeQL (JavaScript)` passa mesmo assim.
+- **#234 (dependência):** verde antigo e vermelho recente no mesmo SHA; vale o mais recente.
+- **#233 (workflow):** muda o login do deploy, que o CI do PR não exercita.
 
 ## 6. O que falta para ativar
 
@@ -87,10 +87,10 @@ Retrato daquela data; a proteção mudou depois (seção 1). Todos com base `925
 |---|---|---|---|
 | 1 | Ler alertas do CodeQL | O Owner lê pela tela; a API responde 403 à identidade do gate | Owner: `security-events: read` para essa identidade |
 | 2 | Ler a proteção detalhada | Os cinco checks já são exigidos (**resolvido em 23/12**). `strict`, administradores e bypass: API 403 | Owner: leitura de administração (`administration: read`) para a identidade do gate. Na primeira leitura real, conferir se a lista de bypass vem vazia ou ausente: ausente é HALT |
-| 3 | Saber o commit da API no ar | `/api/health` devolve só `ok`, `app` e `time`. O monitor não lê versão, e o `head_sha` dele é o do workflow, não o da produção | PR próprio: expor o commit em `/api/health` e fazer o monitor conferi-lo. Só então retirar o HALT fixo |
+| 3 | Saber o commit da API no ar | O gate já confere uma lista de deploys do Render (único `live`, mais recente, commit igual à base), mas a CLI não tem essa fonte. Os `deployments` do Render no GitHub são de **outro serviço** e pararam em 11/12: não usar. `/api/health` e monitor não trazem commit | Sem segredo novo: expor o commit em `/api/health`, em PR próprio. Só então retirar o HALT fixo |
 | 4 | Monitor no ritmo previsto | Cron pede 48 execuções/dia; as 30 últimas cobrem 6,7 dias (cerca de 4,5/dia), com intervalo de até 10 h | Fonte externa; o UptimeRobot já é citado nas decisões |
 | 5 | Revisor independente | PRs do agente saem na conta do Owner, e o GitHub não aceita aprovar o próprio PR | Identidade separada para o executor; sem ela, nem BAIXO passa |
-| 6 | Reversão ensaiada, com registro verificável | Ensaio local só deste PR (seção 9); nenhuma API prova | Formato de registro verificável, em PR próprio |
+| 6 | Reversão ensaiada, com registro verificável | Reversão de código provada nos três casos (seção 9); de publicação, só relatada; nenhuma API prova | Formato de registro verificável, em PR próprio |
 | 7 | Backup recente e automático | Último em 13/12 | Owner (D-021) |
 | 8 | Confirmação de SQL aplicado | Check do Supabase inconclusivo | Leitura autorizada do histórico de migrations |
 | 9 | Conversas do PR fora deste ambiente | A rota `ccr/review_threads` só existe aqui | Trocar por GraphQL ao ativar |
@@ -117,63 +117,51 @@ Retrato daquela data; a proteção mudou depois (seção 1). Todos com base `925
 
 Ao aplicar, a regra de uma correção focal substitui "Máximo de duas tentativas de correção" do contrato atual.
 
-## 8. Revisão independente RED-01 (2026-12-23)
-Em `927d41a`, cinco evidências incompletas davam `PASS_CANDIDATE`: sem revisão em BAIXO, merge vazio, comparação vazia, proteção com 3 gates e merge sem árvore. As cinco agora dão HALT, com teste para cada uma.
+## 8. Histórico das revisões e decisão do Owner
+- **RED-01 (23/12, `927d41a`):** cinco evidências incompletas davam `PASS_CANDIDATE`; hoje são HALT, com teste.
+- **RED-02 (24/12, `88196ac`):** 27 negativos novos (CodeQL da base, proteção, merge exato, monitor) viraram HALT. Os campos da proteção seguem a documentação do GitHub; o payload real ainda responde 403.
+- **Corrida da agenda:** corrigida na `main` pelo #242.
+- **#244, checkout:** muda o valor exibido (R$ 60,00 para R$ 36,00 ou R$ 0,00) sem mudar a regra. Tela de dinheiro **não** entra em nenhuma classe candidata: o Owner aprova cada uma.
+- **Este PR não pode ser aprovado pelo próprio gate:** altera o gate, é ALTO e ainda não está na `main`.
 
-**Próxima prioridade, fora deste PR:** corrida na troca de cliente da agenda. `sugerirClientes('')` espera `/api/lista-espera` (`apps/business/js/ui/agendaCard.js:196`) e, se a resposta chega depois da busca digitada, apaga o resultado. Para reproduzir: no E2E `card-agendamento`, atrasar essa rota em 1,5 s com `page.route` e esperar 2,5 s depois de digitar "Joana"; o clique falha na `main` `9251c38`. Descartar a resposta antiga corrigiu na cópia isolada.
-
-**Situação em 2026-12-24:** corrigido na `main` pelo #242, que integrou o #240 e o #241.
-
-## 9. Revisão independente RED-02 (2026-12-24)
-Em `88196ac`, 27 cenários negativos novos não davam HALT: CodeQL da base ausente ou vermelho, proteção sem `strict` ou com bypass, CI de outro merge com os mesmos pais e monitor de outro SHA. Todos agora dão HALT. O bloqueio do monitor é fixo porque não há fonte; nenhum campo foi inventado.
-
-**Limite do esquema:** os campos da proteção seguem a documentação do GitHub; o payload real ainda não foi lido (403).
-
-**Ensaio de reversão, só local:** em worktree descartável, reverter todos os commits deste PR devolve a árvore exata da base, com `test:architecture` e `compat:check` verdes. Prova que o PR sai sem resto. Não prova reversão de publicação, de API nem de banco, e por isso `ROLLBACK_NAO_ENSAIADO` continua.
-
-**Candidato de início em sombra (não ativado):**
-1. Este PR **não pode ser aprovado pelo próprio gate**: ele altera o gate, é ALTO, e a versão executada ainda não está na `main`. Valem CI, revisão independente e decisão do Owner.
-2. Se o Owner mesclar, rodar à mão o arquivo da `main` sobre **outro** PR, conferindo que `gate_blob` é o blob da `main`.
-3. O resultado esperado é HALT em todos, até as lacunas 1, 2, 3 e 10 fecharem. Um `PASS_CANDIDATE` antes disso é defeito do gate.
-
-## 10. Decisão do Owner e classe de UI estrita (2026-12-24)
-Fonte: [comentário no #239](https://github.com/hudson-f-lima/HopeOs-v1/pull/239#issuecomment-8020721884), confirmado pelo Owner. **É política registrada, ainda não homologada nem ativa.** O gate, a sombra e os campos sempre `false` não mudam.
-
-**Decisão:**
-- **Laboratório:** o HopeOs é MVP, ainda fora da operação da empresa. Isso não prova que um deploy ou banco compartilhado seja descartável. Teste destrutivo (concorrência, up/down/reaplicação, estorno simulado, falha, restauração) só em ambiente com isolamento **comprovado antes**: dados sintéticos, credenciais próprias e nenhuma conexão com produção.
-- **AppBarber:** somente leitura. Nenhuma escrita, lançamento ou configuração.
+**Decisão do Owner** ([24/12](https://github.com/hudson-f-lima/HopeOs-v1/pull/239#issuecomment-8020721884)), registrada e não ativa:
+- **Laboratório:** o HopeOs é MVP, mas isso não prova que deploy ou banco compartilhado seja descartável. Teste destrutivo só com isolamento **comprovado antes**, dados sintéticos e nenhuma conexão com produção.
+- **AppBarber:** somente leitura.
 - **Autorização:** a que é válida vale para o seu escopo e não precisa ser repetida.
-- **Incidente:** bloquear o que depende dele e seguir com o que é independente e seguro. Automático, só recuperação não destrutiva, já comprovada e autorizada. Uma correção focal, com evidência nova, e revalidar antes de retomar.
-- **Nunca sem autorização específica:** restaurar dados reais, operação destrutiva, mudar regra fiscal ou financeira, mudar proteções. Migration aplicada é imutável; corrige-se com migration nova.
+- **Incidente:** bloquear o que depende dele e seguir com o independente. Automático, só recuperação não destrutiva, já comprovada e autorizada. Uma correção focal, com evidência nova.
+- **Nunca sem autorização específica:** restaurar dados reais, operação destrutiva, mudar regra fiscal, financeira ou de cobertura, mudar proteções. Migration aplicada é imutável.
 
-**Classe candidata "UI estrita":** correção reversível de interface, inclusive no checkout, sem mudar regra financeira, backend, dados ou permissões. Só pode ser automatizada depois de tudo isto: política homologada, revisão independente, regressão demonstrada, gates verdes no SHA final e recuperação testada.
-- Mudança de regra financeira ou de cobertura **de negócio** exige sempre aprovação específica, mesmo que só toque a tela.
-- Correção que altera o **valor exibido**, sem mudar a regra, é no máximo candidata após a homologação. Até lá, o Owner aprova cada uma.
+## 9. Classes candidatas por efeito (HOPE-CD-002, 2026-12-24)
+O gate lê o **diff** e responde no campo `candidata`. A classe continua ALTO e a decisão continua `REQUIRES_OWNER` ou HALT; `homologada` é sempre `false`. Um arquivo fora da lista reprova a classe inteira.
 
-**Caso de referência, #244** (`02efa06`, mesclado em `df4d4bb`): a tela perdia a cobertura do plano se o item fosse adicionado durante a consulta. A regra não mudou, mas o valor exibido sim (R$ 60,00 para R$ 36,00 ou R$ 0,00).
+- `REPROVADA`: achou efeito proibido.
+- `A_CONFERIR`: há linha que o gate não reconhece. `a_conferir` diz o arquivo e quantas; o revisor independente atesta cada uma.
+- `COMPROVADA`: toda linha tem forma reconhecida como inofensiva. Na dúvida, `A_CONFERIR`.
 
-| Evidência | Resultado |
-|---|---|
-| Regressão e inversão | Falha sem a correção, passa com ela |
-| Reversão local do commit | Árvore idêntica à base |
-| `main` `df4d4bb` | CI `51510035324` e CodeQL `51510035418` verdes |
-| Publicação | GET 200; blobs de `js/ui/checkout.js` (`a6776346`) e `service-worker.js` (`58cbe1db`) iguais aos da `main`; cache 162 com `reload` |
+| Classe | Só pode conter | Reprova |
+|---|---|---|
+| `UI_LEITURA` | Telas sem dinheiro no nome nem sessão, CSS, `index.html`, seus espelhos idênticos, E2E só com acréscimo, `CACHE_NAME` com número maior | Conta ou número exibido trocado, guarda de papel, consulta, escrita, armazenamento, HTML ativo, import externo, service worker além do cache |
+| `MOTOR_PURO_NAO_EXPOSTO` | Motores em `engines/insights/` sem dinheiro no nome, teste novo com asserção e o registro dele em `test:*` | Quem chame o motor novo, relógio, rede, processo, `require` fora de `engines/`, conta alterada, opção nova que não nasça desligada |
+| `SEGURANCA_RESTRITIVA` | `ProfissionalFotoStorage` e `EmpresaLogoStorage`, teste novo e registro. Sempre `A_CONFERIR`: contar guardas não prova que recusam o mesmo | Guarda, erro ou limite a menos ou comentado, OU virando E, scanner silenciado, mais escrita, erro engolido, dependência. RLS, RBAC, credencial e finanças ficam de fora |
 
-**Sombra seletiva** (API simulada; o diff do #244 é o real; um desvio por caso):
+`evidencias_ausentes` lista o que falta: fontes, PR estável, revisor independente, gates no merge exato, alertas, base verde e no ar, ensaio de volta (sempre consta, por não ter fonte). `revisor_atesta` lista o que o diff **não** prova.
 
-| Caso | Resultado |
-|---|---|
-| #244 com todas as evidências verdes | `REQUIRES_OWNER`, ALTO |
-| #244 com CI de outro head, base antiga, gate diferente da `main`, E2E vermelho, proteção ou comparação incompleta | HALT nos seis |
-| CSS mais backend, regra financeira ou permissão | HALT, ALTO |
-| CSS mais service worker sem o `reload` | `REQUIRES_OWNER`, ALTO |
-| CSS com patch ausente | HALT |
-| CSS sozinho, tudo verde | `PASS_CANDIDATE`, automação `false` |
-| Gate real, só leitura, sobre o #244 já mesclado | HALT, como esperado: PR fechado e fontes 403 |
+**Casos reais** (diff real, demais evidências simuladas verdes; reversão em worktree descartável):
 
-**Lacunas novas, que impedem promover a classe** (somam-se às da seção 6):
-1. **Valor exibido:** a matriz decide pelo nome do arquivo. `painelRitmo.js` e `graficoComposicao.js` mostram dinheiro e são MEDIO; mudar o valor neles pode dar `PASS_CANDIDATE`. Devem ir para ALTO, em PR próprio do gate.
-2. **Cache:** mudar CSS ou tela sem trocar `CACHE_NAME` não é apontado pelo gate.
-3. **Checkout:** continua ALTO por nome. O gate não distingue correção de tela de mudança de regra; a distinção exige revisão humana ou independente.
-4. **Recuperação:** o #244 provou só a reversão local. Falta ensaiar a volta de uma publicação, com o service worker já instalado no aparelho.
-5. **Revisão do #244:** o GitHub não tem nenhuma revisão registrada nele; ver lacuna 5 da seção 6.
+| PR · head · base · merge · árvore | Resultado | Reversão do código | Situação |
+|---|---|---|---|
+| #245 · `6b8375a3` · `4b6e12af` · `783c8069` · `37b7a9e0` | `UI_LEITURA`, `A_CONFERIR`: 103 linhas em 5 arquivos | Árvore igual à base `d244ea16` | Na `main`; Pages com cache 163; Render `live` em `783c806` |
+| #246 · `f409adf8` · `783c8069` · `701764a8` · `3556a252` | `MOTOR_PURO_NAO_EXPOSTO`, `A_CONFERIR`: 7 linhas, todas no motor em uso | Árvore igual à base `37b7a9e0` | Mesclado pelo Owner em `701764a8` (mesma árvore) durante este trabalho; CI da `main` ainda não conferido |
+| #248 · `187ed714` · `df4d4bba` · `4b6e12af` · `d244ea16` | `SEGURANCA_RESTRITIVA`, `A_CONFERIR`: 40 linhas | Árvore igual à base `ff356eec` | Na `main`; Render publicou `4b6e12a`, depois `783c806` |
+
+- **Contraprova:** #230, #242 e #244 reprovam. O gate real, só leitura, dá HALT em #245, #246 e #248.
+- **Declarado, não lido pelo gate:** ensaio do service worker 163 para 164 (corpo do #245), reversões 4/4 e 6/6, base 19/19 e fechamento dos dois alertas críticos do #248 (a API de alertas responde 403).
+- **Revisor:** nenhum dos três tem revisão registrada no GitHub.
+- **Revisão independente (uma rodada, agente separado):** 7 achados P1 e 3 P2. A primeira versão aprovava o que não reconhecia, por exemplo troca de líquido por bruto, guarda invertida e motor de comissão. Correção focal única: inverter a lógica. Reexecutados 121 casos do revisor, nenhum sai `COMPROVADA`.
+
+**Limite:** é busca por padrão, não prova formal. Os três casos reais precisam de revisor; o ganho é trocar a aprovação do Owner a cada PR por uma conferência delimitada, depois da homologação.
+
+**Homologação única por classe, a decidir pelo Owner:**
+1. **Revisor:** qual identidade separada conta como independente.
+2. **Recuperação:** proposta: em motor e segurança, base verde e já publicada; em UI, um ensaio com service worker instalado, válido enquanto só o `CACHE_NAME` mudar.
+3. **Fontes:** fechar as lacunas 1, 2, 3 e 10. Sem elas, tudo segue HALT.
