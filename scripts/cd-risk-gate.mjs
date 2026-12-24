@@ -209,7 +209,7 @@ const CLASSES = {
           const inicia = modulos.flatMap(m => {
             const caminho = m.nome.replace(/^(apps\/business\/)?js\//, './');
             if (m.nome.startsWith('apps/') !== f.nome.startsWith('apps/')) return [];
-            const nome = a.map(l => new RegExp(`^import \\{ (init\\w+) \\} from '${caminho.replace(/\./g, '\\.')}';$`).exec(l)?.[1]).find(Boolean);
+            const nome = a.map(l => /^import \{ (init\w+) \} from '([^']+)';$/.exec(l)).find(x => x?.[2] === caminho)?.[1];
             return nome ? [`import { ${nome} } from '${caminho}';`, `${nome}();`] : [];
           });
           if (!inicia.length || !exatas(a, d, inicia)) rep('APP_ALEM_DO_INICIALIZADOR', f.nome);
