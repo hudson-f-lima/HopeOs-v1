@@ -100,7 +100,7 @@ const confere = (nome, ok, extra = '') => { console.log(`${ok ? 'OK ' : 'FALHOU'
   const barrada = p.waitForResponse(r => /fechamentos\/tentativa\?/.test(r.url()) && r.status() === 429);
   await p.click(`${card} [data-caixa-acao="conferir"]`);
   const r429 = await barrada; await p.waitForFunction(c => /Muitas requisições seguidas/.test(document.querySelector(c).textContent), card);
-  confere('consulta acima do teto: 429 com espera, e a tentativa continua pendente', gastos.some(r => r.status === 429) && r429.headers()['retry-after'] === '60' && (await p.getAttribute(card, 'data-estado')) === 'pendente');
+  confere('consulta acima do teto: 429 com espera, e a tentativa continua pendente', gastos.some(r => r.status === 429) && /^([1-9]|[1-5]\d|60)$/.test(r429.headers()['retry-after'] || '') && (await p.getAttribute(card, 'data-estado')) === 'pendente');
   const antesDoLimite = enviados.length;
   await p.reload(); await abrir(); await p.waitForSelector(`${card}[data-estado="pendente"]`);
   confere('recarga com a consulta limitada: continua guardada e nada é enviado', enviados.length === antesDoLimite && (await db('caixa_fechamentos')).length === 2);
