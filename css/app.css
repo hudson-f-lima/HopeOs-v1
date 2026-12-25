@@ -1,3 +1,13 @@
+/* Tipografia local (HOPE-PWA-OFFLINE-FONT-01): Inter v4.1 (rsms/inter, tag v4.1, commit e3a3d4c5),
+   licença SIL Open Font License 1.1 em fonts/INTER-LICENSE.txt. Sem dependência de rede externa;
+   em caso de indisponibilidade, body preserva fallback de sistema (system-ui, sans-serif). */
+@font-face{
+  font-family:'Inter';
+  font-style:normal;
+  font-weight:100 900;
+  font-display:swap;
+  src:url('../fonts/InterVariable.woff2') format('woff2');
+}
 :root{
   /* ============ Design System Multi-Tenant 80-15-5 (D-119) — Modo Claro ============ */
   color-scheme:light dark;
