@@ -8,7 +8,7 @@ import { parseArgs } from 'node:util';
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
 const apps = ['business', 'client'];
 const targets = [...apps, 'legacy'];
-const managedDirs = ['css', 'js'];
+const managedDirs = ['css', 'fonts', 'js'];
 const managedRootFiles = [
   '.nojekyll',
   'agendar.html',
@@ -37,8 +37,9 @@ function assertRelativePath(path) {
 function assertPublicPath(path) {
   assertRelativePath(path);
   if (!managedRootFiles.includes(path) &&
-      !/^js\/.+\.js$|^css\/.+\.css$/.test(path) &&
-      path !== 'js/vendor/SUPABASE-LICENSE.txt') {
+      !/^js\/.+\.js$|^css\/.+\.css$|^fonts\/[a-zA-Z0-9_.-]+\.woff2$/.test(path) &&
+      path !== 'js/vendor/SUPABASE-LICENSE.txt' &&
+      path !== 'fonts/INTER-LICENSE.txt') {
     throw new Error(`Caminho fora do contrato público: ${path}`);
   }
 }

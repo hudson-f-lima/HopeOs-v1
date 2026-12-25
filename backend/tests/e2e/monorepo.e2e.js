@@ -12,7 +12,7 @@ const PREFIX = '/HopeOs-v1/';
 const BUSINESS = `http://127.0.0.1:5601${PREFIX}`;
 const CLIENT = `http://127.0.0.1:5602${PREFIX}`;
 const API = 'http://127.0.0.1:3399';
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml' };
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 let oldWorker = true;
 const predecessor = `self.addEventListener('install',e=>e.waitUntil(caches.open('hope-os-shell-v1-109-preferencias-painel').then(()=>self.skipWaiting())));self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));`;
 
