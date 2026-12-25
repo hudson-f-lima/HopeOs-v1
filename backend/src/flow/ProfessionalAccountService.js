@@ -2,6 +2,7 @@ const { createAppError } = require('../errors');
 const { env } = require('../config/env');
 const repo = require('../repositories/Onda05Repository');
 const { equipeComSaldoDoLedger } = require('../services/alertasFinanceiros');
+const { agruparPreviaPeriodoLedger } = require('./previaPeriodoLedger');
 
 function cents(value, field = 'valor') {
   if (typeof value === 'bigint') return value;
@@ -921,13 +922,13 @@ class ProfessionalAccountService {
       const run = t => this.getPaymentPlan(scope, { period_start: start, period_end: end }, { tx: t });
       return typeof this.store.readOnly === 'function' ? this.store.readOnly(run) : this.store.transaction(run);
     }
-    const [equipe, doPeriodo, lotesHistorico] = await Promise.all([
-      equipeComSaldoDoLedger(tx, scope),
+    const [equipe, lancamentos, doPeriodo, lotesHistorico] = await Promise.all([
+      repo.listTeamAccountsReadOnly(tx, scope),
+      tx.ledger.rows(scope, 'professional_wallet_ledger'),
       repo.listUnitPeriodBatchesReadOnly(tx, scope, start, end),
       repo.listUnitSettlementHistoryReadOnly(tx, scope)
     ]);
     const nomes = new Map(equipe.map(r => [r.professional_id, r.nome || null]));
-    const saldos = new Map(equipe.map(r => [r.professional_id, cents(r.available_balance_cents ?? 0, 'available_balance_cents')]));
     const ids = new Set(nomes.keys());
     const ativos = new Map();
     const estornados = new Map();
@@ -937,6 +938,13 @@ class ProfessionalAccountService {
       if (batch.status === 'reversed') estornados.set(pid, (estornados.get(pid) ?? 0) + 1);
       else if (!ativos.has(pid)) ativos.set(pid, batch);
     }
+    const previa = agruparPreviaPeriodoLedger(lancamentos, {
+      ids: [...ids],
+      start,
+      end,
+      timeZone: env.APP_TIMEZONE
+    });
+    const saldos = previa.saldos;
     let total = 0n; let quantidade = 0;
     const bloqueios = [];
     const linhas = [...ids].map(pid => {
@@ -956,6 +964,7 @@ class ProfessionalAccountService {
         saldo_centavos: saldo.toString(),
         situacao,
         estornados_no_periodo: estornados.get(pid) ?? 0,
+        previa_periodo: previa.porProfissional.get(pid),
         lote: lote ? {
           id: lote.id, status: lote.status,
           comissao_centavos: String(lote.pure_commission_cents ?? 0),
@@ -975,6 +984,7 @@ class ProfessionalAccountService {
     }));
     return {
       unidade_id: scope.unidade_id, periodo_inicio: start, periodo_fim: end, linhas,
+      previa_periodo: previa.resumo,
       lote: { total_centavos: total.toString(), quantidade, bloqueios },
       historico
     };
