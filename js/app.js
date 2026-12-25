@@ -34,6 +34,7 @@ import { initCockpit, atualizarCockpit } from './ui/cockpit.js';
 import { initPainelComposicao } from './ui/painelComposicao.js';
 import { initPainelDinheiro } from './ui/painelDinheiro.js';
 import { initPainelSaude } from './ui/painelSaude.js';
+import { initPainelCapacidadeHistorica } from './ui/painelCapacidadeHistorica.js';
 import { initPainelPreferencias } from './ui/painelPreferencias.js';
 import { initPainelPrecisa } from './ui/painelPrecisa.js';
 import { initPainelPeriodo } from './ui/painelPeriodo.js';
@@ -752,6 +753,7 @@ async function init() {
     initPainelComposicao();
     initPainelDinheiro();
     initPainelSaude();
+    initPainelCapacidadeHistorica();
     initPainelPreferencias();
     initPainelPrecisa();
     initPainelPeriodo();

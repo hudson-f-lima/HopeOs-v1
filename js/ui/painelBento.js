@@ -3,7 +3,8 @@
 // e, ao ser tocado, abre uma folha de baixo para cima com os blocos de antes, com os mesmos ids.
 // Sem dado, o cartão diz por quê. Texto vindo do servidor entra só por textContent.
 import { state, stateBus, sessionPode } from '../state.js';
-import { centsToBRL, overlayDoTopo } from '../utils.js';
+import { centsToBRL, overlayDoTopo, todayStr } from '../utils.js';
+import { mesAtual, mesDoPainel, mesPorExtenso, periodoPainel } from './painelPeriodo.js';
 import { textoDaFace } from './painelRitmo.js';
 import { atualizandoOcupacao, ocupacaoPctTxt, resumoOcupacao, temOcupacaoRealizada } from './ocupacao.js';
 import { aplicarPreferencias } from './painelPreferencias.js';
@@ -59,6 +60,10 @@ export function aplicarLente(nome = lenteAtual, { focar = false } = {}) {
   for (const id of ALVOS_LENTE) el(id)?.classList.toggle(FORA, id !== SEMPRE_VISIVEL && !dentro.has(id));
   const algum = [...(el('painelBento')?.querySelectorAll('.bento-card') || [])]
     .some(c => !['hidden', FORA, 'bento-oculto'].some(k => c.classList.contains(k))); // bento-oculto: preferência (D-109)
+  el('painelBento')?.setAttribute('data-lente', nome);
+  const raio = el('painelRaioX');
+  if (raio) raio.hidden = nome !== 'financeiro';
+  faceFonte();
   const vazia = el('painelLenteVazia');
   if (vazia) vazia.hidden = algum;
   try { localStorage.setItem(CHAVE_LENTE, nome); } catch { /* sem armazenamento: vale só nesta tela */ }
@@ -97,14 +102,15 @@ const visivel = id => { const n = el(id); return !!n && !n.classList.contains('h
 
 // Abre a folha do cartão. Trocar de folha (ex.: "Fechar caixa" dentro de "Precisa de você")
 // fecha a de baixo; o foco volta, no fim, ao cartão que começou.
-export function abrirFolha(id, { foco } = {}) {
+export function abrirFolha(id, { foco, manterLente = false } = {}) {
   const folha = el(id);
   const cartao = el(CARTAO_DA_FOLHA[id]);
   if (!folha || !cartao || cartao.classList.contains('hidden')) return false; // papel sem acesso
-  if (cartao.classList.contains(FORA)) { const l = lenteDoCartao(cartao.id); if (l) aplicarLente(l); } // atalho para um cartão de outra lente
+  if (!manterLente && cartao.classList.contains(FORA)) { const l = lenteDoCartao(cartao.id); if (l) aplicarLente(l); } // atalho para um cartão de outra lente
   if (!algumaAberta()) {
     const ativo = document.activeElement;
-    retorno = ativo && ativo.classList && ativo.classList.contains('bento-card') && !ativo.classList.contains('hidden') ? ativo : cartao;
+    retorno = ativo && ativo.classList && ativo.classList.contains('bento-card') && !ativo.classList.contains('hidden') ? ativo
+      : ativo?.classList?.contains('raio-card') ? ativo : cartao;
   }
   FOLHAS.filter(f => f !== id).forEach(f => el(f).classList.add('hidden'));
   folha.classList.remove('hidden');
@@ -127,6 +133,7 @@ export function fecharFolhas({ devolverFoco = true } = {}) {
 
 // Cada cartão só aparece se o papel pode ver os blocos dele (a mesma regra de antes).
 export function atualizarCartoes() {
+  if (state.session !== sessaoDosNumeros) { sessaoDosNumeros = state.session; cockpit = undefined; metricas = null; }
   const financeiro = sessionPode('painel:financeiro');
   const regra = {
     bentoDinheiro: financeiro,
@@ -257,12 +264,70 @@ function faceComandas() {
   escrever('bentoComandas', String(n), (n === 1 ? 'comanda fechada hoje' : 'comandas fechadas hoje') + ' · estorno até 30 dias');
 }
 
+// ---- Raio-X (lente Financeiro) ----
+// Só mostra o que /cockpit (mês do fim, empresa) e /painel/metricas (período, empresa) já devolvem.
+// Sem o dado: "—" (nunca 0). Carregando: "…" (nunca o número do recorte anterior).
+let metricas = null; // null = carregando; { erro: true } = falhou; { inicio, fim, dados }
+
+function faceFonte() {
+  const n = el('bentoDinheiroFonte');
+  if (!n) return;
+  const mostrar = lenteAtual === 'financeiro' && sessionPode('painel:financeiro') && !!cockpit;
+  n.hidden = !mostrar;
+  n.textContent = mostrar
+    ? 'Empresa · comandas fechadas menos estornos · ' + mesPorExtenso(cockpit.mes) + (cockpit.mes === mesAtual() ? ' · parcial (até hoje)' : ' · mês completo')
+    : '';
+}
+
+function faceMetrica(prefixo, campo, formatar, rotulo) {
+  if (!metricas) return escrever(prefixo, '…', 'Carregando…', true);
+  const { inicio, fim } = periodoPainel();
+  if (metricas.erro || metricas.inicio !== inicio || metricas.fim !== fim) return escrever(prefixo, '—', 'Não foi possível calcular agora.', true);
+  const v = metricas.dados[campo];
+  const recorte = diaMes(inicio) + ' a ' + diaMes(fim) + ' · empresa' + (fim === todayStr() ? ' · parcial' : '');
+  if (!Number.isFinite(v)) return escrever(prefixo, '—', 'Sem base · ' + recorte, true);
+  escrever(prefixo, formatar(v), rotulo + ' · ' + recorte);
+}
+
+function facesDoMes() {
+  const assinaturas = el('raioAssinaturas');
+  if (assinaturas) assinaturas.hidden = !!cockpit && !cockpit.recorrencia;
+  if (!cockpit) {
+    const [valor, linha] = cockpit === undefined ? ['…', 'Carregando…'] : ['—', cockpitErro || 'Não foi possível calcular agora.'];
+    escrever('raioComandas', valor, linha, true);
+    escrever('raioAssinaturas', valor, linha, true);
+    return;
+  }
+  const n = cockpit.faturamento.comandas;
+  escrever('raioComandas', Number.isFinite(n) ? String(n) : '—', 'Comandas no mês · ' + mesPorExtenso(cockpit.mes) + ' · empresa');
+  const r = cockpit.recorrencia;
+  if (!r) return;
+  // Assinatura é posição, não venda do mês: em mês encerrado não há número comprovado para mostrar.
+  if (cockpit.mesEncerrado) return escrever('raioAssinaturas', '—', 'Só a posição atual: escolha o mês atual.', true);
+  const mensal = Number.isFinite(r.mrrCentavos) ? ' · ' + centsToBRL(r.mrrCentavos) + ' por mês' : '';
+  escrever('raioAssinaturas', Number.isFinite(r.ativos) ? String(r.ativos) : '—', 'Ativas · posição atual · empresa' + mensal);
+}
+
+let sessaoDosNumeros = null; // outra pessoa no mesmo aparelho não herda os números da anterior
+
+function facesRaioX() {
+  faceFonte();
+  if (!sessionPode('painel:financeiro')) {
+    el('painelRaioX')?.querySelectorAll('.bento-valor, .bento-linha').forEach(n => { n.textContent = ''; });
+    return;
+  }
+  faceMetrica('raioTicket', 'ticket_medio_limpo_cents', centsToBRL, 'Por comanda');
+  faceMetrica('raioOcupacao', 'ocupacao_pct', pct, 'Realizada');
+  facesDoMes();
+}
+
 export function renderFaces() {
   if (!el('painelBento')) return;
   facePrecisa(); faceAgenda(); faceClientes();
   if (sessionPode('painel:financeiro')) { faceDinheiro(); faceEquipe(); }
   if (visivel('bentoCaixa')) { faceCaixa(); faceRitmo(); }
   if (visivel('bentoComandas')) faceComandas();
+  facesRaioX();
 }
 
 // Tab e Shift+Tab ficam dentro da folha de cima (o resto do app está inerte).
@@ -296,8 +361,8 @@ export function initPainelBento() {
   barra?.addEventListener('keydown', teclaDaLente);
   aplicarLente();
   grade.addEventListener('click', ev => {
-    const cartao = ev.target.closest('.bento-card[data-folha]');
-    if (cartao) abrirFolha(cartao.dataset.folha);
+    const cartao = ev.target.closest('.bento-card[data-folha], .raio-card[data-folha]');
+    if (cartao) abrirFolha(cartao.dataset.folha, { manterLente: !!cartao.classList?.contains('raio-card') });
   });
   const observador = new MutationObserver(() => {
     if (algumaAberta()) return;
@@ -318,6 +383,12 @@ export function initPainelBento() {
   document.addEventListener('keydown', prenderFoco);
   stateBus.addEventListener('caixa:status', ev => { caixaHoje = ev.detail; renderFaces(); });
   stateBus.addEventListener('ritmo:dados', ev => { ritmo = ev.detail || null; renderFaces(); });
+  stateBus.addEventListener('metricas:dados', ev => { metricas = ev.detail; renderFaces(); });
+  // Mudou o mês: o número do mês anterior sai da tela até o Cockpit novo chegar.
+  stateBus.addEventListener('painel:periodo', () => {
+    if (cockpit && cockpit.mes !== mesDoPainel()) cockpit = undefined;
+    renderFaces();
+  });
   stateBus.addEventListener('cockpit:dados', ev => {
     cockpit = ev.detail && ev.detail.dados ? ev.detail.dados : null;
     cockpitErro = ev.detail && ev.detail.erro ? 'Não foi possível calcular agora.' : '';

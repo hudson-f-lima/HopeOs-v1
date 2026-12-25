@@ -11,10 +11,10 @@ async function porLotes(repo, tabela, campos, opcao, valores, extra = {}) {
   }))).flat();
 }
 
-async function agendamentosLongosAnteriores(repo, vespera, bufferMin = 0) {
+async function agendamentosLongosAnteriores(repo, vespera, bufferMin = 0, camposAgenda = CAMPOS_AGENDA_PRODUCAO, opcoesExtras = {}) {
   // A duração dos encaixes antigos não tem teto na coluna da agenda.
   const anteriores = await repo.list('agendamentos', { empresa_id: repo.empresaId }, {
-    campos: CAMPOS_AGENDA_PRODUCAO, fim: addDays(vespera, -1), duracaoMaiorQue: 1440 - bufferMin, ordem: 'id'
+    ...opcoesExtras, campos: camposAgenda, fim: addDays(vespera, -1), duracaoMaiorQue: 1440 - bufferMin, ordem: 'id'
   });
   return anteriores.filter(a => {
     const [h, m] = String(a.horario || '').split(':').map(Number);
@@ -114,16 +114,16 @@ async function recibosForaDoPeriodo(repo, vinculos, foraPeriodo) {
   return escolhidas.map(c => completas.get(c.id)).filter(Boolean);
 }
 
-async function carregarVinculosDeProducao(repo, agendamentos, comandos, inicio, fim, periodoCarregado = { inicio, fim }, bufferMin = 0) {
+async function carregarVinculosDeProducao(repo, agendamentos, comandos, inicio, fim, periodoCarregado = { inicio, fim }, bufferMin = 0, camposAgenda = CAMPOS_AGENDA_PRODUCAO) {
   // 'inicio' é a véspera do primeiro dia exibido.
-  const longos = await agendamentosLongosAnteriores(repo, inicio, bufferMin);
+  const longos = await agendamentosLongosAnteriores(repo, inicio, bufferMin, camposAgenda);
   const idsLongos = new Set(longos.map(a => a.id));
   const porId = new Map(agendamentos.concat(longos).map(a => [a.id, a]));
   const naJanela = r => r.data >= inicio && r.data <= fim;
   const agendasDosRecibos = new Set(comandos.filter(naJanela).flatMap(idsAgendaDoRecibo).filter(Boolean));
   const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
   const faltantes = [...agendasDosRecibos].filter(id => uuid.test(id) && !porId.has(id));
-  for (const a of await porLotes(repo, 'agendamentos', CAMPOS_AGENDA_PRODUCAO, 'ids', faltantes)) porId.set(a.id, a);
+  for (const a of await porLotes(repo, 'agendamentos', camposAgenda, 'ids', faltantes)) porId.set(a.id, a);
 
   const relevantes = [...porId.values()].filter(a =>
     (a.status === 'concluido' || a.status === 'fechado') && (naJanela(a) || idsLongos.has(a.id) || agendasDosRecibos.has(a.id)));

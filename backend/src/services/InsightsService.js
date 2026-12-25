@@ -8,6 +8,7 @@ const { addDays } = require('../engines/insights/retention');
 const occupancy = require('../engines/insights/occupancy');
 const cashflow = require('../engines/insights/cashflow');
 const margin = require('../engines/insights/margin');
+const { executarDiagnosticoCapacidadeHistorica } = require('./CapacityHistoryEndpoint');
 const { itensNegativos, gorjetasNegativas, pagamentosNegativos } = require('../engines/EstornoEngine');
 
 class InsightsService {
@@ -92,6 +93,10 @@ class InsightsService {
         { max: 100, cor: '#22c55e' }
       ]
     };
+  }
+
+  async loadCapacityHistory(dataFrom, dataTo, opcoes = {}) {
+    return executarDiagnosticoCapacidadeHistorica(this.repo, dataFrom, dataTo, opcoes);
   }
 
   async loadMarginInsights(dataFrom, dataTo) {
