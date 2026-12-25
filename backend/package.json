@@ -33,7 +33,7 @@
     "test:estorno": "node tests/estorno-gate.test.js",
     "test:security": "node tests/security-headers-gate.test.js",
     "test:agendamento-atomico": "node tests/agendamento-atomico-gate.test.js",
-    "test:cockpit": "node tests/cockpit-gate.test.js && node --test tests/ocupacao-realizada-gate.test.js tests/ocupacao-grade-gate.test.js tests/eventos-producao-gate.test.js tests/dashboard-composicao-gate.test.js tests/dashboard-capacidade-gate.test.js tests/retencao-painel-gate.test.js",
+    "test:cockpit": "node tests/cockpit-gate.test.js && node --test tests/ocupacao-realizada-gate.test.js tests/ocupacao-grade-gate.test.js tests/capacity-history-gate.test.js tests/capacity-history-endpoint-gate.test.js tests/capacity-history-rate-limit-gate.test.js tests/capacity-cashback-simulation-gate.test.js tests/eventos-producao-gate.test.js tests/dashboard-composicao-gate.test.js tests/dashboard-capacidade-gate.test.js tests/retencao-painel-gate.test.js",
     "test:publico": "node tests/agendamento-publico-gate.test.js",
     "test:multiservico-publico": "node tests/agendamento-multiservico-gate.test.js",
     "test:online": "node tests/agendamento-online-config-gate.test.js",
@@ -85,7 +85,7 @@
     "test:oportunidades": "node --test tests/oportunidades-gate.test.js",
     "test:painel-desempenho": "node --test tests/painel-desempenho-gate.test.js",
     "test:ocupacao-leitura": "node --test tests/ocupacao-leitura-gate.test.js",
-    "test:ficha-cliente": "node --test tests/ficha-cliente-gate.test.js",
+    "test:ficha-cliente": "node --test tests/ficha-cliente-gate.test.js tests/profissional-foto-type-guard-gate.test.js",
     "test:caixa-periodo": "node tests/caixa-periodo-gate.test.js"
   },
   "dependencies": {
@@ -93,6 +93,7 @@
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "express": "^4.19.2",
+    "express-rate-limit": "8.7.6",
     "morgan": "^1.10.0",
     "pg": "^8.23.1",
     "web-push": "^3.6.7"
