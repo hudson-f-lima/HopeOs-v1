@@ -250,6 +250,18 @@ test('PR6-16: replay de pagamento recupera o plano completo pelo ledger PostgreS
   assert.deepEqual(ids(pagamentos), primeiro.paid.map(pago => pago.payout_ledger_id));
 });
 
+const retratoEscopoN2 = async empresas => {
+  const ler = tabela => pool.query(`select * from public.${tabela} where empresa_id = any($1::uuid[]) order by id`, [empresas]).then(r => r.rows);
+  const [ledger, lotes, contasCarteira, vales, caixa] = await Promise.all([
+    ler('professional_wallet_ledger'),
+    ler('professional_settlement_batches'),
+    ler('professional_wallet_accounts'),
+    ler('professional_advances'),
+    ler('cash_flow_ledger')
+  ]);
+  return { ledger, lotes, contasCarteira, vales, caixa };
+};
+
 test('N2-PG-01: prévia semanal somente leitura no PostgreSQL 17 real (composição, assinatura, cruzamento de mês, isolamento e zero escrita)', async () => {
   const id = () => randomUUID();
   const empA = id(); const empB = id();
@@ -277,7 +289,7 @@ test('N2-PG-01: prévia semanal somente leitura no PostgreSQL 17 real (composiç
     await lancar(empA, unA1, ana, 'opening_balance', 'opening_balance', 2000, '2026-10-20T15:00:00Z');
     await lancar(empA, unA1, ana, 'comando_item', 'partner_quota', 5000, '2026-10-28T15:00:00Z');
     await lancar(empA, unA1, ana, 'order_tip', 'tip_exempt', 500, '2026-10-31T15:00:00Z');
-    await lancar(empA, unA1, ana, 'advance_offset', 'advance_offset', -1000, '2026-11-01T15:00:00Z');
+    await lancar(empA, unA1, ana, 'professional_advance', 'advance_offset', -1000, '2026-11-01T15:00:00Z');
     // Bruno (A1): assinatura já registrada no ledger conta uma única vez (sem estimar fora de plano).
     await lancar(empA, unA1, bruno, 'subscription_cycle', 'partner_quota', 3000, '2026-10-29T16:00:00Z');
     // Outra unidade da mesma empresa (A2) e outra empresa (B1): estritamente isoladas.
@@ -289,21 +301,13 @@ test('N2-PG-01: prévia semanal somente leitura no PostgreSQL 17 real (composiç
     throw error;
   } finally { c.release(); }
 
-  const contar = async () => {
-    const [{ l, b }] = (await pool.query(
-      `select
-         (select count(*)::int from public.professional_wallet_ledger where empresa_id in ($1,$2)) as l,
-         (select count(*)::int from public.professional_settlement_batches where empresa_id in ($1,$2)) as b`,
-      [empA, empB])).rows;
-    return { ledger: l, lotes: b };
-  };
-  const antes = await contar();
+  const antes = await retratoEscopoN2([empA, empB]);
 
   const planoA1 = await contas.getPaymentPlan({ empresa_id: empA, unidade_id: unA1 }, { period_start: inicio, period_end: fim });
   const planoA1Repetido = await contas.getPaymentPlan({ empresa_id: empA, unidade_id: unA1 }, { period_start: inicio, period_end: fim });
   assert.deepEqual(planoA1Repetido, planoA1);
-  assert.deepEqual(await contar(), antes);
-  assert.equal(antes.lotes, 0);
+  assert.deepEqual(await retratoEscopoN2([empA, empB]), antes);
+  assert.equal(antes.lotes.length, 0);
 
   assert.equal(planoA1.previa_periodo.disponivel, true);
   assert.equal(planoA1.previa_periodo.somente_leitura, true);
@@ -339,7 +343,7 @@ test('N2-PG-01: prévia semanal somente leitura no PostgreSQL 17 real (composiç
   assert.deepEqual(planoB1.linhas.map(l => l.profissional_id), [diegoB1]);
   assert.equal(planoB1.previa_periodo.total_movimento_periodo_centavos, '9900');
   assert.equal(planoB1.previa_periodo.total_saldo_atual_centavos, '9900');
-  assert.deepEqual(await contar(), antes);
+  assert.deepEqual(await retratoEscopoN2([empA, empB]), antes);
 });
 
 test('N2-PG-02: controle negativo no PostgreSQL 17 real — movimento de profissional inativo fora do plano marca prévia indisponível sem inventar zero', async () => {
@@ -368,7 +372,9 @@ test('N2-PG-02: controle negativo no PostgreSQL 17 real — movimento de profiss
     throw error;
   } finally { c.release(); }
 
+  const antesNeg = await retratoEscopoN2([empNeg]);
   const plano = await contas.getPaymentPlan({ empresa_id: empNeg, unidade_id: unNeg }, { period_start: inicio, period_end: fim });
+  assert.deepEqual(await retratoEscopoN2([empNeg]), antesNeg);
   assert.equal(plano.previa_periodo.disponivel, false);
   assert.equal(plano.previa_periodo.total_movimento_periodo_centavos, null);
   assert.equal(plano.previa_periodo.total_saldo_atual_centavos, '5000');
