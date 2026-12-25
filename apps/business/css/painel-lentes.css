@@ -15,3 +15,57 @@
 .fora-da-lente{display:none !important}
 #painelBento .bento-valor,#painelDecisaoRendimento{font-variant-numeric:tabular-nums}
 @media (prefers-reduced-motion:no-preference){.bento-lente{transition:background-color .15s ease,color .15s ease}}
+/* Raio-X gerencial: resumos da lente Financeiro, com os tokens do app. 2 colunas no celular; grade de 12 no desktop. */
+.raio{grid-column:1 / -1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;min-width:0}
+.raio[hidden],.raio-card[hidden]{display:none}
+.raio.bento-oculto{display:none !important}
+.raio-card{
+  display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0;min-height:112px;padding:14px;
+  border:1px solid var(--border);border-radius:24px;background:var(--surface);color:var(--on-surface);
+  font:inherit;text-align:left;cursor:pointer;touch-action:manipulation;
+}
+.raio-card .bento-linha{color:var(--text-secondary)}
+.raio-card:focus-visible{outline:3px solid var(--primary);outline-offset:2px}
+@media (min-width:768px){
+  #painelBento[data-lente="financeiro"]{grid-template-columns:repeat(12,minmax(0,1fr))}
+  #painelBento[data-lente="financeiro"]>.bento-card{grid-column:span 3}
+  #painelBento[data-lente="financeiro"]>.bento-largo{grid-column:1 / -1}
+  #painelBento[data-lente="financeiro"]>.bento-heroi{grid-column:span 6}
+  #painelBento[data-lente="financeiro"]>.raio{grid-column:span 6;grid-row:span 2}
+}
+/* Capacidade histórica na folha Agenda (só painel:financeiro): densidade compacta, mobile 360px sem overflow global e estados não só por cor. */
+.cap-hist{display:flex;flex-direction:column;gap:12px}
+.cap-meta,.cap-nota,.cap-detalhe-vivo{margin:0;font-size:12px;color:var(--text-secondary)}
+.cap-alertas{margin:0;padding:10px 12px;list-style:none;display:flex;flex-direction:column;gap:6px;border:1px solid var(--border);border-radius:12px;background:var(--surface-variant,var(--surface));font-size:12px;color:var(--on-surface)}
+.cap-resumo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.cap-kpi,.cap-destaque{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border:1px solid var(--border);border-radius:12px;background:var(--surface);min-width:0}
+.cap-kpi-rotulo,.cap-destaque span{font-size:12px;color:var(--text-secondary)}
+.cap-kpi strong,.cap-destaque strong{font-size:15px;font-variant-numeric:tabular-nums;color:var(--on-surface)}
+.cap-kpi small,.cap-destaque small{font-size:11px;color:var(--text-secondary)}
+.cap-destaques{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.cap-destaque--vazio{border-style:dashed}
+.cap-legenda{display:flex;flex-wrap:wrap;gap:8px 12px;font-size:12px;color:var(--text-secondary)}
+.cap-leg-item{display:inline-flex;align-items:center;gap:6px}
+.cap-swatch{display:inline-block;width:14px;height:14px;border-radius:4px;border:1px solid var(--border)}
+.cap-heatmap-wrap{max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid var(--border);border-radius:12px}
+.cap-heatmap{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums}
+.cap-heatmap th,.cap-heatmap td{padding:4px;text-align:center;border-bottom:1px solid var(--border)}
+.cap-heatmap thead th{font-weight:600;color:var(--text-secondary);background:var(--surface-variant,var(--surface))}
+.cap-heatmap tbody th{text-align:left;white-space:nowrap;padding-inline:8px;color:var(--text-secondary);font-weight:500}
+.cap-cell{
+  width:100%;min-width:44px;min-height:44px;padding:4px;border-radius:8px;border:1px solid var(--border);
+  font:inherit;font-size:11px;font-weight:600;color:var(--on-surface);background:var(--surface);
+  cursor:pointer;touch-action:manipulation;
+}
+.cap-cell:focus-visible,.cap-retry:focus-visible{outline:3px solid var(--primary);outline-offset:2px}
+.cap-cell--ocupado{background:color-mix(in srgb,var(--primary) 24%,var(--surface));border-color:var(--primary)}
+.cap-cell--parcial{background:color-mix(in srgb,var(--primary) 11%,var(--surface))}
+.cap-cell--livre{background:var(--surface);border-style:solid}
+.cap-cell--bloqueado{background:repeating-linear-gradient(-45deg,var(--surface),var(--surface) 4px,var(--border) 4px,var(--border) 8px)}
+.cap-cell--com-bloqueio{box-shadow:inset 3px 0 0 var(--text-secondary)}
+.cap-cell--estimada{border-style:dotted}
+.cap-cell--desconhecido{background:var(--surface-variant,var(--surface));border-style:dashed;color:var(--text-secondary)}
+.cap-erro{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:12px;border:1px solid var(--border);border-radius:12px}
+.cap-retry{min-height:44px;padding:8px 14px}
+@media (min-width:640px){.cap-resumo{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media (prefers-reduced-motion:no-preference){.cap-cell{transition:background-color .15s ease,border-color .15s ease}}

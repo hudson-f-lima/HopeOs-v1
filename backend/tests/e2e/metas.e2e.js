@@ -5,7 +5,10 @@ const {autorizacaoAdmin}=require('./sessao-fixture');
 const API=process.env.E2E_API||'http://127.0.0.1:3399',WEB=process.env.E2E_WEB||'http://127.0.0.1:5599';
 const hoje=new Date().toLocaleDateString('en-CA',{timeZone:'America/Sao_Paulo'}),mes=hoje.slice(0,7);
 async function api(path,method='GET',body){const r=await fetch(API+'/api'+path,{method,headers:{authorization:await autorizacaoAdmin(API),'content-type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});return{status:r.status,json:await r.json()};}
-async function entrar(browser,email){const p=await browser.newPage({viewport:{width:390,height:844}});p.erros=[];p.on('pageerror',e=>p.erros.push(e.message));await p.goto(WEB+'/index.html?apiBase='+API+'/api');await p.waitForSelector('#loginScreen:not(.hidden)');await p.fill('#loginEmail',email);await p.fill('#loginSenha','dev12345');await p.click('#btnLogin');await p.waitForSelector('#appRoot:not(.hidden)');return p;}
+// Espera com prazo: pedido que não chega ao page.route falha com causa, em vez de travar o shard.
+async function comPrazo(promessa,ms,erro){let t;try{return await Promise.race([promessa,new Promise((_,nega)=>{t=setTimeout(()=>nega(new Error(erro)),ms);})]);}finally{clearTimeout(t);}}
+// SW bloqueado: pedido feito logo após o service worker assumir a página pode não passar pelo page.route.
+async function entrar(browser,email){const p=await browser.newPage({viewport:{width:390,height:844},serviceWorkers:'block'});p.erros=[];p.on('pageerror',e=>p.erros.push(e.message));await p.goto(WEB+'/index.html?apiBase='+API+'/api');await p.waitForSelector('#loginScreen:not(.hidden)');await p.fill('#loginEmail',email);await p.fill('#loginSenha','dev12345');await p.click('#btnLogin');await p.waitForSelector('#appRoot:not(.hidden)');return p;}
 (async()=>{
  const profs=await fetch(API+'/__db/profissionais').then(r=>r.json()),ana=profs.find(p=>p.nome==='Ana'),outro=profs.find(p=>p.id!==ana.id);
  assert.equal((await api('/metas','PUT',{profissionalId:ana.id,mes,tipo:'faturamento',valorAlvo:10000,motivo:'Fixture de meta'})).status,201);
@@ -16,10 +19,13 @@ async function entrar(browser,email){const p=await browser.newPage({viewport:{wi
   assert.ok((await a.innerText('#mgPeriodo')).includes(mes));assert.ok((await a.innerText('#mgEscopo')).includes('Unidade'));
   await a.locator(`[data-equipe-prof="${ana.id}"]`).click();await a.waitForSelector('#mgDrawer[open]');
   // Uma resposta do editor antigo não pode reaparecer no drawer de outra pessoa.
+  assert.equal(await a.evaluate(async()=>(await navigator.serviceWorker.getRegistrations()).length),0,'service worker ativo: page.route pode não ver o pedido');
   let liberar,iniciou;const hold=new Promise(r=>liberar=r),started=new Promise(r=>iniciou=r);
   await a.route('**/api/metas?mes=*',async route=>{const response=await route.fetch();iniciou();await hold;await route.fulfill({response});},{times:1});
-  await a.click('#mgMeta');await started;await a.click('[data-mg-close]');await a.locator(`[data-equipe-prof="${outro.id}"]`).click();
-  const antiga=a.waitForResponse(r=>new URL(r.url()).pathname==='/api/metas');liberar();await antiga;
+  try{
+    await a.click('#mgMeta');await comPrazo(started,10000,'GET /api/metas não foi interceptado em 10 s após abrir o editor');await a.click('[data-mg-close]');await a.locator(`[data-equipe-prof="${outro.id}"]`).click();
+    const antiga=a.waitForResponse(r=>new URL(r.url()).pathname==='/api/metas');liberar();await antiga;
+  }finally{liberar();} // nunca deixa a resposta retida se algo falhar antes
   assert.equal(await a.isVisible('#metasBloco'),false,'editor atrasado não aparece na pessoa nova');
   await a.click('[data-mg-close]');await a.locator(`[data-equipe-prof="${ana.id}"]`).click();
   await a.click('#mgMeta');await a.waitForSelector('#metasForm:not(.hidden)');await a.fill('#metaFaturamento','200,00');
