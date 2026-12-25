@@ -117,3 +117,30 @@ Registro da sessão de 25/11, preservado como referência. A existência, dispon
 - Quinze telas editáveis no Figma, com a jornada principal ligada. Parte da navegação auxiliar ficou pendente após atingir a cota do Figma. [KortexOS Cliente · Experiência de agendamento](https://www.figma.com/design/xTTfF97FNj6etwk0Dl6utT)
 - Projeto **KortexOS Cliente · Protótipo** no Floot, ID `5ca219fa-001e-4643-bc41-7e1cbdca3d42`. A rota `/arquitetura` contém o resumo navegável. O acesso à prévia é gerado no Floot.
 - O teste em navegador do protótipo verificou busca, ritual com dois serviços, recuperação após conflito, identificação e Pix simulados, agenda, remarcação e cancelamento. A validação de concorrência real, pagamentos e disponibilidade encadeada pertence à implementação futura.
+
+## Adendo 24/12/2026 — HOPE-PREMIUM-BOOKING-CONTRACT (DRAFT, sem ativação)
+
+Base auditada: `9976d7d78e9768b6a978a4854d329c74c6e3052f`. Preserva o registro histórico acima. Este adendo confirma a decisão comercial do Owner, não certifica homologação nem autoriza cobrança, reserva, alteração de preço em produção, gateway, ledger, fiscal ou migration.
+
+**Decisão confirmada:** comissão incide sobre o preço efetivo do serviço, inclusive o adicional autorizado; não sobre o valor pago como sinal nem sobre o saldo. O sinal compõe o pagamento, não é desconto nem nova venda. Preservar percentual, modelo, rateio, cota-parte e reconhecimento existentes; hipóteses não constituem política ativa. A alíquota do exemplo não deve virar configuração padrão.
+
+**Backlog futuro (Owner, 24/12/2026):** manter a modalidade unificada como única opção na versão atual. Avaliar posteriormente modalidade configurável de adicional segregado, preservando ambas as escolhas quando homologadas. Antes de implementar a alternativa, definir destinatário e base de comissão do adicional, cota-parte, incidência fiscal, conciliação, estorno e exibição ao cliente; não presumir regra financeira nem ativar configuração agora.
+
+**Intenção gerencial:** ao analisar feriado/horário extra, partir de serviço/profissional e preço autoritativo, informar hipóteses de adicional e sinal e visualizar total, sinal, saldo e base de comissão em uma revisão claramente marcada como simulação. Não perguntar preço já existente; não inferir unidade, disponibilidade, elegibilidade ou preço quando não comprovados. Sem consumidor apropriado demonstrado, não criar motor, rota, botão, configuração ou interface isolada.
+
+| Evidência na base | Reuso e limite |
+|---|---|
+| [PublicBookingService.js:193–198](../../backend/src/services/PublicBookingService.js#L193), [443–484](../../backend/src/services/PublicBookingService.js#L443), 1062–1084 | Cotação por serviço/profissional, versão da oferta e revalidação; não aplica adicional por faixa. |
+| [NoShowGovernanceService.js:44–66](../../backend/src/growth/NoShowGovernanceService.js#L44), [BookingDepositReservation.js:22–85](../../backend/src/services/BookingDepositReservation.js#L22) | O sinal existente é restrito à régua de faltas e não assinante; aritmética em BigInt; não reaproveitar efeitos operacionais na prévia. |
+| [BookingDepositService.js:18–66](../../backend/src/flow/BookingDepositService.js#L18), 91–140 | Intenção, confirmação, expiração, carteira tardia e aplicação do sinal. Não chamar no cenário hipotético. |
+| [CheckoutInputResolver.js:51–81](../../backend/src/engines/CheckoutInputResolver.js#L51), [routes/index.js:1286–1330](../../backend/src/routes/index.js#L1286) | Preço recalculado, sinal individual com preço correspondente; desconto/plano não suportados nesse caminho. Proibido adicionar premium somente na agenda. |
+| [cockpit.js:161–179](../../apps/business/js/ui/cockpit.js#L161) | Simulador de agregados mensais de conversão, ocupação e faltas, não uma cotação individual. Checkout é operacional. Nenhum desses consumidores cabe sem modificar sua intenção. |
+
+**Fixtures de aceitação propostas (não executadas):**
+
+- R$100 + 10% = R$110; sinal hipotético 50% = R$55; saldo R$55; base de comissão R$110. Se taxa de comissão de exemplo for 50% sobre preço bruto, comissão hipotética R$55, independentemente do sinal. Preservar o modelo de comissão aplicável.
+- Rejeitar valores negativos, percentuais fora do domínio aprovado, frações de centavo e overflow; ausência de base real é desconhecida, não zero.
+- Alterar hipótese não modifica cotação oficial, preço de catálogo, agendamento, sinal existente, comissão financeira, caixa, ledger ou gateway. A simulação não cria IDs transacionais nem diz que horário está reservado.
+- Preservar comportamento atual quando não houver hipótese. Provar isolamento por unidade/empresa e RBAC antes de expor leitura gerencial; nenhum cálculo autoritativo no cliente.
+
+**Próximo ponto de entrega:** identificar o consumidor gerencial apropriado no fluxo real de seleção de horário/escala e reutilizar a cotação e a aritmética existentes sob contrato de leitura. A simulação pura não depende de reconstrução histórica por unidade (V1.5), mas só trabalha com unidade/preço prospectivo comprovados. Não implementar função órfã só para testes. Ativação posterior separada exige regra de elegibilidade e precedência (feriado, extra, assinaturas/multisserviços), versionamento da cotação, prova de concorrência/expiração e revalidação, homologação PSP/retry e política fiscal de devolução/retenção. Preservar D-013 e D-124; #232/047 segue autorização independente. Não se presume implantação nem merge.
