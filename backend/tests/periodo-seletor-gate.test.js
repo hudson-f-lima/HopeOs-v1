@@ -282,6 +282,53 @@ function raizFalsa() {
     assert.deepStrictEqual(p.cal.getSelection(), { dates: [] }, 'dia antes de minDate não vira âncora');
   });
 
+  test('P16 Painel 90 dias (HOPE-UX-PERIOD-01): janela móvel inclusiva até hoje, bordas de ano/bissexto, <= 92 dias e controles negativos', () => {
+    assert.deepStrictEqual(H.PAINEL_PRESETS, ['today', 'yesterday', 'week_to_date', 'month_to_date', 'last_month', 'last_90_days', 'custom']);
+    assert.strictEqual(H.PRESET_LABELS.last_90_days, '90 dias');
+    // Preserva PAST_PRESETS inalterado para Comandas, Estornos e Caixa.
+    assert.strictEqual(H.PAST_PRESETS.includes('last_90_days'), false);
+
+    // Janela móvel inclusiva até a data real disponível (inclusive mês incompleto), virada de ano, bissexto e não-bissexto.
+    const casos = [
+      [HOJE, '2026-08-30', HOJE],
+      ['2027-01-15', '2026-10-18', '2027-01-15'],
+      ['2028-03-31', '2028-01-02', '2028-03-31'],
+      ['2027-03-31', '2027-01-01', '2027-03-31']
+    ];
+    for (const [hoje, start, end] of casos) {
+      const r = C.resolvePresetRange('last_90_days', hoje);
+      assert.deepStrictEqual(r, { start, end }, `90 dias em ${hoje}`);
+      assert.strictEqual(C.daysBetween(r.start, r.end), 90, `90 dias inclusivos em ${hoje}`);
+      assert.ok(C.daysBetween(r.start, r.end) <= C.MAX_RANGE_DAYS, 'dentro do limite de 92 dias');
+    }
+
+    // Controles negativos: data inválida e intervalo de 91 dias não casam com last_90_days.
+    assert.strictEqual(C.resolvePresetRange('last_90_days', '2027-02-29'), null, 'data inexistente retorna null');
+    assert.strictEqual(C.presetForRange({ start: '2026-08-29', end: HOJE }, HOJE, ['last_90_days']), null, '91 dias não casa com 90 dias');
+    assert.strictEqual(C.presetForRange({ start: '2026-08-30', end: HOJE }, HOJE, H.PAST_PRESETS.filter(k => k !== 'custom')), null, 'PAST_PRESETS não casa com 90 dias');
+    assert.strictEqual(C.presetForRange({ start: '2026-08-30', end: HOJE }, HOJE, H.PAINEL_PRESETS.filter(k => k !== 'custom')), 'last_90_days');
+
+    // Componente HopeDateCalendar no modo do Painel: começa em "Este mês", troca para "90 dias", setSelection e reset preservados.
+    const { r, cal, chamadas } = montar({ mode: 'range', presets: H.PAINEL_PRESETS, initialPreset: 'month_to_date', maxDate: () => HOJE, maxRangeDays: C.MAX_RANGE_DAYS });
+    assert.deepStrictEqual(cal.getSelection(), { start: '2026-11-01', end: HOJE }, 'padrão continua Este mês');
+    assert.match(r.innerHTML, /data-atalho="last_90_days"[^>]*>90 dias</);
+    r.clicar({ atalho: 'last_90_days' });
+    assert.deepStrictEqual(chamadas.pop(), { start: '2026-08-30', end: HOJE });
+    assert.strictEqual(cal.getPreset(), 'last_90_days');
+    assert.match(r.innerHTML, /data-atalho="last_90_days"[^>]*aria-pressed="true"/);
+    assert.match(r.innerHTML, /30\/08 a 27\/11 · 90 dias/);
+    cal.reset();
+    assert.strictEqual(cal.getPreset(), 'month_to_date', 'reset volta ao padrão Este mês');
+    assert.deepStrictEqual(cal.getSelection(), { start: '2026-11-01', end: HOJE });
+    cal.setSelection({ start: '2026-08-30', end: HOJE });
+    assert.strictEqual(cal.getPreset(), 'last_90_days', 'setSelection reconhece 90 dias');
+    assert.strictEqual(chamadas.length, 0, 'reset e setSelection não disparam onSelect');
+    // Personalizado continua cortando em 92 dias.
+    r.clicar({ atalho: 'custom' });
+    r.clicar({ dia: '2026-01-01' }); r.clicar({ dia: HOJE });
+    assert.deepStrictEqual(chamadas.pop(), { start: '2026-01-01', end: '2026-04-02' }, 'teto de 92 dias preservado');
+  });
+
   let ok = 0;
   for (const { n, f } of tests) {
     try { await f(); ok++; console.log(`✓ ${n}`); } catch (err) { console.log(`✗ ${n}\n   ${err.message}`); }
