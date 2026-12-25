@@ -29,6 +29,16 @@ function extrairRenderCsp(yaml) {
   return m ? m[1] : '';
 }
 
+function parseCspDirectives(csp) {
+  const map = new Map();
+  for (const part of csp.split(';')) {
+    const tokens = part.trim().split(/\s+/).filter(Boolean);
+    if (!tokens.length) continue;
+    map.set(tokens[0].toLowerCase(), new Set(tokens.slice(1)));
+  }
+  return map;
+}
+
 function validarTipografiaOffline({ html, css, sw, renderYaml, assets, fontBytes, licenseText }) {
   const erros = [];
   if (EXTERNAL_FONT_RE.test(html)) erros.push('HTML ainda referencia origem externa de fonte');
@@ -36,16 +46,22 @@ function validarTipografiaOffline({ html, css, sw, renderYaml, assets, fontBytes
   if (EXTERNAL_FONT_RE.test(renderYaml)) erros.push('render.yaml ainda referencia origem externa de fonte');
 
   const metaCsp = extrairMetaCsp(html);
+  const metaDir = parseCspDirectives(metaCsp);
   if (!metaCsp) erros.push('index.html sem <meta Content-Security-Policy>');
-  if (!/font-src\s+'self'(?:;|$)/.test(metaCsp)) erros.push("meta CSP deve restringir font-src a 'self'");
+  if (metaDir.get('font-src')?.size !== 1 || !metaDir.get('font-src')?.has("'self'")) {
+    erros.push("meta CSP deve restringir font-src a 'self'");
+  }
   if (EXTERNAL_FONT_RE.test(metaCsp)) erros.push('meta CSP não deve liberar Google Fonts');
   if (!html.includes('href="fonts/InterVariable.woff2"')) erros.push('index.html deve pré-carregar fonts/InterVariable.woff2');
 
   const renderCsp = extrairRenderCsp(renderYaml);
+  const renderDir = parseCspDirectives(renderCsp);
   if (!renderCsp) erros.push('render.yaml sem Content-Security-Policy');
-  if (!/font-src\s+'self'(?:;|$)/.test(renderCsp)) erros.push("render.yaml CSP deve restringir font-src a 'self'");
-  if (!renderCsp.includes("frame-ancestors 'none'")) erros.push("render.yaml CSP perdeu frame-ancestors 'none'");
-  if (!renderCsp.includes('https://hopeos-v1.onrender.com')) erros.push('render.yaml CSP perdeu origem da API');
+  if (renderDir.get('font-src')?.size !== 1 || !renderDir.get('font-src')?.has("'self'")) {
+    erros.push("render.yaml CSP deve restringir font-src a 'self'");
+  }
+  if (!renderDir.get('frame-ancestors')?.has("'none'")) erros.push("render.yaml CSP perdeu frame-ancestors 'none'");
+  if (!renderDir.get('connect-src')?.has('https://hopeos-v1.onrender.com')) erros.push('render.yaml CSP perdeu origem da API');
 
   if (!/@font-face\s*\{[\s\S]*font-family:\s*'Inter'[\s\S]*url\('\.\.\/fonts\/InterVariable\.woff2'\)\s*format\('woff2'\)/.test(css)) {
     erros.push('app.css deve declarar @font-face local para InterVariable.woff2');
