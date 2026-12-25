@@ -686,6 +686,8 @@ test('saúde em sombra: monitor, deploy, Pages e SHA coerentes comprovam o commi
 });
 const run0 = extra => m => Object.assign(m.monitor.workflow_runs[0], extra), job0 = extra => m => Object.assign(m.jobs.jobs[0], extra);
 const diz = (...saida) => m => { m.logs[9001] = logMonitor(saida); };
+// aoFinal roda a cada releitura do PR: a 1ª é a do gate (ev.fim), a 2ª é a da saúde, depois de todas as fontes.
+const naUltima = f => { let n = 0; return m => { if (++n === 2) f(m); }; };
 const semSaude = {
   'sem execução do monitor': ['RUN_INVALIDO', m => { m.monitor.workflow_runs = []; }],
   'run sem id': ['RUN_INVALIDO', run0({ id: undefined })],
@@ -712,6 +714,15 @@ const semSaude = {
   'etapa a mais': ['JOB_INVALIDO', m => { m.jobs.jobs[0].steps.splice(1, 0, { ...m.jobs.jobs[0].steps[0], name: 'Outra' }); }],
   'jobs sem permissão': ['FONTE_JOB', m => { m.falha['/attempts/'] = 'HTTP 403'; }],
   'workflow alterado na main': ['WORKFLOW_DIFERENTE', m => { m.fluxo.sha = VELHO; }],
+  'workflow nulo': ['WORKFLOW_DIFERENTE', m => { m.fluxo = null; }],
+  'workflow falso': ['WORKFLOW_DIFERENTE', m => { m.fluxo = false; }],
+  'workflow em texto vazio': ['WORKFLOW_DIFERENTE', m => { m.fluxo = ''; }],
+  'workflow em lista': ['WORKFLOW_DIFERENTE', m => { m.fluxo = [m.fluxo]; }],
+  'workflow sem SHA': ['WORKFLOW_DIFERENTE', m => { delete m.fluxo.sha; }],
+  'workflow de outro tipo': ['WORKFLOW_DIFERENTE', m => { m.fluxo.type = 'symlink'; }],
+  'workflow de outro caminho': ['WORKFLOW_DIFERENTE', m => { m.fluxo.path = '.github/workflows/ci.yml'; }],
+  'jobs nulo': ['JOB_INVALIDO', m => { m.jobs = null; }],
+  'jobs vazio': ['JOB_INVALIDO', m => { m.jobs = {}; }],
   'workflow sem leitura': ['FONTE_WORKFLOW', m => { m.falha['workflows/monitor.yml?ref'] = 'HTTP 404'; }],
   'log sem leitura': ['FONTE_LOG', m => { m.falha['jobs/9001/logs'] = 'HTTP 410'; }],
   'log vazio': ['LOG_FORMATO', m => { m.logs[9001] = ''; }],
@@ -748,6 +759,13 @@ const semSaude = {
   'Pages com falha': ['PAGES_NAO_CONFIRMA', m => { m.deployStatus[0].state = 'failure'; }],
   'Pages publicado depois da leitura': ['PAGES_NAO_CONFIRMA', m => { m.deployStatus[0].created_at = '2026-12-23T11:50:00Z'; }],
   'main mudou durante a coleta': ['MAIN_MUDOU', m => { m.aoFinal = x => { x.main.commit.sha = VELHO; }; }],
+  'head mudou durante a coleta': ['HEAD_MUDOU', m => { m.aoFinal = x => { x.pr.head.sha = VELHO; }; }],
+  'main mudou depois da coleta': ['MAIN_MUDOU', m => { m.aoFinal = naUltima(x => { x.main.commit.sha = VELHO; }); }],
+  'head mudou depois da coleta': ['HEAD_MUDOU', m => { m.aoFinal = naUltima(x => { x.pr.head.sha = VELHO; }); }],
+  'reconferência sem leitura': ['FONTE_FIM', m => { m.aoFinal = naUltima(x => { x.falha['branches/main'] = 'HTTP 500'; }); }],
+  'reconferência malformada': ['FONTE_FIM', m => { m.aoFinal = naUltima(x => { x.main = null; }); }],
+  'main mudou e voltou durante a coleta': ['MAIN_MUDOU', m => { let n = 0; m.aoFinal = x => { x.main.commit.sha = ++n === 1 ? VELHO : MAIN; }; }],
+  'reconferência com SHA malformado': ['FONTE_FIM', m => { m.aoFinal = naUltima(x => { x.main.commit.sha = 'abc'; }); }],
   'PR sem leitura': ['FONTE_BASE', m => { m.falha['pulls/7'] = 'HTTP 403'; }]
 };
 for (const [nome, [codigo, estragar]] of Object.entries(semSaude)) test(`saúde em sombra indisponível · ${nome}`, async () => {
@@ -768,6 +786,17 @@ test('saúde em sombra não muda halts, decisão, flags nem certificado, e não 
   assert.deepEqual([boa.autoriza_release, boa.automacao_permitida], [false, false]);
   const f = mundoSaude(); run0({ event: 'pull_request' })(f); await avaliar(f); assert.ok(!f.chamadas.some(c => /9000|9001/.test(c)));
   const w = mundoSaude(); w.fluxo.sha = VELHO; await avaliar(w); assert.ok(!w.chamadas.some(c => /9001/.test(c)), 'log não lido com workflow diferente');
+});
+test('saúde em sombra: main e head são relidos por último, e a mudança tardia só afeta a saída em sombra', async () => {
+  const m = mundoSaude(), normal = await avaliar(m); assert.deepEqual(m.chamadas.slice(-2), [`${R}/pulls/7`, `${R}/branches/main`]);
+  assert.ok(m.chamadas.indexOf(`${R}/actions/jobs/9001/logs`) < m.chamadas.length - 2);
+  const t = mundoSaude(); t.aoFinal = naUltima(x => { x.pr.head.sha = VELHO; x.main.commit.sha = VELHO; }); const tardia = await avaliar(t);
+  assert.deepEqual(tardia.saude_sombra.motivos, ['HEAD_MUDOU', 'MAIN_MUDOU']);
+  assert.deepEqual({ ...tardia, saude_sombra: 0 }, { ...normal, saude_sombra: 0 });
+});
+test('saúde em sombra: log nulo é indisponível com motivo', async () => {
+  const api = apiDe(mundoSaude()), nulo = async c => c.includes('/9001/') ? null : api.texto(c);
+  assert.deepEqual((await avaliarPr(7, deps({ ...api, texto: nulo }))).saude_sombra, { efeito: 'NENHUM', estado: 'INDISPONIVEL', motivos: ['LOG_FORMATO'] });
 });
 test('saúde em sombra: o cliente só lê o job da tentativa e o workflow por SHA', async () => {
   const api = criarApi(async () => '{}');

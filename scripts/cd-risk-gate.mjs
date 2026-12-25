@@ -498,22 +498,25 @@ function lerSaude(texto, passo) {
   return { commit: s.commit_sha, hora };
 }
 async function saudeEmSombra(ev, api, agora) {
-  const motivos = new Set(), base = ev.main?.commit?.sha, run = ev.monitor;
+  const motivos = new Set(), base = ev.main?.commit?.sha, head = ev.pr?.head?.sha, run = ev.monitor;
   const tentar = async (codigo, f) => { try { return await f(); } catch (e) { motivos.add(e?.codigo ?? codigo); return null; } };
   const doMonitor = x => x?.head_sha === base && x.head_branch === 'main' && passou(x);
+  const igual = (m, h) => { if (m !== base) motivos.add('MAIN_MUDOU'); if (h !== head) motivos.add('HEAD_MUDOU'); };
   const ler = async () => {
-    if (!ev.pr || !base || !ev.fim) negar('FONTE_BASE');
-    if (ev.fim.main !== base) negar('MAIN_MUDOU');
+    if (!base || !head || !ev.fim) negar('FONTE_BASE');
+    igual(ev.fim.main, ev.fim.head);
+    if (motivos.size) return null;
     if (!Number.isInteger(run?.id) || !Number.isInteger(run.run_attempt) || run.path !== MONITOR || !['schedule', 'workflow_dispatch'].includes(run.event)
       || run.repository?.full_name !== REPO || run.head_repository?.full_name !== REPO || !doMonitor(run)) negar('RUN_INVALIDO');
     const [j, w] = await Promise.all([tentar('FONTE_JOB', () => api.json(`${R}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`)), tentar('FONTE_WORKFLOW', () => api.json(`${R}/contents/${MONITOR}?ref=${base}`))]);
-    if (w && (w.type !== 'file' || w.path !== MONITOR || w.sha !== MONITOR_BLOB)) motivos.add('WORKFLOW_DIFERENTE');
+    // Resposta vazia ou nula também reprova: só o objeto com os três valores exatos passa.
+    if (w?.type !== 'file' || w.path !== MONITOR || w.sha !== MONITOR_BLOB) motivos.add('WORKFLOW_DIFERENTE');
     const job = j?.jobs?.[0];
-    if (j && (j.total_count !== 1 || j.jobs?.length !== 1 || !Number.isInteger(job?.id) || job.run_id !== run.id || job.run_attempt !== run.run_attempt || job.name !== 'producao' || !doMonitor(job)
-      || job.steps?.length !== MONITOR_PASSOS.length || job.steps.some((p, i) => p.name !== MONITOR_PASSOS[i] || p.number !== i + 1 || !passou(p)))) motivos.add('JOB_INVALIDO');
+    if (j?.total_count !== 1 || j.jobs?.length !== 1 || !Number.isInteger(job?.id) || job.run_id !== run.id || job.run_attempt !== run.run_attempt || job.name !== 'producao' || !doMonitor(job)
+      || job.steps?.length !== MONITOR_PASSOS.length || job.steps.some((p, i) => p.name !== MONITOR_PASSOS[i] || p.number !== i + 1 || !passou(p))) motivos.add('JOB_INVALIDO');
     if (motivos.size) return null;
     const texto = await tentar('FONTE_LOG', () => api.texto(`${R}/actions/jobs/${job.id}/logs`));
-    return texto === null ? null : { ...lerSaude(texto, job.steps[1]), job: job.id };
+    return motivos.size ? null : { ...lerSaude(texto, job.steps[1]), job: job.id };
   };
   const lida = await tentar('LOG_FORMATO', ler);
   const live = ev.render?.find(d => d.status === 'live');
@@ -524,6 +527,11 @@ async function saudeEmSombra(ev, api, agora) {
     if (!ev.render) motivos.add('DEPLOY_SEM_FONTE'); else if (!apiNaBase(ev.render, base) || !antes(live.finishedAt)) motivos.add('DEPLOY_NAO_CONFIRMA');
     if (ev.publicacao?.sha !== base || ev.publicacao.estado !== 'success' || !antes(ev.publicacao.em)) motivos.add('PAGES_NAO_CONFIRMA');
   }
+  // Última leitura: a saúde só vale para a main e o head que ainda são os atuais depois de colhidas todas as fontes.
+  if (lida) await tentar('FONTE_FIM', async () => {
+    const [p, m] = await Promise.all([api.json(`${R}/pulls/${ev.pr.number}`), api.json(`${R}/branches/main`)]);
+    exigir(ehSha(p?.head?.sha) && ehSha(m?.commit?.sha), 0); igual(m.commit.sha, p.head.sha);
+  });
   if (!lida || motivos.size) return { efeito: 'NENHUM', estado: 'INDISPONIVEL', motivos: [...motivos].sort() };
   return { efeito: 'NENHUM', estado: 'COMPROVADA', motivos: [], commit_sha: lida.commit, observado_em: new Date(lida.hora).toISOString(), expira_em: new Date(lida.hora + MONITOR_MAX_MIN * 60_000).toISOString(),
     run_id: run.id, job_id: lida.job, deploy_id: live.id };
