@@ -2,9 +2,10 @@
 // Tudo é lançamento imutável com autor humano (userOnly no RBAC): corrigir é estornar
 // (comissão) ou fechar o dia de novo (caixa). Tenant e autor vêm só do req.auth.
 const express = require('express');
+const { rateLimit } = require('express-rate-limit');
 const { createAppError } = require('../errors');
 const { authorize, assertOwn, assertNaoProprioDinheiro, pode } = require('../auth/rbac');
-const { criarLimiteDeRota } = require('../middleware/limiteUso');
+const { criarStoreLimiteJanela } = require('../security/rateLimit');
 const { env, pagamentosEquipeLiberados } = require('../config/env');
 const clock = require('../config/clock');
 const { agoraNoFuso } = require('../engines/SlotEngine');
@@ -174,15 +175,67 @@ async function repetirOuGravar({ req, repo, tabela, key, igual, publicar, montar
   }
 }
 
-// Limite das rotas de tentativa: por pessoa, empresa e família, para que esgotar uma não trave as outras. Os POSTs
-// que gravam ficam de fora: reenviar a mesma tentativa resolve mesmo com a consulta limitada. Recusado, nada é
-// lido nem gravado, e o aparelho mantém a tentativa. HIPÓTESE a homologar antes do deploy: cada
-// ação da tela consulta todas as pendências (27 consultas num minuto intenso medido no gate), e 60 dá o dobro de
-// folga; cancelar é um pedido por toque, e 30 já excede o uso humano. PARCIAL: em memória, por instância; zera no restart.
-const limiteConsultaAjuste = criarLimiteDeRota({ max: 60, janelaSeg: 60 });
-const limiteConsultaFechamento = criarLimiteDeRota({ max: 60, janelaSeg: 60 });
-const limiteCancelamento = criarLimiteDeRota({ max: 30, janelaSeg: 60 });
-function limparLimitesCaixa() { for (const l of [limiteConsultaAjuste, limiteConsultaFechamento, limiteCancelamento]) l.limpar(); }
+// Limite das rotas de tentativa via express-rate-limit 8.7.6 (já instalado em backend/package.json;
+// mesmo padrão de HOPE-RATE-LIMIT-STANDARD-249) sobre o store deslizante em memória (sem Redis/dependência
+// nova): por pessoa, empresa e família, para que esgotar uma não trave as outras. Os POSTs que gravam ficam
+// de fora: reenviar a mesma tentativa resolve mesmo com a consulta limitada. Recusado, nada é lido nem
+// gravado, e o aparelho mantém a tentativa. HIPÓTESE a homologar antes do deploy: 60/min por consulta e
+// 30/min no cancelamento. PARCIAL: em memória, por instância; zera no restart.
+const JANELA_LIMITE_CAIXA_MS = 60_000;
+const agoraCaixaMs = () => clock.agora().getTime();
+
+function atorTentativaCaixa(auth) {
+  const { principal_type: tipo, empresa_id: empresa, user_id: usuario, credential_id: credencial } = auth || {};
+  const ator = tipo === 'user' ? usuario : tipo === 'integration' ? credencial : null;
+  if (typeof empresa !== 'string' || !empresa || typeof ator !== 'string' || !ator) return null;
+  return `${tipo}|${empresa}|${ator}`;
+}
+function exigirAtorTentativaCaixa(req, res, next) {
+  if (atorTentativaCaixa(req.auth)) return next();
+  return next(createAppError('UNAUTHENTICATED', 'Sessão inválida.', 401));
+}
+function chaveAtorTentativaCaixa(req) {
+  return atorTentativaCaixa(req.auth);
+}
+function recusarExcessoTentativaCaixa(req, res, next) {
+  return next(createAppError('API_RATE_LIMITED', 'Muitas requisições seguidas. Aguarde um instante e tente de novo.', 429));
+}
+
+const storeConsultaAjuste = criarStoreLimiteJanela({ max: 60, janelaMs: JANELA_LIMITE_CAIXA_MS, clock: agoraCaixaMs });
+const storeConsultaFechamento = criarStoreLimiteJanela({ max: 60, janelaMs: JANELA_LIMITE_CAIXA_MS, clock: agoraCaixaMs });
+const storeCancelamento = criarStoreLimiteJanela({ max: 30, janelaMs: JANELA_LIMITE_CAIXA_MS, clock: agoraCaixaMs });
+
+const limiteConsultaAjuste = rateLimit({
+  windowMs: JANELA_LIMITE_CAIXA_MS,
+  limit: 60,
+  keyGenerator: chaveAtorTentativaCaixa,
+  store: storeConsultaAjuste,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  passOnStoreError: false,
+  handler: recusarExcessoTentativaCaixa
+});
+const limiteConsultaFechamento = rateLimit({
+  windowMs: JANELA_LIMITE_CAIXA_MS,
+  limit: 60,
+  keyGenerator: chaveAtorTentativaCaixa,
+  store: storeConsultaFechamento,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  passOnStoreError: false,
+  handler: recusarExcessoTentativaCaixa
+});
+const limiteCancelamento = rateLimit({
+  windowMs: JANELA_LIMITE_CAIXA_MS,
+  limit: 30,
+  keyGenerator: chaveAtorTentativaCaixa,
+  store: storeCancelamento,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  passOnStoreError: false,
+  handler: recusarExcessoTentativaCaixa
+});
+function limparLimitesCaixa() { for (const s of [storeConsultaAjuste, storeConsultaFechamento, storeCancelamento]) s.resetAll(); }
 
 // Só leitura: diz se a tentativa da própria pessoa foi gravada. "Não gravado" vale para o instante da consulta.
 async function consultarTentativa(req, res, tabela, publicar) {
@@ -192,7 +245,7 @@ async function consultarTentativa(req, res, tabela, publicar) {
   res.set('Cache-Control', 'no-store').json({ ok: true, data: { gravado: Boolean(e), lancamento: e ? publicar(e) : null, hoje: hoje() } });
 }
 
-router.get('/caixa/ajustes/tentativa', limiteConsultaAjuste, authorize('caixa:movimentar'), async (req, res, next) => {
+router.get('/caixa/ajustes/tentativa', exigirAtorTentativaCaixa, limiteConsultaAjuste, authorize('caixa:movimentar'), async (req, res, next) => {
   try { await consultarTentativa(req, res, 'caixa_ajustes', ajustePublico); } catch (err) { next(err); }
 });
 
@@ -239,7 +292,7 @@ const exigirJustificativa = () => createAppError('JUSTIFICATIVA_OBRIGATORIA', `H
 
 const saidaFechamento = req => (pode(req.auth, 'painel:financeiro') ? fechamentoPublico : fechamentoCego);
 
-router.get('/caixa/fechamentos/tentativa', limiteConsultaFechamento, authorize('caixa:fechar'), async (req, res, next) => {
+router.get('/caixa/fechamentos/tentativa', exigirAtorTentativaCaixa, limiteConsultaFechamento, authorize('caixa:fechar'), async (req, res, next) => {
   try { await consultarTentativa(req, res, 'caixa_fechamentos', saidaFechamento(req)); } catch (err) { next(err); }
 });
 
@@ -266,7 +319,7 @@ async function canceladaPelaPessoa(repo, req, p) {
 // Pede ao banco o desfecho único da tentativa: EFETIVADA (já gravada; nada muda) ou CANCELADA (nenhum envio com
 // esta chave grava mais). Qualquer outra resposta é erro, e a tentativa continua pendente no aparelho. O pedido
 // volta na resposta para a tela conferir que o desfecho é dela. Sem esperado nem diferença (D-099).
-router.post('/caixa/fechamentos/tentativa/cancelar', limiteCancelamento, authorize('caixa:fechar'), async (req, res, next) => {
+router.post('/caixa/fechamentos/tentativa/cancelar', exigirAtorTentativaCaixa, limiteCancelamento, authorize('caixa:fechar'), async (req, res, next) => {
   try {
     const p = pedidoDeFechamento(req, { exigirData: true });
     const { empresa_id: empresaId, actor_id: atorId } = req.auth;

@@ -18,24 +18,56 @@ function criarLimitador({ maxChaves = MAX_CHAVES_PADRAO } = {}) {
       }
     }
   }
+  function avaliar(chave, max, janelaMs, agora = Date.now()) {
+    const atual = mapa.get(chave);
+    if (max <= 0) return { excedeu: true, totalHits: 1, restanteMs: Math.max(1, janelaMs) };
+    if (atual && atual.hits.length >= max) {
+      const decorrido = agora - atual.hits[atual.hits.length - max];
+      if (decorrido < janelaMs) {
+        return { excedeu: true, totalHits: max + 1, restanteMs: Math.max(1, janelaMs - decorrido) };
+      }
+    }
+    if (!atual && mapa.size >= maxChaves) {
+      compactar(agora);
+      if (mapa.size >= maxChaves) {
+        return { excedeu: true, totalHits: max + 1, restanteMs: Math.max(1, janelaMs) };
+      }
+    }
+    const hits = (atual?.hits || []).filter(t => agora - t < janelaMs);
+    hits.push(agora);
+    mapa.delete(chave); // reinsere no fim: ordem do Map = menos recente primeiro
+    mapa.set(chave, { hits, janelaMs, max });
+    const restanteMs = Math.max(1, janelaMs - (agora - hits[0]));
+    return { excedeu: false, totalHits: hits.length, restanteMs };
+  }
   return {
+    avaliar,
     // Tentativas recusadas não ocupam memória nem prolongam a janela.
     excedeu(chave, max, janelaMs, agora = Date.now()) {
-      const atual = mapa.get(chave);
-      if (max <= 0) return true;
-      if (atual && atual.hits.length >= max && agora - atual.hits[atual.hits.length - max] < janelaMs) return true;
-      if (!atual && mapa.size >= maxChaves) {
-        compactar(agora);
-        if (mapa.size >= maxChaves) return true;
-      }
-      const hits = (atual?.hits || []).filter(t => agora - t < janelaMs);
-      hits.push(agora);
-      mapa.delete(chave); // reinsere no fim: ordem do Map = menos recente primeiro
-      mapa.set(chave, { hits, janelaMs, max });
-      return false;
+      return avaliar(chave, max, janelaMs, agora).excedeu;
     },
+    apagar(chave) { mapa.delete(chave); },
     limpar() { mapa.clear(); },
     get tamanho() { return mapa.size; }
+  };
+}
+
+// Adaptador mínimo da interface Store do express-rate-limit v8 sobre o mesmo limitador
+// deslizante em memória (sem dependência nova, sem Redis; preserva teto de chaves e clock injetável).
+function criarStoreLimiteJanela({ max, janelaMs, clock = Date.now, maxChaves = MAX_CHAVES_PADRAO }) {
+  if (!(max > 0 && janelaMs > 0)) throw new Error('O teto da rota precisa ser positivo.');
+  const limitador = criarLimitador({ maxChaves });
+  return {
+    localKeys: true,
+    init() {},
+    increment(key) {
+      const { totalHits, restanteMs } = limitador.avaliar(key, max, janelaMs, clock());
+      return { totalHits, resetTime: new Date(Date.now() + restanteMs) };
+    },
+    decrement() {},
+    resetKey(key) { limitador.apagar(key); },
+    resetAll() { limitador.limpar(); },
+    get tamanho() { return limitador.tamanho; }
   };
 }
 
@@ -59,4 +91,4 @@ function chaveIp(ip) {
   return `${grupos.slice(0, 4).join(':')}::/64`;
 }
 
-module.exports = { criarLimitador, chaveIp, chaveIpPublico: chaveIp, expandirIpv6, MAX_CHAVES_PADRAO };
+module.exports = { criarLimitador, criarStoreLimiteJanela, chaveIp, chaveIpPublico: chaveIp, expandirIpv6, MAX_CHAVES_PADRAO };
