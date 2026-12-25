@@ -76,6 +76,7 @@ SQL dentro destes documentos é **DRAFT ONLY**: o schema real está em `supabase
 | [`planning/PERMISSOES_POR_PAPEL.md`](planning/PERMISSOES_POR_PAPEL.md) | Desenho original; implementado (D-032, migration 012) |
 | [`planning/REDESIGN_PONTA_A_PONTA.md`](planning/REDESIGN_PONTA_A_PONTA.md) | Planejamento do redesign; fases 1 e 2 entregues (D-022) |
 | [`planning/AUTH_PWA_IMPLEMENTACAO.md`](planning/AUTH_PWA_IMPLEMENTACAO.md) | D-056: login social, link e código atrás de flags; provedores e SMTP reais não validados |
+| [`planning/CAIXA_GUARDA_FECHAMENTO_DRAFT.md`](planning/CAIXA_GUARDA_FECHAMENTO_DRAFT.md) | **DRAFT ONLY** (23/12) · guarda que efetiva ou cancela uma tentativa de fechamento de caixa. Preparação autorizada na D-145; promoção pendente de decisão do Owner. |
 
 ## 6. Auditorias e Red Team datados (evidência; não sobrescrever)
 Cada um descreve o estado **na data do arquivo**. O estado de hoje vale em `PROJECT_STATE.md`.
