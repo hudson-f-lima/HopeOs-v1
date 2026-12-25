@@ -38,7 +38,7 @@ let flowStore;
 
 async function req(path, { actor } = {}) {
   const r = await fetch(base + path, {
-    headers: actor ? { authorization: `Bearer h.${actor}.s` } : {}
+    headers: actor ? { authorization: `Bearer h.${actor}.s`, 'x-unidade-id': actor === 'adminB' ? U_B1 : actor === 'adminA2' ? U_A2 : U_A1 } : {}
   });
   return { status: r.status, json: await r.json() };
 }
@@ -64,21 +64,31 @@ const mkLedger = ({ empresa_id, unidade_id, professional_id, source_type, tax_cl
 });
 
 before(async () => {
-  clock.setClock(() => new Date(NOW));
-  const idStore = createMemoryIdentityStore();
-  idStore.seedEmpresa(E_A, { nome: 'Salão A' });
-  idStore.seedEmpresa(E_B, { nome: 'Salão B' });
-  idStore.seedUser(users.adminA1, { email: 'admin.a1@test.local', empresa_id: E_A, unidade_id: U_A1, role: 'admin', is_owner: true });
-  idStore.seedUser(users.adminA2, { email: 'admin.a2@test.local', empresa_id: E_A, unidade_id: U_A2, role: 'admin', is_owner: true });
-  idStore.seedUser(users.adminB, { email: 'admin.b@test.local', empresa_id: E_B, unidade_id: U_B1, role: 'admin', is_owner: true });
-  idStore.seedUser(users.profA1, { email: 'prof.a1@test.local', empresa_id: E_A, unidade_id: U_A1, role: 'profissional', profissional_id: ANA });
-  idStore.seedUser(users.recepcaoA1, { email: 'rec.a1@test.local', empresa_id: E_A, unidade_id: U_A1, role: 'recepcao' });
-  setIdentityStore(idStore);
+  clock.definirRelogio(() => new Date(NOW));
+  const mProf = randomUUID();
+  const mRec = randomUUID();
+  setIdentityStore(createMemoryIdentityStore({
+    app_users: Object.values(users).map(id => ({ id, ativo: true })),
+    empresas: [{ id: E_A, nome: 'Salão A' }, { id: E_B, nome: 'Salão B' }],
+    unidades: [
+      { id: U_A1, empresa_id: E_A, nome: 'Unidade A1', ativo: true },
+      { id: U_A2, empresa_id: E_A, nome: 'Unidade A2', ativo: true },
+      { id: U_B1, empresa_id: E_B, nome: 'Unidade B1', ativo: true }
+    ],
+    empresa_memberships: [
+      { id: randomUUID(), empresa_id: E_A, user_id: users.adminA1, role: 'admin', status: 'ativo' },
+      { id: randomUUID(), empresa_id: E_A, user_id: users.adminA2, role: 'admin', status: 'ativo' },
+      { id: randomUUID(), empresa_id: E_B, user_id: users.adminB, role: 'admin', status: 'ativo' },
+      { id: mProf, empresa_id: E_A, user_id: users.profA1, role: 'profissional', profissional_id: ANA, status: 'ativo' },
+      { id: mRec, empresa_id: E_A, user_id: users.recepcaoA1, role: 'recepcao', status: 'ativo' }
+    ],
+    membership_units: [{ membership_id: mProf, unit_id: U_A1 }, { membership_id: mRec, unit_id: U_A1 }]
+  }));
   setAuthProvider({
-    async verifyToken(token) {
-      const tag = String(token || '').split('.')[1];
-      if (!users[tag]) throw Object.assign(new Error('invalid'), { statusCode: 401 });
-      return { sub: users[tag], email: `${tag}@test.local` };
+    async getUser(token) {
+      const id = users[String(token || '').split('.')[1]];
+      assert.ok(id);
+      return { id };
     }
   });
 
@@ -121,8 +131,8 @@ before(async () => {
       // B1 · Carla (outra empresa): não pode vazar para A1/A2
       mkLedger({ empresa_id: E_B, unidade_id: U_B1, professional_id: CARLA_B, source_type: 'comando_item', tax_classification: 'partner_quota', net_cents: 7700, created_at: '2026-09-02T14:00:00Z', key: 'com-carla-b1' })
     ]
-  });
-  configurarFluxoFinanceiro(flowStore);
+  }, () => NOW);
+  configurarFluxoFinanceiro(app, { store: flowStore, clock: () => NOW });
 
   server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -130,8 +140,12 @@ before(async () => {
 });
 
 after(async () => {
-  clock.resetClock();
   if (server) await new Promise(resolve => server.close(resolve));
+  delete app.locals.onda05;
+  delete app.locals.saasBusiness;
+  clock.definirRelogio(null);
+  setIdentityStore(null);
+  setAuthProvider(null);
 });
 
 test('N2-HTTP-01 prévia semanal (cruzando mês 2026-08-30..2026-09-05): 4500 movimento vs 6500 saldo, assinatura 1x e sem alterar lote/elegibilidade', async () => {
