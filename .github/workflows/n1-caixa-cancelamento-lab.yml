@@ -17,6 +17,8 @@ jobs:
     if: >-
       github.event_name == 'pull_request' &&
       github.event.pull_request.draft == true &&
+      github.base_ref == 'main' &&
+      github.event.pull_request.base.sha == '1443da53bc1a2c3dcad4c13e1a85cb8877dde268' &&
       github.head_ref == 'lab/n1-composicao-draft' &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
@@ -33,6 +35,11 @@ jobs:
           cache-dependency-path: backend/package-lock.json
       - name: Prova isolada N1 (PG17 + PostgREST descartáveis, sem credenciais)
         shell: bash
+        env:
+          PR_BASE_REF: ${{ github.base_ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_REF: ${{ github.head_ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -Eeuo pipefail
           root="$PWD"
@@ -44,13 +51,61 @@ jobs:
           cleanup() { rm -rf -- "$lab"; }
           trap cleanup EXIT
 
-          [[ ! -e "$root/.env" && ! -e "$root/backend/.env" ]]
-          bash "$root/supabase/tests/check_migrations.sh"
-          ! compgen -G "$root/supabase/migrations/04[789]_*" >/dev/null
+          EXPECTED_BASE='1443da53bc1a2c3dcad4c13e1a85cb8877dde268'
+          EXPECTED_238='5c5a581d658b358b8c2dffc00f5ef5146f53473d'
+          EXPECTED_236='e3bafacbaeb77bb5e55320b90d83fa607473419c'
+          EXPECTED_COMP_TREE='6365dd80acc425362aef8857fa048d3e15606f1f'
+          LAB_WF='.github/workflows/n1-caixa-cancelamento-lab.yml'
 
-          for sha in 417358a9292a81797fb14dd33ef64b3781f4288c 9251c38f93a4cbc98675ac3b156eab1cf2520cb4 b6cb10c09f57e1a07801ece26ae46860702dadf2; do
+          [[ "$PR_BASE_REF" == 'main' ]] || { echo "GUARD_FAIL: base_ref inesperado: $PR_BASE_REF" >&2; exit 1; }
+          [[ "$PR_HEAD_REF" == 'lab/n1-composicao-draft' ]] || { echo "GUARD_FAIL: head_ref inesperado: $PR_HEAD_REF" >&2; exit 1; }
+          [[ "$PR_BASE_SHA" == "$EXPECTED_BASE" ]] || { echo "GUARD_FAIL: base.sha divergente: $PR_BASE_SHA" >&2; exit 1; }
+          [[ "$PR_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "GUARD_FAIL: head.sha inválido: $PR_HEAD_SHA" >&2; exit 1; }
+
+          CHECKOUT_HEAD="$(git rev-parse HEAD)"
+          CHECKOUT_TREE="$(git rev-parse 'HEAD^{tree}')"
+          CHECKOUT_PARENTS="$(git rev-list --parents -n 1 HEAD)"
+          if [[ "$CHECKOUT_HEAD" != "$PR_HEAD_SHA" && "$CHECKOUT_PARENTS" != "$CHECKOUT_HEAD $PR_BASE_SHA $PR_HEAD_SHA" ]]; then
+            echo "GUARD_FAIL: checkout HEAD ($CHECKOUT_PARENTS) não casa com merge ($PR_BASE_SHA, $PR_HEAD_SHA)" >&2
+            exit 1
+          fi
+
+          for sha in "$EXPECTED_BASE" "$EXPECTED_238" "$EXPECTED_236" 417358a9292a81797fb14dd33ef64b3781f4288c 9251c38f93a4cbc98675ac3b156eab1cf2520cb4 b6cb10c09f57e1a07801ece26ae46860702dadf2; do
             git cat-file -e "${sha}^{commit}"
           done
+          git merge-base --is-ancestor "$EXPECTED_BASE" "$PR_HEAD_SHA"
+          git merge-base --is-ancestor "$EXPECTED_238" "$PR_HEAD_SHA"
+          git merge-base --is-ancestor "$EXPECTED_236" "$PR_HEAD_SHA"
+
+          tree_sem_workflow() {
+            local ref="$1"
+            local idx="$lab/verify.index"
+            rm -f "$idx"
+            GIT_INDEX_FILE="$idx" git read-tree "$ref"
+            GIT_INDEX_FILE="$idx" git update-index --force-remove "$LAB_WF"
+            local tree
+            tree="$(GIT_INDEX_FILE="$idx" git write-tree)"
+            rm -f "$idx"
+            printf '%s\n' "$tree"
+          }
+          HEAD_TREE_SEM_WF="$(tree_sem_workflow HEAD)"
+          PR_TREE_SEM_WF="$(tree_sem_workflow "$PR_HEAD_SHA")"
+          [[ "$HEAD_TREE_SEM_WF" == "$EXPECTED_COMP_TREE" ]] || { echo "GUARD_FAIL: tree efetiva HEAD sem workflow divergente: $HEAD_TREE_SEM_WF" >&2; exit 1; }
+          [[ "$PR_TREE_SEM_WF" == "$EXPECTED_COMP_TREE" ]] || { echo "GUARD_FAIL: tree efetiva PR head sem workflow divergente: $PR_TREE_SEM_WF" >&2; exit 1; }
+          DIFF_ONLY="$(git diff --name-only "$EXPECTED_COMP_TREE" HEAD)"
+          [[ "$DIFF_ONLY" == "$LAB_WF" ]] || { echo "GUARD_FAIL: delta além do workflow temporário: $DIFF_ONLY" >&2; exit 1; }
+
+          echo "LAB_VERIFIED base=$PR_BASE_SHA head=$PR_HEAD_SHA checkout=$CHECKOUT_HEAD checkout_tree=$CHECKOUT_TREE comp_tree=$HEAD_TREE_SEM_WF"
+
+          if [[ -e "$root/.env" || -e "$root/backend/.env" ]]; then
+            echo "GUARD_FAIL: arquivo .env presente no workspace" >&2
+            exit 1
+          fi
+          bash "$root/supabase/tests/check_migrations.sh"
+          if compgen -G "$root/supabase/migrations/04[789]_*" >/dev/null; then
+            echo "GUARD_FAIL: migrations reservadas 047-049 detectadas" >&2
+            exit 1
+          fi
           echo "7d08e796136784d17c591145f0089c6f7399d1954d5b5458abd1fc600e0832cb  docs/planning/CAIXA_GUARDA_FECHAMENTO_DRAFT.md" | sha256sum -c -
 
           npm --prefix backend ci --no-audit --no-fund
