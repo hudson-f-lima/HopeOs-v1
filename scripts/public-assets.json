@@ -75,6 +75,8 @@
     "js/ui/painelResumo.js",
     "js/ui/painelRitmo.js",
     "js/ui/painelSaude.js",
+    "js/ui/painelCapacidadeHistoricaModel.js",
+    "js/ui/painelCapacidadeHistorica.js",
     "js/ui/painelSobDemanda.js",
     "js/ui/permissoes.js",
     "js/ui/planos.js",
@@ -90,7 +92,9 @@
     "css/s02-polimento.css",
     "css/metas-ganhos.css",
     "css/pagar-equipe.css",
-    "css/theme-switch.css"
+    "css/theme-switch.css",
+    "fonts/InterVariable.woff2",
+    "fonts/INTER-LICENSE.txt"
   ],
   "client": [
     "agendar.html",

@@ -97,7 +97,11 @@ app.get('/', (req, res) => {
 });
 
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, app: 'HOPE OS V1 API', time: new Date().toISOString() });
+  // Revisão servida pelo Render; sem SHA completo não há prova da publicação.
+  const sha = process.env.RENDER_GIT_COMMIT;
+  const commit_sha = typeof sha === 'string' && sha.length === 40 && /^[a-f0-9]{40}$/i.test(sha)
+    ? sha.toLowerCase() : null;
+  res.json({ ok: true, app: 'HOPE OS V1 API', time: new Date().toISOString(), commit_sha });
 });
 
 // Saúde do banco (D-059): para o monitor externo perceber queda do Supabase. Público e sem dados.
