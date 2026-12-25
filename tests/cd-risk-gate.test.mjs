@@ -72,6 +72,8 @@ function apiDe(m) {
     if (p === 'deployments/5/statuses') return m.deployStatus;
     if (p === 'actions/workflows/monitor.yml/runs') return m.monitor;
     if (p === 'contents/scripts/cd-risk-gate.mjs') return m.gate;
+    if (p === 'contents/.github/workflows/monitor.yml') return m.fluxo;
+    if (p === 'actions/runs/9000/attempts/1/jobs') return structuredClone(m.jobs);
     const job = /^actions\/jobs\/(\d+)\/logs$/.exec(p); if (job) return m.logs[job[1]] ?? '';
     const outro = /^pulls\/(\d+)$/.exec(p); if (outro && m.outros[outro[1]]) return m.outros[outro[1]];
     throw new Error('HTTP 404');
@@ -653,4 +655,122 @@ for (const [nome, [falta, estragar]] of Object.entries(faltas)) test(`UI_CONSULT
   const { r } = await nova(consulta(), estragar);
   assert.equal(r.candidata.classe, 'UI_CONSULTA_EXISTENTE');
   assert.ok(r.candidata.evidencias_ausentes.includes(falta), String(r.candidata.evidencias_ausentes)); assert.equal(r.candidata.homologada, false);
+});
+
+// ---------- HOPE-LEAN-CD-SOURCES-01: saúde do monitor em sombra. Formato copiado do run 51814699351 (job 160187585811); SHA e horários trocados. ----------
+const CURL = 'curl --fail --silent --show-error --retry 4 --retry-delay 15 --retry-all-errors --max-time 60 \\', SAUDE_URL = '  https://hopeos-v1.onrender.com/api/health';
+const cor = t => `\u001b[36;1m${t}\u001b[0m`;
+const corpoSaude = (extra = {}) => JSON.stringify({ ok: true, app: 'HOPE OS V1 API', time: '2026-12-23T11:40:06.874Z', commit_sha: MAIN, ...extra });
+const logMonitor = (saida = [corpoSaude()], hora = '11:40:06.8882312') => '\uFEFF' + [
+  ['11:40:06.2447636', "Current runner version: '2.338.2'"], ['11:40:06.2792706', 'Complete job name: producao'],
+  ['11:40:06.3474485', `##[group]Run ${CURL}`], ['11:40:06.3475537', cor(CURL)], ['11:40:06.3476301', cor(SAUDE_URL)], ['11:40:06.7777000', 'shell: /usr/bin/bash -e {0}'], ['11:40:06.7777798', '##[endgroup]'],
+  ...saida.map(l => [hora, l]),
+  ['11:40:06.8966325', "##[group]Run status=$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 60 \\"], ['11:40:06.8999105', '##[endgroup]'], ['11:40:07.4977367', 'status do login com credencial inválida: 401'],
+  ['11:40:07.5017512', '##[group]Run curl --fail --silent --show-error --output /dev/null --max-time 60 https://hudson-f-lima.github.io/HopeOs-v1/'], ['11:40:07.5048241', '##[endgroup]'], ['11:40:07.7956923', 'Cleaning up orphan processes']
+].map(([h, l]) => `2026-12-23T${h}Z ${l}`).join('\n') + '\n';
+const PASSOS = ['Set up job', 'API responde (tolera o serviço acordando)', 'Login alcança o Supabase (401 = no ar; 503 = banco pausado ou fora)', 'PWA publicada', 'Complete job'];
+function mundoSaude() {
+  const m = mundo();
+  m.render = [{ id: 'dep-2', status: 'live', createdAt: '2026-12-23T10:00:00Z', finishedAt: '2026-12-23T10:01:00Z', commit: { id: MAIN } }, { id: 'dep-1', status: 'deactivated', createdAt: '2026-12-22T10:00:00Z', finishedAt: '2026-12-22T10:01:00Z', commit: { id: VELHO } }];
+  Object.assign(m.monitor.workflow_runs[0], { id: 9000, name: 'Monitor de produção', path: '.github/workflows/monitor.yml', run_attempt: 1, repository: { full_name: REPO }, head_repository: { full_name: REPO } });
+  m.jobs = { total_count: 1, jobs: [{ id: 9001, run_id: 9000, run_attempt: 1, name: 'producao', workflow_name: 'Monitor de produção', head_sha: MAIN, head_branch: 'main', status: 'completed', conclusion: 'success',
+    steps: PASSOS.map((name, i) => ({ name, number: i + 1, status: 'completed', conclusion: 'success', started_at: '2026-12-23T11:40:06Z', completed_at: `2026-12-23T11:40:0${i < 2 ? 6 : 7}Z` })) }] };
+  m.fluxo = { type: 'file', path: '.github/workflows/monitor.yml', sha: '24ab37adb0f45cc7310d79867280dcc3e6381044' };
+  m.logs[9001] = logMonitor();
+  return m;
+}
+test('saúde em sombra: monitor, deploy, Pages e SHA coerentes comprovam o commit servido', async () => {
+  const m = mundoSaude(), r = await avaliar(m);
+  assert.deepEqual(r.saude_sombra, { efeito: 'NENHUM', estado: 'COMPROVADA', motivos: [], commit_sha: MAIN, observado_em: '2026-12-23T11:40:06.874Z', expira_em: '2026-12-23T12:40:06.874Z', run_id: 9000, job_id: 9001, deploy_id: 'dep-2' });
+  assert.ok(m.chamadas.includes(`${R}/contents/.github/workflows/monitor.yml?ref=${MAIN}`), 'workflow lido no SHA da main');
+});
+const run0 = extra => m => Object.assign(m.monitor.workflow_runs[0], extra), job0 = extra => m => Object.assign(m.jobs.jobs[0], extra);
+const diz = (...saida) => m => { m.logs[9001] = logMonitor(saida); };
+const semSaude = {
+  'sem execução do monitor': ['RUN_INVALIDO', m => { m.monitor.workflow_runs = []; }],
+  'run sem id': ['RUN_INVALIDO', run0({ id: undefined })],
+  'run de outro workflow': ['RUN_INVALIDO', run0({ path: '.github/workflows/ci.yml' })],
+  'run disparado por PR': ['RUN_INVALIDO', run0({ event: 'pull_request' })],
+  'run de outra branch': ['RUN_INVALIDO', run0({ head_branch: 'x' })],
+  'run de outro SHA': ['RUN_INVALIDO', run0({ head_sha: VELHO })],
+  'run de fork': ['RUN_INVALIDO', run0({ head_repository: { full_name: 'outro/HopeOs-v1' } })],
+  'run de outro repositório': ['RUN_INVALIDO', run0({ repository: { full_name: 'outro/HopeOs-v1' } })],
+  'run em andamento': ['RUN_INVALIDO', run0({ status: 'in_progress', conclusion: null })],
+  'run vermelho': ['RUN_INVALIDO', run0({ conclusion: 'failure' })],
+  'job de outro run': ['JOB_INVALIDO', job0({ run_id: 1 })],
+  'job de outra tentativa': ['JOB_INVALIDO', job0({ run_attempt: 2 })],
+  'job de outro SHA': ['JOB_INVALIDO', job0({ head_sha: VELHO })],
+  'job com outro nome': ['JOB_INVALIDO', job0({ name: 'outro' })],
+  'dois jobs': ['JOB_INVALIDO', m => { m.jobs.jobs.push({ ...m.jobs.jobs[0], id: 9002 }); m.jobs.total_count = 2; }],
+  'lista de jobs cortada': ['JOB_INVALIDO', m => { m.jobs.total_count = 2; }],
+  'dois jobs com total de um': ['JOB_INVALIDO', m => { m.jobs.jobs.push({ ...m.jobs.jobs[0], id: 9002 }); }],
+  'etapa faltando no fim': ['JOB_INVALIDO', m => { m.jobs.jobs[0].steps.pop(); }],
+  'etapa a mais no fim': ['JOB_INVALIDO', m => { m.jobs.jobs[0].steps.push({ ...m.jobs.jobs[0].steps[0], number: 6 }); }],
+  'etapa com outro nome': ['JOB_INVALIDO', m => { m.jobs.jobs[0].steps[1].name = 'Outra'; }],
+  'etapa fora de ordem': ['JOB_INVALIDO', m => { m.jobs.jobs[0].steps[1].number = 3; }],
+  'etapa da API pulada': ['JOB_INVALIDO', m => { m.jobs.jobs[0].steps[1].conclusion = 'skipped'; }],
+  'etapa a mais': ['JOB_INVALIDO', m => { m.jobs.jobs[0].steps.splice(1, 0, { ...m.jobs.jobs[0].steps[0], name: 'Outra' }); }],
+  'jobs sem permissão': ['FONTE_JOB', m => { m.falha['/attempts/'] = 'HTTP 403'; }],
+  'workflow alterado na main': ['WORKFLOW_DIFERENTE', m => { m.fluxo.sha = VELHO; }],
+  'workflow sem leitura': ['FONTE_WORKFLOW', m => { m.falha['workflows/monitor.yml?ref'] = 'HTTP 404'; }],
+  'log sem leitura': ['FONTE_LOG', m => { m.falha['jobs/9001/logs'] = 'HTTP 410'; }],
+  'log vazio': ['LOG_FORMATO', m => { m.logs[9001] = ''; }],
+  'linha sem horário': ['LOG_FORMATO', m => { m.logs[9001] += 'solta\n'; }],
+  'endereço consultado é outro': ['LOG_FORMATO', m => { m.logs[9001] = m.logs[9001].replace('onrender.com/api/health', 'onrender.app/api/health'); }],
+  'etapa da API duas vezes': ['LOG_FORMATO', m => { m.logs[9001] += logMonitor().slice(1); }],
+  'aviso junto da resposta': ['LOG_FORMATO', diz('curl: (22) The requested URL returned error: 503', corpoSaude())],
+  'sem resposta da API': ['SAUDE_AUSENTE', diz()],
+  'resposta em dobro': ['SAUDE_DUPLICADA', diz(corpoSaude(), corpoSaude())],
+  'segunda resposta em outra etapa': ['SAUDE_DUPLICADA', m => { m.logs[9001] += `2026-12-23T11:40:07.9Z ${corpoSaude()}\n`; }],
+  'JSON quebrado': ['SAUDE_MALFORMADA', diz('{"ok":true,"app":')],
+  'JSON nulo': ['SAUDE_MALFORMADA', diz('null')],
+  'chave repetida': ['SAUDE_MALFORMADA', diz(corpoSaude().replace('{', '{"ok":false,'))],
+  'campo a mais': ['SAUDE_MALFORMADA', diz(corpoSaude({ x: 1 }))],
+  'ok falso': ['SAUDE_MALFORMADA', diz(corpoSaude({ ok: false }))],
+  'ok em texto': ['SAUDE_MALFORMADA', diz(corpoSaude({ ok: 'true' }))],
+  'outro app': ['SAUDE_MALFORMADA', diz(corpoSaude({ app: 'OUTRO' }))],
+  'API sem SHA': ['SAUDE_SEM_SHA', diz(corpoSaude({ commit_sha: null }))],
+  'SHA abreviado': ['SAUDE_SEM_SHA', diz(corpoSaude({ commit_sha: MAIN.slice(0, 7) }))],
+  'API serve outro commit': ['SAUDE_DE_OUTRO_SHA', diz(corpoSaude({ commit_sha: VELHO }))],
+  'horário inválido': ['SAUDE_MALFORMADA', diz(corpoSaude({ time: '23/12/2026 11:40' }))],
+  'horário sem milissegundos': ['SAUDE_MALFORMADA', diz(corpoSaude({ time: '2026-12-23T11:40:06Z' }))],
+  'horário da API adiantado do log': ['HORARIO_INCOERENTE', diz(corpoSaude({ time: '2026-12-23T11:41:00.000Z' }))],
+  'horário da API antigo (resposta em cache)': ['HORARIO_INCOERENTE', diz(corpoSaude({ time: '2026-12-23T11:30:00.000Z' }))],
+  'resposta antes de a etapa começar': ['HORARIO_INCOERENTE', m => { m.jobs.jobs[0].steps[1].started_at = '2026-12-23T11:40:07Z'; m.jobs.jobs[0].steps[1].completed_at = '2026-12-23T11:40:08Z'; }],
+  'resposta fora da janela da etapa': ['HORARIO_INCOERENTE', m => { m.logs[9001] = logMonitor([corpoSaude()], '11:40:20.0000000'); }],
+  'sem fonte do Render': ['DEPLOY_SEM_FONTE', m => { delete m.render; }],
+  'Render serve outro commit': ['DEPLOY_NAO_CONFIRMA', m => { m.render[0].commit.id = VELHO; }],
+  'deploy novo em andamento': ['DEPLOY_NAO_CONFIRMA', m => { m.render.unshift({ id: 'dep-3', status: 'build_in_progress', createdAt: '2026-12-23T11:59:00Z', commit: { id: MAIN } }); }],
+  'dois deploys live': ['DEPLOY_NAO_CONFIRMA', m => { m.render[1].status = 'live'; }],
+  'deploy sem horário de término': ['DEPLOY_NAO_CONFIRMA', m => { delete m.render[0].finishedAt; }],
+  'deploy terminou depois da leitura': ['DEPLOY_NAO_CONFIRMA', m => { m.render[0].finishedAt = '2026-12-23T11:50:00Z'; }],
+  'Pages em outro SHA': ['PAGES_NAO_CONFIRMA', m => { m.deployments[0].sha = VELHO; }],
+  'Pages com falha': ['PAGES_NAO_CONFIRMA', m => { m.deployStatus[0].state = 'failure'; }],
+  'Pages publicado depois da leitura': ['PAGES_NAO_CONFIRMA', m => { m.deployStatus[0].created_at = '2026-12-23T11:50:00Z'; }],
+  'main mudou durante a coleta': ['MAIN_MUDOU', m => { m.aoFinal = x => { x.main.commit.sha = VELHO; }; }],
+  'PR sem leitura': ['FONTE_BASE', m => { m.falha['pulls/7'] = 'HTTP 403'; }]
+};
+for (const [nome, [codigo, estragar]] of Object.entries(semSaude)) test(`saúde em sombra indisponível · ${nome}`, async () => {
+  const m = mundoSaude(); estragar(m); const s = (await avaliar(m)).saude_sombra;
+  assert.deepEqual(s, { efeito: 'NENHUM', estado: 'INDISPONIVEL', motivos: s.motivos }); assert.ok(s.motivos.includes(codigo), `esperado ${codigo}, veio ${s.motivos}`);
+});
+test('saúde em sombra: vale 60 minutos a partir da leitura da API, não do run', async () => {
+  const em = async hora => (await avaliarPr(7, deps(apiDe(mundoSaude()), { agora: new Date(hora) }))).saude_sombra;
+  assert.equal((await em('2026-12-23T12:40:06.874Z')).estado, 'COMPROVADA');
+  assert.deepEqual((await em('2026-12-23T12:40:06.875Z')).motivos, ['SAUDE_VENCIDA']);
+  assert.deepEqual((await em('2026-12-23T11:40:06.800Z')).motivos, ['SAUDE_FUTURA']);
+});
+test('saúde em sombra não muda halts, decisão, flags nem certificado, e não lê log de run recusado', async () => {
+  const semCampo = ({ saude_sombra, ...resto }) => resto, cli = async m => avaliarPr(7, { api: apiDe(m), agora: AGORA });
+  const boa = await cli(mundoSaude()), m = mundoSaude(); diz('x')(m); const ruim = await cli(m);
+  assert.deepEqual([boa.saude_sombra.estado, ruim.saude_sombra.estado], ['COMPROVADA', 'INDISPONIVEL']);
+  assert.deepEqual(semCampo(boa), semCampo(ruim)); assert.deepEqual(codigos(boa), ['MONITOR_SEM_SHA_DE_PRODUCAO']); assert.equal(boa.decisao, 'HALT');
+  assert.deepEqual([boa.autoriza_release, boa.automacao_permitida], [false, false]);
+  const f = mundoSaude(); run0({ event: 'pull_request' })(f); await avaliar(f); assert.ok(!f.chamadas.some(c => /9000|9001/.test(c)));
+  const w = mundoSaude(); w.fluxo.sha = VELHO; await avaliar(w); assert.ok(!w.chamadas.some(c => /9001/.test(c)), 'log não lido com workflow diferente');
+});
+test('saúde em sombra: o cliente só lê o job da tentativa e o workflow por SHA', async () => {
+  const api = criarApi(async () => '{}');
+  for (const c of ['actions/runs/9000/attempts/1/jobs?per_page=100', `contents/.github/workflows/monitor.yml?ref=${MAIN}`]) await api.json(`${R}/${c}`);
+  for (const c of ['actions/runs/9000/rerun', 'actions/runs/9000', 'contents/.github/workflows/monitor.yml?ref=main', `contents/.github/workflows/ci.yml?ref=${MAIN}`]) await assert.rejects(api.json(`${R}/${c}`), /caminho recusado/);
 });

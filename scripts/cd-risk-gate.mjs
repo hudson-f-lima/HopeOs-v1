@@ -19,7 +19,8 @@ const CAMINHOS = [/^branches\/main$/, /^branches\/main\/protection$/, /^pulls\/\
   /^pulls\?[\w=&]+$/, /^git\/commits\/[0-9a-f]{40}$/, /^compare\/[0-9a-f]{40}\.\.\.[0-9a-f]{40}$/, /^commits\/[0-9a-f]{40}\/check-runs\?[\w=&]+$/,
   /^actions\/jobs\/\d+\/logs$/, /^actions\/workflows\/monitor\.yml\/runs\?[\w=&]+$/, /^code-scanning\/alerts\?[\w=&/]+$/,
   /^deployments\?[\w=&-]+$/, /^deployments\/\d+\/statuses\?[\w=&]+$/, /^contents\/scripts\/cd-risk-gate\.mjs\?ref=main$/,
-  /^contents\/backend\/src\/routes\/index\.js\?ref=[0-9a-f]{40}$/];
+  /^contents\/backend\/src\/routes\/index\.js\?ref=[0-9a-f]{40}$/,
+  /^actions\/runs\/\d+\/attempts\/\d+\/jobs\?per_page=100$/, /^contents\/\.github\/workflows\/monitor\.yml\?ref=[0-9a-f]{40}$/];
 const gh = args => new Promise((ok, erro) => execFile('gh', args, { maxBuffer: 64 * 1024 * 1024, timeout: 60_000 },
   (e, stdout, stderr) => e ? erro(new Error(/HTTP \d{3}/.exec(stderr)?.[0] ?? 'sem resposta')) : ok(stdout)));
 export function criarApi(rodar = gh) {
@@ -468,6 +469,65 @@ function apiNaBase(deploys, base) {
   const [ultimo] = [...(deploys ?? [])].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
   return ultimo?.status === 'live' && ultimo.commit.id === base && deploys.filter(d => d.status === 'live').length === 1;
 }
+
+// ---------- Saúde do monitor em SOMBRA ----------
+// Lê o commit que a API informou ao monitor da main. Só informa: não entra em ev, halts, decisão nem certificado, e MONITOR_SEM_SHA_DE_PRODUCAO continua fixo.
+// O log só é lido depois de run, job, etapas e workflow conferidos pela API do GitHub. Formato diferente do esperado é INDISPONIVEL.
+const MONITOR = '.github/workflows/monitor.yml', MONITOR_BLOB = '24ab37adb0f45cc7310d79867280dcc3e6381044';
+const MONITOR_PASSOS = ['Set up job', 'API responde (tolera o serviço acordando)', 'Login alcança o Supabase (401 = no ar; 503 = banco pausado ou fora)', 'PWA publicada', 'Complete job'];
+const CURL_SAUDE = 'curl --fail --silent --show-error --retry 4 --retry-delay 15 --retry-all-errors --max-time 60 \\';
+const ETAPA_SAUDE = [`##[group]Run ${CURL_SAUDE}`, `\u001b[36;1m${CURL_SAUDE}\u001b[0m`, '\u001b[36;1m  https://hopeos-v1.onrender.com/api/health\u001b[0m', 'shell: /usr/bin/bash -e {0}', '##[endgroup]'];
+const negar = codigo => { throw Object.assign(new Error(codigo), { codigo }); };
+function lerSaude(texto, passo) {
+  const ls = texto.replace(/^\uFEFF/, '').split(/\r?\n/).filter(Boolean).map(l => /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z) (.*)$/.exec(l) ?? negar('LOG_FORMATO'));
+  const grupos = ls.flatMap((l, i) => l[2].startsWith('##[group]Run ') ? [i] : []), [ini, fim] = grupos;
+  if (grupos.length !== 3 || ETAPA_SAUDE.some((t, i) => ls[ini + i][2] !== t)) negar('LOG_FORMATO');
+  const saida = ls.slice(ini + ETAPA_SAUDE.length, fim);
+  if (!saida.length) negar('SAUDE_AUSENTE');
+  if (ls.filter(l => l[2].includes('"commit_sha"')).length > 1) negar('SAUDE_DUPLICADA');
+  if (saida.length !== 1) negar('LOG_FORMATO');
+  const [, impresso, bruto] = saida[0];
+  let s; try { s = JSON.parse(bruto); } catch { negar('SAUDE_MALFORMADA'); }
+  // Reescrever e comparar recusa chave repetida, campo a mais e ordem diferente.
+  if (s?.ok !== true || s.app !== 'HOPE OS V1 API' || bruto !== JSON.stringify({ ok: s.ok, app: s.app, time: s.time, commit_sha: s.commit_sha })) negar('SAUDE_MALFORMADA');
+  const hora = Date.parse(s.time), linha = Date.parse(impresso);
+  if (Number.isNaN(hora) || new Date(hora).toISOString() !== s.time) negar('SAUDE_MALFORMADA');
+  if (!ehSha(s.commit_sha)) negar('SAUDE_SEM_SHA');
+  // As etapas vêm em segundos inteiros. A API responde no máximo 60 s (--max-time) antes de a linha sair; 5 s de folga entre relógios.
+  if (!(linha >= Date.parse(passo.started_at) && linha < Date.parse(passo.completed_at) + 1000 && hora <= linha + 5000 && hora >= linha - 60_000)) negar('HORARIO_INCOERENTE');
+  return { commit: s.commit_sha, hora };
+}
+async function saudeEmSombra(ev, api, agora) {
+  const motivos = new Set(), base = ev.main?.commit?.sha, run = ev.monitor;
+  const tentar = async (codigo, f) => { try { return await f(); } catch (e) { motivos.add(e?.codigo ?? codigo); return null; } };
+  const doMonitor = x => x?.head_sha === base && x.head_branch === 'main' && passou(x);
+  const ler = async () => {
+    if (!ev.pr || !base || !ev.fim) negar('FONTE_BASE');
+    if (ev.fim.main !== base) negar('MAIN_MUDOU');
+    if (!Number.isInteger(run?.id) || !Number.isInteger(run.run_attempt) || run.path !== MONITOR || !['schedule', 'workflow_dispatch'].includes(run.event)
+      || run.repository?.full_name !== REPO || run.head_repository?.full_name !== REPO || !doMonitor(run)) negar('RUN_INVALIDO');
+    const [j, w] = await Promise.all([tentar('FONTE_JOB', () => api.json(`${R}/actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`)), tentar('FONTE_WORKFLOW', () => api.json(`${R}/contents/${MONITOR}?ref=${base}`))]);
+    if (w && (w.type !== 'file' || w.path !== MONITOR || w.sha !== MONITOR_BLOB)) motivos.add('WORKFLOW_DIFERENTE');
+    const job = j?.jobs?.[0];
+    if (j && (j.total_count !== 1 || j.jobs?.length !== 1 || !Number.isInteger(job?.id) || job.run_id !== run.id || job.run_attempt !== run.run_attempt || job.name !== 'producao' || !doMonitor(job)
+      || job.steps?.length !== MONITOR_PASSOS.length || job.steps.some((p, i) => p.name !== MONITOR_PASSOS[i] || p.number !== i + 1 || !passou(p)))) motivos.add('JOB_INVALIDO');
+    if (motivos.size) return null;
+    const texto = await tentar('FONTE_LOG', () => api.texto(`${R}/actions/jobs/${job.id}/logs`));
+    return texto === null ? null : { ...lerSaude(texto, job.steps[1]), job: job.id };
+  };
+  const lida = await tentar('LOG_FORMATO', ler);
+  const live = ev.render?.find(d => d.status === 'live');
+  if (lida) {
+    const idade = agora - lida.hora, antes = quando => Date.parse(quando) <= lida.hora;
+    if (lida.commit !== base) motivos.add('SAUDE_DE_OUTRO_SHA');
+    if (!(idade >= 0)) motivos.add('SAUDE_FUTURA'); else if (idade > MONITOR_MAX_MIN * 60_000) motivos.add('SAUDE_VENCIDA');
+    if (!ev.render) motivos.add('DEPLOY_SEM_FONTE'); else if (!apiNaBase(ev.render, base) || !antes(live.finishedAt)) motivos.add('DEPLOY_NAO_CONFIRMA');
+    if (ev.publicacao?.sha !== base || ev.publicacao.estado !== 'success' || !antes(ev.publicacao.em)) motivos.add('PAGES_NAO_CONFIRMA');
+  }
+  if (!lida || motivos.size) return { efeito: 'NENHUM', estado: 'INDISPONIVEL', motivos: [...motivos].sort() };
+  return { efeito: 'NENHUM', estado: 'COMPROVADA', motivos: [], commit_sha: lida.commit, observado_em: new Date(lida.hora).toISOString(), expira_em: new Date(lida.hora + MONITOR_MAX_MIN * 60_000).toISOString(),
+    run_id: run.id, job_id: lida.job, deploy_id: live.id };
+}
 const SEM_GATE = /^(CHECK_|CI_DE_OUTRO_SHA|MERGE_NAO_TESTADO|MERGE_DIVERGENTE|BASE_DIVERGENTE|BRANCH_ATRASADA|E2E_PARCIAL)/, SEM_ALVO = /^(BASE_NAO_VERDE|CD_|MONITOR_)/;
 const INSTAVEL = /^(MUDOU_DURANTE_COLETA|ARQUIVOS_INCOMPLETOS|CONVERSA_ABERTA|REVISAO_REPROVA|CERTIFICADO_VENCIDO)$/;
 /** O que falta para a classe. O ensaio de volta não tem fonte legível, então consta sempre. */
@@ -591,6 +651,7 @@ export async function avaliarPr(numero, { api = criarApi(), agora = new Date(), 
     automacao_permitida: false, bloqueios_automacao: BLOQUEIOS_AUTOMACAO,
     candidata: candidata && { ...candidata, evidencias_ausentes: ausentes(ev, halts, independente) },
     alertas: ev.alertas && ev.alertasMain ? { novos: novosAlertas(ev).length, legados: ev.alertas.length - novosAlertas(ev).length } : null,
+    saude_sombra: await saudeEmSombra(ev, api, agora),
     halts, notas, provas_exigidas: [...new Set(dominios.flatMap(d => PROVAS[d] ?? []))],
     certificado: {
       head_sha: pr?.head?.sha ?? null, base_sha: main?.commit?.sha ?? null, merge_sha: merge?.sha ?? null, merge_tree: merge?.tree?.sha ?? null,
