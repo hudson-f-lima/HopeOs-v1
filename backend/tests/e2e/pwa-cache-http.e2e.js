@@ -22,7 +22,7 @@ const DIST = path.join(RAIZ, 'dist/legacy');
 const API = 'http://127.0.0.1:3399';
 const PREFIXO = '/HopeOs-v1/';
 const APP = `http://127.0.0.1:5603${PREFIXO}index.html?apiBase=${API}/api`;
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
 const VIGIADOS = ['index.html', 'js/app.js', 'js/ui/agendaCard.js', 'css/app.css'];
 const falhas = [];
 const confere = (rotulo, ok, detalhe = '') => { console.log(`${ok ? 'OK ' : 'FALHOU'} ${rotulo}${detalhe ? ' | ' + detalhe : ''}`); if (!ok) falhas.push(rotulo); };
