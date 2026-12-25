@@ -1,0 +1,57 @@
+name: N1 Caixa cancelamento lab (temporary, DRAFT ONLY)
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+    paths:
+      - .github/workflows/n1-caixa-cancelamento-lab.yml
+      - scripts/prova-caixa-cancelamento.mjs
+      - docs/planning/CAIXA_GUARDA_FECHAMENTO_DRAFT.md
+
+permissions:
+  contents: read
+
+jobs:
+  n1-caixa-cancelamento-lab:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.draft == true &&
+      github.head_ref == 'lab/n1-composicao-draft' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Prova isolada N1 (PG17 + PostgREST descartáveis, sem credenciais)
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          root="$PWD"
+          lab="$(mktemp -d "$RUNNER_TEMP/hope-n1-lab.XXXXXX")"
+          [[ "$lab" == "$RUNNER_TEMP"/hope-n1-lab.* ]]
+          chmod 700 "$lab"
+          umask 077
+          mkdir -p "$lab/home" "$lab/tmp"
+          cleanup() { rm -rf -- "$lab"; }
+          trap cleanup EXIT
+
+          [[ ! -e "$root/.env" && ! -e "$root/backend/.env" ]]
+          bash "$root/supabase/tests/check_migrations.sh"
+          ! compgen -G "$root/supabase/migrations/04[789]_*" >/dev/null
+
+          for sha in 417358a9292a81797fb14dd33ef64b3781f4288c 9251c38f93a4cbc98675ac3b156eab1cf2520cb4 b6cb10c09f57e1a07801ece26ae46860702dadf2; do
+            git cat-file -e "${sha}^{commit}"
+          done
+          echo "7d08e796136784d17c591145f0089c6f7399d1954d5b5458abd1fc600e0832cb  docs/planning/CAIXA_GUARDA_FECHAMENTO_DRAFT.md" | sha256sum -c -
+
+          npm --prefix backend ci --no-audit --no-fund
+          env -i PATH="$PATH" HOME="$lab/home" TMPDIR="$lab/tmp" TZ=UTC node "$root/scripts/prova-caixa-cancelamento.mjs"
