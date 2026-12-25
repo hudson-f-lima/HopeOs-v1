@@ -362,6 +362,28 @@ test('SW27 arquivo com erro na instalação: rejeita, não grava nada e mantém 
   assert.equal(amb.precache.length, 0);
 });
 
+test('SW28 fonte local InterVariable.woff2: pré-cacheada no shell, cache-first offline e nunca recebe HTML do shell', async () => {
+  assert.ok(listaDoShell(SRC).includes('./fonts/InterVariable.woff2'), 'SHELL_ASSETS precisa pré-cachear ./fonts/InterVariable.woff2');
+  const nome = SRC.match(/CACHE_NAME\s*=\s*'([^']+)'/)[1];
+  const comTipo = (corpo, tipo) => ({ ...resposta(corpo), headers: { get: k => (k.toLowerCase() === 'content-type' ? tipo : null) } });
+  const amb = criarAmbiente({ rede: async () => { throw new Error('offline'); } });
+  const r = req('fonts/InterVariable.woff2', { destination: 'font' });
+  const loja = await amb.caches.open(nome);
+  await loja.put(r, comTipo('wOF2-cache', 'font/woff2'));
+  const evento = iniciar(amb, r);
+  assert.equal((await evento.promise).corpo, 'wOF2-cache', 'offline com cache devolve a fonte local');
+  await evento.terminar();
+
+  // Controle negativo: sem cache e com servidor retornando HTML indevido, nunca devolve index.html.
+  const ambSemFonte = criarAmbiente({ rede: async () => comTipo('<html>shell</html>', 'text/html') });
+  const lojaSemFonte = await ambSemFonte.caches.open(nome);
+  await lojaSemFonte.put(req('index.html'), comTipo('<html>index</html>', 'text/html'));
+  const eventoHtml = iniciar(ambSemFonte, r);
+  const resHtml = await eventoHtml.promise;
+  assert.equal(resHtml.type, 'error', 'fonte não pode aceitar resposta text/html nem cair para shell');
+  await eventoHtml.terminar();
+});
+
 (async () => {
   let ok = 0;
   for (const { n, f } of tests) {

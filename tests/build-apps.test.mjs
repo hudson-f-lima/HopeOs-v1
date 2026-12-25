@@ -80,6 +80,8 @@ test('a CLI cria três artefatos e mantém o app cliente livre de módulos Busin
   assert.ok(business.includes('js/auth-sdk.js'));
   assert.ok(business.includes('js/vendor/supabase-2.109.0.js'));
   assert.ok(business.includes('js/vendor/SUPABASE-LICENSE.txt'));
+  assert.ok(business.includes('fonts/InterVariable.woff2'));
+  assert.ok(business.includes('fonts/INTER-LICENSE.txt'));
   assert.ok(!business.includes('agendar.html'));
   assert.deepEqual(await files('legacy'), [...new Set([...business, ...await files('client')])].sort());
 
@@ -275,4 +277,21 @@ test('o build rejeita um diretório raiz acessível por ancestral simbólico', a
     buildApps({ root: join(link, 'projeto'), compat: 'sync' }),
     /link simbólico.*link/i,
   );
+});
+
+test('o build aceita woff2 e INTER-LICENSE.txt em fonts/ e rejeita extensões fora do contrato', async (t) => {
+  const { root, contract } = await fixture(t);
+  const { buildApps } = await import('../scripts/build-apps.mjs');
+  await put(root, 'apps/business/fonts/InterVariable.woff2', 'wOF2');
+  await put(root, 'apps/business/fonts/INTER-LICENSE.txt', 'SIL OFL 1.1');
+  contract.business.push('fonts/InterVariable.woff2', 'fonts/INTER-LICENSE.txt');
+  await put(root, 'scripts/public-assets.json', JSON.stringify(contract));
+  await buildApps({ root, target: 'legacy', compat: 'sync' });
+  assert.equal(await readFile(join(root, 'fonts/InterVariable.woff2'), 'utf8'), 'wOF2');
+
+  // Controle negativo: arquivo executável ou texto arbitrário em fonts/ é recusado.
+  await put(root, 'apps/business/fonts/indevido.js', 'alert(1)');
+  contract.business.push('fonts/indevido.js');
+  await put(root, 'scripts/public-assets.json', JSON.stringify(contract));
+  await assert.rejects(buildApps({ root, target: 'business' }), /fora do contrato público: fonts\/indevido\.js/);
 });
