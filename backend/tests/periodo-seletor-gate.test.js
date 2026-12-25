@@ -329,6 +329,59 @@ function raizFalsa() {
     assert.deepStrictEqual(chamadas.pop(), { start: '2026-01-01', end: '2026-04-02' }, 'teto de 92 dias preservado');
   });
 
+  test('P17 25/12/2026 SP ao vivo vs snapshot 24/12 (sem misturar) e nota gestor vs recepção (HOPE-UX-PERIOD-03)', async () => {
+    // Ao vivo 25/12/2026 SP -> 27/09 a 25/12; snapshot histórico até 24/12/2026 -> 26/09 a 24/12 (não misturar).
+    const aoVivo = C.resolvePresetRange('last_90_days', '2026-12-25');
+    const snap24 = C.resolvePresetRange('last_90_days', '2026-12-24');
+    assert.deepStrictEqual(aoVivo, { start: '2026-09-27', end: '2026-12-25' });
+    assert.deepStrictEqual(snap24, { start: '2026-09-26', end: '2026-12-24' });
+    assert.strictEqual(C.daysBetween(aoVivo.start, aoVivo.end), 90);
+    assert.strictEqual(C.daysBetween(snap24.start, snap24.end), 90);
+    assert.strictEqual(C.formatRange(aoVivo.start, aoVivo.end), '27/09 a 25/12');
+    assert.strictEqual(C.formatRange(snap24.start, snap24.end), '26/09 a 24/12');
+    assert.strictEqual(C.presetForRange(aoVivo, '2026-12-24', ['last_90_days']), null, 'faixa ao vivo 25/12 não casa no snapshot até 24/12');
+    assert.strictEqual(C.presetForRange(snap24, '2026-12-25', ['last_90_days']), null, 'faixa snapshot 24/12 não casa no ao vivo 25/12');
+
+    // Nota do Painel: gestor distingue período, contas mensais, indicadores de hoje e cobertura; recepção preserva "A Agenda segue".
+    const prevWin = globalThis.window; const prevDoc = globalThis.document; const prevLoc = globalThis.localStorage;
+    const raizP = Object.assign(raizFalsa(), { classList: { add() {}, remove() {} }, setAttribute() {} });
+    const notaP = { textContent: '' };
+    const ckTitulo = { textContent: '' };
+    const nos = { painelPeriodo: raizP, painelPeriodoNota: notaP, ckTitulo };
+    globalThis.window = { location: { hostname: 'localhost', search: '', origin: 'http://localhost', pathname: '/' }, addEventListener() {}, removeEventListener() {} };
+    globalThis.localStorage = { getItem: () => null, setItem() {}, removeItem() {} };
+    globalThis.document = { getElementById: id => nos[id] || null, querySelectorAll: () => [], createElement: () => ({ className: '', dataset: {}, textContent: '' }), addEventListener() {} };
+    try {
+      const { state } = await import(pathToFileURL(resolve(raiz, 'js/state.js')));
+      const { todayStr } = await import(pathToFileURL(resolve(raiz, 'js/utils.js')));
+      const P = await import(pathToFileURL(resolve(raiz, 'js/ui/painelPeriodo.js')));
+      const hoje = todayStr();
+      const faixa90 = C.resolvePresetRange('last_90_days', hoje);
+      const intervalo90 = C.formatRange(faixa90.start, faixa90.end);
+      const mesExt = P.mesPorExtenso(hoje.slice(0, 7));
+
+      state.session = { principal: 'user', user_id: 'gestor-1', empresa_id: 'emp-1', role: 'admin', permissoes: { 'painel:financeiro': 'total' } };
+      P.initPainelPeriodo();
+      raizP.clicar({ atalho: 'last_90_days' });
+      assert.strictEqual(
+        notaP.textContent,
+        `Período selecionado: ${intervalo90}. Contas mensais: ${mesExt}. Indicadores de hoje: hoje. Dados conforme cobertura disponível.`
+      );
+      assert.ok(!notaP.textContent.includes('Os cartões seguem'), 'nota gestor não deve generalizar "Os cartões seguem"');
+      assert.strictEqual(P.mesDoPainel(), hoje.slice(0, 7));
+
+      // Recepção preserva nota "A Agenda segue ..."
+      state.session = { principal: 'user', user_id: 'rec-1', empresa_id: 'emp-1', role: 'recepcao', permissoes: { 'agenda:ver': 'total' } };
+      P.pintarEscopos();
+      assert.strictEqual(
+        notaP.textContent,
+        `A Agenda segue ${C.formatRange(hoje.slice(0, 7) + '-01', hoje)}; o que é de hoje continua de hoje.`
+      );
+    } finally {
+      globalThis.window = prevWin; globalThis.document = prevDoc; globalThis.localStorage = prevLoc;
+    }
+  });
+
   let ok = 0;
   for (const { n, f } of tests) {
     try { await f(); ok++; console.log(`✓ ${n}`); } catch (err) { console.log(`✗ ${n}\n   ${err.message}`); }

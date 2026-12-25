@@ -180,10 +180,14 @@ const avisoDoMes = (texto, mes) => norm(texto).startsWith('Mostrando ' + mesTxt(
   await resp90;
   await a.waitForTimeout(400);
   const p90 = pedidosDesde(a, n90);
-  confere('"90 dias": chip selecionado, resumo de 90 dias até hoje e mensais sem recarregar', norm(await a.textContent('#painelPeriodo .hcal-chip.selected')) === '90 dias'
+  const nota90 = norm(await a.textContent('#painelPeriodoNota'));
+  const notaEsperada90 = `Período selecionado: ${ddmm(INI_90)} a ${ddmm(hojeSP)}. Contas mensais: ${mesTxt(MES_ATUAL)}. Indicadores de hoje: hoje. Dados conforme cobertura disponível.`;
+  confere('"90 dias": chip selecionado, resumo de 90 dias até hoje, nota gestor clara e mensais sem recarregar', norm(await a.textContent('#painelPeriodo .hcal-chip.selected')) === '90 dias'
     && norm(await a.textContent('#painelPeriodo .hcal-resumo')).startsWith(ddmm(INI_90) + ' a ' + ddmm(hojeSP) + ' · 90 dias')
+    && nota90 === notaEsperada90
+    && !nota90.includes('Os cartões seguem')
     && p90.includes(`/api/insights/occupancy?from=${INI_90}&to=${hojeSP}`)
-    && p90.every(x => !x.startsWith('/api/cockpit') && !x.startsWith('/api/relatorios/cota-parte')), p90.join(' '));
+    && p90.every(x => !x.startsWith('/api/cockpit') && !x.startsWith('/api/relatorios/cota-parte')), `${nota90} | ${p90.join(' ')}`);
 
   // ---- Raio-X gerencial (lente Financeiro): fonte e recorte de cada número, sem stale, sem inventar zero ----
   await a.click('#painelPeriodo [data-atalho="month_to_date"]');

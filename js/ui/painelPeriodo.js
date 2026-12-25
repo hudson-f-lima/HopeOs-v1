@@ -86,7 +86,7 @@ export function pintarEscopos() {
     const { inicio, fim } = periodoPainel();
     // A recepção não tem conta mensal no Painel (Dinheiro e Equipe são de gestão): a nota não fala delas.
     resumo.textContent = sessionPode('painel:financeiro')
-      ? 'Os cartões seguem ' + formatRange(inicio, fim) + '. Contas mensais usam ' + mesPorExtenso(mesDoPainel()) + '; o que é de hoje continua de hoje.'
+      ? 'Período selecionado: ' + formatRange(inicio, fim) + '. Contas mensais: ' + mesPorExtenso(mesDoPainel()) + '. Indicadores de hoje: hoje. Dados conforme cobertura disponível.'
       : 'A Agenda segue ' + formatRange(inicio, fim) + '; o que é de hoje continua de hoje.';
   }
 }
