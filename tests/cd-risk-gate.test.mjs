@@ -59,6 +59,8 @@ function apiDe(m) {
     if (p === 'branches/main') return structuredClone(m.main);
     if (p === 'branches/main/protection') return structuredClone(m.protecao);
     if (p === `git/commits/${MERGE}`) return m.merge;
+    if (p.startsWith('git/commits/') && m.commitsGit && p.slice(12) in m.commitsGit) return structuredClone(m.commitsGit[p.slice(12)]);
+    if (p.startsWith('git/trees/') && m.arvores?.[p.slice(10)]) return structuredClone(m.arvores[p.slice(10)]);
     if (p.startsWith('compare/')) return m.compare;
     if (p === 'pulls/7/files') return fatia(m.files);
     if (p === 'pulls/7/commits') return fatia(m.commits);
@@ -72,13 +74,15 @@ function apiDe(m) {
     if (p === 'deployments/5/statuses') return m.deployStatus;
     if (p === 'actions/workflows/monitor.yml/runs') return m.monitor;
     if (p === 'contents/scripts/cd-risk-gate.mjs') return m.gate;
+    if (p === 'contents/.github/workflows/monitor.yml') return m.fluxo;
+    if (p === 'actions/runs/9000/attempts/1/jobs') return structuredClone(m.jobs);
     const job = /^actions\/jobs\/(\d+)\/logs$/.exec(p); if (job) return m.logs[job[1]] ?? '';
     const outro = /^pulls\/(\d+)$/.exec(p); if (outro && m.outros[outro[1]]) return m.outros[outro[1]];
     throw new Error('HTTP 404');
   };
   return { json: async c => responder(c), texto: async c => responder(c), ...(m.render ? { render: async () => structuredClone(m.render) } : {}) };
 }
-// O bloqueio fixo do monitor (sem SHA de produção) fica fora só aqui, para exercitar as demais regras. A CLI não tem essa opção.
+// O bloqueio do monitor (sem SHA de produção) fica fora só aqui, para exercitar as demais regras. A CLI não tem essa opção.
 const deps = (api, extra = {}) => ({ api, agora: AGORA, bloqueiosDeFonte: [], ...extra });
 const avaliar = m => avaliarPr(7, deps(apiDe(m)));
 const codigos = r => r.halts.map(h => h.codigo);
@@ -653,4 +657,267 @@ for (const [nome, [falta, estragar]] of Object.entries(faltas)) test(`UI_CONSULT
   const { r } = await nova(consulta(), estragar);
   assert.equal(r.candidata.classe, 'UI_CONSULTA_EXISTENTE');
   assert.ok(r.candidata.evidencias_ausentes.includes(falta), String(r.candidata.evidencias_ausentes)); assert.equal(r.candidata.homologada, false);
+});
+
+// ---------- HOPE-LEAN-CD-SOURCES-01: saúde do monitor em sombra. Formato copiado do run 51814699351 (job 160187585811); SHA e horários trocados. ----------
+const CURL = 'curl --fail --silent --show-error --retry 4 --retry-delay 15 --retry-all-errors --max-time 60 \\', SAUDE_URL = '  https://hopeos-v1.onrender.com/api/health';
+const cor = t => `\u001b[36;1m${t}\u001b[0m`;
+const corpoSaude = (extra = {}) => JSON.stringify({ ok: true, app: 'HOPE OS V1 API', time: '2026-12-23T11:40:06.874Z', commit_sha: MAIN, ...extra });
+const logMonitor = (saida = [corpoSaude()], hora = '11:40:06.8882312') => '\uFEFF' + [
+  ['11:40:06.2447636', "Current runner version: '2.338.2'"], ['11:40:06.2792706', 'Complete job name: producao'],
+  ['11:40:06.3474485', `##[group]Run ${CURL}`], ['11:40:06.3475537', cor(CURL)], ['11:40:06.3476301', cor(SAUDE_URL)], ['11:40:06.7777000', 'shell: /usr/bin/bash -e {0}'], ['11:40:06.7777798', '##[endgroup]'],
+  ...saida.map(l => [hora, l]),
+  ['11:40:06.8966325', "##[group]Run status=$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 60 \\"], ['11:40:06.8999105', '##[endgroup]'], ['11:40:07.4977367', 'status do login com credencial inválida: 401'],
+  ['11:40:07.5017512', '##[group]Run curl --fail --silent --show-error --output /dev/null --max-time 60 https://hudson-f-lima.github.io/HopeOs-v1/'], ['11:40:07.5048241', '##[endgroup]'], ['11:40:07.7956923', 'Cleaning up orphan processes']
+].map(([h, l]) => `2026-12-23T${h}Z ${l}`).join('\n') + '\n';
+const PASSOS = ['Set up job', 'API responde (tolera o serviço acordando)', 'Login alcança o Supabase (401 = no ar; 503 = banco pausado ou fora)', 'PWA publicada', 'Complete job'];
+function mundoSaude() {
+  const m = mundo();
+  m.render = [{ id: 'dep-2', status: 'live', createdAt: '2026-12-23T10:00:00Z', finishedAt: '2026-12-23T10:01:00Z', commit: { id: MAIN } }, { id: 'dep-1', status: 'deactivated', createdAt: '2026-12-22T10:00:00Z', finishedAt: '2026-12-22T10:01:00Z', commit: { id: VELHO } }];
+  Object.assign(m.monitor.workflow_runs[0], { id: 9000, name: 'Monitor de produção', path: '.github/workflows/monitor.yml', run_attempt: 1, repository: { full_name: REPO }, head_repository: { full_name: REPO } });
+  m.jobs = { total_count: 1, jobs: [{ id: 9001, run_id: 9000, run_attempt: 1, name: 'producao', workflow_name: 'Monitor de produção', head_sha: MAIN, head_branch: 'main', status: 'completed', conclusion: 'success',
+    steps: PASSOS.map((name, i) => ({ name, number: i + 1, status: 'completed', conclusion: 'success', started_at: '2026-12-23T11:40:06Z', completed_at: `2026-12-23T11:40:0${i < 2 ? 6 : 7}Z` })) }] };
+  m.fluxo = { type: 'file', path: '.github/workflows/monitor.yml', sha: '24ab37adb0f45cc7310d79867280dcc3e6381044' };
+  m.logs[9001] = logMonitor();
+  return m;
+}
+test('saúde em sombra: monitor, deploy, Pages e SHA coerentes comprovam o commit servido', async () => {
+  const m = mundoSaude(), r = await avaliar(m);
+  assert.deepEqual(r.saude_sombra, { efeito: 'SO_COMMIT_DA_API', estado: 'COMPROVADA', motivos: [], commit_sha: MAIN, observado_em: '2026-12-23T11:40:06.874Z', expira_em: '2026-12-23T12:40:06.874Z', run_id: 9000, job_id: 9001, deploy: { estado: 'CONFIRMADO', id: 'dep-2' } });
+  assert.deepEqual(r.certificado.saude, r.saude_sombra, 'o certificado leva a prova lida');
+  assert.ok(m.chamadas.includes(`${R}/contents/.github/workflows/monitor.yml?ref=${MAIN}`), 'workflow lido no SHA da main');
+});
+const run0 = extra => m => Object.assign(m.monitor.workflow_runs[0], extra), job0 = extra => m => Object.assign(m.jobs.jobs[0], extra);
+const diz = (...saida) => m => { m.logs[9001] = logMonitor(saida); };
+// aoFinal roda a cada releitura do PR: a 1ª é a do gate (ev.fim), a 2ª é a da saúde, depois de todas as fontes.
+const naUltima = f => { let n = 0; return m => { if (++n === 2) f(m); }; };
+const semSaude = {
+  'sem execução do monitor': ['RUN_INVALIDO', m => { m.monitor.workflow_runs = []; }],
+  'run sem id': ['RUN_INVALIDO', run0({ id: undefined })],
+  'run de outro workflow': ['RUN_INVALIDO', run0({ path: '.github/workflows/ci.yml' })],
+  'run disparado por PR': ['RUN_INVALIDO', run0({ event: 'pull_request' })],
+  'run de outra branch': ['RUN_INVALIDO', run0({ head_branch: 'x' })],
+  'run de outro SHA': ['RUN_INVALIDO', run0({ head_sha: VELHO })],
+  'run de fork': ['RUN_INVALIDO', run0({ head_repository: { full_name: 'outro/HopeOs-v1' } })],
+  'run de outro repositório': ['RUN_INVALIDO', run0({ repository: { full_name: 'outro/HopeOs-v1' } })],
+  'run em andamento': ['RUN_INVALIDO', run0({ status: 'in_progress', conclusion: null })],
+  'run vermelho': ['RUN_INVALIDO', run0({ conclusion: 'failure' })],
+  'job de outro run': ['JOB_INVALIDO', job0({ run_id: 1 })],
+  'job de outra tentativa': ['JOB_INVALIDO', job0({ run_attempt: 2 })],
+  'job de outro SHA': ['JOB_INVALIDO', job0({ head_sha: VELHO })],
+  'job com outro nome': ['JOB_INVALIDO', job0({ name: 'outro' })],
+  'dois jobs': ['JOB_INVALIDO', m => { m.jobs.jobs.push({ ...m.jobs.jobs[0], id: 9002 }); m.jobs.total_count = 2; }],
+  'lista de jobs cortada': ['JOB_INVALIDO', m => { m.jobs.total_count = 2; }],
+  'dois jobs com total de um': ['JOB_INVALIDO', m => { m.jobs.jobs.push({ ...m.jobs.jobs[0], id: 9002 }); }],
+  'etapa faltando no fim': ['JOB_INVALIDO', m => { m.jobs.jobs[0].steps.pop(); }],
+  'etapa a mais no fim': ['JOB_INVALIDO', m => { m.jobs.jobs[0].steps.push({ ...m.jobs.jobs[0].steps[0], number: 6 }); }],
+  'etapa com outro nome': ['JOB_INVALIDO', m => { m.jobs.jobs[0].steps[1].name = 'Outra'; }],
+  'etapa fora de ordem': ['JOB_INVALIDO', m => { m.jobs.jobs[0].steps[1].number = 3; }],
+  'etapa da API pulada': ['JOB_INVALIDO', m => { m.jobs.jobs[0].steps[1].conclusion = 'skipped'; }],
+  'etapa a mais': ['JOB_INVALIDO', m => { m.jobs.jobs[0].steps.splice(1, 0, { ...m.jobs.jobs[0].steps[0], name: 'Outra' }); }],
+  'jobs sem permissão': ['FONTE_JOB', m => { m.falha['/attempts/'] = 'HTTP 403'; }],
+  'workflow alterado na main': ['WORKFLOW_DIFERENTE', m => { m.fluxo.sha = VELHO; }],
+  'workflow nulo': ['WORKFLOW_DIFERENTE', m => { m.fluxo = null; }],
+  'workflow falso': ['WORKFLOW_DIFERENTE', m => { m.fluxo = false; }],
+  'workflow em texto vazio': ['WORKFLOW_DIFERENTE', m => { m.fluxo = ''; }],
+  'workflow em lista': ['WORKFLOW_DIFERENTE', m => { m.fluxo = [m.fluxo]; }],
+  'workflow sem SHA': ['WORKFLOW_DIFERENTE', m => { delete m.fluxo.sha; }],
+  'workflow de outro tipo': ['WORKFLOW_DIFERENTE', m => { m.fluxo.type = 'symlink'; }],
+  'workflow de outro caminho': ['WORKFLOW_DIFERENTE', m => { m.fluxo.path = '.github/workflows/ci.yml'; }],
+  'jobs nulo': ['JOB_INVALIDO', m => { m.jobs = null; }],
+  'jobs vazio': ['JOB_INVALIDO', m => { m.jobs = {}; }],
+  'workflow sem leitura': ['FONTE_WORKFLOW', m => { m.falha['workflows/monitor.yml?ref'] = 'HTTP 404'; }],
+  'log sem leitura': ['FONTE_LOG', m => { m.falha['jobs/9001/logs'] = 'HTTP 410'; }],
+  'log vazio': ['LOG_FORMATO', m => { m.logs[9001] = ''; }],
+  'linha sem horário': ['LOG_FORMATO', m => { m.logs[9001] += 'solta\n'; }],
+  'endereço consultado é outro': ['LOG_FORMATO', m => { m.logs[9001] = m.logs[9001].replace('onrender.com/api/health', 'onrender.app/api/health'); }],
+  'etapa da API duas vezes': ['LOG_FORMATO', m => { m.logs[9001] += logMonitor().slice(1); }],
+  'aviso junto da resposta': ['LOG_FORMATO', diz('curl: (22) The requested URL returned error: 503', corpoSaude())],
+  'sem resposta da API': ['SAUDE_AUSENTE', diz()],
+  'resposta em dobro': ['SAUDE_DUPLICADA', diz(corpoSaude(), corpoSaude())],
+  'segunda resposta em outra etapa': ['SAUDE_DUPLICADA', m => { m.logs[9001] += `2026-12-23T11:40:07.9Z ${corpoSaude()}\n`; }],
+  'JSON quebrado': ['SAUDE_MALFORMADA', diz('{"ok":true,"app":')],
+  'JSON nulo': ['SAUDE_MALFORMADA', diz('null')],
+  'chave repetida': ['SAUDE_MALFORMADA', diz(`{"ok":false,${corpoSaude().slice(1)}`)],
+  'campo a mais': ['SAUDE_MALFORMADA', diz(corpoSaude({ x: 1 }))],
+  'ok falso': ['SAUDE_MALFORMADA', diz(corpoSaude({ ok: false }))],
+  'ok em texto': ['SAUDE_MALFORMADA', diz(corpoSaude({ ok: 'true' }))],
+  'outro app': ['SAUDE_MALFORMADA', diz(corpoSaude({ app: 'OUTRO' }))],
+  'API sem SHA': ['SAUDE_SEM_SHA', diz(corpoSaude({ commit_sha: null }))],
+  'SHA abreviado': ['SAUDE_SEM_SHA', diz(corpoSaude({ commit_sha: MAIN.slice(0, 7) }))],
+  'API serve outro commit': ['SAUDE_DE_OUTRO_SHA', diz(corpoSaude({ commit_sha: VELHO }))],
+  'horário inválido': ['SAUDE_MALFORMADA', diz(corpoSaude({ time: '23/12/2026 11:40' }))],
+  'horário sem milissegundos': ['SAUDE_MALFORMADA', diz(corpoSaude({ time: '2026-12-23T11:40:06Z' }))],
+  'horário da API adiantado do log': ['HORARIO_INCOERENTE', diz(corpoSaude({ time: '2026-12-23T11:41:00.000Z' }))],
+  'horário da API antigo (resposta em cache)': ['HORARIO_INCOERENTE', diz(corpoSaude({ time: '2026-12-23T11:30:00.000Z' }))],
+  'resposta antes de a etapa começar': ['HORARIO_INCOERENTE', m => { m.jobs.jobs[0].steps[1].started_at = '2026-12-23T11:40:07Z'; m.jobs.jobs[0].steps[1].completed_at = '2026-12-23T11:40:08Z'; }],
+  'resposta fora da janela da etapa': ['HORARIO_INCOERENTE', m => { m.logs[9001] = logMonitor([corpoSaude()], '11:40:20.0000000'); }],
+  'Render serve outro commit': ['DEPLOY_NAO_CONFIRMA', m => { m.render[0].commit.id = VELHO; }],
+  'deploy novo em andamento': ['DEPLOY_NAO_CONFIRMA', m => { m.render.unshift({ id: 'dep-3', status: 'build_in_progress', createdAt: '2026-12-23T11:59:00Z', commit: { id: MAIN } }); }],
+  'dois deploys live': ['DEPLOY_NAO_CONFIRMA', m => { m.render[1].status = 'live'; }],
+  'deploy sem horário de término': ['DEPLOY_NAO_CONFIRMA', m => { delete m.render[0].finishedAt; }],
+  'deploy terminou depois da leitura': ['DEPLOY_NAO_CONFIRMA', m => { m.render[0].finishedAt = '2026-12-23T11:50:00Z'; }],
+  'Pages em outro SHA': ['PAGES_NAO_CONFIRMA', m => { m.deployments[0].sha = VELHO; }],
+  'Pages com falha': ['PAGES_NAO_CONFIRMA', m => { m.deployStatus[0].state = 'failure'; }],
+  'Pages publicado depois da leitura': ['PAGES_NAO_CONFIRMA', m => { m.deployStatus[0].created_at = '2026-12-23T11:50:00Z'; }],
+  'main mudou durante a coleta': ['MAIN_MUDOU', m => { m.aoFinal = x => { x.main.commit.sha = VELHO; }; }],
+  'head mudou durante a coleta': ['HEAD_MUDOU', m => { m.aoFinal = x => { x.pr.head.sha = VELHO; }; }],
+  'main mudou depois da coleta': ['MAIN_MUDOU', m => { m.aoFinal = naUltima(x => { x.main.commit.sha = VELHO; }); }],
+  'head mudou depois da coleta': ['HEAD_MUDOU', m => { m.aoFinal = naUltima(x => { x.pr.head.sha = VELHO; }); }],
+  'merge recalculado depois da coleta': ['MERGE_MUDOU', m => { m.aoFinal = naUltima(x => { x.pr.merge_commit_sha = VELHO; }); }],
+  'PR fechado depois da coleta': ['ESTADO_MUDOU', m => { m.aoFinal = naUltima(x => { x.pr.state = 'closed'; }); }],
+  'PR voltou a rascunho depois da coleta': ['DRAFT_MUDOU', m => { m.aoFinal = naUltima(x => { x.pr.draft = true; }); }],
+  'reconferência sem leitura': ['FONTE_FIM', m => { m.aoFinal = naUltima(x => { x.falha['branches/main'] = 'HTTP 500'; }); }],
+  'reconferência malformada': ['FONTE_FIM', m => { m.aoFinal = naUltima(x => { x.main = null; }); }],
+  'main mudou e voltou durante a coleta': ['MAIN_MUDOU', m => { let n = 0; m.aoFinal = x => { x.main.commit.sha = ++n === 1 ? VELHO : MAIN; }; }],
+  'reconferência com SHA malformado': ['FONTE_FIM', m => { m.aoFinal = naUltima(x => { x.main.commit.sha = 'abc'; }); }],
+  'PR sem leitura': ['FONTE_BASE', m => { m.falha['pulls/7'] = 'HTTP 403'; }]
+};
+for (const [nome, [codigo, estragar]] of Object.entries(semSaude)) test(`saúde em sombra indisponível · ${nome}`, async () => {
+  const m = mundoSaude(); estragar(m); const s = (await avaliar(m)).saude_sombra;
+  assert.deepEqual(s, { efeito: 'SO_COMMIT_DA_API', estado: 'INDISPONIVEL', motivos: s.motivos }); assert.ok(s.motivos.includes(codigo), `esperado ${codigo}, veio ${s.motivos}`);
+});
+test('saúde em sombra: vale 60 minutos a partir da leitura da API, não do run', async () => {
+  const em = async hora => (await avaliarPr(7, deps(apiDe(mundoSaude()), { agora: new Date(hora) }))).saude_sombra;
+  assert.equal((await em('2026-12-23T12:40:06.874Z')).estado, 'COMPROVADA');
+  assert.deepEqual((await em('2026-12-23T12:40:06.875Z')).motivos, ['SAUDE_VENCIDA']);
+  assert.deepEqual((await em('2026-12-23T11:40:06.800Z')).motivos, ['SAUDE_FUTURA']);
+});
+test('saúde: na CLI só retira o MONITOR_SEM_SHA_DE_PRODUCAO; flags seguem bloqueadas, e log de run recusado não é lido', async () => {
+  const cli = async m => avaliarPr(7, { api: apiDe(m), agora: AGORA });
+  const boa = await cli(mundoSaude()), m = mundoSaude(); diz('x')(m); const ruim = await cli(m);
+  assert.deepEqual([boa.saude_sombra.estado, ruim.saude_sombra.estado], ['COMPROVADA', 'INDISPONIVEL']);
+  assert.deepEqual([codigos(boa), codigos(ruim)], [[], ['MONITOR_SEM_SHA_DE_PRODUCAO']]);
+  for (const r of [boa, ruim]) { assert.deepEqual([r.modo, r.autoriza_release, r.automacao_permitida], ['SOMBRA', false, false]); assert.equal(r.bloqueios_automacao.length, 2); }
+  assert.notEqual(boa.certificado.evidencia_sha256, ruim.certificado.evidencia_sha256, 'a saúde decide, então entra no certificado');
+  const f = mundoSaude(); run0({ event: 'pull_request' })(f); await avaliar(f); assert.ok(!f.chamadas.some(c => /9000|9001/.test(c)));
+  const w = mundoSaude(); w.fluxo.sha = VELHO; await avaliar(w); assert.ok(!w.chamadas.some(c => /9001/.test(c)), 'log não lido com workflow diferente');
+});
+test('saúde em sombra: main e head são relidos por último, e a mudança tardia derruba a saúde', async () => {
+  const m = mundoSaude(), normal = await avaliar(m); assert.deepEqual(m.chamadas.slice(-2), [`${R}/pulls/7`, `${R}/branches/main`]);
+  assert.ok(m.chamadas.indexOf(`${R}/actions/jobs/9001/logs`) < m.chamadas.length - 2);
+  const t = mundoSaude(); t.aoFinal = naUltima(x => { x.pr.head.sha = VELHO; x.main.commit.sha = VELHO; }); const tardia = await avaliar(t);
+  assert.deepEqual(tardia.saude_sombra.motivos, ['HEAD_MUDOU', 'MAIN_MUDOU']);
+  assert.equal(normal.saude_sombra.estado, 'COMPROVADA');
+});
+test('saúde: merge, estado e rascunho mudados depois das consultas lentas são HALT na CLI', async () => {
+  for (const muda of [x => { x.pr.merge_commit_sha = VELHO; }, x => { x.pr.state = 'closed'; }, x => { x.pr.draft = true; }]) {
+    const m = mundoSaude(); m.aoFinal = naUltima(muda); const r = await avaliarPr(7, { api: apiDe(m), agora: AGORA });
+    assert.equal(r.decisao, 'HALT'); assert.deepEqual(codigos(r), ['MONITOR_SEM_SHA_DE_PRODUCAO']);
+  }
+});
+test('saúde em sombra: log nulo é indisponível com motivo', async () => {
+  const api = apiDe(mundoSaude()), nulo = async c => c.includes('/9001/') ? null : api.texto(c);
+  assert.deepEqual((await avaliarPr(7, deps({ ...api, texto: nulo }))).saude_sombra, { efeito: 'SO_COMMIT_DA_API', estado: 'INDISPONIVEL', motivos: ['LOG_FORMATO'] });
+});
+test('saúde em sombra: o cliente só lê o job da tentativa e o workflow por SHA', async () => {
+  const api = criarApi(async () => '{}');
+  for (const c of ['actions/runs/9000/attempts/1/jobs?per_page=100', `contents/.github/workflows/monitor.yml?ref=${MAIN}`]) await api.json(`${R}/${c}`);
+  for (const c of ['actions/runs/9000/rerun', 'actions/runs/9000', 'contents/.github/workflows/monitor.yml?ref=main', `contents/.github/workflows/ci.yml?ref=${MAIN}`]) await assert.rejects(api.json(`${R}/${c}`), /caminho recusado/);
+});
+
+// ---------- HOPE-LEAN-SIMPLIFY-01: menos bloqueio falso, com prova. ----------
+/** Caso real de 25/12: a main anda só em .github e o Render segue no commit anterior, com a mesma árvore de backend/. */
+const raiz = (commit, extra = {}) => ({ sha: commit, truncated: false, tree: Object.entries({ '.github': commit, '.node-version': sha('1'), backend: sha('2'), 'render.yaml': sha('3'), ...extra }).map(([path, s]) => ({ path, mode: '040000', type: 'tree', sha: s })) });
+const [T_MAIN, T_VELHO] = ['4', '5'].map(sha); // árvore e commit têm SHAs diferentes, como no Git
+const doGit = (commit, arvore) => ({ sha: commit, tree: { sha: arvore } });
+function mundoEfetivo(estragar = () => {}) {
+  const m = mundoSaude(); m.render[0].commit.id = VELHO; m.render[1].commit.id = HEAD; m.logs[9001] = logMonitor([corpoSaude({ commit_sha: VELHO })]);
+  m.commitsGit = { [MAIN]: doGit(MAIN, T_MAIN), [VELHO]: doGit(VELHO, T_VELHO) }; m.arvores = { [T_MAIN]: raiz(T_MAIN), [T_VELHO]: raiz(T_VELHO) };
+  estragar(m); return m;
+}
+const daCli = async m => avaliarPr(7, { api: apiDe(m), agora: AGORA });
+const comBackend = m => { e2eCompleto(m); comArquivos(m, ...guarda()); };
+test('SIMPLIFY API em outro commit com a mesma árvore: sem halt do monitor nem da API; segue exigindo o Owner', async () => {
+  const doc = await daCli(mundoEfetivo()); assert.deepEqual([codigos(doc), doc.decisao, doc.saude_sombra.commit_sha], [[], 'PASS_CANDIDATE', VELHO]);
+  const api = await daCli(mundoEfetivo(comBackend)); assert.deepEqual([codigos(api), api.decisao], [[], 'REQUIRES_OWNER']);
+  assert.ok(api.candidata.evidencias_ausentes.includes('RECUPERACAO_NAO_ENSAIADA')); assert.deepEqual([api.autoriza_release, api.automacao_permitida], [false, false]);
+});
+test('SIMPLIFY sem Render: a saúde lida segue comprovada e com prova no certificado; o deploy fica sem fonte e barra backend', async () => {
+  const semRender = m => { delete m.render; }, doc = await daCli(mundoEfetivo(semRender));
+  const prova = { efeito: 'SO_COMMIT_DA_API', estado: 'COMPROVADA', motivos: [], commit_sha: VELHO, observado_em: '2026-12-23T11:40:06.874Z', expira_em: '2026-12-23T12:40:06.874Z', run_id: 9000, job_id: 9001, deploy: { estado: 'SEM_FONTE', id: null } };
+  assert.deepEqual([codigos(doc), doc.decisao, doc.saude_sombra, doc.certificado.saude], [[], 'PASS_CANDIDATE', prova, prova]);
+  const api = await daCli(mundoEfetivo(m => { comBackend(m); semRender(m); })); assert.deepEqual([codigos(api), api.decisao], [['CD_API_DESCONHECIDO'], 'HALT']);
+});
+test('SIMPLIFY nenhuma saúde indisponível chega a PASS_CANDIDATE, com ou sem Render', async () => {
+  for (const [nome, [, estragar]] of Object.entries(semSaude)) for (const semRender of [false, true]) {
+    const m = mundoSaude(); if (!semRender) estragar(m); else if (/Render|deploy/.test(nome)) continue; else { estragar(m); delete m.render; }
+    const r = await avaliarPr(7, { api: apiDe(m), agora: AGORA }); assert.deepEqual([r.saude_sombra.estado, r.decisao], ['INDISPONIVEL', 'HALT'], nome); assert.ok(codigos(r).includes('MONITOR_SEM_SHA_DE_PRODUCAO'), nome);
+  }
+});
+for (const [nome, estragar] of Object.entries({
+  'backend mudou': m => { m.arvores[T_MAIN] = raiz(T_MAIN, { backend: sha('9') }); },
+  'render.yaml mudou': m => { m.arvores[T_MAIN] = raiz(T_MAIN, { 'render.yaml': sha('9') }); },
+  'versão do Node mudou': m => { m.arvores[T_MAIN] = raiz(T_MAIN, { '.node-version': sha('9') }); },
+  'árvore da API ilegível': m => { delete m.arvores[T_VELHO]; },
+  'árvore da main ilegível': m => { m.falha[`git/trees/${T_MAIN}`] = 'HTTP 403'; },
+  'árvore nula': m => { m.arvores[T_VELHO] = { sha: T_VELHO, truncated: false, tree: null }; },
+  'árvore cortada': m => { m.arvores[T_VELHO].truncated = true; },
+  'árvore de outro SHA': m => { m.arvores[T_VELHO].sha = HEAD; },
+  'árvore com o SHA do commit': m => { m.arvores[T_VELHO].sha = VELHO; },
+  'commit ilegível': m => { m.falha[`git/commits/${VELHO}`] = 'HTTP 403'; },
+  'commit ausente': m => { delete m.commitsGit[VELHO]; },
+  'commit nulo': m => { m.commitsGit[VELHO] = null; },
+  'commit de outro SHA': m => { m.commitsGit[VELHO].sha = HEAD; },
+  'commit sem árvore': m => { delete m.commitsGit[VELHO].tree; },
+  'commit com árvore malformada': m => { m.commitsGit[VELHO].tree.sha = 'abc'; m.arvores.abc = raiz('abc'); },
+  'commit aponta para árvore de outro backend': m => { m.commitsGit[VELHO].tree.sha = sha('6'); m.arvores[sha('6')] = raiz(sha('6'), { backend: sha('9') }); },
+  'backend sem SHA nos dois lados': m => { for (const t of Object.values(m.arvores)) delete t.tree.find(e => e.path === 'backend').sha; },
+  'sem backend nos dois lados': m => { for (const t of Object.values(m.arvores)) t.tree = t.tree.filter(e => e.path !== 'backend'); }
+})) test(`SIMPLIFY árvore não comprovada é HALT · ${nome}`, async () => {
+  const r = await daCli(mundoEfetivo(m => { comBackend(m); estragar(m); }));
+  assert.deepEqual(codigos(r).sort(), ['CD_API_DESCONHECIDO', 'MONITOR_SEM_SHA_DE_PRODUCAO']); assert.equal(r.decisao, 'HALT');
+});
+test('SIMPLIFY o monitor leu um commit e o Render serve outro, mesmo com árvores iguais: HALT', async () => {
+  const r = await daCli(mundoEfetivo(m => { m.logs[9001] = logMonitor([corpoSaude()]); })); assert.deepEqual(r.saude_sombra.motivos, ['DEPLOY_NAO_CONFIRMA']); assert.deepEqual(codigos(r), ['MONITOR_SEM_SHA_DE_PRODUCAO']);
+});
+test('SIMPLIFY saúde vencida volta a ser HALT, mesmo com run ainda na janela', async () => {
+  const m = mundoEfetivo(x => { x.monitor.workflow_runs[0].created_at = '2026-12-23T11:41:00Z'; }), r = await avaliarPr(7, { api: apiDe(m), agora: new Date('2026-12-23T12:40:30Z') });
+  assert.deepEqual(r.saude_sombra.motivos, ['SAUDE_VENCIDA']); assert.deepEqual(codigos(r), ['MONITOR_SEM_SHA_DE_PRODUCAO']);
+});
+for (const [nome, [codigo, estragar]] of Object.entries({
+  'gate vermelho': ['CHECK_NAO_PASS', m => { m.checks[0].conclusion = 'failure'; }],
+  'sem revisão': ['REVISAO_INDEPENDENTE_AUSENTE', m => { m.reviews = []; }],
+  'revisão de outro SHA': ['REVISAO_INDEPENDENTE_AUSENTE', m => { m.reviews = [revisao({ commit_id: VELHO })]; }],
+  'CI de outro merge': ['MERGE_NAO_TESTADO', m => { m.logs[1] = log(HEAD, MAIN, 'surgical', VELHO); }],
+  'árvore de outro merge': ['MERGE_DIVERGENTE', m => { m.merge.parents[1].sha = VELHO; }]
+})) test(`SIMPLIFY os outros controles seguem ativos · ${nome}`, async () => { const r = await daCli(mundoEfetivo(estragar)); assert.equal(r.decisao, 'HALT'); assert.ok(codigos(r).includes(codigo), codigos(r).join()); });
+
+// Linhas reais do #264 (backend/tests/e2e/painel-periodo.e2e.js).
+const chips = n => `  confere('um seletor de período no topo do Painel, antes da grade', await a.locator('#tab-dashboard #painelPeriodo .hcal-chip').count() === ${n}`;
+const NOVA_ASSERCAO = `+  confere('"90 dias": chip selecionado', norm(await a.textContent('#painelPeriodo .hcal-chip.selected')) === '90 dias');`;
+const e2eCom = (...ls) => [...uiLeitura().slice(0, -1), arquivo('backend/tests/e2e/painel-periodo.e2e.js', { patch: ['@@ -80,3 +80,4 @@', ' antes', ...ls, ' depois'].join('\n') })];
+test('SIMPLIFY #264: contagem 6→7 com asserção nova vai para o revisor, sem aprovação', async () => {
+  const r = await efeito(e2eCom(`-${chips(6)}`, `+${chips(7)}`, NOVA_ASSERCAO));
+  assert.deepEqual([r.candidata.reprovas, r.candidata.situacao, r.candidata.homologada, r.decisao], [[], 'A_CONFERIR', false, 'REQUIRES_OWNER']);
+  assert.ok(r.candidata.a_conferir.includes('backend/tests/e2e/painel-periodo.e2e.js: 2 linha(s)')); assert.ok(r.candidata.revisor_atesta.some(x => /contagem ampliada/.test(x)));
+});
+const FIN = n => `  confere('saldo', centavos === ${n});`, RBAC = n => `  confere('recepção não vê', await a.locator('.dinheiro').count() === ${n});`;
+for (const [nome, ls] of Object.entries({
+  'asserção removida': [`-${chips(6)}`, NOVA_ASSERCAO],
+  'uma ampliada e outra removida': [`-${chips(6)}`, "-  confere('outra', ok);", `+${chips(7)}`, NOVA_ASSERCAO, NOVA_ASSERCAO],
+  'contagem reduzida': [`-${chips(6)}`, `+${chips(5)}`, NOVA_ASSERCAO],
+  'mesma contagem': [`-${chips(6)}`, `+${chips(6)}`, NOVA_ASSERCAO],
+  'sem asserção nova': [`-${chips(6)}`, `+${chips(7)}`],
+  'comparação afrouxada': [`-${chips(6)}`, `+${chips(7).replace('===', '>=')}`, NOVA_ASSERCAO],
+  'comparação que já era frouxa': [`-${chips(6).replace('===', '>=')}`, `+${chips(7).replace('===', '>=')}`, NOVA_ASSERCAO],
+  'sempre verdadeira': [`-${chips(6)}`, `+${chips(7)} || true`, NOVA_ASSERCAO],
+  'outro elemento': [`-${chips(6)}`, `+${chips(7).replace('.hcal-chip', 'button')}`, NOVA_ASSERCAO],
+  'comentada': [`-${chips(6)}`, `+  //${chips(7)}`, NOVA_ASSERCAO],
+  'valor financeiro': [`-${FIN(6)}`, `+${FIN(7)}`, NOVA_ASSERCAO],
+  'papel sem permissão passa a ver': [`-${RBAC(0)}`, `+${RBAC(1)}`, NOVA_ASSERCAO],
+  'ampliada longe da original': [`-${chips(6)}`, ' meio', `+${chips(7)}`, NOVA_ASSERCAO],
+  'ampliada com skip': [`-${chips(6)}`, `+${chips(7)}`, NOVA_ASSERCAO, "+test.skip('x');"]
+})) test(`SIMPLIFY enfraquecimento de teste continua reprovado · ${nome}`, async () => {
+  const r = await efeito(e2eCom(...ls)); assert.equal(r.candidata.situacao, 'REPROVADA'); assert.ok(r.candidata.reprovas.some(x => x.startsWith('TESTE_ENFRAQUECIDO')), r.candidata.reprovas.join());
+});
+test('SIMPLIFY a ampliação não encobre mudança financeira nem de RBAC na mesma tela', async () => {
+  const teste = e2eCom(`-${chips(6)}`, `+${chips(7)}`, NOVA_ASSERCAO).at(-1);
+  for (const [codigo, tela] of [['VALOR_ALTERADO', mais('  const t = dados.total * 2;')], ['RBAC_ALTERADO', menos("  if (!sessionPode('painel:financeiro')) return;")]]) {
+    const r = await efeito([...uiLeitura(tela).slice(0, -1), teste]); assert.ok(r.candidata.reprovas.some(x => x.startsWith(codigo)), codigo);
+  }
+});
+test('SIMPLIFY o cliente lê árvore só por SHA completo', async () => {
+  const api = criarApi(async () => '{}'); await api.json(`${R}/git/trees/${MAIN}`);
+  for (const c of ['git/trees/main', `git/trees/${MAIN}?recursive=1`, `git/trees/${MAIN.slice(1)}`]) await assert.rejects(api.json(`${R}/${c}`), /caminho recusado/);
 });
