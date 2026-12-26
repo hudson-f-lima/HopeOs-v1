@@ -258,12 +258,32 @@ export function escolherOpcao({ title, message, opcoes, voltar = 'Voltar' }) {
   });
 }
 
+const CSV_MOEDA = Symbol('csvMoeda');
+
+// Célula monetária CSV a partir de centavos inteiros seguros: serializa como número pt-BR
+// (ex.: -2000 -> -20,00) sem apóstrofo, mantendo texto livre sob neutralização de fórmulas.
+export function csvMoeda(cents) {
+  if (typeof cents !== 'number' || !Number.isSafeInteger(cents)) {
+    throw new TypeError('Valor monetário CSV deve ser inteiro seguro em centavos.');
+  }
+  return Object.freeze({ [CSV_MOEDA]: cents });
+}
+
 // CSV para planilha pt-BR: ";" como separador, vírgula decimal e BOM (acentos no Excel).
-// Texto que começa com = + - @ ganha apóstrofo: planilha não executa como fórmula.
+// Texto que começa com = + - @ \t \r ganha apóstrofo: planilha não executa como fórmula.
+// Apenas valores monetários marcados via csvMoeda(centavosInteiros) saem como número pt-BR.
 export function toCsv(cabecalho, linhas) {
   const cel = v => {
+    if (v && typeof v === 'object' && Object.prototype.hasOwnProperty.call(v, CSV_MOEDA)) {
+      const n = v[CSV_MOEDA];
+      if (typeof n !== 'number' || !Number.isSafeInteger(n)) {
+        throw new TypeError('Valor monetário CSV deve ser inteiro seguro em centavos.');
+      }
+      return centsToDecimal(n);
+    }
     let t = v === null || v === undefined ? '' : String(v);
-    if (typeof v === 'string' && /^[=+\-@\t\r]/.test(t)) t = "'" + t;
+    const numeroFinito = typeof v === 'number' && Number.isFinite(v);
+    if (!numeroFinito && /^[=+\-@\t\r]/.test(t)) t = "'" + t;
     return /[";\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
   };
   return '\uFEFF' + [cabecalho, ...linhas].map(l => l.map(cel).join(';')).join('\r\n') + '\r\n';
