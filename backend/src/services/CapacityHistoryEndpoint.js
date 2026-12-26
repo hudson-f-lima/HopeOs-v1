@@ -161,6 +161,8 @@ function marcarDiagnosticoUnidade(item) {
       livrePct: null,
       sobreposicaoExecutadaMin: null,
       sobreposicaoAgendaMin: null,
+      agendaUnicaMin: null,
+      sobreposicaoAgendaPct: null,
       foraEscalaMin: null,
       motivoIndisponivel: 'unidade_nao_comprovada'
     },

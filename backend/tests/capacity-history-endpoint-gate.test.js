@@ -368,7 +368,8 @@ test('HOPE-CAPACITY-COVERAGE-01 (#249): escopo unidade mantém diasDistintosComp
   // HOPE-CAPACITY-DECOMP-01: escopo unidade suprime registros, então a partição não é afirmada.
   for (const linha of [outUni.totais, ...outUni.porProfissionalDia, ...outUni.porProfissional, ...outUni.porDiaSemana, ...outUni.porFaixaHora, ...outUni.porDiaSemanaFaixaHora]) {
     assert.equal(linha.decomposicao.motivoIndisponivel, 'unidade_nao_comprovada');
-    assert.deepEqual([linha.decomposicao.ocupadoPct, linha.decomposicao.livreMin, linha.decomposicao.foraEscalaMin], [null, null, null]);
+    assert.deepEqual([linha.decomposicao.ocupadoPct, linha.decomposicao.livreMin, linha.decomposicao.foraEscalaMin,
+      linha.decomposicao.agendaUnicaMin, linha.decomposicao.sobreposicaoAgendaPct], [null, null, null, null, null]);
     assert.equal(linha.diagnostico.ausenciaUnidade, true);
   }
   for (const f of outUni.porDiaSemanaFaixaHora) {

@@ -41,9 +41,12 @@ function calcularRazoes({ D, G, F, R, A, U, S }) {
 }
 
 // HOPE-CAPACITY-DECOMP-01. Base = jornada (J) = ocupado (G) + bloqueado (J−D) + livre (D−G): G é a união
-// recortada em D, e D é J menos bloqueios, então a partição fecha em minutos. Sobreposição (de agenda e
-// executada, em minutos excedentes) e compromissos fora da escala ficam à parte e nunca somam ao 100%.
-// Falta integral e dia fechado saem da base (não são "bloqueado"). Sem prova, null; nunca 0% presumido.
+// recortada em D, e D é J menos bloqueios, então a partição fecha em minutos. Falta integral e dia fechado
+// saem da base (não são "bloqueado"). Sem prova, null; nunca 0% presumido.
+// Diagnósticos extras, que nunca somam ao 100%: sobreposição (minutos excedentes) de agenda e de execução;
+// razão de overbooking = excesso ÷ minutos únicos da agenda; foraEscalaMin = compromissos fora da
+// disponibilidade efetiva (fora da jornada OU dentro de pausa/bloqueio). Cada um é null só quando a
+// própria fonte está incompleta; sem base de escala, o que foi medido continua visível.
 function percentuaisQueFecham(partes, base) {
   const milesimos = partes.map(p => (1000 * p) / base);
   const inteiros = milesimos.map(Math.floor);
@@ -55,7 +58,7 @@ function percentuaisQueFecham(partes, base) {
   return inteiros.map(v => v / 10);
 }
 
-function decompor({ J, B, G, F, S, E, O }, { periodoParcial, dadosIncompletos, unidadeNaoComprovada }) {
+function decompor({ J, B, G, F, Sx, E, O, Ua }, { escalaEstimada, periodoParcial, dadosIncompletos, unidadeNaoComprovada }) {
   let motivoIndisponivel = null;
   if (unidadeNaoComprovada) motivoIndisponivel = 'unidade_nao_comprovada';
   else if (J <= 0) motivoIndisponivel = 'sem_base';
@@ -69,9 +72,12 @@ function decompor({ J, B, G, F, S, E, O }, { periodoParcial, dadosIncompletos, u
     ocupadoPct,
     bloqueadoPct,
     livrePct,
-    sobreposicaoExecutadaMin: S,
+    sobreposicaoExecutadaMin: Sx,
     sobreposicaoAgendaMin: unidadeNaoComprovada ? null : O,
+    agendaUnicaMin: unidadeNaoComprovada ? null : Ua,
+    sobreposicaoAgendaPct: unidadeNaoComprovada || O === null ? null : percentual(O, Ua),
     foraEscalaMin: unidadeNaoComprovada ? null : E,
+    escalaEstimada,
     periodoParcial,
     motivoIndisponivel
   };
@@ -218,8 +224,10 @@ function novoAcumulador(chaves, opcoes = {}) {
   return {
     ...chaves,
     J: 0, B: 0, D: 0, G: 0, F: 0, R: 0, A: 0, U: 0, S: 0,
+    Sx: 0,
     E: 0,
     O: 0,
+    Ua: 0,
     periodoParcial: false,
     minutosSemHorario: 0,
     observacoes: 0,
@@ -242,8 +250,10 @@ function acumular(acc, item) {
   acc.A += item.A;
   acc.U += item.U;
   acc.S += item.S;
-  acc.E = item.E === null || acc.E === null ? null : acc.E + item.E;
-  acc.O = item.O === null || acc.O === null ? null : acc.O + item.O;
+  // Um item desconhecido torna desconhecido o agregado: nunca soma parcial apresentada como total.
+  for (const campo of ['Sx', 'E', 'O', 'Ua']) {
+    acc[campo] = item[campo] === null || acc[campo] === null ? null : acc[campo] + item[campo];
+  }
   if (item.periodoParcial) acc.periodoParcial = true;
   acc.minutosSemHorario += item.minutosSemHorario || 0;
   acc.observacoes += 1;
@@ -264,9 +274,10 @@ function acumular(acc, item) {
 function finalizarAcumulador(acc, ausenciaUnidade, opcoes = {}) {
   const {
     reservavelDisponivel, escalaEstimada, ausenciaHora, dadosIncompletos,
-    contemDataFutura, semProvaEscalaNaFaixa, diasComDadosSet, E, O, periodoParcial, ...base
+    contemDataFutura, semProvaEscalaNaFaixa, diasComDadosSet, Sx, E, O, Ua, periodoParcial, ...base
   } = acc;
-  const decomposicao = decompor({ ...base, E, O }, {
+  const decomposicao = decompor({ ...base, Sx, E, O, Ua }, {
+    escalaEstimada,
     periodoParcial,
     dadosIncompletos: ausenciaHora || dadosIncompletos,
     unidadeNaoComprovada: Boolean(opcoes.unidadeId) && ausenciaUnidade
@@ -433,8 +444,12 @@ function diagnosticarCapacidadeHistorica(entrada = {}, de, ate, opcoes = {}) {
     const coberturaIncompletaLinha = escalaEstimadaLinha || ausenciaHora || escopo.ausenciaUnidade
       || dadosIncompletos || !reservavelPermitido;
 
-    const E = gLinha ? minutos(gLinha.compromissos) - G : r.minutosForaDaEscala;
-    const O = gLinha ? minutos(gLinha.agendaBruta) - minutos(normalizar(gLinha.agendaBruta)) : 0;
+    const agendaCompleta = !inc.semHorario && !inc.semDuracao;
+    const execucaoCompleta = !r.minutosSemHorario && !r.servicosSemDuracao && !r.pendenciasVinculo;
+    const Sx = execucaoCompleta ? S : null;
+    const Ua = gLinha && agendaCompleta ? minutos(normalizar(gLinha.agendaBruta)) : null;
+    const O = Ua === null ? null : minutos(gLinha.agendaBruta) - Ua;
+    const E = gLinha && agendaCompleta && execucaoCompleta ? minutos(gLinha.compromissos) - G : null;
     const periodoParcial = !hojeValido || r.data >= hojeValido;
     const linha = {
       data: r.data,
@@ -444,7 +459,8 @@ function diagnosticarCapacidadeHistorica(entrada = {}, de, ate, opcoes = {}) {
       J, B, D, G, F, R, A, U, S,
       minutosSemHorario: r.minutosSemHorario,
       razoes: calcularRazoes({ D, G, F, R, A, U, S }),
-      decomposicao: decompor({ J, B, G, F, S, E, O }, {
+      decomposicao: decompor({ J, B, G, F, Sx, E, O, Ua }, {
+        escalaEstimada: escalaEstimadaLinha,
         periodoParcial,
         dadosIncompletos: !dadosExecucaoCompletos,
         unidadeNaoComprovada: Boolean(unidadeId) && escopo.ausenciaUnidade
@@ -459,7 +475,7 @@ function diagnosticarCapacidadeHistorica(entrada = {}, de, ate, opcoes = {}) {
     };
     porProfissionalDia.push(linha);
 
-    const payloadDia = { ...linha, E, O, periodoParcial, escalaEstimada: escalaEstimadaLinha, ausenciaHora, dadosIncompletos };
+    const payloadDia = { ...linha, Sx, E, O, Ua, periodoParcial, escalaEstimada: escalaEstimadaLinha, ausenciaHora, dadosIncompletos };
     acumular(totaisAcc, payloadDia);
     if (!porProfissionalMapa.has(r.profissionalId)) {
       porProfissionalMapa.set(r.profissionalId, novoAcumulador({ profissionalId: r.profissionalId }));
@@ -499,8 +515,10 @@ function diagnosticarCapacidadeHistorica(entrada = {}, de, ate, opcoes = {}) {
         : null;
       const itemHora = {
         J: jH, B: bH, D: dH, G: gH, F: fH, R: rH, A: aH, U: uH, S: sH,
+        Sx: execucaoCompleta ? sH : null,
         E: null,
         O: null,
+        Ua: null,
         periodoParcial,
         minutosSemHorario: 0,
         escalaEstimada: (jH > 0 || dH > 0) && escalaNaoComprovada,
