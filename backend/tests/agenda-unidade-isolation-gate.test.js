@@ -217,6 +217,55 @@ test('U08 Agenda e Comandas preservam dia local e unidade perto da meia-noite', 
   }
 });
 
+test('U09 atendimento multi-serviço persiste unidade_id derivada de auth+prof, ignora body e falha fechado em cross-unit', async () => {
+  const SERV2 = 'b0000000-0000-4000-8000-0000000000a2';
+  const PA2 = 'a0000000-0000-4000-8000-0000000000a2';
+  const diaGrupo = '2026-11-27';
+  const manha = { ativo: true, inicio: '09:00', fim: '18:00' };
+  const sem = { dom: manha, seg: manha, ter: manha, qua: manha, qui: manha, sex: manha, sab: manha };
+  const snapServ = structuredClone(db.servicos);
+  const snapProf = structuredClone(db.profissionais);
+  const snapAg = structuredClone(db.agendamentos);
+  try {
+    db.empresas[0].horario_por_dia = sem;
+    db.servicos.push({ id: SERV2, empresa_id: E, nome: 'Barba', valor_centavos: 2000, duracao_min: 30, ativo: true });
+    db.profissionais.forEach(p => { if (p.empresa_id === E) p.horario = sem; });
+    db.profissionais.push({ id: PA2, empresa_id: E, nome: 'Prof A2', ativo: true, unidade_id: UA, horario: sem });
+
+    // Multi-pro na mesma unidade UA ignora unidade_id forjada no body/query e grava UA nas duas etapas.
+    const r = await req('POST', `/api/agenda/atendimentos?unidade_id=${UB}`, {
+      body: {
+        data: diaGrupo, clienteId: CA, unidadeId: UB, unidade_id: UB,
+        etapas: [
+          { servicoId: SERV, profissionalId: PA, horario: '10:00', unidade_id: UB },
+          { servicoId: SERV2, profissionalId: PA2, horario: '10:30', unidade_id: UB }
+        ]
+      }
+    });
+    assert.strictEqual(r.status, 201, `criar grupo UA: ${r.status} ${r.raw.slice(0, 160)}`);
+    const criadas = db.agendamentos.filter(a => a.grupo_id === r.data.data.grupoId);
+    assert.strictEqual(criadas.length, 2);
+    assert.deepStrictEqual(criadas.map(a => a.unidade_id), [UA, UA], 'ambas etapas devem gravar UA');
+
+    // Cross-unit (PA em UA + PB em UB) pelo admin sem X-Unidade-Id: 422, zero escrita.
+    const antes = db.agendamentos.length;
+    const cross = await req('POST', '/api/agenda/atendimentos', {
+      token: 'u.admin.s',
+      body: {
+        data: diaGrupo, clienteId: CA,
+        etapas: [{ servicoId: SERV, profissionalId: PA, horario: '14:00' }, { servicoId: SERV2, profissionalId: PB, horario: '14:30' }]
+      }
+    });
+    assert.strictEqual(cross.status, 422, `cross-unit: ${cross.status} ${cross.raw.slice(0, 120)}`);
+    assert.strictEqual(cross.data?.error?.code, 'ATENDIMENTO_UNIDADE_CONFLITO');
+    assert.strictEqual(db.agendamentos.length, antes, 'cross-unit não grava');
+  } finally {
+    db.servicos.splice(0, db.servicos.length, ...snapServ);
+    db.profissionais.splice(0, db.profissionais.length, ...snapProf);
+    db.agendamentos.splice(0, db.agendamentos.length, ...snapAg);
+  }
+});
+
 (async () => {
   clock.definirRelogio(() => new Date('2026-11-23T15:00:00Z'));
   const server = app.listen(0, '127.0.0.1');

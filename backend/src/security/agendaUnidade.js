@@ -49,4 +49,33 @@ function unidadeDoNovoAgendamento(auth, { profissional, recursoUnidadeId } = {})
   throw createAppError('UNIT_REQUIRED', 'Escolha a unidade do agendamento (envie X-Unidade-Id).', 422);
 }
 
-module.exports = { escopoUnidadeAgenda, podeUnidadeDoAgendamento, assertUnidadeDoAgendamento, filtroUnidadeAgenda, unidadeDoNovoAgendamento };
+// Unidade única de um atendimento multi-serviço (todas as etapas na mesma unidade).
+// Derivada exclusivamente de req.auth + profissionais (nunca de body/query).
+// Preserva grupo multi-profissional na mesma unidade; falha fechado em cross-unit ou escopo ambíguo.
+function unidadeDoNovoAtendimento(auth, profissionais = []) {
+  const lista = Array.isArray(profissionais) ? profissionais : [];
+  if (!lista.length) throw createAppError('INVALID_FIELD', 'Informe ao menos uma etapa.', 422, { field: 'etapas' });
+  const escopo = escopoUnidadeAgenda(auth);
+  const resolvidas = lista.map(profissional => unidadeDoNovoAgendamento(auth, { profissional }));
+  const distintas = [...new Set(resolvidas.filter(Boolean))];
+  if (distintas.length > 1) {
+    throw createAppError('ATENDIMENTO_UNIDADE_CONFLITO', 'Todas as etapas do atendimento devem pertencer à mesma unidade.', 422);
+  }
+  const totalUnidades = Number.isInteger(auth?.unit_total) ? auth.unit_total : (Array.isArray(auth?.unit_ids) ? auth.unit_ids.length : 0);
+  if (escopo && totalUnidades > 1 && resolvidas.some(u => !u)) {
+    throw createAppError('UNIT_REQUIRED', 'Escolha a unidade do atendimento (envie X-Unidade-Id).', 422);
+  }
+  if (distintas.length === 1 && resolvidas.some(u => !u)) {
+    throw createAppError('UNIT_REQUIRED', 'Escolha a unidade do atendimento (envie X-Unidade-Id).', 422);
+  }
+  return distintas[0] || null;
+}
+
+module.exports = {
+  escopoUnidadeAgenda,
+  podeUnidadeDoAgendamento,
+  assertUnidadeDoAgendamento,
+  filtroUnidadeAgenda,
+  unidadeDoNovoAgendamento,
+  unidadeDoNovoAtendimento
+};

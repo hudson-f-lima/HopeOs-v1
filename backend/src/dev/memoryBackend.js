@@ -265,24 +265,72 @@ function installMemoryBackend(seed = {}) {
       .concat(profissionais.map(id => ({ plano_id: alvo.id, profissional_id: id, empresa_id: this.empresaId, created_by: actorId })));
     return alvo.id;
   };
-  // Espelho do atendimento_criar (019): confere todas as etapas antes de gravar qualquer uma.
+  // Espelho do atendimento_criar (019 + unidade_id): valida unidade e conflitos antes de gravar,
+  // serializado por empresa para preservar atomicidade concorrente.
   P.criarAtendimento = async function ({ etapas, createdBy }) {
-    const empresa = rows('empresas').find(e => e.id === this.empresaId) || {};
-    const bufferMin = Number(empresa.buffer_min) || 0;
-    const min = h => { const [a, b] = String(h).slice(0, 5).split(':').map(Number); return a * 60 + b; };
-    const ativos = rows('agendamentos').filter(a => a.empresa_id === this.empresaId && !['cancelado', 'no_show', 'reagendado'].includes(a.status));
-    const novas = [];
-    etapas.forEach((e, i) => {
-      const ini = min(e.horario); const fim = ini + Number(e.duracao_min);
-      const fora = ativos.some(a => a.profissional_id === e.profissional_id && String(a.data) === e.data && min(a.horario) < fim + bufferMin && ini < min(a.horario) + Number(a.duracao_min || 30) + bufferMin);
-      const dentro = novas.some(n => n.profissional_id === e.profissional_id && n.ini < fim && ini < n.fim);
-      if (fora || dentro) throw createAppError('SCHEDULE_CONFLICT', 'Conflito de agenda em uma das etapas.', 409, { conflitos: [{ etapa: i + 1 }] });
-      novas.push({ ...e, ini, fim });
+    return comReservaAtomica(this, async () => {
+      if (!Array.isArray(etapas) || !etapas.length || etapas.length > 6) {
+        throw createAppError('INVALID_FIELD', 'Atendimento deve ter de 1 a 6 etapas.', 422);
+      }
+      const unidadesAtivas = rows('unidades').filter(u => u.empresa_id === this.empresaId && u.ativo !== false);
+      const profsEmpresa = rows('profissionais').filter(p => p.empresa_id === this.empresaId);
+      const servsEmpresa = rows('servicos').filter(s => s.empresa_id === this.empresaId);
+      let unidadeGrupo = null;
+      let etapaSemUnidade = false;
+      for (const e of etapas) {
+        const prof = profsEmpresa.find(p => p.id === e.profissional_id);
+        if (!prof) throw createAppError('PROFESSIONAL_NOT_FOUND', 'Profissional não encontrado.', 422);
+        if (!servsEmpresa.some(s => s.id === e.servico_id)) throw createAppError('SERVICE_NOT_FOUND', 'Serviço não encontrado.', 422);
+        const informada = e.unidade_id || null;
+        if (informada) {
+          if (!unidadesAtivas.some(u => u.id === informada)) {
+            throw createAppError('INVALID_FIELD', 'Unidade inválida para o atendimento.', 422);
+          }
+          if (prof.unidade_id && prof.unidade_id !== informada) {
+            throw createAppError('ATENDIMENTO_UNIDADE_CONFLITO', 'Todas as etapas do atendimento devem pertencer à mesma unidade.', 422);
+          }
+        }
+        let cand = informada || prof.unidade_id || null;
+        if (!cand && unidadesAtivas.length === 1) cand = unidadesAtivas[0].id;
+        if (cand) {
+          if (etapaSemUnidade) throw createAppError('UNIT_REQUIRED', 'Escolha a unidade do atendimento (envie X-Unidade-Id).', 422);
+          if (unidadeGrupo && unidadeGrupo !== cand) {
+            throw createAppError('ATENDIMENTO_UNIDADE_CONFLITO', 'Todas as etapas do atendimento devem pertencer à mesma unidade.', 422);
+          }
+          unidadeGrupo = cand;
+        } else {
+          etapaSemUnidade = true;
+          if (unidadeGrupo || unidadesAtivas.length > 1) {
+            throw createAppError('UNIT_REQUIRED', 'Escolha a unidade do atendimento (envie X-Unidade-Id).', 422);
+          }
+        }
+      }
+      const empresa = rows('empresas').find(e => e.id === this.empresaId) || {};
+      const bufferMin = Number(empresa.buffer_min) || 0;
+      const min = h => { const [a, b] = String(h).slice(0, 5).split(':').map(Number); return a * 60 + b; };
+      const ativos = rows('agendamentos').filter(a => a.empresa_id === this.empresaId && !['cancelado', 'no_show', 'reagendado'].includes(a.status));
+      const novas = [];
+      etapas.forEach((e, i) => {
+        const ini = min(e.horario); const fim = ini + Number(e.duracao_min);
+        const fora = ativos.some(a => a.profissional_id === e.profissional_id && String(a.data) === e.data && min(a.horario) < fim + bufferMin && ini < min(a.horario) + Number(a.duracao_min || 30) + bufferMin);
+        const dentro = novas.some(n => n.profissional_id === e.profissional_id && n.ini < fim && ini < n.fim);
+        if (fora || dentro) throw createAppError('SCHEDULE_CONFLICT', 'Conflito de agenda em uma das etapas.', 409, { conflitos: [{ etapa: i + 1 }] });
+        novas.push({ ...e, ini, fim });
+      });
+      const grupoId = randomUUID();
+      const agendamentos = [];
+      for (const [i, e] of etapas.entries()) {
+        agendamentos.push(await this.insert('agendamentos', {
+          ...e,
+          unidade_id: unidadeGrupo,
+          status: 'agendado',
+          grupo_id: grupoId,
+          grupo_seq: i + 1,
+          created_by: createdBy
+        }));
+      }
+      return { grupo_id: grupoId, agendamentos };
     });
-    const grupoId = randomUUID();
-    const agendamentos = [];
-    for (const [i, e] of etapas.entries()) agendamentos.push(await this.insert('agendamentos', { ...e, status: 'agendado', grupo_id: grupoId, grupo_seq: i + 1, created_by: createdBy }));
-    return { grupo_id: grupoId, agendamentos };
   };
   const versaoDisp = empresaId => rows('disponibilidade_eventos').filter(e => e.empresa_id === empresaId && e.seq).reduce((m, e) => Math.max(m, e.seq), 0);
   P.versaoDisponibilidade = async function () { return versaoDisp(this.empresaId); };

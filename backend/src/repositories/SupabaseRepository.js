@@ -706,6 +706,19 @@ class SupabaseRepository {
         try { conflitos = JSON.parse(error.details || '[]'); } catch (_) { /* detalhe opcional */ }
         throw createAppError('SCHEDULE_CONFLICT', 'Conflito de agenda em uma das etapas.', 409, { conflitos });
       }
+      if (error.code === 'HS403') {
+        throw createAppError('UNIT_NOT_AUTHORIZED', 'Unidade fora do acesso do usuário.', 403);
+      }
+      if (error.code === 'HS422') {
+        const msg = String(error.message || '');
+        if (msg.includes('UNIDADE_CONFLITO')) {
+          throw createAppError('ATENDIMENTO_UNIDADE_CONFLITO', 'Todas as etapas do atendimento devem pertencer à mesma unidade.', 422);
+        }
+        if (msg.includes('UNIDADE_OBRIGATORIA')) {
+          throw createAppError('UNIT_REQUIRED', 'Escolha a unidade do atendimento (envie X-Unidade-Id).', 422);
+        }
+        throw createAppError('INVALID_FIELD', 'Unidade inválida para o atendimento.', 422);
+      }
       throw error;
     }
     return data;

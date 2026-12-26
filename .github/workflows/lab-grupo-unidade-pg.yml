@@ -1,0 +1,135 @@
+name: Lab PG17 Grupo Unidade (temporary, DRAFT ONLY)
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+    paths:
+      - .github/workflows/lab-grupo-unidade-pg.yml
+      - backend/tests/lab/grupo-unidade-pg-lab.cjs
+      - docs/planning/ATENDIMENTO_CRIAR_UNIDADE_DRAFT.md
+
+permissions:
+  contents: read
+
+jobs:
+  grupo-unidade-pg-lab:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.draft == true &&
+      github.base_ref == 'main' &&
+      github.event.pull_request.base.sha == 'e7905169c755b573b6e2cdc286df5e8d6d8408c3' &&
+      github.head_ref == 'lab/grupo-unidade-pg-draft' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Prova isolada Grupo Unidade (PG17 + GoTrue + PostgREST descartáveis, sem credenciais)
+        shell: bash
+        env:
+          PR_BASE_REF: ${{ github.base_ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_REF: ${{ github.head_ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -Eeuo pipefail
+          root="$PWD"
+          lab="$(mktemp -d "$RUNNER_TEMP/hope-grupo-pg.XXXXXX")"
+          [[ "$lab" == "$RUNNER_TEMP"/hope-grupo-pg.* ]]
+          chmod 700 "$lab"
+          umask 077
+          mkdir -p "$lab/home" "$lab/tmp"
+
+          cli() { (cd "$lab"; env -i PATH="$PATH" HOME="$lab/home" TMPDIR="$lab/tmp" CI=true npx --yes supabase@3.8.0 "$@"); }
+          cleanup() {
+            [[ "$lab" == "$RUNNER_TEMP"/hope-grupo-pg.* ]] || return 1
+            if [[ -d "$lab/supabase" ]]; then
+              cli stop --no-backup >"$lab/stop.log" 2>&1 || echo 'Local stop incomplete; ephemeral runner will be discarded.'
+            fi
+            rm -rf -- "$lab"
+          }
+          trap cleanup EXIT
+
+          EXPECTED_BASE='e7905169c755b573b6e2cdc286df5e8d6d8408c3'
+          EXPECTED_COMP_TREE='286c3f4bb10e78f514da1e4fd628749c9cba29f0'
+          LAB_WF='.github/workflows/lab-grupo-unidade-pg.yml'
+
+          [[ "$PR_BASE_REF" == 'main' ]] || { echo "GUARD_FAIL: base_ref inesperado: $PR_BASE_REF" >&2; exit 1; }
+          [[ "$PR_HEAD_REF" == 'lab/grupo-unidade-pg-draft' ]] || { echo "GUARD_FAIL: head_ref inesperado: $PR_HEAD_REF" >&2; exit 1; }
+          [[ "$PR_BASE_SHA" == "$EXPECTED_BASE" ]] || { echo "GUARD_FAIL: base.sha divergente: $PR_BASE_SHA" >&2; exit 1; }
+          [[ "$PR_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "GUARD_FAIL: head.sha inválido: $PR_HEAD_SHA" >&2; exit 1; }
+
+          CHECKOUT_HEAD="$(git rev-parse HEAD)"
+          CHECKOUT_TREE="$(git rev-parse 'HEAD^{tree}')"
+          CHECKOUT_PARENTS="$(git rev-list --parents -n 1 HEAD)"
+          if [[ "$CHECKOUT_HEAD" != "$PR_HEAD_SHA" && "$CHECKOUT_PARENTS" != "$CHECKOUT_HEAD $PR_BASE_SHA $PR_HEAD_SHA" ]]; then
+            echo "GUARD_FAIL: checkout HEAD ($CHECKOUT_PARENTS) não casa com merge ($PR_BASE_SHA, $PR_HEAD_SHA)" >&2
+            exit 1
+          fi
+
+          git cat-file -e "${EXPECTED_BASE}^{commit}"
+          git merge-base --is-ancestor "$EXPECTED_BASE" "$PR_HEAD_SHA"
+
+          tree_sem_workflow() {
+            local ref="$1"
+            local idx="$lab/verify.index"
+            rm -f "$idx"
+            GIT_INDEX_FILE="$idx" git read-tree "$ref"
+            GIT_INDEX_FILE="$idx" git update-index --force-remove "$LAB_WF"
+            local tree
+            tree="$(GIT_INDEX_FILE="$idx" git write-tree)"
+            rm -f "$idx"
+            printf '%s\n' "$tree"
+          }
+          HEAD_TREE_SEM_WF="$(tree_sem_workflow HEAD)"
+          PR_TREE_SEM_WF="$(tree_sem_workflow "$PR_HEAD_SHA")"
+          [[ "$HEAD_TREE_SEM_WF" == "$EXPECTED_COMP_TREE" ]] || { echo "GUARD_FAIL: tree efetiva HEAD sem workflow divergente: $HEAD_TREE_SEM_WF" >&2; exit 1; }
+          [[ "$PR_TREE_SEM_WF" == "$EXPECTED_COMP_TREE" ]] || { echo "GUARD_FAIL: tree efetiva PR head sem workflow divergente: $PR_TREE_SEM_WF" >&2; exit 1; }
+          DIFF_ONLY="$(git diff --name-only "$EXPECTED_COMP_TREE" HEAD)"
+          [[ "$DIFF_ONLY" == "$LAB_WF" ]] || { echo "GUARD_FAIL: delta além do workflow temporário: $DIFF_ONLY" >&2; exit 1; }
+
+          echo "LAB_VERIFIED base=$PR_BASE_SHA head=$PR_HEAD_SHA checkout=$CHECKOUT_HEAD checkout_tree=$CHECKOUT_TREE comp_tree=$HEAD_TREE_SEM_WF"
+
+          if [[ -e "$root/.env" || -e "$root/backend/.env" ]]; then
+            echo "GUARD_FAIL: arquivo .env presente no workspace" >&2
+            exit 1
+          fi
+          bash "$root/supabase/tests/check_migrations.sh"
+          if compgen -G "$root/supabase/migrations/04[89]_*" >/dev/null; then
+            echo "GUARD_FAIL: migrations reservadas 048-049 detectadas" >&2
+            exit 1
+          fi
+          echo "7743993246ce24d21ec2fe08ac69a9ebff8500be58c2502c12a144d7a6dcba2c  docs/planning/ATENDIMENTO_CRIAR_UNIDADE_DRAFT.md" | sha256sum -c -
+
+          npm --prefix backend ci --no-audit --no-fund
+          cli --version
+          cli init >"$lab/init.log" 2>&1
+          [[ -d "$lab/supabase" ]]
+          rm -f "$lab/supabase/config.toml" "$lab/supabase/config.jsonc" "$lab/supabase/config.json"
+          cat >"$lab/supabase/config.json" <<'CONFIG'
+          {"project_id":"hope-grupo-pg-lab","api":{"enabled":true,"port":54321,"schemas":["public"],"extra_search_path":["public","extensions"],"max_rows":1000},"db":{"port":54322,"major_version":17,"seed":{"enabled":false}},"auth":{"enabled":true,"site_url":"http://127.0.0.1:5599","enable_signup":false}}
+          CONFIG
+          mkdir -p "$lab/supabase/migrations"
+          cp "$root"/supabase/migrations/[0-9][0-9][0-9]_*.sql "$lab/supabase/migrations/"
+          if ! compgen -G "$lab/supabase/migrations/047_*" >/dev/null; then
+            echo "GUARD_FAIL: migration 047 ausente na cópia descartável" >&2
+            exit 1
+          fi
+          if ! cli start -x studio,edge-runtime,realtime,imgproxy,storage-api,postgres-meta,logflare,vector,supavisor >"$lab/start.log" 2>&1; then
+            echo 'NOT_RUN: Supabase local start failed (no hosted fallback).' >&2
+            tail -n 40 "$lab/start.log" >&2 || true
+            exit 1
+          fi
+          cli status -o env >"$lab/status.env"
+          # Container names/image tags only; never inspect environments or print keys.
+          docker ps --format '{{.Names}} {{.Image}}' | grep hope-grupo-pg-lab
+          env -i PATH="$PATH" HOME="$lab/home" TMPDIR="$lab/tmp" TZ=UTC LAB_ROOT="$lab" LAB_STATUS_FILE="$lab/status.env" KORTEX_TEST_DB_DISPOSABLE=1 node "$root/backend/tests/lab/grupo-unidade-pg-lab.cjs"

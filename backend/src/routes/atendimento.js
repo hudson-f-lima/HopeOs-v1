@@ -12,7 +12,7 @@ const { autoriaDe } = require('../middleware/auth');
 const { registrarEventoAgenda } = require('../services/AgendaEventosService');
 const { SupabaseRepository } = require('../repositories/SupabaseRepository');
 const { createAppError } = require('../errors');
-const { assertUnidadeDoAgendamento, unidadeDoNovoAgendamento } = require('../security/agendaUnidade');
+const { assertUnidadeDoAgendamento, unidadeDoNovoAtendimento } = require('../security/agendaUnidade');
 const { env } = require('../config/env');
 const clock = require('../config/clock');
 const { validateUUID } = require('../validators/cadastros.validator');
@@ -200,16 +200,17 @@ router.post('/agenda/atendimentos', authorize('agenda:criar'), async (req, res, 
         problemas: problemas.map(p => ({ ...p, servicoNome: calculadas[p.etapa].servico.nome, profissionalNome: calculadas[p.etapa].prof.nome, horario: calculadas[p.etapa].horario }))
       });
     }
-    // Profissional de unidade fora do acesso: 403 antes de reservar. A unidade não é gravada aqui:
-    // atendimento_criar (019) é anterior à coluna unidade_id (gravar exige migration autorizada).
-    calculadas.forEach(e => unidadeDoNovoAgendamento(req.auth, { profissional: e.prof }));
+    // Unidade derivada exclusivamente de req.auth + profissionais (nunca de req.body/query).
+    // Multi-pro na mesma unidade preservado; cross-unit ou escopo ambíguo falha fechado.
+    const unidadeId = unidadeDoNovoAtendimento(req.auth, calculadas.map(e => e.prof));
     const { actorId } = autoriaDe(req.auth);
     let r;
     try {
       r = await repo.criarAtendimento({
         etapas: calculadas.map(e => ({
           cliente_id: clienteId || null, servico_id: e.servico.id, profissional_id: e.prof.id, data, horario: e.horario,
-          duracao_min: e.duracaoMin, valor_centavos: e.precoCentavos
+          duracao_min: e.duracaoMin, valor_centavos: e.precoCentavos,
+          ...(unidadeId ? { unidade_id: unidadeId } : {})
         })),
         createdBy: actorId || null
       });
