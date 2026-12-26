@@ -73,6 +73,8 @@ A identidade de cliente tem vínculo verificado e permissões próprias. O link 
 
 ## Estado do KortexOS e evolução
 
+> **Nota de 2026-12-26:** a tabela é anterior às migrations `031` (visita com vários serviços no link público), `034` (conta do cliente por código ou link de e-mail), `040` (sinal) e `041` (carteira e cashback). Pagamento online segue sem provedor ligado.
+
 | Classificação | Evidência e implicação |
 |---|---|
 | **REAL no código** | Catálogo público, seleção sem preferência, grade pela duração efetiva, revisão de oferta e reserva atômica de um serviço. Link pessoal com confirmação, cancelamento e remarcação atômica. D-063, D-068 e D-069. [Rotas públicas](../../backend/src/routes/publicBooking.js) |
