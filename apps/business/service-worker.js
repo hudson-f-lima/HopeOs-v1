@@ -1,5 +1,5 @@
 // HOPE OS PWA — cache do app shell só. Nunca cacheia /api/* (dados sempre do backend real).
-const CACHE_NAME = 'hope-os-shell-v1-165-fonte-inter-local';
+const CACHE_NAME = 'hope-os-shell-v1-169-sw-nav-revalidacao';
 const SHELL_ASSETS = [
   './index.html',
   './manifest.json',
@@ -172,6 +172,32 @@ self.addEventListener('fetch', (event) => {
   const shellURL = scope ? new URL('index.html', scope).href : new URL('index.html', req.url).href;
   const entradaBusiness = navegacao && (url.href.split('?')[0] === shellURL ||
     (scope && url.pathname === new URL(scope).pathname));
+  // Entrada estática Business fora da shellURL exata (ex.: '/' ou 'index.html?apiBase=...'):
+  // com o shell da versão ativa pré-cacheado e válido, serve seus bytes sem ir à rede
+  // nem gravar preload velho do cache HTTP (max-age) neste CACHE_NAME; preserva URL/query.
+  const entradaAlias = documento && (url.href.split('?')[0] === shellURL ||
+    (scope && url.pathname === new URL(scope).pathname)) && url.href !== shellURL;
+  if (entradaAlias) {
+    const shell = cachePromise.then(async cache => {
+      if (!cache) return undefined;
+      const copia = await cache.match(shellURL);
+      return copia && copia.ok && !copia.redirected && respostaValida(copia, true) ? copia : undefined;
+    }).catch(() => undefined);
+    const preload = Promise.resolve(event.preloadResponse).catch(() => undefined);
+    let salvar = preload;
+    const respostaAlias = shell.then(copia => {
+      if (copia) return copia;
+      const fallbackRede = preload
+        .then(p => p && p.type !== 'error' ? p : fetch(req))
+        .then(res => respostaValida(res, true) ? res : respostaOffline());
+      salvar = fallbackRede.then(res => guardarResposta(cachePromise, req, res, true)).catch(() => {});
+      return fallbackRede.catch(respostaOffline);
+    });
+    if (event.waitUntil) event.waitUntil(Promise.all([preload, respostaAlias.then(() => salvar)]));
+    event.respondWith(respostaAlias);
+    return;
+  }
+
   const cached = cachePromise.then(async cache => {
     if (!cache) return undefined;
     const exact = await cache.match(req);
