@@ -1,6 +1,6 @@
 # Migrations pendentes — inventário para a campanha única
 
-**Situação em 2026-12-23: nenhuma migration autorizada.** O Owner decidiu não criar SQL agora e reunir as
+**Situação em 2026-12-23: só a 047 autorizada, e apenas como PR rascunho.** O Owner decidiu não criar SQL agora e reunir as
 pendências numa campanha futura (D-144). Este documento lista e ordena; não contém SQL nem autoriza nada.
 Última publicada: `046` (D-141).
 
@@ -15,14 +15,14 @@ Os números a partir da 048 são reserva; o definitivo sai no PR.
 
 | Ordem | Pendência | Estado do desenho | O que falta antes do SQL | Fonte |
 |---|---|---|---|---|
-| 1 | Fim da leitura direta das tabelas da 040 e índices de agenda e caixa (`047`) | Rascunho completo e provado em PG17 sobre 001–045 | Confirmar a 046 em produção; repetir as provas com a 046; autorizar a D-143 | `LEITURA_DIRETA_E_INDICES_047_DRAFT.md` |
+| 1 | Fim da leitura direta das tabelas da 040 e índices de agenda e caixa (`047`) | PR rascunho autorizado (D-143); ciclo e gates verdes em PG16 sobre 001–046, PG17 no CI | Prova da 046 com comanda real, pré-checagem em produção e autorização do merge | `LEITURA_DIRETA_E_INDICES_047_DRAFT.md` |
 | 2 | Pacotes flexíveis (`048`) | Especificado, sem DDL | Destino das sessões vencidas e equivalência de serviços | `SAIDA_APPBARBER_V5_SPEC.md` §6 |
 | 3 | Contas a pagar (`049`) | Especificado, sem DDL | Autorização | `SAIDA_APPBARBER_V5_SPEC.md` |
 | 4 | Asaas como provedor | Contrato pronto; o banco recusa o valor `asaas` (CHECK em 038–040) | Sandbox, cotação, desenho da DDL e Red Team do webhook | `INTEGRACOES_FUTURAS.md` §1 e §8 |
 | 5 | Fila de conciliação do estorno | Regra aprovada na D-142 | Conferir se o schema atual comporta; se sim, sai da lista | D-142 |
 | 6 | Fim da gravação dupla de `comando_gorjetas` | Bloqueado (046+) | Confirmar que nenhum leitor usa o legado | `PROJECT_STATE.md`, M16 PR 5 |
 | 7 | Comanda aberta e venda interna persistentes | Contrato proposto | Regras de acesso, cancelamento e preço | D-057 |
-| 8 | Consentimento e opt-out de mensagens | Citado, sem desenho | Fornecedor de WhatsApp ou SMS | `INTEGRACOES_FUTURAS.md` §3 |
+| 8 | Consentimento e opt-out de mensagens | Colunas já existem em `clientes` desde a `032` (D-116) | Fornecedor de WhatsApp ou SMS; conferir se sobra alguma necessidade de SQL (cota, inbox) | `INTEGRACOES_FUTURAS.md` §3 |
 | 9 | Autocadastro de salão | Sem desenho | Decidir se vai existir; conferir se exige SQL | D-144 |
 | 10 | `unidade_id` em disponibilidade e em `atendimento_criar`; rede de unidades | Direção aprovada, **bloqueado até a V1.5** | Contador, jurídico e autorização da V1.5 | D-073 |
 
@@ -32,7 +32,7 @@ Fontes: `PROJECT_STATE.md` §6, `DECISIONS.md` e `DESEMPENHO_MARGEM_ANALISE.md`.
 no schema na abertura da campanha.
 
 ## Portões da campanha
-1. 046 confirmada em produção, somente leitura.
+1. 046 confirmada em produção (feito em 22/12) e provada com comanda real.
 2. Backup restaurado e conferido no mesmo dia.
 3. Decisões da coluna "O que falta" fechadas. Item sem decisão sai da janela, sem segurar os outros.
 4. Por arquivo: decisão em `DECISIONS.md`, rollback, hash no lock, gate SQL com controle negativo, prova em PG17 e Red Team.
