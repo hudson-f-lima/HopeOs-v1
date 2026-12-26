@@ -250,4 +250,145 @@ test('PR6-16: replay de pagamento recupera o plano completo pelo ledger PostgreS
   assert.deepEqual(ids(pagamentos), primeiro.paid.map(pago => pago.payout_ledger_id));
 });
 
+const retratoEscopoN2 = async empresas => {
+  const ler = tabela => pool.query(`select * from public.${tabela} where empresa_id = any($1::uuid[]) order by id`, [empresas]).then(r => r.rows);
+  const [ledger, lotes, contasCarteira, vales, caixa] = await Promise.all([
+    ler('professional_wallet_ledger'),
+    ler('professional_settlement_batches'),
+    ler('professional_wallet_accounts'),
+    ler('professional_advances'),
+    ler('cash_flow_ledger')
+  ]);
+  return { ledger, lotes, contasCarteira, vales, caixa };
+};
+
+test('N2-PG-01: prévia semanal somente leitura no PostgreSQL 17 real (composição, assinatura, cruzamento de mês, isolamento e zero escrita)', async () => {
+  const id = () => randomUUID();
+  const empA = id(); const empB = id();
+  const unA1 = id(); const unA2 = id(); const unB1 = id();
+  const ana = id(); const bruno = id(); const carlaA2 = id(); const diegoB1 = id();
+  const inicio = '2026-10-26'; const fim = '2026-11-01';
+
+  const c = await pool.connect();
+  try {
+    await c.query('begin');
+    await c.query('insert into public.empresas(id,nome) values($1,$2),($3,$4)', [empA, 'N2 Empresa A', empB, 'N2 Empresa B']);
+    await c.query('insert into public.unidades(id,empresa_id,nome) values($1,$2,$3),($4,$2,$5),($6,$7,$8)',
+      [unA1, empA, 'N2 A1', unA2, 'N2 A2', unB1, empB, 'N2 B1']);
+    await c.query('insert into public.profissionais(id,empresa_id,nome) values($1,$2,$3),($4,$2,$5),($6,$2,$7),($8,$9,$10)',
+      [ana, empA, 'Ana N2', bruno, 'Bruno N2', carlaA2, 'Carla A2', diegoB1, empB, 'Diego B1']);
+
+    const lancar = (empresa, unidade, prof, sourceType, taxClass, net, criadoEm) => c.query(
+      `insert into public.professional_wallet_ledger
+        (empresa_id,unidade_id,professional_id,source_type,source_id,gross_cents,gateway_fee_cents,
+         supply_cost_cents,net_cents,balance_after_cents,status,tax_classification,idempotency_key,created_at)
+       values ($1,$2,$3,$4,$5,$6,0,0,$6,$6,'posted',$7,$8,$9)`,
+      [empresa, unidade, prof, sourceType, id(), net, taxClass, 'n2-pg/' + id(), criadoEm]);
+
+    // Ana (A1): abertura anterior 2000 + semana cruzando mês (5000 comissão + 500 gorjeta - 1000 vale = 4500; saldo = 6500).
+    await lancar(empA, unA1, ana, 'opening_balance', 'opening_balance', 2000, '2026-10-20T15:00:00Z');
+    await lancar(empA, unA1, ana, 'comando_item', 'partner_quota', 5000, '2026-10-28T15:00:00Z');
+    await lancar(empA, unA1, ana, 'order_tip', 'tip_exempt', 500, '2026-10-31T15:00:00Z');
+    await lancar(empA, unA1, ana, 'professional_advance', 'advance_offset', -1000, '2026-11-01T15:00:00Z');
+    // Bruno (A1): assinatura já registrada no ledger conta uma única vez (sem estimar fora de plano).
+    await lancar(empA, unA1, bruno, 'subscription_cycle', 'partner_quota', 3000, '2026-10-29T16:00:00Z');
+    // Outra unidade da mesma empresa (A2) e outra empresa (B1): estritamente isoladas.
+    await lancar(empA, unA2, carlaA2, 'comando_item', 'partner_quota', 7700, '2026-10-28T15:00:00Z');
+    await lancar(empB, unB1, diegoB1, 'comando_item', 'partner_quota', 9900, '2026-10-28T15:00:00Z');
+    await c.query('commit');
+  } catch (error) {
+    await c.query('rollback');
+    throw error;
+  } finally { c.release(); }
+
+  const antes = await retratoEscopoN2([empA, empB]);
+
+  const planoA1 = await contas.getPaymentPlan({ empresa_id: empA, unidade_id: unA1 }, { period_start: inicio, period_end: fim });
+  const planoA1Repetido = await contas.getPaymentPlan({ empresa_id: empA, unidade_id: unA1 }, { period_start: inicio, period_end: fim });
+  assert.deepEqual(planoA1Repetido, planoA1);
+  assert.deepEqual(await retratoEscopoN2([empA, empB]), antes);
+  assert.equal(antes.lotes.length, 0);
+
+  assert.equal(planoA1.previa_periodo.disponivel, true);
+  assert.equal(planoA1.previa_periodo.somente_leitura, true);
+  assert.equal(planoA1.previa_periodo.assinatura_estimada, false);
+  assert.equal(planoA1.previa_periodo.base_data, 'created_at');
+  assert.equal(planoA1.previa_periodo.total_movimento_periodo_centavos, '7500');
+  assert.equal(planoA1.previa_periodo.total_saldo_atual_centavos, '9500');
+  assert.deepEqual(planoA1.lote, { total_centavos: '0', quantidade: 0, bloqueios: [] });
+
+  const porProfA1 = new Map(planoA1.linhas.map(l => [l.profissional_id, l]));
+  const linhaAna = porProfA1.get(ana);
+  assert.equal(linhaAna?.situacao, 'SEM_LOTE');
+  assert.equal(linhaAna?.lote, null);
+  assert.equal(linhaAna?.saldo_centavos, '6500');
+  assert.equal(linhaAna?.previa_periodo?.movimento_periodo_centavos, '4500');
+  assert.equal(linhaAna?.previa_periodo?.comissao_centavos, '5000');
+  assert.equal(linhaAna?.previa_periodo?.gorjetas_centavos, '500');
+  assert.equal(linhaAna?.previa_periodo?.vales_centavos, '-1000');
+
+  const linhaBruno = porProfA1.get(bruno);
+  assert.equal(linhaBruno?.situacao, 'SEM_LOTE');
+  assert.equal(linhaBruno?.saldo_centavos, '3000');
+  assert.equal(linhaBruno?.previa_periodo?.movimento_periodo_centavos, '3000');
+  assert.equal(linhaBruno?.previa_periodo?.assinatura_registrada_centavos, '3000');
+  assert.equal(porProfA1.get(carlaA2)?.saldo_centavos, '0');
+  assert.equal(porProfA1.get(carlaA2)?.previa_periodo?.movimento_periodo_centavos, '0');
+
+  // Isolamento unidade A2 e empresa B1.
+  const planoA2 = await contas.getPaymentPlan({ empresa_id: empA, unidade_id: unA2 }, { period_start: inicio, period_end: fim });
+  assert.equal(planoA2.previa_periodo.total_movimento_periodo_centavos, '7700');
+  assert.equal(planoA2.previa_periodo.total_saldo_atual_centavos, '7700');
+  const planoB1 = await contas.getPaymentPlan({ empresa_id: empB, unidade_id: unB1 }, { period_start: inicio, period_end: fim });
+  assert.deepEqual(planoB1.linhas.map(l => l.profissional_id), [diegoB1]);
+  assert.equal(planoB1.previa_periodo.total_movimento_periodo_centavos, '9900');
+  assert.equal(planoB1.previa_periodo.total_saldo_atual_centavos, '9900');
+  assert.deepEqual(await retratoEscopoN2([empA, empB]), antes);
+});
+
+test('N2-PG-02: controle negativo no PostgreSQL 17 real — movimento de profissional inativo fora do plano marca prévia indisponível sem inventar zero', async () => {
+  const id = () => randomUUID();
+  const empNeg = id(); const unNeg = id(); const profAtivo = id(); const profInativo = id();
+  const inicio = '2026-10-26'; const fim = '2026-11-01';
+
+  const c = await pool.connect();
+  try {
+    await c.query('begin');
+    await c.query('insert into public.empresas(id,nome) values($1,$2)', [empNeg, 'N2 Negativo']);
+    await c.query('insert into public.unidades(id,empresa_id,nome) values($1,$2,$3)', [unNeg, empNeg, 'N2 Un Neg']);
+    await c.query('insert into public.profissionais(id,empresa_id,nome,ativo) values($1,$2,$3,true),($4,$2,$5,false)',
+      [profAtivo, empNeg, 'Ativo N2', profInativo, 'Inativo N2']);
+    await c.query(
+      `insert into public.professional_wallet_ledger
+        (empresa_id,unidade_id,professional_id,source_type,source_id,gross_cents,gateway_fee_cents,
+         supply_cost_cents,net_cents,balance_after_cents,status,tax_classification,idempotency_key,created_at)
+       values
+        ($1,$2,$3,'comando_item',$5,5000,0,0,5000,5000,'posted','partner_quota',$6,'2026-10-28T15:00:00Z'),
+        ($1,$2,$4,'comando_item',$7,1200,0,0,1200,1200,'posted','partner_quota',$8,'2026-10-29T15:00:00Z')`,
+      [empNeg, unNeg, profAtivo, profInativo, id(), 'n2-neg/' + id(), id(), 'n2-neg/' + id()]);
+    await c.query('commit');
+  } catch (error) {
+    await c.query('rollback');
+    throw error;
+  } finally { c.release(); }
+
+  const antesNeg = await retratoEscopoN2([empNeg]);
+  const plano = await contas.getPaymentPlan({ empresa_id: empNeg, unidade_id: unNeg }, { period_start: inicio, period_end: fim });
+  assert.deepEqual(await retratoEscopoN2([empNeg]), antesNeg);
+  assert.equal(plano.previa_periodo.disponivel, false);
+  assert.equal(plano.previa_periodo.total_movimento_periodo_centavos, null);
+  assert.equal(plano.previa_periodo.total_saldo_atual_centavos, '5000');
+  assert.ok(plano.previa_periodo.ambiguidades.some(a => a.codigo === 'PROFISSIONAL_FORA_DA_EQUIPE_ATIVA' && a.bloqueante === true));
+  await pool.query(
+    `insert into public.professional_settlement_batches
+       (empresa_id,unidade_id,professional_id,period_start,period_end,pure_commission_cents,net_payout_cents,status,idempotency_key)
+     values ($1,$2,$3,$4,$5,500,500,'draft',$6)`,
+    [empNeg, unNeg, profInativo, inicio, fim, 'n2-inativo/' + id()]);
+  const comLote = await contas.getPaymentPlan({ empresa_id: empNeg, unidade_id: unNeg }, { period_start: inicio, period_end: fim });
+  const linha = comLote.linhas.find(l => l.profissional_id === profInativo);
+  assert.equal(linha.situacao, 'ACIMA_DO_SALDO');
+  assert.equal(linha.saldo_centavos, '0');
+  assert.equal(comLote.lote.quantidade, 0);
+});
+
 provasFinanceiras(test, () => store);

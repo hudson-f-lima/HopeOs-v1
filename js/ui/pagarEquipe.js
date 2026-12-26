@@ -123,12 +123,88 @@ export function htmlTrava(liberado) {
     : '';
 }
 
+export function composicaoPrevia(previa) {
+  if (!previa) return '';
+  if (previa.disponivel !== true || previa.movimento_periodo_centavos === null) {
+    return 'Prévia indisponível: conferir ambiguidades do ledger';
+  }
+  if (!previa.quantidade_lancamentos) return 'Sem movimentos operacionais registrados nesta semana';
+  const partes = [];
+  if (previa.comissao_centavos !== '0') {
+    const ass = previa.assinatura_registrada_centavos && previa.assinatura_registrada_centavos !== '0'
+      ? ` (incl. assinatura registrada ${moedaM16(previa.assinatura_registrada_centavos)})`
+      : '';
+    partes.push(`Comissão ${moedaM16(previa.comissao_centavos)}${ass}`);
+  }
+  if (previa.bonus_centavos !== '0') partes.push(`bônus ${moedaM16(previa.bonus_centavos)}`);
+  if (previa.gorjetas_centavos !== '0') partes.push(`gorjeta ${moedaM16(previa.gorjetas_centavos)}`);
+  if (previa.indenizacao_centavos !== '0') partes.push(`no-show ${moedaM16(previa.indenizacao_centavos)}`);
+  if (previa.vales_centavos !== '0') partes.push(`vales ${moedaM16(previa.vales_centavos)}`);
+  return escapeHtml(partes.join(' · '));
+}
+
+function textoForaOperacional(fora) {
+  if (!fora) return '';
+  const itens = [];
+  if (fora.abertura_centavos && fora.abertura_centavos !== '0') itens.push(`abertura ${moedaM16(fora.abertura_centavos)}`);
+  if (fora.garantia_lote_centavos && fora.garantia_lote_centavos !== '0') itens.push(`garantia de lote ${moedaM16(fora.garantia_lote_centavos)}`);
+  if (fora.repasses_centavos && fora.repasses_centavos !== '0') itens.push(`repasses ${moedaM16(fora.repasses_centavos)}`);
+  return itens.length ? `Fora do movimento operacional: ${escapeHtml(itens.join(' · '))}` : '';
+}
+
+// Prévia semanal somente leitura (HOPE-N2-PREVIA-SEMANAL-01): separa explicitamente movimentos registrados
+// na semana (data de registro no ledger, não competência fiscal) do saldo atual acumulado; sem botão de escrita.
+export function htmlPreviaPeriodo(dados) {
+  const previa = dados && dados.previa_periodo;
+  if (!previa) return '';
+  const linhas = (dados && dados.linhas) || [];
+  const disponivel = previa.disponivel === true && previa.total_movimento_periodo_centavos !== null;
+  const totalPeriodo = disponivel ? brl(previa.total_movimento_periodo_centavos) : 'Indisponível';
+  const totalSaldo = brl(previa.total_saldo_atual_centavos ?? '0');
+  const ambPlano = (previa.ambiguidades || []).map(a =>
+    `<p class="pe-previa-alerta${a.bloqueante ? ' pe-previa-bloqueio' : ''}" role="note">${escapeHtml(a.mensagem)}</p>`
+  ).join('');
+  const itens = !linhas.length
+    ? '<p class="pe-vazio">Nenhum profissional ativo nesta unidade.</p>'
+    : '<ul class="pe-previa-lista">' + linhas.map(l => {
+      const p = l.previa_periodo;
+      const linhaDisp = Boolean(p && p.disponivel === true && p.movimento_periodo_centavos !== null);
+      const valorPeriodo = linhaDisp ? brl(p.movimento_periodo_centavos) : 'Indisponível';
+      const fora = textoForaOperacional(p && p.fora_operacional_no_periodo);
+      const alertas = ((p && p.ambiguidades) || []).filter(a => a.codigo !== 'NAO_OPERACIONAL_NO_PERIODO').map(a =>
+        `<small class="pe-previa-alerta${a.bloqueante ? ' pe-previa-bloqueio' : ''}">${escapeHtml(a.mensagem)}</small>`
+      ).join('');
+      return `<li class="pe-previa-linha" data-pe-previa-prof="${escapeHtml(l.profissional_id)}" data-pe-previa-disp="${linhaDisp ? '1' : '0'}">`
+        + `<span class="pe-pessoa"><b>${escapeHtml(nomeDe(l))}</b>`
+        + `<small>${composicaoPrevia(p)}</small>`
+        + (fora ? `<small class="pe-previa-fora">${fora}</small>` : '')
+        + alertas
+        + '</span>'
+        + `<span class="pe-previa-nums"><small>Movimento na semana</small><b class="pe-valor">${valorPeriodo}</b>`
+        + `<small>Saldo atual (ledger): ${brl(l.saldo_centavos)}</small></span>`
+        + '</li>';
+    }).join('') + '</ul>';
+
+  return `<section class="pe-previa" aria-label="Prévia de movimentos da semana">`
+    + `<div class="pe-previa-topo"><h4 class="pe-sub">Prévia da semana · ${escapeHtml(dataBr(dados.periodo_inicio))} a ${escapeHtml(dataBr(dados.periodo_fim))}</h4><span class="pe-badge">Somente leitura</span></div>`
+    + `<p class="pe-nota">Lançamentos registrados no ledger nesta semana (data de registro, não competência fiscal). Assinatura não liberada não é estimada. Esta prévia não fecha lote nem altera valor a pagar.</p>`
+    + `<dl class="pe-previa-resumo">`
+    + `<div><dt>Movimento registrado na semana</dt><dd data-pe-previa-total-periodo>${totalPeriodo}</dd></div>`
+    + `<div><dt>Saldo atual da equipe (ledger)</dt><dd data-pe-previa-total-saldo>${totalSaldo}</dd></div>`
+    + '</dl>'
+    + ambPlano
+    + itens
+    + '</section>';
+}
+
 function render() {
   if (!plano) return;
   const { pagaveis, excecoes } = separar(plano);
   el('peUnidade').textContent = `Unidade: ${plano.unidade_nome || plano.unidade_id}`;
   el('pePeriodoResumo').textContent = `Semana ${dataBr(plano.periodo_inicio)} a ${dataBr(plano.periodo_fim)} · trocar`;
   const liberado = plano.liberado === true;
+  const boxPrevia = el('pePrevia');
+  if (boxPrevia) boxPrevia.innerHTML = htmlPreviaPeriodo(plano);
   el('peExcecoes').innerHTML = htmlTrava(liberado) + htmlExcecoes(excecoes, liberado);
   el('peLista').innerHTML = htmlPagaveis(pagaveis, liberado);
   el('peAcaoLote').innerHTML = htmlLote(plano);
@@ -163,7 +239,7 @@ export async function carregarPlano() {
 
 function invalidarPlano() {
   plano = null;
-  for (const id of ['peExcecoes', 'peLista', 'peAcaoLote', 'peHistoricoLista']) el(id)?.replaceChildren();
+  for (const id of ['pePrevia', 'peExcecoes', 'peLista', 'peAcaoLote', 'peHistoricoLista']) el(id)?.replaceChildren();
 }
 
 function abrirTela() {
