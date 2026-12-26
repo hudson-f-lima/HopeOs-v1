@@ -59,6 +59,7 @@ function apiDe(m) {
     if (p === 'branches/main') return structuredClone(m.main);
     if (p === 'branches/main/protection') return structuredClone(m.protecao);
     if (p === `git/commits/${MERGE}`) return m.merge;
+    if (p.startsWith('git/commits/') && m.commitsGit && p.slice(12) in m.commitsGit) return structuredClone(m.commitsGit[p.slice(12)]);
     if (p.startsWith('git/trees/') && m.arvores?.[p.slice(10)]) return structuredClone(m.arvores[p.slice(10)]);
     if (p.startsWith('compare/')) return m.compare;
     if (p === 'pulls/7/files') return fatia(m.files);
@@ -682,7 +683,8 @@ function mundoSaude() {
 }
 test('saúde em sombra: monitor, deploy, Pages e SHA coerentes comprovam o commit servido', async () => {
   const m = mundoSaude(), r = await avaliar(m);
-  assert.deepEqual(r.saude_sombra, { efeito: 'SO_COMMIT_DA_API', estado: 'COMPROVADA', motivos: [], commit_sha: MAIN, observado_em: '2026-12-23T11:40:06.874Z', expira_em: '2026-12-23T12:40:06.874Z', run_id: 9000, job_id: 9001, deploy_id: 'dep-2' });
+  assert.deepEqual(r.saude_sombra, { efeito: 'SO_COMMIT_DA_API', estado: 'COMPROVADA', motivos: [], commit_sha: MAIN, observado_em: '2026-12-23T11:40:06.874Z', expira_em: '2026-12-23T12:40:06.874Z', run_id: 9000, job_id: 9001, deploy: { estado: 'CONFIRMADO', id: 'dep-2' } });
+  assert.deepEqual(r.certificado.saude, r.saude_sombra, 'o certificado leva a prova lida');
   assert.ok(m.chamadas.includes(`${R}/contents/.github/workflows/monitor.yml?ref=${MAIN}`), 'workflow lido no SHA da main');
 });
 const run0 = extra => m => Object.assign(m.monitor.workflow_runs[0], extra), job0 = extra => m => Object.assign(m.jobs.jobs[0], extra);
@@ -750,7 +752,6 @@ const semSaude = {
   'horário da API antigo (resposta em cache)': ['HORARIO_INCOERENTE', diz(corpoSaude({ time: '2026-12-23T11:30:00.000Z' }))],
   'resposta antes de a etapa começar': ['HORARIO_INCOERENTE', m => { m.jobs.jobs[0].steps[1].started_at = '2026-12-23T11:40:07Z'; m.jobs.jobs[0].steps[1].completed_at = '2026-12-23T11:40:08Z'; }],
   'resposta fora da janela da etapa': ['HORARIO_INCOERENTE', m => { m.logs[9001] = logMonitor([corpoSaude()], '11:40:20.0000000'); }],
-  'sem fonte do Render': ['DEPLOY_SEM_FONTE', m => { delete m.render; }],
   'Render serve outro commit': ['DEPLOY_NAO_CONFIRMA', m => { m.render[0].commit.id = VELHO; }],
   'deploy novo em andamento': ['DEPLOY_NAO_CONFIRMA', m => { m.render.unshift({ id: 'dep-3', status: 'build_in_progress', createdAt: '2026-12-23T11:59:00Z', commit: { id: MAIN } }); }],
   'dois deploys live': ['DEPLOY_NAO_CONFIRMA', m => { m.render[1].status = 'live'; }],
@@ -763,6 +764,9 @@ const semSaude = {
   'head mudou durante a coleta': ['HEAD_MUDOU', m => { m.aoFinal = x => { x.pr.head.sha = VELHO; }; }],
   'main mudou depois da coleta': ['MAIN_MUDOU', m => { m.aoFinal = naUltima(x => { x.main.commit.sha = VELHO; }); }],
   'head mudou depois da coleta': ['HEAD_MUDOU', m => { m.aoFinal = naUltima(x => { x.pr.head.sha = VELHO; }); }],
+  'merge recalculado depois da coleta': ['MERGE_MUDOU', m => { m.aoFinal = naUltima(x => { x.pr.merge_commit_sha = VELHO; }); }],
+  'PR fechado depois da coleta': ['ESTADO_MUDOU', m => { m.aoFinal = naUltima(x => { x.pr.state = 'closed'; }); }],
+  'PR voltou a rascunho depois da coleta': ['DRAFT_MUDOU', m => { m.aoFinal = naUltima(x => { x.pr.draft = true; }); }],
   'reconferência sem leitura': ['FONTE_FIM', m => { m.aoFinal = naUltima(x => { x.falha['branches/main'] = 'HTTP 500'; }); }],
   'reconferência malformada': ['FONTE_FIM', m => { m.aoFinal = naUltima(x => { x.main = null; }); }],
   'main mudou e voltou durante a coleta': ['MAIN_MUDOU', m => { let n = 0; m.aoFinal = x => { x.main.commit.sha = ++n === 1 ? VELHO : MAIN; }; }],
@@ -796,6 +800,12 @@ test('saúde em sombra: main e head são relidos por último, e a mudança tardi
   assert.deepEqual(tardia.saude_sombra.motivos, ['HEAD_MUDOU', 'MAIN_MUDOU']);
   assert.equal(normal.saude_sombra.estado, 'COMPROVADA');
 });
+test('saúde: merge, estado e rascunho mudados depois das consultas lentas são HALT na CLI', async () => {
+  for (const muda of [x => { x.pr.merge_commit_sha = VELHO; }, x => { x.pr.state = 'closed'; }, x => { x.pr.draft = true; }]) {
+    const m = mundoSaude(); m.aoFinal = naUltima(muda); const r = await avaliarPr(7, { api: apiDe(m), agora: AGORA });
+    assert.equal(r.decisao, 'HALT'); assert.deepEqual(codigos(r), ['MONITOR_SEM_SHA_DE_PRODUCAO']);
+  }
+});
 test('saúde em sombra: log nulo é indisponível com motivo', async () => {
   const api = apiDe(mundoSaude()), nulo = async c => c.includes('/9001/') ? null : api.texto(c);
   assert.deepEqual((await avaliarPr(7, deps({ ...api, texto: nulo }))).saude_sombra, { efeito: 'SO_COMMIT_DA_API', estado: 'INDISPONIVEL', motivos: ['LOG_FORMATO'] });
@@ -809,9 +819,11 @@ test('saúde em sombra: o cliente só lê o job da tentativa e o workflow por SH
 // ---------- HOPE-LEAN-SIMPLIFY-01: menos bloqueio falso, com prova. ----------
 /** Caso real de 25/12: a main anda só em .github e o Render segue no commit anterior, com a mesma árvore de backend/. */
 const raiz = (commit, extra = {}) => ({ sha: commit, truncated: false, tree: Object.entries({ '.github': commit, '.node-version': sha('1'), backend: sha('2'), 'render.yaml': sha('3'), ...extra }).map(([path, s]) => ({ path, mode: '040000', type: 'tree', sha: s })) });
+const [T_MAIN, T_VELHO] = ['4', '5'].map(sha); // árvore e commit têm SHAs diferentes, como no Git
+const doGit = (commit, arvore) => ({ sha: commit, tree: { sha: arvore } });
 function mundoEfetivo(estragar = () => {}) {
   const m = mundoSaude(); m.render[0].commit.id = VELHO; m.render[1].commit.id = HEAD; m.logs[9001] = logMonitor([corpoSaude({ commit_sha: VELHO })]);
-  m.arvores = { [MAIN]: raiz(MAIN), [VELHO]: raiz(VELHO) };
+  m.commitsGit = { [MAIN]: doGit(MAIN, T_MAIN), [VELHO]: doGit(VELHO, T_VELHO) }; m.arvores = { [T_MAIN]: raiz(T_MAIN), [T_VELHO]: raiz(T_VELHO) };
   estragar(m); return m;
 }
 const daCli = async m => avaliarPr(7, { api: apiDe(m), agora: AGORA });
@@ -821,20 +833,35 @@ test('SIMPLIFY API em outro commit com a mesma árvore: sem halt do monitor nem 
   const api = await daCli(mundoEfetivo(comBackend)); assert.deepEqual([codigos(api), api.decisao], [[], 'REQUIRES_OWNER']);
   assert.ok(api.candidata.evidencias_ausentes.includes('RECUPERACAO_NAO_ENSAIADA')); assert.deepEqual([api.autoriza_release, api.automacao_permitida], [false, false]);
 });
-test('SIMPLIFY sem Render, o monitor basta para documento, nunca para backend', async () => {
-  const semRender = m => { delete m.render; };
-  assert.deepEqual(codigos(await daCli(mundoEfetivo(semRender))), []);
-  assert.deepEqual(codigos(await daCli(mundoEfetivo(m => { comBackend(m); semRender(m); }))), ['CD_API_DESCONHECIDO']);
+test('SIMPLIFY sem Render: a saúde lida segue comprovada e com prova no certificado; o deploy fica sem fonte e barra backend', async () => {
+  const semRender = m => { delete m.render; }, doc = await daCli(mundoEfetivo(semRender));
+  const prova = { efeito: 'SO_COMMIT_DA_API', estado: 'COMPROVADA', motivos: [], commit_sha: VELHO, observado_em: '2026-12-23T11:40:06.874Z', expira_em: '2026-12-23T12:40:06.874Z', run_id: 9000, job_id: 9001, deploy: { estado: 'SEM_FONTE', id: null } };
+  assert.deepEqual([codigos(doc), doc.decisao, doc.saude_sombra, doc.certificado.saude], [[], 'PASS_CANDIDATE', prova, prova]);
+  const api = await daCli(mundoEfetivo(m => { comBackend(m); semRender(m); })); assert.deepEqual([codigos(api), api.decisao], [['CD_API_DESCONHECIDO'], 'HALT']);
+});
+test('SIMPLIFY nenhuma saúde indisponível chega a PASS_CANDIDATE, com ou sem Render', async () => {
+  for (const [nome, [, estragar]] of Object.entries(semSaude)) for (const semRender of [false, true]) {
+    const m = mundoSaude(); if (!semRender) estragar(m); else if (/Render|deploy/.test(nome)) continue; else { estragar(m); delete m.render; }
+    const r = await avaliarPr(7, { api: apiDe(m), agora: AGORA }); assert.deepEqual([r.saude_sombra.estado, r.decisao], ['INDISPONIVEL', 'HALT'], nome); assert.ok(codigos(r).includes('MONITOR_SEM_SHA_DE_PRODUCAO'), nome);
+  }
 });
 for (const [nome, estragar] of Object.entries({
-  'backend mudou': m => { m.arvores[MAIN] = raiz(MAIN, { backend: sha('9') }); },
-  'render.yaml mudou': m => { m.arvores[MAIN] = raiz(MAIN, { 'render.yaml': sha('9') }); },
-  'versão do Node mudou': m => { m.arvores[MAIN] = raiz(MAIN, { '.node-version': sha('9') }); },
-  'árvore da API ilegível': m => { delete m.arvores[VELHO]; },
-  'árvore da main ilegível': m => { m.falha[`git/trees/${MAIN}`] = 'HTTP 403'; },
-  'árvore nula': m => { m.arvores[VELHO] = { sha: VELHO, truncated: false, tree: null }; },
-  'árvore cortada': m => { m.arvores[VELHO].truncated = true; },
-  'árvore de outro SHA': m => { m.arvores[VELHO].sha = HEAD; },
+  'backend mudou': m => { m.arvores[T_MAIN] = raiz(T_MAIN, { backend: sha('9') }); },
+  'render.yaml mudou': m => { m.arvores[T_MAIN] = raiz(T_MAIN, { 'render.yaml': sha('9') }); },
+  'versão do Node mudou': m => { m.arvores[T_MAIN] = raiz(T_MAIN, { '.node-version': sha('9') }); },
+  'árvore da API ilegível': m => { delete m.arvores[T_VELHO]; },
+  'árvore da main ilegível': m => { m.falha[`git/trees/${T_MAIN}`] = 'HTTP 403'; },
+  'árvore nula': m => { m.arvores[T_VELHO] = { sha: T_VELHO, truncated: false, tree: null }; },
+  'árvore cortada': m => { m.arvores[T_VELHO].truncated = true; },
+  'árvore de outro SHA': m => { m.arvores[T_VELHO].sha = HEAD; },
+  'árvore com o SHA do commit': m => { m.arvores[T_VELHO].sha = VELHO; },
+  'commit ilegível': m => { m.falha[`git/commits/${VELHO}`] = 'HTTP 403'; },
+  'commit ausente': m => { delete m.commitsGit[VELHO]; },
+  'commit nulo': m => { m.commitsGit[VELHO] = null; },
+  'commit de outro SHA': m => { m.commitsGit[VELHO].sha = HEAD; },
+  'commit sem árvore': m => { delete m.commitsGit[VELHO].tree; },
+  'commit com árvore malformada': m => { m.commitsGit[VELHO].tree.sha = 'abc'; m.arvores.abc = raiz('abc'); },
+  'commit aponta para árvore de outro backend': m => { m.commitsGit[VELHO].tree.sha = sha('6'); m.arvores[sha('6')] = raiz(sha('6'), { backend: sha('9') }); },
   'backend sem SHA nos dois lados': m => { for (const t of Object.values(m.arvores)) delete t.tree.find(e => e.path === 'backend').sha; },
   'sem backend nos dois lados': m => { for (const t of Object.values(m.arvores)) t.tree = t.tree.filter(e => e.path !== 'backend'); }
 })) test(`SIMPLIFY árvore não comprovada é HALT · ${nome}`, async () => {

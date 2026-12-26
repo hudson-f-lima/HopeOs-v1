@@ -401,8 +401,9 @@ const exigir = (ok, v) => { if (!ok) throw new Error('payload incompleto'); retu
 // O Render publica a API a partir de backend/ (rootDir), com a configuração do render.yaml. Commit que não muda essas entradas serve o mesmo código.
 const COMPONENTE_API = ['backend', 'render.yaml', '.node-version'];
 async function arvoreDaApi(api, sha) {
-  const t = await api.json(`${R}/git/trees/${sha}`), partes = COMPONENTE_API.map(p => t?.tree?.find(e => e.path === p));
-  return exigir(t?.sha === sha && t.truncated === false && partes.every(p => ehSha(p?.sha)), partes.map(p => `${p.mode} ${p.type} ${p.sha}`).join());
+  const c = await api.json(`${R}/git/commits/${sha}`), raiz = exigir(c?.sha === sha && ehSha(c.tree?.sha), c).tree.sha;
+  const t = await api.json(`${R}/git/trees/${raiz}`), partes = COMPONENTE_API.map(p => t?.tree?.find(e => e.path === p));
+  return exigir(t?.sha === raiz && t.truncated === false && partes.every(p => ehSha(p?.sha)), partes.map(p => `${p.mode} ${p.type} ${p.sha}`).join());
 }
 /** Mesmo commit ou mesma árvore da API. Árvore sem leitura não é igualdade. */
 async function mesmaApi(api, a, b) {
@@ -560,17 +561,18 @@ async function saudeEmSombra(ev, api, agora) {
     const idade = agora - lida.hora, antes = quando => Date.parse(quando) <= lida.hora;
     if (!await mesmaApi(api, lida.commit, base)) motivos.add('SAUDE_DE_OUTRO_SHA');
     if (!(idade >= 0)) motivos.add('SAUDE_FUTURA'); else if (idade > MONITOR_MAX_MIN * 60_000) motivos.add('SAUDE_VENCIDA');
-    if (!ev.render) motivos.add('DEPLOY_SEM_FONTE'); else if (!apiNaBase(ev) || live?.commit.id !== lida.commit || !antes(live.finishedAt)) motivos.add('DEPLOY_NAO_CONFIRMA');
+    if (ev.render && (!apiNaBase(ev) || live?.commit.id !== lida.commit || !antes(live.finishedAt))) motivos.add('DEPLOY_NAO_CONFIRMA');
     if (ev.publicacao?.sha !== base || ev.publicacao.estado !== 'success' || !antes(ev.publicacao.em)) motivos.add('PAGES_NAO_CONFIRMA');
   }
-  // Última leitura: a saúde só vale para a main e o head que ainda são os atuais depois de colhidas todas as fontes.
+  // Última leitura: a saúde só vale para a main e o PR (head, merge, estado e rascunho) que ainda são os atuais depois de colhidas todas as fontes.
   if (lida) await tentar('FONTE_FIM', async () => {
     const [p, m] = await Promise.all([api.json(`${R}/pulls/${ev.pr.number}`), api.json(`${R}/branches/main`)]);
     exigir(ehSha(p?.head?.sha) && ehSha(m?.commit?.sha), 0); igual(m.commit.sha, p.head.sha);
+    for (const [campo, codigo] of [['merge_commit_sha', 'MERGE_MUDOU'], ['state', 'ESTADO_MUDOU'], ['draft', 'DRAFT_MUDOU']]) if (p[campo] !== ev.pr[campo]) motivos.add(codigo);
   });
   if (!lida || motivos.size) return { efeito: 'SO_COMMIT_DA_API', estado: 'INDISPONIVEL', motivos: [...motivos].sort() };
   return { efeito: 'SO_COMMIT_DA_API', estado: 'COMPROVADA', motivos: [], commit_sha: lida.commit, observado_em: new Date(lida.hora).toISOString(), expira_em: new Date(lida.hora + MONITOR_MAX_MIN * 60_000).toISOString(),
-    run_id: run.id, job_id: lida.job, deploy_id: live.id };
+    run_id: run.id, job_id: lida.job, deploy: live ? { estado: 'CONFIRMADO', id: live.id } : { estado: 'SEM_FONTE', id: null } };
 }
 const SEM_GATE = /^(CHECK_|CI_DE_OUTRO_SHA|MERGE_NAO_TESTADO|MERGE_DIVERGENTE|BASE_DIVERGENTE|BRANCH_ATRASADA|E2E_PARCIAL)/, SEM_ALVO = /^(BASE_NAO_VERDE|CD_|MONITOR_)/;
 const INSTAVEL = /^(MUDOU_DURANTE_COLETA|ARQUIVOS_INCOMPLETOS|CONVERSA_ABERTA|REVISAO_REPROVA|CERTIFICADO_VENCIDO)$/;
@@ -582,9 +584,9 @@ const ausentes = (ev, halts, independente) => {
 };
 // Fixo no código: nenhuma API prova um ensaio de volta, então nenhum campo de PR ou evidência o declara feito.
 const BLOQUEIOS_AUTOMACAO = ['ROLLBACK_NAO_ENSAIADO: não há fonte verificável de reversão ensaiada', 'POLITICA_NAO_ATIVADA: modo sombra'];
-// O commit em produção vem do log do monitor (/api/health). Fonte nula, vencida, malformada ou de outra API é HALT; só a falta do Render não conta aqui,
-// porque o PR de backend já para em CD_API_DESCONHECIDO. Só os testes passam outra lista; a CLI não.
-const bloqueiosDoMonitor = ({ motivos }) => motivos.some(m => m !== 'DEPLOY_SEM_FONTE') ? [['MONITOR_SEM_SHA_DE_PRODUCAO', `o monitor não comprova o commit que a API está servindo: ${motivos.join(', ')}`]] : [];
+// O commit em produção vem do log do monitor (/api/health). Só a saúde COMPROVADA retira o HALT. A falta do Render consta em saude.deploy
+// e para o PR de backend em CD_API_DESCONHECIDO. Só os testes passam outra lista; a CLI não.
+const bloqueiosDoMonitor = ({ estado, motivos }) => estado !== 'COMPROVADA' ? [['MONITOR_SEM_SHA_DE_PRODUCAO', `o monitor não comprova o commit que a API está servindo: ${motivos.join(', ')}`]] : [];
 const canonico = v => Array.isArray(v) ? v.map(canonico) : v && typeof v === 'object'
   ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canonico(v[k])])) : v;
 export async function avaliarPr(numero, { api = criarApi(), agora = new Date(), bloqueiosDeFonte = null, confirma = null } = {}) {
@@ -700,7 +702,7 @@ export async function avaliarPr(numero, { api = criarApi(), agora = new Date(), 
     halts, notas, provas_exigidas: [...new Set(dominios.flatMap(d => PROVAS[d] ?? []))],
     certificado: {
       head_sha: pr?.head?.sha ?? null, base_sha: main?.commit?.sha ?? null, merge_sha: merge?.sha ?? null, merge_tree: merge?.tree?.sha ?? null,
-      gate_blob: GATE_BLOB,
+      gate_blob: GATE_BLOB, saude,
       checks: [...ultimos(ev.checks ?? []).values()].map(c => ({ id: c.id, app: c.app?.slug, nome: c.name, resultado: c.conclusion ?? c.status })),
       emitido_em: agora.toISOString(), evidencia_sha256: createHash('sha256').update(JSON.stringify(canonico({ ev, saude, falhas: [...falhas].sort() }))).digest('hex')
     }
