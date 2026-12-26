@@ -2671,9 +2671,21 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 
 - **Escolhas confirmadas pelo Owner (2026-12-20)** — fiado já pago com vínculo comprovado vira crédito livre do cliente (item 3); cashback consumido, valor inconclusivo e ciclo absorvido sem evidência seguem para a fila de conciliação, sem débito automático e sem geração de fiado. Estornos anteriores à implementação não são reprocessados automaticamente; levantamento e eventual compensação exigem inventário somente leitura e autorização própria.
 
+## D-143 — 047: fim da leitura direta das tabelas da 040 e índices de agenda e caixa
+
+- **Status** — PR rascunho autorizado pelo Platform Owner em 2026-12-23 ("abra a 047 em PR rascunho"). **Merge e SQL remoto não autorizados.**
+- **Decisão** — Revogar `SELECT` de `authenticated` em `no_show_governance_policies`, `appointment_deposits_ledger`, `client_b2c_subscriptions` e `no_show_attendance_events`. A API passa a ser a única via de leitura, com o RBAC do backend. Policies e grants de `service_role` permanecem.
+- **Índices** — Criar `agendamento_eventos (empresa_id, tipo, created_at desc)` e `caixa_movimentos (empresa_id, data)`, sem `CONCURRENTLY`, na mesma transação e com `lock_timeout` de 5 s.
+- **Motivo** — O grant da 040 permite que qualquer vínculo ativo na filial, inclusive `profissional`, leia assinaturas e sinais de clientes sem verificação da ação.
+- **Produção** — Pela D-010, o merge na `main` aplica a 047. Exige liberação própria, prova da 046 com comanda real e pré-checagem somente leitura. Red Team local sem P0/P1 em 2026-12-23.
+- **Rollback** — `047_down.sql` remove os índices e restaura o grant da 040, reabrindo a leitura direta. Exige autorização.
+- **Fonte técnica** — `docs/planning/LEITURA_DIRETA_E_INDICES_047_DRAFT.md`, com os hashes dos blocos. Divergência exige nova revisão.
+- **Imutabilidade** — Migrations e rollbacks 001–046 permanecem inalterados.
+- **Relação com a D-144** — Exceção à regra de não criar migration por enquanto, restrita à preparação deste PR.
+
 ## D-144 — Asaas como fornecedor de cobrança, limite de uso desligado e SQL reunido em campanha futura
 
-**Decidido pelo Platform Owner em 2026-12-23.** Sem migration, ativação ou contratação. A D-143 segue reservada para a proposta da 047.
+**Decidido pelo Platform Owner em 2026-12-23.** Sem migration, ativação ou contratação. A 047 (D-143) é a única exceção, em PR rascunho.
 
 - **Cobrança** — Asaas é o fornecedor. Encerra a comparação aberta com GalaxPay e outros; confirma a direção de 2026-11-30 (D-113). O banco só aceita `stripe_b2b`, `stripe_connect` e `pix_psp` como provedor, então a ativação depende de migration. Não registrar cobrança do Asaas sob um provedor Stripe para contornar a restrição. Webhook, billing e outbox seguem bloqueados até sandbox, migration e Red Team próprios; a cobrança dos salões mantém os pré-requisitos de `INTEGRACOES_FUTURAS.md` §8.
 - **Limite de uso** — `API_RATE_LIMIT_MAX=0` em produção até haver medição do pico por usuário.

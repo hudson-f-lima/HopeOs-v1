@@ -4,6 +4,8 @@
 
 **Estado (atualizado em 2026-11-23):** planejamento com **parte já construída**. Cada item novo que exigir migration (028+; 013–027 já existem), fornecedor ou custo depende de autorização própria.
 
+> **Nota de 2026-12-26:** a tabela é de 23/11. Desde então a carteira do cliente (crédito, cashback e fiado) entrou com `041` e `044`; pacotes, vale-presente, pontos e contas a pagar continuam ausentes. Plano vigente: [saída App Barber v5](SAIDA_APPBARBER_V5_PRD.md).
+
 ### Situação dos 9 itens da fase 1 em 2026-11-23
 | # | Item | Situação | Evidência |
 |---|---|---|---|
