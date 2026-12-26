@@ -59,6 +59,7 @@ function apiDe(m) {
     if (p === 'branches/main') return structuredClone(m.main);
     if (p === 'branches/main/protection') return structuredClone(m.protecao);
     if (p === `git/commits/${MERGE}`) return m.merge;
+    if (p.startsWith('git/trees/') && m.arvores?.[p.slice(10)]) return structuredClone(m.arvores[p.slice(10)]);
     if (p.startsWith('compare/')) return m.compare;
     if (p === 'pulls/7/files') return fatia(m.files);
     if (p === 'pulls/7/commits') return fatia(m.commits);
@@ -80,7 +81,7 @@ function apiDe(m) {
   };
   return { json: async c => responder(c), texto: async c => responder(c), ...(m.render ? { render: async () => structuredClone(m.render) } : {}) };
 }
-// O bloqueio fixo do monitor (sem SHA de produção) fica fora só aqui, para exercitar as demais regras. A CLI não tem essa opção.
+// O bloqueio do monitor (sem SHA de produção) fica fora só aqui, para exercitar as demais regras. A CLI não tem essa opção.
 const deps = (api, extra = {}) => ({ api, agora: AGORA, bloqueiosDeFonte: [], ...extra });
 const avaliar = m => avaliarPr(7, deps(apiDe(m)));
 const codigos = r => r.halts.map(h => h.codigo);
@@ -681,7 +682,7 @@ function mundoSaude() {
 }
 test('saúde em sombra: monitor, deploy, Pages e SHA coerentes comprovam o commit servido', async () => {
   const m = mundoSaude(), r = await avaliar(m);
-  assert.deepEqual(r.saude_sombra, { efeito: 'NENHUM', estado: 'COMPROVADA', motivos: [], commit_sha: MAIN, observado_em: '2026-12-23T11:40:06.874Z', expira_em: '2026-12-23T12:40:06.874Z', run_id: 9000, job_id: 9001, deploy_id: 'dep-2' });
+  assert.deepEqual(r.saude_sombra, { efeito: 'SO_COMMIT_DA_API', estado: 'COMPROVADA', motivos: [], commit_sha: MAIN, observado_em: '2026-12-23T11:40:06.874Z', expira_em: '2026-12-23T12:40:06.874Z', run_id: 9000, job_id: 9001, deploy_id: 'dep-2' });
   assert.ok(m.chamadas.includes(`${R}/contents/.github/workflows/monitor.yml?ref=${MAIN}`), 'workflow lido no SHA da main');
 });
 const run0 = extra => m => Object.assign(m.monitor.workflow_runs[0], extra), job0 = extra => m => Object.assign(m.jobs.jobs[0], extra);
@@ -770,7 +771,7 @@ const semSaude = {
 };
 for (const [nome, [codigo, estragar]] of Object.entries(semSaude)) test(`saúde em sombra indisponível · ${nome}`, async () => {
   const m = mundoSaude(); estragar(m); const s = (await avaliar(m)).saude_sombra;
-  assert.deepEqual(s, { efeito: 'NENHUM', estado: 'INDISPONIVEL', motivos: s.motivos }); assert.ok(s.motivos.includes(codigo), `esperado ${codigo}, veio ${s.motivos}`);
+  assert.deepEqual(s, { efeito: 'SO_COMMIT_DA_API', estado: 'INDISPONIVEL', motivos: s.motivos }); assert.ok(s.motivos.includes(codigo), `esperado ${codigo}, veio ${s.motivos}`);
 });
 test('saúde em sombra: vale 60 minutos a partir da leitura da API, não do run', async () => {
   const em = async hora => (await avaliarPr(7, deps(apiDe(mundoSaude()), { agora: new Date(hora) }))).saude_sombra;
@@ -778,28 +779,118 @@ test('saúde em sombra: vale 60 minutos a partir da leitura da API, não do run'
   assert.deepEqual((await em('2026-12-23T12:40:06.875Z')).motivos, ['SAUDE_VENCIDA']);
   assert.deepEqual((await em('2026-12-23T11:40:06.800Z')).motivos, ['SAUDE_FUTURA']);
 });
-test('saúde em sombra não muda halts, decisão, flags nem certificado, e não lê log de run recusado', async () => {
-  const semCampo = ({ saude_sombra, ...resto }) => resto, cli = async m => avaliarPr(7, { api: apiDe(m), agora: AGORA });
+test('saúde: na CLI só retira o MONITOR_SEM_SHA_DE_PRODUCAO; flags seguem bloqueadas, e log de run recusado não é lido', async () => {
+  const cli = async m => avaliarPr(7, { api: apiDe(m), agora: AGORA });
   const boa = await cli(mundoSaude()), m = mundoSaude(); diz('x')(m); const ruim = await cli(m);
   assert.deepEqual([boa.saude_sombra.estado, ruim.saude_sombra.estado], ['COMPROVADA', 'INDISPONIVEL']);
-  assert.deepEqual(semCampo(boa), semCampo(ruim)); assert.deepEqual(codigos(boa), ['MONITOR_SEM_SHA_DE_PRODUCAO']); assert.equal(boa.decisao, 'HALT');
-  assert.deepEqual([boa.autoriza_release, boa.automacao_permitida], [false, false]);
+  assert.deepEqual([codigos(boa), codigos(ruim)], [[], ['MONITOR_SEM_SHA_DE_PRODUCAO']]);
+  for (const r of [boa, ruim]) { assert.deepEqual([r.modo, r.autoriza_release, r.automacao_permitida], ['SOMBRA', false, false]); assert.equal(r.bloqueios_automacao.length, 2); }
+  assert.notEqual(boa.certificado.evidencia_sha256, ruim.certificado.evidencia_sha256, 'a saúde decide, então entra no certificado');
   const f = mundoSaude(); run0({ event: 'pull_request' })(f); await avaliar(f); assert.ok(!f.chamadas.some(c => /9000|9001/.test(c)));
   const w = mundoSaude(); w.fluxo.sha = VELHO; await avaliar(w); assert.ok(!w.chamadas.some(c => /9001/.test(c)), 'log não lido com workflow diferente');
 });
-test('saúde em sombra: main e head são relidos por último, e a mudança tardia só afeta a saída em sombra', async () => {
+test('saúde em sombra: main e head são relidos por último, e a mudança tardia derruba a saúde', async () => {
   const m = mundoSaude(), normal = await avaliar(m); assert.deepEqual(m.chamadas.slice(-2), [`${R}/pulls/7`, `${R}/branches/main`]);
   assert.ok(m.chamadas.indexOf(`${R}/actions/jobs/9001/logs`) < m.chamadas.length - 2);
   const t = mundoSaude(); t.aoFinal = naUltima(x => { x.pr.head.sha = VELHO; x.main.commit.sha = VELHO; }); const tardia = await avaliar(t);
   assert.deepEqual(tardia.saude_sombra.motivos, ['HEAD_MUDOU', 'MAIN_MUDOU']);
-  assert.deepEqual({ ...tardia, saude_sombra: 0 }, { ...normal, saude_sombra: 0 });
+  assert.equal(normal.saude_sombra.estado, 'COMPROVADA');
 });
 test('saúde em sombra: log nulo é indisponível com motivo', async () => {
   const api = apiDe(mundoSaude()), nulo = async c => c.includes('/9001/') ? null : api.texto(c);
-  assert.deepEqual((await avaliarPr(7, deps({ ...api, texto: nulo }))).saude_sombra, { efeito: 'NENHUM', estado: 'INDISPONIVEL', motivos: ['LOG_FORMATO'] });
+  assert.deepEqual((await avaliarPr(7, deps({ ...api, texto: nulo }))).saude_sombra, { efeito: 'SO_COMMIT_DA_API', estado: 'INDISPONIVEL', motivos: ['LOG_FORMATO'] });
 });
 test('saúde em sombra: o cliente só lê o job da tentativa e o workflow por SHA', async () => {
   const api = criarApi(async () => '{}');
   for (const c of ['actions/runs/9000/attempts/1/jobs?per_page=100', `contents/.github/workflows/monitor.yml?ref=${MAIN}`]) await api.json(`${R}/${c}`);
   for (const c of ['actions/runs/9000/rerun', 'actions/runs/9000', 'contents/.github/workflows/monitor.yml?ref=main', `contents/.github/workflows/ci.yml?ref=${MAIN}`]) await assert.rejects(api.json(`${R}/${c}`), /caminho recusado/);
+});
+
+// ---------- HOPE-LEAN-SIMPLIFY-01: menos bloqueio falso, com prova. ----------
+/** Caso real de 25/12: a main anda só em .github e o Render segue no commit anterior, com a mesma árvore de backend/. */
+const raiz = (commit, extra = {}) => ({ sha: commit, truncated: false, tree: Object.entries({ '.github': commit, '.node-version': sha('1'), backend: sha('2'), 'render.yaml': sha('3'), ...extra }).map(([path, s]) => ({ path, mode: '040000', type: 'tree', sha: s })) });
+function mundoEfetivo(estragar = () => {}) {
+  const m = mundoSaude(); m.render[0].commit.id = VELHO; m.render[1].commit.id = HEAD; m.logs[9001] = logMonitor([corpoSaude({ commit_sha: VELHO })]);
+  m.arvores = { [MAIN]: raiz(MAIN), [VELHO]: raiz(VELHO) };
+  estragar(m); return m;
+}
+const daCli = async m => avaliarPr(7, { api: apiDe(m), agora: AGORA });
+const comBackend = m => { e2eCompleto(m); comArquivos(m, ...guarda()); };
+test('SIMPLIFY API em outro commit com a mesma árvore: sem halt do monitor nem da API; segue exigindo o Owner', async () => {
+  const doc = await daCli(mundoEfetivo()); assert.deepEqual([codigos(doc), doc.decisao, doc.saude_sombra.commit_sha], [[], 'PASS_CANDIDATE', VELHO]);
+  const api = await daCli(mundoEfetivo(comBackend)); assert.deepEqual([codigos(api), api.decisao], [[], 'REQUIRES_OWNER']);
+  assert.ok(api.candidata.evidencias_ausentes.includes('RECUPERACAO_NAO_ENSAIADA')); assert.deepEqual([api.autoriza_release, api.automacao_permitida], [false, false]);
+});
+test('SIMPLIFY sem Render, o monitor basta para documento, nunca para backend', async () => {
+  const semRender = m => { delete m.render; };
+  assert.deepEqual(codigos(await daCli(mundoEfetivo(semRender))), []);
+  assert.deepEqual(codigos(await daCli(mundoEfetivo(m => { comBackend(m); semRender(m); }))), ['CD_API_DESCONHECIDO']);
+});
+for (const [nome, estragar] of Object.entries({
+  'backend mudou': m => { m.arvores[MAIN] = raiz(MAIN, { backend: sha('9') }); },
+  'render.yaml mudou': m => { m.arvores[MAIN] = raiz(MAIN, { 'render.yaml': sha('9') }); },
+  'versão do Node mudou': m => { m.arvores[MAIN] = raiz(MAIN, { '.node-version': sha('9') }); },
+  'árvore da API ilegível': m => { delete m.arvores[VELHO]; },
+  'árvore da main ilegível': m => { m.falha[`git/trees/${MAIN}`] = 'HTTP 403'; },
+  'árvore nula': m => { m.arvores[VELHO] = { sha: VELHO, truncated: false, tree: null }; },
+  'árvore cortada': m => { m.arvores[VELHO].truncated = true; },
+  'árvore de outro SHA': m => { m.arvores[VELHO].sha = HEAD; },
+  'backend sem SHA nos dois lados': m => { for (const t of Object.values(m.arvores)) delete t.tree.find(e => e.path === 'backend').sha; },
+  'sem backend nos dois lados': m => { for (const t of Object.values(m.arvores)) t.tree = t.tree.filter(e => e.path !== 'backend'); }
+})) test(`SIMPLIFY árvore não comprovada é HALT · ${nome}`, async () => {
+  const r = await daCli(mundoEfetivo(m => { comBackend(m); estragar(m); }));
+  assert.deepEqual(codigos(r).sort(), ['CD_API_DESCONHECIDO', 'MONITOR_SEM_SHA_DE_PRODUCAO']); assert.equal(r.decisao, 'HALT');
+});
+test('SIMPLIFY o monitor leu um commit e o Render serve outro, mesmo com árvores iguais: HALT', async () => {
+  const r = await daCli(mundoEfetivo(m => { m.logs[9001] = logMonitor([corpoSaude()]); })); assert.deepEqual(r.saude_sombra.motivos, ['DEPLOY_NAO_CONFIRMA']); assert.deepEqual(codigos(r), ['MONITOR_SEM_SHA_DE_PRODUCAO']);
+});
+test('SIMPLIFY saúde vencida volta a ser HALT, mesmo com run ainda na janela', async () => {
+  const m = mundoEfetivo(x => { x.monitor.workflow_runs[0].created_at = '2026-12-23T11:41:00Z'; }), r = await avaliarPr(7, { api: apiDe(m), agora: new Date('2026-12-23T12:40:30Z') });
+  assert.deepEqual(r.saude_sombra.motivos, ['SAUDE_VENCIDA']); assert.deepEqual(codigos(r), ['MONITOR_SEM_SHA_DE_PRODUCAO']);
+});
+for (const [nome, [codigo, estragar]] of Object.entries({
+  'gate vermelho': ['CHECK_NAO_PASS', m => { m.checks[0].conclusion = 'failure'; }],
+  'sem revisão': ['REVISAO_INDEPENDENTE_AUSENTE', m => { m.reviews = []; }],
+  'revisão de outro SHA': ['REVISAO_INDEPENDENTE_AUSENTE', m => { m.reviews = [revisao({ commit_id: VELHO })]; }],
+  'CI de outro merge': ['MERGE_NAO_TESTADO', m => { m.logs[1] = log(HEAD, MAIN, 'surgical', VELHO); }],
+  'árvore de outro merge': ['MERGE_DIVERGENTE', m => { m.merge.parents[1].sha = VELHO; }]
+})) test(`SIMPLIFY os outros controles seguem ativos · ${nome}`, async () => { const r = await daCli(mundoEfetivo(estragar)); assert.equal(r.decisao, 'HALT'); assert.ok(codigos(r).includes(codigo), codigos(r).join()); });
+
+// Linhas reais do #264 (backend/tests/e2e/painel-periodo.e2e.js).
+const chips = n => `  confere('um seletor de período no topo do Painel, antes da grade', await a.locator('#tab-dashboard #painelPeriodo .hcal-chip').count() === ${n}`;
+const NOVA_ASSERCAO = `+  confere('"90 dias": chip selecionado', norm(await a.textContent('#painelPeriodo .hcal-chip.selected')) === '90 dias');`;
+const e2eCom = (...ls) => [...uiLeitura().slice(0, -1), arquivo('backend/tests/e2e/painel-periodo.e2e.js', { patch: ['@@ -80,3 +80,4 @@', ' antes', ...ls, ' depois'].join('\n') })];
+test('SIMPLIFY #264: contagem 6→7 com asserção nova vai para o revisor, sem aprovação', async () => {
+  const r = await efeito(e2eCom(`-${chips(6)}`, `+${chips(7)}`, NOVA_ASSERCAO));
+  assert.deepEqual([r.candidata.reprovas, r.candidata.situacao, r.candidata.homologada, r.decisao], [[], 'A_CONFERIR', false, 'REQUIRES_OWNER']);
+  assert.ok(r.candidata.a_conferir.includes('backend/tests/e2e/painel-periodo.e2e.js: 2 linha(s)')); assert.ok(r.candidata.revisor_atesta.some(x => /contagem ampliada/.test(x)));
+});
+const FIN = n => `  confere('saldo', centavos === ${n});`, RBAC = n => `  confere('recepção não vê', await a.locator('.dinheiro').count() === ${n});`;
+for (const [nome, ls] of Object.entries({
+  'asserção removida': [`-${chips(6)}`, NOVA_ASSERCAO],
+  'uma ampliada e outra removida': [`-${chips(6)}`, "-  confere('outra', ok);", `+${chips(7)}`, NOVA_ASSERCAO, NOVA_ASSERCAO],
+  'contagem reduzida': [`-${chips(6)}`, `+${chips(5)}`, NOVA_ASSERCAO],
+  'mesma contagem': [`-${chips(6)}`, `+${chips(6)}`, NOVA_ASSERCAO],
+  'sem asserção nova': [`-${chips(6)}`, `+${chips(7)}`],
+  'comparação afrouxada': [`-${chips(6)}`, `+${chips(7).replace('===', '>=')}`, NOVA_ASSERCAO],
+  'comparação que já era frouxa': [`-${chips(6).replace('===', '>=')}`, `+${chips(7).replace('===', '>=')}`, NOVA_ASSERCAO],
+  'sempre verdadeira': [`-${chips(6)}`, `+${chips(7)} || true`, NOVA_ASSERCAO],
+  'outro elemento': [`-${chips(6)}`, `+${chips(7).replace('.hcal-chip', 'button')}`, NOVA_ASSERCAO],
+  'comentada': [`-${chips(6)}`, `+  //${chips(7)}`, NOVA_ASSERCAO],
+  'valor financeiro': [`-${FIN(6)}`, `+${FIN(7)}`, NOVA_ASSERCAO],
+  'papel sem permissão passa a ver': [`-${RBAC(0)}`, `+${RBAC(1)}`, NOVA_ASSERCAO],
+  'ampliada longe da original': [`-${chips(6)}`, ' meio', `+${chips(7)}`, NOVA_ASSERCAO],
+  'ampliada com skip': [`-${chips(6)}`, `+${chips(7)}`, NOVA_ASSERCAO, "+test.skip('x');"]
+})) test(`SIMPLIFY enfraquecimento de teste continua reprovado · ${nome}`, async () => {
+  const r = await efeito(e2eCom(...ls)); assert.equal(r.candidata.situacao, 'REPROVADA'); assert.ok(r.candidata.reprovas.some(x => x.startsWith('TESTE_ENFRAQUECIDO')), r.candidata.reprovas.join());
+});
+test('SIMPLIFY a ampliação não encobre mudança financeira nem de RBAC na mesma tela', async () => {
+  const teste = e2eCom(`-${chips(6)}`, `+${chips(7)}`, NOVA_ASSERCAO).at(-1);
+  for (const [codigo, tela] of [['VALOR_ALTERADO', mais('  const t = dados.total * 2;')], ['RBAC_ALTERADO', menos("  if (!sessionPode('painel:financeiro')) return;")]]) {
+    const r = await efeito([...uiLeitura(tela).slice(0, -1), teste]); assert.ok(r.candidata.reprovas.some(x => x.startsWith(codigo)), codigo);
+  }
+});
+test('SIMPLIFY o cliente lê árvore só por SHA completo', async () => {
+  const api = criarApi(async () => '{}'); await api.json(`${R}/git/trees/${MAIN}`);
+  for (const c of ['git/trees/main', `git/trees/${MAIN}?recursive=1`, `git/trees/${MAIN.slice(1)}`]) await assert.rejects(api.json(`${R}/${c}`), /caminho recusado/);
 });

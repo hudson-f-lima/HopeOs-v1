@@ -16,7 +16,7 @@ const MONITOR_MAX_MIN = 60; // o cron do monitor é de 30 em 30 minutos
 
 // ---------- Cliente somente leitura ----------
 const CAMINHOS = [/^branches\/main$/, /^branches\/main\/protection$/, /^pulls\/\d+$/, /^pulls\/\d+\/(files|commits|reviews)\?[\w=&]+$/, /^pulls\/\d+\/ccr\/review_threads$/,
-  /^pulls\?[\w=&]+$/, /^git\/commits\/[0-9a-f]{40}$/, /^compare\/[0-9a-f]{40}\.\.\.[0-9a-f]{40}$/, /^commits\/[0-9a-f]{40}\/check-runs\?[\w=&]+$/,
+  /^pulls\?[\w=&]+$/, /^git\/(commits|trees)\/[0-9a-f]{40}$/, /^compare\/[0-9a-f]{40}\.\.\.[0-9a-f]{40}$/, /^commits\/[0-9a-f]{40}\/check-runs\?[\w=&]+$/,
   /^actions\/jobs\/\d+\/logs$/, /^actions\/workflows\/monitor\.yml\/runs\?[\w=&]+$/, /^code-scanning\/alerts\?[\w=&/]+$/,
   /^deployments\?[\w=&-]+$/, /^deployments\/\d+\/statuses\?[\w=&]+$/, /^contents\/scripts\/cd-risk-gate\.mjs\?ref=main$/,
   /^contents\/backend\/src\/routes\/index\.js\?ref=[0-9a-f]{40}$/,
@@ -167,6 +167,23 @@ const soContagem = (a, d, k) => a.length === d.length && a.every((l, i) => {
   const x = l.split(/(\d+)/), y = d[i].split(/(\d+)/);
   return /\b(length|size|suites)\b/.test(d[i]) && x.length === y.length && x.every((p, j) => p === y[j] || (j % 2 === 1 && Number(p) === Number(y[j]) + k));
 }) && a.some((l, i) => l !== d[i]);
+/** Única remoção aceita em E2E: a mesma linha volta logo abaixo com a contagem de elementos da tela maior, e o arquivo ganha asserção nova. Nunca parte de zero. */
+const CONTAGEM_TELA = /(\.locator\((?:'[^']*'|"[^"]*")\)\.count\(\) === )(\d+)(?![\w.])/;
+function soAmpliaContagem(patch) {
+  const ls = patch.split('\n'), novas = ls.filter(l => /^\+\s*(confere|assert(\.\w+)?|r\.check)\(/.test(l)).length;
+  let pares = 0;
+  for (let i = 0; i < ls.length; i++) {
+    if (ls[i][0] !== '-') continue;
+    let n = 1; while (ls[i + n]?.[0] === '-') n++;
+    for (let j = i; j < i + n; j++) {
+      const antes = CONTAGEM_TELA.exec(ls[j]), depois = CONTAGEM_TELA.exec(ls[j + n] ?? '');
+      if (!antes || !depois || !(Number(antes[2]) >= 1 && Number(depois[2]) > Number(antes[2])) || ls[j + n] !== `+${ls[j].slice(1).replace(CONTAGEM_TELA, `$1${depois[2]}`)}`) return false;
+      pares++;
+    }
+    i += 2 * n - 1;
+  }
+  return pares > 0 && novas > pares;
+}
 const CLASSES = {
   UI_CONSULTA_EXISTENTE: {
     seleciona: arqs => arqs.some(f => moduloNovo(f) && linhas(f.patch ?? '', '+').some(l => /from\s+'\.\.\/(\.\.\/)*api\.js'/.test(l))),
@@ -241,11 +258,15 @@ const CLASSES = {
   },
   UI_LEITURA: {
     cabe: f => nucleo(TELA, f), extra: f => /^backend\/tests\/e2e\/[\w-]+\.e2e\.js$/.test(f.nome),
-    atesta: ['cada número exibido tem a mesma fonte e o mesmo recorte de antes', 'nenhum papel passou a ver mais', 'nenhum pedido novo por caminho indireto'],
+    atesta: ['cada número exibido tem a mesma fonte e o mesmo recorte de antes', 'nenhum papel passou a ver mais', 'nenhum pedido novo por caminho indireto', 'cada contagem ampliada no E2E corresponde a um item novo pedido, não a um elemento repetido'],
     conferir(arqs, rep, duvida) {
       for (const f of arqs) {
         const a = linhas(f.patch, '+'), d = linhas(f.patch, '-'), tem = (re, ls = a) => ls.some(l => re.test(l));
-        if (/^backend\//.test(f.nome)) { if (d.length || tem(/\.(skip|only)\b|process\.exit|^\s*return\s*;/)) rep('TESTE_ENFRAQUECIDO', f.nome); continue; }
+        if (/^backend\//.test(f.nome)) {
+          if ((d.length && !soAmpliaContagem(f.patch)) || tem(/\.(skip|only)\b|process\.exit|^\s*return\s*;/)) rep('TESTE_ENFRAQUECIDO', f.nome);
+          else if (d.length) duvida(f, a);
+          continue;
+        }
         const gemeo = f.nome.startsWith('apps/business/') ? f.nome.slice(14) : `apps/business/${f.nome}`;
         if (!f.sha || arqs.find(o => o.nome === gemeo)?.sha !== f.sha) rep('ESPELHO_DIVERGENTE', f.nome);
         if (/service-worker\.js$/.test(f.nome)) { if (!soVersaoDoCache(f)) rep('SERVICE_WORKER_ALEM_DO_CACHE', f.nome); continue; }
@@ -377,6 +398,19 @@ const passou = c => c.status === 'completed' && c.conclusion === 'success';
 const ehSha = v => typeof v === 'string' && /^[0-9a-f]{40}$/.test(v);
 const exigir = (ok, v) => { if (!ok) throw new Error('payload incompleto'); return v; };
 
+// O Render publica a API a partir de backend/ (rootDir), com a configuração do render.yaml. Commit que não muda essas entradas serve o mesmo código.
+const COMPONENTE_API = ['backend', 'render.yaml', '.node-version'];
+async function arvoreDaApi(api, sha) {
+  const t = await api.json(`${R}/git/trees/${sha}`), partes = COMPONENTE_API.map(p => t?.tree?.find(e => e.path === p));
+  return exigir(t?.sha === sha && t.truncated === false && partes.every(p => ehSha(p?.sha)), partes.map(p => `${p.mode} ${p.type} ${p.sha}`).join());
+}
+/** Mesmo commit ou mesma árvore da API. Árvore sem leitura não é igualdade. */
+async function mesmaApi(api, a, b) {
+  if (!ehSha(a) || !ehSha(b)) return false;
+  if (a === b) return true;
+  try { const [x, y] = await Promise.all([arvoreDaApi(api, a), arvoreDaApi(api, b)]); return x === y; } catch { return false; }
+}
+
 async function coletar(numero, api) {
   const ev = {}, falhas = [];
   const fonte = async (nome, ler) => {
@@ -435,6 +469,8 @@ async function coletar(numero, api) {
     fonte('monitor', async () => (await api.json(`${R}/actions/workflows/monitor.yml/runs?per_page=1`)).workflow_runs[0] ?? null),
     fonte('gateMain', async () => (await api.json(`${R}/contents/${GATE}?ref=main`)).sha)
   ]);
+  const live = ev.render?.find(d => d.status === 'live')?.commit.id;
+  if (live) ev.apiEfetiva = await mesmaApi(api, live, main) ? live : null;
   // Só a classe de consulta precisa provar a rota, e só pela base: o código do PR não entra.
   if (ev.arquivos && classeDe(ev.arquivos) === 'UI_CONSULTA_EXISTENTE') await fonte('rotasBase', async () => {
     const r = await api.json(`${R}/contents/${ROTAS_ARQUIVO}?ref=${main}`);
@@ -464,14 +500,14 @@ async function coletar(numero, api) {
 
 // ---------- Decisão ----------
 const novosAlertas = ev => ev.alertas.filter(a => !ev.alertasMain.some(b => b.number === a.number));
-/** Só vale se o deploy mais recente é o único live e publica exatamente a base. */
-function apiNaBase(deploys, base) {
+/** Só vale se o deploy mais recente é o único live e publica a base ou um commit com a mesma árvore da API. */
+function apiNaBase({ render: deploys, apiEfetiva }) {
   const [ultimo] = [...(deploys ?? [])].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-  return ultimo?.status === 'live' && ultimo.commit.id === base && deploys.filter(d => d.status === 'live').length === 1;
+  return ultimo?.status === 'live' && ultimo.commit.id === apiEfetiva && deploys.filter(d => d.status === 'live').length === 1;
 }
 
 // ---------- Saúde do monitor em SOMBRA ----------
-// Lê o commit que a API informou ao monitor da main. Só informa: não entra em ev, halts, decisão nem certificado, e MONITOR_SEM_SHA_DE_PRODUCAO continua fixo.
+// Lê o commit que a API informou ao monitor da main. Único efeito: sem leitura válida, MONITOR_SEM_SHA_DE_PRODUCAO é HALT.
 // O log só é lido depois de run, job, etapas e workflow conferidos pela API do GitHub. Formato diferente do esperado é INDISPONIVEL.
 const MONITOR = '.github/workflows/monitor.yml', MONITOR_BLOB = '24ab37adb0f45cc7310d79867280dcc3e6381044';
 const MONITOR_PASSOS = ['Set up job', 'API responde (tolera o serviço acordando)', 'Login alcança o Supabase (401 = no ar; 503 = banco pausado ou fora)', 'PWA publicada', 'Complete job'];
@@ -522,9 +558,9 @@ async function saudeEmSombra(ev, api, agora) {
   const live = ev.render?.find(d => d.status === 'live');
   if (lida) {
     const idade = agora - lida.hora, antes = quando => Date.parse(quando) <= lida.hora;
-    if (lida.commit !== base) motivos.add('SAUDE_DE_OUTRO_SHA');
+    if (!await mesmaApi(api, lida.commit, base)) motivos.add('SAUDE_DE_OUTRO_SHA');
     if (!(idade >= 0)) motivos.add('SAUDE_FUTURA'); else if (idade > MONITOR_MAX_MIN * 60_000) motivos.add('SAUDE_VENCIDA');
-    if (!ev.render) motivos.add('DEPLOY_SEM_FONTE'); else if (!apiNaBase(ev.render, base) || !antes(live.finishedAt)) motivos.add('DEPLOY_NAO_CONFIRMA');
+    if (!ev.render) motivos.add('DEPLOY_SEM_FONTE'); else if (!apiNaBase(ev) || live?.commit.id !== lida.commit || !antes(live.finishedAt)) motivos.add('DEPLOY_NAO_CONFIRMA');
     if (ev.publicacao?.sha !== base || ev.publicacao.estado !== 'success' || !antes(ev.publicacao.em)) motivos.add('PAGES_NAO_CONFIRMA');
   }
   // Última leitura: a saúde só vale para a main e o head que ainda são os atuais depois de colhidas todas as fontes.
@@ -532,8 +568,8 @@ async function saudeEmSombra(ev, api, agora) {
     const [p, m] = await Promise.all([api.json(`${R}/pulls/${ev.pr.number}`), api.json(`${R}/branches/main`)]);
     exigir(ehSha(p?.head?.sha) && ehSha(m?.commit?.sha), 0); igual(m.commit.sha, p.head.sha);
   });
-  if (!lida || motivos.size) return { efeito: 'NENHUM', estado: 'INDISPONIVEL', motivos: [...motivos].sort() };
-  return { efeito: 'NENHUM', estado: 'COMPROVADA', motivos: [], commit_sha: lida.commit, observado_em: new Date(lida.hora).toISOString(), expira_em: new Date(lida.hora + MONITOR_MAX_MIN * 60_000).toISOString(),
+  if (!lida || motivos.size) return { efeito: 'SO_COMMIT_DA_API', estado: 'INDISPONIVEL', motivos: [...motivos].sort() };
+  return { efeito: 'SO_COMMIT_DA_API', estado: 'COMPROVADA', motivos: [], commit_sha: lida.commit, observado_em: new Date(lida.hora).toISOString(), expira_em: new Date(lida.hora + MONITOR_MAX_MIN * 60_000).toISOString(),
     run_id: run.id, job_id: lida.job, deploy_id: live.id };
 }
 const SEM_GATE = /^(CHECK_|CI_DE_OUTRO_SHA|MERGE_NAO_TESTADO|MERGE_DIVERGENTE|BASE_DIVERGENTE|BRANCH_ATRASADA|E2E_PARCIAL)/, SEM_ALVO = /^(BASE_NAO_VERDE|CD_|MONITOR_)/;
@@ -546,17 +582,18 @@ const ausentes = (ev, halts, independente) => {
 };
 // Fixo no código: nenhuma API prova um ensaio de volta, então nenhum campo de PR ou evidência o declara feito.
 const BLOQUEIOS_AUTOMACAO = ['ROLLBACK_NAO_ENSAIADO: não há fonte verificável de reversão ensaiada', 'POLITICA_NAO_ATIVADA: modo sombra'];
-// Fato conferido em 2026-12-24: monitor.yml só testa se API, login e PWA respondem; /api/health não traz commit, e o head_sha do run é o do workflow.
-// Fica fixo até existir uma fonte real. Só os testes passam outra lista; a CLI não.
-const BLOQUEIOS_DE_FONTE = [['MONITOR_SEM_SHA_DE_PRODUCAO', 'o monitor não informa o commit que a API está servindo']];
+// O commit em produção vem do log do monitor (/api/health). Fonte nula, vencida, malformada ou de outra API é HALT; só a falta do Render não conta aqui,
+// porque o PR de backend já para em CD_API_DESCONHECIDO. Só os testes passam outra lista; a CLI não.
+const bloqueiosDoMonitor = ({ motivos }) => motivos.some(m => m !== 'DEPLOY_SEM_FONTE') ? [['MONITOR_SEM_SHA_DE_PRODUCAO', `o monitor não comprova o commit que a API está servindo: ${motivos.join(', ')}`]] : [];
 const canonico = v => Array.isArray(v) ? v.map(canonico) : v && typeof v === 'object'
   ? Object.fromEntries(Object.keys(v).sort().map(k => [k, canonico(v[k])])) : v;
-export async function avaliarPr(numero, { api = criarApi(), agora = new Date(), bloqueiosDeFonte = BLOQUEIOS_DE_FONTE, confirma = null } = {}) {
+export async function avaliarPr(numero, { api = criarApi(), agora = new Date(), bloqueiosDeFonte = null, confirma = null } = {}) {
   const { ev, falhas } = await coletar(numero, api);
+  const saude = await saudeEmSombra(ev, api, agora);
   const halts = [], notas = [];
   const halt = (codigo, detalhe = '') => halts.push({ codigo, detalhe: String(detalhe) });
   for (const f of falhas) halt('FONTE_DESCONHECIDA', f);
-  for (const [codigo, detalhe] of bloqueiosDeFonte) halt(codigo, detalhe);
+  for (const [codigo, detalhe] of bloqueiosDeFonte ?? bloqueiosDoMonitor(saude)) halt(codigo, detalhe);
   const { pr, main, merge } = ev;
   const arquivos = (ev.arquivos ?? []).map(f => { const [classe, dominio] = classificarArquivo(f); return { ...f, classe, dominio }; });
   const classe = arquivos.length ? ORDEM[Math.max(...arquivos.map(f => ORDEM.indexOf(f.classe)))] : 'IRREVERSIVEL';
@@ -626,11 +663,11 @@ export async function avaliarPr(numero, { api = criarApi(), agora = new Date(), 
     if (ev.alertas && ev.alertasMain) for (const a of novosAlertas(ev)) halt('ALERTA_NOVO', `#${a.number}`);
     // 5. Produção e ponto de partida. Base verde é pré-condição; não prova que a volta funciona.
     if ('publicacao' in ev && (ev.publicacao?.sha !== base || ev.publicacao?.estado !== 'success')) halt('CD_DESCONHECIDO', 'GitHub Pages não confirma a main atual');
-    if (arquivos.some(f => f.nome.startsWith('backend/') && !f.nome.startsWith('backend/tests/')) && !apiNaBase(ev.render, base)) halt('CD_API_DESCONHECIDO', 'nenhuma fonte legível confirma a main atual na API em produção');
+    if (arquivos.some(f => f.nome.startsWith('backend/') && !f.nome.startsWith('backend/tests/')) && !apiNaBase(ev)) halt('CD_API_DESCONHECIDO', 'nenhuma fonte legível confirma a main atual na API em produção');
     if ('monitor' in ev) {
       const idade = (agora - new Date(ev.monitor?.created_at ?? NaN)) / 60_000;
       if (!ev.monitor || !passou(ev.monitor) || !(idade >= 0 && idade <= MONITOR_MAX_MIN)) halt('MONITOR_NAO_PASS', ev.monitor ? `${ev.monitor.conclusion}, há ${Math.round(idade)} min` : 'sem execução');
-      // Liga a sondagem à main atual e à publicação da PWA. O commit da API segue sem fonte (BLOQUEIOS_DE_FONTE).
+      // Liga a sondagem à main atual e à publicação da PWA. O commit da API vem da saúde.
       if (ev.monitor && (ev.monitor.head_sha !== base || ev.monitor.head_branch !== 'main' || !(new Date(ev.monitor.created_at) >= new Date(ev.publicacao?.em ?? NaN)))) halt('MONITOR_DE_OUTRO_SHA', 'não rodou na main atual depois da publicação dela');
     }
     if (ev.checksBase) {
@@ -659,13 +696,13 @@ export async function avaliarPr(numero, { api = criarApi(), agora = new Date(), 
     automacao_permitida: false, bloqueios_automacao: BLOQUEIOS_AUTOMACAO,
     candidata: candidata && { ...candidata, evidencias_ausentes: ausentes(ev, halts, independente) },
     alertas: ev.alertas && ev.alertasMain ? { novos: novosAlertas(ev).length, legados: ev.alertas.length - novosAlertas(ev).length } : null,
-    saude_sombra: await saudeEmSombra(ev, api, agora),
+    saude_sombra: saude,
     halts, notas, provas_exigidas: [...new Set(dominios.flatMap(d => PROVAS[d] ?? []))],
     certificado: {
       head_sha: pr?.head?.sha ?? null, base_sha: main?.commit?.sha ?? null, merge_sha: merge?.sha ?? null, merge_tree: merge?.tree?.sha ?? null,
       gate_blob: GATE_BLOB,
       checks: [...ultimos(ev.checks ?? []).values()].map(c => ({ id: c.id, app: c.app?.slug, nome: c.name, resultado: c.conclusion ?? c.status })),
-      emitido_em: agora.toISOString(), evidencia_sha256: createHash('sha256').update(JSON.stringify(canonico({ ev, falhas: [...falhas].sort() }))).digest('hex')
+      emitido_em: agora.toISOString(), evidencia_sha256: createHash('sha256').update(JSON.stringify(canonico({ ev, saude, falhas: [...falhas].sort() }))).digest('hex')
     }
   };
 }
