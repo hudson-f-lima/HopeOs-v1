@@ -840,6 +840,8 @@ test('decomposição: unidade sem prova é indisponível; escopo empresa não de
   const entrada = entradaDecomp([ag('u1', SEG2, '09:00', 60, 'concluido', { unidade_id: null })]);
   const unidade = diagnosticarCapacidadeHistorica(entrada, SEG2, SEG2, { ...HOJE_DECOMP, unidadeId: UNI1 });
   assert.equal(unidade.totais.decomposicao.motivoIndisponivel, 'unidade_nao_comprovada');
+  for (const linha of todasAsLinhas(unidade)) assert.equal(linha.decomposicao.sobreposicaoExecutadaMin, null);
+  assert.equal(unidade.totais.S, 0); // legado intocado
   const empresa = diagnosticarCapacidadeHistorica(entrada, SEG2, SEG2, HOJE_DECOMP);
   assert.equal(empresa.totais.decomposicao.ocupadoMin, 60);
 });

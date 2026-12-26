@@ -72,7 +72,7 @@ function decompor({ J, B, G, F, Sx, E, O, Ua }, { escalaEstimada, periodoParcial
     ocupadoPct,
     bloqueadoPct,
     livrePct,
-    sobreposicaoExecutadaMin: Sx,
+    sobreposicaoExecutadaMin: unidadeNaoComprovada ? null : Sx,
     sobreposicaoAgendaMin: unidadeNaoComprovada ? null : O,
     agendaUnicaMin: unidadeNaoComprovada ? null : Ua,
     sobreposicaoAgendaPct: unidadeNaoComprovada || O === null ? null : percentual(O, Ua),
