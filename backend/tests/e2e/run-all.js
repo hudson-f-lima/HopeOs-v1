@@ -92,7 +92,7 @@ const CASOS = [
   { nome: 'painel-ritmo' },
   { nome: 'painel-periodo' },
   { nome: 'painel-sob-demanda' },
-  { nome: 'painel-resumo' },
+  { nome: 'painel-resumo', env: { DEV_CLOCK_ISO: '2026-11-29T15:00:00Z' } },
   { nome: 'desempenho-salao' },
   { nome: 'ocupacao-realizada' },
   { nome: 'split' },
