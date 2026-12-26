@@ -5,6 +5,12 @@
 - **Parciais:** §6 (monitor básico no ar; rastreio 5xx ausente) e §7 (flags de auth/SMTP no código, sem provedor validado).
 - **Encaminhados (pendentes de autorização, migration `031+` e/ou fornecedor):** §1 (Pagamentos B2C — preferência inicial do dono: **Asaas**, com camada desacoplada), §2 (NFS-e), §3 (WhatsApp API e SMS), §8 (Cobrança SaaS B2B), §9 (Fila assíncrona / outbox) e §10 (Calendário bidirecional e ERP externo).
 
+> **Atualização de 2026-12-26.** O schema e os serviços internos avançaram depois deste registro; as linhas "Falta" e "migration `031+`" abaixo devem ser lidas com isto:
+> - **§1:** intenções de pagamento e inbox de webhook (`038`) e sinal (`040`) existem. Faltam o adaptador Asaas, o valor `asaas` nos CHECKs do banco e a rota de webhook. Asaas confirmado na D-144.
+> - **§3:** consentimento e opt-out existem em `clientes` (`032`, D-116) e `podeContatar()` já os respeita. Falta o fornecedor.
+> - **§8:** planos, assinatura do salão, carteira e inadimplência existem (`039`, D-123). A cobrança segue bloqueada.
+> - **§9:** `domain_events` (`038`) e `OutboxWorker` existem; o worker não é iniciado pelo servidor.
+
 Origem: `docs/audit/AUDITORIA_E_BENCHMARK_2026-11-10.md` e revisão estratégica de 2026-11-30.
 
 ---

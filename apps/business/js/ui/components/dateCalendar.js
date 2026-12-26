@@ -24,14 +24,15 @@ export const PRESET_LABELS = {
   today: 'Hoje', tomorrow: 'Amanhã', this_week: 'Esta semana', next_week: 'Próxima semana',
   rest_of_month: 'Resto do mês', next_month: 'Próximo mês', custom: 'Personalizado',
   yesterday: 'Ontem', week_to_date: 'Esta semana', month_to_date: 'Este mês', last_month: 'Mês anterior',
-  this_month: 'Este mês'
+  last_90_days: '90 dias', this_month: 'Este mês'
 };
 export const DOT_LABELS = { conflict: 'conflito', closed: 'fechado', special: 'horário especial', normal: 'com agendamentos' };
 // Legenda numa linha só em 390px.
 export const DOT_SHORT_LABELS = { conflict: 'conflito', closed: 'fechado', special: 'especial', normal: 'agendado' };
 export const FUTURE_PRESETS = ['today', 'tomorrow', 'this_week', 'next_week', 'rest_of_month', 'next_month', 'custom'];
-// Para trás (comandas, estornos, caixa, painel), um dia perto de hoje (lembretes) e mês inteiro (ganhos).
+// Para trás (comandas, estornos, caixa), Painel (+ 90 dias), um dia perto de hoje (lembretes) e mês inteiro (ganhos).
 export const PAST_PRESETS = ['today', 'yesterday', 'week_to_date', 'month_to_date', 'last_month', 'custom'];
+export const PAINEL_PRESETS = ['today', 'yesterday', 'week_to_date', 'month_to_date', 'last_month', 'last_90_days', 'custom'];
 export const DAY_PRESETS = ['today', 'tomorrow', 'custom'];
 export const MONTH_PRESETS = ['this_month', 'last_month', 'custom'];
 
