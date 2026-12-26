@@ -223,14 +223,30 @@ test('U09 atendimento multi-serviço persiste unidade_id derivada de auth+prof, 
   const diaGrupo = '2026-11-27';
   const manha = { ativo: true, inicio: '09:00', fim: '18:00' };
   const sem = { dom: manha, seg: manha, ter: manha, qua: manha, qui: manha, sex: manha, sab: manha };
+  const snapEmpHorario = structuredClone(db.empresas[0].horario_por_dia);
+  const snapDisp = structuredClone(db.disponibilidade_semanal || []);
+  const hadUnidades = Object.hasOwn(db, 'unidades');
+  const snapUnidades = hadUnidades ? structuredClone(db.unidades) : null;
   const snapServ = structuredClone(db.servicos);
   const snapProf = structuredClone(db.profissionais);
   const snapAg = structuredClone(db.agendamentos);
+  const snapEv = structuredClone(db.agendamento_eventos || []);
   try {
     db.empresas[0].horario_por_dia = sem;
+    db.unidades = [
+      ...(db.unidades || []),
+      { id: UA, empresa_id: E, nome: 'Unidade A', ativo: true },
+      { id: UB, empresa_id: E, nome: 'Unidade B', ativo: true }
+    ];
+    db.disponibilidade_semanal = db.disponibilidade_semanal || [];
+    for (const profId of [null, PA, PA2, PB]) {
+      for (let d = 0; d <= 6; d++) {
+        db.disponibilidade_semanal.push({ id: `u09-${profId || 'emp'}-${d}`, empresa_id: E, profissional_id: profId, dia_semana: d, inicio: '09:00', fim: '18:00', a_cada_semanas: 1, semana_ancora: null });
+      }
+    }
     db.servicos.push({ id: SERV2, empresa_id: E, nome: 'Barba', valor_centavos: 2000, duracao_min: 30, ativo: true });
     db.profissionais.forEach(p => { if (p.empresa_id === E) p.horario = sem; });
-    db.profissionais.push({ id: PA2, empresa_id: E, nome: 'Prof A2', ativo: true, unidade_id: UA, horario: sem });
+    db.profissionais.push({ id: PA2, empresa_id: E, nome: 'Prof A2', ativo: true, unidade_id: UA, horario: sem, escala_publicada_em: '2026-01-01T00:00:00.000Z' });
 
     // Multi-pro na mesma unidade UA ignora unidade_id forjada no body/query e grava UA nas duas etapas.
     const r = await req('POST', `/api/agenda/atendimentos?unidade_id=${UB}`, {
@@ -260,9 +276,13 @@ test('U09 atendimento multi-serviço persiste unidade_id derivada de auth+prof, 
     assert.strictEqual(cross.data?.error?.code, 'ATENDIMENTO_UNIDADE_CONFLITO');
     assert.strictEqual(db.agendamentos.length, antes, 'cross-unit não grava');
   } finally {
+    db.empresas[0].horario_por_dia = snapEmpHorario;
+    db.disponibilidade_semanal.splice(0, db.disponibilidade_semanal.length, ...snapDisp);
+    if (hadUnidades) db.unidades = snapUnidades; else delete db.unidades;
     db.servicos.splice(0, db.servicos.length, ...snapServ);
     db.profissionais.splice(0, db.profissionais.length, ...snapProf);
     db.agendamentos.splice(0, db.agendamentos.length, ...snapAg);
+    if (Array.isArray(db.agendamento_eventos)) db.agendamento_eventos.splice(0, db.agendamento_eventos.length, ...snapEv);
   }
 });
 
