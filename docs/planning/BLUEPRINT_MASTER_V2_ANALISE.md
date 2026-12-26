@@ -1,5 +1,7 @@
 # Análise — "Blueprint Master Unificado HOPEOS v2.0 (M01–M12)" (2026-11-22)
 
+> **Nota de 2026-12-26:** as classes abaixo são de 22/11. Depois disso entraram identidade familiar (`037`), inbox e outbox (`038`), SaaS B2B (`039`), sinal e Trust Score (`040`), cashback e contas (`041`) e capacidade e lista de espera (`042`). Integrado no código não significa ativado: ver [PROJECT_STATE](../PROJECT_STATE.md#estado-atual-e-retomada).
+
 ## Origem e escopo
 - Documento externo enviado pelo Platform Owner com `/avaliar-proposta`. Propõe 4 domínios novos (`crm/`, `finance/`, `messaging/`, `workers/` + `webhooks/`), schema "canônico" com `unidade_id` em tudo e 12 módulos em 4 fases.
 - Continua as análises anteriores: `BLUEPRINT_BEAUTY_WELLNESS_ANALISE.md` (cashback, sinal, gamificação), `AGENDAMENTO_INTELIGENTE_ANALISE.md`, D-047, D-054, D-060. O que já foi decidido lá não é rediscutido aqui.

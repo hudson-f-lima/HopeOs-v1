@@ -1,6 +1,6 @@
 # PRD — API no Cloud Run em São Paulo, cobrança por requisição (DRAFT)
 
-> **Estado: DRAFT ONLY.** Nenhuma conta, projeto GCP, deploy, segredo, DNS ou variável de produção alterados.
+> **Estado: DRAFT, em homologação.** E0 a E3 feitas (projeto GCP e deploy de homologação em São Paulo, §0). Produção continua no Render; o corte (E4) não está autorizado.
 > Decisão proposta: **D-139** (conferir contra a `main` na promoção). Base: `main` em `a1fafc9`.
 > Escolha do Platform Owner em 2026-12-12: **cenário B**, cobrado por requisição, ~152 mil requisições/mês.
 

@@ -22,7 +22,7 @@ Os números a partir da 048 são reserva; o definitivo sai no PR.
 | 5 | Fila de conciliação do estorno | Regra aprovada na D-142 | Conferir se o schema atual comporta; se sim, sai da lista | D-142 |
 | 6 | Fim da gravação dupla de `comando_gorjetas` | Bloqueado (046+) | Confirmar que nenhum leitor usa o legado | `PROJECT_STATE.md`, M16 PR 5 |
 | 7 | Comanda aberta e venda interna persistentes | Contrato proposto | Regras de acesso, cancelamento e preço | D-057 |
-| 8 | Consentimento e opt-out de mensagens | Citado, sem desenho | Fornecedor de WhatsApp ou SMS | `INTEGRACOES_FUTURAS.md` §3 |
+| 8 | Consentimento e opt-out de mensagens | Colunas já existem em `clientes` desde a `032` (D-116) | Fornecedor de WhatsApp ou SMS; conferir se sobra alguma necessidade de SQL (cota, inbox) | `INTEGRACOES_FUTURAS.md` §3 |
 | 9 | Autocadastro de salão | Sem desenho | Decidir se vai existir; conferir se exige SQL | D-144 |
 | 10 | `unidade_id` em disponibilidade e em `atendimento_criar`; rede de unidades | Direção aprovada, **bloqueado até a V1.5** | Contador, jurídico e autorização da V1.5 | D-073 |
 
