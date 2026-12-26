@@ -1,7 +1,7 @@
 // Comandas → checkout direto da lista, item da agenda visível desde a entrada (HOPE-CHECKOUT-UX-LAB-01).
 // Só dados sintéticos. Roda sob a CSP de produção. Controles negativos (26/12/2026): sem o item na
-// entrada, sem preservar o rascunho intacto, sem a guarda do profissional e com a ordem antiga dos
-// blocos, cada um reprova.
+// entrada, sem preservar o rascunho intacto, sem a guarda do profissional, sem a substituição pelo
+// campo e com a ordem antiga dos blocos, cada um reprova.
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 const { autorizacaoAdmin } = require('./sessao-fixture');
@@ -60,7 +60,9 @@ const visivelSemRolar = async (p, quantos) => {
   await plantar('profissional_servicos', [{ empresa_id: empresa, profissional_id: bruno.id, servico_id: PEZINHO }]);
   await plantar('clientes', [
     { id: UNICO, empresa_id: empresa, nome: 'Sintetico Unico', ativo: true },
-    { id: GRUPO, empresa_id: empresa, nome: 'Sintetico Grupo', ativo: true }
+    { id: GRUPO, empresa_id: empresa, nome: 'Sintetico Grupo', ativo: true },
+    // Casos de troca/soma/sem profissional. Antes do login: o catálogo de clientes carrega na entrada.
+    ...[['a', 'Sintetico Troca'], ['b', 'Sintetico Soma'], ['c', 'Sintetico SemProf'], ['9', 'Sintetico Edicao']].map(([n, nome]) => ({ id: uid(n), empresa_id: empresa, nome, ativo: true }))
   ]);
   const ag = (id, cliente, horario) => ({ id, empresa_id: empresa, profissional_id: bruno.id, servico_id: PEZINHO,
     cliente_id: cliente, data: HOJE, horario, duracao_min: 30, status: 'agendado', valor_centavos: 2000 });
@@ -182,6 +184,72 @@ const visivelSemRolar = async (p, quantos) => {
     await p.click('#btnSimular');
     await p.locator('#cardPreview').waitFor();
     assert.equal(posts.at(-1)[1].itens[0].profissionalId, bruno.id);
+
+    // Troca de serviço pelo campo substitui o da agenda (como na base); somar exige "+ Adicionar".
+    // Um cliente por caso: dois horários do mesmo cliente no dia entram agrupados.
+    await plantar('agendamentos', [ag(uid('d'), uid('a'), '19:00:00'), ag(uid('e'), uid('b'), '20:00:00'),
+      { ...ag(uid('f'), uid('c'), '21:00:00'), profissional_id: null }]);
+    const escolherServico = async nome => {
+      await p.fill('#coServico', nome);
+      await p.locator('#coServico ~ div [data-value]').filter({ hasText: nome }).first().click();
+    };
+    const nomes = () => itens(p).locator('.co-item-desc').allInnerTexts();
+    const abrir = async agId => {
+      await p.click('#btnVoltarCheckoutComandas');
+      await p.click('#btnAtualizarComandas');
+      await direto(p, agId).click();
+      await p.locator('#comandasCheckout').waitFor();
+    };
+
+    await abrir(uid('d'));
+    await escolherServico('Corte');
+    assert.deepEqual(await nomes(), [], 'o serviço da agenda sai da lista enquanto é substituído');
+    // A consulta de cobertura esconde o aviso enquanto roda.
+    await p.waitForFunction(() => /Substitui o serviço da agenda/.test(document.getElementById('coCampoPendenteAviso').textContent));
+    await p.waitForFunction(() => /60,00/.test(document.getElementById('coTotalVivo').textContent));
+    await p.fill('#coServico', '');
+    await p.waitForFunction(() => document.querySelectorAll('#coItensLista [data-item]').length === 1);
+    assert.deepEqual(await nomes(), ['Pezinho · Bruno'], 'desistir da troca devolve o item');
+    await escolherServico('Corte');
+    await p.click('#coFormaChips [data-forma-chip="dinheiro"]');
+    await p.click('#btnSimular');
+    await p.locator('#cardPreview').waitFor();
+    assert.deepEqual(await nomes(), ['Corte · Bruno']);
+    await p.click('#btnFechar');
+    await p.locator('#cardResultado').waitFor();
+    const troca = posts.filter(x => x[0] === '/api/checkout/close').at(-1)[1];
+    assert.deepEqual(troca.itens, [{ tipo: 'servico', servicoId: corte.id, profissionalId: bruno.id }]);
+    assert.deepEqual(troca.payments, [{ formaCode: 'dinheiro', valorCentavos: 6000 }]);
+    assert.equal(troca.agendamentoId, uid('d'));
+    assert.equal(caixa(await db('caixa_movimentos')).at(-1), 6000);
+
+    await abrir(uid('e'));
+    await escolherServico('Corte');
+    await p.click('#btnAddItem');
+    assert.deepEqual(await nomes(), ['Pezinho · Bruno', 'Corte · Bruno'], 'somar é ação explícita');
+    await p.waitForFunction(() => /80,00/.test(document.getElementById('coTotalVivo').textContent));
+
+    // Profissional corrigido no ✎ continua valendo quando o serviço é trocado pelo campo.
+    await plantar('agendamentos', [ag(uid('9'), uid('9'), '22:00:00')]);
+    await abrir(uid('9'));
+    await p.click('[data-editar-item="0"]');
+    await p.selectOption('[data-edit-prof="0"]', ana.id);
+    await p.click('[data-salvar-item="0"]');
+    await escolherServico('Corte');
+    await p.click('#coFormaChips [data-forma-chip="dinheiro"]');
+    await p.click('#btnSimular');
+    await p.locator('#cardPreview').waitFor();
+    assert.deepEqual(posts.at(-1)[1].itens, [{ tipo: 'servico', servicoId: corte.id, profissionalId: ana.id }]);
+
+    // Sem profissional: segue no campo e a simulação continua bloqueada.
+    await abrir(uid('f'));
+    assert.equal(await itens(p).count(), 0);
+    assert.match(await p.inputValue('#coServico'), /^Pezinho/);
+    const enviados = posts.length;
+    await p.click('#coFormaChips [data-forma-chip="dinheiro"]');
+    await p.click('#btnSimular');
+    await p.waitForFunction(() => /Selecione o profissional do serviço/.test(document.body.innerText));
+    assert.equal(posts.length, enviados);
 
     // Plano de assinatura (consulta simulada): a cobertura não transforma a entrada intacta em "editada".
     await plantar('agendamentos', [ag(uid(7), UNICO, '18:00:00')]);

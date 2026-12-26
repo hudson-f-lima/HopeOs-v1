@@ -90,6 +90,10 @@ let coberturaPendente = false;
 let coberturaDosCampos = null;
 let clienteDoRascunho = null;
 let agendamentoDoRascunho = null;
+// Item que a agenda pôs na lista ao abrir e, enquanto o campo Serviço tiver outra escolha, o mesmo
+// item fora da lista (como quando o serviço ficava no campo).
+let itemDaAgenda = null;
+let agendaEmSubstituicao = null;
 let agendamentosGrupoDisponiveis = [];
 let rascunhoInicial = null;
 let editingItemIdx = null;
@@ -204,6 +208,29 @@ function profissionalDivergeDaAgenda() {
     item.servicoId === ag.servico_id && campo && campo !== ag.profissional_id && campo !== item.profissionalId);
 }
 
+// Escolher outro serviço no campo substitui o da agenda; desistir devolve o item. Somar é só pelo
+// "+ Adicionar à comanda" (ou pelos atalhos), nunca por só escolher no campo.
+function sincronizarSubstituicao() {
+  if (state.fuzzyServico?.getValue()) {
+    const indice = itemDaAgenda ? state.comandaItens.indexOf(itemDaAgenda) : -1;
+    if (indice < 0) return;
+    state.comandaItens.splice(indice, 1);
+    agendaEmSubstituicao = { item: itemDaAgenda, indice };
+    editingItemIdx = null;
+  } else {
+    if (!agendaEmSubstituicao) return;
+    state.comandaItens.splice(agendaEmSubstituicao.indice, 0, agendaEmSubstituicao.item);
+    agendaEmSubstituicao = null;
+  }
+  renderComandaItens();
+}
+
+// O item da agenda deixa de ser substituível: ou foi somado ao novo, ou o novo tomou o lugar dele.
+function encerrarSubstituicao() {
+  itemDaAgenda = null;
+  agendaEmSubstituicao = null;
+}
+
 function itensDosCampos(exigir) {
   const servicoId = state.fuzzyServico.getValue();
   const produtoId = state.fuzzyProduto.getValue();
@@ -307,9 +334,11 @@ function renderBarraViva() {
   if (pendenteEl) {
     // Plano do serviço ainda nos campos (agendamento): aparece desde a abertura da comanda.
     const planoDosCampos = camposPendentes.map(i => i.planoTexto).filter(Boolean).join(' · ');
-    const mostrarPendente = (state.comandaItens.length > 0 && camposPendentes.length > 0) || Boolean(planoDosCampos);
+    const trocando = Boolean(agendaEmSubstituicao);
+    const mostrarPendente = trocando || (state.comandaItens.length > 0 && camposPendentes.length > 0) || Boolean(planoDosCampos);
     pendenteEl.classList.toggle('hidden', !mostrarPendente);
     pendenteEl.textContent = !mostrarPendente ? ''
+      : trocando ? 'Substitui o serviço da agenda. Para somar, toque em "+ Adicionar à comanda".' + (planoDosCampos ? ` ${planoDosCampos}` : '')
       : planoDosCampos ? `${planoDosCampos} — entra na comanda ao adicionar ou simular`
         : `+${camposPendentes.length} nos campos entra ao simular`;
   }
@@ -350,6 +379,8 @@ function adicionarItem() {
     validarSelecoesDigitadas();
     const novos = itensDosCamposComCobertura(true);
     if (state.comandaItens.length + novos.length > MAX_ITENS) throw new Error(`Uma comanda aceita até ${MAX_ITENS} itens.`);
+    if (agendaEmSubstituicao) state.comandaItens.splice(agendaEmSubstituicao.indice, 0, agendaEmSubstituicao.item);
+    encerrarSubstituicao();
     state.comandaItens.push(...novos);
     // O profissional continua no campo para o próximo item (teste de 13/12/2026).
     limparCamposDeItem({ manterProfissional: true });
@@ -407,6 +438,7 @@ function usarAtalho(tipo, id) {
   const profissionalId = state.fuzzyProfissional.getValue();
   if (tipo === 'servico' && !profissionalId) {
     state.fuzzyServico.setValue(id);
+    sincronizarSubstituicao();
     invalidatePreview();
     msg.textContent = 'Escolha o profissional e toque em "Adicionar à comanda".';
     document.getElementById('coProfissional').focus();
@@ -727,6 +759,8 @@ export async function simular() {
       return;
     }
     esconderPendencia();
+    // O catálogo pode ter limpado o campo sem evento: o item da agenda volta antes da conta.
+    sincronizarSubstituicao();
     validarSelecoesDigitadas();
     const clienteId = state.fuzzyCliente.getValue();
     // O que ficou nos campos (sem tocar em "Adicionar à comanda") entra na lista antes da conta:
@@ -738,6 +772,7 @@ export async function simular() {
     if (quantidade > MAX_ITENS) throw new Error(`Uma comanda aceita até ${MAX_ITENS} itens.`);
     if (servicosSemProfissional()) throw new Error(MSG_ITEM_SEM_PROFISSIONAL);
     if (!pendentes.length && profissionalDivergeDaAgenda()) throw new Error(MSG_PROFISSIONAL_DIVERGENTE);
+    encerrarSubstituicao();
     if (pendentes.length) {
       state.comandaItens.push(...pendentes);
       limparCamposDeItem({ manterProfissional: true });
@@ -1107,6 +1142,7 @@ function limparRascunho() {
   clienteDoRascunho = null;
   agendamentoDoRascunho = null;
   agendamentosGrupoDisponiveis = [];
+  encerrarSubstituicao();
   rascunhoInicial = null;
   editingItemIdx = null;
   state.agendamentoIdParaCheckout = null;
@@ -1264,6 +1300,7 @@ export function prefillCheckoutFromAgendamento(item) {
       const daAgenda = camposSemErro();
       if (daAgenda.length) {
         state.comandaItens.push(...daAgenda);
+        itemDaAgenda = daAgenda[0];
         limparCamposDeItem({ manterProfissional: true });
         renderComandaItens();
       }
@@ -1284,6 +1321,7 @@ export function prefillCheckoutFromAgendamento(item) {
 }
 
 export function onCheckoutFieldChanged(campo) {
+  if (campo === 'servico') sincronizarSubstituicao();
   if (campo === 'forma') {
     renderFormaChips();
     invalidatePayload();
@@ -1687,6 +1725,8 @@ export function initCheckout() {
         item.profissionalId = nextProf;
       }
       editingItemIdx = null;
+      // Trocar o serviço pelo campo usa o profissional do campo: ele acompanha a correção feita aqui.
+      if (item === itemDaAgenda) state.fuzzyProfissional.setValue(item.profissionalId);
       limparCobertura(item);
       renderComandaItens();
       invalidatePreview();
@@ -1759,6 +1799,8 @@ export function initCheckout() {
       }
       if (id === 'coCliente' || id === 'coServico') hideAttachSuggestion();
       if (id === 'coProfissional') marcarProfissionalObrigatorio(false);
+      // Este listener roda antes do do FuzzyField, que só então apaga a seleção digitada por cima.
+      if (id === 'coServico') setTimeout(sincronizarSubstituicao, 0);
       invalidatePreview();
       queueMicrotask(() => {
         if (state.splitEnabled) updateLastSplitRowDisplay();
