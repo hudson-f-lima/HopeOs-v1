@@ -18,7 +18,7 @@ jobs:
       github.event_name == 'pull_request' &&
       github.event.pull_request.draft == true &&
       github.base_ref == 'main' &&
-      github.event.pull_request.base.sha == 'e7905169c755b573b6e2cdc286df5e8d6d8408c3' &&
+      github.event.pull_request.base.sha == '663cd3caf7fb81837d2dfabdd91a4a2c8e8ab5ca' &&
       github.head_ref == 'lab/grupo-unidade-pg-draft' &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
@@ -59,8 +59,8 @@ jobs:
           }
           trap cleanup EXIT
 
-          EXPECTED_BASE='e7905169c755b573b6e2cdc286df5e8d6d8408c3'
-          EXPECTED_COMP_TREE='286c3f4bb10e78f514da1e4fd628749c9cba29f0'
+          EXPECTED_BASE='663cd3caf7fb81837d2dfabdd91a4a2c8e8ab5ca'
+          EXPECTED_COMP_TREE='3201fccc433572c94584a8176e17195310b96123'
           LAB_WF='.github/workflows/lab-grupo-unidade-pg.yml'
 
           [[ "$PR_BASE_REF" == 'main' ]] || { echo "GUARD_FAIL: base_ref inesperado: $PR_BASE_REF" >&2; exit 1; }
