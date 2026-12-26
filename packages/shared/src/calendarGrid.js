@@ -141,6 +141,7 @@ export function resolvePresetRange(presetKey, todayIso) {
     case 'week_to_date': return { start: addDays(todayIso, -dow), end: todayIso };
     case 'month_to_date': return { start: toIso(a, m, 1), end: todayIso };
     case 'last_month': return { start: toIso(a, m - 1, 1), end: toIso(a, m, 0) };
+    case 'last_90_days': return { start: addDays(todayIso, -89), end: todayIso };
     case 'this_month': return { start: toIso(a, m, 1), end: toIso(a, m + 1, 0) };
     default: return null;
   }

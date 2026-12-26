@@ -80,7 +80,7 @@ const avisoDoMes = (texto, mes) => norm(texto).startsWith('Mostrando ' + mesTxt(
   await a.click('#navDashboard');
   await Promise.all(['bentoDinheiroValor', 'bentoAgendaValor', 'bentoCaixaValor'].map(id => esperarFace(a, id)));
   await a.waitForTimeout(400);
-  confere('um seletor de período no topo do Painel, antes da grade', await a.locator('#tab-dashboard #painelPeriodo .hcal-chip').count() === 6
+  confere('um seletor de período no topo do Painel, antes da grade', await a.locator('#tab-dashboard #painelPeriodo .hcal-chip').count() === 7
     && await a.evaluate(() => { const s = document.getElementById('painelPeriodo'); const g = document.getElementById('painelBento'); return !!(s.compareDocumentPosition(g) & Node.DOCUMENT_POSITION_FOLLOWING); }));
   confere('padrão: "Este mês", como o Painel já mostrava', norm(await a.textContent('#painelPeriodo .hcal-chip.selected')) === 'Este mês');
   confere('padrão: a ocupação usa 1º do mês até hoje', a.pedidos.includes(`/api/insights/occupancy?from=${INI_ATUAL}&to=${hojeSP}`), a.pedidos.filter(x => x.includes('occupancy')).join(' '));
@@ -171,6 +171,23 @@ const avisoDoMes = (texto, mes) => norm(texto).startsWith('Mostrando ' + mesTxt(
   const mesmoMes = semana.every(x => !x.startsWith('/api/cockpit') && !x.startsWith('/api/relatorios/cota-parte'));
   // Se a semana começou no mês anterior, o fim continua neste mês: o mês das contas mensais não muda.
   confere('"Esta semana" (mesmo mês do fim): ocupação consultada de novo, Cockpit e cota-parte não', pediu(semana, '/api/insights/occupancy') && mesmoMes, semana.join(' '));
+  // Preset "90 dias" (HOPE-UX-PERIOD-01): janela móvel inclusiva de 90 dias até hojeSP (mês incompleto incluso); mensais seguem no mês atual.
+  const [, , DIA_HOJE] = hojeSP.split('-').map(Number);
+  const INI_90 = iso(ANO, MES, DIA_HOJE - 89);
+  const n90 = a.pedidos.length;
+  const resp90 = a.waitForResponse(r => r.url().includes(`/api/insights/occupancy?from=${INI_90}&to=${hojeSP}`) && r.ok());
+  await a.click('#painelPeriodo [data-atalho="last_90_days"]');
+  await resp90;
+  await a.waitForTimeout(400);
+  const p90 = pedidosDesde(a, n90);
+  const nota90 = norm(await a.textContent('#painelPeriodoNota'));
+  const notaEsperada90 = `Período selecionado: ${ddmm(INI_90)} a ${ddmm(hojeSP)}. Contas mensais: ${mesTxt(MES_ATUAL)}. Indicadores de hoje: hoje. Dados conforme cobertura disponível.`;
+  confere('"90 dias": chip selecionado, resumo de 90 dias até hoje, nota gestor clara e mensais sem recarregar', norm(await a.textContent('#painelPeriodo .hcal-chip.selected')) === '90 dias'
+    && norm(await a.textContent('#painelPeriodo .hcal-resumo')).startsWith(ddmm(INI_90) + ' a ' + ddmm(hojeSP) + ' · 90 dias')
+    && nota90 === notaEsperada90
+    && !nota90.includes('Os cartões seguem')
+    && p90.includes(`/api/insights/occupancy?from=${INI_90}&to=${hojeSP}`)
+    && p90.every(x => !x.startsWith('/api/cockpit') && !x.startsWith('/api/relatorios/cota-parte')), `${nota90} | ${p90.join(' ')}`);
 
   // ---- Raio-X gerencial (lente Financeiro): fonte e recorte de cada número, sem stale, sem inventar zero ----
   await a.click('#painelPeriodo [data-atalho="month_to_date"]');

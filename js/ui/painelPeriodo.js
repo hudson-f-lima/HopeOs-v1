@@ -9,7 +9,7 @@
 // Trocar o período avisa 'painel:periodo' no stateBus; quem depende dele recarrega sem recarregar a página.
 import { state, stateBus, sessionPode } from '../state.js';
 import { todayStr } from '../utils.js';
-import { createHopeDateCalendar, PAST_PRESETS } from './components/dateCalendar.js';
+import { createHopeDateCalendar, PAINEL_PRESETS } from './components/dateCalendar.js';
 import { resolvePresetRange, formatRange, MAX_RANGE_DAYS } from '../calendar-grid.js';
 
 const el = id => document.getElementById(id);
@@ -86,7 +86,7 @@ export function pintarEscopos() {
     const { inicio, fim } = periodoPainel();
     // A recepção não tem conta mensal no Painel (Dinheiro e Equipe são de gestão): a nota não fala delas.
     resumo.textContent = sessionPode('painel:financeiro')
-      ? 'Os cartões seguem ' + formatRange(inicio, fim) + '. Contas mensais usam ' + mesPorExtenso(mesDoPainel()) + '; o que é de hoje continua de hoje.'
+      ? 'Período selecionado: ' + formatRange(inicio, fim) + '. Contas mensais: ' + mesPorExtenso(mesDoPainel()) + '. Indicadores de hoje: hoje. Dados conforme cobertura disponível.'
       : 'A Agenda segue ' + formatRange(inicio, fim) + '; o que é de hoje continua de hoje.';
   }
 }
@@ -96,7 +96,7 @@ export function initPainelPeriodo() {
   if (!raiz || seletor) return;
   sessaoDoPeriodo = state.session;
   seletor = createHopeDateCalendar(raiz, {
-    mode: 'range', presets: PAST_PRESETS, initialPreset: 'month_to_date', today: todayStr, maxDate: todayStr,
+    mode: 'range', presets: PAINEL_PRESETS, initialPreset: 'month_to_date', today: todayStr, maxDate: todayStr,
     maxRangeDays: MAX_RANGE_DAYS, label: 'Período do Painel',
     onSelect: r => {
       periodo = { inicio: r.start, fim: r.end };
