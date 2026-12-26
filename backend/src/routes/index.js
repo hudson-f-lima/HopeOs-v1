@@ -1,4 +1,5 @@
 const express = require('express');
+const { rateLimit } = require('express-rate-limit');
 const { SupabaseRepository } = require('../repositories/SupabaseRepository');
 const { loadDataContract } = require('../services/DataContractService');
 const { getSnapshot } = require('../services/SnapshotService');
@@ -1751,6 +1752,24 @@ function periodoInsights(query) {
   return { from, to, hoje, minutoAtual };
 }
 
+const {
+  criarHandlerCapacidadeHistorica, exigirAtorCapacidadeHistorica, chaveLimiteCapacidadeHistorica,
+  recusarExcessoCapacidadeHistorica, RATE_LIMIT_MAX_PADRAO, RATE_LIMIT_JANELA_MS_PADRAO
+} = require('../services/CapacityHistoryEndpoint');
+// Janela fixa no MemoryStore: a contagem é por processo (não distribuída) e zera no restart.
+const rateLimitCapacityHistory = rateLimit({
+  windowMs: RATE_LIMIT_JANELA_MS_PADRAO,
+  limit: RATE_LIMIT_MAX_PADRAO,
+  keyGenerator: chaveLimiteCapacidadeHistorica,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  handler: recusarExcessoCapacidadeHistorica
+});
+const handleCapacityHistory = criarHandlerCapacidadeHistorica({
+  criarServico: empresaId => new InsightsService(empresaId),
+  agora: () => agoraNoFuso(env.APP_TIMEZONE, clock.agora())
+});
+
 router.get('/insights/occupancy', authorize('painel:operacional'), async (req, res, next) => {
   try {
     const { from, to, hoje, minutoAtual } = periodoInsights(req.query);
@@ -1759,6 +1778,8 @@ router.get('/insights/occupancy', authorize('painel:operacional'), async (req, r
     res.json({ ok: true, data });
   } catch (err) { next(err); }
 });
+
+router.get('/insights/capacity-history', exigirAtorCapacidadeHistorica, rateLimitCapacityHistory, authorize('painel:financeiro'), handleCapacityHistory);
 
 router.get('/insights/margin', authorize('painel:financeiro'), async (req, res, next) => {
   try {

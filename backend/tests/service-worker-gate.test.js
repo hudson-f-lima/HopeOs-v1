@@ -12,15 +12,26 @@ const path = require('path');
 const vm = require('vm');
 
 const SRC = fs.readFileSync(path.join(__dirname, '../../apps/business/service-worker.js'), 'utf8');
+const INDEX = fs.readFileSync(path.join(__dirname, '../../apps/business/index.html'), 'utf8');
+const ESCOPO = 'https://app.test/repo/';
+const noEscopo = caminho => new URL(caminho, ESCOPO).href;
 
 function criarAmbiente({ rede, preload, relogio, source = SRC }) {
   const lojas = new Map();
+  const precache = [];
   const handlers = {};
   const guardar = nome => { if (!lojas.has(nome)) lojas.set(nome, new Map()); return lojas.get(nome); };
   const caches = {
     async open(nome) {
       const l = guardar(nome);
-      return { async addAll(urls) { for (const u of urls) l.set(String(u), { corpo: `precache:${u}` }); }, async put(req, res) { l.set(req.url, res); }, async match(req) { return l.get(typeof req === 'string' ? req : req.url); } };
+      // Como no navegador: URL vira Request, chave é a URL absoluta, e uma resposta ruim não grava nada.
+      const addAll = async itens => {
+        const pedidos = itens.map(i => i instanceof Request ? i : new Request(noEscopo(i)));
+        const respostas = await Promise.all(pedidos.map(p => rede(p)));
+        if (respostas.some(r => !r.ok)) throw new TypeError('addAll: resposta sem sucesso');
+        pedidos.forEach((p, i) => { precache.push({ url: p.url, cache: p.cache }); l.set(p.url, respostas[i]); });
+      };
+      return { addAll, async put(req, res) { l.set(req.url, res); }, async match(req) { return l.get(typeof req === 'string' ? req : req.url); } };
     },
     async match(req) { for (const l of lojas.values()) if (l.has(req.url)) return l.get(req.url); return undefined; },
     async keys() { return [...lojas.keys()]; },
@@ -29,12 +40,12 @@ function criarAmbiente({ rede, preload, relogio, source = SRC }) {
   const mensagens = [];
   const self = {
     addEventListener: (t, f) => { handlers[t] = f; }, location: { origin: 'https://app.test' }, skipWaiting: async () => {},
-    registration: { scope: 'https://app.test/repo/', ...(preload ? { navigationPreload: { enable: preload } } : {}) },
+    registration: { scope: ESCOPO, ...(preload ? { navigationPreload: { enable: preload } } : {}) },
     clients: { claim: async () => {}, matchAll: async () => [{ postMessage: m => mensagens.push(m) }] }
   };
   const fetchFalso = async (req, options) => rede(req, options);
-  vm.runInNewContext(source, { self, caches, fetch: fetchFalso, URL, Promise, Response, console, setTimeout: relogio ? relogio.setTimeout : setTimeout, clearTimeout: relogio ? relogio.clearTimeout : clearTimeout });
-  return { handlers, lojas, caches, self, mensagens };
+  vm.runInNewContext(source, { self, caches, fetch: fetchFalso, URL, Request, Promise, Response, console, setTimeout: relogio ? relogio.setTimeout : setTimeout, clearTimeout: relogio ? relogio.clearTimeout : clearTimeout });
+  return { handlers, lojas, caches, self, mensagens, precache };
 }
 
 const resposta = corpo => ({ ok: true, corpo, clone() { return { ok: true, corpo }; } });
@@ -99,8 +110,8 @@ test('SW5 versão nova: a instalação guarda o shell no cache novo e a ativaç�
   assert.deepStrictEqual([...amb.lojas.keys()].filter(k => k.startsWith('hope-os-shell-')).length, 1, 'só o cache novo sobra');
   assert.ok(!amb.lojas.has('hope-os-shell-v1-0-antigo'));
   assert.ok(amb.lojas.get(cacheAtual(amb)).size > 10, 'shell guardado');
-  assert.ok(amb.lojas.get(cacheAtual(amb)).has('./js/ui/graficoComposicao.js'), 'composição disponível com dados já abertos e sem rede');
-  assert.ok(amb.lojas.get(cacheAtual(amb)).has('./js/ui/ocupacao.js'), 'detalhe de ocupação disponível com o shell instalado');
+  assert.ok(amb.lojas.get(cacheAtual(amb)).has(noEscopo('js/ui/graficoComposicao.js')), 'composição disponível com dados já abertos e sem rede');
+  assert.ok(amb.lojas.get(cacheAtual(amb)).has(noEscopo('js/ui/ocupacao.js')), 'detalhe de ocupação disponível com o shell instalado');
   assert.strictEqual(amb.mensagens.length, 1, 'atualização: as páginas abertas são avisadas');
   assert.strictEqual(amb.mensagens[0].tipo, 'nova-versao');
 });
@@ -320,6 +331,57 @@ test('SW20 callbacks OAuth preservam no-store sem tocar cache nem preload', asyn
     assert.equal((await evento.promise).corpo, 'auth');
   }
   assert.equal(amb.lojas.size, 0); assert.equal(opcoes.length, 9); assert.ok(opcoes.every(opts => opts.cache === 'no-store'));
+});
+
+const listaDoShell = src => vm.runInNewContext(src.match(/SHELL_ASSETS = (\[[\s\S]*?\]);/)[1]);
+const versionadas = urls => urls.filter(u => u.includes('?')).map(noEscopo).sort();
+const doIndex = html => [...html.matchAll(/<(?:script|link)\b[^>]*?\b(?:src|href)="([^"]+)"/g)].map(m => m[1]).filter(u => !/^https?:/.test(u));
+
+test('SW25 instalação baixa todo o shell da rede, sem aproveitar o cache HTTP do navegador', async () => {
+  const amb = criarAmbiente({ rede: async () => resposta('x') });
+  let instalado; amb.handlers.install({ waitUntil: p => { instalado = p; } }); await instalado;
+  assert.deepStrictEqual(amb.precache.map(p => p.url), Array.from(listaDoShell(SRC), noEscopo));
+  assert.deepStrictEqual(amb.precache.filter(p => p.cache !== 'reload'), []);
+});
+
+test('SW26 URL com versão (?v=) é a mesma no index.html e na lista do shell', async () => {
+  const indice = versionadas(doIndex(INDEX));
+  assert.ok(indice.length > 0, 'o index.html tem ao menos uma URL com versão');
+  assert.deepStrictEqual(versionadas(Array.from(listaDoShell(SRC))), indice);
+  const mudou = INDEX.replace(/(js\/app\.js\?v=)[^"]+/, '$1outra');
+  assert.notStrictEqual(mudou, INDEX);
+  assert.notDeepStrictEqual(versionadas(Array.from(listaDoShell(SRC))), versionadas(doIndex(mudou)), 'mudar só o index.html reprova');
+});
+
+test('SW27 arquivo com erro na instalação: rejeita, não grava nada e mantém o cache anterior', async () => {
+  const amb = criarAmbiente({ rede: async r => r.url.endsWith('/css/app.css') ? { ok: false } : resposta('x') });
+  await amb.caches.open('hope-os-shell-v1-0-antigo');
+  let instalado; amb.handlers.install({ waitUntil: p => { instalado = p; } });
+  await assert.rejects(instalado, /addAll/);
+  assert.ok(amb.lojas.has('hope-os-shell-v1-0-antigo'));
+  assert.equal(amb.precache.length, 0);
+});
+
+test('SW28 fonte local InterVariable.woff2: pré-cacheada no shell, cache-first offline e nunca recebe HTML do shell', async () => {
+  assert.ok(listaDoShell(SRC).includes('./fonts/InterVariable.woff2'), 'SHELL_ASSETS precisa pré-cachear ./fonts/InterVariable.woff2');
+  const nome = SRC.match(/CACHE_NAME\s*=\s*'([^']+)'/)[1];
+  const comTipo = (corpo, tipo) => ({ ...resposta(corpo), headers: { get: k => (k.toLowerCase() === 'content-type' ? tipo : null) } });
+  const amb = criarAmbiente({ rede: async () => { throw new Error('offline'); } });
+  const r = req('fonts/InterVariable.woff2', { destination: 'font' });
+  const loja = await amb.caches.open(nome);
+  await loja.put(r, comTipo('wOF2-cache', 'font/woff2'));
+  const evento = iniciar(amb, r);
+  assert.equal((await evento.promise).corpo, 'wOF2-cache', 'offline com cache devolve a fonte local');
+  await evento.terminar();
+
+  // Controle negativo: sem cache e com servidor retornando HTML indevido, nunca devolve index.html.
+  const ambSemFonte = criarAmbiente({ rede: async () => comTipo('<html>shell</html>', 'text/html') });
+  const lojaSemFonte = await ambSemFonte.caches.open(nome);
+  await lojaSemFonte.put(req('index.html'), comTipo('<html>index</html>', 'text/html'));
+  const eventoHtml = iniciar(ambSemFonte, r);
+  const resHtml = await eventoHtml.promise;
+  assert.equal(resHtml.type, 'error', 'fonte não pode aceitar resposta text/html nem cair para shell');
+  await eventoHtml.terminar();
 });
 
 (async () => {

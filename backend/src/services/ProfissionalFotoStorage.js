@@ -18,10 +18,14 @@ function setMemoryFotoStore(map) {
 }
 
 function detectarFormatoFoto(buffer) {
-  if (!Buffer.isBuffer(buffer) || buffer.length < 12) {
+  if (Array.isArray(buffer) || !Buffer.isBuffer(buffer) || !ArrayBuffer.isView(buffer)) {
     throw createAppError('INVALID_IMAGE_FORMAT', 'Envie uma imagem JPEG, PNG ou WebP válida.', 422);
   }
-  if (buffer.length > MAX_FOTO_BYTES) {
+  const tamanho = buffer.byteLength;
+  if (tamanho < 12) {
+    throw createAppError('INVALID_IMAGE_FORMAT', 'Envie uma imagem JPEG, PNG ou WebP válida.', 422);
+  }
+  if (tamanho > MAX_FOTO_BYTES) {
     throw createAppError('IMAGE_TOO_LARGE', 'A imagem deve ter no máximo 2 MB.', 413);
   }
   if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
@@ -33,14 +37,20 @@ function detectarFormatoFoto(buffer) {
   ) {
     return { mime: 'image/png', ext: 'png' };
   }
-  if (buffer.toString('ascii', 0, 4) === 'RIFF' && buffer.toString('ascii', 8, 12) === 'WEBP') {
+  if (
+    buffer[0] === 0x52 && buffer[1] === 0x49 && buffer[2] === 0x46 && buffer[3] === 0x46
+    && buffer[8] === 0x57 && buffer[9] === 0x45 && buffer[10] === 0x42 && buffer[11] === 0x50
+  ) {
     return { mime: 'image/webp', ext: 'webp' };
   }
   throw createAppError('INVALID_IMAGE_FORMAT', 'Formato de imagem não suportado. Use JPEG, PNG ou WebP.', 422);
 }
 
 function caminhoCanonicoFoto(empresaId, profissionalId, ext) {
-  const path = `${String(empresaId).toLowerCase()}/${String(profissionalId).toLowerCase()}.${ext}`;
+  if (typeof empresaId !== 'string' || typeof profissionalId !== 'string' || typeof ext !== 'string') {
+    throw createAppError('INVALID_IMAGE_PATH', 'Caminho de imagem inválido.', 422);
+  }
+  const path = `${empresaId.toLowerCase()}/${profissionalId.toLowerCase()}.${ext}`;
   if (!SAFE_PATH_RE.test(path)) {
     throw createAppError('INVALID_IMAGE_PATH', 'Caminho de imagem inválido.', 422);
   }
@@ -48,16 +58,26 @@ function caminhoCanonicoFoto(empresaId, profissionalId, ext) {
 }
 
 function mimeDoPath(fotoPath) {
-  if (!SAFE_PATH_RE.test(String(fotoPath || ''))) return null;
-  const ext = String(fotoPath).split('.').pop().toLowerCase();
+  if (typeof fotoPath !== 'string' || !SAFE_PATH_RE.test(fotoPath)) return null;
+  const ext = fotoPath.split('.').pop().toLowerCase();
   return MIME_POR_EXT[ext] || null;
 }
 
 async function salvarFoto(empresaId, profissionalId, buffer, fotoPathAnterior = null) {
+  if (Array.isArray(buffer) || !Buffer.isBuffer(buffer) || !ArrayBuffer.isView(buffer)) {
+    throw createAppError('INVALID_IMAGE_FORMAT', 'Envie uma imagem JPEG, PNG ou WebP válida.', 422);
+  }
   const { mime, ext } = detectarFormatoFoto(buffer);
   const path = caminhoCanonicoFoto(empresaId, profissionalId, ext);
+  const prefixoProf = `${empresaId.toLowerCase()}/${profissionalId.toLowerCase()}.`;
+  const anteriorSeguro = typeof fotoPathAnterior === 'string'
+    && fotoPathAnterior !== path
+    && SAFE_PATH_RE.test(fotoPathAnterior)
+    && fotoPathAnterior.toLowerCase().startsWith(prefixoProf)
+    ? fotoPathAnterior
+    : null;
   if (memoryStore) {
-    if (fotoPathAnterior && fotoPathAnterior !== path) memoryStore.delete(fotoPathAnterior);
+    if (anteriorSeguro) memoryStore.delete(anteriorSeguro);
     memoryStore.set(path, { buffer: Buffer.from(buffer), mime });
     return { path, mime };
   }
@@ -70,8 +90,8 @@ async function salvarFoto(empresaId, profissionalId, buffer, fotoPathAnterior = 
       502
     );
   }
-  if (fotoPathAnterior && fotoPathAnterior !== path && SAFE_PATH_RE.test(fotoPathAnterior)) {
-    await sb.storage.from(BUCKET).remove([fotoPathAnterior]).catch(() => {});
+  if (anteriorSeguro) {
+    await sb.storage.from(BUCKET).remove([anteriorSeguro]).catch(() => {});
   }
   return { path, mime };
 }
@@ -91,7 +111,7 @@ async function lerFoto(fotoPath) {
 }
 
 async function removerFoto(fotoPath) {
-  if (!SAFE_PATH_RE.test(String(fotoPath || ''))) return;
+  if (typeof fotoPath !== 'string' || !SAFE_PATH_RE.test(fotoPath)) return;
   if (memoryStore) {
     memoryStore.delete(fotoPath);
     return;
