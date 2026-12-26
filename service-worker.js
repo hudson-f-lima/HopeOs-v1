@@ -1,5 +1,5 @@
 // HOPE OS PWA — cache do app shell só. Nunca cacheia /api/* (dados sempre do backend real).
-const CACHE_NAME = 'hope-os-shell-v1-165-fonte-inter-local';
+const CACHE_NAME = 'hope-os-shell-v1-169-sw-nav-revalidacao';
 const SHELL_ASSETS = [
   './index.html',
   './manifest.json',
@@ -172,18 +172,30 @@ self.addEventListener('fetch', (event) => {
   const shellURL = scope ? new URL('index.html', scope).href : new URL('index.html', req.url).href;
   const entradaBusiness = navegacao && (url.href.split('?')[0] === shellURL ||
     (scope && url.pathname === new URL(scope).pathname));
-  const cached = cachePromise.then(async cache => {
+  const exactPromise = cachePromise.then(async cache => {
     if (!cache) return undefined;
     const exact = await cache.match(req);
-    if (respostaValida(exact, documento)) return exact;
-    return entradaBusiness ? cache.match(shellURL) : undefined;
+    return respostaValida(exact, documento) ? exact : undefined;
+  }).catch(() => undefined);
+  const cached = exactPromise.then(async exact => {
+    if (exact) return exact;
+    if (!entradaBusiness) return undefined;
+    const cache = await cachePromise;
+    return cache ? cache.match(shellURL) : undefined;
   }).catch(() => undefined);
 
   // Preload pendente já é a única requisição de navegação em voo. Só inicia fetch
   // quando o navegador confirma que não há resposta preload aproveitável.
-  const network = Promise.resolve(navegacao ? event.preloadResponse : undefined)
-    .catch(() => undefined)
-    .then(preload => preload && preload.type !== 'error' ? preload : fetch(req))
+  // Entrada Business fora da shellURL exata (ex.: '/' ou '?...') ainda sem cópia neste CACHE_NAME
+  // revalida contra a rede ('no-cache') para não reaproveitar nem gravar HTML velho do cache HTTP (max-age) após troca/rollback.
+  const entradaAlias = documento && (url.href.split('?')[0] === shellURL ||
+    (scope && url.pathname === new URL(scope).pathname)) && url.href !== shellURL;
+  const preloadPromise = Promise.resolve(navegacao ? event.preloadResponse : undefined).catch(() => undefined);
+  const network = (entradaAlias
+    ? exactPromise.then(exact => exact
+      ? preloadPromise.then(preload => preload && preload.type !== 'error' ? preload : fetch(req))
+      : fetch(req, { cache: 'no-cache' }))
+    : preloadPromise.then(preload => preload && preload.type !== 'error' ? preload : fetch(req)))
     .then(res => respostaValida(res, documento) ? res : respostaOffline());
   const atualizacao = network.then(res => guardarResposta(cachePromise, req, res, documento)).catch(() => {});
   if (event.waitUntil) event.waitUntil(atualizacao);

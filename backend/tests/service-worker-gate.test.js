@@ -384,6 +384,35 @@ test('SW28 fonte local InterVariable.woff2: pré-cacheada no shell, cache-first 
   await eventoHtml.terminar();
 });
 
+test('SW29 entrada Business fora da shellURL (raiz / ou query) sem cópia neste cache revalida com no-cache; depois usa caminho quente e preserva fallback offline', async () => {
+  for (const caminho of ['', 'index.html?entrada=1']) {
+    const chamadas = [];
+    const amb = criarAmbiente({
+      rede: async (r, opts) => { chamadas.push({ url: r.url, cache: opts?.cache || null }); return resposta('html-novo'); }
+    });
+    const r = req(caminho, { mode: 'navigate' });
+    await guardar(amb, 'https://app.test/repo/index.html', resposta('shell-precached'));
+
+    // 1) Primeira navegação nesta versão (sem cópia exata no cache atual): ignora preload HTTP quente e revalida com no-cache.
+    const ev1 = iniciar(amb, r, Promise.resolve(resposta('preload-velho')));
+    assert.equal((await ev1.promise).corpo, 'html-novo', caminho || '/');
+    await ev1.terminar();
+    assert.equal(chamadas.length, 1);
+    assert.equal(chamadas[0].cache, 'no-cache');
+
+    // 2) Segunda navegação (já há cópia exata desta versão no cache): aproveita preload sem duplicar fetch.
+    const ev2 = iniciar(amb, r, Promise.resolve(resposta('preload-quente')));
+    assert.equal((await ev2.promise).corpo, 'preload-quente', caminho || '/');
+    await ev2.terminar();
+    assert.equal(chamadas.length, 1);
+
+    // 3) Offline antes da primeira navegação nesta versão ainda entrega o shell pré-cacheado.
+    const ambOff = criarAmbiente({ rede: async () => { throw new Error('offline'); } });
+    await guardar(ambOff, 'https://app.test/repo/index.html', resposta('shell-offline'));
+    assert.equal((await pedir(ambOff, r)).res.corpo, 'shell-offline', `offline ${caminho || '/'}`);
+  }
+});
+
 (async () => {
   let ok = 0;
   for (const { n, f } of tests) {
