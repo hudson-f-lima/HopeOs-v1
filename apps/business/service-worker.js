@@ -172,30 +172,44 @@ self.addEventListener('fetch', (event) => {
   const shellURL = scope ? new URL('index.html', scope).href : new URL('index.html', req.url).href;
   const entradaBusiness = navegacao && (url.href.split('?')[0] === shellURL ||
     (scope && url.pathname === new URL(scope).pathname));
-  const exactPromise = cachePromise.then(async cache => {
+  // Entrada estática Business fora da shellURL exata (ex.: '/' ou 'index.html?apiBase=...'):
+  // com o shell da versão ativa pré-cacheado e válido, serve seus bytes sem ir à rede
+  // nem gravar preload velho do cache HTTP (max-age) neste CACHE_NAME; preserva URL/query.
+  const entradaAlias = documento && (url.href.split('?')[0] === shellURL ||
+    (scope && url.pathname === new URL(scope).pathname)) && url.href !== shellURL;
+  if (entradaAlias) {
+    const shell = cachePromise.then(async cache => {
+      if (!cache) return undefined;
+      const copia = await cache.match(shellURL);
+      return copia && copia.ok && !copia.redirected && respostaValida(copia, true) ? copia : undefined;
+    }).catch(() => undefined);
+    const preload = Promise.resolve(event.preloadResponse).catch(() => undefined);
+    let salvar = preload;
+    const respostaAlias = shell.then(copia => {
+      if (copia) return copia;
+      const fallbackRede = preload
+        .then(p => p && p.type !== 'error' ? p : fetch(req))
+        .then(res => respostaValida(res, true) ? res : respostaOffline());
+      salvar = fallbackRede.then(res => guardarResposta(cachePromise, req, res, true)).catch(() => {});
+      return fallbackRede.catch(respostaOffline);
+    });
+    if (event.waitUntil) event.waitUntil(Promise.all([preload, respostaAlias.then(() => salvar)]));
+    event.respondWith(respostaAlias);
+    return;
+  }
+
+  const cached = cachePromise.then(async cache => {
     if (!cache) return undefined;
     const exact = await cache.match(req);
-    return respostaValida(exact, documento) ? exact : undefined;
-  }).catch(() => undefined);
-  const cached = exactPromise.then(async exact => {
-    if (exact) return exact;
-    if (!entradaBusiness) return undefined;
-    const cache = await cachePromise;
-    return cache ? cache.match(shellURL) : undefined;
+    if (respostaValida(exact, documento)) return exact;
+    return entradaBusiness ? cache.match(shellURL) : undefined;
   }).catch(() => undefined);
 
   // Preload pendente já é a única requisição de navegação em voo. Só inicia fetch
   // quando o navegador confirma que não há resposta preload aproveitável.
-  // Entrada Business fora da shellURL exata (ex.: '/' ou '?...') ainda sem cópia neste CACHE_NAME
-  // revalida contra a rede ('no-cache') para não reaproveitar nem gravar HTML velho do cache HTTP (max-age) após troca/rollback.
-  const entradaAlias = documento && (url.href.split('?')[0] === shellURL ||
-    (scope && url.pathname === new URL(scope).pathname)) && url.href !== shellURL;
-  const preloadPromise = Promise.resolve(navegacao ? event.preloadResponse : undefined).catch(() => undefined);
-  const network = (entradaAlias
-    ? exactPromise.then(exact => exact
-      ? preloadPromise.then(preload => preload && preload.type !== 'error' ? preload : fetch(req))
-      : fetch(req, { cache: 'no-cache' }))
-    : preloadPromise.then(preload => preload && preload.type !== 'error' ? preload : fetch(req)))
+  const network = Promise.resolve(navegacao ? event.preloadResponse : undefined)
+    .catch(() => undefined)
+    .then(preload => preload && preload.type !== 'error' ? preload : fetch(req))
     .then(res => respostaValida(res, documento) ? res : respostaOffline());
   const atualizacao = network.then(res => guardarResposta(cachePromise, req, res, documento)).catch(() => {});
   if (event.waitUntil) event.waitUntil(atualizacao);
