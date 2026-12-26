@@ -1,7 +1,7 @@
 // Diagnóstico histórico puro de capacidade (HOPE-CAPACITY-FOUNDATION-01).
 // Sem I/O, sem regras financeiras, sem hiperparâmetros, priors ou limiares de produto.
 // Reaproveita occupancy (analisarGrade/totaisGrade) e ocupacaoRealizada (escalaHistorica).
-const { intersecao } = require('../DisponibilidadeEngine');
+const { intersecao, normalizar } = require('../DisponibilidadeEngine');
 const { timeToMinutes } = require('../ScheduleEngine');
 const { OCUPA, datasDoPeriodo, analisarGrade, totaisGrade } = require('./occupancy');
 const { ocupacaoPorProfissionalDia } = require('./ocupacaoRealizada');
@@ -37,6 +37,43 @@ function calcularRazoes({ D, G, F, R, A, U, S }) {
     reservavelPct: percentual(R, D),
     ocupacaoExecutadaPct: percentual(A, D),
     uniaoExecutadaPct: percentual(U, D)
+  };
+}
+
+// HOPE-CAPACITY-DECOMP-01. Base = jornada (J) = ocupado (G) + bloqueado (J−D) + livre (D−G): G é a união
+// recortada em D, e D é J menos bloqueios, então a partição fecha em minutos. Sobreposição (de agenda e
+// executada, em minutos excedentes) e compromissos fora da escala ficam à parte e nunca somam ao 100%.
+// Falta integral e dia fechado saem da base (não são "bloqueado"). Sem prova, null; nunca 0% presumido.
+function percentuaisQueFecham(partes, base) {
+  const milesimos = partes.map(p => (1000 * p) / base);
+  const inteiros = milesimos.map(Math.floor);
+  const sobra = 1000 - inteiros.reduce((a, b) => a + b, 0);
+  milesimos.map((v, i) => [v - inteiros[i], i])
+    .sort((a, b) => b[0] - a[0] || a[1] - b[1])
+    .slice(0, sobra)
+    .forEach(([, i]) => { inteiros[i] += 1; });
+  return inteiros.map(v => v / 10);
+}
+
+function decompor({ J, B, G, F, S, E, O }, { periodoParcial, dadosIncompletos, unidadeNaoComprovada }) {
+  let motivoIndisponivel = null;
+  if (unidadeNaoComprovada) motivoIndisponivel = 'unidade_nao_comprovada';
+  else if (J <= 0) motivoIndisponivel = 'sem_base';
+  else if (dadosIncompletos) motivoIndisponivel = 'dados_incompletos';
+  const [ocupadoPct, bloqueadoPct, livrePct] = motivoIndisponivel ? [null, null, null] : percentuaisQueFecham([G, B, F], J);
+  return {
+    baseMin: J,
+    ocupadoMin: motivoIndisponivel ? null : G,
+    bloqueadoMin: motivoIndisponivel ? null : B,
+    livreMin: motivoIndisponivel ? null : F,
+    ocupadoPct,
+    bloqueadoPct,
+    livrePct,
+    sobreposicaoExecutadaMin: S,
+    sobreposicaoAgendaMin: unidadeNaoComprovada ? null : O,
+    foraEscalaMin: unidadeNaoComprovada ? null : E,
+    periodoParcial,
+    motivoIndisponivel
   };
 }
 
@@ -181,6 +218,9 @@ function novoAcumulador(chaves, opcoes = {}) {
   return {
     ...chaves,
     J: 0, B: 0, D: 0, G: 0, F: 0, R: 0, A: 0, U: 0, S: 0,
+    E: 0,
+    O: 0,
+    periodoParcial: false,
     minutosSemHorario: 0,
     observacoes: 0,
     reservavelDisponivel: true,
@@ -202,6 +242,9 @@ function acumular(acc, item) {
   acc.A += item.A;
   acc.U += item.U;
   acc.S += item.S;
+  acc.E = item.E === null || acc.E === null ? null : acc.E + item.E;
+  acc.O = item.O === null || acc.O === null ? null : acc.O + item.O;
+  if (item.periodoParcial) acc.periodoParcial = true;
   acc.minutosSemHorario += item.minutosSemHorario || 0;
   acc.observacoes += 1;
   if (item.R === null) {
@@ -221,8 +264,13 @@ function acumular(acc, item) {
 function finalizarAcumulador(acc, ausenciaUnidade, opcoes = {}) {
   const {
     reservavelDisponivel, escalaEstimada, ausenciaHora, dadosIncompletos,
-    contemDataFutura, semProvaEscalaNaFaixa, diasComDadosSet, ...base
+    contemDataFutura, semProvaEscalaNaFaixa, diasComDadosSet, E, O, periodoParcial, ...base
   } = acc;
+  const decomposicao = decompor({ ...base, E, O }, {
+    periodoParcial,
+    dadosIncompletos: ausenciaHora || dadosIncompletos,
+    unidadeNaoComprovada: Boolean(opcoes.unidadeId) && ausenciaUnidade
+  });
   const lacunaNoDow = Boolean(opcoes.dowComLacunaExecucao && opcoes.dowComLacunaExecucao.has(base.diaSemana));
   const coberturaLegada = escalaEstimada || ausenciaHora || ausenciaUnidade || dadosIncompletos
     || !reservavelDisponivel;
@@ -237,6 +285,7 @@ function finalizarAcumulador(acc, ausenciaUnidade, opcoes = {}) {
     return {
       ...base,
       razoes: calcularRazoes(base),
+      decomposicao,
       diagnostico
     };
   }
@@ -253,6 +302,7 @@ function finalizarAcumulador(acc, ausenciaUnidade, opcoes = {}) {
     ...base,
     diasComDados,
     razoes: calcularRazoes(base),
+    decomposicao,
     diagnostico
   };
 }
@@ -285,6 +335,7 @@ function diagnosticarCapacidadeHistorica(entrada = {}, de, ate, opcoes = {}) {
   if (!datas.length) {
     const vazio = novoAcumulador({});
     return {
+      porProfissional: [],
       periodo: { de, ate },
       porProfissionalDia: [],
       porDiaSemana: [],
@@ -332,6 +383,7 @@ function diagnosticarCapacidadeHistorica(entrada = {}, de, ate, opcoes = {}) {
   const hojeValido = dataCivilValida(opcoes.hoje) ? opcoes.hoje : null;
   const minutoAtualValido = Number.isFinite(opcoes.minutoAtual) ? opcoes.minutoAtual : null;
   const porProfissionalDia = [];
+  const porProfissionalMapa = new Map();
   const porDiaSemanaMapa = new Map();
   const porFaixaHoraMapa = new Map();
   const porDiaSemanaFaixaMapa = new Map();
@@ -381,6 +433,9 @@ function diagnosticarCapacidadeHistorica(entrada = {}, de, ate, opcoes = {}) {
     const coberturaIncompletaLinha = escalaEstimadaLinha || ausenciaHora || escopo.ausenciaUnidade
       || dadosIncompletos || !reservavelPermitido;
 
+    const E = gLinha ? minutos(gLinha.compromissos) - G : r.minutosForaDaEscala;
+    const O = gLinha ? minutos(gLinha.agendaBruta) - minutos(normalizar(gLinha.agendaBruta)) : 0;
+    const periodoParcial = !hojeValido || r.data >= hojeValido;
     const linha = {
       data: r.data,
       diaSemana: dow,
@@ -389,6 +444,11 @@ function diagnosticarCapacidadeHistorica(entrada = {}, de, ate, opcoes = {}) {
       J, B, D, G, F, R, A, U, S,
       minutosSemHorario: r.minutosSemHorario,
       razoes: calcularRazoes({ D, G, F, R, A, U, S }),
+      decomposicao: decompor({ J, B, G, F, S, E, O }, {
+        periodoParcial,
+        dadosIncompletos: !dadosExecucaoCompletos,
+        unidadeNaoComprovada: Boolean(unidadeId) && escopo.ausenciaUnidade
+      }),
       diagnostico: {
         coberturaIncompleta: coberturaIncompletaLinha,
         escalaEstimada: escalaEstimadaLinha,
@@ -399,8 +459,12 @@ function diagnosticarCapacidadeHistorica(entrada = {}, de, ate, opcoes = {}) {
     };
     porProfissionalDia.push(linha);
 
-    const payloadDia = { ...linha, escalaEstimada: escalaEstimadaLinha, ausenciaHora, dadosIncompletos };
+    const payloadDia = { ...linha, E, O, periodoParcial, escalaEstimada: escalaEstimadaLinha, ausenciaHora, dadosIncompletos };
     acumular(totaisAcc, payloadDia);
+    if (!porProfissionalMapa.has(r.profissionalId)) {
+      porProfissionalMapa.set(r.profissionalId, novoAcumulador({ profissionalId: r.profissionalId }));
+    }
+    acumular(porProfissionalMapa.get(r.profissionalId), payloadDia);
     if (!porDiaSemanaMapa.has(dow)) porDiaSemanaMapa.set(dow, novoAcumulador({ diaSemana: dow }));
     acumular(porDiaSemanaMapa.get(dow), payloadDia);
 
@@ -435,6 +499,9 @@ function diagnosticarCapacidadeHistorica(entrada = {}, de, ate, opcoes = {}) {
         : null;
       const itemHora = {
         J: jH, B: bH, D: dH, G: gH, F: fH, R: rH, A: aH, U: uH, S: sH,
+        E: null,
+        O: null,
+        periodoParcial,
         minutosSemHorario: 0,
         escalaEstimada: (jH > 0 || dH > 0) && escalaNaoComprovada,
         ausenciaHora,
@@ -481,18 +548,21 @@ function diagnosticarCapacidadeHistorica(entrada = {}, de, ate, opcoes = {}) {
   return {
     periodo: { de, ate },
     porProfissionalDia,
+    porProfissional: [...porProfissionalMapa.values()]
+      .sort((a, b) => String(a.profissionalId).localeCompare(String(b.profissionalId)))
+      .map(acc => finalizarAcumulador(acc, escopo.ausenciaUnidade, { unidadeId })),
     porDiaSemana: [...porDiaSemanaMapa.values()]
       .sort((a, b) => a.diaSemana - b.diaSemana)
-      .map(acc => finalizarAcumulador(acc, escopo.ausenciaUnidade)),
+      .map(acc => finalizarAcumulador(acc, escopo.ausenciaUnidade, { unidadeId })),
     porFaixaHora: [...porFaixaHoraMapa.values()]
       .sort((a, b) => a.hora - b.hora)
-      .map(acc => finalizarAcumulador(acc, escopo.ausenciaUnidade)),
+      .map(acc => finalizarAcumulador(acc, escopo.ausenciaUnidade, { unidadeId })),
     porDiaSemanaFaixaHora: [...porDiaSemanaFaixaMapa.values()]
       .sort((a, b) => a.diaSemana - b.diaSemana || a.hora - b.hora)
       .map(acc => finalizarAcumulador(acc, escopo.ausenciaUnidade, {
         unidadeId, hojeValido, dowComLacunaExecucao, fontesExecucaoExplicitas
       })),
-    totais: finalizarAcumulador(totaisAcc, escopo.ausenciaUnidade),
+    totais: finalizarAcumulador(totaisAcc, escopo.ausenciaUnidade, { unidadeId }),
     diagnostico: {
       escopoUnidade: unidadeId,
       unidadeInferida: false,
