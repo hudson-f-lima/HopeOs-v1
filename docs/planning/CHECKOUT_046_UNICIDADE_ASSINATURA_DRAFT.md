@@ -1,6 +1,8 @@
 # PR-4a · SPEC 046 · Unicidade da agenda e consumo de assinatura
 
-**DRAFT ONLY · 20/12/2026 · decisão do Platform Owner pendente.**
+> **Status (26/12/2026): PROMOVIDA.** Aprovada na D-141, integrada no PR #223 e aplicada em produção em 22/12. O SQL vigente é `supabase/migrations/046_checkout_vinculo_assinatura.sql`; o texto abaixo é o registro do desenho de 20/12 e não deve ser executado.
+
+**Registro original · DRAFT ONLY · 20/12/2026**
 Base `f6558e6eb7da0331eff021f1bc257dff56c7382e` (#210–213). Esta proposta não autoriza migração, operação remota ou ativação de pagamentos. O experimento usa somente PostgreSQL 17 local descartável com o shim do projeto. As medições de produção do briefing são externas a este ensaio.
 
 ## 1. Escopo e critérios de aceite
