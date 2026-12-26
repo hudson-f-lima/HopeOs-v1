@@ -399,6 +399,8 @@ function diagnosticarCapacidadeHistorica(entrada = {}, de, ate, opcoes = {}) {
   const porFaixaHoraMapa = new Map();
   const porDiaSemanaFaixaMapa = new Map();
   const dowComLacunaExecucao = new Set();
+  // Execução sem hora, duração ou vínculo não cai em faixa alguma: a sobreposição por hora fica desconhecida.
+  const dowComExecucaoIncompleta = new Set();
   const totaisAcc = novoAcumulador({});
 
   let totalAgendamentosSemHorario = 0;
@@ -447,6 +449,7 @@ function diagnosticarCapacidadeHistorica(entrada = {}, de, ate, opcoes = {}) {
     const agendaCompleta = !inc.semHorario && !inc.semDuracao;
     const execucaoCompleta = !r.minutosSemHorario && !r.servicosSemDuracao && !r.pendenciasVinculo;
     const Sx = execucaoCompleta ? S : null;
+    if (!execucaoCompleta) dowComExecucaoIncompleta.add(dow);
     const Ua = gLinha && agendaCompleta ? minutos(normalizar(gLinha.agendaBruta)) : null;
     const O = Ua === null ? null : minutos(gLinha.agendaBruta) - Ua;
     const E = gLinha && agendaCompleta && execucaoCompleta ? minutos(gLinha.compromissos) - G : null;
@@ -547,6 +550,9 @@ function diagnosticarCapacidadeHistorica(entrada = {}, de, ate, opcoes = {}) {
       acumular(porDiaSemanaFaixaMapa.get(chaveDowHora), itemHora);
     }
   }
+
+  for (const acc of porFaixaHoraMapa.values()) if (dowComExecucaoIncompleta.size) acc.Sx = null;
+  for (const acc of porDiaSemanaFaixaMapa.values()) if (dowComExecucaoIncompleta.has(acc.diaSemana)) acc.Sx = null;
 
   const comCapacidade = porProfissionalDia.filter(l => l.D > 0);
   const diasReconstruidos = comCapacidade.filter(l => l.fonteEscala === 'reconstruida').length;

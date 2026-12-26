@@ -907,3 +907,15 @@ test('decomposição: dia sem base mantém a sobreposição real; razão da agen
   ]), SEG1, SEG2, HOJE_DECOMP).totais.decomposicao;
   assert.deepEqual([doisDias.sobreposicaoAgendaMin, doisDias.agendaUnicaMin, doisDias.sobreposicaoAgendaPct], [60, 300, 20]);
 });
+
+test('decomposição: execução sem hora fora de qualquer faixa também torna a sobreposição horária desconhecida', () => {
+  const semanal = [...semanalDecomp()];
+  const entrada = entradaDecomp(
+    [ag('h1', SEG2, '10:00', 60), ag('h2', SEG2, '10:00', 60), ag('h3', SEG2, null, 60, 'concluido', { profissional_id: 'p2' })],
+    { semanal, profissionais: [prof('p1'), prof('p2')] });
+  const r = diagnosticarCapacidadeHistorica(entrada, SEG2, SEG2, HOJE_DECOMP);
+  assert.equal(r.totais.decomposicao.sobreposicaoExecutadaMin, null);
+  for (const f of [...r.porFaixaHora, ...r.porDiaSemanaFaixaHora]) {
+    assert.equal(f.decomposicao.sobreposicaoExecutadaMin, null, f.faixa);
+  }
+});
