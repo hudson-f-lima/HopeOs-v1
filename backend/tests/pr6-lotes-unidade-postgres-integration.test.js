@@ -379,6 +379,16 @@ test('N2-PG-02: controle negativo no PostgreSQL 17 real — movimento de profiss
   assert.equal(plano.previa_periodo.total_movimento_periodo_centavos, null);
   assert.equal(plano.previa_periodo.total_saldo_atual_centavos, '5000');
   assert.ok(plano.previa_periodo.ambiguidades.some(a => a.codigo === 'PROFISSIONAL_FORA_DA_EQUIPE_ATIVA' && a.bloqueante === true));
+  await pool.query(
+    `insert into public.professional_settlement_batches
+       (empresa_id,unidade_id,professional_id,period_start,period_end,pure_commission_cents,net_payout_cents,status,idempotency_key)
+     values ($1,$2,$3,$4,$5,500,500,'draft',$6)`,
+    [empNeg, unNeg, profInativo, inicio, fim, 'n2-inativo/' + id()]);
+  const comLote = await contas.getPaymentPlan({ empresa_id: empNeg, unidade_id: unNeg }, { period_start: inicio, period_end: fim });
+  const linha = comLote.linhas.find(l => l.profissional_id === profInativo);
+  assert.equal(linha.situacao, 'ACIMA_DO_SALDO');
+  assert.equal(linha.saldo_centavos, '0');
+  assert.equal(comLote.lote.quantidade, 0);
 });
 
 provasFinanceiras(test, () => store);

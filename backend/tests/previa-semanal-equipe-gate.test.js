@@ -227,3 +227,23 @@ test('N2-HTTP-03 controle negativo: entrada sem data válida no ledger expõe in
     flowStore.state.professional_wallet_ledger.pop();
   }
 });
+
+test('N2-HTTP-04 lote de profissional inativo preserva o bloqueio de saldo', async () => {
+  const profissional = flowStore.state.profissionais.find(p => p.id === ANA);
+  profissional.ativo = false;
+  flowStore.state.professional_settlement_batches.push({
+    id: randomUUID(), empresa_id: E_A, unidade_id: U_A1, professional_id: ANA, status: 'draft',
+    period_start: '2026-08-30', period_end: '2026-09-05', net_payout_cents: '500'
+  });
+  try {
+    const res = await req('/api/contas/equipe/lotes?inicio=2026-08-30&fim=2026-09-05', { actor: 'adminA1' });
+    assert.equal(res.status, 200);
+    const linha = res.json.data.linhas.find(l => l.profissional_id === ANA);
+    assert.equal(linha.situacao, 'ACIMA_DO_SALDO');
+    assert.equal(linha.saldo_centavos, '0');
+    assert.equal(res.json.data.lote.quantidade, 0);
+  } finally {
+    profissional.ativo = true;
+    flowStore.state.professional_settlement_batches.pop();
+  }
+});

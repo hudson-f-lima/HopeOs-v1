@@ -944,7 +944,8 @@ class ProfessionalAccountService {
       end,
       timeZone: env.APP_TIMEZONE
     });
-    const saldos = previa.saldos;
+    // Lotes históricos podem trazer inativos. O saldo para pagamento pertence à equipe ativa.
+    const saldos = new Map(equipe.map(r => [r.professional_id, previa.saldos.get(r.professional_id) ?? 0n]));
     let total = 0n; let quantidade = 0;
     const bloqueios = [];
     const linhas = [...ids].map(pid => {
