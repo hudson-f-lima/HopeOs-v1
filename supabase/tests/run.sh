@@ -23,6 +23,8 @@ TEST_DB=$DB bash supabase/tests/controle_negativo_045.sh
 TEST_DB=$DB bash supabase/tests/concorrencia_046.sh
 TEST_DB=$DB bash supabase/tests/controle_negativo_046.sh
 TEST_DB=$DB bash supabase/tests/carga_046.sh
+# SQL proposto, ainda sem migration: roda só em clones e some junto com eles.
+TEST_DB=$DB node supabase/tests/prova_guarda_caixa_draft.mjs
 TEST_DB=$DB supabase/tests/controle_negativo_009.sh
 TEST_DB=$DB supabase/tests/backfill_029.sh
 TEST_DB=$DB supabase/tests/backfill_030.sh
