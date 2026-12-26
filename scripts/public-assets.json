@@ -19,6 +19,7 @@
     "js/auth-sdk.js",
     "js/auth-storage.js",
     "js/checkout-pending.js",
+    "js/caixa-pending.js",
     "js/client-config.js",
     "js/client-links.js",
     "js/components/fuzzy-field.js",

@@ -30,7 +30,8 @@ function abrirBanco() {
   });
 }
 
-async function transacionar(chave, gravar, decidir) {
+// Mesmo armazenamento para o caixa (caixa-pending.js), com chaves próprias por operação.
+export async function transacionar(chave, gravar, decidir) {
   const banco = await abrirBanco();
   try {
     return await new Promise((resolve, reject) => {

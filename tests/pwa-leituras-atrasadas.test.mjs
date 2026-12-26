@@ -28,7 +28,7 @@ for (const falhou of [false, true]) {
     const document = documento();
     const executar = carregarModulo('../apps/business/js/ui/caixa.js', {
       document, exibidos, URLSearchParams, StaleContextError: class extends Error {}, sessionPode: () => true, readCents: () => null,
-      todayStr: () => '2026-12-21',
+      todayStr: () => '2026-12-21', criarRegistroDoCaixa: () => ({}),
       api: url => url.includes('periodo') ? primeira.promise : Promise.resolve({ data: '2026-12-20' })
     });
     executar(`let selecao = { start: '2026-12-18', end: '2026-12-20' };

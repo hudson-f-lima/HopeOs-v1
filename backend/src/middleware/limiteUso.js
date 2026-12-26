@@ -2,6 +2,7 @@
 // Desligado com API_RATE_LIMIT_MAX=0. A chave é por ator, não por empresa: um aparelho
 // em laço não pode parar o salão inteiro. Em memória: vale por instância (ver rateLimit.js).
 const { env } = require('../config/env');
+const relogio = require('../config/clock');
 const { createAppError } = require('../errors');
 const { criarLimitador } = require('../security/rateLimit');
 
@@ -22,4 +23,12 @@ function criarLimiteUso({ config = env, clock = Date.now } = {}) {
   return limiteUso;
 }
 
-module.exports = { criarLimiteUso, limiteUso: criarLimiteUso() };
+// Teto próprio de uma família de rotas, sempre ligado e independente do limite global (D-144). Mesmo motor, mesma
+// chave (tipo de principal, empresa e ator, só de req.auth) e mesma resposta. Vem antes do authorize: recusa sem
+// tocar o banco e sem conceder acesso a ninguém.
+function criarLimiteDeRota({ max, janelaSeg, clock = () => relogio.agora().getTime() }) {
+  if (!(max > 0 && janelaSeg > 0)) throw new Error('O teto da rota precisa ser positivo.');
+  return criarLimiteUso({ config: { API_RATE_LIMIT_MAX: max, API_RATE_LIMIT_WINDOW_SEC: janelaSeg }, clock });
+}
+
+module.exports = { criarLimiteDeRota, criarLimiteUso, limiteUso: criarLimiteUso() };

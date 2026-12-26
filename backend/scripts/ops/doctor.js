@@ -231,6 +231,11 @@ async function checkSupabase(endpoint, key, report, timeoutMs) {
     const absent = RPCS.filter(r => !(`/rpc/${r}` in spec.paths));
     if (absent.length) report.warn('db.rpcs', `RPCs não listadas no OpenAPI: ${absent.join(', ')}`);
     else report.ok('db.rpcs', `${RPCS.join(', ')} presentes`);
+    // Guarda do fechamento de caixa: ainda é rascunho (PR #236), então a ausência não reprova. Meia guarda, sim.
+    const guarda = ['/caixa_intencoes', '/rpc/caixa_fechamento_cancelar'].map(p => p in spec.paths);
+    if (guarda.every(Boolean)) report.ok('db.caixa_guarda', 'registro e cancelamento presentes; gatilho não verificável por aqui');
+    else if (guarda.some(Boolean)) report.fail('db.caixa_guarda', 'instalação incompleta: registro e cancelamento precisam existir juntos');
+    else report.info('db.caixa_guarda', 'ausente: cancelar uma tentativa de fechamento responde 503 e nada muda');
   } else report.skip('db.rpcs', `OpenAPI indisponível (HTTP ${o.status || o.error}); confira as RPCs pela verificação SQL do runbook`);
   return { counts, missing };
 }
