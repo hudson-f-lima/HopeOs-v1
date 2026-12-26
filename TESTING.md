@@ -76,6 +76,8 @@ PR 5 (virada de leitura D-137, zero migration): `node --test backend/tests/pr5-d
 
 Leitura paginada estável (zero migration): `node --test backend/tests/paginacao-estavel-gate.test.js` (no agregado `scripts/run-offline-gate.mjs`) prova que uma gravação entre páginas não perde nem repete linhas, que a lista de uma página mantém a ordem do banco com uma consulta só e que `CHAVES_SEM_ID` acompanha as migrations; o C302 de `meu-agendamento-gate` prova que `/agenda/online-novos` não lê cadastros sem evento novo. Controles negativos dirigidos: sem o recomeço pela chave primária, sem uma tabela no mapa ou lendo cadastros inteiros, o gate falha.
 
+Eventos analíticos da agenda (HOPE-AGENDA-EVENTOS-01, zero migration): `node --test backend/tests/agenda-eventos-analiticos-gate.test.js` (no agregado `test:cockpit`) prova categorias exclusivas, remarcação só com vínculo, data do evento no fuso do salão, limites inclusivos e retorno em 14 dias sem causalidade, com censura. Controles negativos dirigidos: confirmar sem vínculo, contar correção de cliente, vaga repassada ou desfazer de sistema como cancelado, limite exclusivo, data em UTC, `updated_at` como data do evento ou retorno anterior/futuro, janela errada, caso censurado no denominador, volta ignorada, destino ambíguo confirmado, zero afirmado sem data ou data inexistente aceita, o gate falha.
+
 Preflight **somente leitura**, em ambiente autorizado antes da futura promoção da 045: ambas as contagens precisam ser zero. Qualquer resultado diferente bloqueia a promoção e exige plano de reconciliação próprio; não apagar lotes nem fabricar auditoria. Não executado remotamente nesta preparação.
 
 ```sql
