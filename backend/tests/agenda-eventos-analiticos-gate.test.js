@@ -100,3 +100,18 @@ test('resposta não carrega identificadores nem PII e datas inválidas falham', 
   assert.throws(() => calcular([], [], { de: ATE, ate: DE }), RangeError);
   assert.throws(() => calcular([], [], { hoje: undefined }), RangeError);
 });
+
+// Formato gravado pelo app: em trocar-cliente, extra.para (id do novo horário) sobrescreve payload.para.
+test('vaga repassada é datada pelo tipo do evento, no formato que o app grava', () => {
+  const r = calcular([ag('v', '2026-11-04', 'cancelado')],
+    [ev('v', 'vaga_repassada', 'id-do-novo-horario', { motivo: 'vaga_repassada' })]);
+  assert.deepEqual([r.porDataAgendada.vagaRepassada, r.porDataDoEvento.vagaRepassada], [1, 1]);
+});
+
+test('criação de série que falhou é desfazer de sistema, não cancelamento do cliente', () => {
+  const r = calcular([ag('s', '2026-11-05', 'cancelado')],
+    [ev('s', 'status', 'cancelado', { motivo: 'criacao_da_serie_falhou' })]);
+  assert.deepEqual(
+    [r.porDataAgendada.desfeitosPeloSistema, r.porDataAgendada.cancelados, r.porDataDoEvento.cancelados, r.retornoPosterior.base],
+    [1, 0, 0, 0]);
+});

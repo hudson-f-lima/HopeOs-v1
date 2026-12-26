@@ -1,12 +1,14 @@
 // Leitura analítica da agenda (HOPE-AGENDA-EVENTOS-01). Pura: sem I/O, sem escrita, sem efeito operacional.
 // O status canônico é agendamentos.status; a trilha agendamento_eventos (best-effort) só qualifica e data.
-// Quem chama entrega linhas já filtradas pela empresa da sessão.
+// Quem chama entrega linhas já filtradas pela empresa da sessão, com os atendimentos até `hoje` (não só os
+// do período), para o retorno. Cancelamento de compensação sem evento conta como cancelado (só semTrilha marca).
 const { agoraNoFuso } = require('../SlotEngine');
 const { addDays } = require('./retention');
 
 const DATA = /^\d{4}-\d{2}-\d{2}$/;
 const ATENDIDO = ['concluido', 'fechado'];
-const ROLLBACK = 'escala_mudou_durante_reserva';
+// Motivos com que o app desfaz a própria criação (index.js, atendimento.js, series.js).
+const ROLLBACK = ['escala_mudou_durante_reserva', 'criacao_da_serie_falhou'];
 // Janela de observação do retorno. Enquanto ela não fecha, o caso é censurado: não é retorno nem perda.
 const JANELA_RETORNO_DIAS = 14;
 
@@ -14,7 +16,7 @@ function categoria(a, eventos, porId, voltas) {
   if (a.status === 'no_show') return 'faltas';
   if (a.status === 'cancelado') {
     if (eventos.some(e => e.tipo === 'vaga_repassada')) return 'vagaRepassada';
-    if (eventos.some(e => e.payload?.para === 'cancelado' && e.payload?.motivo === ROLLBACK)) return 'desfeitosPeloSistema';
+    if (eventos.some(e => e.payload?.para === 'cancelado' && ROLLBACK.includes(e.payload?.motivo))) return 'desfeitosPeloSistema';
     return 'cancelados';
   }
   if (a.status === 'reagendado') {
@@ -85,7 +87,9 @@ function computeEventosAgenda({ agendamentos = [], eventos = [], de, ate, hoje, 
     }
     if (tipo && tipo in porDataDoEvento) {
       // Primeiro evento que levou ao status atual; sem ele não há data do evento (nunca updated_at).
-      const quando = evs.filter(e => e.payload?.para === a.status && e.created_at)
+      // Na vaga repassada o app sobrescreve payload.para com o id do novo horário: vale o tipo.
+      const marca = tipo === 'vagaRepassada' ? e => e.tipo === 'vaga_repassada' : e => e.payload?.para === a.status;
+      const quando = evs.filter(e => marca(e) && e.created_at)
         .map(e => new Date(e.created_at)).filter(d => !Number.isNaN(d.getTime())).sort((x, y) => x - y)[0];
       if (quando && noPeriodo(agoraNoFuso(timeZone, quando).data)) porDataDoEvento[tipo] += 1;
     }
