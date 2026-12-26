@@ -115,3 +115,39 @@ test('criação de série que falhou é desfazer de sistema, não cancelamento d
     [r.porDataAgendada.desfeitosPeloSistema, r.porDataAgendada.cancelados, r.porDataDoEvento.cancelados, r.retornoPosterior.base],
     [1, 0, 0, 0]);
 });
+
+test('evento reverso confirma a remarcação quando a ida se perdeu; vínculo ambíguo ou correção não', () => {
+  const reagendados = id => calcular([ag(id, '2026-11-10', 'reagendado')], eventos).porDataAgendada;
+  const volta = (destino, de) => ev(destino, 'reagendado', 'agendado', { reagendado_de: de });
+  const eventos = [
+    volta('n1', 'so-volta'),
+    volta('n2', 'dois-destinos'), volta('n3', 'dois-destinos'),
+    ev('conflito', 'reagendado', 'reagendado', { reagendado_para: 'n4' }), volta('n5', 'conflito'),
+    volta('mesmo', 'origem-a'), volta('mesmo', 'origem-b'),
+    ev('corrigido', 'cliente_corrigido', 'reagendado'), volta('n6', 'corrigido')
+  ];
+  assert.equal(reagendados('so-volta').reagendadosConfirmados, 1);
+  for (const id of ['dois-destinos', 'conflito', 'origem-a']) {
+    assert.deepEqual([reagendados(id).reagendadosConfirmados, reagendados(id).reagendadosSemVinculo], [0, 1], id);
+  }
+  assert.deepEqual([reagendados('corrigido').reagendadosConfirmados, reagendados('corrigido').correcoesDeCliente], [0, 1]);
+});
+
+test('trilha sem a transição final não data nada: conta a lacuna e não afirma zero', () => {
+  const r = calcular([{ ...ag('x', '2026-11-10', 'cancelado'), updated_at: '2026-11-09T12:00:00Z' }],
+    [ev('x', 'criado', 'agendado')]);
+  assert.equal(r.cobertura.semTrilha, 0);
+  assert.equal(r.cobertura.semDataEvento, 1);
+  assert.equal(r.porDataDoEvento.cancelados, null);
+  assert.equal(r.porDataDoEvento.faltas, 0);
+  assert.equal(r.cobertura.escopoDataDoEvento, 'somente_agendamentos_entregues');
+  // Agendado fora do período e sem data do evento: pode ter sido cancelado dentro dele.
+  const fora = calcular([ag('y', '2027-01-10', 'cancelado')]);
+  assert.deepEqual([fora.cobertura.semDataEvento, fora.porDataDoEvento.cancelados], [1, null]);
+});
+
+test('datas que não existem no calendário são recusadas', () => {
+  for (const extra of [{ de: '2026-02-30' }, { ate: '2026-11-31' }, { hoje: '2026-13-01' }]) {
+    assert.throws(() => calcular([], [], extra), RangeError, JSON.stringify(extra));
+  }
+});

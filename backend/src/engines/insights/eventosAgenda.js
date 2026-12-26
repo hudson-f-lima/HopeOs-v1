@@ -12,7 +12,24 @@ const ROLLBACK = ['escala_mudou_durante_reserva', 'criacao_da_serie_falhou'];
 // Janela de observação do retorno. Enquanto ela não fecha, o caso é censurado: não é retorno nem perda.
 const JANELA_RETORNO_DIAS = 14;
 
-function categoria(a, eventos, porId, voltas) {
+const dataCivil = d => {
+  if (typeof d !== 'string' || !DATA.test(d)) return false;
+  const ms = Date.parse(`${d}T00:00:00Z`);
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === d;
+};
+
+// Um único destino reivindicado (pela ida ou pela volta), com prova (volta ou destino carregado) e sem
+// que esse destino se diga vindo de outra origem. A trilha grava ida e volta em separado: basta uma.
+function vinculoConfirmado(a, eventos, porId, voltas, origens) {
+  const idas = eventos.map(e => (e.tipo === 'reagendado' ? e.payload?.reagendado_para : null)).filter(Boolean).map(String);
+  const deVolta = voltas.get(String(a.id)) || new Set();
+  const destinos = new Set([...idas, ...deVolta]);
+  if (destinos.size !== 1) return false;
+  const [destino] = destinos;
+  return (deVolta.has(destino) || porId.has(destino)) && (origens.get(destino)?.size || 0) <= 1;
+}
+
+function categoria(a, eventos, porId, voltas, origens) {
   if (a.status === 'no_show') return 'faltas';
   if (a.status === 'cancelado') {
     if (eventos.some(e => e.tipo === 'vaga_repassada')) return 'vagaRepassada';
@@ -21,11 +38,7 @@ function categoria(a, eventos, porId, voltas) {
   }
   if (a.status === 'reagendado') {
     if (eventos.some(e => e.tipo === 'cliente_corrigido')) return 'correcoesDeCliente';
-    const confirmado = eventos.some(e => {
-      const para = e.tipo === 'reagendado' ? e.payload?.reagendado_para : null;
-      return Boolean(para) && (porId.has(String(para)) || voltas.has(`${a.id}|${para}`));
-    });
-    return confirmado ? 'reagendadosConfirmados' : 'reagendadosSemVinculo';
+    return vinculoConfirmado(a, eventos, porId, voltas, origens) ? 'reagendadosConfirmados' : 'reagendadosSemVinculo';
   }
   return null;
 }
@@ -33,25 +46,33 @@ function categoria(a, eventos, porId, voltas) {
 const contagem = () => ({ cancelados: 0, vagaRepassada: 0, desfeitosPeloSistema: 0, reagendadosConfirmados: 0, faltas: 0 });
 
 function computeEventosAgenda({ agendamentos = [], eventos = [], de, ate, hoje, timeZone = 'America/Sao_Paulo' }) {
-  if (![de, ate, hoje].every(d => typeof d === 'string' && DATA.test(d)) || de > ate) {
+  if (![de, ate, hoje].every(dataCivil) || de > ate) {
     throw new RangeError('de, ate e hoje devem ser datas YYYY-MM-DD com de <= ate.');
   }
   const noPeriodo = d => Boolean(d) && d >= de && d <= ate;
   const dia = a => String(a.data || '').slice(0, 10);
   const porId = new Map(agendamentos.filter(a => a?.id).map(a => [String(a.id), a]));
   const trilha = new Map();
-  const voltas = new Set();
+  const voltas = new Map();
+  const origens = new Map();
+  const juntar = (mapa, chave, valor) => mapa.set(chave, (mapa.get(chave) || new Set()).add(valor));
   for (const e of eventos) {
     if (!e?.agendamento_id) continue;
     const id = String(e.agendamento_id);
     if (!trilha.has(id)) trilha.set(id, []);
     trilha.get(id).push(e);
-    if (e.tipo === 'reagendado' && e.payload?.reagendado_de) voltas.add(`${e.payload.reagendado_de}|${id}`);
+    if (e.tipo === 'reagendado' && e.payload?.reagendado_de) {
+      juntar(voltas, String(e.payload.reagendado_de), id);
+      juntar(origens, id, String(e.payload.reagendado_de));
+    }
   }
 
   const porDataAgendada = { total: 0, ...contagem(), reagendadosSemVinculo: 0, correcoesDeCliente: 0 };
   const porDataDoEvento = contagem();
-  const cobertura = { semTrilha: 0 };
+  // `semTrilha`: agendados no período sem evento algum. `semDataEvento`: entre todos os entregues, sem a
+  // transição que dataria o status atual (podem pertencer ao período por data do evento).
+  const cobertura = { semTrilha: 0, semDataEvento: 0, escopoDataDoEvento: 'somente_agendamentos_entregues' };
+  const semData = new Set();
   const atendidosPorCliente = new Map();
   for (const a of porId.values()) {
     if (ATENDIDO.includes(a.status) && a.cliente_id) {
@@ -66,7 +87,7 @@ function computeEventosAgenda({ agendamentos = [], eventos = [], de, ate, hoje, 
 
   for (const [id, a] of porId) {
     const evs = trilha.get(id) || [];
-    const tipo = categoria(a, evs, porId, voltas);
+    const tipo = categoria(a, evs, porId, voltas, origens);
     if (noPeriodo(dia(a))) {
       porDataAgendada.total += 1;
       if (tipo) porDataAgendada[tipo] += 1;
@@ -91,9 +112,14 @@ function computeEventosAgenda({ agendamentos = [], eventos = [], de, ate, hoje, 
       const marca = tipo === 'vagaRepassada' ? e => e.tipo === 'vaga_repassada' : e => e.payload?.para === a.status;
       const quando = evs.filter(e => marca(e) && e.created_at)
         .map(e => new Date(e.created_at)).filter(d => !Number.isNaN(d.getTime())).sort((x, y) => x - y)[0];
-      if (quando && noPeriodo(agoraNoFuso(timeZone, quando).data)) porDataDoEvento[tipo] += 1;
+      if (!quando) {
+        cobertura.semDataEvento += 1;
+        semData.add(tipo);
+      } else if (noPeriodo(agoraNoFuso(timeZone, quando).data)) porDataDoEvento[tipo] += 1;
     }
   }
+  // Zero só é afirmado quando nenhuma ocorrência da categoria ficou sem data; contagem positiva é piso.
+  for (const tipo of semData) if (porDataDoEvento[tipo] === 0) porDataDoEvento[tipo] = null;
   return { periodo: { de, ate }, porDataAgendada, porDataDoEvento, cobertura, retornoPosterior };
 }
 
