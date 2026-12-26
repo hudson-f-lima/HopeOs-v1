@@ -193,6 +193,17 @@ function marcarProfissionalObrigatorio(ligado) {
   campo.closest?.('.field')?.classList?.toggle('co-campo-obrigatorio', ligado);
 }
 
+// Atendimento único: o item já está na lista e o campo "Profissional" vale para o próximo item. Se o
+// operador troca o campo e não há próximo item, a intenção era corrigir quem atendeu: não seguir calado.
+const MSG_PROFISSIONAL_DIVERGENTE = 'O campo Profissional mudou, mas o item da agenda segue com outro. Toque em ✎ no item para trocar quem atendeu, ou limpe o campo.';
+function profissionalDivergeDaAgenda() {
+  const ag = agendamentoDoRascunho;
+  const [item, ...resto] = state.comandaItens;
+  const campo = state.fuzzyProfissional.getValue();
+  return Boolean(ag && !agendamentosGrupoDisponiveis.length && item && !resto.length && item.tipo === 'servico' &&
+    item.servicoId === ag.servico_id && campo && campo !== ag.profissional_id && campo !== item.profissionalId);
+}
+
 function itensDosCampos(exigir) {
   const servicoId = state.fuzzyServico.getValue();
   const produtoId = state.fuzzyProduto.getValue();
@@ -556,7 +567,10 @@ function sincronizarCobertura() {
     const dosCampos = itens.slice(naLista);
     const mudou = coberturaMudou(state.comandaItens, daLista) || dosCampos.some(i => i.assinaturaId);
     const tinhaResumo = Boolean(resumoAtual());
+    // A cobertura do plano muda a chave do rascunho sem o operador ter mexido em nada.
+    const intacto = rascunhoInicial !== null && chaveDoRascunho() === rascunhoInicial;
     copiarCobertura(state.comandaItens, daLista);
+    if (intacto) rascunhoInicial = chaveDoRascunho();
     coberturaDosCampos = { chave, itens: dosCampos };
     if (mudou) {
       invalidatePreview();
@@ -723,6 +737,7 @@ export async function simular() {
     if (!quantidade) throw new Error('Adicione ao menos um serviço ou produto à comanda.');
     if (quantidade > MAX_ITENS) throw new Error(`Uma comanda aceita até ${MAX_ITENS} itens.`);
     if (servicosSemProfissional()) throw new Error(MSG_ITEM_SEM_PROFISSIONAL);
+    if (!pendentes.length && profissionalDivergeDaAgenda()) throw new Error(MSG_PROFISSIONAL_DIVERGENTE);
     if (pendentes.length) {
       state.comandaItens.push(...pendentes);
       limparCamposDeItem({ manterProfissional: true });
@@ -1243,6 +1258,16 @@ export function prefillCheckoutFromAgendamento(item) {
     state.agendamentoIdsParaCheckout = [item.id];
     state.fuzzyServico.setValue(item.servico_id || null);
     state.fuzzyProfissional.setValue(item.profissional_id || null);
+    // Com serviço e profissional da agenda, o item já entra na lista (o mesmo que o Simular montaria
+    // a partir dos campos). Sem profissional, segue nos campos até alguém dizer quem atendeu.
+    if (item.servico_id && item.profissional_id) {
+      const daAgenda = camposSemErro();
+      if (daAgenda.length) {
+        state.comandaItens.push(...daAgenda);
+        limparCamposDeItem({ manterProfissional: true });
+        renderComandaItens();
+      }
+    }
     if (item.servico_id && !item.profissional_id) {
       marcarProfissionalObrigatorio(true);
       showBanner('Agendamento sem profissional: escolha quem atendeu antes de simular.', 'error');

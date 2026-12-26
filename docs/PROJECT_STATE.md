@@ -81,6 +81,10 @@ Esta seção é a entrada de retomada vigente. As seções datadas abaixo preser
 3. Confirmar implantação remota e homologação humana: buckets privados, configuração Auth/SMTP/OAuth, aparelho real, fluxo fiscal e Red Team multi-tenant. Evidências históricas abaixo não encerram essas pendências.
 4. No momento da consulta (2026-12-08), não havia PR aberto. Reconsultar GitHub ao retomar; este é um retrato datado, não um inventário permanente.
 
+### HOPE-CHECKOUT-UX-LAB-01 — candidato local, não publicado (2026-12-26, base `3d2d040`)
+
+Só UI e E2E com dados sintéticos; sem backend, SQL ou contrato. Atalho "Abrir checkout" na linha de Comandas; atendimento único com serviço e profissional entra na lista ao abrir; itens no topo, carteira junto do pagamento; guarda quando o campo Profissional diverge do item único da agenda. SW `v1-170`. Toques agenda→fechamento: 6 → 5, sem contar rolagem. Limites: sem profissional, o serviço segue no campo; escolher outro serviço soma ao da agenda (remover com ×); "Simular comanda" continua abaixo da dobra em 390×844. Falta: integração pelo Owner/Codex, CI, ensaio humano.
+
 ## 1. Identificação e produção (conferido em 2026-12-02)
 
 | Item | Estado | Evidência |
