@@ -1,8 +1,10 @@
 # SPEC — Saída App Barber v5: contratos e preparação sem migration
 
-Estado: **SPEC de implementação; 045 preparada em PR draft sob D-140, sem aplicação remota; 048 (Pacotes) e 049 (Contas a Pagar) DRAFT ONLY.** Base auditada: `origin/main@6efb412c473f0694f5de1a1f00321f51d8aea7bb`. As escolhas operacionais do blueprint são preservadas; formalização documental não reabre escolhas do Owner.
+Estado: **SPEC de implementação; 045 (D-140, 14/12) e 046 (D-141, 22/12) integradas e aplicadas em produção; 048 (Pacotes) e 049 (Contas a Pagar) DRAFT ONLY.** Base auditada: `origin/main@6efb412c473f0694f5de1a1f00321f51d8aea7bb`. As escolhas operacionais do blueprint são preservadas; formalização documental não reabre escolhas do Owner.
 
 ## 1. Estado e autoridade
+
+> Os itens abaixo descrevem a base auditada de 13/12. Atualização de 26/12: PRs #199, #202, #205, #206, #207 e #210 integrados. Estado vigente em [PROJECT_STATE](../PROJECT_STATE.md#estado-atual-e-retomada).
 
 - D-137 está em `docs/DECISIONS.md`. D-138/D-139 aparecem como propostas DRAFT nos PRDs; D-140 registra a preparação da 045 em PR draft, sem autorizar merge ou aplicação remota.
 - Na base auditada, o lock terminava em 044. A preparação D-140 acrescenta a 045 localmente; aplicação remota não verificada. Nenhuma enumeração nova pode ser usada em produção antes da promoção correspondente.
