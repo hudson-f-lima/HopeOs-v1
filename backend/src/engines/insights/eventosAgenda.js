@@ -1,0 +1,96 @@
+// Leitura analítica da agenda (HOPE-AGENDA-EVENTOS-01). Pura: sem I/O, sem escrita, sem efeito operacional.
+// O status canônico é agendamentos.status; a trilha agendamento_eventos (best-effort) só qualifica e data.
+// Quem chama entrega linhas já filtradas pela empresa da sessão.
+const { agoraNoFuso } = require('../SlotEngine');
+const { addDays } = require('./retention');
+
+const DATA = /^\d{4}-\d{2}-\d{2}$/;
+const ATENDIDO = ['concluido', 'fechado'];
+const ROLLBACK = 'escala_mudou_durante_reserva';
+// Janela de observação do retorno. Enquanto ela não fecha, o caso é censurado: não é retorno nem perda.
+const JANELA_RETORNO_DIAS = 14;
+
+function categoria(a, eventos, porId, voltas) {
+  if (a.status === 'no_show') return 'faltas';
+  if (a.status === 'cancelado') {
+    if (eventos.some(e => e.tipo === 'vaga_repassada')) return 'vagaRepassada';
+    if (eventos.some(e => e.payload?.para === 'cancelado' && e.payload?.motivo === ROLLBACK)) return 'desfeitosPeloSistema';
+    return 'cancelados';
+  }
+  if (a.status === 'reagendado') {
+    if (eventos.some(e => e.tipo === 'cliente_corrigido')) return 'correcoesDeCliente';
+    const confirmado = eventos.some(e => {
+      const para = e.tipo === 'reagendado' ? e.payload?.reagendado_para : null;
+      return Boolean(para) && (porId.has(String(para)) || voltas.has(`${a.id}|${para}`));
+    });
+    return confirmado ? 'reagendadosConfirmados' : 'reagendadosSemVinculo';
+  }
+  return null;
+}
+
+const contagem = () => ({ cancelados: 0, vagaRepassada: 0, desfeitosPeloSistema: 0, reagendadosConfirmados: 0, faltas: 0 });
+
+function computeEventosAgenda({ agendamentos = [], eventos = [], de, ate, hoje, timeZone = 'America/Sao_Paulo' }) {
+  if (![de, ate, hoje].every(d => typeof d === 'string' && DATA.test(d)) || de > ate) {
+    throw new RangeError('de, ate e hoje devem ser datas YYYY-MM-DD com de <= ate.');
+  }
+  const noPeriodo = d => Boolean(d) && d >= de && d <= ate;
+  const dia = a => String(a.data || '').slice(0, 10);
+  const porId = new Map(agendamentos.filter(a => a?.id).map(a => [String(a.id), a]));
+  const trilha = new Map();
+  const voltas = new Set();
+  for (const e of eventos) {
+    if (!e?.agendamento_id) continue;
+    const id = String(e.agendamento_id);
+    if (!trilha.has(id)) trilha.set(id, []);
+    trilha.get(id).push(e);
+    if (e.tipo === 'reagendado' && e.payload?.reagendado_de) voltas.add(`${e.payload.reagendado_de}|${id}`);
+  }
+
+  const porDataAgendada = { total: 0, ...contagem(), reagendadosSemVinculo: 0, correcoesDeCliente: 0 };
+  const porDataDoEvento = contagem();
+  const cobertura = { semTrilha: 0 };
+  const atendidosPorCliente = new Map();
+  for (const a of porId.values()) {
+    if (ATENDIDO.includes(a.status) && a.cliente_id) {
+      if (!atendidosPorCliente.has(a.cliente_id)) atendidosPorCliente.set(a.cliente_id, []);
+      atendidosPorCliente.get(a.cliente_id).push(dia(a));
+    }
+  }
+  const retornoPosterior = {
+    janelaDias: JANELA_RETORNO_DIAS, base: 0, comAtendimentoPosterior: 0, censurados: 0,
+    observadoAte: hoje, semCliente: 0, causal: false
+  };
+
+  for (const [id, a] of porId) {
+    const evs = trilha.get(id) || [];
+    const tipo = categoria(a, evs, porId, voltas);
+    if (noPeriodo(dia(a))) {
+      porDataAgendada.total += 1;
+      if (tipo) porDataAgendada[tipo] += 1;
+      if (tipo && !evs.length) cobertura.semTrilha += 1;
+      if (tipo === 'faltas' || tipo === 'cancelados') {
+        if (!a.cliente_id) retornoPosterior.semCliente += 1;
+        else {
+          const limite = addDays(dia(a), JANELA_RETORNO_DIAS);
+          if (limite >= hoje) retornoPosterior.censurados += 1;
+          else {
+            retornoPosterior.base += 1;
+            if (atendidosPorCliente.get(a.cliente_id)?.some(d => d > dia(a) && d <= limite)) {
+              retornoPosterior.comAtendimentoPosterior += 1;
+            }
+          }
+        }
+      }
+    }
+    if (tipo && tipo in porDataDoEvento) {
+      // Primeiro evento que levou ao status atual; sem ele não há data do evento (nunca updated_at).
+      const quando = evs.filter(e => e.payload?.para === a.status && e.created_at)
+        .map(e => new Date(e.created_at)).filter(d => !Number.isNaN(d.getTime())).sort((x, y) => x - y)[0];
+      if (quando && noPeriodo(agoraNoFuso(timeZone, quando).data)) porDataDoEvento[tipo] += 1;
+    }
+  }
+  return { periodo: { de, ate }, porDataAgendada, porDataDoEvento, cobertura, retornoPosterior };
+}
+
+module.exports = { computeEventosAgenda };
