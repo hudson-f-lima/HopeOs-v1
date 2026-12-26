@@ -13,12 +13,20 @@
 // DEV_PUBLIC_SLUG=salao-dev liga o agendamento online para o salão do seed
 // (equivale a PUBLIC_BOOKING_LINKS={"salao-dev":"<empresa do seed>"}):
 //   http://127.0.0.1:5599/agendar.html?s=salao-dev&apiBase=http://127.0.0.1:3399/api
+// DEV_CLOCK_ISO=<ISO-8601> fixa o relógio do servidor via src/config/clock.js (E2E determinístico).
 process.env.SUPABASE_URL = process.env.SUPABASE_URL || 'https://example.invalid';
 process.env.SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || 'dev-memory';
 process.env.CORS_ORIGIN = process.env.CORS_ORIGIN || 'http://127.0.0.1:5599';
 
 const { randomUUID, randomBytes } = require('crypto');
 const { env } = require('../src/config/env');
+const clock = require('../src/config/clock');
+if (process.env.DEV_CLOCK_ISO) {
+  const fixo = new Date(process.env.DEV_CLOCK_ISO);
+  if (Number.isNaN(fixo.getTime())) throw new Error(`DEV_CLOCK_ISO inválido: ${process.env.DEV_CLOCK_ISO}`);
+  clock.definirRelogio(() => new Date(fixo.getTime()));
+}
+const agoraMs = () => clock.agora().getTime();
 const { agoraNoFuso } = require('../src/engines/SlotEngine');
 const { installMemoryBackend } = require('../src/dev/memoryBackend');
 const { setIdentityStore, createMemoryIdentityStore } = require('../src/auth/identityStore');
@@ -37,7 +45,7 @@ const CLIENTE = 'cccccccc-0000-4000-8000-000000000001';
 const UNIDADE = 'ffffffff-0000-4000-8000-000000000001';
 const dia = { ativo: true, inicio: '09:00', fim: '13:00' };
 const semana = { dom: dia, seg: dia, ter: dia, qua: dia, qui: dia, sex: dia, sab: dia };
-const hoje = agoraNoFuso(env.APP_TIMEZONE).data;
+const hoje = agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data;
 
 const db = installMemoryBackend({
   unidades: [{ id: UNIDADE, empresa_id: E, nome: 'Unidade principal', ativo: true }],
@@ -105,9 +113,9 @@ const novaSessao = (conta, { sessionId = randomUUID(), provaSenhaAte = 0 } = {})
   const access = `dev.${randomBytes(18).toString('base64url')}.sig`;
   const refresh = randomBytes(24).toString('base64url');
   const sessao = { userId: conta.id, sessionId, provaSenhaAte };
-  sessoes.set(chaveSessao(access), { ...sessao, exp: Date.now() + 3600e3 });
+  sessoes.set(chaveSessao(access), { ...sessao, exp: agoraMs() + 3600e3 });
   refreshes.set(chaveSessao(refresh), sessao);
-  return { access_token: access, refresh_token: refresh, expires_in: 3600, expires_at: Math.floor(Date.now() / 1000) + 3600, user: { id: conta.id, email: conta.email } };
+  return { access_token: access, refresh_token: refresh, expires_in: 3600, expires_at: Math.floor(agoraMs() / 1000) + 3600, user: { id: conta.id, email: conta.email } };
 };
 function revogarSessoes(userId, sessionId) {
   for (const registros of [sessoes, refreshes]) {
@@ -118,7 +126,7 @@ function revogarSessoes(userId, sessionId) {
 }
 const links = [];
 function registrarLink(conta, type, redirectTo) {
-  const sess = novaSessao(conta, { provaSenhaAte: Date.now() + 5 * 60e3 });
+  const sess = novaSessao(conta, { provaSenhaAte: agoraMs() + 5 * 60e3 });
   const base = redirectTo || 'http://127.0.0.1:5599/index.html?apiBase=http://127.0.0.1:3399/api';
   const link = `${base}#access_token=${sess.access_token}&refresh_token=${sess.refresh_token}&expires_in=3600&type=${type}`;
   links.push({ email: conta.email, type, link });
@@ -128,7 +136,7 @@ const invalida = () => createAppError('UNAUTHENTICATED', 'Credencial ausente ou 
 setAuthProvider({
   async getUser(token) {
     const s = sessoes.get(chaveSessao(token));
-    if (!s || s.exp < Date.now()) throw invalida();
+    if (!s || s.exp < agoraMs()) throw invalida();
     const c = contas.find(x => x.id === s.userId);
     return { id: c.id, email: c.email, privacy: c.privacy === undefined ? { versao: env.PRIVACY_NOTICE_VERSION, aceito_em: '2026-01-01T00:00:00.000Z' } : c.privacy };
   },
@@ -136,7 +144,7 @@ setAuthProvider({
     const s = sessoes.get(chaveSessao(token));
     const c = s && contas.find(x => x.id === s.userId);
     if (!c) throw invalida();
-    c.privacy = { versao, aceito_em: new Date().toISOString() };
+    c.privacy = { versao, aceito_em: clock.agora().toISOString() };
     return c.privacy;
   },
   async signIn(email, password) {
@@ -160,7 +168,7 @@ setAuthProvider({
   async setPassword(token, password) {
     const u = await this.getUser(token);
     const prova = sessoes.get(chaveSessao(token));
-    if (!(prova?.provaSenhaAte > Date.now())) {
+    if (!(prova?.provaSenhaAte > agoraMs())) {
       throw createAppError('PASSWORD_PROOF_REQUIRED', 'Solicite e abra um novo link para definir a senha.', 403);
     }
     contas.find(c => c.id === u.id).password = password;
@@ -187,28 +195,28 @@ setAuthProvider({
       store.db.app_users.push({ id: conta.id, email: limpo, nome: conta.nome, ativo: true });
     }
     const codigo = '123456';
-    sessoes.set(chaveSessao(`otp:${limpo}`), { userId: conta.id, codigo, exp: Date.now() + 10 * 60e3 });
+    sessoes.set(chaveSessao(`otp:${limpo}`), { userId: conta.id, codigo, exp: agoraMs() + 10 * 60e3 });
     const base = redirectTo || 'http://127.0.0.1:5599/meu-horario.html?apiBase=http://127.0.0.1:3399/api';
     registrarLink(conta, 'magiclink', base);
   },
   async verifyClientOtp(email, codigo) {
     const limpo = String(email || '').trim().toLowerCase();
     const pend = sessoes.get(chaveSessao(`otp:${limpo}`));
-    if (!pend || pend.exp < Date.now() || pend.codigo !== String(codigo || '').trim()) {
+    if (!pend || pend.exp < agoraMs() || pend.codigo !== String(codigo || '').trim()) {
       throw createAppError('UNAUTHENTICATED', 'Código inválido ou expirado.', 401);
     }
     sessoes.delete(chaveSessao(`otp:${limpo}`));
-    const conta = contas.find(c => c.id === pend.userId);
+    const conta = contas.find(x => x.id === pend.userId);
     if (!conta) throw invalida();
     return novaSessao(conta);
   },
   async exchangeCodeForSession(authCode, codeVerifier) {
     const tx = sessoes.get(chaveSessao(`pkce:${authCode}`));
-    if (!tx || tx.exp < Date.now()) throw invalida();
+    if (!tx || tx.exp < agoraMs()) throw invalida();
     const challenge = require('node:crypto').createHash('sha256').update(String(codeVerifier || '')).digest('base64url');
     if (challenge !== tx.challenge) throw invalida();
     sessoes.delete(chaveSessao(`pkce:${authCode}`));
-    const conta = contas.find(c => c.id === tx.userId);
+    const conta = contas.find(x => x.id === tx.userId);
     if (!conta) throw invalida();
     return novaSessao(conta);
   }
@@ -220,7 +228,7 @@ const { configurarFluxoFinanceiro } = require('../src/services/configurarFluxoFi
 const { StripeAdapter } = require('../src/flow/adapters/StripeAdapter');
 
 const planId = randomUUID();
-const cycleStart = new Date();
+const cycleStart = clock.agora();
 const cycleEnd = new Date(cycleStart);
 cycleEnd.setUTCDate(cycleEnd.getUTCDate() + 30);
 const ondaVazia = process.env.DEV_EMPRESA_VAZIA === '1';
@@ -298,7 +306,7 @@ const flowStore = new MemoryFlowStore({
   order_tips: [],
   professional_advances: [],
   professional_settlement_batches: []
-}, Date.now, sincronizarComDb);
+}, agoraMs, sincronizarComDb);
 
 // Traz para o estado do fluxo financeiro o que a API em memória criou depois da subida (clientes, comandas,
 // formas de pagamento...). A leitura pura (readOnly, #173) precisa do mesmo retrato que a escrita.
