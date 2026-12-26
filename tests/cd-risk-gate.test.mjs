@@ -738,7 +738,7 @@ const semSaude = {
   'segunda resposta em outra etapa': ['SAUDE_DUPLICADA', m => { m.logs[9001] += `2026-12-23T11:40:07.9Z ${corpoSaude()}\n`; }],
   'JSON quebrado': ['SAUDE_MALFORMADA', diz('{"ok":true,"app":')],
   'JSON nulo': ['SAUDE_MALFORMADA', diz('null')],
-  'chave repetida': ['SAUDE_MALFORMADA', diz(corpoSaude().replace('{', '{"ok":false,'))],
+  'chave repetida': ['SAUDE_MALFORMADA', diz(`{"ok":false,${corpoSaude().slice(1)}`)],
   'campo a mais': ['SAUDE_MALFORMADA', diz(corpoSaude({ x: 1 }))],
   'ok falso': ['SAUDE_MALFORMADA', diz(corpoSaude({ ok: false }))],
   'ok em texto': ['SAUDE_MALFORMADA', diz(corpoSaude({ ok: 'true' }))],
