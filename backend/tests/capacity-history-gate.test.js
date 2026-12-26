@@ -745,3 +745,179 @@ test('HOPE-CAPACITY-COVERAGE-01: paridade DTO anterior (sem PII/taxas/campos ext
   }
 });
 
+
+// HOPE-CAPACITY-DECOMP-01: jornada = ocupado + bloqueado + livre; sobreposição e fora de escala à parte.
+const semanalDecomp = (inicio = '09:00', fim = '17:00', dia = 1) => [regra(null, dia, inicio, fim), regra('p1', dia, inicio, fim)];
+const entradaDecomp = (agendamentos, { semanal = semanalDecomp(), excecoes = [], profissionais = [prof('p1')] } = {}) => ({
+  profissionais,
+  empresa: { id: EMP, slot_padrao: 30, buffer_min: 0, disponibilidade: { semanal, excecoes } },
+  agendamentos, comandos: [], comandoItens: []
+});
+const HOJE_DECOMP = { hoje: '2026-12-01', minutoAtual: 0 };
+const todasAsLinhas = r => [r.totais, ...r.porProfissionalDia, ...r.porProfissional, ...r.porDiaSemana, ...r.porFaixaHora, ...r.porDiaSemanaFaixaHora];
+const conferirParticao = (linha, rotulo) => {
+  const d = linha.decomposicao;
+  assert.equal(d.baseMin, linha.J, rotulo);
+  if (d.motivoIndisponivel) {
+    assert.deepEqual([d.ocupadoMin, d.bloqueadoMin, d.livreMin, d.ocupadoPct, d.bloqueadoPct, d.livrePct], [null, null, null, null, null, null], rotulo);
+    return;
+  }
+  assert.ok(d.ocupadoMin >= 0 && d.bloqueadoMin >= 0 && d.livreMin >= 0, rotulo);
+  assert.equal(d.ocupadoMin + d.bloqueadoMin + d.livreMin, d.baseMin, rotulo);
+  assert.equal(Math.round(10 * d.ocupadoPct) + Math.round(10 * d.bloqueadoPct) + Math.round(10 * d.livrePct), 1000, rotulo);
+};
+
+test('decomposição: ocupado, bloqueado e livre sobre a jornada; sobreposição e fora da escala não somam ao 100%', () => {
+  const excecoes = [exc('p1', 'bloqueio', SEG2, '12:00', '13:00')];
+  const r = diagnosticarCapacidadeHistorica(entradaDecomp([
+    ag('a1', SEG2, '09:00', 180),
+    ag('a2', SEG2, '09:00', 60), // simultâneo ao a1: não ocupa minuto novo
+    ag('a3', SEG2, '13:00', 120, 'confirmado'),
+    ag('a4', SEG2, '17:00', 30), // depois do expediente
+    ag('a5', SEG2, '13:00', 30, 'agendado'), // overbooking só de agenda (nada executado)
+    ag('a6', SEG2, '19:00', 45, 'confirmado') // agendado fora da escala
+  ], { excecoes }), SEG2, SEG2, HOJE_DECOMP);
+  const esperado = {
+    baseMin: 480, ocupadoMin: 300, bloqueadoMin: 60, livreMin: 120,
+    ocupadoPct: 62.5, bloqueadoPct: 12.5, livrePct: 25,
+    sobreposicaoExecutadaMin: 60, sobreposicaoAgendaMin: 90, agendaUnicaMin: 375, sobreposicaoAgendaPct: 24,
+    foraEscalaMin: 75, escalaEstimada: true, periodoParcial: false, motivoIndisponivel: null
+  };
+  assert.deepEqual(r.totais.decomposicao, esperado);
+  assert.deepEqual(r.porProfissionalDia[0].decomposicao, esperado);
+  assert.deepEqual(r.porProfissional[0].decomposicao, esperado);
+  assert.equal(r.porProfissional[0].profissionalId, 'p1');
+  const h17 = r.porFaixaHora.find(f => f.hora === 17).decomposicao;
+  assert.deepEqual([h17.baseMin, h17.foraEscalaMin, h17.sobreposicaoAgendaMin, h17.motivoIndisponivel], [0, null, null, 'sem_base']);
+  assert.equal(r.porDiaSemana[0].decomposicao.foraEscalaMin, 75);
+});
+
+test('decomposição: propriedade — partição exata em cenários variados e duplicata não altera o ocupado', () => {
+  let semente = 20261226;
+  const sorteio = n => { semente = (semente * 48271) % 2147483647; return semente % n; };
+  const hhmm = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  for (let caso = 0; caso < 200; caso++) {
+    const abre = 480 + sorteio(8) * 15;
+    const fecha = abre + 240 + sorteio(20) * 15;
+    const bloqueio = abre + sorteio(12) * 15;
+    const excecoes = sorteio(2) ? [exc('p1', 'bloqueio', SEG2, hhmm(bloqueio), hhmm(bloqueio + 15 + sorteio(8) * 5))] : [];
+    const agendas = Array.from({ length: sorteio(9) }, (_, i) =>
+      ag('q' + i, SEG2, hhmm(420 + sorteio(140) * 5), 5 + sorteio(30) * 5, sorteio(2) ? 'concluido' : 'confirmado'));
+    const opcoes = { semanal: semanalDecomp(hhmm(abre), hhmm(fecha)), excecoes };
+    const r = diagnosticarCapacidadeHistorica(entradaDecomp(agendas, opcoes), SEG2, SEG2, HOJE_DECOMP);
+    for (const linha of todasAsLinhas(r)) conferirParticao(linha, `caso ${caso}`);
+    if (!agendas.length) continue;
+    const comCopia = diagnosticarCapacidadeHistorica(
+      entradaDecomp([...agendas, { ...agendas[0], id: 'copia' }], opcoes), SEG2, SEG2, HOJE_DECOMP);
+    assert.equal(comCopia.totais.decomposicao.ocupadoMin, r.totais.decomposicao.ocupadoMin, `caso ${caso}`);
+  }
+});
+
+test('decomposição: dia fechado, ausência e escala não publicada ficam sem base (null, nunca 0%)', () => {
+  const fechado = exc(null, 'fechamento', SEG2, null, null);
+  const cenarios = [
+    entradaDecomp([], { excecoes: [fechado] }),
+    entradaDecomp([], { excecoes: [exc('p1', 'ausencia', SEG2, null, null)] }),
+    entradaDecomp([], { profissionais: [prof('p1', { escala_publicada_em: null })] })
+  ];
+  for (const entrada of cenarios) {
+    const d = diagnosticarCapacidadeHistorica(entrada, SEG2, SEG2, HOJE_DECOMP).totais.decomposicao;
+    assert.deepEqual([d.baseMin, d.ocupadoPct, d.livrePct, d.motivoIndisponivel], [0, null, null, 'sem_base']);
+  }
+});
+
+test('decomposição: execução incompleta não vira livre; hoje é período parcial', () => {
+  const incompleta = diagnosticarCapacidadeHistorica(entradaDecomp([ag('s1', SEG2, null, 60)]), SEG2, SEG2, HOJE_DECOMP);
+  assert.equal(incompleta.totais.decomposicao.motivoIndisponivel, 'dados_incompletos');
+  assert.equal(incompleta.totais.decomposicao.livreMin, null);
+  const hoje = diagnosticarCapacidadeHistorica(entradaDecomp([]), SEG2, SEG2, { hoje: SEG2, minutoAtual: 600 });
+  assert.equal(hoje.totais.decomposicao.periodoParcial, true);
+  const semRelogio = diagnosticarCapacidadeHistorica(entradaDecomp([]), SEG2, SEG2);
+  assert.equal(semRelogio.totais.decomposicao.periodoParcial, true);
+});
+
+test('decomposição: unidade sem prova é indisponível; escopo empresa não depende de unidade_id', () => {
+  const entrada = entradaDecomp([ag('u1', SEG2, '09:00', 60, 'concluido', { unidade_id: null })]);
+  const unidade = diagnosticarCapacidadeHistorica(entrada, SEG2, SEG2, { ...HOJE_DECOMP, unidadeId: UNI1 });
+  assert.equal(unidade.totais.decomposicao.motivoIndisponivel, 'unidade_nao_comprovada');
+  for (const linha of todasAsLinhas(unidade)) assert.equal(linha.decomposicao.sobreposicaoExecutadaMin, null);
+  assert.equal(unidade.totais.S, 0); // legado intocado
+  const empresa = diagnosticarCapacidadeHistorica(entrada, SEG2, SEG2, HOJE_DECOMP);
+  assert.equal(empresa.totais.decomposicao.ocupadoMin, 60);
+});
+
+test('decomposição: resultado não depende do fuso do processo, inclusive na virada do dia', () => {
+  const entrada = entradaDecomp([ag('n1', SEG2, '23:00', 120)], { semanal: [...semanalDecomp('18:00', '24:00'), ...semanalDecomp('00:00', '06:00', 2)] });
+  const original = process.env.TZ;
+  const calcular = tz => { process.env.TZ = tz; return diagnosticarCapacidadeHistorica(entrada, SEG2, TER2, HOJE_DECOMP); };
+  try {
+    const sp = calcular(FUSO);
+    assert.deepEqual(calcular('Pacific/Kiritimati').totais.decomposicao, sp.totais.decomposicao);
+    assert.equal(sp.totais.decomposicao.ocupadoMin, 120);
+  } finally {
+    if (original === undefined) delete process.env.TZ; else process.env.TZ = original;
+  }
+});
+
+test('decomposição: sem linha de grade, agenda sobreposta e fora da escala são desconhecidas, nunca 0', () => {
+  const entrada = entradaDecomp(
+    [ag('i1', SEG2, '10:00', 60), ag('i2', SEG2, '10:00', 60)],
+    { excecoes: [exc('p1', 'bloqueio', SEG2, '09:00', '17:00')], profissionais: [prof('p1', { ativo: false })] });
+  const r = diagnosticarCapacidadeHistorica(entrada, SEG2, SEG2, HOJE_DECOMP);
+  for (const linha of [r.porProfissionalDia[0], r.porProfissional[0], r.porDiaSemana[0], r.totais]) {
+    const d = linha.decomposicao;
+    assert.deepEqual([d.baseMin, d.bloqueadoMin, d.sobreposicaoExecutadaMin], [480, 480, 60]);
+    assert.deepEqual([d.sobreposicaoAgendaMin, d.foraEscalaMin], [null, null]);
+  }
+});
+
+const extras = d => [d.sobreposicaoExecutadaMin, d.sobreposicaoAgendaMin, d.agendaUnicaMin, d.sobreposicaoAgendaPct, d.foraEscalaMin];
+
+test('decomposição: concluído sem hora não vira zero em sobreposição nem fora da disponibilidade, em nenhum recorte', () => {
+  const r = diagnosticarCapacidadeHistorica(
+    entradaDecomp([ag('s1', SEG2, null, 60), ag('ok', SEG1, '09:00', 60)]), SEG1, SEG2, HOJE_DECOMP);
+  const incompletas = [r.porProfissionalDia.find(l => l.data === SEG2), r.porProfissional[0], r.porDiaSemana.find(l => l.diaSemana === 1), r.totais];
+  for (const linha of incompletas) assert.deepEqual(extras(linha.decomposicao), [null, null, null, null, null]);
+  for (const f of r.porFaixaHora) assert.equal(f.decomposicao.sobreposicaoExecutadaMin, null, f.faixa);
+  assert.deepEqual(extras(r.porProfissionalDia.find(l => l.data === SEG1).decomposicao), [0, 0, 60, 0, 0]);
+});
+
+test('decomposição: agenda incompleta não apaga a sobreposição executada, que tem fonte própria', () => {
+  const d = diagnosticarCapacidadeHistorica(
+    entradaDecomp([ag('c1', SEG2, '09:00', 60), ag('c2', SEG2, '09:00', 60), ag('s2', SEG2, null, 60, 'confirmado')]),
+    SEG2, SEG2, HOJE_DECOMP).totais.decomposicao;
+  assert.deepEqual(extras(d), [60, null, null, null, null]);
+});
+
+test('decomposição: compromisso dentro de bloqueio conta como fora da disponibilidade efetiva, sem somar ao 100%', () => {
+  const d = diagnosticarCapacidadeHistorica(entradaDecomp(
+    [ag('b1', SEG2, '12:30', 30, 'confirmado')], { excecoes: [exc('p1', 'bloqueio', SEG2, '12:00', '13:00')] }),
+  SEG2, SEG2, HOJE_DECOMP).totais.decomposicao;
+  assert.deepEqual([d.foraEscalaMin, d.ocupadoMin, d.bloqueadoMin, d.livreMin], [30, 0, 60, 420]);
+});
+
+test('decomposição: dia sem base mantém a sobreposição real; razão da agenda soma minutos antes de dividir', () => {
+  const fechado = diagnosticarCapacidadeHistorica(entradaDecomp(
+    [ag('f1', SEG2, '09:00', 60, 'confirmado'), ag('f2', SEG2, '09:00', 60, 'confirmado')],
+    { excecoes: [exc(null, 'fechamento', SEG2, null, null)] }), SEG2, SEG2, HOJE_DECOMP).totais.decomposicao;
+  assert.equal(fechado.motivoIndisponivel, 'sem_base');
+  assert.deepEqual(extras(fechado), [0, 60, 60, 100, 60]);
+
+  const doisDias = diagnosticarCapacidadeHistorica(entradaDecomp([
+    ag('d1', SEG1, '09:00', 60, 'confirmado'), ag('d2', SEG1, '09:00', 60, 'confirmado'),
+    ag('d3', SEG2, '09:00', 240, 'confirmado')
+  ]), SEG1, SEG2, HOJE_DECOMP).totais.decomposicao;
+  assert.deepEqual([doisDias.sobreposicaoAgendaMin, doisDias.agendaUnicaMin, doisDias.sobreposicaoAgendaPct], [60, 300, 20]);
+});
+
+test('decomposição: execução sem hora fora de qualquer faixa também torna a sobreposição horária desconhecida', () => {
+  const semanal = [...semanalDecomp()];
+  const entrada = entradaDecomp(
+    [ag('h1', SEG2, '10:00', 60), ag('h2', SEG2, '10:00', 60), ag('h3', SEG2, null, 60, 'concluido', { profissional_id: 'p2' })],
+    { semanal, profissionais: [prof('p1'), prof('p2')] });
+  const r = diagnosticarCapacidadeHistorica(entrada, SEG2, SEG2, HOJE_DECOMP);
+  assert.equal(r.totais.decomposicao.sobreposicaoExecutadaMin, null);
+  for (const f of [...r.porFaixaHora, ...r.porDiaSemanaFaixaHora]) {
+    assert.equal(f.decomposicao.sobreposicaoExecutadaMin, null, f.faixa);
+  }
+});

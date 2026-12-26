@@ -150,6 +150,22 @@ function recusarExcessoCapacidadeHistorica(req, res, next) {
 function marcarDiagnosticoUnidade(item) {
   return {
     ...item,
+    // O recorte suprime registros sem unidade: a partição da jornada não pode ser afirmada.
+    decomposicao: {
+      ...item.decomposicao,
+      ocupadoMin: null,
+      bloqueadoMin: null,
+      livreMin: null,
+      ocupadoPct: null,
+      bloqueadoPct: null,
+      livrePct: null,
+      sobreposicaoExecutadaMin: null,
+      sobreposicaoAgendaMin: null,
+      agendaUnicaMin: null,
+      sobreposicaoAgendaPct: null,
+      foraEscalaMin: null,
+      motivoIndisponivel: 'unidade_nao_comprovada'
+    },
     diagnostico: {
       ...item.diagnostico,
       coberturaIncompleta: true,
@@ -250,6 +266,7 @@ async function executarDiagnosticoCapacidadeHistorica(repo, dataFrom, dataTo, op
     return {
       ...resultado,
       porProfissionalDia: resultado.porProfissionalDia.map(marcarDiagnosticoUnidade),
+      porProfissional: resultado.porProfissional.map(marcarDiagnosticoUnidade),
       porDiaSemana: resultado.porDiaSemana.map(marcarDiagnosticoUnidade),
       porFaixaHora: resultado.porFaixaHora.map(marcarDiagnosticoUnidade),
       porDiaSemanaFaixaHora: resultado.porDiaSemanaFaixaHora.map(marcarDiagnosticoUnidade),
