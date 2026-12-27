@@ -406,11 +406,9 @@ function renderFichaClienteConta() {
 }
 
 // ---------- Ações da carteira (D-131) ----------
-// Recepção e gestão (comanda:fechar total) recebem crédito avulso e quitam fiado; quem lança fiado também quita,
-// só até o valor devido (D-147); só a gestão ajusta.
+// Recepção e gestão (comanda:fechar total) recebem crédito avulso e quitam fiado; só a gestão ajusta.
 function permissoesCarteira() {
-  const podeReceber = sessionPode('comanda:fechar', true);
-  return { podeReceber, podeQuitar: podeReceber || sessionPode('comanda:carteira', true), podeAjustar: sessionPode('comissoes:pagar') };
+  return { podeReceber: sessionPode('comanda:fechar', true), podeAjustar: sessionPode('comissoes:pagar') };
 }
 // Uma chave por intenção: nasce ao abrir o formulário, vale para "tentar de novo" com os mesmos dados e
 // é trocada quando o formulário muda (outra intenção) ou depois do sucesso.
@@ -447,7 +445,7 @@ function aoMudarFormCarteira(ev) {
   if (contaAcao.tipo === 'quitacao') {
     const previa = document.getElementById('fcontaPrevia');
     const valor = readCents(document.getElementById('fcontaValor')) || 0;
-    if (previa) previa.textContent = textoPreviaQuitacao(Number(fichaContaEstado?.dados?.debt_balance_cents || 0), valor, !permissoesCarteira().podeReceber);
+    if (previa) previa.textContent = textoPreviaQuitacao(Number(fichaContaEstado?.dados?.debt_balance_cents || 0), valor);
   }
 }
 async function enviarAcaoCarteira(ev) {

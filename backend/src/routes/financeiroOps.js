@@ -312,13 +312,10 @@ router.post('/contas/cliente/:clienteId/ajustes', authorize('comissoes:pagar'), 
 });
 
 // Crédito avulso e quitação de fiado: recepção e gestão (comanda:fechar, alcance total). Entram no caixa do dia.
-// Quem recebeu a permissão de lançar fiado também recebe o pagamento dele, só até o valor devido (D-147).
 function rotaRecebimento(operacao) {
   return async (req, res, next) => {
     try {
-      const soFiado = operacao === 'debt_settlement' && Boolean(req.authz && req.authz.own) && pode(req.auth, 'comanda:carteira');
-      if (!soFiado) semAlcanceProprio(req);
-      if (!req.auth.actor_id) throw createAppError('ACTOR_REQUIRED', 'Operação manual exige usuário autenticado.', 403);
+      semAlcanceProprio(req);
       const scope = resolverEscopoUnidade(req);
       const clienteId = validateUUID(req.params.clienteId, 'clienteId');
       const b = corpo(req, ['valorCentavos', 'formaCode', 'motivo', 'idempotencyKey']);
@@ -327,7 +324,7 @@ function rotaRecebimento(operacao) {
       const svc = getOnda05(req).clientAccount;
       const out = await svc.receiveCash(scope, {
         cliente_id: clienteId, operation_type: operacao, amount_cents: valor, forma_code: b.formaCode, data: hoje(),
-        reason: b.motivo, idempotency_key: chave(b.idempotencyKey), actor_id: req.auth.actor_id, so_fiado: soFiado
+        reason: b.motivo, idempotency_key: chave(b.idempotencyKey), actor_id: req.auth.actor_id
       });
       const conta = await svc.getAccountSummary(scope, clienteId);
       res.set('Cache-Control', 'no-store').status(out.idempotent ? 200 : 201)

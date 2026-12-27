@@ -4,7 +4,6 @@
 
 - O estorno de fiado funciona também quando o cliente tem vários fiados e pagou uma parte: abate primeiro o que ele ainda deve e só o que passar disso volta como crédito.
 - O troco guardado numa comanda vai até R$ 200. Acima disso, a comanda avisa e não fecha.
-- O profissional com a permissão de lançar fiado também recebe o pagamento dele, só até o valor devido. Entra no caixa do dia, com autor.
 - Sem migration.
 
 ## Fechamento confere forma, cliente e chave

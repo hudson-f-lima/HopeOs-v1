@@ -2708,11 +2708,11 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 - **Gorjeta** — a do profissional é a que entrou no pagamento, repartida no fechamento. Não pode ficar fiada (`GORJETA_FIADA`). A caixa "Gorjeta separada por profissional" saiu da tela; a divisão por pessoa é decisão à parte.
 - **Fora** — teto para o troco guardado e desligar a carteira por empresa ficam para depois.
 
-## D-147 — Fiado com vários lançamentos, teto do troco guardado e quem recebe o fiado
+## D-147 — Fiado com vários lançamentos e teto do troco guardado
 
-**Proposta de 2026-12-27, a pedido do Platform Owner ("Primeiro vamos corrigir todos os riscos que ficam").** Sem migration. Vale a partir do merge autorizado; os três itens fecham limites registrados na D-146.
+**Regras aprovadas pelo Platform Owner em 2026-12-27 ("Seguir as 3 no #295").** Sem migration. O merge tem autorização própria. Os dois primeiros itens fecham limites registrados na D-146.
 
-- **Estorno com vários fiados** — a quitação abate a dívida do cliente como um saldo só e não diz qual comanda pagou. O estorno abate primeiro o que ainda está em aberto e só o que passar disso volta como crédito livre. Crédito menos dívida dá o mesmo resultado em qualquer divisão, então nenhum valor é presumido. Substitui, só para o fiado, a parte final do item 3 da D-142 (encaminhar para conciliação quando o recebimento não puder ser individualizado). Dívida que não bate com os lançamentos continua recusada com 409 `ESTORNO_FIADO_INDETERMINADO`.
+- **Estorno com vários fiados** — a quitação abate a dívida do cliente como um saldo só e não diz qual comanda pagou. O estorno abate primeiro o que ainda está em aberto e só o que passar disso volta como crédito livre. Na empresa, crédito menos dívida dá o mesmo resultado em qualquer divisão, então nenhum valor é presumido. Com mais de uma unidade, o crédito nasce na unidade da comanda estornada. Substitui, só para o fiado, a parte final do item 3 da D-142 (encaminhar para conciliação quando o recebimento não puder ser individualizado). Dívida que não bate com os lançamentos continua recusada com 409 `ESTORNO_FIADO_INDETERMINADO`.
 - **Teto do troco** — até R$ 200,00 por comanda (`TROCO_MAX_CENTAVOS` em `flow/CarteiraNoFechamento.js`), igual para todos. Acima disso, 422 `TROCO_ACIMA_DO_TETO` na prévia e no fechamento, sem nada gravado. Valor maior entra pelo Crédito avulso da ficha (recepção e gestão, com motivo). Teto por empresa depende de coluna nova e fica para depois.
-- **Receber o fiado** — quem tem `comanda:carteira` com alcance próprio em `comanda:fechar` (o profissional) passa a usar `quitar-fiado`, só até o valor devido (422 `VALOR_ACIMA_DO_FIADO`). Entra no caixa do dia com autor, como na D-131. Crédito avulso e ajuste seguem 403 para ele. Substitui, só para a quitação, o 403 da D-131.
+- **Quem recebe o fiado** — nada muda: só recepção e gestão (D-131). `comanda:carteira` deixa o profissional lançar fiado, não receber o pagamento dele.
 - **Fora** — cashback já gasto segue a D-142 (informado, sem débito automático) até decisão do Owner.

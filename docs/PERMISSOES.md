@@ -6,7 +6,7 @@
 - Cada papel tem o **mínimo necessário** abaixo. "Só o próprio" = só os agendamentos, comandas e números do próprio profissional.
 - **Permissão individual** só acrescenta: dá a permissão por inteiro a uma pessoa, sem tirar nada do papel dela.
 - **Quem concede:** o proprietário e o gerente, só para papéis abaixo do seu e nunca para si, e só o que eles mesmos têm por inteiro. Permissões **sensíveis** (dinheiro ou dado pessoal de colega ou de cliente) e de **administração**, só o proprietário. Revogar segue a mesma regra.
-- **Profissional:** só recebe o que não mexe em valores financeiros críticos — a **agenda de todos** e **fechar comanda de qualquer profissional**. A exceção é **lançar fiado, crédito e troco**, com o recebimento do fiado até o valor devido, que o proprietário decide se concede; o limite de fiado de cada cliente continua valendo. Caixa, estorno, comissão, preços, estoque, painel financeiro, contato de clientes e números de colegas nunca são concedidos ao profissional.
+- **Profissional:** só recebe o que não mexe em valores financeiros críticos — a **agenda de todos** e **fechar comanda de qualquer profissional**. A exceção é **lançar fiado, crédito e troco**, que o proprietário decide se concede; o limite de fiado de cada cliente continua valendo. Caixa, estorno, comissão, preços, estoque, painel financeiro, contato de clientes e números de colegas nunca são concedidos ao profissional.
 - **Agenda:** as ações (agendar, encaixar, remarcar, atender, cancelar) seguem a visão da agenda: com a agenda própria valem só nos próprios horários; com a agenda de todos, para qualquer profissional. Não se concedem sozinhas.
 - **Clientes:** todos veem o nome e cadastram cliente novo; WhatsApp e observações só quem tem `clientes:contato`. Lembretes por WhatsApp só com `agenda:lembretes`; o profissional vê os próprios horários a confirmar, sem contato.
 - **Mudar o papel ou desativar** a pessoa tira as permissões individuais, com registro na trilha.
@@ -122,7 +122,7 @@
 
 - `agenda:ver` — Agenda de todos (ver, agendar, remarcar e cancelar para qualquer profissional)
 - `comanda:fechar` — Fechar comanda de qualquer profissional
-- `comanda:carteira` — Lançar fiado, crédito e troco, e receber o pagamento do fiado
+- `comanda:carteira` — Lançar fiado, crédito e troco
 
 Ganhos, metas e desempenho continuam só dele. Para cobrir o caixa, a pessoa precisa do papel Recepção.
 

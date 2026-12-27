@@ -32,7 +32,7 @@ const M_REC = randomUUID();
 const M_PROF = randomUUID();
 // Um cliente por caso do fechamento único: saldo, dívida e lotes não se misturam.
 const cx = Object.fromEntries(['fiado', 'quita', 'credito', 'troco', 'semSaldo', 'disputa', 'replay', 'perm', 'antigo', 'gorjeta', 'parcial', 'volta', 'pago',
-  'ambiguo', 'cashback', 'relatorio', 'entrada', 'vencido', 'teto', 'profReceb', 'varios'].map(k => [k, randomUUID()]));
+  'ambiguo', 'cashback', 'relatorio', 'entrada', 'vencido', 'teto', 'profReceb', 'varios', 'divergente'].map(k => [k, randomUUID()]));
 const SEM_LIMITE = randomUUID();
 const users = { admin: randomUUID(), recepcao: randomUUID(), prof1: randomUUID() };
 
@@ -538,6 +538,16 @@ test('vários fiados: em qualquer ordem de estorno, o cliente fica com o que pag
   assert.equal(await saldo(), 6000, '7000 pagos menos o fiado de 1000 que segue valendo');
 });
 
+test('dívida que não bate com os lançamentos recusa o estorno, sem gravar nada', async () => {
+  const id = await vender(cx.divergente, { carteira: { fiadoCentavos: 6000 } });
+  const c = cli(cx.divergente);
+  c.debt_balance_cents = '5900';
+  const antes = { estornos: (memDb.comanda_estornos || []).length, ledger: ledger().length };
+  const r = await estornar(id);
+  assert.deepEqual([r.status, r.json.error?.code], [409, 'ESTORNO_FIADO_INDETERMINADO']);
+  assert.deepEqual({ estornos: (memDb.comanda_estornos || []).length, ledger: ledger().length }, antes);
+});
+
 test('troco guardado tem teto; acima dele, a comanda não fecha e nada é gravado', async () => {
   const antes = { comandas: memDb.comandos.length, caixa: await gaveta() };
   const passa = { pago: 6000, carteira: { trocoCentavos: 20001, trocoFormaCode: 'dinheiro' } };
@@ -552,25 +562,17 @@ test('troco guardado tem teto; acima dele, a comanda não fecha e nada é gravad
   assert.equal((await req(`/api/contas/cliente/${cx.teto}`, { actor: 'admin' })).json.data.troco_max_cents, '20000', 'a tela usa o teto do servidor');
 });
 
-test('quem lança fiado também recebe: o profissional com a permissão quita, sem gerar crédito', async () => {
+test('a permissão de lançar fiado não abre a quitação ao profissional: só recepção e gestão recebem', async () => {
   const id = cx.profReceb;
-  const receber = (valorCentavos, rota = 'quitar-fiado', key = randomUUID()) => req(`/api/contas/cliente/${id}/${rota}`, { actor: 'prof1', method: 'POST',
-    body: { valorCentavos, formaCode: 'dinheiro', motivo: 'Pagou o fiado', idempotencyKey: key } });
   await vender(id, { carteira: { fiadoCentavos: 6000 } });
-  assert.equal((await conceder(M_PROF, [])).status, 200);
-  assert.equal((await receber(2000)).status, 403, 'sem a permissão, continua recusado');
   assert.equal((await conceder(M_PROF, [CARTEIRA])).status, 200);
-  const antes = await gaveta();
-  const demais = await receber(6001);
-  assert.deepEqual([demais.status, demais.json.error?.code], [422, 'VALOR_ACIMA_DO_FIADO']);
-  assert.equal(await gaveta(), antes);
-  const key = randomUUID();
-  assert.equal((await receber(6000, 'quitar-fiado', key)).status, 201);
-  assert.equal((await receber(6000, 'quitar-fiado', key)).status, 200, 'repetir devolve o mesmo recebimento');
-  assert.equal(await gaveta() - antes, 6000);
+  for (const rota of ['quitar-fiado', 'creditos']) {
+    const r = await req(`/api/contas/cliente/${id}/${rota}`, { actor: 'prof1', method: 'POST',
+      body: { valorCentavos: 6000, formaCode: 'dinheiro', motivo: 'Pagou o fiado', idempotencyKey: randomUUID() } });
+    assert.equal(r.status, 403, rota);
+  }
+  await quitar(id, 6000);
   assert.deepEqual(await conta(id), { credito: 0, divida: 0 });
-  assert.equal(recebimentos().find(x => x.cliente_id === id).created_by_user_id, users.prof1);
-  assert.equal((await receber(100, 'creditos')).status, 403, 'crédito avulso segue com recepção e gestão');
 });
 
 test('cashback da venda estornada: cancela o que não foi gasto e informa o que já foi', async () => {

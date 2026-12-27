@@ -65,7 +65,7 @@ function planejarReembolsos({ pedido, ledger, produtos = [] }) {
 
 // O fiado do cliente é um saldo só, da empresa: a quitação não diz qual comanda pagou. Por isso o estorno abate
 // primeiro o que o cliente ainda deve e só o que passar disso volta como crédito (D-147). Crédito menos dívida dá
-// o mesmo resultado em qualquer divisão, e ninguém sai com crédito enquanto deve.
+// o mesmo resultado em qualquer divisão, e o estorno não gera crédito enquanto há dívida.
 function dividirFiado({ linhas, dividaAtual, comandoId, valor }) {
   if (valor <= 0n) return { aberto: 0n, pago: 0n };
   const divida = linhas.filter(l => l.bucket_type === 'debt_ledger');

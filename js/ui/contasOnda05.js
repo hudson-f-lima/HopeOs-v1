@@ -173,13 +173,12 @@ export function htmlContaClienteLeitura(summary) {
 }
 
 // Ações da carteira na Ficha do Cliente (D-131). Cada botão aparece só para quem pode: recepção/gestão
-// (comanda:fechar total) recebem crédito avulso e quitação; quem lança fiado também quita (D-147); só a gestão
-// (comissoes:pagar) ajusta.
-export function htmlAcoesCarteira(summary, { podeReceber = false, podeQuitar = podeReceber, podeAjustar = false } = {}) {
+// (comanda:fechar total) recebem crédito avulso e quitação; só a gestão (comissoes:pagar) ajusta.
+export function htmlAcoesCarteira(summary, { podeReceber = false, podeAjustar = false } = {}) {
   const { debt } = valoresCarteira(summary);
   const botoes = [];
   if (podeReceber) botoes.push('<button type="button" class="btn btn-secondary fconta-acao" data-ficha-cl="conta-acao" data-conta-acao="credito">+ Crédito avulso</button>');
-  if (podeQuitar && debt > 0) botoes.push('<button type="button" class="btn btn-secondary fconta-acao" data-ficha-cl="conta-acao" data-conta-acao="quitacao">Quitar fiado</button>');
+  if (podeReceber && debt > 0) botoes.push('<button type="button" class="btn btn-secondary fconta-acao" data-ficha-cl="conta-acao" data-conta-acao="quitacao">Quitar fiado</button>');
   if (podeAjustar) botoes.push('<button type="button" class="btn btn-secondary fconta-acao" data-ficha-cl="conta-acao" data-conta-acao="ajuste">Ajuste / Estorno</button>');
   if (!botoes.length) return '';
   return '<div class="fconta-acoes" role="group" aria-label="Ações da carteira">' + botoes.join('') + '</div><div id="fcontaPainel"></div>';
@@ -217,11 +216,10 @@ export function htmlFormCarteira(tipo, summary, formas = []) {
 }
 
 // Prévia da compensação cruzada (o servidor é quem decide; isto só antecipa a mesma conta).
-export function textoPreviaQuitacao(debtCentavos, valorCentavos, soFiado = false) {
+export function textoPreviaQuitacao(debtCentavos, valorCentavos) {
   if (!valorCentavos || valorCentavos <= 0) return 'Fiado em aberto: ' + centsToBRL(debtCentavos) + '. Informe o valor recebido.';
   const quita = Math.min(debtCentavos, valorCentavos);
   const credito = valorCentavos - quita;
-  if (soFiado && credito > 0) return 'O valor passa do fiado em aberto: ' + centsToBRL(debtCentavos) + '. Receba só o que o cliente deve.';
   return 'Abate ' + centsToBRL(quita) + ' do fiado' + (credito > 0 ? ' e adiciona ' + centsToBRL(credito) + ' em crédito livre nesta unidade' : '')
     + ' — entra no caixa do dia.';
 }
