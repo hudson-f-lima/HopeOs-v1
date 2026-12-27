@@ -6,10 +6,13 @@ import { centsToBRL, escapeHtml, todayStr } from '../utils.js';
 import { FuzzyField, BUSCA_CLIENTE } from '../components/fuzzy-field.js';
 import { readCents, setMasked } from '../components/number-mask.js';
 import {
-  adicionarNaComanda, definirGorjeta, dispensarPlano, formaPadrao, mudarQuantidade, onCheckoutFieldChanged, quemFaria, quemFaz, removerItem,
+  adicionarNaComanda, definirGorjeta, dispensarPlano, encerrarEscolha, escolhaDeServico, formaPadrao, mudarQuantidade, onCheckoutFieldChanged, quemFaria, quemFaz, removerItem,
   rotuloDePreco, simular, situacaoDaComanda, textosDoItem, trocarProfissional, trocarServico, validateSplitPayment
 } from './checkout.js';
-import { carteiraDigitada, consultarContaDeNovo, definirRecebido, isOfflineCheckoutBlocked, podeLancarCarteira, resumoDaConta, sugerirRecebido, usarCredito } from './contasOnda05.js';
+import {
+  anotarBaseDoRecebido, baseDoRecebido, carteiraDigitada, confirmarRecebido, consultarContaDeNovo, definirRecebido, isOfflineCheckoutBlocked,
+  perguntarRecebido, podeLancarCarteira, resumoDaConta, sugerirRecebido, usarCredito
+} from './contasOnda05.js';
 
 const ATE_QUANTOS_BOTOES = 6; // acima disso, escolher pessoa é buscar pelo nome
 const ESPERA_PARA_CONFERIR = 400;
@@ -29,8 +32,7 @@ let buscaCliente, buscaItem, buscaColaborador;
 let trocandoServico = null; // índice do item que a busca de item vai trocar; null adiciona
 let escolhendo = []; // itens que vão receber o colaborador escolhido
 let editando = null; // índice do item aberto
-let recebidoAntes = null;
-let baseDoRecebido = null; // o total para o qual o valor recebido foi informado
+let antesDeAbrir = {}; // valor recebido (e o total dele) que voltam se a pessoa desistir
 
 // ---------- Janelas ----------
 function abrir(id) {
@@ -58,10 +60,14 @@ function escolherCliente(id) {
   onCheckoutFieldChanged('cliente');
 }
 
+// Trocar o serviço mantém quem fez, se a pessoa faz o novo. O preço mostrado é o dela.
+const quemFicaria = (indice, servicoId) => quemFaz([servicoId]).find(p => p.id === state.comandaItens[indice]?.profissionalId)?.id || null;
+
 function abrirBuscaDeItem(indice = null) {
   trocandoServico = indice;
   const ativos = lista => (lista || []).filter(x => x.ativo !== false);
-  const deServico = ativos(state.catalog.servicos).map(s => ({ tipo: 'servico', id: s.id, nome: s.nome, preco: rotuloDePreco(s.id, quemFaria(s.id)) }));
+  const quem = id => (indice === null ? quemFaria(id) : quemFicaria(indice, id));
+  const deServico = ativos(state.catalog.servicos).map(s => ({ tipo: 'servico', id: s.id, nome: s.nome, preco: rotuloDePreco(s.id, quem(s.id)) }));
   const deProduto = ativos(state.catalog.produtos).map(p => ({ tipo: 'produto', id: p.id, nome: p.nome, preco: centsToBRL(p.preco_venda_centavos || 0) }));
   buscaItem.setItems(indice === null ? [...deServico, ...deProduto] : deServico);
   buscaItem.clear();
@@ -75,17 +81,47 @@ function escolherItem(chave) {
   const indice = trocandoServico;
   fecharJanelas();
   if (indice === null) adicionar(tipo, id);
-  else {
-    trocarServico(indice, id);
-    if (!state.comandaItens[indice]?.profissionalId) abrirColaborador([indice]);
-  }
+  else trocar(indice, id);
+}
+
+function trocar(indice, servicoId) {
+  trocarServico(indice, servicoId);
+  if (!state.comandaItens[indice]?.profissionalId) abrirColaborador([indice]);
 }
 
 function adicionar(tipo, id) {
   const indice = adicionarNaComanda(tipo, id);
-  if (indice < 0) return;
+  if (indice < 0) return false;
   if (tipo === 'servico' && !state.comandaItens[indice].profissionalId) abrirColaborador([indice]);
   else texto('coAtalhosMsg', textosDoItem(state.comandaItens[indice]).titulo + ' na comanda.');
+  return true;
+}
+
+// ---------- Trocar ou somar (comanda guardada antes desta tela) ----------
+const tituloDoServico = servicoId => textosDoItem({ tipo: 'servico', servicoId }).titulo;
+
+function abrirEscolha() {
+  const escolha = escolhaDeServico();
+  if (!escolha) return;
+  const { servicoId, indice } = escolha;
+  const novo = tituloDoServico(servicoId);
+  const opcao = (como, frase, quem) => `<button type="button" class="co-opcao co-opcao-linha" data-escolha="${como}"><span>${escapeHtml(frase)}<small>${escapeHtml([nomeDoColaborador(quem), rotuloDePreco(servicoId, quem)].filter(Boolean).join(' · '))}</small></span></button>`;
+  const daAgenda = indice < 0 ? '' : tituloDoServico(state.comandaItens[indice].servicoId);
+  texto('dlgEscolhaTitulo', novo);
+  texto('coEscolhaNota', daAgenda ? `Foi escolhido com ${daAgenda} já na comanda, e ninguém disse se troca ou se soma.` : 'Foi escolhido antes, e ninguém disse se entra na comanda.');
+  el('coEscolhaOpcoes').innerHTML = (daAgenda ? opcao('trocar', `Trocar ${daAgenda} por ${novo}`, quemFicaria(indice, servicoId)) : '') +
+    opcao('somar', `Somar ${novo}`, quemFaria(servicoId)) +
+    '<button type="button" class="co-opcao" data-escolha="deixar">Deixar de fora</button>';
+  abrir('dlgEscolha');
+}
+
+function decidirEscolha(como) {
+  const escolha = escolhaDeServico();
+  fecharJanelas();
+  if (!escolha) return;
+  if (como === 'trocar' && escolha.indice >= 0) trocar(escolha.indice, escolha.servicoId);
+  else if (como === 'somar' && !adicionar('servico', escolha.servicoId)) return;
+  encerrarEscolha();
 }
 
 // ---------- Quem atendeu ----------
@@ -185,10 +221,9 @@ function pintarGorjeta(outro = false) {
 
 function abrirRecebido() {
   if (!podeLancarCarteira() || !state.comandaItens.length) return;
-  recebidoAntes = carteiraDigitada().recebido;
-  if (recebidoAntes === null) sugerirRecebido(aReceber(situacaoDaComanda()));
-  mostrar('btnRecebidoExato', recebidoAntes !== null);
-  texto('coTelaAviso', '');
+  antesDeAbrir = { recebido: carteiraDigitada().recebido, base: baseDoRecebido() };
+  if (antesDeAbrir.recebido === null) sugerirRecebido(aReceber(situacaoDaComanda()));
+  mostrar('btnRecebidoExato', antesDeAbrir.recebido !== null);
   pintarRecebido();
   abrir('dlgRecebido');
   el('coValorRecebido').focus();
@@ -204,30 +239,36 @@ function pintarRecebido() {
 
 function usarRecebido() {
   const digitado = carteiraDigitada().recebido;
-  baseDoRecebido = aReceber(situacaoDaComanda());
-  if (digitado !== null && digitado === baseDoRecebido) definirRecebido(null);
-  recebidoAntes = carteiraDigitada().recebido;
+  const base = aReceber(situacaoDaComanda());
+  informar(digitado === base ? null : digitado, base);
+}
+
+function informar(recebido, base) {
+  confirmarRecebido(recebido, base);
+  antesDeAbrir = { recebido, base: baseDoRecebido() };
   fecharJanelas();
 }
 
 // O valor foi informado para um total. Se o total muda, ele não vale mais: viraria fiado ou crédito por engano.
 function conferirRecebido(s) {
-  if (carteiraDigitada().recebido === null) { baseDoRecebido = null; return false; }
+  const { recebido, aConfirmar } = carteiraDigitada();
+  if (recebido === null || aConfirmar) return false;
   const base = aReceber(s);
-  if (s.ocupada || base === baseDoRecebido) return false; // consulta do plano em andamento: o total ainda pode mudar
-  if (baseDoRecebido === null || aberta('dlgRecebido')) { baseDoRecebido = base; return false; }
-  baseDoRecebido = null;
-  texto('coTelaAviso', 'O total mudou. Informe de novo o valor recebido.');
-  definirRecebido(null);
+  if (s.ocupada || s.incerto || base === baseDoRecebido()) return false; // consulta do plano em andamento: o total ainda pode mudar
+  if (baseDoRecebido() === null || aberta('dlgRecebido')) { anotarBaseDoRecebido(base); return false; }
+  perguntarRecebido();
   return true;
 }
 
 // ---------- O que falta para fechar ----------
 function oQueFalta(s) {
+  const escolha = escolhaDeServico();
+  if (escolha) return [(escolha.indice < 0 ? 'Decida sobre ' : 'Trocar ou somar ') + tituloDoServico(escolha.servicoId), abrirEscolha];
   if (!state.comandaItens.length) return ['Adicione um serviço ou produto', () => { el('btnOutroItem').scrollIntoView({ block: 'center' }); el('btnOutroItem').focus({ preventScroll: true }); }];
   const semQuem = servicos().find(x => !x.item.profissionalId);
   if (semQuem) return ['Escolha quem fez ' + textosDoItem(semQuem.item).titulo, () => abrirColaborador([semQuem.i])];
   if ((s.fiado || s.troco || s.resgate) && !state.fuzzyCliente.getValue()) return [`Escolha o cliente do ${s.troco ? 'crédito' : 'fiado'}`, abrirCliente];
+  if (s.recebidoAConfirmar) return ['Confirme o valor recebido', abrirRecebido];
   if (!el('coDeltaErro').classList.contains('hidden')) return ['Reveja o valor recebido', abrirRecebido];
   if (s.semCobranca || !s.agora) return null;
   if (state.splitEnabled) return validateSplitPayment() ? null : ['Complete a divisão do pagamento', () => abrir('dlgPagamento')];
@@ -282,7 +323,7 @@ function pintarConta(s) {
   texto('btnLinhaConta', erro ? 'Não consegui ver o saldo do cliente' : usado ? 'Crédito usado: − ' + centsToBRL(usado)
     : [divida ? 'Deve ' + centsToBRL(divida) : '', saldo ? 'Saldo ' + centsToBRL(saldo) : ''].filter(Boolean).join(' · '));
   el('coLinhaConta').classList.toggle('co-linha-aviso', Boolean(erro || (divida && !usado)));
-  mostrar('btnLinhaContaUsar', Boolean(erro || usado || (saldo && podeUsar && s.total)));
+  mostrar('btnLinhaContaUsar', Boolean(erro || usado || (saldo && podeUsar && s.total && !s.incerto)));
   texto('btnLinhaContaUsar', erro ? 'Tentar de novo' : usado ? 'Desfazer' : 'Usar');
 }
 
@@ -290,12 +331,13 @@ function pintarBarra(s) {
   const falta = oQueFalta(s);
   const temItens = state.comandaItens.length > 0;
   const semInternet = isOfflineCheckoutBlocked();
-  const podeInformar = temItens && podeLancarCarteira();
+  const podeInformar = temItens && podeLancarCarteira() && !s.incerto;
   el('btnValorRecebido').disabled = !podeInformar;
   const diferenca = s.troco ? `Sobram ${centsToBRL(s.troco)}: vira crédito` : s.fiado ? `Faltam ${centsToBRL(s.fiado)}: vira fiado` : podeInformar ? 'Valor recebido' : '';
   texto('coTotalDif', diferenca);
   el('coTotalDif').classList.toggle('co-dif-fiado', s.fiado > 0);
-  mostrar('coTelaAviso', Boolean(el('coTelaAviso').textContent));
+  texto('coTelaAviso', s.recebidoAConfirmar ? 'A comanda mudou. Diga quanto entrou.' : '');
+  mostrar('coTelaAviso', s.recebidoAConfirmar);
 
   mostrar('btnFalta', Boolean(falta) && !s.pendente);
   if (falta) texto('btnFalta', falta[0]);
@@ -339,9 +381,8 @@ export function initComandaTela() {
     queueMicrotask(() => { marcada = false; pintar(); });
   });
   stateBus.addEventListener('comanda:adicionar', ({ detail }) => adicionar(detail.tipo, detail.id));
-  onAuthContextChanged(() => { clearTimeout(espera); fecharJanelas(); baseDoRecebido = null; texto('coTelaAviso', ''); });
-  // Comanda nova ou outra: o aviso da anterior não vale mais.
-  stateBus.addEventListener('checkout:draft-open', () => { texto('coTelaAviso', ''); pintar(); });
+  onAuthContextChanged(() => { clearTimeout(espera); fecharJanelas(); });
+  stateBus.addEventListener('checkout:draft-open', pintar);
 
   const toque = (id, fn) => el(id).addEventListener('click', fn);
   toque('coTileCliente', abrirCliente);
@@ -367,10 +408,13 @@ export function initComandaTela() {
   toque('btnDescartarComanda', fecharJanelas);
   toque('btnValorRecebido', abrirRecebido);
   toque('btnUsarRecebido', usarRecebido);
-  toque('btnRecebidoExato', () => { definirRecebido(null); recebidoAntes = null; fecharJanelas(); });
+  toque('btnRecebidoExato', () => informar(null));
   el('coValorRecebido').addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); usarRecebido(); } });
   // Cancelar, Esc ou tocar fora devolve o que valia antes.
-  el('dlgRecebido').addEventListener('close', () => { if (carteiraDigitada().recebido !== recebidoAntes) definirRecebido(recebidoAntes); });
+  el('dlgRecebido').addEventListener('close', () => {
+    anotarBaseDoRecebido(antesDeAbrir.base);
+    if (carteiraDigitada().recebido !== antesDeAbrir.recebido) definirRecebido(antesDeAbrir.recebido);
+  });
 
   // Um toque na forma resolve e fecha; dividir continua na janela até "Pronto".
   toque('coFormaChips', ev => { if (ev.target.closest('[data-forma-chip]')) fecharJanelas(); });
@@ -400,6 +444,8 @@ export function initComandaTela() {
     if (pessoa) escolherColaborador(pessoa.dataset.colaborador);
     else if (servico) abrirColaborador([Number(servico.dataset.colaboradorDe)]);
   });
+
+  toque('coEscolhaOpcoes', ev => { const opcao = ev.target.closest('[data-escolha]'); if (opcao) decidirEscolha(opcao.dataset.escolha); });
 
   for (const janela of document.querySelectorAll('#comandasCheckout dialog')) {
     janela.addEventListener('click', ev => { if (ev.target === janela || ev.target.closest('[data-co-fechar]')) janela.close(); });

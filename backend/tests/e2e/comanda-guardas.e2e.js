@@ -1,0 +1,250 @@
+// Guardas da comanda em blocos (revisão de 27/12/2026): o que a tela não pode decidir sozinha.
+//   1) valor recebido: se a comanda muda, alguém confirma o que entrou, também depois de recarregar;
+//   2) comanda guardada com "trocar ou somar" em aberto: a pergunta volta, nada é somado;
+//   3) trocar o cliente refaz os horários do dia;
+//   4) o preço mostrado é o de quem fez; sem saber quem, "A confirmar";
+//   5) dispensar o plano vale para o cliente que dispensou.
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const { chromium } = require('playwright');
+const { autorizacaoAdmin, conceder } = require('./sessao-fixture');
+const { escolherCliente, adicionarItem, buscarEm, escolherPessoa, informarRecebido, esperarConferido, fecharComanda, itemN, removerItem } = require('./montar-comanda');
+const API = process.env.E2E_API || 'http://127.0.0.1:3399';
+const BASE = `${process.env.E2E_WEB || 'http://127.0.0.1:5599'}/index.html?apiBase=${API}/api`;
+const HOJE = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+const db = async t => (await fetch(`${API}/__db/${t}`)).json();
+const plantar = async (t, linhas) => assert.equal((await fetch(`${API}/__db/${t}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(linhas) })).status, 200);
+const pedir = async (method, rota, body) => {
+  const r = await fetch(`${API}/api${rota}`, { method, headers: { authorization: await autorizacaoAdmin(API), 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  assert.ok(r.ok, `${rota} ${r.status}`);
+  return (await r.json()).data;
+};
+
+(async () => {
+  await pedir('POST', '/formas-pagamento', { code: 'credito', label: 'Cartão de crédito', taxaPct: 5 });
+  await pedir('POST', '/formas-pagamento', { code: 'dinheiro', label: 'Dinheiro' });
+  await pedir('POST', '/produtos', { nome: 'Pomada', custoCentavos: 1000, precoVendaCentavos: 3000, estoqueInicial: 20, comissaoPct: 10 });
+  await conceder(API, 'recepcao', ['comanda:carteira']);
+  const empresa = (await db('empresas'))[0].id;
+  const corte = (await db('servicos')).find(s => s.nome === 'Corte');
+  const equipe = await db('profissionais');
+  const bruno = equipe.find(x => x.nome === 'Bruno'), ana = equipe.find(x => x.nome === 'Ana');
+  // Sobrancelha: R$ 55 no catálogo e R$ 65 com o Bruno. Luzes: só a Ana faz.
+  const sobrancelha = randomUUID(), luzes = randomUUID();
+  await plantar('servicos', [{ ...corte, id: sobrancelha, nome: 'Sobrancelha', valor_centavos: 5500 }, { ...corte, id: luzes, nome: 'Luzes', valor_centavos: 9000 }]);
+  await plantar('profissional_servicos', [[bruno, sobrancelha], [ana, sobrancelha], [ana, luzes]].map(([x, s]) => ({ empresa_id: empresa, profissional_id: x.id, servico_id: s })));
+  await pedir('PATCH', `/profissionais/${bruno.id}/servicos/${sobrancelha}/override`, { valorCentavos: 6500 });
+  const pessoa = {};
+  for (const nome of ['Recebe Um', 'Recebe Dois', 'Dia Um', 'Dia Dois', 'Dia Nenhum', 'Plano Um', 'Plano Dois', 'Legado Trocar', 'Legado Somar', 'Legado Deixar', 'Legado Remover', 'Agenda Um']) pessoa[nome] = randomUUID();
+  await plantar('clientes', Object.entries(pessoa).map(([nome, id]) => ({ id, empresa_id: empresa, nome, ativo: true, credit_limit_cents: '15000' })));
+  const horario = (nome, hora) => ({ id: randomUUID(), empresa_id: empresa, profissional_id: bruno.id, servico_id: corte.id, cliente_id: pessoa[nome], data: HOJE, horario: hora + ':00', duracao_min: 15, status: 'agendado', valor_centavos: 6000 });
+  const legados = Object.fromEntries(['Trocar', 'Somar', 'Deixar', 'Remover'].map((x, i) => [x, horario('Legado ' + x, `2${i}:45`)]));
+  const daAgenda = horario('Agenda Um', '19:30');
+  await plantar('agendamentos', [horario('Dia Um', '20:00'), horario('Dia Um', '20:15'), horario('Dia Dois', '21:00'), horario('Dia Dois', '21:15'), daAgenda, ...Object.values(legados)]);
+  const plano = await pedir('POST', '/assinaturas/planos', { nome: 'Clube', precoCentavos: 11500, comissao: { regra: 'rateio', percentual: 50 }, itens: [{ servicoId: corte.id, limitePorCiclo: 4 }] });
+  for (const nome of ['Plano Um', 'Plano Dois']) await pedir('POST', '/assinaturas', { clienteId: pessoa[nome], planoId: plano.id, pagamento: { forma: 'dinheiro' } });
+
+  const navegador = await chromium.launch();
+  const falhas = [];
+  // Um login só: o servidor limita tentativas seguidas.
+  const porta = await navegador.newContext({ serviceWorkers: 'block' });
+  const login = await porta.newPage();
+  await login.goto(BASE);
+  await login.fill('#loginEmail', 'recepcao@dev.local'); await login.fill('#loginSenha', 'dev12345'); await login.click('#btnLogin');
+  await login.waitForSelector('#appRoot:not(.hidden)');
+  const entrada = await porta.storageState();
+  await porta.close();
+  // Cada caso em um aparelho novo: a comanda guardada de um não entra no outro.
+  const caso = async (nome, fn) => {
+    const ctx = await navegador.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block', storageState: entrada });
+    const p = await ctx.newPage();
+    p.setDefaultTimeout(6000);
+    const erros = [];
+    p.on('pageerror', e => erros.push(e.message));
+    p.on('dialog', d => d.accept());
+    const conferencias = [];
+    p.on('request', r => { if (r.method() === 'POST' && r.url().endsWith('/api/checkout/preview')) conferencias.push(r.postDataJSON()); });
+    const t = {
+      conferencias,
+      texto: id => p.textContent(id),
+      itens: () => p.locator('#coItensLista [data-item]').count(),
+      abrir: async () => { await p.waitForSelector('#appRoot:not(.hidden)'); await p.click('#navCheckout'); await p.click('#btnNovaComanda'); },
+      recarregar: async () => {
+        await p.waitForFunction(() => /^Salvo/.test(document.getElementById('coRascunhoStatus').textContent));
+        await p.reload();
+        await p.waitForSelector('#appRoot:not(.hidden)');
+        await p.click('#navCheckout');
+        await p.waitForFunction(() => /Continuar/.test(document.getElementById('btnNovaComanda').textContent));
+        await p.click('#btnNovaComanda');
+      },
+      // Espera além da conferência automática: nada foi conferido e "Fechar" não aparece.
+      barrada: async motivo => {
+        const antes = conferencias.length;
+        await p.waitForTimeout(1300);
+        assert.equal(await p.isVisible('#btnFechar'), false, 'fechar não pode ser oferecido');
+        assert.equal(conferencias.length, antes, 'nada é conferido sozinho');
+        assert.match(await p.textContent('#btnFalta'), motivo);
+      }
+    };
+    try {
+      await p.goto(BASE);
+      await p.waitForSelector('#appRoot:not(.hidden)');
+      await fn(p, t);
+      assert.deepEqual(erros, []);
+      console.log('OK', nome);
+    } catch (e) { falhas.push(nome); console.log('FALHOU', nome, '|', String(e.message).split('\n').slice(0, 14).join(' ')); }
+    await ctx.close();
+  };
+
+  await caso('1 valor recebido depois de mudar a comanda', async (p, t) => {
+    await t.abrir();
+    await escolherCliente(p, 'Recebe Um'); await adicionarItem(p, 'Corte', 'Bruno');
+    await informarRecebido(p, 5000); await esperarConferido(p);
+    assert.equal(t.conferencias.at(-1).carteira.fiadoCentavos, 1000);
+    await adicionarItem(p, 'Pomada');
+    await t.barrada(/Confirme o valor recebido/);
+    await t.recarregar();
+    await t.barrada(/Confirme o valor recebido/);
+    // Abrir e desistir não confirma.
+    await p.click('#btnFalta'); await p.fill('#coValorRecebido', '1234'); await p.keyboard.press('Escape');
+    await t.barrada(/Confirme o valor recebido/);
+    // O valor exato também é uma confirmação, com um toque.
+    await p.click('#btnFalta'); assert.match(await t.texto('#btnUsarRecebido'), /90,00/); await p.click('#btnUsarRecebido');
+    await esperarConferido(p);
+    assert.equal(t.conferencias.at(-1).carteira ?? null, null);
+    assert.equal(t.conferencias.at(-1).payments[0].valorCentavos, 9000);
+  });
+  await caso('1 valor recebido confirmado sobrevive a recarregar e segue até o banco', async (p, t) => {
+    await t.abrir();
+    await escolherCliente(p, 'Recebe Dois'); await adicionarItem(p, 'Corte', 'Bruno');
+    await informarRecebido(p, 5000); await esperarConferido(p);
+    await t.recarregar();
+    await esperarConferido(p);
+    assert.equal(t.conferencias.at(-1).carteira.fiadoCentavos, 1000, 'sem mudança, nada é pedido de novo');
+    await removerItem(p, 0); await adicionarItem(p, 'Pomada'); await adicionarItem(p, 'Corte', 'Bruno');
+    await t.barrada(/Confirme o valor recebido/);
+    await informarRecebido(p, 7000);
+    await fecharComanda(p);
+    const venda = (await db('comandos')).find(c => c.cliente_id === pessoa['Recebe Dois']);
+    assert.equal(venda.total_recebido_centavos ?? venda.total_centavos, 9000);
+    assert.deepEqual((await db('caixa_movimentos')).filter(m => m.comando_id === venda.id).map(m => [m.forma_code, m.valor_centavos]), [['credito', 7000], ['carteira_fiado', 2000]], 'o fiado fica marcado à parte do que entrou');
+    assert.deepEqual((await db('comando_pagamentos')).filter(m => m.comando_id === venda.id && m.forma_code === 'credito').map(m => m.valor_centavos), [7000]);
+  });
+  await caso('1 valor recebido de um cliente não vira total cheio de outro', async (p, t) => {
+    await t.abrir();
+    await escolherCliente(p, 'Recebe Um'); await adicionarItem(p, 'Corte', 'Bruno');
+    await informarRecebido(p, 5000); await esperarConferido(p);
+    await escolherCliente(p, 'Dia Nenhum');
+    await t.barrada(/Confirme o valor recebido/);
+  });
+
+  // A versão anterior guardava assim: o item da agenda na lista e outro serviço no campo, sem decidir.
+  const legado = async (p, t, qual) => {
+    await p.click('#navCheckout');
+    await p.click(`[data-comandas-checkout="${legados[qual].id}"]`);
+    await itemN(p, 0).waitFor();
+    await p.evaluate(async id => {
+      const { state } = await import('/js/state.js');
+      const { onCheckoutFieldChanged } = await import('/js/ui/checkout.js');
+      state.fuzzyServico.setValue(id);
+      onCheckoutFieldChanged('servico');
+    }, sobrancelha);
+    await p.waitForTimeout(400);
+    await t.recarregar();
+    assert.equal(await t.itens(), 1, 'o serviço em dúvida não entra sozinho');
+    await t.barrada(/Sobrancelha/);
+    await t.recarregar();
+    assert.equal(await t.itens(), 1, 'recarregar de novo também não soma');
+  };
+  await caso('2 escolha pendente: trocar', async (p, t) => {
+    await legado(p, t, 'Trocar');
+    await p.click('#btnFalta'); assert.match(await p.innerText('[data-escolha="trocar"]'), /65,00/);
+    await p.click('[data-escolha="trocar"]');
+    await esperarConferido(p);
+    assert.deepEqual(t.conferencias.at(-1).itens.map(i => i.servicoId), [sobrancelha]);
+  });
+  await caso('2 escolha pendente: somar', async (p, t) => {
+    await legado(p, t, 'Somar');
+    await p.click('#btnFalta'); await p.click('[data-escolha="somar"]');
+    if (await p.locator('#dlgColaborador[open]').count()) await escolherPessoa(p, 'Bruno');
+    await esperarConferido(p);
+    assert.deepEqual(t.conferencias.at(-1).itens.map(i => i.servicoId), [corte.id, sobrancelha]);
+  });
+  await caso('2 escolha pendente: deixar como estava', async (p, t) => {
+    await legado(p, t, 'Deixar');
+    await p.click('#btnFalta'); await p.click('[data-escolha="deixar"]');
+    await esperarConferido(p);
+    assert.deepEqual(t.conferencias.at(-1).itens.map(i => i.servicoId), [corte.id]);
+  });
+  await caso('2 escolha pendente: remover o item da agenda não soma o outro', async (p, t) => {
+    await legado(p, t, 'Remover');
+    await removerItem(p, 0); await adicionarItem(p, 'Pomada');
+    assert.match(await t.texto('#coTotalVivo'), /30,00/);
+    await t.barrada(/Sobrancelha/);
+    await t.recarregar();
+    assert.equal(await t.itens(), 1);
+    await t.barrada(/Sobrancelha/);
+  });
+
+  await caso('3 horários do dia seguem o cliente', async (p, t) => {
+    await t.abrir();
+    await escolherCliente(p, 'Dia Um');
+    assert.match(await p.innerText('#coGrupoAgendamentos'), /20:00[\s\S]*20:15/);
+    await adicionarItem(p, 'Pomada');
+    await escolherCliente(p, 'Dia Dois');
+    const horas = await p.innerText('#coGrupoAgendamentos');
+    assert.doesNotMatch(horas, /20:/, 'horário do cliente anterior');
+    assert.match(horas, /21:00[\s\S]*21:15/);
+    await escolherCliente(p, 'Dia Nenhum');
+    assert.equal(await p.isVisible('#coGrupoAgendamentos'), false);
+    assert.equal(await t.itens(), 1);
+  });
+
+  await caso('4 preço de quem fez', async (p, t) => {
+    await t.abrir();
+    await p.click('#btnOutroItem'); await buscarEm(p, '#coBuscaItem', 'Sobrancelha');
+    await p.waitForSelector('#dlgColaborador[open]'); await p.keyboard.press('Escape');
+    assert.match(await itemN(p, 0).innerText(), /A confirmar/);
+    assert.equal(await t.texto('#coTotalVivo'), 'A confirmar');
+    await p.click('#btnFalta'); await escolherPessoa(p, 'Bruno');
+    assert.match(await itemN(p, 0).innerText(), /65,00/);
+    // O próximo item é da Ana: a janela de troca do item do Bruno segue com o preço do Bruno.
+    await adicionarItem(p, 'Luzes', 'Ana');
+    await itemN(p, 0).click(); await p.click('#btnTrocarServico'); await p.fill('#coBuscaItem', 'Sobrancelha');
+    assert.match(await p.innerText('#coBuscaItem-options'), /65,00/);
+    // Serviço que o Bruno não faz: a tela pergunta, em vez de passar para a Ana.
+    await buscarEm(p, '#coBuscaItem', 'Luzes');
+    await p.waitForSelector('#dlgColaborador[open]');
+    await p.keyboard.press('Escape');
+    assert.match(await itemN(p, 0).innerText(), /Falta quem fez/);
+  });
+
+  await caso('6 somar e desistir não trava o serviço da agenda', async (p, t) => {
+    await p.click('#navCheckout');
+    await p.click(`[data-comandas-checkout="${daAgenda.id}"]`);
+    await esperarConferido(p);
+    await adicionarItem(p, 'Luzes', 'Ana'); await esperarConferido(p);
+    await removerItem(p, 1);
+    await esperarConferido(p);
+    assert.deepEqual(t.conferencias.at(-1).itens.map(i => i.profissionalId), [bruno.id]);
+  });
+
+  await caso('5 dispensa do plano fica com quem dispensou', async (p, t) => {
+    await t.abrir();
+    await escolherCliente(p, 'Plano Um'); await adicionarItem(p, 'Corte', 'Bruno');
+    await p.waitForFunction(() => /coberto/.test(document.getElementById('coItensLista').textContent));
+    await itemN(p, 0).click(); await p.click('#coItemCorpo [data-sem-plano]');
+    await p.waitForFunction(() => /60,00/.test(document.getElementById('coTotalVivo').textContent));
+    await escolherCliente(p, 'Plano Dois');
+    await p.waitForFunction(() => /coberto/.test(document.getElementById('coItensLista').textContent));
+    await esperarConferido(p);
+    assert.equal(await t.itens(), 1);
+    assert.match(await t.texto('#btnFechar'), /Fechar pelo plano/);
+    await fecharComanda(p);
+    const venda = (await db('comandos')).find(c => c.cliente_id === pessoa['Plano Dois']);
+    assert.deepEqual((await db('caixa_movimentos')).filter(m => m.comando_id === venda.id), []);
+  });
+
+  await navegador.close();
+  assert.deepEqual(falhas, []);
+})().catch(e => { console.error('E2E FALHOU', e); process.exitCode = 1; });

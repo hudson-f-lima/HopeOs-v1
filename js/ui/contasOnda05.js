@@ -20,6 +20,8 @@ let gainsSeq = 0;
 let activeClienteId = null;
 let accountSummary = null;
 let resgateCents = 0;
+let recebidoBase = null; // total para o qual o valor recebido foi informado
+let recebidoAConfirmar = false; // havia valor recebido e a comanda mudou: ninguém disse ainda quanto entrou
 let carteiraErro = '';
 let lastOrderTotalCents = 0;
 let creditLimitViolation = false;
@@ -236,7 +238,7 @@ function mudouCarteira() {
 // O que está na tela, em centavos (null no recebido = valor exato). Entra na chave do rascunho.
 export function carteiraDigitada() {
   const campo = podeLancarCarteira() ? el('coValorRecebido') : null;
-  return { resgate: podeLancarCarteira() ? resgateCents : 0, recebido: campo ? readCents(campo) : null };
+  return { resgate: podeLancarCarteira() ? resgateCents : 0, recebido: campo ? readCents(campo) : null, aConfirmar: Boolean(campo) && recebidoAConfirmar };
 }
 
 // A conta do cliente em uma linha, para a barra da comanda. null: nada a mostrar ainda.
@@ -267,6 +269,23 @@ export function consultarContaDeNovo() {
 export function definirRecebido(centavos) {
   setMasked(el('coValorRecebido'), centavos, 'cents');
   mudouCarteira();
+}
+
+export const baseDoRecebido = () => recebidoBase;
+export const anotarBaseDoRecebido = centavos => { recebidoBase = centavos; };
+
+// Alguém disse quanto entrou para este total. null: entrou o total.
+export function confirmarRecebido(centavos, base) {
+  recebidoAConfirmar = false;
+  recebidoBase = centavos === null ? null : base;
+  definirRecebido(centavos);
+}
+
+// O valor era para outro total: sai, e a comanda não fecha até alguém informar de novo.
+export function perguntarRecebido() {
+  recebidoAConfirmar = true;
+  recebidoBase = null;
+  definirRecebido(null);
 }
 
 // Mostra o total no campo sem informar valor nenhum: só vira valor recebido se alguém digitar.
@@ -529,7 +548,10 @@ export function exibirResultadoEcossistema(ecoData, context = {}) {
   }
 }
 
-export function resetarEcossistemaCheckout() {
+export function resetarEcossistemaCheckout({ perguntarRecebido: perguntar = false } = {}) {
+  const { recebido, aConfirmar } = carteiraDigitada();
+  recebidoAConfirmar = perguntar && (aConfirmar || recebido !== null);
+  recebidoBase = null;
   activeClienteId = null;
   accountSummary = null;
   resgateCents = 0;
@@ -543,10 +565,12 @@ export function resetarEcossistemaCheckout() {
 
 // O que o rascunho guarda deste bloco. O resgate da carteira só é sinalizado: o saldo pode ter mudado.
 export function lerExtrasDoRascunho() {
-  return { valorRecebidoCentavos: el('coValorRecebido') ? readCents(el('coValorRecebido')) : null, tinhaResgate: resgateCents > 0 };
+  return { valorRecebidoCentavos: el('coValorRecebido') ? readCents(el('coValorRecebido')) : null, tinhaResgate: resgateCents > 0, recebidoBaseCentavos: recebidoBase, recebidoAConfirmar };
 }
 
-export function restaurarExtrasDoRascunho({ valorRecebidoCentavos = null } = {}) {
+export function restaurarExtrasDoRascunho({ valorRecebidoCentavos = null, recebidoBaseCentavos = null, recebidoAConfirmar: aConfirmar = false } = {}) {
+  recebidoAConfirmar = aConfirmar;
+  recebidoBase = recebidoBaseCentavos;
   if (Number.isFinite(valorRecebidoCentavos)) {
     setMasked(el('coValorRecebido'), valorRecebidoCentavos, 'cents');
   }

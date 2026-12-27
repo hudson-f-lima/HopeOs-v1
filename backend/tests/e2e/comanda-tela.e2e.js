@@ -86,7 +86,8 @@ const recusa = (status, message, details = {}) => ({ status, contentType: 'appli
     assert.equal(conferencias.at(-1).carteira.fiadoCentavos, 1000);
     await adicionarItem(p, 'Pomada');
     await p.waitForFunction(() => /90,00/.test(document.getElementById('coTotalVivo').textContent));
-    assert.equal(await texto('#coTelaAviso'), 'O total mudou. Informe de novo o valor recebido.');
+    assert.equal(await texto('#coTelaAviso'), 'A comanda mudou. Diga quanto entrou.');
+    await p.click('#btnFalta'); await p.click('#btnUsarRecebido'); // entrou o total: um toque confirma
     await esperarConferido(p);
     assert.equal(conferencias.at(-1).carteira ?? null, null, 'o fiado antigo não segue para o total novo');
     assert.equal(conferencias.at(-1).payments[0].valorCentavos, 9000);

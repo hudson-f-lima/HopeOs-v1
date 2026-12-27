@@ -101,6 +101,7 @@ let itemDaAgenda = null;
 // Profissional com que os preços das opções e atalhos de serviço foram escritos.
 let profissionalDosPrecos = null;
 let agendamentosGrupoDisponiveis = [];
+let servicoEmDuvida = false; // serviço no campo que ninguém disse se troca o da agenda ou se soma
 let rascunhoInicial = null;
 // Comanda em andamento guardada no aparelho. Só grava depois de tentar recuperar a anterior.
 const rascunhos = criarRegistroDeRascunhos(transacionar);
@@ -211,6 +212,9 @@ function sincronizarPrecos() {
   renderAtalhos();
 }
 
+// Serviço sem quem fez, quando o preço depende da pessoa: não há valor a mostrar.
+const precoIncerto = item => item.tipo === 'servico' && !item.profissionalId && !item.assinaturaId && precoDoServico(item.servicoId, null) === null;
+
 function precoDoItem(item) {
   // Plano de assinatura: valor estimado pela consulta de cobertura; o servidor confirma no resumo.
   if (item.assinaturaId && Number.isFinite(item.precoPlanoCentavos)) return item.precoPlanoCentavos;
@@ -265,7 +269,7 @@ function marcarProfissionalObrigatorio(ligado) {
 
 // Atendimento único: o item já está na lista e o campo "Profissional" vale para o próximo item. Se o
 // operador troca o campo e não há próximo item, a intenção era corrigir quem atendeu: não seguir calado.
-const MSG_PROFISSIONAL_DIVERGENTE = 'O campo Profissional mudou, mas o item da agenda segue com outro. Toque em ✎ no item para trocar quem atendeu, ou limpe o campo.';
+const MSG_PROFISSIONAL_DIVERGENTE = 'Confirme quem fez o serviço da agenda: toque no item e escolha a pessoa.';
 function profissionalDivergeDaAgenda() {
   const ag = agendamentoDoRascunho;
   const [item, ...resto] = state.comandaItens;
@@ -276,15 +280,17 @@ function profissionalDivergeDaAgenda() {
 
 // Com um serviço escolhido no campo e o item da agenda na lista, nada entra sozinho: o operador diz
 // se ele substitui o da agenda ou se soma.
-const MSG_ESCOLHA_PENDENTE = 'Toque em "Substituir serviço da agenda" ou "Adicionar item" antes de simular.';
+const MSG_ESCOLHA_PENDENTE = 'Decida se o serviço escolhido troca o da agenda ou soma antes de conferir.';
 function escolhaPendente() {
   return itemDaAgenda && state.comandaItens.includes(itemDaAgenda) && state.fuzzyServico?.getValue() ? itemDaAgenda : null;
 }
+// Comanda guardada com a escolha em aberto: a dúvida continua mesmo se o item da agenda sair da lista.
+const escolhaEmAberto = () => Boolean(state.fuzzyServico?.getValue() && (servicoEmDuvida || escolhaPendente()));
 
 // O que os campos somam à lista agora (sem o serviço ainda não decidido).
 function camposQueContam() {
   const itens = itensDosCamposComCobertura(false);
-  return escolhaPendente() ? itens.filter(i => i.tipo !== 'servico') : itens;
+  return escolhaEmAberto() ? itens.filter(i => i.tipo !== 'servico') : itens;
 }
 
 function itensDosCampos(exigir) {
@@ -326,7 +332,7 @@ export function renderComandaItens() {
     return `
       <button type="button" class="co-item" data-item="${i}" data-tipo="${escapeHtml(item.tipo)}" aria-haspopup="dialog">
         <span class="co-item-desc"><b>${escapeHtml(titulo)}</b><small${falta ? ' class="co-item-falta"' : ''}>${escapeHtml(apoio)}</small></span>
-        <strong class="co-item-valor">${centsToBRL(precoDoItem(item))}</strong>
+        <strong class="co-item-valor">${precoIncerto(item) ? 'A confirmar' : centsToBRL(precoDoItem(item))}</strong>
         <svg class="co-lapis" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4.5L16.5 4a2.1 2.1 0 013 3L8 18.5z"/><path d="M14 6.5l3 3"/></svg>
       </button>`;
   }).join('');
@@ -359,7 +365,7 @@ function renderBarraViva() {
   const total = totalParaDividir();
   const todosItens = [...state.comandaItens, ...camposPendentes];
   const agora = emDinheiro(total) + dividirComCarteira(total).trocoCentavos;
-  valorEl.textContent = centsToBRL(agora);
+  valorEl.textContent = state.comandaItens.some(precoIncerto) ? 'A confirmar' : centsToBRL(agora);
   if (resumoAtual()) {
     const taxa = state.currentPreview?.totals?.taxaTotalCentavos;
     metaEl.textContent = taxa > 0 ? 'Conferido · taxa ' + centsToBRL(taxa) : 'Total conferido';
@@ -390,6 +396,12 @@ function renderBarraViva() {
 
 const avisarTela = () => stateBus.dispatchEvent(new Event('comanda:tela'));
 
+// O valor recebido saiu porque a comanda mudou: o total cheio só vale se alguém disser que foi o que entrou.
+function faltaConfirmarRecebido() {
+  const digitada = carteiraDigitada();
+  return Boolean(digitada?.aConfirmar && (digitada.recebido !== null || emDinheiro(totalParaDividir()) > 0));
+}
+
 // O que a tela precisa para se desenhar (comandaTela.js). Só leitura: as contas são as mesmas do fechamento.
 export function situacaoDaComanda() {
   const total = totalParaDividir();
@@ -399,6 +411,7 @@ export function situacaoDaComanda() {
   return {
     total, resgate: resgateCentavos, fiado: fiadoCentavos, troco: trocoCentavos, agora: dinheiroCentavos + trocoCentavos,
     semCobranca: semCobranca(total, state.comandaItens),
+    incerto: state.comandaItens.some(precoIncerto), recebidoAConfirmar: faltaConfirmarRecebido(),
     conferido, taxa: conferido ? state.currentPreview?.totals?.taxaTotalCentavos || 0 : 0,
     ocupada: conferindo || coberturaPendente || fechamentoEmCurso, fechando: fechamentoEmCurso, pendente: Boolean(pendenciaExibida),
     // Erro, recusa ou preço do plano que mudou: a pessoa confere com um toque.
@@ -574,12 +587,13 @@ export function trocarProfissional(indices, profissionalId) {
   mudouItens();
 }
 
-// O horário da agenda e quem atendeu continuam; só o serviço muda. Quem não faz o novo serviço sai, e a tela pergunta.
+// O horário da agenda e quem atendeu continuam; só o serviço muda. Quem não faz o novo serviço sai, e a tela
+// pergunta: passar sozinho para outra pessoa mudaria a comissão.
 export function trocarServico(indice, servicoId) {
   const item = state.comandaItens[indice];
   if (item?.tipo !== 'servico') return;
   item.servicoId = servicoId;
-  if (!quemFaz([servicoId]).some(p => p.id === item.profissionalId)) item.profissionalId = quemFaria(servicoId);
+  if (!quemFaz([servicoId]).some(p => p.id === item.profissionalId)) item.profissionalId = null;
   delete item.semPlano; // a recusa do plano era do serviço que saiu
   limparCobertura(item);
   mudouItens();
@@ -605,16 +619,31 @@ export function dispensarPlano(indice) {
 function trazerCamposParaLista() {
   const [servicoId, produtoId, profissionalId, quantidade] = selecaoDeItem();
   if (!servicoId && !produtoId) return;
+  servicoEmDuvida = escolhaEmAberto();
+  if (servicoEmDuvida && !produtoId) return;
   const intacta = rascunhoInicial !== null && chaveDoRascunho() === rascunhoInicial;
-  if (servicoId) state.comandaItens.push({ tipo: 'servico', servicoId, profissionalId: profissionalId || null });
+  if (servicoId && !servicoEmDuvida) state.comandaItens.push({ tipo: 'servico', servicoId, profissionalId: profissionalId || null });
   if (produtoId) state.comandaItens.push({ tipo: 'produto', produtoId, quantidade: Math.min(99, Math.max(1, Math.trunc(Number(quantidade)) || 1)), profissionalId: profissionalId || undefined });
   if (intacta && servicoId) itemDaAgenda = state.comandaItens[0];
   limparCamposDeItem({ manterProfissional: true });
+  if (servicoEmDuvida) state.fuzzyServico.setValue(servicoId);
   renderComandaItens();
   if (intacta) rascunhoInicial = chaveDoRascunho();
 }
 
+// A escolha em aberto, para a tela perguntar: qual serviço e em qual item ele entraria (-1: o da agenda já saiu).
+export function escolhaDeServico() {
+  return escolhaEmAberto() ? { servicoId: state.fuzzyServico.getValue(), indice: state.comandaItens.indexOf(escolhaPendente()) } : null;
+}
+
+export function encerrarEscolha() {
+  servicoEmDuvida = false;
+  state.fuzzyServico.setValue(null);
+  mudouItens();
+}
+
 export function removerItem(indice) {
+  servicoEmDuvida = escolhaEmAberto(); // tirar o item da agenda não responde se o outro entra
   const [removido] = state.comandaItens.splice(indice, 1);
   if (removido && removido._agendamentoId && agendamentosGrupoDisponiveis.length > 1) {
     state.agendamentoIdsParaCheckout = (state.agendamentoIdsParaCheckout || []).filter(id => id !== removido._agendamentoId);
@@ -622,6 +651,8 @@ export function removerItem(indice) {
     renderVinculo();
     renderGrupoAgendamentos();
   }
+  // Quem faria o próximo item saiu junto com ele: não é dúvida sobre quem fez o da agenda.
+  if (profissionalDivergeDaAgenda()) state.fuzzyProfissional.setValue(state.comandaItens[0].profissionalId);
   renderComandaItens();
   invalidatePreview();
 }
@@ -948,7 +979,8 @@ export async function simular() {
     }
     esconderPendencia();
     validarSelecoesDigitadas();
-    if (escolhaPendente()) throw new Error(MSG_ESCOLHA_PENDENTE);
+    if (escolhaEmAberto()) throw new Error(MSG_ESCOLHA_PENDENTE);
+    if (faltaConfirmarRecebido()) throw new Error('A comanda mudou. Confirme o valor recebido antes de conferir.');
     const clienteId = state.fuzzyCliente.getValue();
     // O que ficou nos campos (sem tocar em "Adicionar à comanda") entra na lista antes da conta:
     // assim passa pela checagem do plano de assinatura como qualquer item. Antes, ia para o
@@ -1324,6 +1356,7 @@ function limparRascunho() {
   agendamentoDoRascunho = null;
   agendamentosGrupoDisponiveis = [];
   itemDaAgenda = null;
+  servicoEmDuvida = false;
   rascunhoInicial = null;
   state.agendamentoIdParaCheckout = null;
   state.agendamentoIdsParaCheckout = [];
@@ -1401,6 +1434,7 @@ function dadosDoRascunho() {
       profissionalId: i.profissionalId, semPlano: i.semPlano, _agendamentoId: i._agendamentoId })),
     itemDaAgenda: state.comandaItens.indexOf(itemDaAgenda),
     campos: { servicoId, produtoId, profissionalId, quantidade },
+    servicoEmDuvida: escolhaEmAberto(),
     forma: state.fuzzyForma?.getValue() || null,
     dividir: Boolean(state.splitEnabled),
     splits: (state.splits || []).map(({ method, amount }) => ({ method, amount })),
@@ -1496,6 +1530,8 @@ function restaurarRascunho({ id, rev, em, dados }) {
   const campos = dados.campos || {};
   repor(state.fuzzyProfissional, campos.profissionalId, 'o profissional escolhido');
   repor(state.fuzzyServico, campos.servicoId, 'o serviço escolhido');
+  // Versão anterior: item da agenda na lista e serviço no campo era a pergunta "trocar ou somar" sem resposta.
+  servicoEmDuvida = Boolean(state.fuzzyServico.getValue() && (dados.servicoEmDuvida || dados.itemDaAgenda >= 0));
   repor(state.fuzzyProduto, campos.produtoId, 'o produto escolhido');
   document.getElementById('coProdutoQtd').value = campos.quantidade || '1';
   repor(state.fuzzyForma, dados.forma, 'a forma de pagamento');
@@ -1505,13 +1541,17 @@ function restaurarRascunho({ id, rev, em, dados }) {
     id: 's' + (i + 1), method: (formas || []).some(f => f.code === method && f.ativo !== false) ? method : '', amount
   }));
   if (state.splits.some((x, i) => x.method !== dados.splits[i].method)) mudancas.push('uma forma da divisão não está mais disponível');
-  const { valorRecebidoCentavos, gorjetas = [], tinhaResgate } = dados.extras || {};
+  const { valorRecebidoCentavos, gorjetas = [], tinhaResgate, recebidoBaseCentavos = null, recebidoAConfirmar } = dados.extras || {};
+  const tabelaMudou = totalDeTabela() !== dados.tabelaCentavos;
   // Rascunho de versão anterior: a gorjeta por profissional saiu da tela (D-146).
   if (gorjetas.length) mudancas.push('informe a gorjeta de novo, no campo Gorjeta');
   // O saldo da carteira pode ter mudado, e o valor recebido dependia dele: os dois são pedidos de novo.
   if (tinhaResgate) mudancas.push('informe de novo o uso da carteira e o valor recebido');
-  restaurarExtrasDoRascunho({ valorRecebidoCentavos: tinhaResgate ? null : valorRecebidoCentavos });
-  if (totalDeTabela() !== dados.tabelaCentavos) {
+  restaurarExtrasDoRascunho({
+    valorRecebidoCentavos: tinhaResgate ? null : valorRecebidoCentavos, recebidoBaseCentavos,
+    recebidoAConfirmar: Boolean(recebidoAConfirmar || tinhaResgate || (Number.isFinite(valorRecebidoCentavos) && (tabelaMudou || gorjetas.length)))
+  });
+  if (tabelaMudou) {
     mudancas.push('o total de tabela mudou de ' + centsToBRL(dados.tabelaCentavos) + ' para ' + centsToBRL(totalDeTabela()));
   }
   renderVinculo();
@@ -1739,19 +1779,16 @@ export function onCheckoutFieldChanged(campo) {
         renderVinculo();
         renderGrupoAgendamentos();
       }
-      // Valor recebido e crédito eram da conta do cliente anterior: não passam para outra pessoa.
-      if (clienteDoRascunho) resetarEcossistemaCheckout();
+      // Valor recebido e crédito eram da conta do cliente anterior: não passam para outra pessoa. Se havia
+      // valor informado, a tela pergunta de novo.
+      if (clienteDoRascunho) resetarEcossistemaCheckout({ perguntarRecebido: true });
       clienteDoRascunho = cliente;
-      if (cliente && !state.agendamentoIdParaCheckout && !state.comandaItens.length) {
-        const hoje = new Date().toLocaleDateString('en-CA');
-        const doDia = agendamentosAbertosDoClienteNoDia(cliente, hoje);
-        agendamentosGrupoDisponiveis = doDia.length > 1 ? doDia : [];
-        renderGrupoAgendamentos();
-      } else if (!cliente) {
-        agendamentosGrupoDisponiveis = [];
-        renderGrupoAgendamentos();
-      }
-      state.comandaItens.forEach(limparCobertura);
+      // Os horários oferecidos são sempre os do cliente de agora; só entram se alguém marcar.
+      const doDia = agendamentosAbertosDoClienteNoDia(cliente, new Date().toLocaleDateString('en-CA'));
+      agendamentosGrupoDisponiveis = doDia.length > 1 ? doDia : [];
+      renderGrupoAgendamentos();
+      // "Não usar o plano" era escolha de quem saiu.
+      state.comandaItens.forEach(i => { delete i.semPlano; limparCobertura(i); });
       renderComandaItens();
     }
     atualizarCarteiraCliente(state.fuzzyCliente.getValue() || null);

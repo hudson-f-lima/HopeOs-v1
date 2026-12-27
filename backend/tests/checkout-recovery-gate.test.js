@@ -1263,7 +1263,8 @@ test('plano recusado, quantidade, produto no campo, item da agenda e recebimento
     [['servico', true, undefined, 'prof-1'], ['produto', undefined, 3, 'prof-2']]);
   assert.equal(depois.state.fuzzyProduto.getValue(), 'prod-1');
   assert.equal(depois.document.getElementById('coProdutoQtd').value, '2');
-  assert.deepEqual(restaurados.at(-1), { valorRecebidoCentavos: 5000 });
+  // O valor volta, mas a gorjeta antiga saiu do total: precisa ser confirmado antes de fechar.
+  assert.deepEqual(restaurados.at(-1), { valorRecebidoCentavos: 5000, recebidoBaseCentavos: null, recebidoAConfirmar: true });
   // Rascunho de versão anterior com gorjeta por profissional: o valor não volta e a tela pede de novo.
   assert.match(texto(depois, 'coRascunhoAviso'), /^Comanda recuperada, mas confira: informe a gorjeta de novo/);
   depois.state.fuzzyServico.setValue('serv-1');
@@ -1278,7 +1279,7 @@ test('plano recusado, quantidade, produto no campo, item da agenda e recebimento
   depois.mod.incrementTip();
   await assentar();
   const mudou = await abrirApp(storage, { ...eco, catalogo: c => { c.formas_pagamento[1].ativo = false; c.produtos[0].preco_venda_centavos = 700; } });
-  assert.deepEqual(restaurados.at(-1), { valorRecebidoCentavos: null });
+  assert.deepEqual(restaurados.at(-1), { valorRecebidoCentavos: null, recebidoBaseCentavos: null, recebidoAConfirmar: true });
   assert.match(texto(mudou, 'coRascunhoAviso'), /forma da divisão.*gorjeta de novo.*uso da carteira.*total de tabela mudou de 3500 para 4500/);
   assert.equal(mudou.state.splits[0].method, '');
 });
