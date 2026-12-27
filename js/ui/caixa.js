@@ -159,11 +159,12 @@ let ultimaConsulta = 0;
 export async function atualizarCaixa() {
   const consulta = ++ultimaConsulta;
   if (!sessionPode('caixa:conferir')) return;
-  await consultarCaixa(consulta);
-  // Terminou, com ou sem erro: quem espera o caixa ("Precisa de você") para de mostrar "Carregando…".
-  if (consulta === ultimaConsulta) stateBus.dispatchEvent(new CustomEvent('caixa:consultado'));
+  const dia = await consultarCaixa(consulta);
+  // Terminou, com ou sem erro: "Precisa de você" sabe se o caixa de hoje foi mesmo respondido.
+  if (consulta === ultimaConsulta) stateBus.dispatchEvent(new CustomEvent('caixa:consultado', { detail: { dia: dia || null } }));
 }
 
+// Devolve o dia que o servidor respondeu; nada em erro, período ou resposta superada.
 async function consultarCaixa(consulta) {
   const erro = el('caixaErro');
   erro.textContent = '';
@@ -199,6 +200,7 @@ async function consultarCaixa(consulta) {
       const u = f.ultimoFechamento;
       stateBus.dispatchEvent(new CustomEvent('caixa:status', { detail: { comandas: f.quantidadeComandas, totalBrutoCentavos: f.totalBrutoCentavos, fechado: !!u, desatualizado: !!(u && u.desatualizado) } }));
     }
+    return f.data;
   } catch (err) {
     if (consulta === ultimaConsulta && !(err instanceof StaleContextError)) erro.textContent = err.message;
   }
