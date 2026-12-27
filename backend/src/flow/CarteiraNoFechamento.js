@@ -45,9 +45,13 @@ function incluirCarteiraNoCheckout(resolved, carteira) {
   ];
 }
 
-const resumoDaCarteira = (carteira, totalCentavos) => ({
-  ...carteira, recebidoCentavos: totalCentavos - carteira.resgateCentavos - carteira.fiadoCentavos
-});
+// A gorjeta vai para o profissional no fechamento: ela tem de estar paga, só o serviço e o produto ficam fiados.
+function resumoDaCarteira(carteira, { totalRecebidoCentavos, gorjetaBrutaCentavos = 0 }) {
+  if (carteira.fiadoCentavos > totalRecebidoCentavos - gorjetaBrutaCentavos) {
+    throw createAppError('GORJETA_FIADA', 'A gorjeta não pode ficar fiada: receba pelo menos o valor dela agora.', 422, { gorjetaCentavos: gorjetaBrutaCentavos });
+  }
+  return { ...carteira, recebidoCentavos: totalRecebidoCentavos - carteira.resgateCentavos - carteira.fiadoCentavos };
+}
 
 // Só leitura: recusa antes de gravar qualquer coisa. Quem decide de verdade é a transação, sob trava.
 async function conferirCarteira(clientAccount, scope, { clienteId, carteira }) {

@@ -203,6 +203,7 @@ async function entrar(b, email, esperados = []) {
 
   await rec.click('#btnSimular');
   await rec.waitForSelector('#cardPreview:not(.hidden)');
+  confere('resumo destaca o que entra agora: R$ 85,00', /85,00/.test(await rec.textContent('#pvRecebido')), await rec.textContent('#pvRecebido'));
   await rec.click('#btnFechar');
   await rec.waitForSelector('#coOnda05Result:not(.hidden)');
 

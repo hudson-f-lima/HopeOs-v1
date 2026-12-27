@@ -31,8 +31,9 @@ const CORTE = randomUUID();
 const M_REC = randomUUID();
 const M_PROF = randomUUID();
 // Um cliente por caso do fechamento único: saldo, dívida e lotes não se misturam.
-const cx = Object.fromEntries(['fiado', 'quita', 'credito', 'troco', 'semSaldo', 'disputa', 'replay', 'perm', 'antigo', 'parcial', 'volta', 'pago',
+const cx = Object.fromEntries(['fiado', 'quita', 'credito', 'troco', 'semSaldo', 'disputa', 'replay', 'perm', 'antigo', 'gorjeta', 'parcial', 'volta', 'pago',
   'ambiguo', 'cashback', 'relatorio', 'entrada', 'vencido'].map(k => [k, randomUUID()]));
+const SEM_LIMITE = randomUUID();
 const users = { admin: randomUUID(), recepcao: randomUUID(), prof1: randomUUID() };
 
 let server;
@@ -77,7 +78,7 @@ before(async () => {
     membership_units: [{ membership_id: mAdmin, unit_id: U1 }, { membership_id: mRec, unit_id: U1 }, { membership_id: mProf, unit_id: U1 }]
   }));
   const clientes = [cliente(CLI, { debt_balance_cents: '600' }), cliente(CLI_SEM_FIADO), cliente(CLI_CONC, { debt_balance_cents: '600' }),
-    ...Object.values(cx).map(id => cliente(id, { credit_limit_cents: '15000' }))];
+    ...Object.values(cx).map(id => cliente(id, { credit_limit_cents: '15000' })), cliente(SEM_LIMITE, { credit_limit_cents: '0' })];
   memDb = {
     empresas: [{ id: E1, nome: 'Salao Gate' }],
     unidades: [{ id: U1, empresa_id: E1, ativo: true }, { id: U2, empresa_id: E1, ativo: true }],
@@ -428,6 +429,9 @@ test('depois do fechamento a carteira não muda; app antigo é avisado antes de 
   const antigo = await req('/api/checkout/close', { actor: 'admin', method: 'POST',
     body: { ...corpo, idempotencyKey: randomUUID(), revisaoFinanceira: previa.json.data.revisaoFinanceira } });
   assert.deepEqual([antigo.status, antigo.json.error?.code, antigo.json.error?.details?.checkoutNotCommitted], [409, 'APP_DESATUALIZADO', true]);
+  const semSaldoNemLimite = await req('/api/checkout/close', { actor: 'admin', method: 'POST',
+    body: { ...corpo, clienteId: SEM_LIMITE, idempotencyKey: randomUUID(), revisaoFinanceira: previa.json.data.revisaoFinanceira } });
+  assert.equal(semSaldoNemLimite.json.error?.code, 'APP_DESATUALIZADO', 'o troco também pertence ao fechamento');
   assert.equal(memDb.comandos.length, antes, 'nada gravado, nada cobrado');
   const novo = await req('/api/checkout/close', { actor: 'admin', method: 'POST',
     body: { ...corpo, carteira: null, idempotencyKey: randomUUID(), revisaoFinanceira: previa.json.data.revisaoFinanceira } });
@@ -566,6 +570,26 @@ test('relatórios separam vendido de recebido', async () => {
   assert.equal((await estornar(id)).status, 201);
   const d = delta(antes, await ler());
   assert.deepEqual([d.margemForma, d.fluxo, d.saudeRecebido, d.resumoRecebido], [-2000, -2000, -2000, -2000]);
+});
+
+test('gorjeta não fica fiada: o que entra agora cobre a gorjeta', async () => {
+  const antes = JSON.stringify(flowStore.state.order_tips || []);
+  const fiada = await fechar('admin', cx.gorjeta, { pago: 0, carteira: { fiadoCentavos: 8000 }, gorjetaCentavos: 2000 });
+  assert.deepEqual([fiada.status, fiada.json.error?.code, fiada.json.error?.details?.checkoutNotCommitted], [422, 'GORJETA_FIADA', true]);
+  assert.equal(JSON.stringify(flowStore.state.order_tips || []), antes);
+  assert.equal((await fechar('admin', cx.gorjeta, { pago: 2000, carteira: { fiadoCentavos: 6000 }, gorjetaCentavos: 2000 })).status, 201);
+});
+
+test('cashback não nasce de comanda já estornada', async () => {
+  flowStore.state.dynamic_pricing_rules = [{ id: randomUUID(), empresa_id: E1, unidade_id: U1, rule_type: 'off_peak_cashback', eligible_scope: 'off_peak_service',
+    cashback_type: 'pct', cashback_value_cents_or_bps: '1000', min_margin_floor_bps: 1000, expiration_fallback_days: 30, is_active: true, created_at: '2026-07-01T00:00:00Z' }];
+  const id = await vender(cx.gorjeta, { pago: 6000, carteira: null });
+  assert.equal((await estornar(id)).status, 201);
+  const antes = await conta(cx.gorjeta);
+  const r = await req('/api/contas/checkout/ecossistema', { actor: 'admin', method: 'POST', body: { comandoId: id, clienteId: cx.gorjeta, idempotencyKey: randomUUID() } });
+  assert.deepEqual([r.status, r.json.data.cashback], [201, null]);
+  assert.deepEqual(await conta(cx.gorjeta), antes);
+  flowStore.state.dynamic_pricing_rules = [];
 });
 
 test('a gorjeta do profissional é a paga no fechamento, uma vez', async () => {

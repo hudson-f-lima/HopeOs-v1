@@ -929,6 +929,8 @@ export async function simular() {
     if (typeof preview?.revisaoFinanceira !== 'string' || !preview.revisaoFinanceira.trim()) {
       throw new Error('O servidor não confirmou a revisão financeira. Simule novamente antes de fechar.');
     }
+    // Servidor de outra versão (publicação em andamento): sem a resposta da carteira, nada garante o lançamento.
+    if (payload.carteira && !preview.carteira) throw new Error('O servidor ainda não confirma crédito, fiado e troco. Tente de novo em alguns minutos.');
     payload.revisaoFinanceira = preview.revisaoFinanceira;
     renderPlanoAviso(preview);
     renderIntencao(preview, payload);
@@ -936,7 +938,8 @@ export async function simular() {
     document.getElementById('pvServicos').textContent = centsToBRL(t.servicosLiquidosCentavos);
     document.getElementById('pvProdutos').textContent = centsToBRL(t.produtosLiquidosCentavos);
     document.getElementById('pvGorjetaBruta').textContent = centsToBRL(t.gorjetaBrutaCentavos);
-    document.getElementById('pvRecebido').textContent = centsToBRL(t.totalRecebidoCentavos);
+    document.getElementById('pvRecebido').textContent = centsToBRL(preview.carteira
+      ? preview.carteira.recebidoCentavos + preview.carteira.trocoCentavos : t.totalRecebidoCentavos);
     document.getElementById('pvCustoProdutos').textContent = centsToBRL(t.totalCustoProdutosCentavos);
     document.getElementById('pvComissao').textContent = centsToBRL(t.totalComissaoCentavos);
     document.getElementById('pvTaxa').textContent = centsToBRL(t.taxaTotalCentavos);

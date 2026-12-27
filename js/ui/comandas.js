@@ -232,7 +232,7 @@ function detalheHistorico(item) {
     <b>${centsToBRL(i.valorLiquidoCentavos)}</b>
   </li>`).join('');
   const estornos = item.estornos.map(e => `<li class="row">
-    <span>${escapeHtml(dataBR(e.data))} · ${e.tipo === 'total' ? 'Total' : 'Parcial'}</span>
+    <span>${escapeHtml(dataBR(e.data))} · ${e.tipo === 'total' ? 'Total' : 'Parcial'}${e.reembolsoCarteiraCentavos ? ` · ${escapeHtml(centsToBRL(e.reembolsoCarteiraCentavos))} em crédito ou fiado` : ''}</span>
     <b>${centsToBRL(e.reembolsoCentavos)}</b>
   </li>`).join('');
   // campo() escapa o valor; o texto é montado fora do HTML.

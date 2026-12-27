@@ -1290,6 +1290,11 @@ test('nenhum texto do app diz que a comanda foi salva no servidor', () => {
 
 // D-146: crédito, fiado e troco no pedido de fechamento. A divisão é a do módulo real da carteira.
 const carteiraSource = readFileSync(resolve(raiz, 'js/ui/contasOnda05.js'), 'utf8').replace(/^import [\s\S]*?;\n/gm, '').replace(/^export /gm, '');
+const comoServidor = b => {
+  const recebidoCentavos = b.payments.reduce((t, x) => t + x.valorCentavos, 0);
+  return { revisaoFinanceira: 'r1', totals: { totalRecebidoCentavos: recebidoCentavos + (b.carteira?.resgateCentavos || 0) + (b.carteira?.fiadoCentavos || 0) },
+    ...(b.carteira ? { carteira: { ...b.carteira, recebidoCentavos } } : {}) };
+};
 async function abrirComCarteira({ credito = 0, limite = 0, permissao = true, storage = armazenamentoEmMemoria(), enviar, preview } = {}) {
   const nomes = ['carteiraDigitada', 'dividirComCarteira', 'carteiraDoFechamento', 'atualizarCarteiraCliente', 'atualizarPreviewDelta', 'resetarEcossistemaCheckout', 'exibirResultadoEcossistema'];
   const previews = [];
@@ -1300,8 +1305,7 @@ async function abrirComCarteira({ credito = 0, limite = 0, permissao = true, sto
   let conta;
   const pedidos = [];
   const fixture = await montarCheckout(sessao, storage.transacao, body => { pedidos.push(body); return (enviar || (() => ({ saved: { comandoId: 'fechada-01' } })))(body); }, {
-    extras, preview: body => { previews.push(body); return (preview || (b => ({ revisaoFinanceira: 'r1', totals: { totalRecebidoCentavos:
-      b.payments.reduce((t, x) => t + x.valorCentavos, 0) + (b.carteira?.resgateCentavos || 0) + (b.carteira?.fiadoCentavos || 0) } })))(body); }
+    extras, preview: body => { previews.push(body); return (preview || (b => comoServidor(b)))(body); }
   });
   const { document, state, stateBus } = fixture;
   const campo = document.getElementById('coValorRecebido');
@@ -1353,6 +1357,19 @@ test('mudar o crédito ou o valor recebido depois de simular exige simular de no
   assert.deepEqual(dinheiroECarteira(await tela.fecharTudo())[1], parte(0, 600, 0));
 });
 
+test('o destaque do resumo é o que entra agora; servidor sem a carteira na resposta não fecha', async () => {
+  const tela = await abrirComCarteira({ credito: 300, limite: 5000 });
+  tela.usar(300);
+  tela.receber(900);
+  await tela.mod.simular();
+  assert.equal(tela.document.getElementById('pvRecebido').textContent, '900');
+  const antigo = await abrirComCarteira({ limite: 5000, preview: b => ({ ...comoServidor(b), carteira: undefined }) });
+  antigo.receber(1500);
+  await antigo.fecharTudo();
+  assert.equal(antigo.pedidos.length, 0);
+  assert.match(antigo.avisos.at(-1)[0], /ainda não confirma/);
+});
+
 test('sem a permissão ou acima do limite nada de carteira é enviado', async () => {
   const semPermissao = await abrirComCarteira({ credito: 1000, limite: 5000, permissao: false });
   semPermissao.campo.centavos = 0;
@@ -1369,8 +1386,7 @@ test('total corrigido pelo servidor refaz a divisão; resposta perdida retoma o 
   const storage = armazenamentoEmMemoria();
   let recusou = false;
   const tela = await abrirComCarteira({ limite: 5000, storage, preview: b => {
-    const soma = b.payments.reduce((t, x) => t + x.valorCentavos, 0) + (b.carteira?.fiadoCentavos || 0);
-    if (soma === 1200) return { revisaoFinanceira: 'r2', totals: { totalRecebidoCentavos: 1200 } };
+    if (comoServidor(b).totals.totalRecebidoCentavos === 1200) return comoServidor(b);
     recusou = true;
     throw Object.assign(new Error('total'), { code: 'PAYMENT_TOTAL_MISMATCH', details: { expectedTotal: 1200 } });
   }, enviar: () => { throw new Error('sem resposta'); } });

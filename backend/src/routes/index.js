@@ -1326,16 +1326,11 @@ async function carteiraDoCheckout(req, pedido) {
   return carteira;
 }
 
-// O app anterior à D-146 mandava crédito, fiado e troco numa segunda chamada, que não existe mais. Para cliente
-// que pode ter carteira, ele é avisado antes de gravar.
-async function recusarAppAntigo(req, pedido) {
-  const onda05 = req.app.locals.onda05;
-  const clienteId = clienteDoCheckout(pedido);
-  if (!onda05 || !clienteId || pedido.revisaoFinanceira === undefined || Object.hasOwn(pedido, 'carteira')) return;
-  const conta = await onda05.clientAccount.getAccountSummary(escopoDoFechamento(req.auth), validateUUID(clienteId, 'clienteId'));
-  if (BigInt(conta.total_available_cents) > 0n || BigInt(conta.remaining_credit_limit_cents) > 0n) {
-    throw createAppError('APP_DESATUALIZADO', 'O app mudou. Feche e abra o Hope OS de novo e refaça esta comanda. Nada foi cobrado nem gravado.', 409);
-  }
+// O app anterior à D-146 mandava crédito, fiado e troco numa segunda chamada, que não existe mais. Com cliente
+// na comanda, ele é avisado antes de gravar. O app atual sempre manda `carteira`, mesmo que seja null.
+function recusarAppAntigo(pedido) {
+  if (!clienteDoCheckout(pedido) || pedido.revisaoFinanceira === undefined || Object.hasOwn(pedido, 'carteira')) return;
+  throw createAppError('APP_DESATUALIZADO', 'O app mudou. Feche e abra o Hope OS de novo e refaça esta comanda. Nada foi cobrado nem gravado.', 409);
 }
 
 router.post('/checkout/preview', authorize('comanda:fechar'), async (req, res, next) => {
@@ -1352,7 +1347,7 @@ router.post('/checkout/preview', authorize('comanda:fechar'), async (req, res, n
     const formasDoComparativo = resolved.formasPagamento;
     incluirCarteiraNoCheckout(resolved, carteira);
     const preview = previewCheckout(resolved);
-    if (carteira) preview.carteira = resumoDaCarteira(carteira, preview.totals.totalRecebidoCentavos);
+    if (carteira) preview.carteira = resumoDaCarteira(carteira, preview.totals);
     // Comparativo para o balcão: a taxa de cada forma sobre o total desta comanda.
     // Fica só na resposta do preview; o fechamento recalcula tudo e não lê este campo.
     const { custoPorForma } = require('../engines/PaymentEngine');
@@ -1473,7 +1468,7 @@ router.post('/checkout/close', authorize('comanda:fechar'), async (req, res, nex
     pedido = validateCheckoutPayload(req.body);
     if (await confirmarFechamentoAnterior()) return;
     verificouAusencia = true;
-    await recusarAppAntigo(req, pedido);
+    recusarAppAntigo(pedido);
     const carteira = await carteiraDoCheckout(req, pedido);
     vinculo = await validarVinculoAgendamento(req, repo);
     const payload = { ...pedido };
@@ -1504,7 +1499,7 @@ router.post('/checkout/close', authorize('comanda:fechar'), async (req, res, nex
     const sinal = incluirSinalNoCheckout(req, vinculo, resolved, cobertura);
     incluirCarteiraNoCheckout(resolved, carteira);
     const preview = previewCheckout(resolved);
-    if (carteira) preview.carteira = resumoDaCarteira(carteira, preview.totals.totalRecebidoCentavos);
+    if (carteira) preview.carteira = resumoDaCarteira(carteira, preview.totals);
     if (pedido.revisaoFinanceira !== undefined && pedido.revisaoFinanceira !== revisaoFinanceira(preview, cobertura)) {
       throw createAppError('CHECKOUT_REVISAO_ALTERADA', 'O cálculo da comanda mudou. Simule novamente para conferir antes de fechar.', 409);
     }

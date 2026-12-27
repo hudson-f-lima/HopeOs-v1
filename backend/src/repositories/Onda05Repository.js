@@ -218,6 +218,12 @@ async function lockEstorno(tx, empresaId, comandoId) {
   await tx.client.query("select pg_advisory_xact_lock(hashtextextended('estorno:' || $1::text || ':' || $2::text, 0))", [empresaId, comandoId]);
 }
 
+async function comandaTemEstorno(tx, empresaId, comandoId) {
+  if (tx.state) return (tx.state.comanda_estorno_itens || []).some(e => e.empresa_id === empresaId && e.comando_id === comandoId);
+  const { rows } = await tx.client.query('select 1 from public.comanda_estornos where empresa_id=$1 and comando_id=$2 limit 1', [empresaId, comandoId]);
+  return rows.length > 0;
+}
+
 async function listOrderItems(tx, empresaId, orderId) {
   if (!orderId) return [];
   if (tx.state) {
@@ -1029,6 +1035,7 @@ module.exports = {
   listWalletEntriesByLots,
   listDebtEntriesByClient,
   lockEstorno,
+  comandaTemEstorno,
   insertOrderTip,
   listOrderTips,
   getOrCreateProfessionalAccountForUpdate,

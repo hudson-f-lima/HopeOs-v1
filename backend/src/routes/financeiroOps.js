@@ -435,7 +435,10 @@ router.post('/contas/checkout/ecossistema', authorize('comanda:fechar'), async (
       }
 
       let cashbackRes = null;
-      if (effectiveClientId && cashbackEnabled && items.length > 0) {
+      // Sob a trava do estorno: comanda já estornada não gera cashback atrasado.
+      await onda05Repo.lockEstorno(tx, scope.empresa_id, comandoId);
+      const estornada = await onda05Repo.comandaTemEstorno(tx, scope.empresa_id, comandoId);
+      if (effectiveClientId && cashbackEnabled && items.length > 0 && !estornada) {
         const cashbackItems = items.map(it => ({
           fullPriceCents: it.valor_liquido_centavos ?? it.valor_bruto_centavos ?? it.total_venda_centavos ?? 0,
           commissionCents: it.comissao_centavos ?? 0,
