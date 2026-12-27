@@ -24,7 +24,8 @@ export const PRESET_LABELS = {
   today: 'Hoje', tomorrow: 'Amanhã', this_week: 'Esta semana', next_week: 'Próxima semana',
   rest_of_month: 'Resto do mês', next_month: 'Próximo mês', custom: 'Personalizado',
   yesterday: 'Ontem', week_to_date: 'Esta semana', month_to_date: 'Este mês', last_month: 'Mês anterior',
-  last_90_days: '90 dias', this_month: 'Este mês'
+  last_90_days: '90 dias', this_month: 'Este mês',
+  last_7_days: 'Últimos 7 dias', next_7_days: 'Próximos 7 dias'
 };
 export const DOT_LABELS = { conflict: 'conflito', closed: 'fechado', special: 'horário especial', normal: 'com agendamentos' };
 // Legenda numa linha só em 390px.

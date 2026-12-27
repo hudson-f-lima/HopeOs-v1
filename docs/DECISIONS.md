@@ -2725,3 +2725,14 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 - **Limite** — nunca passa do crédito existente, nunca gera fiado e não mexe no caixa. O que faltar fica no aviso da tela e no evento `carteira.estorno_comanda_lancado`; não é cobrado depois, nem quando a comanda que gastou o cashback é estornada em seguida e o devolve.
 - **Uma vez só** — estorno repetido ou em partes não conta de novo o mesmo gasto, inclusive com o cashback vencido. Cashback que a gestão já tirou por ajuste, que venceu ou que voltou por outro estorno não conta como gasto. Somando cancelamento, ajuste e desconto, nunca sai do cliente mais do que a comanda gerou.
 - **Estornos anteriores** — não são reprocessados.
+
+## D-149 — Comandas em linha do tempo
+
+**Desenho aprovado pelo Platform Owner em 2026-12-27 ("Adotar", "Aprovado").** Só tela: sem migration e sem rota nova. O merge tem autorização própria. A tela Agenda não muda.
+
+- **Uma lista só** — as duas visões de Comandas (atendimentos da agenda e histórico) viram uma linha do tempo aberta em hoje: faixa de dias com o passado à esquerda e o futuro à direita, e período pelo calendário (D-127). Substitui, em Comandas, a troca de modo, o campo de data e o botão Atualizar da D-082. O período do histórico continua limitado a 92 dias.
+- **Sem cobrança no topo** — atendimento aberto cujo término já passou, de hoje e dos 6 dias antes. Quem está em atendimento hoje não conta. "Cliente faltou" pede confirmação e usa a rota de status da agenda.
+- **Dia futuro** — a lista não oferece Cobrar, porque a venda entra no caixa de hoje. "Cobrar adiantado" fica no detalhe, com esse aviso.
+- **Quem vê o quê** — a tela usa as permissões que já existem. Sem `comanda:historico`, nenhum valor e nenhuma comanda recebida. Estornar abre o mesmo formulário do Painel, para quem já podia.
+- **Busca** — responde última e próxima vez de um cliente com a ficha (`GET /clientes/:id/ficha`). Quem não voltou por serviço depende de consulta nova no servidor e fica fora.
+- **Leitura** — hoje e os 6 dias antes vêm num pedido só de `/agenda/semana`. Em período com mais de 35 dias, a tela diz que trecho da agenda entrou.

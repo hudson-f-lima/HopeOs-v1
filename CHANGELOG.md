@@ -1,5 +1,13 @@
 # Changelog
 
+## Comandas em linha do tempo
+
+- As duas listas de dentro de Comandas viram uma: a faixa de dias leva ao que foi recebido, à esquerda, e ao que falta cobrar, à direita. A tela Agenda não muda.
+- O que passou da hora sem cobrança nos últimos 7 dias fica no topo, com Cobrar. "Cliente faltou" e "Estornar" saem do detalhe, para quem já tinha a permissão.
+- O resumo mostra Recebido líquido e A cobrar, e filtra ao toque.
+- Buscar um cliente responde a última vez, a próxima vez e de quantos em quantos dias costuma voltar.
+- Sem migration e sem rota nova.
+
 ## Agenda avisa quando a duração bate com outro atendimento
 
 - Esticar a duração por cima do próximo cliente responde "Horário ocupado", e nada muda. Antes, o banco já impedia, mas a tela mostrava "Erro interno".

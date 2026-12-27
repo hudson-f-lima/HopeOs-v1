@@ -1898,4 +1898,10 @@ export function initAgenda() {
   // Event Bus listeners
   stateBus.addEventListener('checkout:closed', loadWeekAgenda);
   stateBus.addEventListener('agenda:recarregar', loadWeekAgenda);
+  // "Marcar retorno" na busca de Comandas (D-149): o mesmo formulário, com o cliente já escolhido.
+  stateBus.addEventListener('agenda:marcar-cliente', ({ detail }) => {
+    openNovoAgendamentoModal(todayStr());
+    state.fuzzyAgCliente.setValue(detail.clienteId);
+    avisarReguaCliente(detail.clienteId);
+  });
 }

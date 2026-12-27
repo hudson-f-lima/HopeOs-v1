@@ -1,5 +1,5 @@
 # Qual decisão ainda vale. Índice de DECISIONS.md: uma linha por decisão, o texto completo continua lá.
-# Conferido em 2026-12-27 contra a main d392f6e. Cobre até a D-148; decisão mais nova que isso: leia em DECISIONS.md.
+# Conferido em 2026-12-27 contra a main d392f6e. Cobre até a D-149; decisão mais nova que isso: leia em DECISIONS.md.
 #
 # Como usar: rg -n 'fiado|estorno' docs/DECISIONS_INDICE.yaml (por tema) ou rg -n '^D-013' (por número). Não leia o arquivo inteiro.
 # Depois abra só a decisão que vale: awk '/^## D-013 /{p=1;print;next} /^## D-/{p=0} p' docs/DECISIONS.md
@@ -97,7 +97,7 @@ D-078: {area: tela, status: em_parte, tema: "arrastar card, desfazer, teclado", 
 D-079: {area: agenda, status: vale, tema: "lista de horários por duração, também na recepção", nota: "horário digitado à mão continua aceito", prova: "gradePorDuracao: true em routes/index.js"}
 D-080: {area: tela, status: vale, tema: "legenda dos ícones; 2 profissionais por vez no celular"}
 D-081: {area: tela, status: em_parte, tema: "alças do card e passo de 10 min", por: [D-083], caiu: "passo escolhido no (i) da agenda (hoje em Gestão)"}
-D-082: {area: tela, status: em_parte, tema: "histórico de comandas por período", por: [D-127], caiu: "período acima de 92 dias recusado na tela (hoje é cortado em 92)"}
+D-082: {area: tela, status: em_parte, tema: "histórico de comandas por período", por: [D-127, D-149], caiu: "período acima de 92 dias recusado na tela (hoje é cortado em 92); em Comandas, troca de modo, campo de data e botão Atualizar"}
 D-083: {area: tela, status: vale, tema: "Gestão por intenção; zoom e passo por aparelho", ver: [D-085]}
 D-084: {area: agenda, status: vale, tema: "Cliente chegou como opção do salão (028)"}
 D-085: {area: tela, status: vale, tema: "atendimentos simultâneos lado a lado, sem chave"}
@@ -166,3 +166,4 @@ D-145: {area: dinheiro, status: proposta, tema: "guarda do fechamento de caixa",
 D-146: {area: dinheiro, status: vale, tema: "crédito, fiado e troco no fechamento da comanda; vendido separado de recebido", ver: [D-131, D-142], trava: "comanda:carteira começa só com a gestão e só o proprietário concede; comanda de colega exige comanda:fechar por inteiro; o limite de fiado do cliente continua valendo; gorjeta não pode ficar fiada; formas internas da carteira nunca somam em caixa; comanda antiga não é reprocessada", nota: "sem migration; carteira por empresa ficou para depois; teto do troco e estorno com vários fiados estão na D-147", prova: "PR #286 (c98a8c7); flow/CarteiraNoFechamento.js; flow/EstornoCarteira.js"}
 D-147: {area: dinheiro, status: vale, tema: "estorno com vários fiados e teto do troco guardado", ver: [D-131, D-142, D-146], trava: "o estorno abate a dívida em aberto antes de gerar crédito; troco guardado até R$ 200,00 por comanda; só recepção e gestão recebem o fiado", nota: "sem migration; cashback já gasto está na D-148", prova: "dividirFiado em flow/EstornoCarteira.js; TROCO_MAX_CENTAVOS em flow/CarteiraNoFechamento.js; onda07a-pr4b-d131-carteira-caixa-gate"}
 D-148: {area: dinheiro, status: vale, tema: "cashback já gasto sai do crédito restante no estorno", ver: [D-142, D-146], trava: "nunca passa do crédito que o cliente tem, nunca vira fiado e não mexe no caixa; o que faltar só é avisado", nota: "sem migration; estorno anterior não é reprocessado", prova: "estorno_cashback_gasto em flow/EstornoCarteira.js; onda07a-pr4b-d131-carteira-caixa-gate"}
+D-149: {area: tela, status: vale, tema: "Comandas em linha do tempo", ver: [D-082, D-127], trava: "sem comanda:historico, nenhum valor; dia futuro sem Cobrar na lista; cobrar e estornar usam os formulários de sempre", nota: "sem migration e sem rota nova; quem não voltou por serviço ficou para depois", prova: "ui/comandas.js; comandas-list-gate; e2e comandas-periodo"}

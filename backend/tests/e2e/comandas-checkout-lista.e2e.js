@@ -210,7 +210,7 @@ const visivelSemRolar = async (p, quantos) => {
     const nomes = () => itens(p).locator('.co-item-desc').allInnerTexts();
     const abrir = async agId => {
       await p.click('#btnVoltarCheckoutComandas');
-      await p.click('#btnAtualizarComandas');
+      await p.click('#navCheckout'); // tocar na aba lê de novo
       await direto(p, agId).click();
       await p.locator('#comandasCheckout').waitFor();
     };
@@ -416,7 +416,7 @@ const visivelSemRolar = async (p, quantos) => {
       precoTabelaCentavos: 2000, consomeUso: true, usoDoCiclo: { usados: 0, limite: 4 }, motivos: []
     } } } }));
     await p.click('#btnVoltarCheckoutComandas');
-    await p.click('#btnAtualizarComandas');
+    await p.click('#navCheckout');
     await direto(p, uid(7)).click();
     await p.waitForFunction(() => /coberto \(1 de 4\)/.test(document.getElementById('coItensLista').textContent));
     perguntas = 0;

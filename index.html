@@ -215,32 +215,35 @@
 
     <section id="tab-checkout" class="tab-content hidden">
       <section id="comandasHome" aria-labelledby="comandasTitulo">
-        <div id="comandasLista">
-          <header class="comandas-cabecalho">
-            <h2 id="comandasTitulo" tabindex="-1">Comandas</h2>
-            <button type="button" id="btnNovaComanda" class="btn btn-primary hidden">+ Nova comanda</button>
-          </header>
-          <div id="comandasModos" class="comandas-modos hidden" role="group" aria-label="Listas de comandas">
-            <button type="button" id="btnComandasAgenda" class="btn btn-secondary" aria-pressed="true" aria-controls="comandasRegistros">Atendimentos da agenda</button>
-            <button type="button" id="btnComandasHistorico" class="btn btn-secondary" aria-pressed="false" aria-controls="comandasRegistros">Histórico de comandas</button>
-          </div>
-          <div id="comandasPeriodo" class="comandas-periodo hidden" aria-label="Período do histórico"></div>
-          <div id="comandasFiltros" class="comandas-filtros">
-            <div class="field" id="comandasDataCampo">
-              <label for="comandasData">Data</label>
-              <input type="date" id="comandasData" required />
+        <header class="comandas-cabecalho">
+          <h2 id="comandasTitulo" tabindex="-1">Comandas</h2>
+          <button type="button" id="btnNovaComanda" class="btn btn-primary hidden">+ Nova comanda</button>
+        </header>
+        <div id="comandasFerramentas">
+          <div class="comandas-busca">
+            <div class="comandas-campo">
+              <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.5-4.5"/></svg>
+              <input type="search" id="comandasBusca" autocomplete="off" spellcheck="false" enterkeyhint="search" aria-label="Buscar cliente, serviço ou equipe" placeholder="Cliente, serviço ou equipe" />
+              <button type="button" id="btnComandasLimpar" class="comandas-icone hidden" aria-label="Limpar busca"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
             </div>
-            <button type="button" id="btnAtualizarComandas" class="btn btn-secondary">Atualizar</button>
+            <button type="button" id="btnComandasPeriodo" class="comandas-icone" aria-label="Escolher período" aria-expanded="false" aria-controls="comandasPeriodo"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg></button>
           </div>
-          <p id="comandasResumo" class="comandas-resumo hidden" role="status"></p>
-          <p id="comandasContexto" class="body-sm text-tertiary"></p>
-          <p id="comandasStatus" class="body-sm" role="status"></p>
-          <ul id="comandasRegistros" class="comandas-registros" role="list" aria-label="Atendimentos da agenda"></ul>
+          <div id="comandasTempo">
+            <div id="comandasPeriodo" class="comandas-periodo hidden">
+              <div id="comandasCalendario"></div>
+              <button type="button" id="btnComandasSoUmDia" class="btn btn-secondary hidden"></button>
+            </div>
+            <div id="comandasDias" class="comandas-dias" role="group" aria-label="Dias: passado à esquerda, futuro à direita"></div>
+            <div id="comandasIntervalo" class="comandas-intervalo hidden">
+              <span id="comandasIntervaloTexto"></span>
+              <button type="button" id="btnComandasHoje">Voltar a hoje</button>
+            </div>
+            <div id="comandasResumo" class="comandas-resumo"></div>
+          </div>
         </div>
-        <div id="comandasDetalhe" class="hidden">
-          <button type="button" id="btnVoltarComandas" class="btn btn-secondary comandas-voltar">Voltar à lista</button>
-          <div id="comandasDetalheConteudo" class="card comandas-detalhe"></div>
-        </div>
+        <p id="comandasStatus" class="body-sm" role="status"></p>
+        <button type="button" id="btnComandasTentar" class="btn btn-secondary hidden">Tentar de novo</button>
+        <div id="comandasRegistros" class="comandas-registros" role="region" aria-label="Lista de comandas e atendimentos"></div>
       </section>
       <div id="comandasCheckout" class="hidden">
       <div class="co-topbar">
@@ -1199,6 +1202,13 @@
       <button class="btn btn-secondary" id="btnCancelarCliente" style="flex:1;">Cancelar</button>
       <button class="btn btn-primary" id="btnSalvarCliente" style="flex:1;">Salvar</button>
     </div>
+  </div>
+</div>
+
+<div class="modal-backdrop hidden" id="comandasDetalhe">
+  <div class="modal-box comandas-folha" role="dialog" aria-modal="true" aria-labelledby="comandasDetalheTitulo">
+    <button type="button" id="btnVoltarComandas" class="modal-fechar" aria-label="Voltar à lista">✕</button>
+    <div id="comandasDetalheConteudo" class="comandas-detalhe"></div>
   </div>
 </div>
 

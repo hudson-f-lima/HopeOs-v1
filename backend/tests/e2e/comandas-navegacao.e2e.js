@@ -6,6 +6,10 @@ const API = process.env.E2E_API || 'http://127.0.0.1:3399';
 const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
 const BASE = `${WEB}/index.html?apiBase=${API}/api`;
 const HOJE = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+const SEIS_ANTES = new Date(Date.now() - 6 * 864e5).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+// A lista de Comandas lê hoje e os 6 dias antes num pedido só. A Agenda usa a mesma rota com marcadores=1.
+const LISTA = `GET /api/agenda/semana?de=${SEIS_ANTES}&ate=${HOJE}`;
+const daLista = chamadas => chamadas.filter(x => /^GET \/api\/(agenda\/semana|comandas)\?/.test(x) && !/marcadores=1/.test(x));
 const db = async tabela => {
   const r = await fetch(`${API}/__db/${tabela}`);
   assert.equal(r.status, 200);
@@ -105,7 +109,7 @@ async function conferirSelecaoPorTeclado(p) {
     const profissional = await entrar(browser, 'profissional', erros);
     await linha(profissional, agAna.id).waitFor();
     assert.equal(await linha(profissional, agBruno.id).isVisible(), false);
-    assert.equal(await profissional.isVisible('#btnComandasHistorico'), false);
+    assert.doesNotMatch(await profissional.locator('#comandasHome').innerText(), /R\$|Recebid/, 'sem histórico, sem valores');
     await conferirSelecaoPorTeclado(profissional);
 
     const admin = await entrar(browser, 'admin', erros);
@@ -126,7 +130,7 @@ async function conferirSelecaoPorTeclado(p) {
     await equipe.click('[data-sheet-action="checkout"]');
     await equipe.locator('#comandasCheckout').waitFor();
     assert.match(await equipe.locator('#coItensLista').innerText(), /Barba/);
-    const consultasOcultas = leituras.filter(x => /^GET \/api\/(agenda|comandas)\?/.test(x)).length;
+    const consultasOcultas = daLista(leituras).length;
     await equipe.click('#btnVoltarCheckoutComandas');
     await linha(equipe, agAna.id).waitFor();
     const focoRestaurado = await linha(equipe, agAna.id).evaluate(el => el === document.activeElement);
@@ -136,12 +140,12 @@ async function conferirSelecaoPorTeclado(p) {
 
     const chamadas = [];
     const p = await entrar(browser, 'recepcao', erros, chamadas);
-    const chamadasDaFila = () => chamadas.filter(x => /^GET \/api\/(agenda|comandas)\?/.test(x));
+    const chamadasDaFila = () => daLista(chamadas);
     await linha(p, agAna.id).waitFor();
     await linha(p, agBruno.id).waitFor();
     await linha(p, agOutro.id).waitFor();
-    assert.equal(await p.isVisible('#btnComandasHistorico'), false);
-    assert.deepEqual(chamadasDaFila(), [`GET /api/agenda?data=${HOJE}`]);
+    assert.doesNotMatch(await p.locator('#comandasHome').innerText(), /R\$|Recebid/, 'sem histórico, sem valores');
+    assert.deepEqual(chamadasDaFila(), [LISTA]);
     assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 
     // Mesmo cliente (Cliente Teste) com 2 horários no dia: pré-seleciona ambos com desmarcação em 1 toque.
@@ -153,7 +157,7 @@ async function conferirSelecaoPorTeclado(p) {
     assert.match(await p.locator('#coItensLista').innerText(), /Barba/);
     assert.match(await p.locator('#coItensLista').innerText(), /Corte/);
     assert.equal(await p.getAttribute('#coItensSubtotal', 'data-subtotal'), '10000');
-    assert.deepEqual(chamadasDaFila(), [`GET /api/agenda?data=${HOJE}`], 'abrir o detalhe e o editor não repete a leitura');
+    assert.deepEqual(chamadasDaFila(), [LISTA], 'abrir o detalhe e o editor não repete a leitura');
 
     // Desmarcar 1 horário remove só ele; remarcar volta ao grupo completo.
     await p.uncheck(`#coGrupoAgendamentos input[data-co-ag="${agBruno.id}"]`);
@@ -244,11 +248,12 @@ async function conferirSelecaoPorTeclado(p) {
     assert.equal(await linha(p, agAna.id).isVisible(), false);
     assert.equal(await linha(p, agBruno.id).isVisible(), false);
 
-    await admin.click('#btnComandasHistorico');
-    // D-082: no histórico o período vem dos atalhos (o campo de data fica para a fila da agenda).
-    await admin.click('#comandasPeriodo [data-atalho="yesterday"]');
-    await admin.waitForFunction(() => /Nenhuma comanda fechada/.test(document.getElementById('comandasStatus').textContent));
-    await admin.click('#comandasPeriodo [data-atalho="today"]');
+    // D-149: a mesma lista mostra o recebido; ontem fica à esquerda na faixa.
+    const ontem = new Date(Date.now() - 864e5).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+    await admin.click('#navCheckout'); // tocar na aba lê de novo
+    await admin.click(`[data-comandas-dia="${ontem}"]`);
+    await admin.waitForFunction(() => /Nenhuma comanda fechada/.test(document.getElementById('comandasRegistros').textContent));
+    await admin.click(`[data-comandas-dia="${HOJE}"]`);
     await admin.locator(`[data-comandas-historico="${idGrupo}"]`).click();
     const detalhe = admin.locator('#comandasDetalhe');
     await detalhe.waitFor();
