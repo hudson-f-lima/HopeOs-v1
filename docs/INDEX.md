@@ -10,6 +10,7 @@ Este arquivo é só índice. O estado operacional está em [`PROJECT_STATE.md`](
 5. [`../HANDOFF.md`](../HANDOFF.md) e [`../TASKS.md`](../TASKS.md) levam à seção Estado atual.
 
 ## 2. Decisões e histórico de entregas
+- [`DECISIONS_INDICE.yaml`](DECISIONS_INDICE.yaml): qual decisão ainda vale, o que caiu e quem mudou, uma linha por decisão. Consulte com `rg` antes de abrir o texto.
 - [`DECISIONS.md`](DECISIONS.md): decisões D-001 em diante (a mais recente no fim do arquivo), cada uma com autorização, escopo e evidência.
 - [`../CHANGELOG.md`](../CHANGELOG.md): entregas concluídas, da mais nova para a mais antiga.
 - [`adr/ADR-005-identity-tenant-rbac-actor.md`](adr/ADR-005-identity-tenant-rbac-actor.md): identidade, tenant, RBAC e autoria (aprovada e implementada).

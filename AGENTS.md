@@ -2,6 +2,7 @@
 
 ## Boot e orçamento
 - Leia este contrato uma vez. Em seguida leia só a seção Estado atual de docs/PROJECT_STATE.md: é a única fonte do status (uso real, publicação, PRs retidos, prioridade) e diz como conferir se ainda vale. O resto daquele arquivo é histórico; TASKS.md e HANDOFF.md são índices.
+- Antes de seguir uma decisão D-xxx, confira em docs/DECISIONS_INDICE.yaml, com rg por número ou tema, se ela ainda vale; depois abra só a seção dela em DECISIONS.md.
 - Consulte docs/INDEX.md para localizar um documento. Não leia integralmente DECISIONS.md, PROJECT_STATE.md, CHANGELOG.md, lockfiles de dependências ou arquivos maiores que 20 KB.
 - Use git ls-files para inventário, rg -n em caminhos explícitos e sed -n em trechos de até 80 linhas. Sem varredura global por padrão.
 - Carregue no máximo uma skill por tarefa. Não siga encadeamentos automáticos para outras skills; aplique as invariantes deste core e consulte referências do domínio apenas quando necessárias.
