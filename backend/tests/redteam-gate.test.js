@@ -472,12 +472,12 @@ const EXCECOES = [
   // Campos acrescentados ao RT-13 na D-100 (titulo, porque, botao, quem, rotulo, detalhe, erro). Todos revisados
   // à mão: constante do código, número, texto literal ou valor já passado por escapeHtml antes de chegar aqui.
   // atendimento.js: "com quem foi escolhido" é texto literal dentro do template, não um campo.
-  /^js\/ui\/atendimento\.js:\d+: <span class="at-total">.*\$\{o\.mantemPreferencia\} de \$\{o\.etapas\.length\} com quem foi escolhido` : ''\}<\/span>$/,
+  /^js\/ui\/atendimento\.js:\d+: <span class="at-total">Total \$\{escapeHtml\(centsToBRL\(o\.precoCentavos\)\)\} · \$\{o\.duracaoMin\} min de serviço\$\{o\.esperaMin \? ` · \$\{o\.esperaMin\} min de espera` : ' · sem espera'\} · \$\{o\.tempoTotalMin\} min no salão\$\{o\.sobraMin \? ` · deixa \$\{o\.sobraMin\} min sem uso` : ''\}\$\{o\.mantemPreferencia !== null && o\.mantemPreferencia !== undefined \? ` · \$\{o\.mantemPreferencia\} de \$\{o\.etapas\.length\} com quem foi escolhido` : ''\}<\/span>$/,
   // comandas.js: campo(rotulo, valor) só recebe literais e escapa o valor. (Os atalhos do período saíram com o
   // periodo.js na D-127 fase 2: o HopeDateCalendar escapa os próprios rótulos.)
   /^js\/ui\/comandas\.js:\d+:\s+return `<div><dt>\$\{rotulo\}<\/dt><dd>\$\{escapeHtml\(valor/,
   // dashboard.js: `nome` (com o rótulo constante do KPI) passa por escapeHtml(nome) no template.
-  /^js\/ui\/dashboard\.js:\d+:.*const nome = chave === 'retornoClienteNovo' \? `\$\{rotulo\} \(\$\{k\.janelaDias\} dias\)` : rotulo;$/,
+  /^js\/ui\/dashboard\.js:\d+: const nome = chave === 'retornoClienteNovo' \? `\$\{rotulo\} \(\$\{k\.janelaDias\} dias\)` : rotulo;$/,
   // painelPrecisa.js: titulo, porque, quem e botao são const = escapeHtml(...) logo acima (U16 cobre o arquivo).
   /^js\/ui\/painelPrecisa\.js:\d+:\s+<h4>\$\{titulo\}<\/h4><p class="precisa-porque">\$\{porque\}<\/p>\$\{quem\}\$\{botao\}$/,
   // painelPrecisa.js: em linhaRecompra/linhaSemHorario, cliente, produto, detalhe e botao são const = escapeHtml(...) (ou o <a> montado com href escapado).
