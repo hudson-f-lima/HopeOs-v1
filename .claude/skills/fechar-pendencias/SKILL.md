@@ -36,7 +36,7 @@ Uma prioridade por vez. Se duas são LIVRES e independentes, podem ir em PRs sep
 ## 5. Pontos de conflito entre PRs paralelos (já pagos)
 | Arquivo | Como evitar |
 |---|---|
-| `apps/business/service-worker.js` `CACHE_NAME` | Cada PR põe um nome próprio. No conflito, fica o do PR que entra por último, com o número maior; regenerar a projeção com `npm run compat:sync` |
+| `apps/business/service-worker.js` `CACHE_NAME` | Não alterar: a publicação gera a versão pelo conteúdo. No conflito, fica a linha da main; regenerar a projeção com `npm run compat:sync` |
 | `docs/DECISIONS.md` | Acrescentar a decisão no fim. No conflito, mantenha as duas |
 | `CHANGELOG.md`, `docs/PROJECT_STATE.md` | Linha própria por PR. No conflito, mantenha as duas |
 | `backend/tests/e2e/run-all.js` `CASOS` | Um caso por linha. No conflito, mantenha os dois roteiros (lição dos PRs #60/#61) |

@@ -38,11 +38,12 @@ const semUrlVersionada = sw => troque(sw, /\n\s*'\.\/js\/app\.js\?v=[^\n]*/, '')
 const REVISOES = {
   antiga: { sw: comNome(semUrlVersionada(semReload(SW)), 'antiga') },
   nova: { sw: comNome(SW, 'nova'), mudou: true },
-  volta: { sw: comNome(SW, 'volta') },
+  volta: { sw: SW }, // o service worker publicado, com o nome de cache gerado, sem retoque
   semReload: { sw: comNome(semReload(SW), 'sem-reload'), mudou: true },
   semUrl: { sw: comNome(semUrlVersionada(SW), 'sem-url'), mudou: true },
-  nomeRepetido: { sw: comNome(SW, 'volta'), mudou: true }
+  nomeRepetido: { sw: SW, mudou: true }
 };
+confere('artefato publicado: nome de cache gerado pelo conteúdo', /CACHE_NAME = 'hope-os-shell-[a-f0-9]{16}'/.test(SW));
 const nomeDo = rev => REVISOES[rev].sw.match(/CACHE_NAME = '([^']+)'/)[1];
 const listaDo = rev => [...REVISOES[rev].sw.match(/SHELL_ASSETS = \[([\s\S]*?)\];/)[1].matchAll(/'\.\/([^']+)'/g)].map(m => m[1]);
 function conteudo(rev, arquivo) {

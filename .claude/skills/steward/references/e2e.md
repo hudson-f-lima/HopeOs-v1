@@ -14,5 +14,5 @@ npm run dev:web                                       # terminal 2: build e serv
 - Links de convite/recuperação do dev aparecem no console da API e em `GET /__links`; estado em `GET /__db/<tabela>`.
 - Playwright/Chromium: usar instalação disponível e configuração descrita em `TESTING.md`; os caminhos dependem do executor.
 - Autocomplete (`FuzzyField`): `page.locator('#<input> ~ div [data-value]').first().click()` — teclado não seleciona. Avisos de sucesso são toast (ler `body`, não `#banner`).
-- Mudou JS/CSS da PWA → subir `CACHE_NAME` em `apps/business/service-worker.js` (e listar arquivo novo em `SHELL_ASSETS`), depois `npm run compat:sync`. Preservar o filtro de caches próprios e o escopo existente.
+- Mudou JS/CSS da PWA → listar arquivo novo em `SHELL_ASSETS` de `apps/business/service-worker.js` (sem alterar `CACHE_NAME`), depois `npm run compat:sync`. Preservar o filtro de caches próprios e o escopo existente.
 - Parar servidores pelo PID lendo `/proc/*/cmdline` num script; `pkill -f`/`pgrep -f` com padrão presente na própria linha de comando mata o shell.
