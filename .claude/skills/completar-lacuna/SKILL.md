@@ -25,7 +25,7 @@ Antes de escrever, confirme a lacuna com rg -n nos arquivos do domínio identifi
 3. **Papel profissional:** ação com `own: ['profissional']`; o id vem de `req.authz.profissionalId`, nunca da query. Recurso de outra empresa responde 404, não 403.
 4. **Gate** `backend/tests/<nome>-gate.test.js` + script `test:<nome>` + inclusão em `test:offline` **e** `test:gate` no `package.json`.
 5. **PWA Business:** módulo em `apps/business/js/ui/`, `init<Nome>()` chamado em `apps/business/js/app.js`, visibilidade por `sessionRoleIn(...)`. Todo texto vindo do servidor passa por `escapeHtml`. Sem `style=` novo se der para usar classe. Cliente pertence a `apps/client/`; shared público a `packages/shared/`.
-6. **Build/service worker:** acrescentar o asset em `scripts/public-assets.json`; no Business, atualizar `SHELL_ASSETS` e `CACHE_NAME` em `apps/business/service-worker.js`. Executar `npm run compat:sync`. Nunca editar a projeção da raiz diretamente.
+6. **Build/service worker:** acrescentar o asset em `scripts/public-assets.json`; no Business, atualizar `SHELL_ASSETS` (sem alterar `CACHE_NAME`) em `apps/business/service-worker.js`. Executar `npm run compat:sync`. Nunca editar a projeção da raiz diretamente.
 7. **E2E** `backend/tests/e2e/<nome>.e2e.js` + entrada em `CASOS` de `run-all.js`.
 8. **Docs:** atualizar apenas contratos/estado afetados; DECISIONS.md somente com autorização. Não gerar alterações documentais sem impacto.
 

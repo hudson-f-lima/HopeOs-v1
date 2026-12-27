@@ -188,7 +188,7 @@ async function main() {
   const NODE_PATH = process.env.NODE_PATH || execSync('npm root -g').toString().trim();
   // Os E2E têm 5599/3399 fixos: com outro servidor nessas portas o resultado seria de outro processo.
   for (const porta of [5599, 3399]) if (!(await portaLivre(porta))) throw new Error(`porta ${porta} já está em uso; pare o servidor antigo antes`);
-  execFileSync(process.execPath, ['scripts/build-apps.mjs', casos.some(caso => caso.nome === 'monorepo') ? 'all' : 'legacy'], { cwd: ROOT, stdio: 'inherit' });
+  execFileSync(process.execPath, ['scripts/build-apps.mjs', casos.some(caso => caso.nome === 'monorepo') ? 'all' : 'legacy', '--publish'], { cwd: ROOT, stdio: 'inherit' });
   const estatico = rodar('python3', ['-I', 'backend/tests/e2e/static-server.py', '--root', path.join(ROOT, 'dist/legacy'), '--render', path.join(ROOT, 'render.yaml'), '--port', '5599', '--connect-extra', 'http://127.0.0.1:3399'], {}, '[static]');
   const resultados = [];
   try {
