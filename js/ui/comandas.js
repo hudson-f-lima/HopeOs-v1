@@ -23,15 +23,17 @@ let origemLista = null;
 let listaDesatualizada = true;
 let busca = 0;
 let sessao = null;
-// Período do histórico (D-082; HopeDateCalendar D-127): Hoje e Ontem usam o campo de data (um dia, como
-// antes); os outros atalhos e o Personalizado guardam o intervalo aqui. O calendário guarda o primeiro
+// Período do histórico (D-082; HopeDateCalendar D-127): Hoje e Ontem guardam só o dia em `diaHistorico`,
+// separado do campo de data da agenda, que aceita futuro; os outros atalhos e o Personalizado guardam o intervalo aqui. O calendário guarda o primeiro
 // toque do Personalizado e só avisa com o período completo. `sincronizarCal`: o dia mudou por fora
-// (campo de data ou outra sessão) e o calendário precisa mostrar isso.
+// (outra sessão) e o calendário precisa mostrar isso.
 let periodo = null;
+let diaHistorico = '';
 let cal = null;
 let sincronizarCal = true;
 let resumoDoPeriodo = null;
-const chaveFiltro = () => (modo === 'historico' && periodo ? `${periodo.inicio}..${periodo.fim}` : el('comandasData').value);
+const diaDoHistorico = () => (diaHistorico ||= todayStr());
+const chaveFiltro = () => (modo === 'agenda' ? el('comandasData').value : periodo ? `${periodo.inicio}..${periodo.fim}` : diaDoHistorico());
 
 function desenharPeriodo() {
   const box = el('comandasPeriodo');
@@ -44,12 +46,12 @@ function desenharPeriodo() {
   }
   if (!sincronizarCal) return;
   sincronizarCal = false;
-  const dia = el('comandasData').value || todayStr();
+  const dia = diaDoHistorico();
   cal.setSelection(periodo ? { start: periodo.inicio, end: periodo.fim } : { start: dia, end: dia });
 }
 
 function escolherPeriodo(sel) {
-  if (sel.start === sel.end) { periodo = null; el('comandasData').value = sel.start; } else periodo = { inicio: sel.start, fim: sel.end };
+  if (sel.start === sel.end) { periodo = null; diaHistorico = sel.start; } else periodo = { inicio: sel.start, fim: sel.end };
   return carregarLista();
 }
 
@@ -59,9 +61,11 @@ function renderResumo() {
   if (!alvo) return;
   alvo.classList.toggle('hidden', !(modo === 'historico' && r));
   if (!(modo === 'historico' && r)) { alvo.textContent = ''; return; }
-  const ini = periodo ? periodo.inicio : el('comandasData').value;
-  const fim = periodo ? periodo.fim : el('comandasData').value;
-  alvo.textContent = `${r.comandas} ${r.comandas === 1 ? 'comanda' : 'comandas'} · ${formatRange(ini, fim)} · Recebido ${centsToBRL(r.recebidoCentavos)}`
+  const ini = periodo ? periodo.inicio : diaDoHistorico();
+  const fim = periodo ? periodo.fim : diaDoHistorico();
+  // Líquido das vendas do período. No caixa, o estorno sai no dia em que é feito.
+  const liquido = r.recebidoCentavos - (r.estornadoCentavos || 0);
+  alvo.textContent = `${r.comandas} ${r.comandas === 1 ? 'comanda' : 'comandas'} · ${formatRange(ini, fim)} · Recebido${r.estornadoCentavos ? ' líquido' : ''} ${centsToBRL(liquido)}`
     + (r.vendidoCentavos !== undefined && r.vendidoCentavos !== r.recebidoCentavos ? ` · Vendido ${centsToBRL(r.vendidoCentavos)}` : '')
     + (r.estornadoCentavos ? ` · Estornado ${centsToBRL(r.estornadoCentavos)}` : '');
 }
@@ -83,6 +87,14 @@ function campo(rotulo, valor) {
   return `<div><dt>${rotulo}</dt><dd>${escapeHtml(valor || '—')}</dd></div>`;
 }
 
+// O que foi feito, por quem e como foi pago, sem abrir a comanda.
+function resumoDaVenda(item) {
+  const nomes = [...new Set(item.itens.map(i => i.descricao || (i.tipo === 'produto' ? 'Produto' : 'Serviço')))].join(', ');
+  const equipe = [...new Set(item.itens.filter(i => i.profissionalId).map(i => findProfissionalNome(i.profissionalId)))].join(', ');
+  const formas = [...new Set((item.pagamentos || []).map(p => formaLegivel(p.formaCode)))].join(' + ');
+  return [[nomes, equipe], [centsToBRL(item.totalRecebidoCentavos), formas]].map(l => l.filter(Boolean).join(' · ')).filter(Boolean);
+}
+
 function renderLista() {
   const agenda = modo === 'agenda';
   const porDia = !agenda && periodo;
@@ -97,13 +109,13 @@ function renderLista() {
     const estado = agenda ? ESTADOS_AGENDA[item.status] : ESTADOS_HISTORICO[item.status] || item.status;
     const horario = hhmm(agenda ? item.horario : item.hora);
     const resumo = agenda
-      ? [findServicoNome(item.servico_id), findProfissionalNome(item.profissional_id)].join(' · ')
-      : centsToBRL(item.totalRecebidoCentavos);
+      ? [[findServicoNome(item.servico_id), findProfissionalNome(item.profissional_id)].join(' · ')]
+      : resumoDaVenda(item);
     const atalho = agenda && podeFecharAtendimento(state.session, item)
       ? `<button type="button" class="btn btn-secondary comandas-abrir" data-comandas-checkout="${escapeHtml(item.id)}" aria-label="${escapeHtml(`Abrir checkout de ${cliente}${horario ? `, ${horario}` : ''}`)}">Abrir checkout</button>`
       : '';
     return `${cabecalho}<li${atalho ? ' class="comandas-linha"' : ''}><button type="button" class="comandas-registro" data-comandas-${modo}="${escapeHtml(item.id)}">
-      <span class="comandas-registro-titulo"><strong>${escapeHtml(cliente)}</strong><span>${escapeHtml(resumo)}</span></span>
+      <span class="comandas-registro-titulo"><strong>${escapeHtml(cliente)}</strong>${resumo.map(l => `<span>${escapeHtml(l)}</span>`).join('')}</span>
       <span class="comandas-registro-status"><strong>${escapeHtml(estado)}</strong>${horario ? `<span>${escapeHtml(horario)}</span>` : ''}</span>
     </button>${atalho}</li>`;
   }).join('');
@@ -155,7 +167,7 @@ async function carregarLista() {
     const agenda = modo === 'agenda';
     const consulta = !agenda && periodo
       ? `/comandas?inicio=${encodeURIComponent(periodo.inicio)}&fim=${encodeURIComponent(periodo.fim)}`
-      : `/${agenda ? 'agenda' : 'comandas'}?data=${encodeURIComponent(data)}`;
+      : `/${agenda ? 'agenda' : 'comandas'}?data=${encodeURIComponent(agenda ? data : diaDoHistorico())}`;
     // Inclui a espera de sessão/refresh anterior ao fetch. Uma resposta tardia
     // não pode recuperar esta busca depois que o operador recebeu a opção de tentar de novo.
     const resposta = await Promise.race([
@@ -205,7 +217,7 @@ export function abrirComandas() {
     sessao = state.session;
     modo = 'agenda';
     el('comandasData').value = todayStr();
-    periodo = null; sincronizarCal = true;
+    periodo = null; diaHistorico = ''; sincronizarCal = true;
   }
   exibirLista();
   return carregarLista();
@@ -323,7 +335,7 @@ export function initComandas(mostrarAbaCheckout) {
   el('btnComandasAgenda').addEventListener('click', () => mudarModo('agenda'));
   el('btnComandasHistorico').addEventListener('click', () => mudarModo('historico'));
   el('btnAtualizarComandas').addEventListener('click', carregarLista);
-  el('comandasData').addEventListener('change', () => { periodo = null; sincronizarCal = true; return carregarLista(); });
+  el('comandasData').addEventListener('change', () => carregarLista());
   el('btnVoltarComandas').addEventListener('click', voltar);
   el('btnVoltarCheckoutComandas').addEventListener('click', voltar);
   el('comandasRegistros').addEventListener('click', ev => {

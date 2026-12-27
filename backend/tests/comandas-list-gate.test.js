@@ -32,6 +32,7 @@ function elemento(aoFocar) {
     getAttribute: chave => atributos.get(chave),
     addEventListener: (tipo, fn) => listeners.set(tipo, fn),
     focus(opcoes) { aoFocar(this); this.opcoesDeFoco = opcoes; },
+    contains: () => true,
     replaceChildren() { this.innerHTML = ''; },
     change: () => listeners.get('change')(),
     click: alvo => listeners.get('click')({ target: { closest: () => alvo } })
@@ -68,7 +69,7 @@ async function montar(permissoes, responder) {
   const chamadas = [];
   const fixture = {
     document, window, alcanceDaPermissao, podeFecharAtendimento,
-    state: { session: { principal: 'user', role: 'profissional', profissional_id: 'prof-a', permissoes }, activeTab: 'checkout' },
+    state: { catalog: { formas_pagamento: [] }, session: { principal: 'user', role: 'profissional', profissional_id: 'prof-a', permissoes }, activeTab: 'checkout' },
     stateBus: new EventTarget(),
     findClienteNome: () => '<Nome>',
     findProfissionalNome: () => 'Profissional',
@@ -168,14 +169,15 @@ test('Voltar de um detalhe mantém data, lista, foco e posição sem consultar o
   await fixture.abrirComandas();
   await el('btnComandasHistorico').click();
   const outraData = '2026-11-17';
-  el('comandasData').value = outraData;
-  await el('comandasData').change();
+  // O campo de data é da agenda; no histórico o dia vem do calendário ("Ontem").
+  el('comandasPeriodo').click({ dataset: { atalho: 'yesterday' } });
+  await new Promise(setImmediate);
   window.scrollTo(0, 744);
   el('comandasRegistros').click({ getAttribute: () => fechada.id });
   window.scrollTo(0, 0);
   await el('btnVoltarComandas').click();
   assert.deepEqual(fixture.chamadas, [`/agenda?data=${DATA}`, `/comandas?data=${DATA}`, `/comandas?data=${outraData}`]);
-  assert.equal(el('comandasData').value, outraData);
+  assert.equal(el('comandasData').value, DATA);
   assert.equal(document.activeElement, el(`linha-${fechada.id}`));
   assert.deepEqual(document.activeElement.opcoesDeFoco, { preventScroll: true });
   assert.equal(window.scrollY, 744);
@@ -292,4 +294,50 @@ test('Histórico agrupa datas intercaladas pela criação sem duplicar cabeçalh
   assert.equal((html.match(/class="comandas-dia"/g) || []).length, 2);
   assert.ok(html.indexOf('recente') < html.indexOf('antigo-a'));
   assert.ok(html.indexOf('antigo-a') < html.indexOf('antigo-b'));
+});
+
+test('Resumo mostra o recebido já sem os estornos; sem estorno, o texto não muda', async () => {
+  let resumo = { comandas: 14, vendidoCentavos: 130200, recebidoCentavos: 130200, estornadoCentavos: 11000 };
+  const fixture = await montar({ 'comanda:historico': 'total' }, () => ({ comandas: [fechada], resumo }));
+  const texto = () => fixture.el('comandasResumo').textContent.replace(/\u00a0/g, ' ');
+  await fixture.abrirComandas();
+  assert.match(texto(), /· Recebido líquido R\$ 1\.192,00 · Estornado R\$ 110,00$/);
+  // Venda com crédito ou fiado: "Vendido" compara com o que entrou na venda, não com o líquido.
+  resumo = { comandas: 1, vendidoCentavos: 10000, recebidoCentavos: 6000, estornadoCentavos: 1000 };
+  await fixture.abrirComandas();
+  assert.match(texto(), /· Recebido líquido R\$ 50,00 · Vendido R\$ 100,00 · Estornado R\$ 10,00$/);
+  resumo = { comandas: 3, vendidoCentavos: 13000, recebidoCentavos: 13000, estornadoCentavos: 0 };
+  await fixture.abrirComandas();
+  assert.match(texto(), /· Recebido R\$ 130,00$/);
+});
+
+test('Agenda e histórico guardam cada um a sua data', async () => {
+  const fixture = await montar(
+    { 'agenda:ver': 'total', 'comanda:historico': 'total' },
+    rota => rota.startsWith('/agenda') ? [] : { comandas: [] }
+  );
+  const { el, chamadas } = fixture;
+  await fixture.abrirComandas();
+  el('comandasData').value = '2026-11-20';
+  await el('comandasData').change();
+  await el('btnComandasHistorico').click();
+  assert.equal(chamadas.at(-1), `/comandas?data=${DATA}`);
+  await el('btnComandasAgenda').click();
+  assert.equal(chamadas.at(-1), '/agenda?data=2026-11-20');
+});
+
+test('Linha do histórico mostra serviço, profissional e forma de pagamento, com texto escapado', async () => {
+  const venda = {
+    ...fechada, status: 'fechado', estornos: [],
+    itens: [
+      { tipo: 'servico', descricao: 'Corte & barba', quantidade: 1, valorLiquidoCentavos: 4000, profissionalId: 'prof-a' },
+      { tipo: 'produto', descricao: null, quantidade: 2, valorLiquidoCentavos: 1500, profissionalId: 'prof-a' }
+    ],
+    pagamentos: [{ formaCode: 'carteira_fiado', valorCentavos: 1500 }, { formaCode: '<pix>', valorCentavos: 4000 }]
+  };
+  const fixture = await montar({ 'comanda:historico': 'total' }, () => ({ comandas: [venda, { ...fechada, id: 'antiga', itens: [], pagamentos: undefined }] }));
+  await fixture.abrirComandas();
+  const [nova, antiga] = fixture.el('comandasRegistros').innerHTML.replace(/\u00a0/g, ' ').split('</li>');
+  assert.match(nova, /<span>Corte &amp; barba, Produto · Profissional<\/span><span>R\$ 55,00 · Fiado \+ &lt;pix&gt;<\/span>/);
+  assert.match(antiga, /<\/strong><span>R\$ 55,00<\/span><\/span>/);
 });
