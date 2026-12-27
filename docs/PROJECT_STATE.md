@@ -24,7 +24,7 @@ Todo PR já precisa dos 5 checks verdes para entrar na `main`. A coluna do meio 
 | Parte | Quando vai ao ar | Espera o CI da `main`? | No ar em 27/12, antes deste documento entrar |
 |---|---|---|---|
 | App (PWA), GitHub Pages | Workflow `Publicar PWA`, depois do CI verde da `main` | **Sim** (#280) | `06ecb81`, cache `hope-os-shell-32e68f5843010d0b` |
-| API, Render `hopeos-v1` | A cada commit na `main` que muda `backend/` | **Não.** A troca para esperar o CI foi autorizada pelo Owner em 27/12; até ela ser conferida no Render, conte que não espera | `e4c3df0` |
+| API, Render `hopeos-v1` | Commit na `main` que muda `backend/`, depois de todas as checagens dele | **Sim**, desde 27/12, às 14h36 (`After CI Checks Pass`, conferido no Render). Uma checagem que falhe segura a API, inclusive a prévia do Supabase; aí a publicação é manual | `e4c3df0` |
 | Banco, Supabase `hopeos-v1` | O merge na `main` aplica a migration nova (D-010) | **Não** | `001`–`047` (a `036` não existe) |
 
 Também existe uma cópia estática no Render (`hopeos-v1-frontend`), que publica por commit e não é o endereço oficial. A API no Cloud Run (D-139) é só homologação.
@@ -36,16 +36,16 @@ Também existe uma cópia estática no Render (`hopeos-v1-frontend`), que public
 - **BLOQUEADAS:** V1.5, rede de unidades (D-073) e escala global.
 
 ### Prioridade
-1. **Corrigir carteira, fiado, troco e estorno.** PR em rascunho com a D-146, sem migration; merge e concessão da permissão `comanda:carteira` à equipe dependem do Owner. Condição combinada: a API passa a esperar o CI antes de essa correção ir ao ar.
+1. **Corrigir carteira, fiado, troco e estorno.** No ar desde 27/12 (#286, D-146, `c98a8c7`), sem migration; a API publicou só depois do CI, como combinado. Faltam dois passos do Owner: conceder `comanda:carteira` à equipe e testar no celular.
 2. Nada mais tem ordem aprovada. As outras frentes esperam a escolha do Owner.
 
-Em desenho, **sem código autorizado:** nova tela de comanda e gorjeta para vários colaboradores; o código delas só começa depois da prioridade 1 e com o sim do Owner. Em análise, sem merge: revisão das duas skills de interface.
+Em desenho, **sem código autorizado:** nova tela de comanda e gorjeta para vários colaboradores; o código delas só começa depois da prioridade 1 e com o sim do Owner.
 
 ### PRs e merge
 - **Nenhum merge na `main` sem o sim do Owner para aquele PR.** Vale também para documentação. CI verde, revisão aprovada, comentário em PR e o sim dado a outro PR não substituem esse sim. O classificador de risco está em sombra e não libera nada.
 - **Retidos pelo Owner, não mexer sem o sim dele:** #236 e #238 (caixa; só entram juntos, porque envolvem banco, API e app), #262 (prévia semanal da equipe) e #273 (laboratório de unidade na agenda).
 - Qualquer outro PR aberto também espera o sim. Não estar na lista de retidos não o libera.
-- Integrados por último: #279, #280, #281 e #282, em 27/12. O #232 (migration `047`, D-143) entrou em 26/12.
+- O que está aberto e o que entrou por último **não** se lista aqui, porque envelhece a cada merge: veja os [PRs abertos](https://github.com/hudson-f-lima/HopeOs-v1/pulls) e o `git log` da `main`.
 
 Fluxo adotado pelo Owner em 27/12: teste de segurança local existente → revisão independente → CI → integração → validação publicada, sem criar novos controles.
 
@@ -64,13 +64,13 @@ Se um item abaixo divergir do texto, vale o que a conferência mostrar, e esta s
 | Quais PRs estão abertos? | `gh api "repos/hudson-f-lima/HopeOs-v1/pulls?state=open"` |
 | Qual versão da API está no ar? | `commit_sha` em `https://hopeos-v1.onrender.com/api/health`; compare com `git log -1 --format=%H origin/main -- backend/` |
 | Qual versão do app está no ar? | Linha "No ar" na última execução de `Publicar PWA` em que o job de publicação rodou |
-| A API já espera o CI? | Render → `hopeos-v1` → Settings → Auto-Deploy |
+| A API espera o CI? | Render → `hopeos-v1` → Settings → Auto-Deploy em `After CI Checks Pass` |
 | Até que migration o repositório vai? | `tail -1 supabase/migrations.lock` |
 | Até que migration o banco vai? | `list_migrations` do projeto `hopeos-v1`, só leitura |
 | O salão já usa o HOPE OS? O que está retido? | Só o Owner responde. Sem palavra nova dele, vale o que está aqui |
 
 ### Como manter
-Corrija esta seção no lugar, com data e SHA novos, em vez de acrescentar parágrafos. Escreva como o projeto fica **depois** do merge, sem dizer que o próprio PR está em rascunho. Em conflito, fica a conferência mais recente. Evidência e detalhe vão para o PR e para [DECISIONS.md](DECISIONS.md).
+Corrija esta seção no lugar, com data e SHA novos, em vez de acrescentar parágrafos. Trabalho em andamento fica no GitHub; aqui entra só o que muda pouco: uso, publicação, prioridade e o que o Owner reteve. Escreva como o projeto fica **depois** do merge, sem dizer que o próprio PR está em rascunho. Em conflito, fica a conferência mais recente. Evidência e detalhe vão para o PR e para [DECISIONS.md](DECISIONS.md).
 
 ---
 
