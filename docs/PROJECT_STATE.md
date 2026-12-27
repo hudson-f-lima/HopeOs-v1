@@ -36,16 +36,16 @@ Também existe uma cópia estática no Render (`hopeos-v1-frontend`), que public
 - **BLOQUEADAS:** V1.5, rede de unidades (D-073) e escala global.
 
 ### Prioridade
-1. **Corrigir carteira, fiado, troco e estorno.** Em andamento, autorizada pelo Owner em 27/12; ainda sem PR mesclado. Condição combinada: a API passa a esperar o CI antes de essa correção ir ao ar.
+1. **Corrigir carteira, fiado, troco e estorno.** Autorizada pelo Owner em 27/12; o andamento está nos PRs. Condição combinada: a API passa a esperar o CI antes de essa correção ir ao ar.
 2. Nada mais tem ordem aprovada. As outras frentes esperam a escolha do Owner.
 
-Em desenho, **sem código autorizado:** nova tela de comanda e gorjeta para vários colaboradores; o código delas só começa depois da prioridade 1 e com o sim do Owner. Em análise, sem merge: revisão das duas skills de interface.
+Em desenho, **sem código autorizado:** nova tela de comanda e gorjeta para vários colaboradores; o código delas só começa depois da prioridade 1 e com o sim do Owner.
 
 ### PRs e merge
 - **Nenhum merge na `main` sem o sim do Owner para aquele PR.** Vale também para documentação. CI verde, revisão aprovada, comentário em PR e o sim dado a outro PR não substituem esse sim. O classificador de risco está em sombra e não libera nada.
 - **Retidos pelo Owner, não mexer sem o sim dele:** #236 e #238 (caixa; só entram juntos, porque envolvem banco, API e app), #262 (prévia semanal da equipe) e #273 (laboratório de unidade na agenda).
 - Qualquer outro PR aberto também espera o sim. Não estar na lista de retidos não o libera.
-- Integrados por último: #279, #280, #281 e #282, em 27/12. O #232 (migration `047`, D-143) entrou em 26/12.
+- O que está aberto e o que entrou por último **não** se lista aqui, porque envelhece a cada merge: veja os [PRs abertos](https://github.com/hudson-f-lima/HopeOs-v1/pulls) e o `git log` da `main`.
 
 Fluxo adotado pelo Owner em 27/12: teste de segurança local existente → revisão independente → CI → integração → validação publicada, sem criar novos controles.
 
@@ -70,7 +70,7 @@ Se um item abaixo divergir do texto, vale o que a conferência mostrar, e esta s
 | O salão já usa o HOPE OS? O que está retido? | Só o Owner responde. Sem palavra nova dele, vale o que está aqui |
 
 ### Como manter
-Corrija esta seção no lugar, com data e SHA novos, em vez de acrescentar parágrafos. Escreva como o projeto fica **depois** do merge, sem dizer que o próprio PR está em rascunho. Em conflito, fica a conferência mais recente. Evidência e detalhe vão para o PR e para [DECISIONS.md](DECISIONS.md).
+Corrija esta seção no lugar, com data e SHA novos, em vez de acrescentar parágrafos. Trabalho em andamento fica no GitHub; aqui entra só o que muda pouco: uso, publicação, prioridade e o que o Owner reteve. Escreva como o projeto fica **depois** do merge, sem dizer que o próprio PR está em rascunho. Em conflito, fica a conferência mais recente. Evidência e detalhe vão para o PR e para [DECISIONS.md](DECISIONS.md).
 
 ---
 
