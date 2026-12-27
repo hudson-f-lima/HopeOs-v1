@@ -2716,3 +2716,12 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 - **Teto do troco** — até R$ 200,00 por comanda (`TROCO_MAX_CENTAVOS` em `flow/CarteiraNoFechamento.js`), igual para todos. Acima disso, 422 `TROCO_ACIMA_DO_TETO` na prévia e no fechamento, sem nada gravado. Valor maior entra pelo Crédito avulso da ficha (recepção e gestão, com motivo). Teto por empresa depende de coluna nova e fica para depois.
 - **Quem recebe o fiado** — nada muda: só recepção e gestão (D-131). `comanda:carteira` deixa o profissional lançar fiado, não receber o pagamento dele.
 - **Fora** — cashback já gasto segue a D-142 (informado, sem débito automático) até decisão do Owner.
+
+## D-148 — Cashback já gasto sai do crédito restante no estorno
+
+**Escolha do Platform Owner em 2026-12-27 ("Preparar o desconto").** Sem migration. O merge tem autorização própria. Muda a linha "Cashback gerado na venda e já gasto" da D-142 e a parte correspondente dos itens 2 e 5.
+
+- **Regra** — no estorno, a parte já gasta do cashback que a comanda gerou é descontada do crédito que o cliente ainda tiver na unidade, no mesmo ato e por lançamento novo (`estorno_cashback_gasto`). Sai primeiro o crédito que vence, depois o crédito livre, que pode ser troco guardado ou crédito avulso pago pelo cliente. Entra na conta o crédito devolvido pelo próprio estorno.
+- **Limite** — nunca passa do crédito existente, nunca gera fiado e não mexe no caixa. O que faltar fica no aviso da tela e no evento `carteira.estorno_comanda_lancado`; não é cobrado depois.
+- **Uma vez só** — estorno repetido ou em partes não conta de novo o mesmo gasto, inclusive com o cashback vencido. Cashback que a gestão já tirou por ajuste não conta como gasto.
+- **Estornos anteriores** — não são reprocessados.

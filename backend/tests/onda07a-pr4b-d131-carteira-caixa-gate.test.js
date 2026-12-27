@@ -32,7 +32,7 @@ const M_REC = randomUUID();
 const M_PROF = randomUUID();
 // Um cliente por caso do fechamento único: saldo, dívida e lotes não se misturam.
 const cx = Object.fromEntries(['fiado', 'quita', 'credito', 'troco', 'semSaldo', 'disputa', 'replay', 'perm', 'antigo', 'gorjeta', 'parcial', 'volta', 'pago',
-  'ambiguo', 'cashback', 'relatorio', 'entrada', 'vencido', 'teto', 'profReceb', 'varios', 'divergente'].map(k => [k, randomUUID()]));
+  'ambiguo', 'cashback', 'relatorio', 'entrada', 'vencido', 'teto', 'profReceb', 'varios', 'divergente', 'cbGasto', 'cbParte', 'cbVolta', 'cbOrdem', 'cbPartes', 'cbVence', 'cbAjuste'].map(k => [k, randomUUID()]));
 const SEM_LIMITE = randomUUID();
 const users = { admin: randomUUID(), recepcao: randomUUID(), prof1: randomUUID() };
 
@@ -462,7 +462,7 @@ test('estorno total devolve o crédito usado, cancela o fiado e só tira da gave
   assert.equal(depois.dinheiro.esperadoCentavos - antes.dinheiro.esperadoCentavos, -3000);
   assert.equal(depois.estornos.valorCentavos - antes.estornos.valorCentavos, -3000);
   assert.deepEqual(r.json.data.carteira, { dinheiroDevolvidoCentavos: 3000, creditoDevolvidoCentavos: 1000, fiadoCanceladoCentavos: 2000,
-    fiadoPagoViraCreditoCentavos: 0, cashbackCanceladoCentavos: 0, cashbackJaUsadoCentavos: 0 });
+    fiadoPagoViraCreditoCentavos: 0, cashbackCanceladoCentavos: 0, cashbackJaUsadoCentavos: 0, cashbackDescontadoCentavos: 0 });
   assert.equal((await estornar(id)).status, 409, 'segundo estorno é recusado');
   assert.deepEqual(await conta(cx.volta), { credito: 1000, divida: 0 });
 });
@@ -575,24 +575,110 @@ test('a permissão de lançar fiado não abre a quitação ao profissional: só 
   assert.deepEqual(await conta(id), { credito: 0, divida: 0 });
 });
 
-test('cashback da venda estornada: cancela o que não foi gasto e informa o que já foi', async () => {
+// Regra de 10% de cashback, como a tela pede depois de fechar.
+const comCashback = async fn => {
   flowStore.state.dynamic_pricing_rules = [{ id: randomUUID(), empresa_id: E1, unidade_id: U1, rule_type: 'off_peak_cashback', eligible_scope: 'off_peak_service',
     cashback_type: 'pct', cashback_value_cents_or_bps: '1000', min_margin_floor_bps: 1000, expiration_fallback_days: 30, is_active: true, created_at: '2026-07-01T00:00:00Z' }];
-  const comCashback = async () => {
-    const id = await vender(cx.cashback, { pago: 6000, carteira: null });
-    const r = await req('/api/contas/checkout/ecossistema', { actor: 'admin', method: 'POST', body: { comandoId: id, clienteId: cx.cashback, idempotencyKey: randomUUID() } });
-    assert.equal(r.json.data?.cashback?.cashback_cents, '600', JSON.stringify(r.json));
+  const vendaQueGera = async (cliente, n = 1) => {
+    const id = await vender(cliente, { pago: 6000 * n, n, carteira: null });
+    const r = await req('/api/contas/checkout/ecossistema', { actor: 'admin', method: 'POST', body: { comandoId: id, clienteId: cliente, idempotencyKey: randomUUID() } });
+    assert.equal(r.json.data?.cashback?.cashback_cents, String(600 * n), JSON.stringify(r.json));
     return id;
   };
-  const inteiro = await estornar(await comCashback());
-  assert.equal(inteiro.json.data.carteira.cashbackCanceladoCentavos, 600);
+  try { await fn(vendaQueGera); } finally { flowStore.state.dynamic_pricing_rules = []; }
+};
+const cashbackDo = r => { assert.equal(r.status, 201, JSON.stringify(r.json)); const c = r.json.data.carteira; return [c.cashbackCanceladoCentavos, c.cashbackJaUsadoCentavos, c.cashbackDescontadoCentavos]; };
+
+test('cashback da venda estornada: cancela o que não foi gasto; sem crédito restante, só informa o gasto', () => comCashback(async gerar => {
+  assert.deepEqual(cashbackDo(await estornar(await gerar(cx.cashback))), [600, 0, 0]);
   assert.equal((await conta(cx.cashback)).credito, 0);
-  const usada = await comCashback();
+  const usada = await gerar(cx.cashback);
   await vender(cx.cashback, { pago: 5800, carteira: { resgateCentavos: 200 } });
-  const parte = await estornar(usada);
-  assert.deepEqual([parte.json.data.carteira.cashbackCanceladoCentavos, parte.json.data.carteira.cashbackJaUsadoCentavos], [400, 200]);
-  assert.deepEqual(await conta(cx.cashback), { credito: 0, divida: 0 });
-  flowStore.state.dynamic_pricing_rules = [];
+  assert.deepEqual(cashbackDo(await estornar(usada)), [400, 200, 0]);
+  assert.deepEqual(await conta(cx.cashback), { credito: 0, divida: 0 }, 'nunca vira dívida');
+}));
+
+test('cashback já gasto sai do crédito que o cliente ainda tem, uma vez, sem mexer na gaveta', () => comCashback(async gerar => {
+  const id = cx.cbGasto;
+  const usada = await gerar(id);
+  await vender(id, { pago: 5400, carteira: { resgateCentavos: 600 } });
+  await depositar(id, 1000);
+  const antes = await gaveta();
+  const chave = randomUUID();
+  const r = await estornar(usada, { tipo: 'total', idempotencyKey: chave });
+  assert.deepEqual(cashbackDo(r), [0, 600, 600]);
+  assert.deepEqual(await conta(id), { credito: 400, divida: 0 });
+  assert.equal(antes - await gaveta(), 6000, 'da gaveta sai só o que o cliente pagou');
+  const [linha] = doCliente(id).filter(l => l.tx_type === 'estorno_cashback_gasto');
+  assert.deepEqual([linha.amount_cents, linha.order_id, linha.created_by_user_id], ['-600', usada, users.admin]);
+  const repetido = await estornar(usada, { tipo: 'total', idempotencyKey: chave });
+  assert.deepEqual([repetido.status, repetido.json.data.carteira.cashbackDescontadoCentavos], [200, 600]);
+  assert.equal((await conta(id)).credito, 400, 'repetir não desconta de novo');
+}));
+
+test('cashback gasto: desconta só até o crédito que existe e usa primeiro o que vence', () => comCashback(async gerar => {
+  const id = cx.cbParte;
+  const primeira = await gerar(id);
+  await vender(id, { pago: 5400, carteira: { resgateCentavos: 600 } });
+  await depositar(id, 250);
+  assert.deepEqual(cashbackDo(await estornar(primeira)), [0, 600, 250]);
+  assert.deepEqual(await conta(id), { credito: 0, divida: 0 });
+
+  const segunda = await gerar(id);
+  await vender(id, { pago: 5400, carteira: { resgateCentavos: 600 } });
+  await depositar(id, 1000);
+  const terceira = await gerar(id);
+  assert.deepEqual(cashbackDo(await estornar(segunda)), [0, 600, 600]);
+  assert.equal((await conta(id)).credito, 1000, 'saiu o cashback, não o crédito que o cliente pagou');
+  assert.deepEqual(cashbackDo(await estornar(terceira)), [0, 600, 600], 'o cashback consumido pelo desconto conta como gasto');
+  assert.equal((await conta(id)).credito, 400);
+}));
+
+test('cashback que a gestão já tirou por ajuste não é cobrado de novo no estorno', () => comCashback(async gerar => {
+  const id = cx.cbAjuste;
+  const venda = await gerar(id);
+  await depositar(id, 1000);
+  const r = await req(`/api/contas/cliente/${id}/ajustes`, { actor: 'admin', method: 'POST',
+    body: { valorCentavos: -600, bucket: 'cashback', motivo: 'Cashback lançado errado', idempotencyKey: randomUUID() } });
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+  assert.deepEqual(cashbackDo(await estornar(venda)), [0, 0, 0]);
+  assert.equal((await conta(id)).credito, 1000);
+}));
+
+test('cashback gasto numa comanda também estornada: em qualquer ordem, o cliente termina sem ganho', () => comCashback(async gerar => {
+  for (const [id, primeiroQuemGerou] of [[cx.cbVolta, false], [cx.cbOrdem, true]]) {
+    await depositar(id, 1000);
+    const gerou = await gerar(id);
+    const gastou = await vender(id, { pago: 5400, carteira: { resgateCentavos: 600 } });
+    for (const c of primeiroQuemGerou ? [gerou, gastou] : [gastou, gerou]) assert.equal((await estornar(c)).status, 201);
+    assert.deepEqual(await conta(id), { credito: 1000, divida: 0 });
+  }
+}));
+
+test('estorno em partes não desconta duas vezes o mesmo cashback, nem depois de vencido', () => comCashback(async gerar => {
+  for (const vence of [false, true]) {
+    const id = vence ? cx.cbVence : cx.cbPartes;
+    const usada = await gerar(id, 2);
+    await vender(id, { pago: 5700, carteira: { resgateCentavos: 300 } });
+    await depositar(id, 5000);
+    if (vence) for (const l of flowStore.state.client_wallet_ledger.filter(x => x.cliente_id === id && x.bucket_type === 'cashback_expiring')) l.expires_at = '2026-07-14T00:00:00Z';
+    const [item] = memDb.comando_itens.filter(i => i.comando_id === usada);
+    const um = cashbackDo(await estornar(usada, { tipo: 'parcial', itens: [{ comandoItemId: item.id, quantidade: 1, devolveEstoque: false }] }));
+    const dois = cashbackDo(await estornar(usada));
+    assert.equal(um[2] + dois[2], 300, `desconta só o que foi gasto (${vence ? 'vencido' : 'no prazo'}): ${JSON.stringify([um, dois])}`);
+    assert.equal(um[0] + dois[0], vence ? 0 : 900);
+    assert.equal((await conta(id)).credito, 4700);
+  }
+}));
+
+test('a tela do estorno diz quanto do cashback gasto foi descontado e quanto ficou sem cobrir', () => {
+  const fonte = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../js/ui/estorno.js'), 'utf8').match(/function textoDoEstorno\(r\) \{[\s\S]*?\n\}/)[0];
+  const texto = new Function('centsToBRL', `${fonte}; return textoDoEstorno;`)(String);
+  const com = (cashbackJaUsadoCentavos, cashbackDescontadoCentavos) => texto({ carteira: { dinheiroDevolvidoCentavos: 6000, cashbackJaUsadoCentavos, cashbackDescontadoCentavos } });
+  assert.match(com(600, 250), /250 de cashback já usado foi descontado.*Atenção: 350 de cashback/);
+  assert.doesNotMatch(com(600, 600), /Atenção/);
+  assert.match(com(600, undefined), /Atenção: 600/, 'API anterior: segue avisando');
+  assert.doesNotMatch(com(0, 0), /cashback/);
 });
 
 test('comanda antiga com carteira lançada à parte não estorna em dinheiro', async () => {

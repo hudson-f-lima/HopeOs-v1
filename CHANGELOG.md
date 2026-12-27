@@ -1,5 +1,11 @@
 # Changelog
 
+## Estorno: cashback que o cliente já gastou
+
+- Ao estornar uma comanda que gerou cashback, a parte que o cliente já gastou sai do crédito que ele ainda tiver: primeiro cashback a vencer, depois crédito livre.
+- Nunca vira fiado e não mexe na gaveta. Sem crédito suficiente, a tela avisa quanto ficou sem cobrir.
+- Sem migration.
+
 ## Fiado, troco e estorno: o que faltava
 
 - O estorno de fiado funciona também quando o cliente tem vários fiados e pagou uma parte: abate primeiro o que ele ainda deve e só o que passar disso volta como crédito.
