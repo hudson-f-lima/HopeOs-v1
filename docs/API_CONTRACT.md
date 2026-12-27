@@ -202,7 +202,7 @@ Na remarcação pela equipe, `novaDuracaoMin` (opcional, inteiro de 10 a 480; fo
   - Resposta: 201 (novo) ou 200 (repetição idempotente) com `{estornoId, tipo, data, itensCentavos, comissaoCentavos, receitaEmpresaCentavos, gorjeta*, reembolsoCentavos, reembolsos, statusComanda}`.
   - 403 `INSUFFICIENT_ROLE` | `USER_PRINCIPAL_REQUIRED` | `ESTORNO_FORBIDDEN`.
   - 404 `COMANDA_NOT_FOUND`.
-  - Com carteira (D-146), a resposta traz `carteira{dinheiroDevolvidoCentavos, creditoDevolvidoCentavos, fiadoCanceladoCentavos, fiadoPagoViraCreditoCentavos, cashbackCanceladoCentavos, cashbackJaUsadoCentavos}` (o último é `null` na repetição).
+  - Com carteira (D-146), a resposta traz `carteira{dinheiroDevolvidoCentavos, creditoDevolvidoCentavos, fiadoCanceladoCentavos, fiadoPagoViraCreditoCentavos, cashbackCanceladoCentavos, cashbackJaUsadoCentavos, cashbackDescontadoCentavos}` (`cashbackJaUsadoCentavos` é `null` na repetição; o descontado saiu do crédito restante, D-148).
   - 409 `ESTORNO_EXCEDE` | `ESTORNO_JA_TOTAL` | `IDEMPOTENCY_MISMATCH` | `ESTORNO_FIADO_INDETERMINADO` | `ESTORNO_CARTEIRA_SEPARADA` | `ESTORNO_CARTEIRA_DIVERGENTE`.
   - 422 `IDEMPOTENCY_KEY_REQUIRED` | `ESTORNO_PAYLOAD_INVALIDO` | `ESTORNO_PRAZO_EXPIRADO` (> 30 dias) | `ESTORNO_DATA_INVALIDA` | `ESTORNO_ITEM_INVALIDO` | `ESTORNO_ITENS_OBRIGATORIOS` | `ESTORNO_FORMA_OBRIGATORIA` | `ESTORNO_REEMBOLSO_DIVERGENTE` | `FORBIDDEN_FIELD`.
 - `GET /api/comandas/:id/estornos` e `GET /api/comandas?data=` (lista do dia com saldo estornável): RBAC `comanda:historico`.

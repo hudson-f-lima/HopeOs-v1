@@ -7,7 +7,7 @@ const { FORMA_CREDITO, FORMA_FIADO, ehFormaCarteira, partesDaCarteira } = requir
 const { saldoDaComanda, linhasDoEstorno } = require('../engines/EstornoEngine');
 
 const MOTIVO = 'Estorno da comanda';
-const TX = Object.freeze({ resgate: 'estorno_resgate', fiado: 'estorno_fiado', fiadoPago: 'estorno_fiado_pago', cashback: 'estorno_cashback' });
+const TX = Object.freeze({ resgate: 'estorno_resgate', fiado: 'estorno_fiado', fiadoPago: 'estorno_fiado_pago', cashback: 'estorno_cashback', cashbackGasto: 'estorno_cashback_gasto' });
 const LIVRE = 'free_credit_non_expiring';
 const soma = (linhas, campo) => (linhas || []).reduce((s, l) => s + (Number(l[campo]) || 0), 0);
 const somaCents = linhas => linhas.reduce((s, l) => s + BigInt(l.amount_cents), 0n);
@@ -78,20 +78,59 @@ function dividirFiado({ linhas, dividaAtual, comandoId, valor }) {
   return { aberto, pago: valor - aberto };
 }
 
-// Cashback que a venda gerou: cancela o que ainda está no lote; o que já foi gasto não vira débito nem fiado
-// (D-142, item 2) e é só informado, porque ainda não existe a fila de conciliação.
-function apurarCashback({ linhasDaComanda, movimentosDoLote, ledger, pedido, valorItens, agora }) {
+// Cashback que a venda gerou: cancela o que ainda está na carteira. O que já foi gasto sai do crédito que o
+// cliente ainda tiver e nunca vira fiado (D-148); aqui só se apura quanto do gasto cabe neste estorno, sem repetir
+// o que um estorno parcial anterior já contou.
+// `familia` = o lote original e os lotes em que ele voltou quando a comanda que o gastou foi estornada: o que
+// voltou não é mais gasto, e o que venceu ou a gestão tirou por ajuste também não.
+function apurarCashback({ familias, linhasDaComanda, ledger, pedido, valorItens, agora }) {
   const base = soma(ledger.itens, 'valor_liquido_centavos');
   const antes = soma(ledger.estornoItens, 'valor_liquido_centavos');
-  return linhasDaComanda.filter(l => l.tx_type === 'off_peak_cashback' && BigInt(l.amount_cents) > 0n).map(lote => {
-    const valor = Number(lote.amount_cents);
-    const parcela = BigInt((pedido.tipo === 'total' ? valor : alvo(valor, antes + valorItens, base)) - alvo(valor, antes, base));
-    const movimentos = movimentosDoLote(lote.id);
-    const gasto = -somaCents(movimentos.filter(m => m.tx_type !== TX.cashback));
-    const vencido = new Date(lote.expires_at).getTime() <= agora.getTime();
-    const cancelar = vencido ? 0n : menor(naoNegativo(parcela), naoNegativo(BigInt(lote.amount_cents) + somaCents(movimentos)));
-    return { lote, cancelar, usado: menor(naoNegativo(parcela - cancelar), naoNegativo(gasto)) };
+  const tirado = m => [TX.cashback, 'manual_adjust'].includes(m.tx_type);
+  return familias.map(familia => {
+    const [{ lote: original }, ...voltas] = familia;
+    const movimentos = familia.flatMap(f => f.movimentos);
+    const valor = Number(original.amount_cents);
+    const alvoAntes = BigInt(alvo(valor, antes, base));
+    const parcela = BigInt(pedido.tipo === 'total' ? valor : alvo(valor, antes + valorItens, base)) - alvoAntes;
+    const gasto = -somaCents(movimentos.filter(m => !tirado(m))) - somaCents(voltas.map(v => v.lote));
+    const saiu = -somaCents(movimentos.filter(tirado));
+    // Teto: somando cancelamento, ajuste e desconto, nunca sai do cliente mais do que a comanda gerou.
+    const cobrado = -somaCents(linhasDaComanda.filter(l => l.tx_type === TX.cashbackGasto && String(l.idempotency_key).includes(`/${original.id}/`)));
+    const teto = naoNegativo(BigInt(original.amount_cents) - saiu - cobrado);
+    let falta = menor(naoNegativo(parcela), teto);
+    const cancelar = [];
+    for (const { lote, movimentos: doLote } of familia) {
+      if (lote.expires_at && new Date(lote.expires_at).getTime() <= agora.getTime()) continue;
+      const v = menor(falta, naoNegativo(BigInt(lote.amount_cents) + somaCents(doLote)));
+      if (v > 0n) cancelar.push({ lote, valor: v });
+      falta -= v;
+    }
+    const cancelado = cancelar.reduce((t, c) => t + c.valor, 0n);
+    const contado = alvoAcumulado => menor(naoNegativo(alvoAcumulado), naoNegativo(gasto));
+    const usado = contado(alvoAntes + parcela - saiu - cancelado) - contado(alvoAntes - saiu);
+    return { lote: original, cancelar, usado: menor(usado, teto - cancelado) };
   });
+}
+
+// Segue cada lote de cashback da venda pelos estornos que o devolveram (chave estorno-resgate/<estorno>/<débito>).
+async function familiasDoCashback(tx, empresaId, clienteId, lotes) {
+  if (!lotes.length) return [];
+  const devolvidos = await repo.listWalletReturnsByClient(tx, empresaId, clienteId);
+  const familias = lotes.map(() => []);
+  let nivel = lotes.map((lote, i) => ({ lote, i }));
+  while (nivel.length) {
+    const movimentos = await repo.listWalletEntriesByLots(tx, empresaId, nivel.map(n => n.lote.id));
+    const proximo = [];
+    for (const { lote, i } of nivel) {
+      const doLote = movimentos.filter(m => m.reference_ledger_id === lote.id);
+      familias[i].push({ lote, movimentos: doLote });
+      const debitos = new Set(doLote.map(m => m.id));
+      for (const volta of devolvidos) if (debitos.has(String(volta.idempotency_key).split('/').at(-1))) proximo.push({ lote: volta, i });
+    }
+    nivel = proximo;
+  }
+  return familias;
 }
 
 async function apurar({ tx, empresaId, comandoId, plano, pedido, ledger, agora }) {
@@ -110,9 +149,8 @@ async function apurar({ tx, empresaId, comandoId, plano, pedido, ledger, agora }
     divida = dividirFiado({ linhas: await repo.listDebtEntriesByClient(tx, empresaId, clienteId), comandoId,
       dividaAtual: BigInt(cliente?.debt_balance_cents ?? 0), valor: BigInt(plano.fiado) });
   }
-  const lotes = daVenda('off_peak_cashback').map(l => l.id);
-  const movimentos = lotes.length ? await repo.listWalletEntriesByLots(tx, empresaId, lotes) : [];
-  const cashback = apurarCashback({ linhasDaComanda, movimentosDoLote: id => movimentos.filter(m => m.reference_ledger_id === id), ledger, pedido, valorItens: plano.valorItens, agora });
+  const familias = await familiasDoCashback(tx, empresaId, clienteId, daVenda('off_peak_cashback').filter(l => BigInt(l.amount_cents) > 0n));
+  const cashback = apurarCashback({ familias, linhasDaComanda, ledger, pedido, valorItens: plano.valorItens, agora });
   return { clienteId, linhasDaComanda, devolvido, divida, cashback };
 }
 
@@ -163,11 +201,10 @@ async function lancarEstornoCarteira({ tx, onda05, scope, comandoId, pedido, pla
     cliente_id: clienteId, order_id: comandoId, expires_at: null, created_by_user_id: actorId, reason: MOTIVO, ...record } }], { tx });
 
   let cancelado = 0n;
-  for (const { lote, cancelar } of cashback) {
-    if (cancelar <= 0n) continue;
-    await onda05.ledger.spendWallet(unidade(lote), { cliente_id: clienteId, amount_cents: cancelar.toString(), order_id: comandoId, tx_type: TX.cashback,
+  for (const { lote, valor } of cashback.flatMap(c => c.cancelar)) {
+    await onda05.ledger.spendWallet(unidade(lote), { cliente_id: clienteId, amount_cents: valor.toString(), order_id: comandoId, tx_type: TX.cashback,
       idempotency_key: `estorno-cashback/${estornoId}/${lote.id}`, created_by_user_id: actorId, reason: MOTIVO, reference_ledger_id: lote.id }, { tx });
-    cancelado += cancelar;
+    cancelado += valor;
   }
 
   // Crédito usado: volta para o mesmo tipo e validade do lote de onde saiu; se já venceu, volta como crédito livre.
@@ -190,8 +227,21 @@ async function lancarEstornoCarteira({ tx, onda05, scope, comandoId, pedido, pla
   if (divida.aberto > 0n) await lancar(doFiado, { tx_type: TX.fiado, bucket_type: 'debt_ledger', amount_cents: divida.aberto.toString(), idempotency_key: `estorno-fiado/${estornoId}` });
   if (divida.pago > 0n) await lancar(doFiado, { tx_type: TX.fiadoPago, bucket_type: LIVRE, amount_cents: divida.pago.toString(), idempotency_key: `estorno-fiado-pago/${estornoId}` });
 
-  const carteira = BigInt(cliente.wallet_balance_cents ?? 0) + BigInt(plano.credito) + divida.pago - cancelado;
-  if (plano.credito || plano.fiado || cancelado > 0n) {
+  // Cashback já gasto: por último, para alcançar também o crédito que este estorno devolveu. Sai primeiro o que
+  // vence, depois o crédito livre, só até o que existir na unidade do lote.
+  let descontado = 0n;
+  for (const { lote, usado } of cashback) {
+    if (usado <= 0n) continue;
+    const credito = (await tx.ledger.availableCredits(unidade(lote), clienteId, agora)).reduce((s, c) => s + BigInt(c.available), 0n);
+    const valor = menor(usado, naoNegativo(credito));
+    if (valor <= 0n) continue;
+    await onda05.ledger.spendWallet(unidade(lote), { cliente_id: clienteId, amount_cents: valor.toString(), order_id: comandoId, tx_type: TX.cashbackGasto,
+      idempotency_key: `estorno-cashback-gasto/${estornoId}/${lote.id}`, created_by_user_id: actorId, reason: MOTIVO }, { tx });
+    descontado += valor;
+  }
+
+  const carteira = BigInt(cliente.wallet_balance_cents ?? 0) + BigInt(plano.credito) + divida.pago - cancelado - descontado;
+  if (plano.credito || plano.fiado || cancelado > 0n || descontado > 0n) {
     await repo.updateClientWalletState(tx, empresaId, clienteId, {
       wallet_balance_cents: naoNegativo(carteira).toString(),
       debt_balance_cents: naoNegativo(BigInt(cliente.debt_balance_cents ?? 0) - divida.aberto).toString()
@@ -203,11 +253,11 @@ async function lancarEstornoCarteira({ tx, onda05, scope, comandoId, pedido, pla
       empresa_id: empresaId, unidade_id: scope.unidade_id, event_type: 'carteira.estorno_comanda_lancado', aggregate_type: 'comandos', aggregate_id: comandoId,
       payload_json: { comando_id: comandoId, estorno_id: estornoId, cliente_id: clienteId, credito_devolvido_cents: String(plano.credito),
         fiado_cancelado_cents: divida.aberto.toString(), fiado_pago_credito_cents: divida.pago.toString(),
-        cashback_cancelado_cents: cancelado.toString(), cashback_ja_usado_cents: jaUsado.toString() },
+        cashback_cancelado_cents: cancelado.toString(), cashback_ja_usado_cents: jaUsado.toString(), cashback_descontado_cents: descontado.toString() },
       idempotency_key: `carteira-estorno-comanda/${estornoId}`
     });
   }
-  return { fiadoPago: Number(divida.pago), cashbackCancelado: Number(cancelado), cashbackJaUsado: Number(jaUsado) };
+  return { fiadoPago: Number(divida.pago), cashbackCancelado: Number(cancelado), cashbackJaUsado: Number(jaUsado), cashbackDescontado: Number(descontado) };
 }
 
 // O que o estorno fez, para a tela. Na repetição, o que saiu da carteira vem dos lançamentos gravados.
@@ -217,16 +267,18 @@ async function resumoDoEstorno({ tx, empresaId, comandoId, estorno, lancado }) {
   if (!l && estorno.idempotent && tx) {
     const linhas = await repo.listWalletEntriesByOrder(tx, empresaId, comandoId);
     const doEstorno = (tipo, prefixo) => Number(somaCents(linhas.filter(x => x.tx_type === tipo && String(x.idempotency_key).includes(`${prefixo}/${estorno.estornoId}`))));
-    l = { fiadoPago: doEstorno(TX.fiadoPago, 'estorno-fiado-pago'), cashbackCancelado: -doEstorno(TX.cashback, 'estorno-cashback'), cashbackJaUsado: null };
+    l = { fiadoPago: doEstorno(TX.fiadoPago, 'estorno-fiado-pago'), cashbackCancelado: -doEstorno(TX.cashback, 'estorno-cashback'),
+      cashbackJaUsado: null, cashbackDescontado: -doEstorno(TX.cashbackGasto, 'estorno-cashback-gasto') };
   }
-  l ??= { fiadoPago: 0, cashbackCancelado: 0, cashbackJaUsado: 0 };
+  l ??= { fiadoPago: 0, cashbackCancelado: 0, cashbackJaUsado: 0, cashbackDescontado: 0 };
   return {
     dinheiroDevolvidoCentavos: Number(estorno.reembolsoCentavos || 0) - partes.totalCentavos,
     creditoDevolvidoCentavos: partes.creditoUsadoCentavos,
     fiadoCanceladoCentavos: partes.fiadoCentavos - l.fiadoPago,
     fiadoPagoViraCreditoCentavos: l.fiadoPago,
     cashbackCanceladoCentavos: l.cashbackCancelado,
-    cashbackJaUsadoCentavos: l.cashbackJaUsado
+    cashbackJaUsadoCentavos: l.cashbackJaUsado,
+    cashbackDescontadoCentavos: l.cashbackDescontado
   };
 }
 

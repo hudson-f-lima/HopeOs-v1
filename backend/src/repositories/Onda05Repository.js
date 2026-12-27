@@ -208,6 +208,8 @@ async function linhasDaCarteira(tx, empresaId, filtro, onde, valores) {
 }
 const listWalletEntriesByOrder = (tx, empresaId, orderId) => linhasDaCarteira(tx, empresaId, l => l.order_id === orderId, 'order_id=$2', [orderId]);
 const listWalletEntriesByLots = (tx, empresaId, lotes) => linhasDaCarteira(tx, empresaId, l => lotes.includes(l.reference_ledger_id), 'reference_ledger_id = any($2::uuid[])', [lotes]);
+const listWalletReturnsByClient = (tx, empresaId, clienteId) => linhasDaCarteira(tx, empresaId,
+  l => l.cliente_id === clienteId && l.tx_type === 'estorno_resgate', "cliente_id=$2 and tx_type='estorno_resgate'", [clienteId]);
 const listDebtEntriesByClient = (tx, empresaId, clienteId) => linhasDaCarteira(tx, empresaId,
   l => l.cliente_id === clienteId && (l.bucket_type === 'debt_ledger' || l.tx_type === 'estorno_fiado_pago'),
   "cliente_id=$2 and (bucket_type='debt_ledger' or tx_type='estorno_fiado_pago')", [clienteId]);
@@ -1033,7 +1035,7 @@ module.exports = {
   updateOrderOnda05Fields,
   listWalletEntriesByOrder,
   listWalletEntriesByLots,
-  listDebtEntriesByClient,
+  listDebtEntriesByClient, listWalletReturnsByClient,
   lockEstorno,
   comandaTemEstorno,
   insertOrderTip,

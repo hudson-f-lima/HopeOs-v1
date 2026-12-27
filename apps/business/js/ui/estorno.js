@@ -105,7 +105,10 @@ function textoDoEstorno(r) {
   const credito = (c?.creditoDevolvidoCentavos || 0) + (c?.fiadoPagoViraCreditoCentavos || 0);
   if (credito) partes.push(`${centsToBRL(credito)} voltou como crédito do cliente.`);
   if (c?.fiadoCanceladoCentavos) partes.push(`${centsToBRL(c.fiadoCanceladoCentavos)} de fiado cancelado.`);
-  if (c?.cashbackJaUsadoCentavos) partes.push(`Atenção: ${centsToBRL(c.cashbackJaUsadoCentavos)} de cashback desta comanda já tinha sido usado.`);
+  const descontado = c?.cashbackDescontadoCentavos || 0;
+  if (descontado) partes.push(`${centsToBRL(descontado)} de cashback já usado foi descontado do crédito do cliente.`);
+  const semCredito = (c?.cashbackJaUsadoCentavos || 0) - descontado;
+  if (semCredito > 0) partes.push(`Atenção: ${centsToBRL(semCredito)} de cashback desta comanda já tinha sido usado e não havia crédito nesta unidade para descontar.`);
   return partes.join(' ');
 }
 
