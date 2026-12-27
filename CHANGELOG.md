@@ -1,5 +1,11 @@
 # Changelog
 
+## Estorno: cashback que o cliente já gastou
+
+- Ao estornar uma comanda que gerou cashback, a parte que o cliente já gastou sai do crédito que ele ainda tiver: primeiro cashback a vencer, depois crédito livre.
+- Nunca vira fiado e não mexe na gaveta. Sem crédito suficiente, a tela avisa quanto ficou sem cobrir.
+- Sem migration.
+
 ## Agenda confere se o profissional faz o serviço
 
 - Marcar, trocar o profissional ou o serviço e criar série seguem a mesma regra do fechamento: o servidor recusa serviço que o profissional não faz, e nada é gravado. Antes, o horário entrava e a comanda não fechava.

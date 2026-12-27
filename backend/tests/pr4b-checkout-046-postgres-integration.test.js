@@ -612,7 +612,7 @@ async function roteiroDaCarteira(f, store, linhas) {
     };
     const estornar = (id, extra = {}) => post(`/comandas/${id}/estorno`, { tipo: 'total', motivoCodigo: 'erro_lancamento', motivo: 'Estorno de teste', idempotencyKey: randomUUID(), ...extra });
     const oito = fn => Promise.all(Array.from({ length: 8 }, (_, i) => fn(i)));
-    const [disputa, limite, volta, misto] = f.clientes;
+    const [disputa, limite, volta, misto, gasto] = f.clientes;
 
     // Oito comandas disputam o mesmo crédito.
     await depositar(disputa, 1000);
@@ -643,12 +643,26 @@ async function roteiroDaCarteira(f, store, linhas) {
     const juntos = await Promise.all(abertas.flatMap(r => [estornar(r.data.saved.comandoId), fechar(misto, { pago: 1000, carteira: { trocoCentavos: 100, trocoFormaCode: 'pix' } })]));
     assert.deepEqual(contar(juntos), { 201: 8 }, juntos.map(r => r.raw).join('\n'));
     saida.misto = await estado(misto);
+
+    // Cashback já gasto (D-148): oito pedidos do mesmo estorno descontam uma vez do crédito que restou.
+    await store.transaction(tx => require('../src/repositories/Onda05Repository').savePricingRule(tx, { empresa_id: f.empresa, unidade_id: f.u1 },
+      { eligible_scope: 'off_peak_service', cashback_type: 'fixed', cashback_value_cents_or_bps: 100, min_margin_floor_bps: 0 }));
+    const gerou = (await fechar(gasto, { pago: 1000 })).data.saved.comandoId;
+    const cb = await post('/contas/checkout/ecossistema', { comandoId: gerou, clienteId: gasto, idempotencyKey: randomUUID() });
+    assert.equal(cb.data?.cashback?.cashback_cents, '100', cb.raw);
+    assert.equal((await fechar(gasto, { pago: 900, carteira: { resgateCentavos: 100 } })).status, 201);
+    await depositar(gasto, 1000);
+    const chaveGasto = randomUUID();
+    const descontos = await oito(() => estornar(gerou, { idempotencyKey: chaveGasto }));
+    assert.deepEqual(descontos.map(r => r.status).sort(), [200, 200, 200, 200, 200, 200, 200, 201], descontos.map(r => r.raw).join('\n'));
+    assert.deepEqual([...new Set(descontos.map(r => r.data.carteira.cashbackDescontadoCentavos))], [100]);
+    saida.gasto = await estado(gasto);
   });
   return saida;
 }
 
 const cenarioDaCarteira = () => ({ empresa: randomUUID(), u1: randomUUID(), u2: randomUUID(), ator: randomUUID(), membership: randomUUID(),
-  servico: randomUUID(), prof: randomUUID(), clientes: Array.from({ length: 4 }, () => randomUUID()) });
+  servico: randomUUID(), prof: randomUUID(), clientes: Array.from({ length: 5 }, () => randomUUID()) });
 
 test('D-146 PG17 × memória: carteira no fechamento e no estorno, com oito pedidos ao mesmo tempo', async () => {
   restaurarPrototipoReal();
@@ -695,9 +709,10 @@ test('D-146 PG17 × memória: carteira no fechamento e no estorno, com oito pedi
   assert.deepEqual(noBanco.fiado, [{ 201: 2, '422 CREDIT_LIMIT_EXCEEDED': 6 },
     { credito: 0, divida: 2000, comandas: 2, ledger: -2000, vendido: 2000, pagamentos: 2000, estornos: 0 }]);
   assert.deepEqual(noBanco.estorno[1], { dinheiroDevolvidoCentavos: 300, creditoDevolvidoCentavos: 400, fiadoCanceladoCentavos: 300,
-    fiadoPagoViraCreditoCentavos: 0, cashbackCanceladoCentavos: 0 });
+    fiadoPagoViraCreditoCentavos: 0, cashbackCanceladoCentavos: 0, cashbackDescontadoCentavos: 0 });
   assert.deepEqual([noBanco.estorno[2].credito, noBanco.estorno[2].divida, noBanco.estorno[2].estornos], [400, 0, 1]);
   assert.deepEqual([noBanco.misto.credito, noBanco.misto.divida, noBanco.misto.comandas, noBanco.misto.estornos], [5400, 0, 8, 4]);
+  assert.deepEqual([noBanco.gasto.credito, noBanco.gasto.divida, noBanco.gasto.ledger, noBanco.gasto.estornos], [900, 0, 900, 1]);
   assert.deepEqual(emMemoria, noBanco);
 });
 

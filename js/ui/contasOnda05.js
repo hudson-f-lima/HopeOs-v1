@@ -81,7 +81,7 @@ const TIPO_LANCAMENTO = { topup: 'Crédito', debit: 'Uso do saldo', off_peak_cas
   overpayment_credit: 'Troco em crédito', checkout_fiado: 'Fiado', manual_adjust: 'Ajuste',
   manual_credit_deposit: 'Crédito avulso', debt_settled_manual: 'Quitação de fiado',
   estorno_resgate: 'Crédito devolvido', estorno_fiado: 'Fiado cancelado', estorno_fiado_pago: 'Fiado pago virou crédito',
-  estorno_cashback: 'Cashback cancelado' };
+  estorno_cashback: 'Cashback cancelado', estorno_cashback_gasto: 'Cashback usado, descontado' };
 const BALDE_LANCAMENTO = { cashback_expiring: 'com validade', free_credit_non_expiring: 'sem validade' };
 
 // Conta do cliente em modo leitura (Ficha do Cliente): 3 saldos, lotes a expirar e extrato. Sem ação.
