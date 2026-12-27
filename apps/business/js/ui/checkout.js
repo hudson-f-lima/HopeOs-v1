@@ -1,6 +1,6 @@
 import { unmaskToCents } from '../components/number-mask.js';
 import { api, getSession, onAuthContextChanged, getInsightsRebooking, getInsightsAttach } from '../api.js';
-import { criarRegistroDeFechamentos, dadosDoFechamento } from '../checkout-pending.js';
+import { criarRegistroDeFechamentos, dadosDoFechamento, transacionar } from '../checkout-pending.js';
 import { criarRegistroDeRascunhos, novoRascunho } from '../checkout-rascunho.js';
 import { sessionIdentity } from '../auth-storage.js';
 import { state, stateBus, sessionPode, podeFecharAtendimento, findAgendaItemById } from '../state.js';
@@ -103,7 +103,7 @@ let agendamentosGrupoDisponiveis = [];
 let rascunhoInicial = null;
 let editingItemIdx = null;
 // Comanda em andamento guardada no aparelho. Só grava depois de tentar recuperar a anterior.
-const rascunhos = criarRegistroDeRascunhos();
+const rascunhos = criarRegistroDeRascunhos(transacionar);
 let comandaGuardada = novoRascunho();
 let recuperacaoPedida = false;
 let guardarAtivo = false;
@@ -838,9 +838,14 @@ export async function simular() {
       mostrarPendencia(pendente);
       return;
     }
+    if (envioDaTela()?.comanda.rev) rascunhoDaPendencia = null; // idem: a trava do envio confere o registro
+    if (envioDaTela()) {
+      // Enviada sem nunca ter sido guardada, e a pendência sumiu em outra janela: antes de montar um pedido
+      // novo, o servidor precisa dizer o que aconteceu com o primeiro.
+      mostrarPendencia(envioDaTela().payload);
+      return;
+    }
     esconderPendencia();
-    // Resolvida em outra janela: a próxima gravação descobre se esta comanda foi fechada lá.
-    if (rascunhoDaPendencia?.comanda.rev) rascunhoDaPendencia = null;
     validarSelecoesDigitadas();
     if (escolhaPendente()) throw new Error(MSG_ESCOLHA_PENDENTE);
     const clienteId = state.fuzzyCliente.getValue();
@@ -1018,46 +1023,40 @@ async function enviarFechamento(retomando) {
   btn.textContent = 'Fechando…';
   let tentativa;
   let payload;
-  let marcada = false;
   const comandaDaTela = comandaGuardada;
   try {
-    if (!retomando) {
-      // Duas janelas com a mesma comanda guardada: só a primeira envia.
-      await filaDoRascunho;
-      const trava = await rascunhos.marcar(sessao, comandaDaTela, candidato.idempotencyKey);
-      marcada = trava.ok;
-      if (!mesmoContexto(sessao, identidade)) return;
-      if (!trava.ok) {
-        falhaAvisada = false;
-        mostrarSalvamento(trava.motivo);
-        return;
+    if (!retomando) await filaDoRascunho; // a trava abaixo compara com a última versão guardada
+    tentativa = await fechamentos.iniciar(sessao, candidato, retomando, comandaDaTela);
+    if (!mesmoContexto(sessao, identidade)) return;
+    if (!tentativa.iniciou && tentativa.motivo) {
+      // Outra janela já enviou, fechou ou mudou esta mesma comanda.
+      falhaAvisada = false;
+      mostrarSalvamento(tentativa.motivo);
+      return;
+    }
+    if (!tentativa.iniciou && retomando && !tentativa.payload && envioDaTela()?.chave === candidato.idempotencyKey) {
+      if (comandaDaTela.rev) rascunhoDaPendencia = null; // o registro no aparelho diz se ela ainda pode ser enviada
+      else {
+        // Nunca foi guardada, então só esta janela a tem, mas outra resolveu a pendência. O mesmo pedido, com a
+        // mesma chave, faz o servidor dizer: se já fechou, devolve a comanda existente; se não, fecha agora.
+        tentativa = await fechamentos.iniciar(sessao, candidato);
+        if (!mesmoContexto(sessao, identidade)) return;
       }
     }
-    tentativa = await fechamentos.iniciar(sessao, candidato, retomando);
-    if (!mesmoContexto(sessao, identidade)) return;
     if (!tentativa.iniciou) {
       if (tentativa.payload) mostrarPendencia(tentativa.payload);
       else esconderPendencia();
       if (retomando) showBanner('A pendência mudou neste aparelho. Confira o caixa antes de seguir.', 'error');
       return;
     }
-    if (!retomando && comandaDaTela.rev && !await rascunhos.marcada(sessao, candidato.idempotencyKey)) {
-      await tentativa.recusar(); // nada foi enviado
-      falhaAvisada = false;
-      mostrarSalvamento('mudou');
-      return;
-    }
-    if (!mesmoContexto(sessao, identidade)) return;
     payload = tentativa.payload;
-    if (!retomando) rascunhoDaPendencia = { chave: payload.idempotencyKey, versao: versaoAoEnviar, comanda: comandaDaTela };
+    if (!retomando) rascunhoDaPendencia = { chave: payload.idempotencyKey, versao: versaoAoEnviar, comanda: comandaDaTela, payload };
 
     const resultado = await api('/checkout/close', { method: 'POST', body: payload, retryOnAuth: false });
     const s = resultado?.saved;
     if (!s?.comandoId) throw new Error('O servidor não confirmou qual comanda foi fechada.');
     let limpo = true;
-    // O rascunho sai sempre antes da pendência. Se o app cair ou o aparelho falhar no meio, sobra a pendência,
-    // que repete o mesmo envio sem duplicar; e marca sem pendência passa a provar que nada foi fechado.
-    try { await rascunhos.concluir(sessao, payload.idempotencyKey); await fechamentos.confirmar(sessao, payload); }
+    try { await fechamentos.confirmar(sessao, payload); }
     catch (_) { limpo = false; }
     if (!mesmoContexto(sessao, identidade)) return;
     const { clienteId } = payload;
@@ -1086,12 +1085,13 @@ async function enviarFechamento(retomando) {
     }
 
     esconderPendencia();
-    const podeLimpar = pertenceAoRascunho();
-    // Só a comanda enviada encerra. Outra que já esteja na tela continua com o próprio registro.
-    if (rascunhoDaPendencia?.chave === payload.idempotencyKey && rascunhoDaPendencia.comanda === comandaGuardada) encerrarComandaGuardada();
+    // A comanda enviada sai da tela mesmo que tenha sido mexida depois do envio: deixá-la ali cobraria de novo
+    // o que já foi cobrado. Outra comanda que já esteja na tela continua.
+    const daTela = envioDaTela()?.chave === payload.idempotencyKey;
+    const mudouDepois = daTela && !pertenceAoRascunho();
     rascunhoDaPendencia = null;
-    const trocouRascunho = !podeLimpar && temDadosDoRascunho();
-    if (podeLimpar) limparRascunho();
+    if (daTela) limparRascunho();
+    const trocouRascunho = !daTela && temDadosDoRascunho();
     if (!trocouRascunho) {
       const pendente = resultado.vinculoAgenda?.aplicado === false && payload.agendamentoId;
       mostrarResultado(s, pendente ? { comandoId: s.comandoId, payload, sessao, identidade } : null);
@@ -1108,7 +1108,8 @@ async function enviarFechamento(retomando) {
     } else if (ecoAlert) {
       showBanner('Comanda fechada, mas houve alerta no ajuste de conta/cashback: ' + ecoAlert, 'error');
     } else {
-      showBanner(trocouRascunho ? 'Comanda anterior fechada com sucesso. Confira se os itens da tela já foram cobrados nela.' : 'Comanda fechada com sucesso.', 'ok');
+      if (mudouDepois) showBanner('Comanda fechada como foi enviada. O que você mudou depois do envio não entrou.', 'error');
+      else showBanner(trocouRascunho ? 'Comanda anterior fechada com sucesso.' : 'Comanda fechada com sucesso.', 'ok');
     }
 
     stateBus.dispatchEvent(new CustomEvent('checkout:closed', { detail: { comandoId: s.comandoId } }));
@@ -1126,8 +1127,6 @@ async function enviarFechamento(retomando) {
     if (!mesmoContexto(sessao, identidade)) return;
     if (recusada) {
       esconderPendencia();
-      try { await rascunhos.desmarcar(sessao, payload.idempotencyKey); } catch (_) { /* ao reabrir, a marca sem pendência devolve a comanda */ }
-      if (!mesmoContexto(sessao, identidade)) return;
       if (pertenceAoRascunho()) {
         invalidatePreview();
         const msg = desvincularSeAgendaInvalida(err);
@@ -1141,8 +1140,6 @@ async function enviarFechamento(retomando) {
     if (payload) mostrarPendencia(payload);
     showBanner(payload ? err.message + ' Confira o caixa ou retome o mesmo fechamento.' : err.message, 'error');
   } finally {
-    // Marcada sem nenhum envio registrado: a comanda continua editável.
-    if (marcada && !tentativa?.iniciou) await rascunhos.desmarcar(sessao, candidato.idempotencyKey).catch(() => {});
     fechamentoEmCurso = false;
     if (mesmoContexto(sessao, identidade)) {
       simularBtn.disabled = false;
@@ -1347,17 +1344,9 @@ function dadosDoRascunho() {
   };
 }
 
-// Marca sem pendência: o app caiu antes do envio, ou o servidor recusou. Um envio aceito apaga o rascunho primeiro.
-// A pendência é relida depois de soltar, porque outra janela pode estar registrando o envio agora.
-async function soltarMarca(sessao) {
-  const guardado = await rascunhos.ler(sessao);
-  if (!guardado?.chave) return true;
-  const pendente = async () => (await fechamentos.ler(sessao))?.idempotencyKey === guardado.chave;
-  if (await pendente()) return false;
-  await rascunhos.desmarcar(sessao, guardado.chave);
-  if (!await pendente()) return true;
-  await rascunhos.marcar(sessao, guardado, guardado.chave);
-  return false;
+// Envio ainda sem desfecho da comanda que está na tela agora.
+function envioDaTela() {
+  return rascunhoDaPendencia?.comanda === comandaGuardada ? rascunhoDaPendencia : null;
 }
 
 // A próxima comanda da tela é outra: não herda o registro (nem o conflito) da que saiu.
@@ -1390,7 +1379,7 @@ function gravarRascunho() {
   if (texto === textoGuardado) return;
   if (fechamentoEmCurso) { mostrarSalvamento('enviando'); return; } // grava quando o envio terminar
   // Envio sem resposta desta mesma comanda: guardá-la solta permitiria cobrar de novo ao reabrir.
-  if (rascunhoDaPendencia?.comanda === comandaGuardada) { mostrarSalvamento('pendente'); return; }
+  if (envioDaTela()) { mostrarSalvamento('pendente'); return; }
   if (!dados) { encerrarComandaGuardada(); return; }
   textoGuardado = texto;
   const comanda = comandaGuardada;
@@ -1398,10 +1387,7 @@ function gravarRascunho() {
   filaDoRascunho = filaDoRascunho.then(async () => {
     if (texto !== textoGuardado) return; // uma mudança mais nova já está na fila
     let r;
-    try {
-      r = await rascunhos.salvar(sessao, comanda, dados);
-      if (r.motivo === 'pendente' && await soltarMarca(sessao)) r = await rascunhos.salvar(sessao, comanda, dados);
-    }
+    try { r = await rascunhos.salvar(sessao, comanda, dados); }
     catch (_) { r = { ok: false, motivo: 'falhou' }; }
     if (r.ok) comanda.rev = r.rev;
     if (texto !== textoGuardado) return;
@@ -1411,9 +1397,8 @@ function gravarRascunho() {
 }
 
 // Preço, plano e vínculo não voltam prontos: a tela mostra o catálogo de agora e o Simular é obrigatório.
-function restaurarRascunho({ id, rev, em, dados, chave }) {
+function restaurarRascunho({ id, rev, em, dados }) {
   const mudancas = [];
-  if (chave) mudancas.push('o último envio não foi concluído; veja no Histórico antes de fechar');
   // Campo que não aceita mais o valor guardado fica vazio, e a tela diz qual foi.
   const repor = (campo, valor, rotulo) => {
     campo.setValue(valor || null);
@@ -1485,21 +1470,30 @@ async function recuperarRascunho() {
   const continua = () => mesmoContexto(sessao, identidade);
   if (!continua()) return;
   try {
-    const guardado = await rascunhos.ler(sessao);
+    let guardado = await rascunhos.ler(sessao);
+    if (guardado?.chave) {
+      const pendente = await fechamentos.ler(sessao);
+      if (!continua()) return;
+      if (pendente?.idempotencyKey === guardado.chave) {
+        mostrarPendencia(pendente);
+        showBanner('Há um fechamento pendente. Abra Comandas para conferir e retomar.', 'error');
+        return;
+      }
+      guardado = await rascunhos.ler(sessao); // outra janela resolveu entre as duas leituras
+      if (guardado?.chave) {
+        // Marca e pendência andam juntas. Sobrar só a marca é uma janela da versão anterior, que confirmou sem
+        // conhecer o rascunho: a comanda pode estar no caixa e não volta como nova.
+        await rascunhos.apagar(sessao, guardado);
+        if (continua()) showBanner('A última comanda foi enviada para fechamento. Confira no Histórico antes de lançar de novo.', 'error');
+        return;
+      }
+    }
     if (!continua() || !guardado) return;
     if (guardado.expirado) {
       await rascunhos.apagar(sessao, guardado);
       if (continua()) showBanner('Uma comanda ficou mais de 24 horas sem mudanças e saiu deste aparelho.', 'error');
       return;
     }
-    if (guardado.chave && !await soltarMarca(sessao)) {
-      const pendente = await fechamentos.ler(sessao);
-      if (!continua() || !pendente) return;
-      mostrarPendencia(pendente);
-      showBanner('Há um fechamento pendente. Abra Comandas para conferir e retomar.', 'error');
-      return;
-    }
-    if (!continua()) return;
     if (!temDadosDoRascunho()) restaurarRascunho(guardado);
   } catch (_) {
     if (continua()) showBanner('Não foi possível ler a comanda guardada neste aparelho.', 'error');

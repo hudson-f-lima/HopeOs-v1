@@ -27,11 +27,16 @@ const comanda = {
 function armazenamentoEmMemoria() {
   const valores = new Map();
   let fila = Promise.resolve();
+  // Mesmo contrato de `transacionar`: uma chave, ou uma lista decidida numa transação só.
   const transacao = (chave, gravar, decidir) => {
     const acao = fila.then(() => {
-      const { retorno, registro } = decidir(valores.get(chave));
-      if (registro === null) valores.delete(chave);
-      else if (registro !== undefined) valores.set(chave, registro);
+      const varias = Array.isArray(chave);
+      const lidos = [].concat(chave).map(c => valores.get(c));
+      const { retorno, registro, registros = [registro] } = decidir(varias ? lidos : lidos[0]);
+      [].concat(chave).forEach((c, i) => {
+        if (registros[i] === null) valores.delete(c);
+        else if (registros[i] !== undefined) valores.set(c, registros[i]);
+      });
       return retorno;
     });
     fila = acao.catch(() => {});
@@ -114,7 +119,19 @@ function criaTela() {
   return document;
 }
 
-let montagem = 0;
+// Compila checkout.js uma vez por conjunto de dependências; cada tela é uma instância com estado próprio.
+const fabricas = new Map();
+function instanciarCheckout(fixture) {
+  const deps = Object.keys(fixture);
+  const id = deps.join();
+  if (!fabricas.has(id)) {
+    const exportadas = [...checkoutSource.matchAll(/^export (?:async )?function (\w+)/gm)].map(m => m[1]);
+    const corpo = checkoutSource.replace(/^import[\s\S]*?;\n/gm, '').replace(/^export /gm, '');
+    fabricas.set(id, new Function(...deps, `'use strict';\n${corpo}\nreturn {${exportadas.join()}};`));
+  }
+  return fabricas.get(id)(...deps.map(d => fixture[d]));
+}
+
 const previewDe = (payload, revisaoFinanceira = 'revisao-1') => ({
   revisaoFinanceira,
   totals: { totalRecebidoCentavos: payload.payments.reduce((soma, p) => soma + p.valorCentavos, 0) }
@@ -173,6 +190,7 @@ async function montarCheckout(contexto, storage, enviar, opcoes = {}) {
     showBanner: (...args) => avisos.push(args),
     criarRegistroDeFechamentos: () => criarRegistroDeFechamentos(storage),
     dadosDoFechamento,
+    transacionar: null,
     novoRascunho,
     // Sem `rascunhos`, cada tela tem o próprio armazenamento: os casos antigos medem só a pendência.
     criarRegistroDeRascunhos: () => criarRegistroDeRascunhos(opcoes.rascunhos || armazenamentoEmMemoria().transacao),
@@ -188,17 +206,9 @@ async function montarCheckout(contexto, storage, enviar, opcoes = {}) {
   Object.assign(fixture, opcoes.extras);
   fixture.preview = opcoes.preview;
   fixture.cobertura = opcoes.cobertura;
-  globalThis.__checkoutRecoveryFixture = fixture;
-  try {
-    // Troca apenas dependências de ambiente e transporte. A UI e o journal são módulos reais.
-    const source = checkoutSource.replace(/^import[\s\S]*?;\n/gm, '');
-    const deps = Object.keys(fixture).join(', ');
-    const script = `const {${deps}} = globalThis.__checkoutRecoveryFixture;\n${source}\n// montagem ${++montagem}`;
-    fixture.mod = await import('data:text/javascript;base64,' + Buffer.from(script).toString('base64'));
-    fixture.mod.initCheckout();
-  } finally {
-    delete globalThis.__checkoutRecoveryFixture;
-  }
+  // Troca apenas dependências de ambiente e transporte. A UI e o journal são módulos reais.
+  fixture.mod = instanciarCheckout(fixture);
+  fixture.mod.initCheckout();
   fixture.sair = () => {
     state.session = null;
     ativa = null;
@@ -731,7 +741,7 @@ async function abrirApp(storage, opcoes = {}, contexto = sessao, enviar = () => 
   await assentar();
   return fixture;
 }
-async function montarComanda(fixture) {
+async function montarComanda(fixture, espera = assentar) {
   fixture.state.fuzzyCliente.setValue('cliente-1');
   fixture.mod.onCheckoutFieldChanged('cliente');
   fixture.state.fuzzyServico.setValue('serv-1');
@@ -740,7 +750,7 @@ async function montarComanda(fixture) {
   fixture.state.fuzzyForma.setValue('pix');
   fixture.mod.onCheckoutFieldChanged('forma');
   fixture.mod.incrementTip();
-  await assentar();
+  await espera();
 }
 const resumoDaTela = f => [f.state.fuzzyCliente.getValue(), f.state.comandaItens.map(i => [i.tipo, i.servicoId, i.profissionalId]), f.state.fuzzyForma.getValue(), f.state.tip];
 const COMANDA = ['cliente-1', [['servico', 'serv-1', 'prof-1']], 'pix', 100];
@@ -830,24 +840,22 @@ test('recusa da retomada mantém a pendência; recusa do primeiro envio devolve 
   assert.deepEqual(resumoDaTela(await abrirApp(outro)), [...COMANDA.slice(0, 3), 200]);
 });
 
-test('queda entre marcar e registrar o envio: nada foi enviado, e a comanda volta com aviso', async () => {
+test('marca sem pendência (janela da versão anterior confirmou): a comanda não volta como nova', async () => {
   const storage = armazenamentoEmMemoria();
   await montarComanda(await abrirApp(storage));
   const [[chave, bruto]] = storage.valores;
-  storage.valores.set(chave, JSON.stringify({ ...JSON.parse(bruto), chave: 'nao-registrada' }));
+  storage.valores.set(chave, JSON.stringify({ ...JSON.parse(bruto), chave: 'enviada' }));
   const depois = await abrirApp(storage);
-  assert.deepEqual(resumoDaTela(depois), COMANDA);
-  assert.match(texto(depois, 'coRascunhoAviso'), /veja no Histórico/);
-  depois.mod.incrementTip();
-  await assentar();
-  assert.match(texto(depois, 'coRascunhoStatus'), /^Salvo/);
+  assert.deepEqual(resumoDaTela(depois), VAZIA);
+  assert.match(depois.avisos.at(-1)[0], /Confira no Histórico/);
+  assert.equal(storage.valores.size, 0);
 });
 
 test('fechamento aceito com o aparelho falhando ao apagar o rascunho: sobra a pendência, nunca a comanda solta', async () => {
   const storage = armazenamentoEmMemoria();
   let falhar = false;
   const f = await abrirApp({ transacao: (chave, gravar, decidir) => {
-    if (falhar && gravar && chave.startsWith('checkout-rascunho:')) throw new Error('disco');
+    if (falhar && gravar) throw new Error('disco');
     return storage.transacao(chave, gravar, decidir);
   } }, {}, sessao, () => { falhar = true; return { saved: { comandoId: 'c1' } }; });
   await montarComanda(f);
@@ -905,7 +913,7 @@ test('mudança durante o envio não aparece como salva, e o envio espera a grava
   let liberar = () => {};
   let trava = Promise.resolve();
   const f = await abrirApp({ transacao: async (chave, gravar, decidir) => {
-    if (gravar && chave.startsWith('checkout-rascunho:')) await trava;
+    if (gravar && !Array.isArray(chave)) await trava; // só a gravação do rascunho
     return storage.transacao(chave, gravar, decidir);
   } }, {}, sessao, () => new Promise(r => { responder = r; }));
   trava = new Promise(r => { liberar = r; });
@@ -923,7 +931,8 @@ test('mudança durante o envio não aparece como salva, e o envio espera a grava
   responder({ saved: { comandoId: 'c1' } });
   await envio;
   await assentar();
-  assert.match(texto(f, 'coRascunhoStatus'), /^Salvo/, 'o que mudou durante o envio é uma comanda nova, já guardada');
+  assert.deepEqual(resumoDaTela(f), VAZIA, 'a comanda enviada não fica na tela para ser cobrada de novo');
+  assert.match(f.avisos.at(-1)[0], /O que você mudou depois do envio não entrou/);
 });
 
 test('envio que nem começou devolve a edição e o salvamento', async () => {
@@ -1045,45 +1054,7 @@ test('vínculo com a agenda e pagamento dividido voltam, e a entrada intacta seg
   assert.equal(confirmacoes, 1, 'comanda editada pede confirmação antes de ser trocada');
 });
 
-// Chama `ao(chave, gravar)` depois de cada acesso, para intercalar outra janela no ponto exato.
-const comPausa = (storage, ao) => async (chave, gravar, decidir) => {
-  const retorno = await storage.transacao(chave, gravar, decidir);
-  await ao(chave, gravar);
-  return retorno;
-};
 const RASCUNHO = 'checkout-rascunho:prof-a:salao-a';
-
-test('janela aberta entre marcar e registrar o envio: a primeira não envia o que a outra já devolveu à edição', async () => {
-  const storage = armazenamentoEmMemoria();
-  let b = null;
-  const a = await abrirApp({ transacao: comPausa(storage, async () => {
-    if (b || !storage.valores.get(RASCUNHO)?.includes('"chave"')) return;
-    b = true;
-    b = await abrirApp(storage);
-  }) }, { pendencias: storage.transacao }, sessao, () => ({ saved: { comandoId: 'c1' } }));
-  await montarComanda(a);
-  await a.mod.simular();
-  await a.mod.fechar();
-  assert.deepEqual(resumoDaTela(b), COMANDA);
-  assert.equal(chamadasClose(a).length, 0);
-  assert.equal(storage.valores.has('checkout:prof-a:salao-a'), false, 'nenhuma pendência falsa');
-});
-
-test('pendência registrada enquanto a outra janela soltava a marca: a marca volta e a comanda não é liberada', async () => {
-  const storage = armazenamentoEmMemoria();
-  await montarComanda(await abrirApp(storage));
-  storage.valores.set(RASCUNHO, JSON.stringify({ ...JSON.parse(storage.valores.get(RASCUNHO)), chave: comanda.idempotencyKey }));
-  let leu = false;
-  const b = await abrirApp(storage, { pendencias: comPausa(storage, async () => {
-    if (leu) return;
-    leu = true;
-    const { criarRegistroDeFechamentos } = await import(journalUrl);
-    await criarRegistroDeFechamentos(storage.transacao).iniciar(sessao, comanda);
-  }) });
-  assert.deepEqual(resumoDaTela(b), VAZIA);
-  assert.equal(visivel(b, 'checkoutPendente'), true);
-  assert.equal(JSON.parse(storage.valores.get(RASCUNHO)).chave, comanda.idempotencyKey);
-});
 
 test('envio incerto de comanda que o aparelho não tinha guardado: ela não passa a ser guardada solta', async () => {
   const storage = armazenamentoEmMemoria();
@@ -1102,21 +1073,127 @@ test('envio incerto de comanda que o aparelho não tinha guardado: ela não pass
   assert.match(texto(f, 'coRascunhoStatus'), /fechamento pendente/);
 });
 
-test('recusa com falha ao soltar a marca: a próxima mudança solta e salva, sem reabrir o app', async () => {
+// ---- Prova de fechamento único em duas janelas ----
+// Telas reais, com cada acesso ao aparelho e cada ida e volta ao servidor parados num portão. O teste solta um
+// portão por vez e percorre TODAS as ordens possíveis entre as duas janelas: isso inclui a janela congelada
+// entre dois passos quaisquer. O servidor é idempotente por chave, como o real, e a comanda não tem agendamento
+// (com agendamento o banco já barra a segunda).
+const girar = () => new Promise(r => setImmediate(r));
+const parar = async () => { for (let i = 0; i < 4; i++) await girar(); };
+
+async function duasJanelas(ordem, vistos, { resposta, guardada, edita, quedaDeA = Infinity }) {
   const storage = armazenamentoEmMemoria();
-  let falhar = false;
-  const f = await abrirApp({ transacao: (chave, gravar, decidir) => {
-    if (falhar && gravar) throw new Error('disco');
-    return storage.transacao(chave, gravar, decidir);
-  } }, { pendencias: storage.transacao }, sessao, () => { falhar = true; throw estoqueInsuficiente(); });
-  await montarComanda(f);
-  await f.mod.simular();
-  await f.mod.fechar();
-  falhar = false;
-  f.mod.incrementTip();
-  await assentar();
-  assert.match(texto(f, 'coRascunhoStatus'), /^Salvo/);
-});
+  const gravadas = new Map(); // o caixa
+  let posts = 0;
+  let portoes = false;
+  let chaves = 0;
+  let comandas = 0;
+  const janelas = {};
+  const janela = nome => (janelas[nome] = { fila: [], fases: [], livre: true, viu: [], passos: 0 });
+  const portao = nome => (portoes && janelas[nome] ? new Promise(r => janelas[nome].fila.push(r)) : null);
+  const abrir = async (nome, vazia) => {
+    const anotar = x => { janelas[nome]?.viu.push(JSON.stringify(x ?? null)); return x; };
+    const transacao = async (...a) => { await portao(nome); return anotar(await storage.transacao(...a)); };
+    const semGuardar = async (chave, gravar, decidir) => {
+      if (gravar && !guardada && nome === 'A') throw new Error('QuotaExceeded');
+      return transacao(chave, gravar, decidir);
+    };
+    const f = await montarCheckout(sessao, transacao, async payload => {
+      await portao(nome);
+      const primeiro = ++posts === 1;
+      anotar(['post', primeiro, gravadas.has(payload.idempotencyKey)]);
+      if (!gravadas.has(payload.idempotencyKey)) {
+        if (primeiro && resposta === 'recusa') { await portao(nome); throw estoqueInsuficiente(); }
+        gravadas.set(payload.idempotencyKey, payload);
+      }
+      await portao(nome);
+      if (primeiro && resposta === 'perdida') throw new Error('Sem resposta do servidor.');
+      return { saved: { comandoId: 'c-' + payload.idempotencyKey } };
+    }, { vazia, rascunhos: semGuardar, extras: {
+      genIdempotencyKey: () => 'k' + (++chaves), novoRascunho: () => ({ id: 'comanda-' + (++comandas), rev: 0 })
+    } });
+    const abrirTela = () => f.stateBus.dispatchEvent(new Event('catalog:updated'));
+    const fechou = () => visivel(f, 'cardResultado');
+    // O que uma pessoa insistente faz: abre a comanda, simula, fecha, e retoma quando a tela pede.
+    const insistir = async () => {
+      if (fechou()) return;
+      f.stateBus.dispatchEvent(new Event('checkout:new'));
+      await f.mod.simular();
+      if (visivel(f, 'checkoutPendente')) await f.document.getElementById('btnRetomarFechamento').click();
+      else await f.mod.fechar();
+    };
+    return { f, abrirTela, insistir };
+  };
+
+  const a = await abrir('A', true);
+  a.abrirTela();
+  await parar();
+  await montarComanda(a.f, parar);
+  const b = await abrir('B', true);
+  if (!edita) { janela('B').fases = [b.abrirTela, b.insistir, b.insistir]; }
+  else { b.abrirTela(); await parar(); janela('B').fases = [() => b.f.mod.temRascunhoCheckout() && b.f.mod.incrementTip(), b.insistir, b.insistir]; }
+  janela('A').fases = [a.insistir, a.insistir];
+  portoes = true;
+
+  const escolhas = [];
+  let passosDeA = 0;
+  for (;;) {
+    await parar();
+    const prontas = Object.keys(janelas).sort().filter(n => (n !== 'A' || passosDeA < quedaDeA) &&
+      (janelas[n].fila.length || (janelas[n].livre && janelas[n].fases.length)));
+    if (!prontas.length) break;
+    if (escolhas.length >= ordem.length) {
+      // O que cada janela fez até aqui, o que ela leu, o aparelho e o caixa definem o futuro: estado repetido
+      // já teve todas as continuações percorridas.
+      const estado = JSON.stringify([[...storage.valores], [...gravadas.keys()], posts, Object.entries(janelas).map(([n, w]) => [n, w.viu, w.passos])]).replace(/em\\*":\d+|\d+-\d+-\d+-\d+/g, ''); // sem relógio nem id sorteado
+      if (vistos.has(estado)) return { repetido: true, escolhas };
+      vistos.add(estado);
+    }
+    const i = escolhas.length < ordem.length ? ordem[escolhas.length] : 0;
+    escolhas.push([i, prontas.length]);
+    const w = janelas[prontas[i]];
+    w.passos++;
+    if (prontas[i] === 'A') passosDeA++;
+    if (w.fila.length) w.fila.shift()();
+    else { w.livre = false; Promise.resolve(w.fases.shift()()).then(() => { w.livre = true; }); }
+  }
+  // Fim do dia: tudo o que sobrou no aparelho é reaberto e concluído por alguém.
+  portoes = false;
+  const c = await abrir('C', true);
+  c.abrirTela();
+  await parar();
+  await c.insistir();
+  await c.insistir();
+  return { fechadas: gravadas.size, escolhas };
+}
+
+// Próxima ordem na busca em profundidade; null quando todas foram vistas.
+function proximaOrdem(escolhas) {
+  for (let i = escolhas.length - 1; i >= 0; i--) {
+    if (escolhas[i][0] + 1 < escolhas[i][1]) return [...escolhas.slice(0, i).map(e => e[0]), escolhas[i][0] + 1];
+  }
+  return null;
+}
+
+for (const resposta of ['ok', 'perdida', 'recusa']) for (const guardada of [true, false]) for (const edita of [false, true]) {
+  if (!guardada && edita) continue; // sem registro no aparelho, a janela B não tem o que editar
+  const caso = `resposta ${resposta}, ${guardada ? 'guardada' : 'nunca guardada'}${edita ? ', B edita' : ''}`;
+  test('duas janelas, todas as ordens e quedas, um só fechamento: ' + caso, async () => {
+    let total = 0;
+    const vistos = new Set();
+    for (let ordem = []; ordem;) {
+      const { fechadas, escolhas, repetido } = await duasJanelas(ordem, vistos, { resposta, guardada, edita });
+      if (!repetido) { assert.equal(fechadas, 1, `ordem ${escolhas.map(e => e[0]).join('')}`); total++; }
+      ordem = proximaOrdem(escolhas);
+    }
+    for (let quedaDeA = 0; quedaDeA < 8; quedaDeA++) {
+      const { fechadas } = await duasJanelas([], new Set(), { resposta, guardada, edita, quedaDeA });
+      // Nunca guardada: se A cai antes de registrar o envio, não há o que recuperar, mas também não há cobrança.
+      assert.ok(guardada ? fechadas === 1 : fechadas <= 1, `queda de A após ${quedaDeA} passos: ${fechadas}`);
+    }
+    console.log(`${caso}: ${total} ordens completas, ${vistos.size} estados`);
+  });
+}
 
 test('plano recusado, quantidade, produto no campo, item da agenda e recebimento voltam; o que não volta é dito', async () => {
   const storage = armazenamentoEmMemoria();

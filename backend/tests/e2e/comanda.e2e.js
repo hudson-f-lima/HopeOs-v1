@@ -165,7 +165,19 @@ async function escolher(p, campo, texto) {
   await contexto.setOffline(false);
   await p2.click('#btnSimular'); await p2.waitForSelector('#cardPreview:not(.hidden)');
   await p2.locator('#tab-checkout').screenshot({ path: require('path').join(require('os').tmpdir(), 'hopeos-comanda.png') });
+  // Segunda janela com a mesma comanda, já simulada: só a primeira fecha.
+  const p3 = await contexto.newPage();
+  p3.on('pageerror', e => erros.push(e.message));
+  await p3.goto(BASE); await p3.waitForSelector('#appRoot:not(.hidden)');
+  await p3.waitForFunction(() => document.querySelectorAll('#coItensLista [data-item]').length === 2);
+  await p3.click('#navCheckout'); await p3.click('#btnNovaComanda');
+  await p3.click('#btnSimular'); await p3.waitForSelector('#cardPreview:not(.hidden)');
+  await p2.bringToFront();
   await p2.click('#btnFechar'); await p2.waitForSelector('#cardResultado:not(.hidden)');
+  await p3.bringToFront(); await p3.click('#btnFechar');
+  await p3.waitForFunction(() => /fechada ou descartada em outra janela/.test(document.getElementById('coRascunhoStatus').textContent));
+  confere('duas janelas: a segunda não fecha a mesma comanda', (await db('comandos')).length === 4 && !(await p3.isVisible('#cardResultado')));
+  await p3.close();
   await p2.reload(); await p2.waitForSelector('#appRoot:not(.hidden)');
   await p2.click('#navCheckout'); await p2.waitForTimeout(500);
   confere('comanda recuperada fecha uma vez e não volta', (await db('comandos')).length === 4 && (await p2.textContent('#btnNovaComanda')) === '+ Nova comanda');
