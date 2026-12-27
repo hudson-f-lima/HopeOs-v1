@@ -24,7 +24,7 @@
 // Texto vindo do servidor entra sempre por escapeHtml.
 import { api, StaleContextError } from '../api.js';
 import { state, stateBus, sessionPode } from '../state.js';
-import { centsToBRL, escapeHtml, waLink } from '../utils.js';
+import { centsToBRL, escapeHtml, hojeNoSalao, waLink } from '../utils.js';
 import { abrirFolha, renderFaces, definirResumoPrecisa } from './painelBento.js';
 import { executarAcaoCockpit } from './cockpit.js';
 
@@ -46,10 +46,10 @@ const MENSAGEM_WHATSAPP = quem => 'Oi ' + (quem || '') + '! Sentimos sua falta, 
 
 // Dados vindos dos outros módulos.
 let pendencias = null;   // itens da faixa de ações (null = ainda não veio)
-let cockpit;             // undefined = ainda não veio; null = falhou
-let oport;               // undefined = não pedido; { sessao, estado: 'carregando' | 'ok' | 'erro', dados?, erro? }
+let cockpit, cockpitDia; // undefined = ainda não veio; null = falhou. Dia = quando foi pedido
+let oport;               // undefined = não pedido; { sessao, dia, estado: 'carregando' | 'ok' | 'erro', dados?, erro? }
 let itensAtuais = [];    // o que está na tela, para o clique achar a ação
-
+let caixaDia;            // undefined = 1ª consulta em curso; null = sem resposta de um dia; senão, o dia respondido
 const plural = (n, um, varios) => n + ' ' + (n === 1 ? um : varios);
 const ehNumero = v => typeof v === 'number' && Number.isFinite(v);
 const lista = v => (Array.isArray(v) ? v : []);
@@ -104,7 +104,7 @@ function itemDoCockpit(a, ordem) {
   };
 }
 
-const oportunidadesProntas = () => !!oport && oport.estado === 'ok' && oport.sessao === state.session;
+const oportunidadesProntas = () => !!oport && oport.estado === 'ok' && oport.sessao === state.session && oport.dia === hojeNoSalao();
 
 function listaAtual() {
   const financeiro = sessionPode('painel:financeiro');
@@ -115,7 +115,7 @@ function listaAtual() {
   return unificar(itens);
 }
 
-const carregandoLista = () => pendencias === null && (!sessionPode('painel:financeiro') || cockpit === undefined);
+const carregandoLista = () => pendencias === null || faltaFonte(); // só conclui depois de ouvir todas as fontes
 
 function totalOportunidades() {
   if (!oportunidadesProntas()) return 0;
@@ -129,10 +129,11 @@ export function resumoPrecisa() {
   const urgentes = itens.filter(i => i.nivel === 'alta').length;
   const opo = totalOportunidades();
   const textoOpo = opo ? plural(opo, 'oportunidade hoje', 'oportunidades hoje') : '';
-  if (!itens.length) return { valor: 'Tudo em dia', linha: textoOpo || 'Nada pendente agora.', texto: true };
-  const partes = [urgentes ? plural(urgentes, 'urgente', 'urgentes') : 'nenhum urgente'];
+  const semDados = textoSemDados();
+  if (!itens.length && !semDados) return { valor: 'Tudo em dia', linha: textoOpo || 'Nada pendente agora.', texto: true };
+  const partes = [urgentes ? plural(urgentes, 'urgente', 'urgentes') : !semDados && 'nenhum urgente', semDados && (itens.length ? 'Parcial. ' : '') + semDados].filter(Boolean);
   if (textoOpo) partes.push(textoOpo);
-  return { valor: String(itens.length), linha: partes.join(' · '), texto: false };
+  return { valor: itens.length ? String(itens.length) : 'Parcial', linha: partes.join(' · '), texto: !itens.length };
 }
 
 // ---- Lista única na tela ----
@@ -140,10 +141,9 @@ export function resumoPrecisa() {
 function renderLista() {
   const caixa = el('precisaLista');
   if (!caixa) return;
-  if (carregandoLista()) { itensAtuais = []; caixa.innerHTML = '<p class="empty-state" id="precisaCarregando">Carregando…</p>'; return; }
+  const falta = carregandoLista() ? '<p class="empty-state" id="precisaCarregando" role="status">Carregando…</p>' : '';
   itensAtuais = listaAtual();
-  const aviso = sessionPode('painel:financeiro') && cockpit === null
-    ? '<p class="precisa-aviso" role="status">Não foi possível calcular os alertas de gestão agora.</p>' : '';
+  const semDados = textoSemDados(); const aviso = semDados && `<p class="precisa-aviso" role="status">${escapeHtml(semDados)}. Pode haver mais pendências.</p>`;
   caixa.innerHTML = aviso + (itensAtuais.length
     ? itensAtuais.map((i, n) => {
         const titulo = escapeHtml(i.titulo);
@@ -157,7 +157,29 @@ function renderLista() {
           <h4>${titulo}</h4><p class="precisa-porque">${porque}</p>${quem}${botao}
         </article>`;
       }).join('')
-    : '<p class="empty-state" id="precisaVazio">Nada pendente agora.</p>');
+    : falta || semDados ? '' : '<p class="empty-state" id="precisaVazio">Nada pendente agora.</p>') + falta;
+}
+
+// Fontes do cartão que este papel pode ver. `pendente` = ainda não respondeu; `valida` = respondeu e foi pedida hoje (dia do salão).
+// Fonte que falhou não é zero: sem todas válidas, nada de "Tudo em dia", "nenhum urgente" ou "Nada pendente".
+// Só estados que a tela já guarda. Fora o caixa, tudo só é pedido com painel:operacional (app.js).
+function fontes() {
+  const { retention, retentionErro, retentionDia } = state.insights;
+  const hoje = hojeNoSalao();
+  const painel = sessionPode('painel:operacional');
+  const falhouAgenda = !!state.agendaFalhasDias && state.agendaFalhasDias.has(hoje);
+  return [
+    { nome: 'caixa de hoje', ve: sessionPode('caixa:conferir'), pendente: caixaDia === undefined, valida: caixaDia === hoje },
+    { nome: 'agenda de hoje', ve: painel && sessionPode('agenda:ver'), pendente: false, valida: !falhouAgenda && state.agendaPedidaEm === hoje && Array.isArray(state.weekAgenda[hoje]) },
+    { nome: 'alertas de gestão', ve: painel && sessionPode('painel:financeiro'), pendente: cockpit === undefined, valida: !!cockpit && cockpitDia === hoje },
+    { nome: 'clientes a chamar', ve: painel, pendente: !retention && retentionErro == null, valida: !!retention && retentionDia === hoje },
+    { nome: 'oportunidades', ve: painel, pendente: !oport || oport.estado === 'carregando', valida: oportunidadesProntas() }
+  ].filter(f => f.ve);
+}
+const faltaFonte = () => fontes().some(f => f.pendente);
+function textoSemDados() {
+  const nomes = fontes().filter(f => !f.pendente && !f.valida).map(f => f.nome);
+  return nomes.length ? 'Sem dados de: ' + nomes.join(', ') : '';
 }
 
 // ---- Oportunidades de hoje ----
@@ -202,6 +224,10 @@ function renderOportunidades() {
     corpo.innerHTML = `<p class="oport-vazio" role="status">${escapeHtml(oport.erro)}</p>`;
     return;
   }
+  if (!oportunidadesProntas()) {
+    corpo.innerHTML = '<p class="oport-vazio" role="status">Sem dados de hoje. Saia do Painel e volte para atualizar.</p>';
+    return;
+  }
   const recompra = lista(oport.dados.recompra);
   const semHorario = lista(oport.dados.semHorario);
   if (!recompra.length && !semHorario.length) {
@@ -225,16 +251,16 @@ function renderOportunidades() {
 // `fonte` (D-096): a parte das oportunidades do resumo do Painel; sem ela, a rota própria.
 export async function atualizarOportunidades(atual = () => true, fonte = null) {
   if (!sessionPode('painel:operacional')) { oport = undefined; renderOportunidades(); return; }
-  const sessao = state.session;
-  if (!oport || oport.sessao !== sessao) oport = { sessao, estado: 'carregando' };
+  const sessao = state.session; const dia = hojeNoSalao();
+  if (!oport || oport.sessao !== sessao) oport = { sessao, dia, estado: 'carregando' };
   renderOportunidades();
   try {
     const dados = await (fonte || api('/insights/oportunidades'));
     if (state.session !== sessao || !atual()) return;
-    oport = { sessao, estado: 'ok', dados: dados || {} };
+    oport = { sessao, dia, estado: 'ok', dados: dados || {} };
   } catch (err) {
     if (err instanceof StaleContextError || state.session !== sessao || !atual()) return;
-    oport = { sessao, estado: 'erro', erro: err.message || 'Não foi possível carregar as oportunidades agora.' };
+    oport = { sessao, dia, estado: 'erro', erro: err.message || 'Não foi possível carregar as oportunidades agora.' };
   }
   renderOportunidades(); renderLista(); renderFaces();
 }
@@ -248,9 +274,10 @@ export function initPainelPrecisa() {
     const item = botao && itensAtuais[Number(botao.dataset.precisaAcao)];
     if (item && item.executar) item.executar();
   });
-  stateBus.addEventListener('painel:pendencias', ev => { pendencias = ev.detail || []; renderLista(); renderFaces(); });
+  stateBus.addEventListener('painel:pendencias', ev => { pendencias = ev.detail || []; if (oport && oport.dia !== hojeNoSalao()) renderOportunidades(); renderLista(); renderFaces(); });
+  stateBus.addEventListener('caixa:consultado', ev => { caixaDia = ev.detail.dia; renderLista(); renderFaces(); });
   stateBus.addEventListener('cockpit:dados', ev => {
-    cockpit = ev.detail && ev.detail.dados ? ev.detail.dados : null;
+    cockpit = ev.detail && ev.detail.dados ? ev.detail.dados : null; cockpitDia = ev.detail && ev.detail.dia;
     renderLista(); renderFaces();
   });
   renderLista(); renderOportunidades();
