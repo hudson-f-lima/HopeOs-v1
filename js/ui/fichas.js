@@ -476,7 +476,7 @@ async function enviarAcaoCarteira(ev) {
   if (tipo !== 'limite' && motivo.length < 5) return erroAcao('Escreva o motivo (pelo menos 5 caracteres).');
   let rota; let corpo;
   if (tipo === 'limite') {
-    corpo = { limiteCentavos: valor, limiteAnteriorCentavos: Number(fichaContaEstado?.dados?.credit_limit_cents || 0) };
+    corpo = { limiteCentavos: valor, versaoLimite: Number(fichaContaEstado?.dados?.credit_limit_version || 0) };
     rota = 'limite-fiado';
   } else if (tipo === 'ajuste') {
     const direcao = document.querySelector('#fcontaForm input[name="fcontaDirecao"]:checked')?.value === '-' ? -1 : 1;

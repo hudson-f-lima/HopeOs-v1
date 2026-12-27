@@ -271,7 +271,7 @@ router.get('/contas/cliente/:clienteId', authorize('comanda:fechar'), async (req
     queryPermitida(req, []);
     const scope = resolverEscopoUnidade(req);
     const clienteId = validateUUID(req.params.clienteId, 'clienteId');
-    const data = await getOnda05(req).clientAccount.getAccountSummary(scope, clienteId);
+    const data = await getOnda05(req).clientAccount.getAccountSummary(scope, clienteId, { comVersaoDoLimite: true });
     res.set('Cache-Control', 'no-store').json({ ok: true, data: { ...data, troco_max_cents: String(TROCO_MAX_CENTAVOS) } });
   } catch (err) { next(err); }
 });
@@ -306,7 +306,7 @@ router.post('/contas/cliente/:clienteId/ajustes', authorize('comissoes:pagar'), 
       expires_at: b.validade === undefined ? null : b.validade, reference_ledger_id: loteId,
       reason: b.motivo, idempotency_key: chave(b.idempotencyKey), actor_id: req.auth.actor_id
     });
-    const conta = await svc.getAccountSummary(scope, clienteId);
+    const conta = await svc.getAccountSummary(scope, clienteId, { comVersaoDoLimite: true });
     res.set('Cache-Control', 'no-store').status(out.idempotent ? 200 : 201)
       .json({ ok: true, data: { idempotente: out.idempotent, valorCentavos: out.amount_cents, lancamentos: out.entries.length, conta } });
   } catch (err) { next(err); }
@@ -324,13 +324,14 @@ router.post('/contas/cliente/:clienteId/limite-fiado', rateLimitLimiteFiado, aut
     semAlcanceProprio(req);
     const scope = resolverEscopoUnidade(req);
     const clienteId = validateUUID(req.params.clienteId, 'clienteId');
-    const b = corpo(req, ['limiteCentavos', 'limiteAnteriorCentavos']);
+    const b = corpo(req, ['limiteCentavos', 'versaoLimite']);
+    if (!Number.isSafeInteger(b.versaoLimite) || b.versaoLimite < 0) throw invalido('versaoLimite', 'versaoLimite deve ser inteiro a partir de 0.');
     const svc = getOnda05(req).clientAccount;
     const out = await svc.setCreditLimit(scope, {
       cliente_id: clienteId, limit_cents: centavos(b.limiteCentavos, 'limiteCentavos', { min: 0 }),
-      anterior_cents: centavos(b.limiteAnteriorCentavos, 'limiteAnteriorCentavos', { min: 0 }), actor_id: req.auth.actor_id
+      versao: b.versaoLimite, actor_id: req.auth.actor_id
     });
-    const conta = await svc.getAccountSummary(scope, clienteId);
+    const conta = await svc.getAccountSummary(scope, clienteId, { comVersaoDoLimite: true });
     res.set('Cache-Control', 'no-store').json({ ok: true, data: { mudou: out.changed, conta } });
   } catch (err) { next(err); }
 });
@@ -350,7 +351,7 @@ function rotaRecebimento(operacao) {
         cliente_id: clienteId, operation_type: operacao, amount_cents: valor, forma_code: b.formaCode, data: hoje(),
         reason: b.motivo, idempotency_key: chave(b.idempotencyKey), actor_id: req.auth.actor_id
       });
-      const conta = await svc.getAccountSummary(scope, clienteId);
+      const conta = await svc.getAccountSummary(scope, clienteId, { comVersaoDoLimite: true });
       res.set('Cache-Control', 'no-store').status(out.idempotent ? 200 : 201)
         .json({ ok: true, data: { idempotente: out.idempotent, recebimento: publicoReceb(out.receipt), conta } });
     } catch (err) { next(err); }

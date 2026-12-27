@@ -622,7 +622,7 @@ async function roteiroDaCarteira(f, store, linhas) {
     saida.fiado = [contar(await oito(i => fechar(limite, { carteira: { fiadoCentavos: 1000 }, unidade: i % 2 ? f.u2 : f.u1 }))), await estado(limite)];
 
     // Oito pessoas mudam o limite do mesmo cliente (D-151): uma grava, as outras são avisadas, e a dívida fica igual.
-    saida.limite = [contar(await oito(i => post(`/contas/cliente/${limite}/limite-fiado`, { limiteCentavos: 100 * (i + 1), limiteAnteriorCentavos: 2500 }, i % 2 ? f.u2 : f.u1))),
+    saida.limite = [contar(await oito(i => post(`/contas/cliente/${limite}/limite-fiado`, { limiteCentavos: 100 * (i + 1), versaoLimite: 0 }, i % 2 ? f.u2 : f.u1))),
       (await estado(limite)).divida, (await linhas('domain_events', { event_type: 'carteira.limite_fiado_alterado' })).length];
 
     // Partes iguais em dinheiro, crédito e fiado: fechar repetido e estornar repetido, ao mesmo tempo, têm um efeito.
@@ -665,8 +665,43 @@ async function roteiroDaCarteira(f, store, linhas) {
   return saida;
 }
 
+// O limite cai (D-151) enquanto uma comanda fiada espera a trava: vale o limite novo, não o que a prévia leu.
+async function limiteBaixaDuranteAComanda(f, q) {
+  const cliente = f.clientes[5];
+  await comApi(new PostgresFlowStore(pool), f, async post => {
+    const fiar = () => post('/checkout/close', { idempotencyKey: randomUUID(), clienteId: cliente, payments: [],
+      itens: [{ tipo: 'servico', servicoId: f.servico, profissionalId: f.prof }], carteira: { fiadoCentavos: 1000 } });
+    const divida = async () => Number((await q('select debt_balance_cents from public.clientes where id=$1', [cliente])).rows[0].debt_balance_cents);
+    const gestao = await pool.connect();
+    try {
+      await gestao.query('begin');
+      await gestao.query('update public.clientes set credit_limit_cents=500 where id=$1', [cliente]);
+      const comanda = fiar();
+      const pid = gestao.processID;
+      for (let i = 0; ; i++) {
+        const { rows } = await q('select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))', [pid]);
+        if (rows.length) break;
+        assert.ok(i < 100, 'a comanda precisa esperar a trava do limite');
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      await gestao.query('commit');
+      const r = await comanda;
+      assert.equal(r.code, 'CREDIT_LIMIT_EXCEEDED', r.raw);
+      assert.equal(await divida(), 0);
+    } finally { await gestao.query('rollback'); gestao.release(); }
+
+    // Pela API, na ordem que calhar: ou a comanda entra antes, ou é recusada. Depois da redução, mais nenhuma.
+    assert.equal((await post(`/contas/cliente/${cliente}/limite-fiado`, { limiteCentavos: 1000, versaoLimite: 0 })).status, 200);
+    const [venda, reducao] = await Promise.all([fiar(), post(`/contas/cliente/${cliente}/limite-fiado`, { limiteCentavos: 500, versaoLimite: 1 })]);
+    assert.equal(reducao.status, 200, reducao.raw);
+    assert.ok(venda.status === 201 || venda.code === 'CREDIT_LIMIT_EXCEEDED', venda.raw);
+    assert.equal(await divida(), venda.status === 201 ? 1000 : 0);
+    assert.equal((await fiar()).code, 'CREDIT_LIMIT_EXCEEDED');
+  });
+}
+
 const cenarioDaCarteira = () => ({ empresa: randomUUID(), u1: randomUUID(), u2: randomUUID(), ator: randomUUID(), membership: randomUUID(),
-  servico: randomUUID(), prof: randomUUID(), clientes: Array.from({ length: 5 }, () => randomUUID()) });
+  servico: randomUUID(), prof: randomUUID(), clientes: Array.from({ length: 6 }, () => randomUUID()) });
 
 test('D-146 PG17 × memória: carteira no fechamento e no estorno, com oito pedidos ao mesmo tempo', async () => {
   restaurarPrototipoReal();
@@ -690,6 +725,7 @@ test('D-146 PG17 × memória: carteira no fechamento e no estorno, com oito pedi
       const extra = Object.keys(filtro).map((k, i) => ` and ${k} = $${i + 2}`).join('');
       return (await q(`select * from public.${tabela} where empresa_id = $1${extra}`, [f.empresa, ...Object.values(filtro)])).rows;
     });
+    await limiteBaixaDuranteAComanda(f, q);
   } finally { Object.assign(real, originais); }
 
   const m = cenarioDaCarteira();

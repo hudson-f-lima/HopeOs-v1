@@ -213,7 +213,7 @@ async function lerCaixa(p) {
     const limiteNoBanco = async () => (await db('clientes')).find(c => c.id === semFiado.id).credit_limit_cents;
     assert.equal(String(await limiteNoBanco()), '10000');
     // Outra pessoa muda com a ficha aberta: a tela avisa e mostra o valor atual, sem passar por cima.
-    const outro = await api(`/contas/cliente/${semFiado.id}/limite-fiado`, { limiteCentavos: 5000, limiteAnteriorCentavos: 10000 });
+    const outro = await api(`/contas/cliente/${semFiado.id}/limite-fiado`, { limiteCentavos: 5000, versaoLimite: 1 });
     assert.ok(outro.ok, JSON.stringify(outro));
     await admin.click('#fichaClienteCorpo [data-conta-acao="limite"]');
     await admin.fill('#fcontaValor', '300,00');
