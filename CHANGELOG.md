@@ -9,6 +9,16 @@
 - Trocar o cliente mantém os itens. Se havia horário da agenda, a tela pergunta, a comanda segue sem ele e o horário continua aberto. Saldo usado e valor recebido não passam para o outro cliente.
 - Se o total muda depois de informado o valor recebido, a tela pede o valor de novo, para não criar fiado ou crédito por engano.
 - Só tela. As contas, o pedido enviado e o servidor não mudam. Sem migration. Preço combinado, cortesia e gorjeta em percentual ficam para depois.
+## Agenda avisa quando a duração bate com outro atendimento
+
+- Esticar a duração por cima do próximo cliente responde "Horário ocupado", e nada muda. Antes, o banco já impedia, mas a tela mostrava "Erro interno".
+- Sem mudança de tela e sem migration.
+
+## Estorno: cashback que o cliente já gastou
+
+- Ao estornar uma comanda que gerou cashback, a parte que o cliente já gastou sai do crédito que ele ainda tiver: primeiro cashback a vencer, depois crédito livre.
+- Nunca vira fiado e não mexe na gaveta. Sem crédito suficiente, a tela avisa quanto ficou sem cobrir.
+- Sem migration.
 
 ## Agenda confere se o profissional faz o serviço
 

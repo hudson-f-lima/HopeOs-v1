@@ -27,6 +27,7 @@ const S = require('../src/engines/SlotEngine');
 const E = require('../src/engines/ListaEsperaEngine');
 const { app } = require('../src/app');
 const { SupabaseRepository } = require('../src/repositories/SupabaseRepository');
+const updateScopedDoBanco = SupabaseRepository.prototype.updateScoped; // antes de o espelho em memória trocar
 
 const AGORA = new Date('2026-11-10T12:00:00Z');
 const DIA = '2026-11-11';
@@ -378,6 +379,31 @@ test('C20 serviço que o profissional não faz: agenda, remarcação e série re
     const livre = await request('POST', '/api/agenda', { body: { ...novo, horario: '15:00', servicoId: MANICURE, profissionalId: ANA } });
     assert.strictEqual(livre.status, 201, livre.raw.slice(0, 200));
   } finally { db.profissional_servicos.splice(0, db.profissional_servicos.length, ...vinculos); }
+});
+
+test('C21 esticar a duração por cima do próximo cliente: 409 claro, nada muda; até o limite, aceita', async () => {
+  const novo = { servicoId: CORTE, profissionalId: ANA, data: '2026-11-20', aceitarAvisos: true };
+  const a = await request('POST', '/api/agenda', { body: { ...novo, clienteId: CLI[0], horario: '10:00' } });
+  const b = await request('POST', '/api/agenda', { body: { ...novo, clienteId: CLI[1], horario: '11:00' } });
+  assert.deepStrictEqual([a.status, b.status], [201, 201]);
+  const id = a.data.data.id;
+  const eventos = db.agendamento_eventos.length;
+  const duracao = duracaoMin => request('PATCH', `/api/agenda/${id}/duracao`, { body: { duracaoMin } });
+  const ocupado = await duracao(75);
+  assert.deepStrictEqual([ocupado.status, code(ocupado)], [409, 'SCHEDULE_CONFLICT'], ocupado.raw.slice(0, 200));
+  assert.match(ocupado.raw, /Horário ocupado/);
+  assert.strictEqual(db.agendamentos.find(x => x.id === id).duracao_min, 30, 'a duração não muda');
+  assert.strictEqual(db.agendamento_eventos.length, eventos, 'sem evento no histórico');
+  assert.strictEqual((await duracao(60)).status, 200, 'encostar no próximo é permitido');
+
+  // No banco quem recusa é o gatilho da agenda (HS409): o repositório traduz só o que é da agenda.
+  const banco = error => { const q = {}; for (const m of ['from', 'update', 'eq', 'select']) q[m] = () => q; q.single = async () => ({ data: null, error }); return { supabase: q, empresaId: A }; };
+  const gravar = (tabela, erro) => updateScopedDoBanco.call(banco(erro), tabela, id, { duracao_min: 75 });
+  const hs409 = { code: 'HS409', message: 'SCHEDULE_CONFLICT: Horário não está mais disponível', details: null };
+  await assert.rejects(gravar('agendamentos', hs409), e => e.code === 'SCHEDULE_CONFLICT' && e.statusCode === 409);
+  await assert.rejects(gravar('clientes', hs409), e => e === hs409);
+  const outro = { code: '57014', message: 'timeout' };
+  await assert.rejects(gravar('agendamentos', outro), e => e === outro);
 });
 
 (async () => {

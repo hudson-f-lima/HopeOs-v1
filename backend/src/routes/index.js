@@ -1187,6 +1187,9 @@ router.patch('/agenda/:id/duracao', authorize('agenda:editar'), async (req, res,
       duracao_min: duracaoMin,
       updated_at: new Date().toISOString(),
       updated_by: actorId
+    }).catch(err => {
+      if (err.code === 'SCHEDULE_CONFLICT') err.message = 'Horário ocupado: com essa duração, bate com outro atendimento. Nada foi alterado.';
+      throw err;
     });
     await registrarEventoAgenda(repo, req.auth, { agendamentoId: id, tipo: 'duracao', de: duracaoAnterior, para: duracaoMin, extra: foraDur.forcado ? { fora_da_disponibilidade: foraDur.origem } : {} });
     res.json({ ok: true, data: { id: updated.id, duracaoMin: updated.duracao_min } });
