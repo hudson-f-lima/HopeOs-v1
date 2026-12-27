@@ -1,0 +1,107 @@
+# Publica a PWA no GitHub Pages somente depois do CI verde da main.
+# Requer Settings > Pages > Source = GitHub Actions.
+name: Publicar PWA
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Sem environment: quando não há o que publicar, o GitHub não registra um deployment que não houve.
+  conferir:
+    # Push na main ou acionamento manual na main. PR, inclusive de fork, nunca publica.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      publicar: ${{ steps.revisao.outputs.publicar }}
+    steps:
+      - name: Conferir ponta da main e CI verde
+        id: revisao
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISAO: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          ponta=$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha)
+          if [ "$REVISAO" != "$ponta" ]; then
+            echo "Há revisão mais nova na main; ela publica quando o CI dela passar." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          verdes=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${REVISAO}&branch=main&event=push&status=success" --jq .total_count)
+          if ! [ "$verdes" -ge 1 ]; then
+            echo "::error::A revisão ${REVISAO} não tem CI verde na main; nada foi publicado."
+            exit 1
+          fi
+          echo "publicar=sim" >> "$GITHUB_OUTPUT"
+
+  publicar:
+    needs: conferir
+    if: needs.conferir.outputs.publicar == 'sim'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: publicar-pwa
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      # Refazer uma execução antiga reaproveita a conferência dela; não pode recolocar versão velha no ar.
+      - name: Barrar reexecução de revisão antiga
+        if: github.run_attempt > 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ponta=$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha)
+          if [ "$(git rev-parse HEAD)" != "$ponta" ]; then
+            echo "::error::A main já avançou; acione Publicar PWA manualmente."
+            exit 1
+          fi
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - name: Gerar artefato
+        run: npm run build:legacy
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist/legacy
+      - uses: actions/deploy-pages@v5
+        id: pages
+      - name: Provar a versão no ar
+        env:
+          PAGE_URL: ${{ steps.pages.outputs.page_url }}
+        run: |
+          esperado=$(sha256sum < dist/legacy/service-worker.js)
+          for tentativa in $(seq 1 20); do
+            if curl --fail --silent --max-time 20 -o /tmp/sw.js "${PAGE_URL%/}/service-worker.js?prova=${GITHUB_RUN_ID}-${tentativa}" \
+              && [ "$(sha256sum < /tmp/sw.js)" = "$esperado" ]; then
+              versao=$(sed -n "s/^const CACHE_NAME = '\(.*\)';$/\1/p" /tmp/sw.js)
+              echo "No ar: ${versao}, revisão $(git rev-parse --short HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::A versão publicada não apareceu no ar em 5 minutos."
+          exit 1

@@ -143,6 +143,23 @@ function combineApps(artifacts) {
   return legacy;
 }
 
+// Na publicação, a versão do cache sai do conteúdo servido: conteúdo novo gera nome novo, conteúdo igual mantém o nome.
+function stampShellCache(files) {
+  const path = 'service-worker.js';
+  const source = files.get(path)?.toString('utf8') ?? '';
+  const pattern = /^const CACHE_NAME = 'hope-os-shell-[\w.-]+';$/gm;
+  if ((source.match(pattern) ?? []).length !== 1) {
+    throw new Error('--publish exige uma única linha CACHE_NAME em service-worker.js.');
+  }
+  const hash = createHash('sha256');
+  for (const name of [...files.keys()].sort()) {
+    const bytes = name === path ? Buffer.from(source.replace(pattern, '')) : files.get(name);
+    hash.update(`${name}\0${bytes.length}\0`).update(bytes);
+  }
+  const cacheName = `hope-os-shell-${hash.digest('hex').slice(0, 16)}`;
+  files.set(path, Buffer.from(source.replace(pattern, `const CACHE_NAME = '${cacheName}';`)));
+}
+
 async function listFiles(root, directory) {
   if (!await inspectPath(root, directory, 'directory')) return [];
   const paths = [];
@@ -249,12 +266,17 @@ export async function buildApps({
   root = repoRoot,
   target = 'all',
   compat,
+  publish = false,
   clientPublicUrl = process.env.KORTEX_CLIENT_PUBLIC_URL ?? '',
 } = {}) {
   if (![...targets, 'all'].includes(target)) throw new Error(`Alvo desconhecido: ${target}`);
   if (compat !== undefined && !['check', 'sync'].includes(compat)) throw new Error(`Modo desconhecido: ${compat}`);
   if (clientPublicUrl !== '' && (target !== 'business' || compat)) {
     throw new Error('KORTEX_CLIENT_PUBLIC_URL requer o build business sem modo de compatibilidade.');
+  }
+
+  if (publish && (target !== 'legacy' || compat)) {
+    throw new Error('--publish requer o alvo legacy sem modo de compatibilidade.');
   }
 
   root = resolve(root);
@@ -280,6 +302,7 @@ export async function buildApps({
       `export const CLIENT_PUBLIC_URL = ${JSON.stringify(url)};\n`,
     ));
   }
+  if (publish) stampShellCache(artifacts.get('legacy'));
   if (compat) await reconcileProjection(root, artifacts.get('legacy'), compat);
 
   for (const app of target === 'all' ? targets : [target]) {
@@ -294,13 +317,14 @@ async function main() {
     options: {
       'compat-sync': { type: 'boolean' },
       'compat-check': { type: 'boolean' },
+      publish: { type: 'boolean' },
     },
   });
   if (positionals.length > 1 || (values['compat-sync'] && values['compat-check'])) {
-    throw new Error('Uso: node scripts/build-apps.mjs [business|client|legacy|all] [--compat-sync|--compat-check]');
+    throw new Error('Uso: node scripts/build-apps.mjs [business|client|legacy|all] [--compat-sync|--compat-check|--publish]');
   }
   const compat = values['compat-sync'] ? 'sync' : values['compat-check'] ? 'check' : undefined;
-  await buildApps({ target: positionals[0], compat });
+  await buildApps({ target: positionals[0], compat, publish: values.publish });
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {

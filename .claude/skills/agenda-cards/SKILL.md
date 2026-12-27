@@ -28,5 +28,5 @@ Ao alterar ícones, cores, densidade, colunas ou gestos, leia a seção correspo
 - Gate do servidor para cada marcador, com controle negativo: tire a fonte e veja o teste cair.
 - E2E em 390×844 sob CSP, com marcadores plantados via `POST /__db/<tabela>`. Ele confere quais ícones aparecem e quais não aparecem, e que o card de 15 min não esconde horário nem cliente.
 - Para cada papel (recepção, profissional), nenhuma resposta ≥ 400 nova.
-- Troque o `CACHE_NAME` do service worker sempre que mudar JS ou CSS em cache.
+- Não altere o `CACHE_NAME` do service worker: a publicação gera a versão pelo conteúdo.
 - Screenshots para o dono: `deviceScaleFactor: 2`, claro e escuro.

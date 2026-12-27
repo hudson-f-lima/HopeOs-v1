@@ -47,7 +47,7 @@
 - Teste focal não substitui build, compatibilidade, gates SQL ou suítes exigidas pelo CI. Registre comando, SHA e exit code; nunca declare PASS para etapa não executada.
 - Para mudanças funcionais, prove o teste com controle negativo dirigido e registre-o no agregado correspondente. Registre E2E em CASOS; selecione cenários afetados conforme TESTING.md.
 - Fontes canônicas: apps/business/, apps/client/ e packages/shared/. scripts/public-assets.json identifica espelhos publicados. Edite fontes e execute compat:sync quando mudarem.
-- Shell Business: revise SHELL_ASSETS e CACHE_NAME; preserve escopo dos caches. Confira compat:check após sincronizar.
+- Shell Business: revise SHELL_ASSETS e preserve o escopo dos caches. Não altere CACHE_NAME: a publicação gera a versão pelo conteúdo. Em conflito nessa linha, fica a da main. Confira compat:check após sincronizar.
 - Nunca matar processos de outra tarefa nem enfraquecer CSP, gates, isolamento ou regra fiscal para obter sucesso.
 
 ## Contrato de saída

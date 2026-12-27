@@ -295,3 +295,34 @@ test('o build aceita woff2 e INTER-LICENSE.txt em fonts/ e rejeita extensões fo
   await put(root, 'scripts/public-assets.json', JSON.stringify(contract));
   await assert.rejects(buildApps({ root, target: 'business' }), /fora do contrato público: fonts\/indevido\.js/);
 });
+
+test('--publish deriva a versão do cache do conteúdo e deixa fonte e projeção intactas', async (t) => {
+  const { buildApps } = await import('../scripts/build-apps.mjs');
+  const { root, contract } = await fixture(t);
+  const sw = "const CACHE_NAME = 'hope-os-shell-v1-1-fonte';\n";
+  contract.business.push('service-worker.js');
+  await put(root, 'scripts/public-assets.json', JSON.stringify(contract));
+  await put(root, 'apps/business/service-worker.js', sw);
+  const publicar = async () => {
+    await buildApps({ root, target: 'legacy', publish: true });
+    return (await readFile(join(root, 'dist/legacy/service-worker.js'), 'utf8')).match(/'(hope-os-shell-[a-f0-9]{16})'/)?.[1];
+  };
+
+  const primeira = await publicar();
+  assert.ok(primeira, 'o artefato recebe a versão derivada');
+  assert.equal(await publicar(), primeira, 'conteúdo igual mantém a versão');
+  assert.equal(await readFile(join(root, 'apps/business/service-worker.js'), 'utf8'), sw);
+
+  await put(root, 'apps/business/service-worker.js', sw.replace('v1-1-fonte', 'v1-2-outra'));
+  assert.equal(await publicar(), primeira, 'o rótulo da fonte não altera a versão');
+  await put(root, 'apps/business/service-worker.js', `${sw}// lógica nova\n`);
+  assert.notEqual(await publicar(), primeira, 'código do service worker alterado troca a versão');
+  await put(root, 'apps/business/service-worker.js', sw);
+  await put(root, 'apps/business/js/app.js', 'business app alterado');
+  assert.notEqual(await publicar(), primeira, 'asset alterado troca a versão');
+
+  await assert.rejects(buildApps({ root, target: 'all', publish: true }), /--publish requer o alvo legacy/);
+  await assert.rejects(buildApps({ root, target: 'legacy', compat: 'check', publish: true }), /--publish requer o alvo legacy/);
+  await put(root, 'apps/business/service-worker.js', 'sem versão');
+  await assert.rejects(publicar(), /uma única linha CACHE_NAME/);
+});
