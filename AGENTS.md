@@ -1,7 +1,7 @@
 # Contrato dos agentes do HopeOs®
 
 ## Boot e orçamento
-- Leia este contrato uma vez. TASKS.md e HANDOFF.md são índices; abra em docs/PROJECT_STATE.md apenas a seção da frente ativa. Esse documento é a fonte do estado.
+- Leia este contrato uma vez. Em seguida leia só a seção Estado atual de docs/PROJECT_STATE.md: é a única fonte do status (uso real, publicação, PRs retidos, prioridade) e diz como conferir se ainda vale. O resto daquele arquivo é histórico; TASKS.md e HANDOFF.md são índices.
 - Consulte docs/INDEX.md para localizar um documento. Não leia integralmente DECISIONS.md, PROJECT_STATE.md, CHANGELOG.md, lockfiles de dependências ou arquivos maiores que 20 KB.
 - Use git ls-files para inventário, rg -n em caminhos explícitos e sed -n em trechos de até 80 linhas. Sem varredura global por padrão.
 - Carregue no máximo uma skill por tarefa. Não siga encadeamentos automáticos para outras skills; aplique as invariantes deste core e consulte referências do domínio apenas quando necessárias.
@@ -12,7 +12,7 @@
 - Preserve os limites V1.0–V1.4 e bloqueios P0. V1.5, escala global e novas regras exigem autorização específica do Platform Owner.
 - Antes de editar: git status -s. Preserve mudanças preexistentes e trabalho alheio. Nunca faça commit ou push direto na main.
 - Fluxo trunk-based: git fetch origin → branch nova feat/* ou chore/* a partir de origin/main → commit atômico → push da branch → PR rascunho → CI → merge autorizado pelo Owner.
-- Confira sobreposição de PRs e IDs D-xxx contra a main antes de integrar. Nunca rebase/force-push em branch alheia. Preserve ambas as entradas documentais em conflitos.
+- Confira sobreposição de PRs e IDs D-xxx contra a main antes de integrar. Nunca rebase/force-push em branch alheia. Preserve ambas as entradas documentais em conflitos; na seção Estado atual, fica a conferência mais recente.
 - SQL remoto, dados reais, deploy e operação de produção exigem autorização expressa. Merge de migrations autorizadas na main pode aplicar SQL em produção (D-010).
 - Autorizações já concedidas valem para seu escopo. Não transforme regras de procedimento em nova exigência de aprovação.
 

@@ -1,6 +1,8 @@
 # SPEC 047 · Leitura direta das tabelas da 040 e índices de agenda e caixa
 
-**PR rascunho autorizado em 23/12/2026 (D-143) · não aplicar · merge pendente de liberação do Platform Owner.**
+> **Status (27/12/2026): PROMOVIDA.** Integrada no PR #232 (`1f766e7`) e aplicada em produção em 26/12. O SQL vigente é `supabase/migrations/047_leitura_direta_e_indices.sql`; o texto abaixo é o registro do desenho e não deve ser executado.
+
+**Registro original · PR rascunho autorizado em 23/12/2026 (D-143) · não aplicar · merge pendente de liberação do Platform Owner.**
 
 A autorização cobre só o PR; merge e SQL remoto continuam proibidos. Pela **D-010**, o merge de uma migration na `main` a aplica em produção. Todas as provas abaixo são de PostgreSQL 16.15 local e descartável, com fixtures fictícias. Produção usa PostgreSQL 17 (17.11 no inventário de 20/12, D-141) e não foi consultada.
 
