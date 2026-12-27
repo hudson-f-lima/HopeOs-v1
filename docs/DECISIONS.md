@@ -2728,7 +2728,7 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 
 ## D-150 — Preço combinado e cortesia por serviço
 
-**Regras ditas pelo Platform Owner em 2026-12-27:** preço zero no serviço entra como cortesia; na cortesia o colaborador "Não recebe" comissão; a comissão segue o preço combinado; muda preço ou dá cortesia "Só quem eu liberar", com registro. Sem migration. O merge e a liberação para cada pessoa têm autorização própria.
+**Proposta: falta o Owner decidir quais papéis podem ser liberados. Já ditas por ele em 2026-12-27:** preço zero no serviço entra como cortesia; na cortesia o colaborador "Não recebe" comissão; a comissão segue o preço combinado; muda preço ou dá cortesia "Só quem eu liberar", com registro. Sem migration. O merge e a liberação para cada pessoa têm autorização própria.
 
 - **Pedido** — `itens[].ajustePreco`: `{ tipo: 'combinado', valorCentavos }` ou `{ tipo: 'cortesia' }`; sem ele, vale a tabela. A tela transforma o zero digitado em cortesia escolhida; o servidor recusa combinado com zero. Preço solto no item continua proibido.
 - **Conta** — o servidor resolve o preço de tabela (ou o do profissional), troca pelo ajuste e segue a conta de sempre: comissão, taxa e rateio da gorjeta saem do valor efetivo. Comanda só de cortesia fecha com total zero, sem pagamento fictício.
