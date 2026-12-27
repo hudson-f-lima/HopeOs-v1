@@ -1,5 +1,5 @@
 import { chaveDoContexto } from './context-storage.js';
-import { conferirRascunho, lerRascunho, soltarRascunho } from './checkout-rascunho.js';
+import { conferirRascunho, lerRascunho, rascunhoExpirou, soltarRascunho } from './checkout-rascunho.js';
 
 const BANCO = 'hopeos.checkout';
 const PENDENCIAS = 'pendentes';
@@ -101,6 +101,22 @@ export function criarRegistroDeFechamentos(transacao = transacionar) {
   return {
     ler(sessao) {
       return executar(sessao, false, registro => ({ retorno: lerRegistro(registro)?.payload ?? null }));
+    },
+    // Ao abrir o app: o que há para continuar. Lê e limpa numa transação, para não confundir uma marca nova,
+    // posta por outra janela no meio da leitura, com uma sobra.
+    recuperar(sessao, agora = Date.now()) {
+      return executar(sessao, true, (registro, rascunho) => {
+        const pendente = lerRegistro(registro)?.payload ?? null;
+        if (!rascunho) return { retorno: {} };
+        if (rascunho.chave) {
+          if (pendente?.idempotencyKey === rascunho.chave) return { retorno: { pendente } };
+          // Marca e pendência andam juntas. Só a marca é uma janela da versão anterior, que confirmou sem conhecer
+          // o rascunho: a comanda pode estar no caixa e não volta como nova.
+          return { retorno: { orfa: true }, rascunho: null };
+        }
+        if (rascunhoExpirou(rascunho, agora)) return { retorno: { expirada: true }, rascunho: null };
+        return { retorno: { rascunho } };
+      });
     },
     // `comanda` é a identidade { id, rev } do rascunho que está na tela. Sem rev, ele nunca foi guardado e
     // nenhuma outra janela pode tê-lo.

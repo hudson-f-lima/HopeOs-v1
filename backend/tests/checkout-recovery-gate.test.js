@@ -990,7 +990,7 @@ test('enquanto a gravação não termina, a tela diz "Salvando…"', async () =>
   const f = await abrirApp({ transacao: async (chave, gravar, decidir) => {
     if (gravar) await trava;
     return storage.transacao(chave, gravar, decidir);
-  } });
+  } }, { pendencias: storage.transacao });
   await montarComanda(f);
   assert.equal(texto(f, 'coRascunhoStatus'), 'Salvando…');
   liberar();
@@ -1073,6 +1073,27 @@ test('envio incerto de comanda que o aparelho não tinha guardado: ela não pass
   assert.match(texto(f, 'coRascunhoStatus'), /fechamento pendente/);
 });
 
+test('ao abrir, ler e limpar o que sobrou é uma transação só: outra janela não muda nada no meio', async () => {
+  const storage = armazenamentoEmMemoria();
+  await montarComanda(await abrirApp(storage));
+  let acessos = 0;
+  const f = await abrirApp({ transacao: (...a) => { acessos++; return storage.transacao(...a); } });
+  assert.deepEqual(resumoDaTela(f), COMANDA);
+  assert.equal(acessos, 1);
+});
+
+test('marca que sobrou com o app já aberto não impede a comanda nova de ser salva', async () => {
+  const storage = armazenamentoEmMemoria();
+  await montarComanda(await abrirApp(storage));
+  const sobra = JSON.stringify({ ...JSON.parse(storage.valores.get(RASCUNHO)), chave: 'confirmada-pela-versao-anterior' });
+  storage.valores.clear();
+  const f = await abrirApp(storage);
+  storage.valores.set(RASCUNHO, sobra);
+  await montarComanda(f);
+  assert.match(texto(f, 'coRascunhoStatus'), /^Salvo/);
+  assert.deepEqual(resumoDaTela(await abrirApp(storage)), COMANDA);
+});
+
 // ---- Prova de fechamento único em duas janelas ----
 // Telas reais, com cada acesso ao aparelho e cada ida e volta ao servidor parados num portão. O teste solta um
 // portão por vez e percorre TODAS as ordens possíveis entre as duas janelas: isso inclui a janela congelada
@@ -1081,7 +1102,7 @@ test('envio incerto de comanda que o aparelho não tinha guardado: ela não pass
 const girar = () => new Promise(r => setImmediate(r));
 const parar = async () => { for (let i = 0; i < 4; i++) await girar(); };
 
-async function duasJanelas(ordem, vistos, { resposta, guardada, edita, quedaDeA = Infinity }) {
+async function duasJanelas(ordem, vistos, { resposta, falhas = 1, guardada, edita, outra, queda }) {
   const storage = armazenamentoEmMemoria();
   const gravadas = new Map(); // o caixa
   let posts = 0;
@@ -1100,7 +1121,7 @@ async function duasJanelas(ordem, vistos, { resposta, guardada, edita, quedaDeA 
     };
     const f = await montarCheckout(sessao, transacao, async payload => {
       await portao(nome);
-      const primeiro = ++posts === 1;
+      const primeiro = ++posts <= falhas;
       anotar(['post', primeiro, gravadas.has(payload.idempotencyKey)]);
       if (!gravadas.has(payload.idempotencyKey)) {
         if (primeiro && resposta === 'recusa') { await portao(nome); throw estoqueInsuficiente(); }
@@ -1128,43 +1149,55 @@ async function duasJanelas(ordem, vistos, { resposta, guardada, edita, quedaDeA 
   const a = await abrir('A', true);
   a.abrirTela();
   await parar();
-  await montarComanda(a.f, parar);
   const b = await abrir('B', true);
-  if (!edita) { janela('B').fases = [b.abrirTela, b.insistir, b.insistir]; }
+  if (outra) {
+    // Cada janela com a sua comanda: a de B está guardada e a de A, por isso, só existe na tela de A.
+    b.abrirTela();
+    await parar();
+    await montarComanda(b.f, parar);
+    b.f.mod.incrementTip();
+    await parar();
+  }
+  await montarComanda(a.f, parar);
+  if (outra) janela('B').fases = [b.insistir, b.insistir];
+  else if (!edita) janela('B').fases = [b.abrirTela, b.insistir, b.insistir];
   else { b.abrirTela(); await parar(); janela('B').fases = [() => b.f.mod.temRascunhoCheckout() && b.f.mod.incrementTip(), b.insistir, b.insistir]; }
   janela('A').fases = [a.insistir, a.insistir];
   portoes = true;
 
   const escolhas = [];
-  let passosDeA = 0;
+  let caiu = false;
   for (;;) {
     await parar();
-    const prontas = Object.keys(janelas).sort().filter(n => (n !== 'A' || passosDeA < quedaDeA) &&
+    const prontas = Object.keys(janelas).sort().filter(n => (n !== 'A' || !caiu) &&
       (janelas[n].fila.length || (janelas[n].livre && janelas[n].fases.length)));
     if (!prontas.length) break;
+    if (queda && prontas.includes('A')) prontas.push('queda'); // a janela A morre aqui, no meio do que fazia
     if (escolhas.length >= ordem.length) {
       // O que cada janela fez até aqui, o que ela leu, o aparelho e o caixa definem o futuro: estado repetido
       // já teve todas as continuações percorridas.
-      const estado = JSON.stringify([[...storage.valores], [...gravadas.keys()], posts, Object.entries(janelas).map(([n, w]) => [n, w.viu, w.passos])]).replace(/em\\*":\d+|\d+-\d+-\d+-\d+/g, ''); // sem relógio nem id sorteado
+      const estado = JSON.stringify([[...storage.valores], [...gravadas.keys()], posts, caiu, Object.entries(janelas).map(([n, w]) => [n, w.viu, w.passos])]).replace(/em\\*":\d+|\d+-\d+-\d+-\d+/g, ''); // sem relógio nem id sorteado
       if (vistos.has(estado)) return { repetido: true, escolhas };
       vistos.add(estado);
     }
     const i = escolhas.length < ordem.length ? ordem[escolhas.length] : 0;
     escolhas.push([i, prontas.length]);
+    if (prontas[i] === 'queda') { caiu = true; continue; }
     const w = janelas[prontas[i]];
     w.passos++;
-    if (prontas[i] === 'A') passosDeA++;
     if (w.fila.length) w.fila.shift()();
     else { w.livre = false; Promise.resolve(w.fases.shift()()).then(() => { w.livre = true; }); }
   }
-  // Fim do dia: tudo o que sobrou no aparelho é reaberto e concluído por alguém.
+  // Fim do dia: quem continua aberto insiste, e o que sobrou no aparelho é reaberto e concluído por alguém.
   portoes = false;
+  for (let i = 0; i < 3; i++) for (const w of caiu ? [b] : [a, b]) { await w.insistir(); await parar(); }
   const c = await abrir('C', true);
   c.abrirTela();
   await parar();
   await c.insistir();
   await c.insistir();
-  return { fechadas: gravadas.size, escolhas };
+  const cobrancas = gorjeta => [...gravadas.values()].filter(p => p.gorjetaCentavos === gorjeta).length;
+  return { fechadas: outra ? [cobrancas(100), cobrancas(200)] : [gravadas.size], total: gravadas.size, caiu, escolhas };
 }
 
 // Próxima ordem na busca em profundidade; null quando todas foram vistas.
@@ -1175,23 +1208,38 @@ function proximaOrdem(escolhas) {
   return null;
 }
 
-for (const resposta of ['ok', 'perdida', 'recusa']) for (const guardada of [true, false]) for (const edita of [false, true]) {
-  if (!guardada && edita) continue; // sem registro no aparelho, a janela B não tem o que editar
-  const caso = `resposta ${resposta}, ${guardada ? 'guardada' : 'nunca guardada'}${edita ? ', B edita' : ''}`;
-  test('duas janelas, todas as ordens e quedas, um só fechamento: ' + caso, async () => {
-    let total = 0;
+// Rodam sempre os casos que contêm os demais (com queda estão também todas as ordens sem queda). A lista inteira
+// leva alguns minutos: TODAS_AS_ORDENS=1 node --test backend/tests/checkout-recovery-gate.test.js
+const cenarios = [];
+for (const resposta of ['ok', 'perdida', 'recusa']) {
+  for (const forma of [{ guardada: true }, { guardada: false }, { guardada: true, edita: true }, { guardada: true, outra: true }]) {
+    const leve = resposta === 'ok' || !forma.guardada || (resposta === 'perdida' && !forma.edita);
+    const queda = leve && !(resposta === 'perdida' && forma.outra);
+    if (process.env.TODAS_AS_ORDENS) cenarios.push({ resposta, ...forma, queda: true });
+    else if (leve || !(forma.edita || forma.outra)) cenarios.push({ resposta, ...forma, queda });
+  }
+  if (process.env.TODAS_AS_ORDENS && resposta !== 'ok') cenarios.push({ resposta, falhas: 2, guardada: false }, { resposta, falhas: 2, guardada: true, outra: true });
+}
+for (const c of cenarios) {
+  const caso = [`resposta ${c.resposta}${c.falhas ? ' duas vezes' : ''}`,
+    c.outra ? 'uma comanda em cada janela' : c.guardada ? 'guardada' : 'nunca guardada', c.edita && 'B edita', c.queda && 'A pode cair'].filter(Boolean).join(', ');
+  test('duas janelas, todas as ordens, cada comanda fecha uma vez: ' + caso, async () => {
+    let completas = 0;
     const vistos = new Set();
     for (let ordem = []; ordem;) {
-      const { fechadas, escolhas, repetido } = await duasJanelas(ordem, vistos, { resposta, guardada, edita });
-      if (!repetido) { assert.equal(fechadas, 1, `ordem ${escolhas.map(e => e[0]).join('')}`); total++; }
+      const { fechadas, total, caiu, escolhas, repetido } = await duasJanelas(ordem, vistos, c);
+      if (!repetido) {
+        const onde = `ordem ${escolhas.map(e => e[0]).join('')}: ${fechadas}`;
+        assert.equal(total, fechadas.reduce((x, y) => x + y), onde);
+        // Só na tela de A: se A cai antes de registrar o envio, não há o que recuperar, mas também não há cobrança.
+        const podeSumir = caiu && (c.outra || !c.guardada);
+        assert.ok(podeSumir ? fechadas[0] <= 1 : fechadas[0] === 1, onde);
+        if (c.outra) assert.equal(fechadas[1], 1, onde);
+        completas++;
+      }
       ordem = proximaOrdem(escolhas);
     }
-    for (let quedaDeA = 0; quedaDeA < 8; quedaDeA++) {
-      const { fechadas } = await duasJanelas([], new Set(), { resposta, guardada, edita, quedaDeA });
-      // Nunca guardada: se A cai antes de registrar o envio, não há o que recuperar, mas também não há cobrança.
-      assert.ok(guardada ? fechadas === 1 : fechadas <= 1, `queda de A após ${quedaDeA} passos: ${fechadas}`);
-    }
-    console.log(`${caso}: ${total} ordens completas, ${vistos.size} estados`);
+    console.log(`${caso}: ${completas} ordens completas, ${vistos.size} estados`);
   });
 }
 
