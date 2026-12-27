@@ -1,5 +1,10 @@
 # Changelog
 
+## Agenda avisa quando a duração bate com outro atendimento
+
+- Esticar a duração por cima do próximo cliente responde "Horário ocupado", e nada muda. Antes, o banco já impedia, mas a tela mostrava "Erro interno".
+- Sem mudança de tela e sem migration.
+
 ## Agenda confere se o profissional faz o serviço
 
 - Marcar, trocar o profissional ou o serviço e criar série seguem a mesma regra do fechamento: o servidor recusa serviço que o profissional não faz, e nada é gravado. Antes, o horário entrava e a comanda não fechava.
