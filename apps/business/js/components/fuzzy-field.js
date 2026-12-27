@@ -13,6 +13,7 @@ import { escapeHtml, normalizeSearchText } from '../utils.js';
 // ---------------------------------------------------------------------------------------------
 export const AVISO_PARECIDOS = 'Parecidos, confira';
 const MAX_PARECIDOS = 8;
+const MAX_LETRAS = 100; // texto colado enorme não trava a tela
 const LIGACOES = new Set(['da', 'de', 'do', 'das', 'dos', 'e']);
 
 // Onde o cliente é procurado em qualquer tela. Sem permissão de contato, o telefone nem chega ao app.
@@ -32,7 +33,7 @@ function somDe(palavra) {
 
 function palavrasDe(texto) {
   return String(texto ?? '').normalize('NFC').toLowerCase().split(/[^\p{L}\p{N}]+/u)
-    .map(p => ({ escrita: normalizeSearchText(p).replace(/[^a-z0-9]/g, ''), som: somDe(p) }))
+    .map(p => ({ escrita: normalizeSearchText(p).replace(/[^\p{L}\p{N}]/gu, ''), som: somDe(p) }))
     .filter(p => p.escrita);
 }
 
@@ -82,19 +83,21 @@ function notaParecida(digitada, palavra) {
   return 5 + erros;
 }
 
-// Toda palavra digitada precisa bater em alguma do cadastro, em qualquer ordem. "da", "de", "e" podem sobrar.
-function somarNotas(digitadas, palavras, nota) {
+// Toda palavra digitada precisa bater em alguma do cadastro, em qualquer ordem. Nos certos, cada uma na sua:
+// "silvana silva" não é a Silvana Souza. Nos parecidos, a mesma palavra pode servir de novo e "da", "de", "e"
+// podem sobrar, com nota pior.
+function somarNotas(digitadas, palavras, nota, exato) {
   const usadas = new Set();
   let total = 0;
   for (const digitada of digitadas) {
     let melhor = Infinity;
     let qual = -1;
     palavras.forEach((palavra, i) => {
-      const v = nota(digitada, palavra) + (usadas.has(i) ? 2 : 0);
+      const v = nota(digitada, palavra) + (usadas.has(i) ? (exato ? Infinity : 2) : 0);
       if (v < melhor) { melhor = v; qual = i; }
     });
     if (qual >= 0) { usadas.add(qual); total += melhor; }
-    else if (LIGACOES.has(digitada.escrita)) total += 0.5;
+    else if (!exato && LIGACOES.has(digitada.escrita)) total += 0.5;
     else return Infinity;
   }
   return usadas.size ? total : Infinity;
@@ -123,8 +126,9 @@ function preparar(item, texto, fone) {
   return novo;
 }
 
-export function buscar(consulta, itens, { texto, fone = () => '', max = MAX_PARECIDOS }) {
-  const frase = normalizeSearchText(String(consulta ?? '').trim());
+export function buscar(digitado, itens, { texto, fone = () => '', max = MAX_PARECIDOS }) {
+  const consulta = String(digitado ?? '').trim().slice(0, MAX_LETRAS);
+  const frase = normalizeSearchText(consulta);
   if (!frase) return { certos: [], parecidos: [], total: 0 };
   // A palavra mais longa escolhe primeiro: "jo joao" não gasta "João" com o "jo".
   const digitadas = palavrasDe(consulta).sort((a, b) => b.escrita.length - a.escrita.length);
@@ -132,10 +136,13 @@ export function buscar(consulta, itens, { texto, fone = () => '', max = MAX_PARE
   const numeros = palavrasDe(consulta).map(p => p.escrita).filter(p => /^\d+$/.test(p)).join('');
   const telefone = numeros.length > 11 && numeros.startsWith('55') ? numeros.slice(2) : numeros;
 
-  const avaliar = (pronto, nota) => {
-    const pontos = somarNotas(digitadas, pronto.palavras, nota);
-    if (!telefone || !pronto.fone.includes(telefone)) return pontos;
-    const nome = semNumeros.length ? somarNotas(semNumeros, pronto.palavras, nota) : 0;
+  // Telefone vale a partir de 4 dígitos: com 2 ou 3 (o DDD, por exemplo) quase todo mundo bateria.
+  const avaliar = (pronto, nota, exato) => {
+    const pontos = somarNotas(digitadas, pronto.palavras, nota, exato);
+    if (telefone.length < 4 || !pronto.fone.includes(telefone)) return pontos;
+    let nome = semNumeros.length ? somarNotas(semNumeros, pronto.palavras, nota, exato) : 0;
+    // Número inteiro com um nome que não bate: provavelmente é a pessoa, mas quem escolhe confere.
+    if (nome === Infinity && !exato && telefone.length >= 8) nome = 9;
     return Math.min(pontos, nome + (pronto.fone.endsWith(telefone) ? 0 : 1));
   };
   const daFrase = (pronto, pontos) => {
@@ -150,7 +157,7 @@ export function buscar(consulta, itens, { texto, fone = () => '', max = MAX_PARE
   const resto = [];
   itens.forEach((item, ordem) => {
     const pronto = preparar(item, texto, fone);
-    const pontos = daFrase(pronto, avaliar(pronto, notaEscrita));
+    const pontos = daFrase(pronto, avaliar(pronto, notaEscrita, true));
     if (pontos < Infinity) certos.push({ item, ordem, pontos });
     else resto.push({ item, ordem, pronto });
   });
@@ -165,7 +172,7 @@ export function buscar(consulta, itens, { texto, fone = () => '', max = MAX_PARE
       return notas.get(palavra);
     };
     for (const { item, ordem, pronto } of resto) {
-      const pontos = avaliar(pronto, nota);
+      const pontos = avaliar(pronto, nota, false);
       if (pontos < Infinity) parecidos.push({ item, ordem, pontos });
     }
   }
@@ -229,11 +236,13 @@ export class FuzzyField {
       return;
     }
     const { certos, parecidos } = buscar(e.target.value, this.items, this.busca);
-    // Abreviação ("jp", "mrcs slv"): letras na ordem, com outras no meio. Só quando nada bateu por escrito.
-    if (!certos.length && parecidos.length < 8) {
+    // Abreviação ("jp", "mrcs slv"): letras na ordem, com outras no meio. Só quando nada bateu por escrito
+    // ou quando são poucas letras, que podem ser as iniciais.
+    const vagas = 8 - certos.length - parecidos.length;
+    if (vagas > 0 && (!certos.length || query.length <= 3)) {
       const soltos = this.items.map(item => ({ item, score: this.fuzzyMatch(query, normalizeSearchText(this.labelFn(item))) }))
-        .filter(x => x.score < Infinity && !parecidos.includes(x.item)).sort((a, b) => a.score - b.score);
-      parecidos.push(...soltos.slice(0, 8 - parecidos.length).map(x => x.item));
+        .filter(x => x.score < Infinity && !certos.includes(x.item) && !parecidos.includes(x.item)).sort((a, b) => a.score - b.score);
+      parecidos.push(...soltos.slice(0, vagas).map(x => x.item));
     }
     this.showDropdown(certos, parecidos);
   }

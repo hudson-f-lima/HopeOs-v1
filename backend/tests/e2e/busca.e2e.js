@@ -109,8 +109,11 @@ const hoje = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Pau
   confere('semana: letra errada, com aviso', (await naSemana(r, 'jessoca')).startsWith(AVISO) && await r.locator(`[data-agb-id="${agendamento}"]`).count() === 1, await naSemana(r, 'jessoca'));
   confere('semana: a recepção acha pelo telefone', /Jéssica Gonçalves/.test(await naSemana(r, '7777')));
 
-  // 3) Sem permissão de contato.
+  // 3) Sem permissão.
   const pro = await entrar('profissional@dev.local');
+  await irParaGestao(pro);
+  await pro.fill('#buscaGestao', 'convites');
+  confere('profissional: atalho sem permissão não aparece nem conta', await pro.isHidden('#subtabBtnEquipe') && await pro.isVisible('#gestaoSemResultados') && await pro.textContent('#gestaoSemResultados') === 'Nenhum recurso encontrado.', await pro.textContent('#gestaoSemResultados'));
   await abrirBusca(pro);
   confere('profissional vê o próprio agendamento pelo nome', /Jéssica Gonçalves/.test(await naSemana(pro, 'jessica')), await naSemana(pro, 'jessica'));
   confere('profissional não acha ninguém pelo telefone', await naSemana(pro, '7777') === 'Nada encontrado nesta semana.', await naSemana(pro, '7777'));

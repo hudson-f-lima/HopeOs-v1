@@ -50,6 +50,7 @@ test('BU-01 acha em qualquer ordem, sem acento, com pedaço do nome e pelo telef
   assert.deepEqual(achar('11 96666-5555'), ['Maria Conceição Souza']);
   assert.deepEqual(achar('conceicao'), ['Maria Conceição Souza']);
   assert.deepEqual(achar('ana 7777'), [], 'telefone de outra pessoa não vale para a Ana');
+  assert.deepEqual(achar('11'), [], 'DDD sozinho não traz a lista inteira');
   assert.deepEqual(achar(''), []);
   assert.deepEqual(achar('da'), ['João Pedro da Silva'], '"da" sozinho é texto, não sobra');
 });
@@ -74,6 +75,24 @@ test('BU-03 som e erro de digitação ficam no grupo dos parecidos, nunca entre 
   }
   const dois = buscar('tiago', pessoas('Thiago Melo', 'Tiago Rocha'), BUSCA_CLIENTE);
   assert.deepEqual([nomes(dois.certos), nomes(dois.parecidos)], [['Tiago Rocha'], ['Thiago Melo']]);
+});
+
+test('BU-12 pior caso: uma palavra do cadastro não vale por duas digitadas, e nada disso fica sem aviso', async () => {
+  const { buscar, BUSCA_CLIENTE } = await carregar();
+  for (const [q, nome] of [['silvana silva', 'Silvana Souza'], ['rosana rosa', 'Rosana Lima'], ['ana e maria', 'Mariana Lima'], ['joao da silva', 'João Silva'], ['ana 李娜', 'Ana Lima']]) {
+    assert.deepEqual(nomes(buscar(q, pessoas(nome), BUSCA_CLIENTE).certos), [], q);
+  }
+  assert.deepEqual(nomes(buscar('李娜', pessoas('Ana Lima', '李娜 Chen'), BUSCA_CLIENTE).certos), ['李娜 Chen']);
+  const porNumero = buscar('zap 11900001000', pessoas('Maria Reis', 'Ana Lima'), BUSCA_CLIENTE);
+  assert.deepEqual([nomes(porNumero.certos), nomes(porNumero.parecidos)], [[], ['Maria Reis']], 'número inteiro com nome que não bate: só com aviso');
+});
+
+test('BU-13 texto enorme colado não trava', async () => {
+  const { buscar, BUSCA_CLIENTE } = await carregar();
+  const { lista } = listaGrande();
+  const inicio = performance.now();
+  buscar('mraia '.repeat(20000), lista, BUSCA_CLIENTE);
+  assert.ok(performance.now() - inicio < 2000);
 });
 
 test('BU-04 não inventa: nome sem relação, número errado e palavra curta trocada não aparecem', async () => {
@@ -149,6 +168,8 @@ test('BU-08 o campo acha com letra faltando, sobrando, trocada, invertida, abrev
     assert.ok(achou >= 99, `letra ${caso}: achou ${achou} de 100`);
   }
   const curta = await campo(pessoas('José Pereira', 'Marcos Silva', 'Ana Paula'));
+  const barbearia = await campo(pessoas('JP Barber', 'José Pereira'));
+  assert.deepEqual([barbearia('jp').certos, barbearia('jp').parecidos], [['c0'], ['c1']], 'iniciais seguem achando mesmo com um nome igual');
   assert.deepEqual(['jp', 'mrcs slv', 'anapaula'].map(q => curta(q).parecidos), [['c0'], ['c1'], ['c2']]);
 });
 

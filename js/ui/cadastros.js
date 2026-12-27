@@ -60,7 +60,7 @@ export function renderClientesList() {
     .filter(c => !soAniversarioMes || mesAniversarioDe(c) === mesAtual);
   const limit = query || soAniversarioMes ? 50 : 20;
   const { certos, parecidos, total } = query
-    ? buscar(query, base, { ...BUSCA_CLIENTE, max: limit })
+    ? buscar(query, base, { ...BUSCA_CLIENTE, texto: c => BUSCA_CLIENTE.texto(c) + ' ' + (c.whatsapp || ''), max: limit })
     : { certos: base.slice(0, limit), parecidos: [], total: base.length };
   const hint = document.getElementById('clientesListHint');
   if (hint) {
