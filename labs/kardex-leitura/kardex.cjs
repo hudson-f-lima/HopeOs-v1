@@ -21,7 +21,8 @@ function abrirCursor(cursor) {
   return dados;
 }
 
-// Ordem: instante; no mesmo instante, a linha cujo saldo_anterior continua o saldo corrente; senão, id.
+// Ordem: instante; no mesmo instante, primeiro as cabeças de cadeia (nenhuma outra linha do empate termina
+// no seu saldo_anterior), preferindo a que continua o saldo corrente; por fim id.
 // O banco não grava sequência: linhas da mesma transação têm o mesmo created_at.
 function ordenar(linhas) {
   const resto = [...linhas].sort((a, b) => instante(a.created_at).localeCompare(instante(b.created_at)) || String(a.id).localeCompare(String(b.id)));
@@ -29,9 +30,9 @@ function ordenar(linhas) {
   let saldo = null;
   while (resto.length) {
     const empate = resto.filter(l => instante(l.created_at) === instante(resto[0].created_at));
-    const proxima = empate.find(l => l.saldo_anterior === saldo)
-      || empate.find(l => !empate.some(o => o !== l && o.saldo_posterior === l.saldo_anterior))
-      || empate[0];
+    const cabecas = empate.filter(l => !empate.some(o => o !== l && o.saldo_posterior === l.saldo_anterior));
+    const candidatas = cabecas.length ? cabecas : empate;
+    const proxima = candidatas.find(l => l.saldo_anterior === saldo) || candidatas[0];
     resto.splice(resto.indexOf(proxima), 1);
     ordem.push(proxima);
     saldo = proxima.saldo_posterior;

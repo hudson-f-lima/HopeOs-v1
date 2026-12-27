@@ -115,3 +115,21 @@ test('K09 created_at ausente ou ilegível falha alto em vez de sumir com o lanç
   await assert.rejects(ler(prd(4)), { code: 'STOCK_LEDGER_UNREADABLE' });
   db.produto_estoque_movimentos.pop();
 });
+
+test('K10 empate: a cabeça da cadeia vem antes do elo do meio; o saldo corrente decide entre duas cabeças', async () => {
+  const ordemDe = async linhas => {
+    const base = db.produto_estoque_movimentos.length;
+    db.produto_estoque_movimentos.push(...linhas.map(([n, antes, depois, seg]) => mov(n, prd(4), depois > antes ? 'entrada' : 'venda', Math.abs(depois - antes), antes, depois, t(seg))));
+    const { itens } = await ler(prd(4));
+    db.produto_estoque_movimentos.splice(base);
+    return itens.map(i => i.id);
+  };
+  // saldo corrente 8 casa com o elo do meio (8>7), mas a transação começa em 10>9
+  assert.deepEqual(await ordemDe([[50, 0, 8, '01'], [51, 8, 7, '02'], [52, 10, 9, '02'], [53, 9, 8, '02']]), [uid(50), uid(52), uid(53), uid(51)]);
+  // empate já nos primeiros lançamentos do produto, ids na ordem inversa
+  assert.deepEqual(await ordemDe([[61, 7, 4, '01'], [62, 9, 7, '01']]), [uid(62), uid(61)]);
+  // duas cabeças no mesmo instante: vale a que continua o saldo, não a de menor id
+  assert.deepEqual(await ordemDe([[70, 0, 8, '01'], [71, 5, 4, '02'], [72, 8, 7, '02']]), [uid(70), uid(72), uid(71)]);
+  // sem relação de saldo: desempata por id, qualquer que seja a ordem em que o banco devolve
+  assert.deepEqual(await ordemDe([[81, 3, 2, '01'], [80, 6, 5, '01']]), [uid(80), uid(81)]);
+});
