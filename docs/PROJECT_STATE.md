@@ -84,9 +84,13 @@ Esta seção é a entrada de retomada vigente. As seções datadas abaixo preser
 3. Confirmar implantação remota e homologação humana: buckets privados, configuração Auth/SMTP/OAuth, aparelho real, fluxo fiscal e Red Team multi-tenant. Evidências históricas abaixo não encerram essas pendências.
 4. Em 2026-12-26 estavam abertos, em rascunho: [#232](https://github.com/hudson-f-lima/HopeOs-v1/pull/232), [#236](https://github.com/hudson-f-lima/HopeOs-v1/pull/236), [#238](https://github.com/hudson-f-lima/HopeOs-v1/pull/238), [#262](https://github.com/hudson-f-lima/HopeOs-v1/pull/262), [#264](https://github.com/hudson-f-lima/HopeOs-v1/pull/264), [#265](https://github.com/hudson-f-lima/HopeOs-v1/pull/265), [#268](https://github.com/hudson-f-lima/HopeOs-v1/pull/268), [#269](https://github.com/hudson-f-lima/HopeOs-v1/pull/269). Reconsultar GitHub ao retomar; este é um retrato datado, não um inventário permanente.
 
-### HOPE-CHECKOUT-UX-LAB-01 — PR #274 em rascunho (2026-12-27, sincronizado com `663cd3c`)
+### HOPE-CHECKOUT-UX-LAB-01 — mesclado (#274, `9f229ed`, 2026-12-27)
 
-Só UI e E2E com dados sintéticos; sem backend, SQL ou contrato. Atalho "Abrir checkout" na linha de Comandas; atendimento único com serviço e profissional entra na lista ao abrir; itens no topo, carteira junto do pagamento; guarda quando o campo Profissional diverge do item único da agenda. SW `v1-171` (rollback exige nova versão de cache). Toques agenda→fechamento: 6 → 5, sem contar rolagem. Limites: sem profissional, o serviço segue no campo; escolher outro serviço no campo substitui o da agenda, como na base, e somar exige "+ Adicionar à comanda" (até lá o total mostra só o novo); "Simular comanda" continua abaixo da dobra em 390×844. Falta: decisão e merge exclusivos do Owner/Codex, ensaio em aparelho e com operador.
+Só UI e E2E com dados sintéticos; sem backend, SQL ou contrato. Atalho "Abrir checkout" na linha de Comandas; atendimento único com serviço e profissional entra na lista ao abrir; itens no topo, carteira junto do pagamento; guarda quando o campo Profissional diverge do item único da agenda. SW `v1-171` (rollback exige nova versão de cache). Toques agenda→fechamento: 6 → 5, sem contar rolagem. Limites: sem profissional, o serviço segue no campo; escolher outro serviço no campo substitui o da agenda, como na base, e somar exige "+ Adicionar à comanda" (até lá o total mostra só o novo); "Simular comanda" continua abaixo da dobra em 390×844. Falta: ensaio em aparelho e com operador.
+
+### HOPE-CHECKOUT-UX-03 — PR em rascunho (2026-12-27, base `b193238`)
+
+Só UI e testes. Opções e atalhos de serviço mostram o preço do profissional do campo (mesma regra de `precoDoItem`; "A confirmar" quando não dá para afirmar). Com o item da agenda na lista, escolher outro serviço não muda nada: "Substituir" troca só o serviço desse item (mantém profissional e agendamento), "Adicionar item" soma, e o Simular fica bloqueado até a escolha. Substitui a regra "trocar pelo campo" do LAB-01. SW `v1-173`. Falta: decisão do Owner/Codex, aparelho real e operador.
 
 ## 1. Identificação e produção (conferido em 2026-12-02)
 
