@@ -10,7 +10,7 @@ Aplique AGENTS.md para boot, Git, orçamento, QA e saída. Preserve abaixo as re
 Propostas externas chegam escritas para um sistema que não é este (outra stack, schema do zero, nomes em inglês). O trabalho é traduzir para o que existe, não reescrever o que existe.
 
 ## 1. Ler antes de opinar
-1. Via índices, leia somente a frente ativa e os IDs de decisão/ADRs citados. Use rg -n e trechos de até 80 linhas.
+1. Via índices, leia somente a seção Estado atual de docs/PROJECT_STATE.md e os IDs de decisão/ADRs citados. Use rg -n e trechos de até 80 linhas.
 2. Para cada afirmação da proposta, localize o domínio pelo inventário e pesquise apenas os arquivos correspondentes. Nunca classifique sem olhar. A raiz pública é projeção gerada, não fonte autoral (D-112).
 
 ## 2. Dicionário proposta → HOPE OS

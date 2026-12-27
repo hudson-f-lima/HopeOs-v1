@@ -2,12 +2,12 @@
 
 Autenticação exclusivamente JWT/integrações vigentes. Não reintroduzir token legado. Referências históricas de schema/doctor abaixo exigem conferência no lock e no --help atual; não certificam cobertura atual.
 
-Fonte do procedimento detalhado: `docs/RUNBOOK_MIGRATION_007.md` (passos 5–8). Estado atual: `docs/PROJECT_STATE.md`.
+Fonte do procedimento detalhado: `docs/RUNBOOK_MIGRATION_007.md` (passos 5–8). Estado atual e o que publica cada parte: `docs/PROJECT_STATE.md`, seção Estado atual. O endereço oficial da PWA é o GitHub Pages; os exemplos com `hopeos-v1-frontend.onrender.com` abaixo são da cópia no Render.
 Ferramentas (Node puro, sem dependência nova, todas com `--help`), em `backend/scripts/ops/`:
 
 | Ferramenta | Faz | Escreve? |
 |---|---|---|
-| `doctor.js` | variáveis + Node (`>= 22.23.5`) + `/api/health` + tabelas e RPCs das migrations `001–035+` via PostgREST (`HEAD limit=0`) + Auth settings; para migrations recentes acima do mapa de `doctor.js` até o `migrations.lock` vigente (`001–040`), complemente com `list_migrations` do Supabase (só leitura) | nunca |
+| `doctor.js` | variáveis + Node (`>= 22.23.5`) + `/api/health` + tabelas e RPCs das migrations `001–035+` via PostgREST (`HEAD limit=0`) + Auth settings; para migrations recentes acima do mapa de `doctor.js` até o `migrations.lock` vigente, complemente com `list_migrations` do Supabase (só leitura) | nunca |
 | `bootstrap-admin.js` | empresa + "Unidade principal" + vínculo admin (passo 7) | só com `--apply` |
 | `smoke.js` | health, 401, headers, CORS, `/api/public` 404, CSP/headers da PWA, `config.json` | nunca |
 
