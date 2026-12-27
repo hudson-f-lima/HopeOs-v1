@@ -425,6 +425,7 @@ class ClientAccountService {
   // Limite de fiado do cliente (D-151), um só para a empresa. Vale para fiado novo: a dívida não muda.
   // `versao` é quantas mudanças o limite já teve quando a tela o leu. Ela só cresce, então um pedido antigo que
   // chega de novo nunca volta a valer, nem quando o limite volta ao valor que ele viu.
+  // Confirmar o mesmo valor também conta: invalida um pedido anterior que ainda esteja a caminho.
   async setCreditLimit(scope, { cliente_id, limit_cents, versao, actor_id }, { tx } = {}) {
     requireScope(scope);
     const novo = nonNeg(limit_cents, 'limiteCentavos');
@@ -435,9 +436,9 @@ class ClientAccountService {
     const client = await repo.getClientForUpdate(tx, scope.empresa_id, cliente_id);
     if (!client) throw createAppError('CLIENT_NOT_FOUND', 'Cliente não encontrado.', 404);
     const atual = nonNeg(client.credit_limit_cents ?? 0, 'credit_limit_cents');
-    if (atual === novo) return { changed: false };
     const versaoAtual = await repo.countCreditLimitChanges(tx, scope.empresa_id, cliente_id);
     if (versao !== versaoAtual) {
+      if (atual === novo) return { changed: false }; // repetição de um pedido já gravado: nada a fazer
       throw createAppError('LIMITE_JA_MUDOU', 'O limite deste cliente mudou enquanto a tela estava aberta. Confira o valor atual e tente de novo.', 409,
         { limiteAtualCentavos: atual.toString() });
     }

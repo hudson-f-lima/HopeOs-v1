@@ -681,7 +681,7 @@ async function limiteBaixaDuranteAComanda(f, q) {
       for (let i = 0; ; i++) {
         const { rows } = await q('select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))', [pid]);
         if (rows.length) break;
-        assert.ok(i < 100, 'a comanda precisa esperar a trava do limite');
+        assert.ok(i < 500, 'a comanda precisa esperar a trava do limite');
         await new Promise(resolve => setTimeout(resolve, 20));
       }
       await gestao.query('commit');

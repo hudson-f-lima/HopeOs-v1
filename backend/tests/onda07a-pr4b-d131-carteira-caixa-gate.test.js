@@ -837,26 +837,27 @@ test('limite de fiado: pedido antigo que chega de novo nunca reativa um limite r
   const url = `/api/contas/cliente/${cx.revogado}/limite-fiado`;
   const mudar = (limiteCentavos, versaoLimite) => req(url, { actor: 'admin', method: 'POST', body: { limiteCentavos, versaoLimite } });
   const limite = () => cli(cx.revogado).credit_limit_cents;
-  const aplicado = [10000, 0]; const semEfeito = [0, 0]; const recusado = [30000, 1];
+  const recusar = async (motivo, ...pedidos) => {
+    const antes = limite();
+    for (const pedido of pedidos) assert.equal((await mudar(...pedido)).json.error?.code, 'LIMITE_JA_MUDOU', motivo + ': ' + pedido);
+    assert.equal(limite(), antes);
+  };
 
-  assert.equal((await mudar(...semEfeito)).status, 200);
-  assert.equal((await mudar(...aplicado)).status, 200);
-  assert.equal((await mudar(0, 1)).status, 200, 'a gestão revoga: o valor volta a ser o que o primeiro pedido viu');
-  assert.equal((await mudar(...recusado)).json.error?.code, 'LIMITE_JA_MUDOU');
-  for (const pedido of [aplicado, recusado]) {
-    assert.equal((await mudar(...pedido)).json.error?.code, 'LIMITE_JA_MUDOU', 'repetido: ' + pedido);
-    assert.equal(limite(), '0');
-  }
+  // A gestão confirma "sem fiado"; um pedido de R$ 100 feito antes, da mesma tela, só chega depois.
+  assert.equal((await mudar(0, 0)).status, 200);
+  await recusar('atrasado', [10000, 0]);
+
+  // Aplicado, revogado e repetido: o valor volta a ser o que o pedido viu, a versão não.
+  assert.equal((await mudar(10000, 1)).status, 200);
+  assert.equal((await mudar(0, 2)).status, 200);
+  await recusar('repetido', [10000, 1], [30000, 2], [30000, 2]);
   assert.equal((await fechar('admin', cx.revogado, { carteira: { fiadoCentavos: 100 } })).json.error?.code, 'CREDIT_LIMIT_EXCEEDED');
 
-  // Outro valor em vigor: nem o pedido que não teve efeito, nem o que foi recusado, passam por cima dele.
-  assert.equal((await mudar(5000, 2)).status, 200);
-  for (const pedido of [semEfeito, aplicado, recusado, [0, 1]]) {
-    assert.equal((await mudar(...pedido)).json.error?.code, 'LIMITE_JA_MUDOU', 'repetido: ' + pedido);
-    assert.equal(limite(), '5000');
-  }
+  // Outro valor em vigor: nenhum dos anteriores passa por cima dele.
+  assert.equal((await mudar(5000, 3)).status, 200);
+  await recusar('com outro valor', [0, 0], [10000, 0], [10000, 1], [0, 2], [30000, 2]);
   const conta = await req(`/api/contas/cliente/${cx.revogado}`, { actor: 'admin' });
-  assert.deepEqual([conta.json.data.credit_limit_cents, conta.json.data.credit_limit_version], ['5000', 3], 'a ficha recebe a versão junto do valor');
+  assert.deepEqual([conta.json.data.credit_limit_cents, conta.json.data.credit_limit_version], ['5000', 4], 'a ficha recebe a versão junto do valor');
 });
 
 test('limite de fiado: só a gestão muda, com valor inteiro e sem negativo; o cadastro do cliente não é atalho', async () => {
