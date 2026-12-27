@@ -1,5 +1,13 @@
 # Changelog
 
+## Retorno do cliente: resposta perdida não vira segunda reserva
+
+- Se a internet cai depois de o servidor gravar o retorno, a tela confere a agenda do dia e mostra a reserva que ficou. Antes, oferecia outro horário, e o segundo toque reservava de novo para o mesmo cliente.
+- "Desfazer" só aparece quando o servidor confirmou a reserva a esta tela. A que foi achada na agenda pode ser de outra pessoa: cancela-se pela Agenda.
+- Pedido sem resposta fica avisado na tela e é conferido de novo antes de outro envio, porque pode chegar atrasado. Se a agenda não responde, só resta "Conferir agora".
+- Limite: recarregar ou fechar a tela esquece o pedido sem resposta, e dois envios ao mesmo tempo ainda podem reservar dois horários. A garantia completa pede uma chave de repetição na agenda, no servidor.
+- Só o app muda. Sem migration e sem mudança no servidor.
+
 ## Fiado, troco e estorno: o que faltava
 
 - O estorno de fiado funciona também quando o cliente tem vários fiados e pagou uma parte: abate primeiro o que ele ainda deve e só o que passar disso volta como crédito.
@@ -26,6 +34,7 @@
 - O que só parece com o digitado vem depois, no grupo "Parecidos, confira".
 - Em Assinantes, a busca passa a aceitar o espaço entre nome e sobrenome.
 - Tudo roda no aparelho, sobre o que a tela já carregou. Sem migration e sem mudança de permissão.
+
 ## Depois de fechar a comanda: resultado simples e retorno em dia aberto
 
 - Fechou, o formulário sai da tela. Fica o valor, a forma, o cliente e o recibo num toque; "Nova comanda" traz o formulário de volta.
@@ -263,7 +272,6 @@
 ## Análise de desempenho do salão (D-070)
 - O gestor abre **Painel → Análises → Desempenho do salão** para consultar o faturamento, as visitas identificadas, os produtos vendidos, o ticket por comanda, a ocupação e a fidelização no mesmo período.
 - O destaque mostra quanto fica para o salão em serviços por hora-profissional disponível. A composição financeira detalha o valor das vendas.
-
 
 ## Agendamento pelo link: horários em sequência (D-069)
 - No link, os horários oferecidos começam logo depois de cada atendimento e seguem a duração do serviço (ex.: 09:35, 10:20, 11:05 para um serviço de 45 min), sem buracos entre um cliente e outro.
