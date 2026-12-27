@@ -278,6 +278,22 @@ const visivelSemRolar = async (p, quantos) => {
     await trocar.click();
     assert.deepEqual(await nomes(), ['Corte · Bruno', 'Barba Sintetica · Bruno'], 'troca só o item da agenda');
 
+    // O Simular copia os itens: a escolha continua existindo depois dele.
+    await p.click('#coFormaChips [data-forma-chip="dinheiro"]');
+    await p.click('#btnSimular');
+    await p.locator('#cardPreview').waitFor();
+    await escolherServico('Pezinho');
+    await trocar.waitFor();
+    antesDaEscolha = posts.length;
+    await p.click('#btnSimular');
+    await p.waitForTimeout(600);
+    assert.equal(posts.length, antesDaEscolha, 'depois de simular também não há soma silenciosa');
+    // Recusa de plano era do serviço antigo: não passa para o substituto.
+    await p.evaluate(async () => { const { state } = await import('/js/state.js'); state.comandaItens[0].semPlano = true; });
+    await trocar.click();
+    assert.deepEqual(await nomes(), ['Pezinho · Bruno', 'Barba Sintetica · Bruno']);
+    assert.equal(await p.evaluate(async () => { const { state } = await import('/js/state.js'); return state.comandaItens[0].semPlano; }), undefined);
+
     // Sem profissional no campo, preço que varia entre profissionais não é afirmado.
     await p.fill('#coProfissional', '');
     await p.fill('#coServico', 'Barba Sintetica');

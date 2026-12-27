@@ -426,6 +426,7 @@ function substituirServico() {
   const alvo = escolhaPendente();
   if (!alvo) return;
   alvo.servicoId = state.fuzzyServico.getValue();
+  delete alvo.semPlano; // a recusa do plano era do serviço que saiu
   limparCobertura(alvo);
   state.fuzzyServico.setValue(null);
   hideAttachSuggestion();
@@ -848,6 +849,9 @@ export async function simular() {
     await atualizarCobertura(itens, clienteId, state.agendamentoIdParaCheckout, continua);
     if (!continua()) return;
     const mudou = coberturaMudou(state.comandaItens, itens);
+    // A lista é trocada pela cópia: o alvo de "Substituir" passa a ser o item copiado.
+    const posicaoDaAgenda = state.comandaItens.indexOf(itemDaAgenda);
+    if (posicaoDaAgenda >= 0) itemDaAgenda = itens[posicaoDaAgenda];
     state.comandaItens = itens;
     coberturaChave = chaveDaCobertura();
     versao = versaoDoRascunho();
