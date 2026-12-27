@@ -8,6 +8,7 @@ const clock = require('../src/config/clock');
 const { installMemoryBackend } = require('../src/dev/memoryBackend');
 const { SupabaseRepository } = require('../src/repositories/SupabaseRepository');
 const { CascadeWaitlistService } = require('../src/capacity/CascadeWaitlistService');
+const { executarCancelamento } = require('../src/services/PublicBookingService');
 const { setAuthProvider } = require('../src/auth/provider');
 const { setIdentityStore, createMemoryIdentityStore } = require('../src/auth/identityStore');
 const { app } = require('../src/app');
@@ -146,21 +147,34 @@ test('dois profissionais disputam o mesmo recurso com um vencedor', async () => 
   assert.equal(resultados.filter(r => r.status === 'fulfilled').length, 1);
   assert.equal(db.gap_fill_offers.filter(o => o.status === 'claimed').length, 1);
 });
-test('cancelamento confirmado dispara cascata e indisponibilidade posterior não falha o cancelamento', async () => {
+// D-129: a oferta automática fica desligada. Cancelar libera o horário e não oferece a vaga a ninguém.
+const abertas = () => db.gap_fill_offers.filter(o => o.status === 'open').length;
+test('controle: a mesma vaga geraria ofertas se o serviço fosse chamado', async () => {
+  assert.equal((await disparar()).ofertas.length, 5);
+  assert.equal(abertas(), 5);
+});
+test('cancelamento pela equipe não cria oferta automática', async () => {
   db.agendamentos[0].status = 'agendado';
   const response = await request('/agenda/' + AG + '/status', { method: 'PATCH', body: { novoStatus: 'cancelado' } });
   assert.equal(response.status, 200);
   assert.equal(response.body.data.original.status, 'cancelado');
-  assert.equal(response.body.data.cascata.ofertas.length, 5);
-  db = semear(); db.agendamentos[0].status = 'agendado';
-  const original = SupabaseRepository.prototype.versaoDisponibilidade;
-  SupabaseRepository.prototype.versaoDisponibilidade = async () => { throw new Error('indisponível'); };
-  try {
-    const failure = await request('/agenda/' + AG + '/status', { method: 'PATCH', body: { novoStatus: 'cancelado' } });
-    assert.equal(failure.status, 200);
-    assert.equal(db.agendamentos[0].status, 'cancelado');
-    assert.equal(failure.body.data.cascata.motivo, 'indisponivel');
-  } finally { SupabaseRepository.prototype.versaoDisponibilidade = original; }
+  assert.equal(db.agendamentos[0].status, 'cancelado');
+  assert.equal(abertas(), 0);
+  assert.equal('cascata' in response.body.data, false);
+});
+test('cancelamento pelo cliente, simples ou em grupo, não cria oferta automática', async () => {
+  const cancelar = extra => executarCancelamento({ repo, ag: db.agendamentos[0], etapasAg: [db.agendamentos[0]],
+    pode: { cancelar: true }, ehGrupo: false, agora: NOW, ...extra });
+  db.agendamentos[0].status = 'agendado';
+  await cancelar();
+  assert.equal(db.agendamentos[0].status, 'cancelado');
+  assert.equal(abertas(), 0);
+  db = semear();
+  const grupo = '91210000-0000-4000-8000-0000000000aa';
+  Object.assign(db.agendamentos[0], { status: 'agendado', grupo_id: grupo, grupo_seq: 1 });
+  await cancelar({ ehGrupo: true });
+  assert.equal(db.agendamentos[0].status, 'cancelado');
+  assert.equal(abertas(), 0);
 });
 test('API aplica RBAC, unidade da sessão, cliente associado e recusa tenant do corpo', async () => {
   assert.equal((await request('/unit-resources', { role: null })).status, 401);
