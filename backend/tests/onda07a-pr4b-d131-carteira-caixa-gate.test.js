@@ -32,7 +32,7 @@ const M_REC = randomUUID();
 const M_PROF = randomUUID();
 // Um cliente por caso do fechamento único: saldo, dívida e lotes não se misturam.
 const cx = Object.fromEntries(['fiado', 'quita', 'credito', 'troco', 'semSaldo', 'disputa', 'replay', 'perm', 'antigo', 'gorjeta', 'parcial', 'volta', 'pago',
-  'ambiguo', 'cashback', 'relatorio', 'entrada', 'vencido', 'teto', 'profReceb', 'varios', 'divergente', 'cbGasto', 'cbParte', 'cbVolta', 'cbOrdem', 'cbPartes', 'cbVence', 'cbAjuste'].map(k => [k, randomUUID()]));
+  'ambiguo', 'cashback', 'relatorio', 'entrada', 'vencido', 'teto', 'profReceb', 'varios', 'divergente', 'cbGasto', 'cbParte', 'cbVolta', 'cbOrdem', 'cbPartes', 'cbVence', 'cbAjuste', 'cbDevAjuste', 'cbDevVence', 'cbDevFica', 'cbDeNovo'].map(k => [k, randomUUID()]));
 const SEM_LIMITE = randomUUID();
 const users = { admin: randomUUID(), recepcao: randomUUID(), prof1: randomUUID() };
 
@@ -643,6 +643,37 @@ test('cashback que a gestão já tirou por ajuste não é cobrado de novo no est
   assert.equal(r.status, 201, JSON.stringify(r.json));
   assert.deepEqual(cashbackDo(await estornar(venda)), [0, 0, 0]);
   assert.equal((await conta(id)).credito, 1000);
+}));
+
+test('cashback devolvido por outro estorno: tirado por ajuste, vencido ou ainda na carteira, nunca é cobrado a mais', () => comCashback(async gerar => {
+  for (const [id, depois] of [[cx.cbDevAjuste, 'ajuste'], [cx.cbDevVence, 'vence'], [cx.cbDevFica, 'fica']]) {
+    await depositar(id, 1000);
+    const gerou = await gerar(id);
+    const gastou = await vender(id, { pago: 5400, carteira: { resgateCentavos: 600 } });
+    assert.equal((await estornar(gastou)).status, 201);
+    assert.equal((await conta(id)).credito, 1600);
+    if (depois === 'ajuste') {
+      const r = await req(`/api/contas/cliente/${id}/ajustes`, { actor: 'admin', method: 'POST',
+        body: { valorCentavos: -600, bucket: 'cashback', motivo: 'Cashback lançado errado', idempotencyKey: randomUUID() } });
+      assert.equal(r.status, 201, JSON.stringify(r.json));
+    }
+    if (depois === 'vence') for (const l of flowStore.state.client_wallet_ledger.filter(x => x.cliente_id === id && x.bucket_type === 'cashback_expiring')) l.expires_at = '2026-07-14T00:00:00Z';
+    assert.deepEqual(cashbackDo(await estornar(gerou)), depois === 'fica' ? [600, 0, 0] : [0, 0, 0], depois);
+    assert.equal((await conta(id)).credito, 1000, depois);
+  }
+}));
+
+test('cashback devolvido e gasto de novo conta uma vez, também com estorno em partes no meio', () => comCashback(async gerar => {
+  const id = cx.cbDeNovo;
+  await depositar(id, 5000);
+  const gerou = await gerar(id, 2);
+  const [item] = memDb.comando_itens.filter(i => i.comando_id === gerou);
+  const gastou = await vender(id, { pago: 4800, carteira: { resgateCentavos: 1200 } });
+  assert.deepEqual(cashbackDo(await estornar(gerou, { tipo: 'parcial', itens: [{ comandoItemId: item.id, quantidade: 1, devolveEstoque: false }] })), [0, 600, 600]);
+  assert.equal((await estornar(gastou)).status, 201);
+  await vender(id, { pago: 5000, carteira: { resgateCentavos: 1000 } });
+  assert.deepEqual(cashbackDo(await estornar(gerou)), [200, 400, 400]);
+  assert.equal((await conta(id)).credito, 4000, '5000 pagos menos os 1000 usados na comanda que ficou');
 }));
 
 test('cashback gasto numa comanda também estornada: em qualquer ordem, o cliente termina sem ganho', () => comCashback(async gerar => {

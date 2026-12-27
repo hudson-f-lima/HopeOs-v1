@@ -2722,6 +2722,6 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 **Escolha do Platform Owner em 2026-12-27 ("Preparar o desconto").** Sem migration. O merge tem autorização própria. Muda a linha "Cashback gerado na venda e já gasto" da D-142 e a parte correspondente dos itens 2 e 5.
 
 - **Regra** — no estorno, a parte já gasta do cashback que a comanda gerou é descontada do crédito que o cliente ainda tiver na unidade, no mesmo ato e por lançamento novo (`estorno_cashback_gasto`). Sai primeiro o crédito que vence, depois o crédito livre, que pode ser troco guardado ou crédito avulso pago pelo cliente. Entra na conta o crédito devolvido pelo próprio estorno.
-- **Limite** — nunca passa do crédito existente, nunca gera fiado e não mexe no caixa. O que faltar fica no aviso da tela e no evento `carteira.estorno_comanda_lancado`; não é cobrado depois.
-- **Uma vez só** — estorno repetido ou em partes não conta de novo o mesmo gasto, inclusive com o cashback vencido. Cashback que a gestão já tirou por ajuste não conta como gasto.
+- **Limite** — nunca passa do crédito existente, nunca gera fiado e não mexe no caixa. O que faltar fica no aviso da tela e no evento `carteira.estorno_comanda_lancado`; não é cobrado depois, nem quando a comanda que gastou o cashback é estornada em seguida e o devolve.
+- **Uma vez só** — estorno repetido ou em partes não conta de novo o mesmo gasto, inclusive com o cashback vencido. Cashback que a gestão já tirou por ajuste, que venceu ou que voltou por outro estorno não conta como gasto.
 - **Estornos anteriores** — não são reprocessados.

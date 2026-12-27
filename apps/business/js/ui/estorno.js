@@ -108,7 +108,7 @@ function textoDoEstorno(r) {
   const descontado = c?.cashbackDescontadoCentavos || 0;
   if (descontado) partes.push(`${centsToBRL(descontado)} de cashback já usado foi descontado do crédito do cliente.`);
   const semCredito = (c?.cashbackJaUsadoCentavos || 0) - descontado;
-  if (semCredito > 0) partes.push(`Atenção: ${centsToBRL(semCredito)} de cashback desta comanda já tinha sido usado e o cliente não tem crédito para descontar.`);
+  if (semCredito > 0) partes.push(`Atenção: ${centsToBRL(semCredito)} de cashback desta comanda já tinha sido usado e não havia crédito nesta unidade para descontar.`);
   return partes.join(' ');
 }
 
