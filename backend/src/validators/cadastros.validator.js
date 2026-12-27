@@ -527,10 +527,17 @@ function validateCategoriaPayload(payload = {}, { parcial = false } = {}) {
 // F4.4 — lista_espera (001_init.sql): sem coluna updated_at, nao usar withUpdatedAt aqui.
 const LISTA_ESPERA_STATUS = new Set(['aguardando', 'contatado', 'agendado', 'cancelado']);
 
+// Só o dia, AAAA-MM-DD, e que exista: Date.parse aceita 30/02 e empurra para março.
+function dataExiste(v) {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const t = Date.parse(`${v}T00:00:00Z`);
+  return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === v;
+}
+
 function dateOnlyField(value, field) {
   if (value === undefined || value === null || value === '') return undefined;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value))) {
-    throw createAppError('INVALID_FIELD', `${field} deve estar no formato YYYY-MM-DD.`, 422, { field, value });
+  if (!dataExiste(String(value))) {
+    throw createAppError('INVALID_FIELD', `${field} deve ser uma data que existe, no formato YYYY-MM-DD.`, 422, { field, value });
   }
   return String(value);
 }
@@ -586,6 +593,7 @@ function validateUpdateListaEsperaPayload(payload = {}) {
 }
 
 module.exports = {
+  dataExiste,
   validateUUID,
   validateCreateClientePayload,
   validateUpdateClientePayload,

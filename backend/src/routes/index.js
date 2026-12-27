@@ -15,9 +15,10 @@ const { prepararEstornoCarteira, lancarEstornoCarteira, resumoDoEstorno } = requ
 const { normalizarCarteira, incluirCarteiraNoCheckout, resumoDaCarteira, conferirCarteira, lancarCarteiraNoFechamento } = require('../flow/CarteiraNoFechamento');
 const { fecharComLedger, lancarFechamentoNoLedger, espelharComandaNaMemoria, espelharEstornoNaMemoria, escopoDoFechamento } = require('../flow/FechamentoLedger');
 const { checkoutAnterior, revisaoFinanceira, comandoIdDoAgendamento, agendamentoDoCheckout, agendamentosDoCheckout, conflitoComandaDoAgendamento, AGENDAMENTO_COMANDA_JA_FECHADA } = require('../services/CheckoutReplay');
-const { validateCreateAgendamentoPayload, validateStatusChangePayload, validateReagendamentoPayload, validateSlotsQuery, assertTransicaoStatus, TRANSICOES } = require('../validators/agenda.validator');
+const { exigirDataExistente, validateCreateAgendamentoPayload, validateStatusChangePayload, validateReagendamentoPayload, validateSlotsQuery, assertTransicaoStatus, TRANSICOES } = require('../validators/agenda.validator');
 const {
   validateUUID,
+  dataExiste,
   validateCreateClientePayload,
   validateUpdateClientePayload,
   validateCreateServicoPayload,
@@ -678,6 +679,7 @@ async function comMarcadores(req, repo, data) {
 router.get('/agenda', authorize('agenda:ver'), async (req, res, next) => {
   try {
     const repo = new SupabaseRepository(req.auth.empresa_id);
+    if (req.query.data) exigirDataExistente(req.query.data, 'data');
     let data = await agendaVisivel(req, repo, req.query.data ? { data: req.query.data } : {});
     // Ícones do card (D-077): só a pedido da tela e só com o dia informado, para não pesar
     // em quem lê a agenda inteira. Assinatura só para quem pode ver assinaturas.
@@ -727,7 +729,7 @@ router.get('/agenda/lembretes', authorize('agenda:ver'), async (req, res, next) 
       const [y, m, d] = hoje.split('-').map(Number);
       data = new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
     }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(data)) || Number.isNaN(Date.parse(`${data}T00:00:00Z`))) {
+    if (!dataExiste(String(data))) {
       throw createAppError('INVALID_DATE', 'data deve estar no formato AAAA-MM-DD.', 422);
     }
     const repo = new SupabaseRepository(req.auth.empresa_id);
@@ -1997,7 +1999,7 @@ router.get('/lista-espera', authorize('espera:ver'), async (req, res, next) => {
 router.get('/lista-espera/compativeis', authorize('espera:ver'), async (req, res, next) => {
   try {
     const { data, horario } = req.query;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(data || '')) || Number.isNaN(Date.parse(`${data}T00:00:00Z`))) throw createAppError('INVALID_DATE', 'data deve estar no formato AAAA-MM-DD.', 422);
+    if (!dataExiste(String(data || ''))) throw createAppError('INVALID_DATE', 'data deve estar no formato AAAA-MM-DD.', 422);
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(horario || ''))) throw createAppError('INVALID_TIME', 'horario deve estar no formato HH:MM.', 422);
     const profissionalId = validateUUID(req.query.profissionalId, 'profissionalId');
     const repo = new SupabaseRepository(req.auth.empresa_id);
