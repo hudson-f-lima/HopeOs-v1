@@ -1,5 +1,5 @@
 import { api, getSession, onAuthContextChanged } from './api.js';
-import { startOfWeek, todayStr, weekDates } from './utils.js';
+import { hojeNoSalao, startOfWeek, todayStr, weekDates } from './utils.js';
 
 export const stateBus = new EventTarget();
 
@@ -268,6 +268,7 @@ export async function loadWeekAgenda(opts = {}) {
   const contextoValido = capturarContextoAgenda();
   const inicio = state.currentWeekStart;
   const dates = weekDates(inicio);
+  const pedidaEm = hojeNoSalao();
   ++seqExcecoes;
   definirExcecoes('nao_solicitado');
   state.agendaCarregando = true;
@@ -297,6 +298,7 @@ export async function loadWeekAgenda(opts = {}) {
   state.agendaFalhasDias = new Set(falhasDias);
   dates.forEach((d, i) => { state.weekAgenda[d] = results[i]; });
   state.semanaCarregada = inicio;
+  state.agendaPedidaEm = pedidaEm; // agenda pedida ontem não confirma o dia de hoje (Precisa de você)
   contextoSemana = contextoValido;
   if (falhasDias.length < dates.length) state.agendaAtualizadaEm = new Date();
   if (!silent) stateBus.dispatchEvent(new CustomEvent('agenda:updated', { detail: state.weekAgenda }));

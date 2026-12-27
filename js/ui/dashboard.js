@@ -8,7 +8,7 @@ import {
   getInsightsRetention
 } from '../api.js';
 import { state, findProfissionalNome, stateBus, sessionRoleIn, sessionPode } from '../state.js';
-import { baixarArquivo, centsToBRL, csvMoeda, escapeHtml, formatDDMM, todayStr, toCsv, waLink } from '../utils.js';
+import { agoraNoSalao, baixarArquivo, centsToBRL, csvMoeda, escapeHtml, formatDDMM, hojeNoSalao, todayStr, toCsv, waLink } from '../utils.js';
 import { atualizandoOcupacao, detalheOcupacao, minutosTxt, ocupacaoPctTxt, resumoOcupacao } from './ocupacao.js';
 import { abrirFolha, atualizarCartoes, renderFaces } from './painelBento.js';
 import { atualizarOportunidades } from './painelPrecisa.js';
@@ -83,7 +83,8 @@ let caixaHoje = null;
 
 function pendencias() {
   const itens = [];
-  if (caixaHoje && caixaHoje.comandas > 0 && (!caixaHoje.fechado || caixaHoje.desatualizado)) {
+  const { dia: hoje, segundos } = agoraNoSalao();
+  if (caixaHoje && caixaHoje.data === hoje && caixaHoje.comandas > 0 && (!caixaHoje.fechado || caixaHoje.desatualizado)) {
     itens.push({
       id: 'caixa',
       titulo: caixaHoje.fechado ? 'O caixa mudou depois do fechamento' : 'O caixa de hoje ainda não foi fechado',
@@ -92,9 +93,8 @@ function pendencias() {
       folha: 'folhaCaixa'
     });
   }
-  const agora = new Date();
-  const hhmmAgora = `${String(agora.getHours()).padStart(2, '0')}:${String(agora.getMinutes()).padStart(2, '0')}`;
-  const semConfirmar = safeArray(state.weekAgenda && state.weekAgenda[todayStr()])
+  const hhmmAgora = `${String(Math.floor(segundos / 3600)).padStart(2, '0')}:${String(Math.floor(segundos / 60) % 60).padStart(2, '0')}`;
+  const semConfirmar = safeArray(state.weekAgenda && state.weekAgenda[hoje])
     .filter(a => a.status === 'agendado' && String(a.horario || '').slice(0, 5) >= hhmmAgora).length;
   if (semConfirmar) {
     itens.push({ id: 'confirmar', titulo: `${semConfirmar} horário(s) de hoje sem confirmação`, meta: 'Confirme com o cliente para evitar falta.', botao: 'Ver agenda', tab: 'agenda' });
@@ -107,7 +107,7 @@ function pendencias() {
 }
 
 function renderActionStrip() {
-  const actions = el('dashboardActionStrip');
+  const actions = el('dashboardActionStrip'); diaDaFaixa = hojeNoSalao();
   if (!actions) return;
   const itens = pendencias();
   stateBus.dispatchEvent(new CustomEvent('painel:pendencias', { detail: itens }));
@@ -378,16 +378,16 @@ async function loadCashflow() {
 async function loadRetention(fonte = null) {
   const node = el('dbPeopleWidget');
   if (node) node.innerHTML = loadingState();
-
+  const dia = hojeNoSalao(); // o dia do pedido, não o da resposta
   try {
     state.insights.retention = await (fonte || getInsightsRetention());
-    state.insights.retentionErro = null;
+    state.insights.retentionErro = null; state.insights.retentionDia = dia;
     renderPeople();
     renderActionStrip();
   } catch(err) {
     // D-096: a face Clientes diz o motivo em vez de ficar em "Carregando…" ou com o número da abertura anterior.
     state.insights.retention = null; state.insights.retentionErro = err.message;
-    renderFaces();
+    renderFaces(); renderActionStrip();
     setWidgetError('dbPeopleWidget', 'Erro Retention: ' + err.message);
   }
 }
@@ -601,6 +601,12 @@ function registrarDetalhesDoPainel() {
   registrarDetalhe('piloto', { folhas: ['folhaClientes'], chave: () => periodo() + '|' + janelaRetorno(), carregar: gestao(loadPiloto) });
 }
 
+// Virou o dia com o app aberto: redesenha com o que já existe (sem consultar) para o que é de ontem não passar por hoje.
+// Confere na meia-noite e no máximo a cada minuto: o temporizador longo não conta o tempo em que o computador dormiu.
+let diaDaFaixa = null;
+function conferirDia() { if (state.session && diaDaFaixa && diaDaFaixa !== hojeNoSalao()) renderActionStrip(); }
+function esperarMeiaNoite() { setTimeout(() => { conferirDia(); esperarMeiaNoite(); }, Math.min(60, 86401 - agoraNoSalao().segundos) * 1000); }
+
 // O Painel atualiza ao abrir a aba (app.js → showTab) e depois de fechar comanda ou estornar (D-089: sem botão).
 export function initDashboard() {
   el('btnExportarContador')?.addEventListener('click', exportarParaContador);
@@ -631,6 +637,8 @@ export function initDashboard() {
   stateBus.addEventListener('painel:periodo', atualizarPeloPeriodo);
   registrarDetalhesDoPainel();
   stateBus.addEventListener('agenda:updated', renderActionStrip);
+  document.addEventListener('visibilitychange', conferirDia); // celular dormiu na virada: confere ao voltar
+  esperarMeiaNoite();
 
   stateBus.addEventListener('checkout:closed', () => {
     if (state.activeTab === 'dashboard' && sessionPode('painel:operacional')) atualizarDashboard();
