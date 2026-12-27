@@ -130,6 +130,87 @@ async function fecharComanda(p, itens, cliente) {
   await p.click('text=Tentar de novo');
   confere('falha na consulta: avisa e tentar de novo funciona', (await vagas(p)).length === 3 && await p.isVisible('#resValor'));
 
+  // ---- Resposta perdida: o que o servidor gravou vale, e nunca vira uma segunda reserva ----
+  const conta = async inicio => (await db('agendamentos')).slice(inicio).filter(a => a.status === 'agendado');
+  const perderResposta = (rota, chega = true) => {
+    let falta = true;
+    return p.route(rota, async r => {
+      if (r.request().method() !== 'POST' || !falta) return r.continue();
+      falta = false;
+      if (chega) await r.fetch();
+      return r.abort();
+    });
+  };
+  // Insiste como uma pessoa faria: enquanto a tela não confirmar, toca no primeiro horário que ela oferecer.
+  const insistir = async () => {
+    for (let i = 0; i < 3 && !(await p.isVisible('.co-retorno-feito')); i++) {
+      if (await p.isVisible('.co-retorno-vaga:not([disabled])')) await p.click('.co-retorno-vaga:not([disabled]) >> nth=0');
+      await p.waitForFunction(() => document.querySelector('.co-retorno-feito') || !/Marcando|Procurando|Conferindo/.test(document.getElementById('coRetornoMsg')?.textContent || ''));
+    }
+  };
+  esperado = 409;
+  for (const [nome, rota, itens, linhas] of [
+    ['um serviço', '**/api/agenda', [['Corte', 'Ana']], 1],
+    ['dois serviços', '**/api/agenda/atendimentos', [['Corte', 'Ana'], ['Barba', 'Ana']], 2]
+  ]) {
+    await fecharComanda(p, itens, 'Cliente Teste');
+    v = await vagas(p);
+    antes = (await db('agendamentos')).length;
+    await perderResposta(rota);
+    await insistir();
+    await p.unroute(rota);
+    novos = await conta(antes);
+    confere(`resposta perdida, ${nome}: uma reserva só`, novos.length === linhas, JSON.stringify(novos.map(a => [a.data, a.horario])));
+    confere(`resposta perdida, ${nome}: a tela mostra a reserva gravada`, (await p.textContent('.co-retorno-feito')).includes(`${v[0].dia} às ${v[0].hora}, com Ana`), await p.textContent('.co-retorno-feito'));
+    confere(`resposta perdida, ${nome}: sem certeza de quem marcou, não oferece desfazer`, !(await p.isVisible('[data-retorno="desfazer"]')) && /cancele pela Agenda/.test(await p.textContent('#coRetorno')));
+  }
+
+  const soODia = /\/api\/agenda\?data=[\d-]+$/;
+  await fecharComanda(p, [['Corte', 'Ana']], 'Cliente Teste');
+  v = await vagas(p);
+  antes = (await db('agendamentos')).length;
+  await perderResposta('**/api/agenda');
+  await p.route(soODia, r => r.abort());
+  await p.click('.co-retorno-vaga >> nth=0');
+  await p.waitForSelector('[data-retorno="conferir"]:not([disabled])');
+  confere('sem resposta e sem agenda: diz que não sabe e não oferece outro horário', /Não sei se o retorno/.test(await p.textContent('#coRetornoMsg')) && (await p.$$('.co-retorno-vaga')).length === 0 && await p.isDisabled('[data-retorno="dias"][data-valor="21"]'), await p.textContent('#coRetornoMsg'));
+  await p.unroute(soODia); await p.unroute('**/api/agenda');
+  await p.click('[data-retorno="conferir"]');
+  await p.waitForSelector('.co-retorno-feito');
+  confere('"Conferir agora" acha a reserva gravada, sem criar outra', (await conta(antes)).length === 1 && (await p.textContent('.co-retorno-feito')).includes(`${v[0].dia} às ${v[0].hora}`));
+
+  // Outra pessoa marca o mesmo horário para o mesmo cliente enquanto a lista está na tela.
+  const dataDe = vaga => dia([...Array(40).keys()].find(n => ddmm(dia(n)) === vaga.dia.slice(-5)));
+  const marcarPorFora = vaga => preparar('/agenda', { clienteId: 'cccccccc-0000-4000-8000-000000000001', profissionalId: ana.id, servicoId: corte.id, data: dataDe(vaga), horario: vaga.hora });
+  await fecharComanda(p, [['Corte', 'Ana']], 'Cliente Teste');
+  v = await vagas(p);
+  antes = (await db('agendamentos')).length;
+  await marcarPorFora(v[0]);
+  await p.click('.co-retorno-vaga >> nth=0');
+  await p.waitForSelector('.co-retorno-feito');
+  confere('reserva que já existia: mostra, não cria outra e não oferece desfazer', (await conta(antes)).length === 1 && !(await p.isVisible('[data-retorno="desfazer"]')), await p.textContent('#coRetorno'));
+
+  // Pedido sem resposta que ainda não aparece na agenda: a tela não afirma que falhou, e o aviso não some.
+  await fecharComanda(p, [['Corte', 'Ana']], 'Cliente Teste');
+  v = await vagas(p);
+  antes = (await db('agendamentos')).length;
+  const semResposta = async () => { const t = await p.textContent('#coRetorno'); return t.includes(`${v[0].hora} de ${v[0].dia.slice(-5)} ficou sem resposta`) && !/não foi marcado/.test(t); };
+  await perderResposta('**/api/agenda', false);
+  await p.click('.co-retorno-vaga >> nth=0');
+  await p.waitForFunction(() => document.querySelector('.co-retorno-vaga:not([disabled])') && !/Marcando/.test(document.getElementById('coRetornoMsg').textContent));
+  confere('pedido sem resposta: avisa a dúvida, sem dizer que não marcou', (await conta(antes)).length === 0 && await semResposta(), await p.textContent('#coRetornoMsg'));
+  await p.click('[data-retorno="dias"][data-valor="30"]'); await p.waitForSelector('.co-retorno-vaga');
+  confere('trocar o intervalo não apaga a dúvida', await semResposta());
+  await p.click('.co-retorno-vaga >> nth=0'); await p.waitForSelector('.co-retorno-feito');
+  confere('marcar outro horário mantém o aviso do pedido sem resposta', (await conta(antes)).length === 1 && await semResposta() && await p.isVisible('[data-retorno="desfazer"]'), await p.textContent('#coRetorno'));
+  await p.click('[data-retorno="desfazer"]'); await p.waitForSelector('.co-retorno-vaga');
+  await marcarPorFora(v[0]); // o envio perdido chega atrasado
+  await p.click('.co-retorno-vaga >> nth=1');
+  await p.waitForFunction(h => document.querySelector('.co-retorno-feito')?.textContent.includes(h), v[0].dia);
+  confere('envio que chega atrasado: outro toque não cria a segunda reserva', (await conta(antes)).length === 1 && (await p.textContent('.co-retorno-feito')).includes(`${v[0].dia} às ${v[0].hora}`), await p.textContent('.co-retorno-feito'));
+  await p.unroute('**/api/agenda');
+  esperado = null;
+
   // ---- Sem cliente não há retorno ----
   await fecharComanda(p, [['Corte', 'Ana']]);
   confere('sem cliente: resultado sem retorno', !(await p.isVisible('#coRetorno')) && (await p.textContent('#resForma')) === 'Pix');

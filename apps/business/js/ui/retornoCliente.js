@@ -40,6 +40,12 @@ export async function acharHorarios({ alvo, hora, itens, consultar }) {
   return { certos: ordenar(certos), outros: ordenar(outros) };
 }
 
+// Este cliente já tem na agenda do dia as mesmas etapas: serviço, pessoa e hora. Não diz quem reservou.
+export function estaNaAgenda(agenda, clienteId, etapas) {
+  return etapas.every(e => (agenda || []).some(x => x.cliente_id === clienteId && ['agendado', 'confirmado'].includes(x.status) &&
+    x.servico_id === e.servicoId && x.profissional_id === e.profissionalId && String(x.horario).slice(0, 5) === e.inicio));
+}
+
 // Serviços da comanda que a pessoa logada pode agendar. Sem cliente, sem serviço ou sem permissão, não há retorno.
 function itensDoRetorno(itens) {
   if (!sessionPode('agenda:ver') || !sessionPode('agenda:criar')) return [];
@@ -52,11 +58,14 @@ function itensDoRetorno(itens) {
 }
 
 const caixa = () => document.getElementById('coRetorno');
-let atual = null; // { clienteId, clienteNome, hora, itens, dias, fase, certos, outros, verOutros, marcado, ocupado, msg }
+let atual = null; // { clienteId, clienteNome, hora, itens, dias, fase, certos, outros, verOutros, marcado, incertos, ocupado, msg }
+// marcado.id (ou grupoId) só existe quando o servidor respondeu a esta tela; sem ele, a reserva pode ser de outra pessoa e não há Desfazer.
+// incertos: pedidos enviados sem resposta. Não aparecer na agenda agora não prova que não foram gravados.
 let pedido = 0;
 
 const dia = data => WEEKDAY_LABELS[new Date(data + 'T12:00:00').getDay()] + ', ' + formatDDMM(data);
 const juntar = nomes => [...new Set(nomes)].join(', ').replace(/, ([^,]*)$/, ' e $1');
+const quando = lista => juntar(lista.map(o => o.inicio + ' de ' + formatDDMM(o.data)));
 const comQuem = o => juntar(o.etapas.map(e => e.profissionalNome));
 
 function desenhar() {
@@ -65,12 +74,14 @@ function desenhar() {
   box.classList.toggle('hidden', !atual);
   if (!atual) { box.innerHTML = ''; return; }
   const a = atual;
+  const duvida = a.incertos.length && a.fase !== 'incerto'
+    ? `<p class="body-sm" role="status">O pedido das ${escapeHtml(quando(a.incertos))} ficou sem resposta e ainda pode entrar na agenda. Confira a Agenda depois.</p>` : '';
   if (a.marcado) {
     box.innerHTML = `
       <h3 id="coRetornoTitulo" tabindex="-1">Retorno marcado</h3>
       <p class="co-retorno-feito">${escapeHtml(dia(a.marcado.data))} às ${escapeHtml(a.marcado.inicio)}, com ${escapeHtml(comQuem(a.marcado))}</p>
-      ${sessionPode('agenda:cancelar') ? `<button type="button" class="btn-link" data-retorno="desfazer"${a.ocupado ? ' disabled' : ''}>Desfazer</button>` : ''}
-      <p class="body-sm" role="status">${escapeHtml(a.msg)}</p>`;
+      ${!a.marcado.id && !a.marcado.grupoId ? '<p class="body-sm">Já está na agenda. Para desfazer, cancele pela Agenda.</p>' : sessionPode('agenda:cancelar') ? `<button type="button" class="btn-link" data-retorno="desfazer"${a.ocupado ? ' disabled' : ''}>Desfazer</button>` : ''}
+      <p class="body-sm" role="status">${escapeHtml(a.msg)}</p>${duvida}`;
     return;
   }
   const lista = a.verOutros ? a.outros : a.certos;
@@ -80,22 +91,23 @@ function desenhar() {
   box.innerHTML = `
     <h3 id="coRetornoTitulo" tabindex="-1">Marcar o retorno de ${escapeHtml(a.clienteNome)}</h3>
     <div class="co-retorno-dias" role="group" aria-label="Voltar em">
-      ${INTERVALOS.map(n => `<button type="button" class="btn btn-secondary" data-retorno="dias" data-valor="${n}" aria-pressed="${a.dias === n}"${a.ocupado ? ' disabled' : ''}>${n} dias</button>`).join('')}
+      ${INTERVALOS.map(n => `<button type="button" class="btn btn-secondary" data-retorno="dias" data-valor="${n}" aria-pressed="${a.dias === n}"${a.ocupado || a.fase === 'incerto' ? ' disabled' : ''}>${n} dias</button>`).join('')}
     </div>
-    <p class="body-sm" id="coRetornoMsg" role="status">${escapeHtml(aviso)}</p>
+    <p class="body-sm" id="coRetornoMsg" role="status">${escapeHtml(aviso)}</p>${duvida}
     ${a.fase === 'pronto' ? lista.map((o, i) => `
       <button type="button" class="co-retorno-vaga" data-retorno="marcar" data-valor="${i}"${a.ocupado ? ' disabled' : ''}>
         <span><strong>${escapeHtml(dia(o.data))}</strong><small>${escapeHtml(comQuem(o))} · ${escapeHtml(juntar(o.etapas.map(e => e.servicoNome)))}</small></span>
         <b>${escapeHtml(o.inicio)}</b>
       </button>`).join('') : ''}
     ${a.fase === 'pronto' && !lista.length && a.outros.length ? '<button type="button" class="btn btn-secondary" data-retorno="outros">Ver com outra pessoa</button>' : ''}
+    ${a.fase === 'incerto' ? `<button type="button" class="btn btn-secondary" data-retorno="conferir"${a.ocupado ? ' disabled' : ''}>Conferir agora</button>` : ''}
     ${a.fase === 'falhou' ? '<button type="button" class="btn btn-secondary" data-retorno="dias" data-valor="' + a.dias + '">Tentar de novo</button>' : ''}`;
 }
 
-async function procurar(dias, msg = '') {
+async function procurar(dias) {
   const a = atual;
   const meu = ++pedido;
-  Object.assign(a, { dias, alvo: addDays(todayStr(), dias), fase: 'buscando', certos: [], outros: [], verOutros: false, ocupado: false, msg });
+  Object.assign(a, { dias, alvo: addDays(todayStr(), dias), fase: 'buscando', certos: [], outros: [], verOutros: false, ocupado: false, msg: '' });
   desenhar();
   let achados = null;
   try {
@@ -116,11 +128,52 @@ function gravar(a, o, aceitarAvisos = false) {
     data: o.data, horario: e.inicio, permitirConflito: false, aceitarAvisos } });
 }
 
+const mesmoHorario = (x, o) => x.data === o.data && x.inicio === o.inicio;
+const guardarIncerto = (a, o) => { if (!a.incertos.some(x => mesmoHorario(x, o))) a.incertos.push(o); };
+
+function mostrarMarcado(a, o, { id, grupoId } = {}) {
+  Object.assign(a, { ocupado: false, fase: 'pronto', msg: '', incertos: a.incertos.filter(x => !mesmoHorario(x, o)), marcado: { ...o, id, grupoId } });
+  desenhar();
+  document.getElementById('coRetornoTitulo')?.focus?.({ preventScroll: true });
+}
+
+// Lê a agenda antes de oferecer ou enviar outro horário. Devolve true quando nenhum dos pedidos aparece nela.
+// Achou um: mostra. Não conseguiu ler: a tela só oferece conferir de novo.
+async function nenhumNaAgenda(a, pedidos) {
+  for (const o of pedidos) {
+    let agenda;
+    try { agenda = await api('/agenda?data=' + encodeURIComponent(o.data)); } catch (_) {
+      if (a !== atual) return false;
+      guardarIncerto(a, o);
+      Object.assign(a, { ocupado: false, fase: 'incerto', msg: 'Não sei se o retorno das ' + quando(a.incertos) + ' foi marcado. Confira antes de escolher outro horário.' });
+      desenhar();
+      return false;
+    }
+    if (a !== atual) return false;
+    if (estaNaAgenda(agenda, a.clienteId, o.etapas)) {
+      stateBus.dispatchEvent(new Event('agenda:recarregar'));
+      mostrarMarcado(a, o);
+      return false;
+    }
+  }
+  return true;
+}
+
+async function conferir() {
+  const a = atual;
+  if (!a.incertos.length || a.ocupado) return;
+  Object.assign(a, { ocupado: true, msg: 'Conferindo na agenda…' });
+  desenhar();
+  if (await nenhumNaAgenda(a, [...a.incertos])) procurar(a.dias);
+}
+
 async function marcar(o) {
   const a = atual;
   if (!o || a.ocupado) return;
   Object.assign(a, { ocupado: true, msg: 'Marcando…' });
   desenhar();
+  // Um envio anterior sem resposta pode ter chegado ao servidor só agora.
+  if (!await nenhumNaAgenda(a, [...a.incertos])) return;
   try {
     let r;
     try { r = await gravar(a, o); } catch (err) {
@@ -134,13 +187,17 @@ async function marcar(o) {
     }
     stateBus.dispatchEvent(new Event('agenda:recarregar'));
     if (a !== atual) return;
-    Object.assign(a, { ocupado: false, msg: '', marcado: { ...o, id: r.id, grupoId: r.grupoId } });
-    desenhar();
-    document.getElementById('coRetornoTitulo')?.focus?.({ preventScroll: true });
+    mostrarMarcado(a, o, r);
   } catch (err) {
     if (a !== atual) return;
-    // O horário pode ter sido ocupado: mostra o motivo e procura de novo.
-    if (err.status === 409) { showBanner(err.message, 'error'); return procurar(a.dias); }
+    const semResposta = !(err.status < 500);
+    if (semResposta) guardarIncerto(a, o);
+    if (semResposta || err.status === 409) {
+      if (!await nenhumNaAgenda(a, [o])) return;
+      // O horário foi ocupado por outro cliente: mostra o motivo e procura de novo.
+      if (!semResposta) showBanner(err.message, 'error');
+      return procurar(a.dias);
+    }
     Object.assign(a, { ocupado: false, msg: err.message || 'Não consegui marcar o retorno.' });
     desenhar();
   }
@@ -169,7 +226,7 @@ function abrir(detalhe) {
   pedido++;
   const itens = detalhe?.clienteId ? itensDoRetorno(detalhe.itens) : [];
   atual = itens.length && itens.length <= MAX_SERVICOS
-    ? { clienteId: detalhe.clienteId, clienteNome: detalhe.clienteNome || 'cliente', hora: String(detalhe.horario || nowHHMM()).slice(0, 5), itens }
+    ? { clienteId: detalhe.clienteId, clienteNome: detalhe.clienteNome || 'cliente', hora: String(detalhe.horario || nowHHMM()).slice(0, 5), itens, incertos: [] }
     : null;
   if (!atual) return desenhar();
   return procurar(INTERVALOS[0]);
@@ -187,6 +244,7 @@ export function initRetornoCliente() {
     if (acao === 'dias') return procurar(Number(b.dataset.valor));
     if (acao === 'outros') { atual.verOutros = true; return desenhar(); }
     if (acao === 'marcar') return marcar((atual.verOutros ? atual.outros : atual.certos)[Number(b.dataset.valor)]);
+    if (acao === 'conferir') return conferir();
     if (acao === 'desfazer') return desfazer();
   });
 }
