@@ -142,7 +142,62 @@ async function escolher(p, campo, texto) {
   confere('zero rolagem horizontal em 360px', await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
   await p.setViewportSize({ width: 390, height: 844 });
 
-  await p.locator('#tab-checkout').screenshot({ path: require('path').join(require('os').tmpdir(), 'hopeos-comanda.png') });
+  // ---- A7 do teste real (27/12/2026): fechar o app de vez e reabrir, com o IndexedDB do navegador ----
+  await p.waitForFunction(() => /^Salvo neste aparelho às/.test(document.getElementById('coRascunhoStatus').textContent));
+  const tela = pg => pg.evaluate(() => [...document.querySelectorAll('#coItensLista [data-item] span')].map(n => n.textContent.trim())
+    .concat(document.getElementById('coForma').value, document.getElementById('tipValue').textContent));
+  const antesDeFechar = await tela(p);
+  const contexto = p.context();
+  await p.close();
+  const p2 = await contexto.newPage();
+  p2.on('pageerror', e => erros.push(e.message));
+  await p2.goto(BASE); await p2.waitForSelector('#appRoot:not(.hidden)');
+  await p2.waitForFunction(() => document.querySelectorAll('#coItensLista [data-item]').length === 2);
+  await p2.click('#navCheckout');
+  await p2.waitForFunction(() => document.getElementById('btnNovaComanda').textContent === 'Continuar comanda');
+  await p2.click('#btnNovaComanda');
+  confere('A7: itens, forma e gorjeta voltam depois de fechar o app', JSON.stringify(await tela(p2)) === JSON.stringify(antesDeFechar), JSON.stringify(await tela(p2)));
+  await contexto.setOffline(true);
+  await p2.waitForSelector('#coOfflineAviso:not(.hidden)');
+  await p2.click('[data-tip-add="500"]');
+  await p2.waitForFunction(() => /10,00/.test(document.getElementById('tipValue').textContent) && /^Salvo neste aparelho/.test(document.getElementById('coRascunhoStatus').textContent));
+  confere('sem internet: edita, salva no aparelho e não promete servidor', !/servidor/.test(await p2.textContent('#coRascunhoStatus')) && /só voltam com a internet/.test(await p2.textContent('#coOfflineAviso')));
+  await contexto.setOffline(false);
+  await p2.click('#btnSimular'); await p2.waitForSelector('#cardPreview:not(.hidden)');
+  await p2.locator('#tab-checkout').screenshot({ path: require('path').join(require('os').tmpdir(), 'hopeos-comanda.png') });
+  // Segunda janela com a mesma comanda, já simulada: só a primeira fecha.
+  const p3 = await contexto.newPage();
+  p3.on('pageerror', e => erros.push(e.message));
+  await p3.goto(BASE); await p3.waitForSelector('#appRoot:not(.hidden)');
+  await p3.waitForFunction(() => document.querySelectorAll('#coItensLista [data-item]').length === 2);
+  await p3.click('#navCheckout'); await p3.click('#btnNovaComanda');
+  await p3.click('#btnSimular'); await p3.waitForSelector('#cardPreview:not(.hidden)');
+  await p2.bringToFront();
+  await p2.click('#btnFechar'); await p2.waitForSelector('#cardResultado:not(.hidden)');
+  await p3.bringToFront(); await p3.click('#btnFechar');
+  await p3.waitForFunction(() => /fechada ou descartada em outra janela/.test(document.getElementById('coRascunhoStatus').textContent));
+  confere('duas janelas: a segunda não fecha a mesma comanda', (await db('comandos')).length === 4 && !(await p3.isVisible('#cardResultado')));
+  await p3.close();
+  await p2.reload(); await p2.waitForSelector('#appRoot:not(.hidden)');
+  await p2.click('#navCheckout'); await p2.waitForTimeout(500);
+  confere('comanda recuperada fecha uma vez e não volta', (await db('comandos')).length === 4 && (await p2.textContent('#btnNovaComanda')) === '+ Nova comanda');
+
+  // Valor recebido também volta; descartar tira a comanda da tela e do aparelho.
+  await p2.click('#btnNovaComanda');
+  await escolher(p2, '#coServico', 'Barba'); await escolher(p2, '#coProfissional', ana.nome); await p2.click('#btnAddItem');
+  await p2.click('#coDeltaDetails summary'); await p2.fill('#coValorRecebido', '5000');
+  const recebido = await p2.inputValue('#coValorRecebido');
+  await p2.waitForFunction(() => /^Salvo neste aparelho/.test(document.getElementById('coRascunhoStatus').textContent));
+  await p2.reload(); await p2.waitForSelector('#appRoot:not(.hidden)');
+  await p2.waitForFunction(() => document.querySelectorAll('#coItensLista [data-item]').length === 1);
+  confere('valor recebido volta', /50,00/.test(recebido) && await p2.inputValue('#coValorRecebido') === recebido, recebido);
+  await p2.click('#navCheckout'); await p2.click('#btnNovaComanda');
+  p2.once('dialog', d => d.accept()); await p2.click('#btnDescartarComanda');
+  await p2.waitForFunction(() => document.querySelectorAll('#coItensLista [data-item]').length === 0);
+  await p2.waitForTimeout(300); await p2.reload(); await p2.waitForSelector('#appRoot:not(.hidden)');
+  await p2.click('#navCheckout'); await p2.waitForTimeout(500);
+  confere('comanda descartada não volta', (await p2.textContent('#btnNovaComanda')) === '+ Nova comanda' && (await db('comandos')).length === 4);
+
   console.log('RECEPCAO erros:', JSON.stringify(erros));
   await b.close();
   console.log('ERROS:', JSON.stringify(falhas));

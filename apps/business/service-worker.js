@@ -36,6 +36,7 @@ const SHELL_ASSETS = [
   './js/auth-sdk.js',
   './js/context-storage.js',
   './js/checkout-pending.js',
+  './js/checkout-rascunho.js',
   './js/state.js',
   './js/utils.js',
   './js/components/fuzzy-field.js',

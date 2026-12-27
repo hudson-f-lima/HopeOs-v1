@@ -18,6 +18,14 @@ async function escolher(p, campo, texto) {
   await p.locator(`${campo} ~ div [data-value]`).first().click();
 }
 
+// A comanda em andamento sobrevive à recarga: cada caso começa descartando a anterior.
+async function novaComanda(pg) {
+  await pg.click('#navCheckout'); await pg.click('#btnNovaComanda'); await pg.waitForTimeout(500);
+  if (!await pg.isVisible('#btnDescartarComanda')) return;
+  pg.once('dialog', d => d.accept());
+  await pg.click('#btnDescartarComanda');
+}
+
 (async () => {
   const sessao = await (await fetch(`${API}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'admin@dev.local', password: 'dev12345' }) })).json();
   const token = sessao.data.access_token || sessao.data.session.access_token;
@@ -58,7 +66,7 @@ async function escolher(p, campo, texto) {
   await p.goto(APP); await p.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 }); await p.waitForTimeout(800);
 
   // 2) Comanda: cliente + corte com o Bruno → plano cobre, R$ 0,00, fecha sem forma de pagamento.
-  await p.click('#navCheckout'); await p.click('#btnNovaComanda'); await p.waitForTimeout(500);
+  await novaComanda(p);
   const bruno = cat.profissionais.find(x => x.nome === 'Bruno');
   await escolher(p, '#coCliente', cliente.nome);
   await escolher(p, '#coServico', 'Corte'); await escolher(p, '#coProfissional', bruno.nome); await p.click('#btnAddItem');
@@ -109,7 +117,7 @@ async function escolher(p, campo, texto) {
 
   // 2c) Fora do dia do plano: a tela diz o PORQUÊ (achado do dono, 16/11: parecia erro).
   await p.goto(APP); await p.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 }); await p.waitForTimeout(800);
-  await p.click('#navCheckout'); await p.click('#btnNovaComanda'); await p.waitForTimeout(500);
+  await novaComanda(p);
   await escolher(p, '#coCliente', 'Cliente Fora do Dia');
   await escolher(p, '#coServico', 'Corte'); await escolher(p, '#coProfissional', bruno.nome); await p.click('#btnAddItem');
   await escolher(p, '#coForma', 'Pix'); // fora do dia sobra valor a pagar
@@ -121,7 +129,7 @@ async function escolher(p, campo, texto) {
   if (!/fora da regra, R\$\s*36,00, gasta 1 uso — O plano não cobre/.test(linhaFora) || !/\(O plano não cobre/.test(avisoFora)) errs.push('fora do dia sem o motivo na tela');
   await p.click('[data-remover-item="0"]'); await p.waitForTimeout(300);
   await p.goto(APP); await p.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 }); await p.waitForTimeout(800);
-  await p.click('#navCheckout'); await p.click('#btnNovaComanda'); await p.waitForTimeout(500);
+  await novaComanda(p);
 
   // 3) Comanda paga de assinante: "Não usar o plano" logo na abertura; o valor cheio vale do início
   //    ao resumo (no teste de 13/12 o Simular derrubava o total para a cobertura).
@@ -160,7 +168,7 @@ async function escolher(p, campo, texto) {
   const total4 = async () => (await p4.textContent('#coTotalVivo')).trim();
   const abrir4 = async nome => {
     await p4.goto(APP); await p4.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 }); await p4.waitForTimeout(800);
-    await p4.click('#navCheckout'); await p4.click('#btnNovaComanda'); await p4.waitForTimeout(500);
+    await novaComanda(p4);
     consultas.length = 0;
     await escolher(p4, '#coCliente', nome); await escolher(p4, '#coServico', 'Corte'); await escolher(p4, '#coProfissional', bruno.nome);
   };
