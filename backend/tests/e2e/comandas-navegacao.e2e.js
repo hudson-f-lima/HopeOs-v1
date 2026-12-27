@@ -125,7 +125,7 @@ async function conferirSelecaoPorTeclado(p) {
     leituras.length = 0;
     await equipe.click('[data-sheet-action="checkout"]');
     await equipe.locator('#comandasCheckout').waitFor();
-    assert.match(await equipe.inputValue('#coServico'), /^Barba/);
+    assert.match(await equipe.locator('#coItensLista').innerText(), /Barba/);
     const consultasOcultas = leituras.filter(x => /^GET \/api\/(agenda|comandas)\?/.test(x)).length;
     await equipe.click('#btnVoltarCheckoutComandas');
     await linha(equipe, agAna.id).waitFor();
@@ -198,7 +198,7 @@ async function conferirSelecaoPorTeclado(p) {
     await p.click('#btnComandaDoAtendimento');
     await p.locator('#comandasCheckout').waitFor();
     assert.equal(await p.isVisible('#coGrupoAgendamentos'), false, 'cliente com 1 horário não exibe caixa de agrupamento');
-    assert.match(await p.inputValue('#coServico'), /^Corte/);
+    assert.match(await p.locator('#coItensLista').innerText(), /Corte/);
     assert.equal(await p.inputValue('#coForma'), '', 'a forma do rascunho anterior foi limpa');
     assert.equal(await p.isVisible('#cardPreview'), false);
     assert.match(await p.locator('#tipValue').innerText(), /0,00/);
