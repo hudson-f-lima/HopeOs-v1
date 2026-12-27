@@ -68,6 +68,7 @@ const CASOS = [
   { nome: 'metas' },
   { nome: 'comanda' },
   { nome: 'comandas-navegacao' }, // 046: fechamento unitário e agrupado na unidade da sessão.
+  { nome: 'comandas-checkout-lista' },
   { nome: 'comandas-periodo' },
   { nome: 'estorno-periodo' },
   { nome: 'caixa-periodo' },

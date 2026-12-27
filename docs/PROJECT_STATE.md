@@ -84,6 +84,10 @@ Esta seção é a entrada de retomada vigente. As seções datadas abaixo preser
 3. Confirmar implantação remota e homologação humana: buckets privados, configuração Auth/SMTP/OAuth, aparelho real, fluxo fiscal e Red Team multi-tenant. Evidências históricas abaixo não encerram essas pendências.
 4. Em 2026-12-26 estavam abertos, em rascunho: [#232](https://github.com/hudson-f-lima/HopeOs-v1/pull/232), [#236](https://github.com/hudson-f-lima/HopeOs-v1/pull/236), [#238](https://github.com/hudson-f-lima/HopeOs-v1/pull/238), [#262](https://github.com/hudson-f-lima/HopeOs-v1/pull/262), [#264](https://github.com/hudson-f-lima/HopeOs-v1/pull/264), [#265](https://github.com/hudson-f-lima/HopeOs-v1/pull/265), [#268](https://github.com/hudson-f-lima/HopeOs-v1/pull/268), [#269](https://github.com/hudson-f-lima/HopeOs-v1/pull/269). Reconsultar GitHub ao retomar; este é um retrato datado, não um inventário permanente.
 
+### HOPE-CHECKOUT-UX-LAB-01 — PR #274 em rascunho (2026-12-27, sincronizado com `663cd3c`)
+
+Só UI e E2E com dados sintéticos; sem backend, SQL ou contrato. Atalho "Abrir checkout" na linha de Comandas; atendimento único com serviço e profissional entra na lista ao abrir; itens no topo, carteira junto do pagamento; guarda quando o campo Profissional diverge do item único da agenda. SW `v1-171` (rollback exige nova versão de cache). Toques agenda→fechamento: 6 → 5, sem contar rolagem. Limites: sem profissional, o serviço segue no campo; escolher outro serviço no campo substitui o da agenda, como na base, e somar exige "+ Adicionar à comanda" (até lá o total mostra só o novo); "Simular comanda" continua abaixo da dobra em 390×844. Falta: decisão e merge exclusivos do Owner/Codex, ensaio em aparelho e com operador.
+
 ## 1. Identificação e produção (conferido em 2026-12-02)
 
 | Item | Estado | Evidência |
