@@ -88,9 +88,9 @@ Esta seção é a entrada de retomada vigente. As seções datadas abaixo preser
 
 Só UI e E2E com dados sintéticos; sem backend, SQL ou contrato. Atalho "Abrir checkout" na linha de Comandas; atendimento único com serviço e profissional entra na lista ao abrir; itens no topo, carteira junto do pagamento; guarda quando o campo Profissional diverge do item único da agenda. SW `v1-171` (rollback exige nova versão de cache). Toques agenda→fechamento: 6 → 5, sem contar rolagem. Limites: sem profissional, o serviço segue no campo; escolher outro serviço no campo substitui o da agenda, como na base, e somar exige "+ Adicionar à comanda" (até lá o total mostra só o novo); "Simular comanda" continua abaixo da dobra em 390×844. Falta: ensaio em aparelho e com operador.
 
-### HOPE-CHECKOUT-UX-03 — PR em rascunho (2026-12-27, base `b193238`)
+### HOPE-CHECKOUT-UX-03 — PR #279 em rascunho (2026-12-27, sincronizado com `c4e9474`)
 
-Só UI e testes. Opções e atalhos de serviço mostram o preço do profissional do campo (mesma regra de `precoDoItem`; "A confirmar" quando não dá para afirmar). Com o item da agenda na lista, escolher outro serviço não muda nada: "Substituir" troca só o serviço desse item (mantém profissional e agendamento), "Adicionar item" soma, e o Simular fica bloqueado até a escolha. Substitui a regra "trocar pelo campo" do LAB-01. SW `v1-173`. Falta: decisão do Owner/Codex, aparelho real e operador.
+Só UI e testes. Opções e atalhos de serviço mostram o preço do profissional do campo (mesma regra de `precoDoItem`; "A confirmar" quando não dá para afirmar). Com o item da agenda na lista, escolher outro serviço não muda nada: "Substituir" troca só o serviço desse item (mantém profissional e agendamento), "Adicionar item" soma, e o Simular fica bloqueado até a escolha. Substitui a regra "trocar pelo campo" do LAB-01. SW `v1-176`. Antes do push, rodar `npm test` na raiz (o mesmo da CI, inclui `redteam`). Falta: decisão do Owner/Codex, aparelho real e operador.
 
 ## 1. Identificação e produção (conferido em 2026-12-02)
 

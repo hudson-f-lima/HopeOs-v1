@@ -11,6 +11,7 @@ const BASE = `${WEB}/index.html?apiBase=${API}/api`;
 const HOJE = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
 const uid = n => `9${n}000000-0000-4000-8000-000000000000`;
 const BARBA = '9b000000-0000-4000-8000-000000000000', PEZINHO = uid(1), UNICO = uid(2), GRUPO = uid(3), AG1 = uid(4), AG2 = uid(5), AG3 = uid(6);
+const CLIENTE_HTML = '9a100000-0000-4000-8000-000000000000', AG_HTML = '9a200000-0000-4000-8000-000000000000';
 const db = async t => (await fetch(`${API}/__db/${t}`)).json();
 const plantar = async (t, linhas) => assert.equal((await fetch(`${API}/__db/${t}`, {
   method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(linhas)
@@ -62,7 +63,8 @@ const visivelSemRolar = async (p, quantos) => {
     { id: UNICO, empresa_id: empresa, nome: 'Sintetico Unico', ativo: true },
     { id: GRUPO, empresa_id: empresa, nome: 'Sintetico Grupo', ativo: true },
     // Casos de troca/soma/sem profissional. Antes do login: o catálogo de clientes carrega na entrada.
-    ...[['a', 'Sintetico Troca'], ['b', 'Sintetico Soma'], ['c', 'Sintetico SemProf'], ['9', 'Sintetico Edicao'], ['8', 'Sintetico Vendedor']].map(([n, nome]) => ({ id: uid(n), empresa_id: empresa, nome, ativo: true }))
+    ...[['a', 'Sintetico Troca'], ['b', 'Sintetico Soma'], ['c', 'Sintetico SemProf'], ['9', 'Sintetico Edicao'], ['8', 'Sintetico Vendedor']].map(([n, nome]) => ({ id: uid(n), empresa_id: empresa, nome, ativo: true })),
+    { id: CLIENTE_HTML, empresa_id: empresa, nome: 'Sintetico Html', ativo: true }
   ]);
   const ag = (id, cliente, horario) => ({ id, empresa_id: empresa, profissional_id: bruno.id, servico_id: PEZINHO,
     cliente_id: cliente, data: HOJE, horario, duracao_min: 30, status: 'agendado', valor_centavos: 2000 });
@@ -367,6 +369,45 @@ const visivelSemRolar = async (p, quantos) => {
     await p.click('#btnSimular');
     await p.waitForFunction(() => /Selecione o profissional do serviço/.test(document.body.innerText));
     assert.equal(posts.length, enviados);
+
+    // Nomes com HTML aparecem como texto em todos os pontos, sem criar elemento.
+    await plantar('agendamentos', [ag(AG_HTML, CLIENTE_HTML, '23:30:00')]);
+    await abrir(AG_HTML);
+    const NOME_SERVICO = '<img data-xss="s" src="x">Barba', NOME_PRO = '<i data-xss="p">Bruno</i>', NOME_ATUAL = '<b data-xss="a">Pezinho</b>';
+    await p.evaluate(async ([ids, nomesComHtml]) => {
+      const { state } = await import('/js/state.js');
+      state.catalog.servicos.find(x => x.id === ids[0]).nome = nomesComHtml[0];
+      state.catalog.profissionais.find(x => x.id === ids[1]).nome = nomesComHtml[1];
+      state.catalog.servicos.find(x => x.id === ids[2]).nome = nomesComHtml[2];
+    }, [[BARBA, bruno.id, PEZINHO], [NOME_SERVICO, NOME_PRO, NOME_ATUAL]]);
+    const semElemento = async onde => assert.equal(await p.locator('[data-xss]').count(), 0, `HTML virou elemento: ${onde}`);
+    await p.fill('#coProfissional', '');
+    await p.fill('#coProfissional', 'Bruno');
+    assert.ok((await p.locator('#coProfissional ~ div [data-value]').first().innerText()).includes(NOME_PRO));
+    await semElemento('opções de profissional');
+    await p.locator('#coProfissional ~ div [data-value]').filter({ hasText: 'Bruno' }).first().click();
+    await p.waitForFunction(t => document.getElementById('coAtalhosLista').textContent.includes(t), NOME_ATUAL);
+    await semElemento('atalhos');
+    await p.fill('#coServico', 'Barba');
+    assert.ok((await opcao('data-xss').innerText()).includes(NOME_SERVICO));
+    await semElemento('opções de serviço');
+    await opcao('data-xss').click();
+    assert.ok((await trocar.textContent()).includes(NOME_ATUAL));
+    // A consulta de cobertura esconde o aviso enquanto roda.
+    await p.waitForFunction(t => document.getElementById('coCampoPendenteAviso').textContent.includes(t), NOME_SERVICO);
+    const explicacao = await p.textContent('#coCampoPendenteAviso');
+    assert.ok([NOME_SERVICO, NOME_PRO, NOME_ATUAL].every(n => explicacao.includes(n)), explicacao);
+    await semElemento('botões e explicação');
+    await trocar.click();
+    assert.deepEqual(await nomes(), [`${NOME_SERVICO} · ${NOME_PRO}`]);
+    await p.click('[data-editar-item="0"]');
+    assert.ok((await p.locator('[data-edit-prof="0"] option').allTextContents()).includes(NOME_PRO));
+    await semElemento('lista e edição do item');
+    await p.reload();
+    await p.click('#navCheckout');
+    await direto(p, uid('f')).waitFor();
+    await direto(p, uid('f')).click();
+    await p.locator('#comandasCheckout').waitFor();
 
     // Plano de assinatura (consulta simulada): a cobertura não transforma a entrada intacta em "editada".
     await plantar('agendamentos', [ag(uid(7), UNICO, '18:00:00')]);

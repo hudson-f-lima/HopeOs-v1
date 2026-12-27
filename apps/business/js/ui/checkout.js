@@ -169,7 +169,8 @@ function precoDoServico(servicoId, profissionalId) {
 const textoDoPreco = centavos => centavos === null ? 'A confirmar' : centsToBRL(centavos);
 
 export function rotuloDeServico(servico) {
-  return `${servico.nome} (${textoDoPreco(precoDoServico(servico.id, state.fuzzyProfissional?.getValue()))})`;
+  // Texto puro: o FuzzyField escapa ao montar as opções.
+  return servico.nome + ' (' + textoDoPreco(precoDoServico(servico.id, state.fuzzyProfissional?.getValue())) + ')';
 }
 
 // Só quando o profissional muda: reescreve opções, campo e atalhos com o catálogo já carregado.
@@ -417,7 +418,9 @@ function renderAcoesDeServico(nosCampos) {
   const comPlano = Boolean(alvo.assinaturaId || noCampo?.assinaturaId);
   if (trocar) trocar.textContent = `Substituir ${nome(alvo.servicoId)} · ${textoDoPreco(comPlano ? null : precoDoServico(novo, alvo.profissionalId))}`;
   if (somar) somar.textContent = `+ Adicionar item · ${textoDoPreco(noCampo?.assinaturaId ? precoDoItem(noCampo) : precoDoServico(novo, profissional))}`;
-  return `Substituir: ${nome(novo)} com ${quem(alvo.profissionalId) || 'o mesmo profissional'} no lugar de ${nome(alvo.servicoId)}. Adicionar: soma com ${quem(profissional) || 'o profissional que você escolher'}.`;
+  // Texto puro: vai para textContent.
+  return 'Substituir: ' + nome(novo) + ' com ' + (quem(alvo.profissionalId) || 'o mesmo profissional') + ' no lugar de ' + nome(alvo.servicoId) +
+    '. Adicionar: soma com ' + (quem(profissional) || 'o profissional que você escolher') + '.';
 }
 
 // O item continua o mesmo (agendamento e profissional); só o serviço muda.
