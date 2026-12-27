@@ -1,6 +1,6 @@
 ---
 name: completar-lacuna
-description: Implementar de ponta a ponta uma lacuna do HOPE OS / KortexOS que NÃO exige migration, fornecedor nem custo — motor puro, rota com RBAC, gate com controle negativo, tela na PWA por papel, E2E sob CSP, cache do service worker e documentação. Use quando o usuário pedir para "completar", "criar o que falta", "fechar lacuna", "corrigir o que está parcial" ou depois de uma auditoria/benchmark apontar itens AUSENTE/PARCIAL.
+description: Implementar de ponta a ponta uma lacuna do HOPE OS que NÃO exige migration, fornecedor nem custo. Use para "completar", "criar o que falta", "fechar lacuna", "corrigir o que está parcial" ou item AUSENTE/PARCIAL de auditoria.
 ---
 
 # Completar lacuna — HOPE OS / KortexOS

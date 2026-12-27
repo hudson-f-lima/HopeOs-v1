@@ -1,6 +1,6 @@
 ---
 name: agenda-cards
-description: Regras aprovadas pelo Platform Owner para a grade do dia, os cards e o arrastar e soltar da agenda do HOPE OS (projeto dos cards, etapas 1–3) — o que o card mostra por altura, ícones permitidos e de onde vêm os dados, cor do serviço, situação no canto, concluído e pago, arraste com prévia, conflito, desfazer e teclado. Use ao mexer em apps/business/js/ui/agenda.js, nos estilos .ag-block/.agx-*, no E2E da agenda ou quando o usuário falar em "cards", "card da agenda", "arrastar", "grade" ou "selo fora".
+description: Regras aprovadas para a grade do dia, os cards (densidade, ícones, cor, situação, pago) e o arraste da agenda do HOPE OS. Use ao mexer em apps/business/js/ui/agenda.js, .ag-block/.agx-* ou no E2E da agenda, ou em pedido sobre "cards", "grade", "arrastar" ou "selo fora".
 ---
 
 # Cards da agenda — HOPE OS
