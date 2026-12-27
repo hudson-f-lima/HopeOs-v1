@@ -460,7 +460,6 @@ const EXCECOES = [
   /^js\/ui\/agenda\.js:.*const texto = `Olá \$\{nome\}/, /^js\/ui\/onboarding\.js:.*const convite = p => waLink/,
   /^js\/ui\/cadastros\.js:.*waLink\(cliente\.whatsapp/,
   // checkout.js / cadastros.js: atribuições em textContent na linha anterior/seguinte.
-  /^js\/ui\/cadastros\.js:.*normalizeSearchText\(`\$\{c\.nome/,
   /^js\/ui\/cadastros\.js:.*metaParts\.push/,
   // dashboard.js: `nome` já é escapeHtml(c.nome) na linha anterior.
   /^js\/ui\/dashboard\.js:.*<span>\$\{nome\}<\/span>/,

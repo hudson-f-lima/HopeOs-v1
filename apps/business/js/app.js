@@ -20,11 +20,10 @@ import {
   closeModal,
   escapeHtml,
   getInitials,
-  normalizeSearchText,
   overlayDoTopo,
   showBanner
 } from './utils.js';
-import { FuzzyField } from './components/fuzzy-field.js';
+import { FuzzyField, buscar, BUSCA_CLIENTE, AVISO_PARECIDOS } from './components/fuzzy-field.js';
 import { initAgenda, updateNovoAgendamentoPreview, refreshAgendaSlots, avisarReguaCliente } from './ui/agenda.js';
 import { initCheckout, onServicoSelected, onCheckoutFieldChanged, rotuloDeServico } from './ui/checkout.js';
 import { initContasOnda05 } from './ui/contasOnda05.js';
@@ -132,22 +131,27 @@ async function abrirEscalas() {
 }
 
 function filtrarGestao() {
-  const input = document.getElementById('buscaGestao');
-  const termos = normalizeSearchText(input.value).trim().split(/\s+/).filter(Boolean);
+  const consulta = document.getElementById('buscaGestao').value.trim();
+  const botoes = [...document.querySelectorAll('.gestao-grupo .gestao-atalho')];
+  const texto = b => `${b.closest('.gestao-grupo').querySelector('h3').textContent} ${b.textContent} ${b.dataset.termos || ''}`;
+  // Atalho sem permissão (classe hidden) nunca conta como resultado.
+  const { certos, parecidos } = buscar(consulta, botoes.filter(b => !b.classList.contains('hidden')), { texto, max: botoes.length });
+  const achados = new Set(certos.length ? certos : parecidos);
   let total = 0;
   for (const grupo of document.querySelectorAll('.gestao-grupo')) {
-    const titulo = grupo.querySelector('h3').textContent;
     let resultados = 0;
     for (const botao of grupo.querySelectorAll('.gestao-atalho')) {
-      const texto = normalizeSearchText(`${titulo} ${botao.textContent} ${botao.dataset.termos || ''}`);
-      botao.hidden = !termos.every(termo => texto.includes(termo));
+      botao.hidden = Boolean(consulta) && !achados.has(botao);
       if (!botao.hidden && !botao.classList.contains('hidden')) resultados++;
     }
     grupo.hidden = !resultados;
     total += resultados;
   }
-  document.getElementById('gestaoSemResultados').classList.toggle('hidden', total > 0);
-  if (!termos.length) document.getElementById('navGestao').classList.toggle('hidden', total === 0);
+  const soParecidos = Boolean(consulta) && !certos.length && total > 0;
+  const aviso = document.getElementById('gestaoSemResultados');
+  aviso.textContent = soParecidos ? AVISO_PARECIDOS : 'Nenhum recurso encontrado.';
+  aviso.classList.toggle('hidden', total > 0 && !soParecidos);
+  if (!consulta) document.getElementById('navGestao').classList.toggle('hidden', total === 0);
 }
 
 // Isola falhas de montagem da Gestão sem remover os nós usados pelos outros módulos.
@@ -809,6 +813,8 @@ async function init() {
     state.fuzzyCliente = new FuzzyField('coCliente', state.catalog.clientes, {
       labelFn: c => c.nome,
       valueFn: c => c.id,
+      busca: BUSCA_CLIENTE,
+      detalheFn: c => c.apelido,
       onSelect: () => onCheckoutFieldChanged('cliente')
     });
 
@@ -843,6 +849,8 @@ async function init() {
     state.fuzzyAgCliente = new FuzzyField('agCliente', state.catalog.clientes, {
       labelFn: c => c.nome,
       valueFn: c => c.id,
+      busca: BUSCA_CLIENTE,
+      detalheFn: c => c.apelido,
       onSelect: (clienteId) => { avisarReguaCliente(clienteId); }
     });
 
@@ -894,6 +902,8 @@ async function init() {
     state.fuzzyLeCliente = new FuzzyField('leCliente', state.catalog.clientes, {
       labelFn: c => c.nome,
       valueFn: c => c.id,
+      busca: BUSCA_CLIENTE,
+      detalheFn: c => c.apelido,
       onSelect: () => {}
     });
 

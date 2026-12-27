@@ -7,6 +7,14 @@
 - A linha do histórico mostra serviço, profissional e forma de pagamento, sem abrir a comanda.
 - Só tela. Sem mudança no servidor e sem migration.
 
+## Uma busca só em todo o app
+
+- Cliente, serviço, produto, profissional, assinante, agenda da semana e atalhos da Gestão usam a mesma busca.
+- Acha com letra trocada, faltando, sobrando ou invertida, escrito como se fala, em qualquer ordem, por apelido e por pedaço do WhatsApp.
+- O que só parece com o digitado vem depois, no grupo "Parecidos, confira".
+- Em Assinantes, a busca passa a aceitar o espaço entre nome e sobrenome.
+- Tudo roda no aparelho, sobre o que a tela já carregou. Sem migration e sem mudança de permissão.
+
 ## Crédito, fiado e troco no próprio fechamento (D-146)
 
 - A comanda fecha num pedido só, com o dinheiro que entrou separado do crédito usado, do fiado e do troco guardado. Se o saldo ou o limite não dá, nada é gravado.

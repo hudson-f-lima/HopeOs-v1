@@ -77,6 +77,7 @@ const CASOS = [
   { nome: 'periodo-mes' },
   { nome: 'gestao-navegacao' },
   { nome: 'gestao-aparencia' },
+  { nome: 'busca' },
   { nome: 'checkout-retomada' },
   { nome: 'agora' },
   { nome: 'dashboard' },
