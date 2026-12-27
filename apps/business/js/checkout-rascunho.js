@@ -58,6 +58,8 @@ export function criarRegistroDeRascunhos(transacao = transacionar) {
         return escrever({ ok: true }, { ...r, chave });
       });
     },
+    // Conferida depois de a pendência existir e antes do envio: outra janela pode ter soltado a marca no intervalo.
+    marcada: (sessao, chave) => executar(sessao, false, r => ({ retorno: r?.chave === chave })),
     desmarcar: (sessao, chave) => executar(sessao, true, r => {
       if (!r || r.chave !== chave) return {};
       delete r.chave;

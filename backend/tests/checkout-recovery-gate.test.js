@@ -1045,6 +1045,79 @@ test('vínculo com a agenda e pagamento dividido voltam, e a entrada intacta seg
   assert.equal(confirmacoes, 1, 'comanda editada pede confirmação antes de ser trocada');
 });
 
+// Chama `ao(chave, gravar)` depois de cada acesso, para intercalar outra janela no ponto exato.
+const comPausa = (storage, ao) => async (chave, gravar, decidir) => {
+  const retorno = await storage.transacao(chave, gravar, decidir);
+  await ao(chave, gravar);
+  return retorno;
+};
+const RASCUNHO = 'checkout-rascunho:prof-a:salao-a';
+
+test('janela aberta entre marcar e registrar o envio: a primeira não envia o que a outra já devolveu à edição', async () => {
+  const storage = armazenamentoEmMemoria();
+  let b = null;
+  const a = await abrirApp({ transacao: comPausa(storage, async () => {
+    if (b || !storage.valores.get(RASCUNHO)?.includes('"chave"')) return;
+    b = true;
+    b = await abrirApp(storage);
+  }) }, { pendencias: storage.transacao }, sessao, () => ({ saved: { comandoId: 'c1' } }));
+  await montarComanda(a);
+  await a.mod.simular();
+  await a.mod.fechar();
+  assert.deepEqual(resumoDaTela(b), COMANDA);
+  assert.equal(chamadasClose(a).length, 0);
+  assert.equal(storage.valores.has('checkout:prof-a:salao-a'), false, 'nenhuma pendência falsa');
+});
+
+test('pendência registrada enquanto a outra janela soltava a marca: a marca volta e a comanda não é liberada', async () => {
+  const storage = armazenamentoEmMemoria();
+  await montarComanda(await abrirApp(storage));
+  storage.valores.set(RASCUNHO, JSON.stringify({ ...JSON.parse(storage.valores.get(RASCUNHO)), chave: comanda.idempotencyKey }));
+  let leu = false;
+  const b = await abrirApp(storage, { pendencias: comPausa(storage, async () => {
+    if (leu) return;
+    leu = true;
+    const { criarRegistroDeFechamentos } = await import(journalUrl);
+    await criarRegistroDeFechamentos(storage.transacao).iniciar(sessao, comanda);
+  }) });
+  assert.deepEqual(resumoDaTela(b), VAZIA);
+  assert.equal(visivel(b, 'checkoutPendente'), true);
+  assert.equal(JSON.parse(storage.valores.get(RASCUNHO)).chave, comanda.idempotencyKey);
+});
+
+test('envio incerto de comanda que o aparelho não tinha guardado: ela não passa a ser guardada solta', async () => {
+  const storage = armazenamentoEmMemoria();
+  let falhar = true;
+  const f = await abrirApp({ transacao: (chave, gravar, decidir) => {
+    if (falhar && gravar) throw new Error('QuotaExceeded');
+    return storage.transacao(chave, gravar, decidir);
+  } }, { pendencias: storage.transacao }, sessao, () => { throw new Error('Sem resposta do servidor.'); });
+  await montarComanda(f);
+  await f.mod.simular();
+  await f.mod.fechar();
+  falhar = false;
+  f.mod.incrementTip();
+  await assentar();
+  assert.equal(storage.valores.has(RASCUNHO), false);
+  assert.match(texto(f, 'coRascunhoStatus'), /fechamento pendente/);
+});
+
+test('recusa com falha ao soltar a marca: a próxima mudança solta e salva, sem reabrir o app', async () => {
+  const storage = armazenamentoEmMemoria();
+  let falhar = false;
+  const f = await abrirApp({ transacao: (chave, gravar, decidir) => {
+    if (falhar && gravar) throw new Error('disco');
+    return storage.transacao(chave, gravar, decidir);
+  } }, { pendencias: storage.transacao }, sessao, () => { falhar = true; throw estoqueInsuficiente(); });
+  await montarComanda(f);
+  await f.mod.simular();
+  await f.mod.fechar();
+  falhar = false;
+  f.mod.incrementTip();
+  await assentar();
+  assert.match(texto(f, 'coRascunhoStatus'), /^Salvo/);
+});
+
 test('plano recusado, quantidade, produto no campo, item da agenda e recebimento voltam; o que não volta é dito', async () => {
   const storage = armazenamentoEmMemoria();
   let extras = { valorRecebidoCentavos: 5000, gorjetas: [['prof-1', 300], ['prof-2', 200]], tinhaResgate: false };
