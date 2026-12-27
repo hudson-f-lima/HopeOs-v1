@@ -3,7 +3,9 @@
 ## Retorno do cliente: resposta perdida não vira segunda reserva
 
 - Se a internet cai depois de o servidor gravar o retorno, a tela confere a agenda do dia e mostra a reserva que ficou. Antes, oferecia outro horário, e o segundo toque reservava de novo para o mesmo cliente.
-- Se nem a agenda responde, a tela diz que não sabe e só oferece "Conferir agora". Antes de um novo envio, a agenda é lida outra vez, para o caso de o pedido anterior ter chegado atrasado.
+- "Desfazer" só aparece quando o servidor confirmou a reserva a esta tela. A que foi achada na agenda pode ser de outra pessoa: cancela-se pela Agenda.
+- Pedido sem resposta fica avisado na tela e é conferido de novo antes de outro envio, porque pode chegar atrasado. Se a agenda não responde, só resta "Conferir agora".
+- Limite: recarregar ou fechar a tela esquece o pedido sem resposta, e dois envios ao mesmo tempo ainda podem reservar dois horários. A garantia completa pede uma chave de repetição na agenda, no servidor.
 - Só o app muda. Sem migration e sem mudança no servidor.
 
 ## Fiado, troco e estorno: o que faltava
