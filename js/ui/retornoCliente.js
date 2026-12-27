@@ -65,7 +65,6 @@ function desenhar() {
   box.classList.toggle('hidden', !atual);
   if (!atual) { box.innerHTML = ''; return; }
   const a = atual;
-  const nome = escapeHtml(a.clienteNome);
   if (a.marcado) {
     box.innerHTML = `
       <h3 id="coRetornoTitulo" tabindex="-1">Retorno marcado</h3>
@@ -76,10 +75,10 @@ function desenhar() {
   }
   const lista = a.verOutros ? a.outros : a.certos;
   const quem = juntar(a.itens.map(i => (state.catalog.profissionais || []).find(p => p.id === i.profissionalId)?.nome || 'Quem atendeu'));
-  const vazio = `${quem} sem horário livre perto de ${formatDDMM(a.alvo)}.`;
-  const aviso = a.msg || (a.fase === 'buscando' ? 'Procurando horários livres…' : a.fase === 'erro' ? 'Não consegui consultar a agenda.' : lista.length ? '' : vazio);
+  const vazio = quem + ' sem horário livre perto de ' + formatDDMM(a.alvo) + '.'; // texto puro: escapado ao entrar no HTML
+  const aviso = a.msg || (a.fase === 'buscando' ? 'Procurando horários livres…' : a.fase === 'falhou' ? 'Não consegui consultar a agenda.' : lista.length ? '' : vazio);
   box.innerHTML = `
-    <h3 id="coRetornoTitulo" tabindex="-1">Marcar o retorno de ${nome}</h3>
+    <h3 id="coRetornoTitulo" tabindex="-1">Marcar o retorno de ${escapeHtml(a.clienteNome)}</h3>
     <div class="co-retorno-dias" role="group" aria-label="Voltar em">
       ${INTERVALOS.map(n => `<button type="button" class="btn btn-secondary" data-retorno="dias" data-valor="${n}" aria-pressed="${a.dias === n}"${a.ocupado ? ' disabled' : ''}>${n} dias</button>`).join('')}
     </div>
@@ -90,7 +89,7 @@ function desenhar() {
         <b>${escapeHtml(o.inicio)}</b>
       </button>`).join('') : ''}
     ${a.fase === 'pronto' && !lista.length && a.outros.length ? '<button type="button" class="btn btn-secondary" data-retorno="outros">Ver com outra pessoa</button>' : ''}
-    ${a.fase === 'erro' ? '<button type="button" class="btn btn-secondary" data-retorno="dias" data-valor="' + a.dias + '">Tentar de novo</button>' : ''}`;
+    ${a.fase === 'falhou' ? '<button type="button" class="btn btn-secondary" data-retorno="dias" data-valor="' + a.dias + '">Tentar de novo</button>' : ''}`;
 }
 
 async function procurar(dias, msg = '') {
@@ -103,7 +102,7 @@ async function procurar(dias, msg = '') {
     achados = await acharHorarios({ alvo: a.alvo, hora: a.hora, itens: a.itens, consultar: body => api('/agenda/combinacoes', { method: 'POST', body }) });
   } catch (_) { /* a comanda já fechou: a falha fica só neste bloco */ }
   if (meu !== pedido || a !== atual) return;
-  Object.assign(a, achados ? { ...achados, fase: 'pronto' } : { fase: 'erro', msg: '' });
+  Object.assign(a, achados ? { ...achados, fase: 'pronto' } : { fase: 'falhou', msg: '' });
   desenhar();
 }
 
