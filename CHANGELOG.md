@@ -1,5 +1,11 @@
 # Changelog
 
+## Agenda confere se o profissional faz o serviço
+
+- Marcar, trocar o profissional ou o serviço e criar série seguem a mesma regra do fechamento: o servidor recusa serviço que o profissional não faz, e nada é gravado. Antes, o horário entrava e a comanda não fechava.
+- Um horário antigo continua podendo mudar de dia ou hora, mesmo que o vínculo tenha saído do cadastro.
+- Sem mudança de tela e sem migration.
+
 ## Fiado, troco e estorno: o que faltava
 
 - O estorno de fiado funciona também quando o cliente tem vários fiados e pagou uma parte: abate primeiro o que ele ainda deve e só o que passar disso volta como crédito.
