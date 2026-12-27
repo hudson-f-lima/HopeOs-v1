@@ -159,6 +159,12 @@ let ultimaConsulta = 0;
 export async function atualizarCaixa() {
   const consulta = ++ultimaConsulta;
   if (!sessionPode('caixa:conferir')) return;
+  await consultarCaixa(consulta);
+  // Terminou, com ou sem erro: quem espera o caixa ("Precisa de você") para de mostrar "Carregando…".
+  if (consulta === ultimaConsulta) stateBus.dispatchEvent(new CustomEvent('caixa:consultado'));
+}
+
+async function consultarCaixa(consulta) {
   const erro = el('caixaErro');
   erro.textContent = '';
   el('caixaPeriodo').classList.toggle('hidden', !gestaoDoCaixa());

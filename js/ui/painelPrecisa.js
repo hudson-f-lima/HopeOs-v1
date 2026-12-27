@@ -49,7 +49,7 @@ let pendencias = null;   // itens da faixa de ações (null = ainda não veio)
 let cockpit;             // undefined = ainda não veio; null = falhou
 let oport;               // undefined = não pedido; { sessao, estado: 'carregando' | 'ok' | 'erro', dados?, erro? }
 let itensAtuais = [];    // o que está na tela, para o clique achar a ação
-
+let caixaConsultado = false; // a 1ª consulta do caixa terminou (com ou sem erro)
 const plural = (n, um, varios) => n + ' ' + (n === 1 ? um : varios);
 const ehNumero = v => typeof v === 'number' && Number.isFinite(v);
 const lista = v => (Array.isArray(v) ? v : []);
@@ -115,7 +115,7 @@ function listaAtual() {
   return unificar(itens);
 }
 
-const carregandoLista = () => pendencias === null && (!sessionPode('painel:financeiro') || cockpit === undefined);
+const carregandoLista = () => pendencias === null || faltaFonte(); // só conclui depois de ouvir todas as fontes
 
 function totalOportunidades() {
   if (!oportunidadesProntas()) return 0;
@@ -140,7 +140,7 @@ export function resumoPrecisa() {
 function renderLista() {
   const caixa = el('precisaLista');
   if (!caixa) return;
-  if (carregandoLista()) { itensAtuais = []; caixa.innerHTML = '<p class="empty-state" id="precisaCarregando">Carregando…</p>'; return; }
+  const falta = carregandoLista() ? '<p class="empty-state" id="precisaCarregando" role="status">Carregando…</p>' : '';
   itensAtuais = listaAtual();
   const aviso = sessionPode('painel:financeiro') && cockpit === null
     ? '<p class="precisa-aviso" role="status">Não foi possível calcular os alertas de gestão agora.</p>' : '';
@@ -157,7 +157,17 @@ function renderLista() {
           <h4>${titulo}</h4><p class="precisa-porque">${porque}</p>${quem}${botao}
         </article>`;
       }).join('')
-    : '<p class="empty-state" id="precisaVazio">Nada pendente agora.</p>');
+    : falta ? '' : '<p class="empty-state" id="precisaVazio">Nada pendente agora.</p>') + falta;
+}
+
+// Fonte que o papel pode ver e ainda não respondeu nem falhou. Sem isto o cartão dizia "Tudo em dia" ou
+// "nenhum urgente" antes de ouvir o caixa, o Cockpit ou a retenção. A agenda já veio antes de a tela abrir.
+function faltaFonte() {
+  const { retention, retentionErro } = state.insights;
+  // Cockpit e retenção só são pedidos com painel:operacional (app.js); sem ela, esperar seria para sempre.
+  const doPainel = sessionPode('painel:operacional')
+    && ((sessionPode('painel:financeiro') && cockpit === undefined) || (!retention && retentionErro == null));
+  return doPainel || (sessionPode('caixa:conferir') && !caixaConsultado);
 }
 
 // ---- Oportunidades de hoje ----
@@ -249,6 +259,7 @@ export function initPainelPrecisa() {
     if (item && item.executar) item.executar();
   });
   stateBus.addEventListener('painel:pendencias', ev => { pendencias = ev.detail || []; renderLista(); renderFaces(); });
+  stateBus.addEventListener('caixa:consultado', () => { caixaConsultado = true; renderLista(); renderFaces(); });
   stateBus.addEventListener('cockpit:dados', ev => {
     cockpit = ev.detail && ev.detail.dados ? ev.detail.dados : null;
     renderLista(); renderFaces();
