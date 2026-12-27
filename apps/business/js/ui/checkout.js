@@ -1194,7 +1194,7 @@ function mostrarResultado(s, payload, { preview, horario }, reparo) {
   document.getElementById('resComandaId').textContent = s.comandoId;
   document.getElementById('resStatus').textContent = s.idempotent ? 'Esta comanda já estava fechada. Nada foi cobrado de novo.' : '';
   const cliente = payload.clienteId && ((state.catalog.clientes || []).find(c => c.id === payload.clienteId)?.nome || 'Cliente selecionado');
-  document.getElementById('resValor').textContent = centsToBRL(payload.payments.reduce((t, p) => t + p.valorCentavos, 0));
+  document.getElementById('resValor').textContent = centsToBRL(oQueEntrou(payload).reduce((t, p) => t + p.valorCentavos, 0));
   document.getElementById('resForma').textContent = [formasDoPagamento(payload, preview).join(' + ') || 'Nada recebido agora', cliente].filter(Boolean).join(' · ');
   document.getElementById('resItens').innerHTML = linhasDoRecibo(payload, preview);
   document.getElementById('resCaixa').textContent = s.caixaMovimentos ?? '—';
@@ -1205,7 +1205,16 @@ function mostrarResultado(s, payload, { preview, horario }, reparo) {
   stateBus.dispatchEvent(new CustomEvent('checkout:resultado', { detail: { clienteId: payload.clienteId, clienteNome: cliente, itens: payload.itens, horario } }));
 }
 
-const formasDoPagamento = (payload, preview, comValor = payload.payments.length > 1) => payload.payments.map((p, i) => {
+// O que o cliente entregou, como no resumo: os pagamentos da comanda mais o troco que ficou de crédito.
+function oQueEntrou({ payments, carteira }) {
+  const troco = carteira?.trocoCentavos || 0;
+  if (!troco) return payments;
+  const naForma = payments.findIndex(p => p.formaCode === carteira.trocoFormaCode);
+  if (naForma < 0) return [...payments, { formaCode: carteira.trocoFormaCode, valorCentavos: troco }];
+  return payments.map((p, i) => (i === naForma ? { ...p, valorCentavos: p.valorCentavos + troco } : p));
+}
+
+const formasDoPagamento = (payload, preview, entrou = oQueEntrou(payload), comValor = entrou.length > 1) => entrou.map((p, i) => {
   const label = preview?.payments?.[i]?.label || state.catalog.formas_pagamento?.find(f => f.code === p.formaCode)?.label || p.formaCode;
   return comValor ? label + ' ' + centsToBRL(p.valorCentavos) : label;
 });

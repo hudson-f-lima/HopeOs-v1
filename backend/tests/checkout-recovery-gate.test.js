@@ -1327,20 +1327,22 @@ const parte = (resgateCentavos, fiadoCentavos, trocoCentavos, trocoFormaCode = n
 
 test('crédito, fiado e troco vão no próprio fechamento; payments leva só o dinheiro que entrou', async () => {
   const pix = v => [{ formaCode: 'pix', valorCentavos: v }];
-  for (const [nome, preparar, esperado] of [
-    ['sem carteira', () => {}, [pix(1000), null]],
-    ['fiado parcial', t => t.receber(400), [pix(400), parte(0, 600, 0)]],
-    ['fiado inteiro', t => t.receber(0), [[], parte(0, 1000, 0)]],
-    ['crédito parcial', t => t.usar(300), [pix(700), parte(300, 0, 0)]],
-    ['crédito inteiro, sem escolher forma', t => { t.usar(1000); t.state.fuzzyForma.setValue(null); }, [[], parte(1000, 0, 0)]],
-    ['troco', t => t.receber(1500), [pix(1000), parte(0, 0, 500, 'pix')]],
-    ['crédito e troco', t => { t.usar(300); t.receber(1000); }, [pix(700), parte(300, 0, 300, 'pix')]],
+  for (const [nome, preparar, esperado, entrou] of [
+    ['sem carteira', () => {}, [pix(1000), null], 1000],
+    ['fiado parcial', t => t.receber(400), [pix(400), parte(0, 600, 0)], 400],
+    ['fiado inteiro', t => t.receber(0), [[], parte(0, 1000, 0)], 0],
+    ['crédito parcial', t => t.usar(300), [pix(700), parte(300, 0, 0)], 700],
+    ['crédito inteiro, sem escolher forma', t => { t.usar(1000); t.state.fuzzyForma.setValue(null); }, [[], parte(1000, 0, 0)], 0],
+    ['crédito inteiro e troco', t => { t.usar(1000); t.receber(100); }, [[], parte(1000, 0, 100, 'pix')], 100],
+    ['troco', t => t.receber(1500), [pix(1000), parte(0, 0, 500, 'pix')], 1500],
+    ['crédito e troco', t => { t.usar(300); t.receber(1000); }, [pix(700), parte(300, 0, 300, 'pix')], 1000],
     ['dividido', t => { t.usar(200); t.receber(900); t.state.splitEnabled = true; t.state.splits = [{ method: 'dinheiro', amount: '3,00' }, { method: 'pix', amount: '' }]; },
-      [[{ formaCode: 'dinheiro', valorCentavos: 300 }, { formaCode: 'pix', valorCentavos: 500 }], parte(200, 0, 100, 'dinheiro')]]
+      [[{ formaCode: 'dinheiro', valorCentavos: 300 }, { formaCode: 'pix', valorCentavos: 500 }], parte(200, 0, 100, 'dinheiro')], 900]
   ]) {
     const tela = await abrirComCarteira({ credito: 1000, limite: 5000 });
     preparar(tela);
     assert.deepEqual(dinheiroECarteira(await tela.fecharTudo()), esperado, nome + ' ' + JSON.stringify(tela.avisos));
+    assert.equal(tela.document.getElementById('resValor').textContent, String(entrou), nome + ': a tela de fechada mostra o que o cliente entregou, com o troco');
     const eco = tela.chamadas.filter(c => c.rota === '/contas/checkout/ecossistema');
     assert.deepEqual(eco.map(c => Object.keys(c.opcoes.body)), [['comandoId', 'clienteId', 'cashbackOffPeak', 'idempotencyKey']], nome + ': a segunda chamada é só cashback');
   }

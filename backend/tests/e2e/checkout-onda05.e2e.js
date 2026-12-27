@@ -210,6 +210,8 @@ async function entrar(b, email, esperados = []) {
   const resTxt = await rec.textContent('#coOnda05Result');
   confere('resultado mostra crédito usado R$ 30,00 e troco guardado R$ 15,00',
     /Crédito usado\s*R\$\s*30,00/.test(resTxt) && /Troco guardado como crédito\s*R\$\s*15,00/.test(resTxt), resTxt);
+  confere('comanda fechada destaca o mesmo valor do resumo, com o troco guardado: R$ 85,00',
+    /85,00/.test(await rec.textContent('#resValor')) && /^Pix · Cliente Teste$/.test(await rec.textContent('#resForma')), (await rec.textContent('#resValor')) + ' ' + (await rec.textContent('#resForma')));
   const pagos = (await db('comando_pagamentos')).map(x => [x.forma_code, x.valor_centavos]).sort();
   confere('comanda de R$ 100,00 grava R$ 70,00 em Pix e R$ 30,00 de crédito, sem inflar o caixa',
     JSON.stringify(pagos) === JSON.stringify([['carteira_credito', 3000], ['pix', 7000]]), JSON.stringify(pagos));
