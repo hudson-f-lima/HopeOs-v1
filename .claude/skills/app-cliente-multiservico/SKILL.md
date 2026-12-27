@@ -1,6 +1,6 @@
 ---
 name: app-cliente-multiservico
-description: Implementação, segurança e testes de ponta a ponta do App Cliente (apps/client/ + publicBooking.js + AtendimentoEngine) — carrinho de 1 a 4 serviços, oferta versionada da visita inteira, gestão atômica de grupo no meu-horario.html, preservação da identidade editorial D-114, CSP LGPD sem terceiros e compat:sync. Use ao evoluir apps/client/ ou implementar a Onda 031 do Grupo A.
+description: Regras, segurança e testes do App Cliente do HOPE OS (link público). Use ao mexer em apps/client/, publicBooking.js, agendar.html ou meu-horario.html, inclusive carrinho de serviços, remarcação e privacidade.
 ---
 
 # App Cliente & Múltiplos Serviços — HOPE OS / KortexOS

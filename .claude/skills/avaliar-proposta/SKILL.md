@@ -1,6 +1,6 @@
 ---
 name: avaliar-proposta
-description: Avaliar uma proposta externa (prompt de outra IA, spec, "master prompt", documento colado) contra o HOPE OS real — o que já existe, o que contradiz decisões, o que exige migration/autorização, riscos e plano em ondas. Use sempre que o usuário colar um prompt/spec e pedir para "analisar", "aproveitar", "corrigir o software com base nisso" ou "ver a possibilidade".
+description: Avaliar proposta externa (prompt de outra IA, spec, documento colado) contra o HOPE OS real. Use quando o usuário colar um texto desses e pedir para "analisar", "aproveitar", "corrigir o software com base nisso" ou "ver a possibilidade".
 ---
 
 # Avaliar proposta externa — HOPE OS / KortexOS
