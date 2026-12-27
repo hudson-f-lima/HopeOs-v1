@@ -188,7 +188,33 @@ const recusa = (status, message, details = {}) => ({ status, contentType: 'appli
       const barra = await p.locator('#btnFechar').boundingBox();
       assert.ok(barra.y + barra.height <= altura, `fechar à vista em ${largura}px`);
     }
+
+    // ---- Empresa nova, sem nenhum vínculo cadastrado: qualquer pessoa ativa serve, como no servidor ----
+    for (const x of await db('profissionais')) {
+      const r = await fetch(`${API}/api/profissionais/${x.id}/servicos`, { method: 'PUT', headers: { authorization: await autorizacaoAdmin(API), 'content-type': 'application/json' }, body: JSON.stringify({ servicoIds: [], confirmarSubstituicaoTotal: true }) });
+      assert.ok(r.ok, `vínculos ${r.status}`);
+    }
+    assert.equal((await db('profissional_servicos')).length, 0);
+    await ctx.close();
+    const nova = await (await navegador.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' })).newPage();
+    nova.setDefaultTimeout(10000);
+    nova.on('pageerror', e => erros.push(e.message));
+    await nova.goto(BASE);
+    await nova.fill('#loginEmail', 'recepcao@dev.local'); await nova.fill('#loginSenha', 'dev12345'); await nova.click('#btnLogin');
+    await nova.waitForSelector('#appRoot:not(.hidden)');
+    await nova.click('#navCheckout'); await nova.click('#btnNovaComanda');
+    await escolherCliente(nova, 'Cliente Teste');
+    await nova.click('#btnOutroItem'); await buscarEm(nova, '#coBuscaItem', 'Barba');
+    await nova.waitForSelector('#dlgColaborador[open]');
+    assert.doesNotMatch(await nova.textContent('#coColaboradorNota'), /Ninguém da equipe/, 'sem vínculo nenhum, a equipe ativa toda pode atender');
+    await buscarEm(nova, '#coBuscaColaborador', 'Bruno');
+    await esperarConferido(nova);
+    const fechadas = (await db('comandos')).length;
+    await nova.click('#btnFechar');
+    await nova.waitForFunction(() => /fechada/i.test(document.getElementById('comandasCheckout').innerText));
+    assert.equal((await db('comandos')).length, fechadas + 1);
+
     assert.deepEqual(erros, []);
-    console.log('OK blocos, crédito preenchido, conferência única, erro e recusa sem insistência, valor recebido e saldo presos ao total e ao cliente, 70 pessoas');
+    console.log('OK blocos, crédito preenchido, conferência única, erro e recusa sem insistência, valor recebido e saldo presos ao total e ao cliente, 70 pessoas, empresa sem vínculos');
   } finally { await navegador.close(); }
 })().catch(e => { console.error('E2E FALHOU', e); process.exitCode = 1; });

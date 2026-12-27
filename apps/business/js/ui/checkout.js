@@ -527,11 +527,12 @@ function carregarAtalhos() {
   });
 }
 
-// Quem faz o serviço, pelo cadastro da equipe (o servidor recusa os outros).
+// Quem faz o serviço, pelo cadastro da equipe (o servidor recusa os outros). Empresa sem nenhum vínculo
+// cadastrado: todos os ativos, como na agenda e no fechamento.
 export function quemFaz(servicoIds) {
   const vinculos = state.catalog.profissional_servicos || [];
   return (state.catalog.profissionais || []).filter(p => p.ativo !== false &&
-    servicoIds.every(id => vinculos.some(v => v.profissional_id === p.id && v.servico_id === id)));
+    (!vinculos.length || servicoIds.every(id => vinculos.some(v => v.profissional_id === p.id && v.servico_id === id))));
 }
 
 // Quem já está na comanda e faz este serviço. Sem ninguém, a tela pergunta: comissão não se adivinha.
