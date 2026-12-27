@@ -2728,12 +2728,13 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 
 ## D-150 — Preço combinado e cortesia por serviço
 
-**Proposta: falta o Owner decidir quais papéis podem ser liberados. Já ditas por ele em 2026-12-27:** preço zero no serviço entra como cortesia; na cortesia o colaborador "Não recebe" comissão; a comissão segue o preço combinado; muda preço ou dá cortesia "Só quem eu liberar", com registro. Sem migration. O merge e a liberação para cada pessoa têm autorização própria.
+**Regras ditas pelo Platform Owner em 2026-12-27:** preço zero no serviço entra como cortesia; na cortesia o colaborador "Não recebe" comissão; a comissão segue o preço combinado; muda preço ou dá cortesia "Só quem eu liberar", com registro; pode liberar "Profissional também". Sem migration. O merge e a liberação para cada pessoa têm autorização própria.
 
 - **Pedido** — `itens[].ajustePreco`: `{ tipo: 'combinado', valorCentavos }` ou `{ tipo: 'cortesia' }`; sem ele, vale a tabela. A tela transforma o zero digitado em cortesia escolhida; o servidor recusa combinado com zero. Preço solto no item continua proibido.
 - **Conta** — o servidor resolve o preço de tabela (ou o do profissional), troca pelo ajuste e segue a conta de sempre: comissão, taxa e rateio da gorjeta saem do valor efetivo. Comanda só de cortesia fecha com total zero, sem pagamento fictício.
-- **Permissão** — `comanda:preco`, sensível, só do proprietário por padrão; ele libera por pessoa (gerente ou recepção). O profissional continua fora, pela D-032. O desconto no total, que muda o preço do mesmo jeito, passa a pedir a mesma permissão.
+- **Permissão** — `comanda:preco`, sensível, só do proprietário por padrão; ele libera por pessoa: gerente, recepção ou profissional. Substitui, só para esta ação, a regra da D-032 de que o profissional não recebe permissão de preço; a tabela de preços continua fora do alcance dele. O profissional liberado muda só as próprias comandas; a do colega continua exigindo `comanda:fechar` por inteiro. O desconto no total pede a mesma permissão.
 - **Registro** — a comanda guarda o preço de tabela, o ajuste e o autor do fechamento no recibo imutável. Preço, cortesia e desconto exigem pessoa identificada; integração não muda preço. Ajuste igual à tabela não conta como mudança, e por isso o histórico sabe qual linha mudou. Corrigir depois é estornar e refazer (D-013).
 - **Estorno** — devolve o que entrou. Cortesia não devolve dinheiro.
 - **Não mistura** — o mesmo item não usa plano e ajuste; item ajustado igual a um uso do plano na mesma comanda é recusado; comanda com sinal pago não aceita ajuste.
+- **Risco aceito** — quem fecha a própria comanda pode receber em dinheiro e lançar cortesia. O recibo mostra quem deu cada cortesia, e o proprietário retira a permissão quando quiser.
 - **Fora** — produto (o custo mínimo continua valendo), a tela e motivo escrito.

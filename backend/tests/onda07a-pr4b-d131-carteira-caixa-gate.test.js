@@ -865,7 +865,7 @@ test('zero só entra como cortesia escolhida; pedido malformado e pagamento falt
   assert.equal(memDb.comandos.length, antes);
 });
 
-test('só muda preço, dá cortesia ou desconto quem o proprietário libera; o profissional não recebe a permissão', async () => {
+test('só muda preço, dá cortesia ou desconto quem o proprietário libera; o profissional liberado muda só a própria comanda', async () => {
   const mudar = [{ itens: comAjuste(COMBINADO), pago: 4500 }, { itens: comAjuste(CORTESIA) }, { descontoCentavos: 1500, pago: 4500 }];
   await conceder(M_REC, []);
   for (const actor of ['recepcao', 'prof1']) for (const pedido of mudar) {
@@ -874,13 +874,17 @@ test('só muda preço, dá cortesia ou desconto quem o proprietário libera; o p
   }
   const previa = await req('/api/checkout/preview', { actor: 'recepcao', method: 'POST', body: { clienteId: cx.antigo, itens: comAjuste(CORTESIA), payments: [], carteira: null } });
   assert.equal(previa.status, 403, 'a prévia usa a mesma regra');
-  assert.equal((await conceder(M_PROF, [PRECO])).status, 403);
+  assert.equal((await conceder(M_PROF, [PRECO])).status, 200);
   assert.equal((await conceder(M_REC, [PRECO])).status, 200);
-  for (const pedido of mudar) {
-    const r = await fechar('recepcao', cx.antigo, { carteira: null, ...pedido });
+  for (const actor of ['recepcao', 'prof1']) for (const pedido of mudar) {
+    const r = await fechar(actor, cx.antigo, { carteira: null, ...pedido });
     assert.equal(r.status, 201, JSON.stringify(r.json));
-    assert.equal(memDb.comandos.find(c => c.id === r.json.data.saved.comandoId).actor_id, users.recepcao);
+    assert.equal(memDb.comandos.find(c => c.id === r.json.data.saved.comandoId).actor_id, users[actor]);
   }
+  const colega = await fechar('prof1', cx.antigo, { carteira: null, itens: [{ ...corte(1, PROF2)[0], ajustePreco: CORTESIA }] });
+  assert.equal(colega.status, 403, 'a permissão não abre a comanda do colega');
+  assert.equal((await conceder(M_PROF, [])).status, 200);
+  assert.equal((await fechar('prof1', cx.antigo, { carteira: null, ...mudar[1] })).status, 403, 'revogada, deixa de valer na hora');
 });
 
 test('repetir o fechamento com outro preço é recusado; tirar o ajuste volta à tabela', async () => {
