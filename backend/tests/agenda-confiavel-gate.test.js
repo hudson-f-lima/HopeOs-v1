@@ -350,6 +350,36 @@ test('C19 opção C: OUTRO cliente nunca baixa, nem com a decisão', async () =>
   assert.ok(!db.agendamentos.some(a => a.cliente_id === CLI[0] && a.data === DIA && String(a.horario).startsWith('10:30') && a.status === 'agendado'), 'nada gravado');
 });
 
+test('C20 serviço que o profissional não faz: agenda, remarcação e série recusam sem gravar; horário antigo ainda muda de dia', async () => {
+  const novo = { clienteId: CLI[4], data: '2026-11-19', horario: '11:00', aceitarAvisos: true };
+  const naoFaz = r => assert.deepStrictEqual([r.status, code(r)], [422, 'SERVICE_NOT_ALLOWED_FOR_PROFESSIONAL'], r.raw.slice(0, 200));
+  const antes = db.agendamentos.length;
+  naoFaz(await request('POST', '/api/agenda', { body: { ...novo, servicoId: MANICURE, profissionalId: ANA } }));
+  naoFaz(await request('POST', '/api/agenda', { body: { ...novo, servicoId: CORTE, profissionalId: CAIO } })); // sem nenhum vínculo
+  const serie = { clienteId: CLI[4], servicoId: MANICURE, profissionalId: ANA, dataInicio: '2026-11-19', horario: '11:00', frequencia: 'semanal', ocorrencias: 2 };
+  naoFaz(await request('POST', '/api/agenda/series/previa', { body: serie }));
+  naoFaz(await request('POST', '/api/agenda/series', { body: serie }));
+  assert.strictEqual(db.agendamentos.length, antes, 'nada gravado');
+
+  const r = await request('POST', '/api/agenda', { body: { ...novo, servicoId: CORTE, profissionalId: ANA } });
+  assert.strictEqual(r.status, 201, r.raw.slice(0, 200));
+  const remarcar = (id, body) => request('PATCH', `/api/agenda/${id}/status`, { body: { novoStatus: 'reagendado', novaData: '2026-11-19', novoHorario: '12:00', aceitarAvisos: true, ...body } });
+  naoFaz(await remarcar(r.data.data.id, { novoServicoId: MANICURE }));
+  naoFaz(await remarcar(r.data.data.id, { novoProfissionalId: CAIO }));
+  assert.strictEqual(db.agendamentos.find(a => a.id === r.data.data.id).status, 'agendado', 'o original não muda');
+
+  // O vínculo saiu do cadastro depois: o cliente ainda pode trocar de dia ou hora.
+  const vinculos = db.profissional_servicos.splice(0);
+  try {
+    db.profissional_servicos.push(...vinculos.filter(v => !(v.profissional_id === ANA && v.servico_id === CORTE)));
+    assert.strictEqual((await remarcar(r.data.data.id, {})).status, 200);
+    // Salão sem nenhum vínculo cadastrado: todos fazem tudo, como no fechamento.
+    db.profissional_servicos.splice(0);
+    const livre = await request('POST', '/api/agenda', { body: { ...novo, horario: '15:00', servicoId: MANICURE, profissionalId: ANA } });
+    assert.strictEqual(livre.status, 201, livre.raw.slice(0, 200));
+  } finally { db.profissional_servicos.splice(0, db.profissional_servicos.length, ...vinculos); }
+});
+
 (async () => {
   const origErr = console.error; const origWarn = console.warn;
   console.error = () => {}; console.warn = () => {};
