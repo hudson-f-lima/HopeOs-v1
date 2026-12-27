@@ -1,5 +1,12 @@
 # Changelog
 
+## Comandas: recebido líquido e linha completa no histórico
+
+- O resumo do histórico mostra o recebido já sem os estornos ("Recebido líquido"), com o estornado ao lado. O caixa não muda: nele, o estorno continua saindo no dia em que é feito.
+- Cada lista guarda a sua data: escolher um dia futuro na agenda não muda mais o histórico.
+- A linha do histórico mostra serviço, profissional e forma de pagamento, sem abrir a comanda.
+- Só tela. Sem mudança no servidor e sem migration.
+
 ## Uma busca só em todo o app
 
 - Cliente, serviço, produto, profissional, assinante, agenda da semana e atalhos da Gestão usam a mesma busca.

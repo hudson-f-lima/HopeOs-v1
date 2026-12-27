@@ -7,7 +7,8 @@
 //      consulta com ?inicio=&fim=;
 //   3) abrir uma comanda e voltar mantém o período sem consultar de novo;
 //   4) o primeiro toque sozinho não consulta nada (espera o segundo);
-//   5) na fila da agenda, o campo de data volta e os atalhos somem.
+//   5) na fila da agenda, o campo de data volta e os atalhos somem;
+//   6) uma data futura escolhida na agenda não passa para o histórico.
 const { chromium } = require('playwright');
 const { randomUUID } = require('crypto');
 const API = 'http://127.0.0.1:3399';
@@ -71,6 +72,13 @@ const hoje = dia(0);
   await p.click('#btnComandasAgenda'); await p.waitForTimeout(800);
   const ag = await p.evaluate(() => ({ periodo: !document.getElementById('comandasPeriodo').classList.contains('hidden'), dataCampo: !document.getElementById('comandasDataCampo').classList.contains('hidden'), resumo: !document.getElementById('comandasResumo').classList.contains('hidden') }));
   confere('na fila da agenda, o campo de data volta e os atalhos e o resumo somem', !ag.periodo && ag.dataCampo && !ag.resumo, JSON.stringify(ag));
+
+  // 6) Data futura da agenda não vira período do histórico (o calendário dele não aceita futuro).
+  await p.fill('#comandasData', dia(2)); await p.waitForTimeout(600);
+  await p.click('#btnComandasHistorico'); await p.waitForTimeout(900);
+  confere('o histórico mantém o período dele depois de uma data futura na agenda', consultas[consultas.length - 1] === `?inicio=${dia(-2)}&fim=${dia(-1)}`, JSON.stringify(consultas.slice(-1)));
+  await p.click('#comandasPeriodo [data-atalho="today"]'); await p.waitForTimeout(900);
+  confere('"Hoje" no histórico é hoje, não a data da agenda', consultas[consultas.length - 1] === `?data=${hoje}`, JSON.stringify(consultas.slice(-1)));
 
   await p.screenshot({ path: '/tmp/hopeos-comandas-periodo.png' });
   const csp = await p.evaluate(() => window.__csp);
