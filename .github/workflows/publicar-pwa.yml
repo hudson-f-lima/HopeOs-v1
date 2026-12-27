@@ -30,23 +30,21 @@ jobs:
     outputs:
       publicar: ${{ steps.revisao.outputs.publicar }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
       - name: Conferir ponta da main e CI verde
         id: revisao
         env:
           GH_TOKEN: ${{ github.token }}
-          REVISAO: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
-          ponta=$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha)
-          if [ "$REVISAO" != "$ponta" ]; then
-            echo "Há revisão mais nova na main; ela publica quando o CI dela passar." | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          verdes=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${REVISAO}&branch=main&event=push&status=success" --jq .total_count)
-          if ! [ "$verdes" -ge 1 ]; then
-            echo "::error::A revisão ${REVISAO} não tem CI verde na main; nada foi publicado."
-            exit 1
-          fi
-          echo "publicar=sim" >> "$GITHUB_OUTPUT"
+          codigo=0; bash scripts/conferir-publicacao.sh "$(git rev-parse HEAD)" || codigo=$?
+          case "$codigo" in
+            0) echo "publicar=sim" >> "$GITHUB_OUTPUT" ;;
+            3) echo "Há revisão mais nova na main; ela publica quando o CI dela passar." >> "$GITHUB_STEP_SUMMARY" ;;
+            *) exit "$codigo" ;;
+          esac
 
   publicar:
     needs: conferir
@@ -58,6 +56,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
+      actions: read
       pages: write
       id-token: write
     environment:
@@ -68,17 +67,6 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           persist-credentials: false
-      # Refazer uma execução antiga reaproveita a conferência dela; não pode recolocar versão velha no ar.
-      - name: Barrar reexecução de revisão antiga
-        if: github.run_attempt > 1
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          ponta=$(gh api "repos/${GITHUB_REPOSITORY}/commits/main" --jq .sha)
-          if [ "$(git rev-parse HEAD)" != "$ponta" ]; then
-            echo "::error::A main já avançou; acione Publicar PWA manualmente."
-            exit 1
-          fi
       - uses: actions/setup-node@v7
         with:
           node-version-file: .node-version
@@ -87,6 +75,11 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist/legacy
+      # Repete a conferência já dentro da fila: revisão superada na espera, ou reexecução antiga, não vai ao ar.
+      - name: Conferir de novo antes do deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/conferir-publicacao.sh "$(git rev-parse HEAD)"
       - uses: actions/deploy-pages@v5
         id: pages
       - name: Provar a versão no ar

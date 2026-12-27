@@ -275,8 +275,8 @@ export async function buildApps({
     throw new Error('KORTEX_CLIENT_PUBLIC_URL requer o build business sem modo de compatibilidade.');
   }
 
-  if (publish && (target !== 'legacy' || compat)) {
-    throw new Error('--publish requer o alvo legacy sem modo de compatibilidade.');
+  if (publish && (!['legacy', 'all'].includes(target) || compat)) {
+    throw new Error('--publish requer o alvo legacy ou all, sem modo de compatibilidade.');
   }
 
   root = resolve(root);

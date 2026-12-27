@@ -321,7 +321,13 @@ test('--publish deriva a versão do cache do conteúdo e deixa fonte e projeçã
   await put(root, 'apps/business/js/app.js', 'business app alterado');
   assert.notEqual(await publicar(), primeira, 'asset alterado troca a versão');
 
-  await assert.rejects(buildApps({ root, target: 'all', publish: true }), /--publish requer o alvo legacy/);
+  const dist = async (alvo) => readFile(join(root, 'dist', alvo, 'service-worker.js'), 'utf8');
+  await buildApps({ root, target: 'legacy', publish: true });
+  const isolado = await dist('legacy');
+  await buildApps({ root, target: 'all', publish: true });
+  assert.equal(await dist('legacy'), isolado, 'o E2E (alvo all) e a publicação (alvo legacy) geram o mesmo service worker');
+  assert.equal(await dist('business'), sw, 'só o artefato publicado recebe a versão');
+  await assert.rejects(buildApps({ root, target: 'business', publish: true }), /--publish requer o alvo legacy/);
   await assert.rejects(buildApps({ root, target: 'legacy', compat: 'check', publish: true }), /--publish requer o alvo legacy/);
   await put(root, 'apps/business/service-worker.js', 'sem versão');
   await assert.rejects(publicar(), /uma única linha CACHE_NAME/);
