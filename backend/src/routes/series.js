@@ -24,6 +24,7 @@ const { findScheduleConflicts, timeToMinutes } = require('../engines/ScheduleEng
 const { disponibilidadeDoDia, cabe } = require('../engines/DisponibilidadeEngine');
 const { registrarEventoAgenda } = require('../services/AgendaEventosService');
 const { assertUnidadeDoAgendamento, unidadeDoNovoAgendamento } = require('../security/agendaUnidade');
+const { exigirServicoDoProfissional } = require('../services/ServicoDoProfissional');
 const { moverAcessos } = require('../services/AcessoAgendamento');
 const { sincronizarVinculoAposRemarcacao } = require('./publicBooking');
 
@@ -106,7 +107,9 @@ async function prepararSerie(req) {
   const duracaoMin = resolveDuracaoMin({ servico, profissional, duracaoMin: s.duracaoMin });
   const datas = datasDaSerie(s.dataInicio, s.frequencia, s.ocorrencias);
   // D-058: versão da escala lida antes de avaliar as datas; o banco recusa se mudar até gravar.
-  const dispVersao = await repo.versaoDisponibilidade().catch(() => null);
+  const [dispVersao] = await Promise.all([
+    repo.versaoDisponibilidade().catch(() => null), exigirServicoDoProfissional(repo, profissional.id, servico.id)
+  ]);
   const ocorrencias = await avaliarDatas(repo, { profissional, datas, horario: s.horario, duracaoMin });
   return { s, repo, cliente, servico, profissional, duracaoMin, ocorrencias, dispVersao };
 }
@@ -402,10 +405,7 @@ router.post('/agenda/series/:id/alterar', authorize('agenda:editar'), async (req
     const profissional = novoProfissionalId !== undefined
       ? await ativo(repo, 'profissionais', validateUUID(novoProfissionalId, 'novoProfissionalId'), 'Profissional', 'PROFESSIONAL_NOT_FOUND')
       : await ativo(repo, 'profissionais', serie.profissional_id, 'Profissional', 'PROFESSIONAL_NOT_FOUND');
-    if (novoProfissionalId !== undefined) {
-      const vinculos = await repo.list('profissional_servicos', { empresa_id: repo.empresaId, profissional_id: profissional.id });
-      if (vinculos.length && !vinculos.some(v => v.servico_id === serie.servico_id)) throw createAppError('SERVICE_NOT_ALLOWED_FOR_PROFESSIONAL', 'Esse profissional não faz o serviço da série.', 422);
-    }
+    if (novoProfissionalId !== undefined) await exigirServicoDoProfissional(repo, profissional.id, serie.servico_id);
     const alvos = alvosDoEscopo(ocorrencias, escolhida, body.escopo);
     for (const a of alvos) { assertOwn(req, a.profissional_id); assertOwn(req, profissional.id); }
     const horario = novoHorario || hhmm(serie.horario);

@@ -7,6 +7,7 @@ const { buildDashboard, indicadoresOperacionais, pagamentosERepassesDoPainel } =
 const { buildFinanceReadModel } = require('../services/FinanceReadModel');
 const { previewCheckout } = require('../engines/FinanceEngine');
 const { resolveCheckoutInput } = require('../engines/CheckoutInputResolver');
+const { exigirServicoDoProfissional } = require('../services/ServicoDoProfissional');
 const { validateCheckoutPayload, exigirChaveDoFechamento } = require('../validators/checkout.validator');
 const { DEPOSIT_PAYMENT_CODE } = require('../flow/BookingDepositService');
 const { ehFormaCarteira, partesDaCarteira } = require('../engines/formasInternas');
@@ -807,7 +808,9 @@ router.post('/agenda', authorize('agenda:criar'), async (req, res, next) => {
     // Mesma regra do GET /agenda/slots: override do profissional > serviço > 30.
     const duracaoMin = resolveDuracaoMin({ servico, profissional, duracaoMin: payload.duracaoMin });
     // Versão da escala ANTES de conferir (D-058): se mudar até a gravação, o banco recusa (026).
-    const dispVersao = await repo.versaoDisponibilidade().catch(() => null);
+    const [dispVersao] = await Promise.all([
+      repo.versaoDisponibilidade().catch(() => null), exigirServicoDoProfissional(repo, profissional.id, servico.id)
+    ]);
     const fora = await assertDentroDaDisponibilidade(req, repo, { profissional, data: payload.data, horario: payload.horario, duracaoMin, forcar: payload.foraDaDisponibilidade });
     const recurso = await carregarRecursoDaAgenda(repo, { ...payload, profissional, auth: req.auth });
     // Unidade sempre resolvida no servidor (nunca do body): recurso, profissional, seleção ou a única.
@@ -967,6 +970,11 @@ router.patch('/agenda/:id/status', authorizePor(permissaoDoStatus, 'agenda:atend
     let servico = null;
     if (reagendamento.novoServicoId) servico = await requireActiveEntity(repo, 'servicos', novoServicoId, 'Serviço', 'SERVICE_NOT_FOUND');
     const profNovo = await requireActiveEntity(repo, 'profissionais', novoProfissionalId, 'Profissional', 'PROFESSIONAL_NOT_FOUND');
+
+    // Só quando o par muda: remarcar dia ou hora de um horário antigo continua possível.
+    if (novoServicoId !== original.servico_id || novoProfissionalId !== original.profissional_id) {
+      await exigirServicoDoProfissional(repo, novoProfissionalId, novoServicoId);
+    }
 
     const recurso = await carregarRecursoDaAgenda(repo, { resourceId: original.resource_id, unidadeId: original.unidade_id, profissional: profNovo, auth: req.auth });
     const duracaoMinNovo = reagendamento.novaDuracaoMin || (servico ? (servico.duracao_min || original.duracao_min) : original.duracao_min);
