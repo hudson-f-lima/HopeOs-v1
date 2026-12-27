@@ -439,7 +439,7 @@ test('protege edição no retorno ao mesmo atendimento e isola dados quando conf
   assert.equal(fixture.state.fuzzyCliente.getValue(), 'cliente-2');
   assert.equal(fixture.state.fuzzyProfissional.getValue(), 'prof-2');
   assert.equal(fixture.state.agendamentoIdParaCheckout, 'agenda-2');
-  assert.deepEqual(fixture.state.comandaItens, []);
+  assert.deepEqual(JSON.parse(JSON.stringify(fixture.state.comandaItens)), [{ tipo: 'servico', servicoId: 'serv-1', profissionalId: 'prof-2' }]);
   assert.equal(fixture.state.tip, 0);
   assert.equal(fixture.state.splitEnabled, false);
   assert.deepEqual(fixture.state.splits, [{ id: 's1', method: '', amount: '' }]);
@@ -468,7 +468,7 @@ test('consulta de plano que começou para A não altera B nem dispara preview ta
   await aguardandoA;
   assert.equal(fixture.chamadas.filter(c => c.rota === '/checkout/preview').length, 0);
   assert.equal(fixture.state.fuzzyCliente.getValue(), 'cliente-2');
-  assert.deepEqual(fixture.state.comandaItens, []);
+  assert.deepEqual(JSON.parse(JSON.stringify(fixture.state.comandaItens)), [{ tipo: 'servico', servicoId: 'serv-1', profissionalId: 'prof-2' }]);
   assert.equal(fixture.state.currentPayload, null);
   assert.equal(visivel(fixture, 'coPlanoAviso'), false);
 });
@@ -638,14 +638,14 @@ test('cobertura do plano entra antes do Simular e bloqueia Simular/Fechar enquan
   assert.equal(tela('btnSimular').disabled, true);
   assert.equal(tela('btnFechar').disabled, true);
   assert.match(tela('coTotalVivo').textContent, /calculando/);
-  // Agendamento único: o serviço abre nos campos; a consulta já o inclui.
+  // Agendamento único: o serviço já abre na lista; a consulta o inclui.
   assert.equal(fixture.chamadas.filter(c => c.rota.startsWith('/assinaturas/cobertura?')).length, 1);
   resposta.resolve({ melhor: { assinaturaId: 'plano-a', situacaoUso: 'coberto', planoNome: 'Plano A', cobrarCentavos: 0 } });
   await rodada();
   // Sem Simular: o serviço já aparece coberto e o total vivo já é o final (0, não 1000).
   assert.equal(tela('btnSimular').disabled, false);
   assert.equal(tela('coTotalVivo').textContent, '0');
-  assert.match(tela('coCampoPendenteAviso').textContent, /Plano A: coberto/);
+  assert.match(fixture.state.comandaItens[0].planoTexto, /Plano A: coberto/);
   assert.equal(fixture.chamadas.filter(c => c.rota === '/checkout/preview').length, 0);
   // Simular com a cobertura já na tela não muda preço nem pede outra simulação.
   await fixture.mod.simular();
