@@ -948,18 +948,8 @@ router.patch('/agenda/:id/status', authorizePor(permissaoDoStatus, 'agenda:atend
       const updated = await repo.atualizarStatusAgendamentoSe(original.id, [statusAnterior], patch);
       if (!updated) throw createAppError('AGENDAMENTO_ALTERADO', 'A reserva foi alterada. Atualize a agenda.', 409);
       await registrarEventoAgenda(repo, req.auth, { agendamentoId: original.id, tipo: 'status', de: statusAnterior, para: novoStatus });
-      let cascata;
-      if (novoStatus === 'cancelado' && updated.unidade_id) {
-        try {
-          const { CascadeWaitlistService } = require('../capacity/CascadeWaitlistService');
-          cascata = await new CascadeWaitlistService(req.auth.empresa_id, { repo })
-            .dispararCascataCancelamento(updated, { unidadeId: updated.unidade_id });
-        } catch (_) {
-          // O cancelamento já confirmou. A indisponibilidade da cascata não altera seu resultado.
-          cascata = { ofertas: [], motivo: 'indisponivel' };
-        }
-      }
-      return res.json({ ok: true, data: { original: updated, ...(cascata ? { cascata } : {}) } });
+      // D-129: cancelar só libera o horário; a oferta automática da espera fica desligada.
+      return res.json({ ok: true, data: { original: updated } });
     }
 
     const reagendamento = validateReagendamentoPayload(req.body);

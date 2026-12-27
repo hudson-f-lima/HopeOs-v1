@@ -3,7 +3,6 @@ const { env } = require('../config/env');
 const { SupabaseRepository } = require('../repositories/SupabaseRepository');
 const { buildSlotsDoDia, resolveDuracaoMin, agoraNoFuso, aplicarPolitica } = require('../engines/SlotEngine');
 const { carregarRecursoDaAgenda, agendaDoRecurso, camposDoRecurso } = require('./ResourceCapacityService');
-const { CascadeWaitlistService } = require('../capacity/CascadeWaitlistService');
 const { combinar, validarEtapas, livresDoProfissional, habilitadoPor, duracaoDe } = require('../engines/AtendimentoEngine');
 const { normalizarWhatsapp } = require('../engines/ReminderEngine');
 const { prazoCancelamentoMin, antecedenciaOnlineMin, violaIntervaloOnline } = require('../engines/AgendaPoliticaEngine');
@@ -1344,13 +1343,7 @@ async function executarConfirmacao(c, origem = 'link_cliente') {
   await registrarEventoAgenda(c.repo, AUTOR_CLIENTE, { agendamentoId: c.ag.id, tipo: 'status', de: 'agendado', para: 'confirmado', origem });
 }
 
-async function ofertarVagaCancelada(repo, agendamento) {
-  if (!agendamento.unidade_id) return;
-  return new CascadeWaitlistService(repo.empresaId, { repo })
-    .dispararCascataCancelamento({ ...agendamento, status: 'cancelado' }, { unidadeId: agendamento.unidade_id })
-    .catch(() => ({ ofertas: [], motivo: 'indisponivel' }));
-}
-
+// D-129: cancelar só libera o horário; a oferta automática da espera fica desligada.
 async function executarCancelamento(c, origem = 'link_cliente') {
   if (c.ag.deposit_status && c.ag.deposit_status !== 'none') {
     throw erroPublico('CANCELAMENTO_COM_SINAL', 409, 'Para cancelar uma reserva com sinal, entre em contato com o salão.');
@@ -1369,14 +1362,12 @@ async function executarCancelamento(c, origem = 'link_cliente') {
       throw err;
     }
     await registrarEventoAgenda(c.repo, AUTOR_CLIENTE, { agendamentoId: c.ag.id, tipo: 'status', de, para: 'cancelado', origem, extra: { grupo_id: c.ag.grupo_id, etapas_count: c.etapasAg.length } });
-    for (const etapa of c.etapasAg) await ofertarVagaCancelada(c.repo, etapa);
     return;
   }
   const agoraIso = c.agora.toISOString();
   const r = await c.repo.atualizarStatusAgendamentoSe(c.ag.id, STATUS_ATIVOS, { status: 'cancelado', cancelled_by: null, updated_at: agoraIso, updated_by: null });
   if (!r) throw agendamentoMudou();
   await registrarEventoAgenda(c.repo, AUTOR_CLIENTE, { agendamentoId: c.ag.id, tipo: 'status', de, para: 'cancelado', origem });
-  await ofertarVagaCancelada(c.repo, c.ag);
 }
 
 async function garantirContadorRemarcacao(repo, ag, remarcacoesAntes, agora) {
