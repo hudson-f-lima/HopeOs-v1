@@ -790,6 +790,7 @@ function installMemoryBackend(seed = {}) {
         agendamentoId: payload.agendamentoId || null,
         ...(Array.isArray(payload.agendamentoIds) && payload.agendamentoIds.length ? { agendamentoIds: payload.agendamentoIds } : {}),
         ...(unidadeOrigemId ? { unidadeOrigemId } : {}),
+        ...(payload.carteira ? { carteira: payload.carteira } : {}),
         revisaoFinanceira: payload.revisaoFinanceira ?? null,
         itens: payload.itens, payments: payload.payments,
         descontoCentavos: payload.descontoCentavos ?? payload.desconto_centavos ?? 0,

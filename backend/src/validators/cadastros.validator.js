@@ -1,4 +1,5 @@
 const { createAppError } = require('../errors');
+const { codigoReservado } = require('../engines/formasInternas');
 
 const MODELOS_COMISSAO = new Set(['bruto_salao', 'dividido', 'bruto_staff']);
 const ESTOQUE_TIPOS = new Set(['entrada', 'ajuste', 'perda']);
@@ -92,6 +93,7 @@ function codeForma(value) {
   if (!/^[a-z0-9_]+$/.test(code)) {
     throw createAppError('INVALID_PAYMENT_CODE', 'code deve ser minusculo, sem espacos, usando letras, numeros ou _.', 422, { code });
   }
+  if (codigoReservado(code)) throw createAppError('PAYMENT_METHOD_RESERVED', 'Este código é usado pelo sistema para a carteira do cliente. Escolha outro.', 422, { code });
   return code;
 }
 

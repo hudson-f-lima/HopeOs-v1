@@ -35,18 +35,11 @@ function saldoDaComanda({ itens = [], pagamentos = [], estornos = [], estornoIte
   };
 }
 
-// Espelho da RPC: recebe o pedido normalizado (estorno.validator) e o ledger da comanda.
-function calcularEstorno({ comanda, pedido, data, hojeUtc, itens, pagamentos, gorjetas, estornos, estornoItens, estornoPagamentos, produtos = [] }) {
-  if (Math.abs(diasEntre(hojeUtc, data)) > 1) throw erro('ESTORNO_DATA_INVALIDA', 422, `data ${data} não é hoje`);
-  if (data < comanda.data || diasEntre(comanda.data, data) > PRAZO_DIAS) {
-    throw erro('ESTORNO_PRAZO_EXPIRADO', 422, `Comanda de ${comanda.data}: estorno só até ${PRAZO_DIAS} dias.`, { comandaData: comanda.data, prazoDias: PRAZO_DIAS });
-  }
-  const saldo = saldoDaComanda({ itens, pagamentos, estornos, estornoItens, estornoPagamentos });
-  if (saldo.status === 'estornado') throw erro('ESTORNO_JA_TOTAL', 409, 'Comanda já estornada por completo.');
-
+// Itens deste estorno, com os mesmos arredondamentos da RPC. Usado também para repartir a carteira (D-146).
+function linhasDoEstorno({ saldo, pedido, produtos = [] }) {
   if (pedido.tipo === 'parcial') {
     for (const it of pedido.itens) {
-      if (!itens.some(i => i.id === it.comandoItemId)) throw erro('ESTORNO_ITEM_INVALIDO', 422, `Item não pertence à comanda: ${it.comandoItemId}`);
+      if (!saldo.porItem.some(s => s.item.id === it.comandoItemId)) throw erro('ESTORNO_ITEM_INVALIDO', 422, `Item não pertence à comanda: ${it.comandoItemId}`);
     }
   }
 
@@ -72,6 +65,19 @@ function calcularEstorno({ comanda, pedido, data, hojeUtc, itens, pagamentos, go
     linhas.push({ item: s.item, quantidade: q, valor, comissao, custo, receita: valor - comissao, devolveEstoque });
   }
   if (pedido.tipo === 'parcial' && !linhas.length) throw erro('ESTORNO_ITENS_OBRIGATORIOS', 422, 'Nenhum item a estornar.');
+  return linhas;
+}
+
+// Espelho da RPC: recebe o pedido normalizado (estorno.validator) e o ledger da comanda.
+function calcularEstorno({ comanda, pedido, data, hojeUtc, itens, pagamentos, gorjetas, estornos, estornoItens, estornoPagamentos, produtos = [] }) {
+  if (Math.abs(diasEntre(hojeUtc, data)) > 1) throw erro('ESTORNO_DATA_INVALIDA', 422, `data ${data} não é hoje`);
+  if (data < comanda.data || diasEntre(comanda.data, data) > PRAZO_DIAS) {
+    throw erro('ESTORNO_PRAZO_EXPIRADO', 422, `Comanda de ${comanda.data}: estorno só até ${PRAZO_DIAS} dias.`, { comandaData: comanda.data, prazoDias: PRAZO_DIAS });
+  }
+  const saldo = saldoDaComanda({ itens, pagamentos, estornos, estornoItens, estornoPagamentos });
+  if (saldo.status === 'estornado') throw erro('ESTORNO_JA_TOTAL', 409, 'Comanda já estornada por completo.');
+
+  const linhas = linhasDoEstorno({ saldo, pedido, produtos });
   const itensCentavos = soma(linhas, l => l.valor);
 
   const gorjetasRevertidas = pedido.tipo === 'total'
@@ -155,4 +161,4 @@ function pagamentosNegativos({ estornos = [], estornoPagamentos = [], filtro = (
 
 const comandasEstornadasTotal = estornos => new Set((estornos || []).filter(e => e.tipo === 'total').map(e => e.comando_id));
 
-module.exports = { PRAZO_DIAS, calcularEstorno, saldoDaComanda, itensNegativos, gorjetasNegativas, pagamentosNegativos, comandasEstornadasTotal, diasEntre };
+module.exports = { PRAZO_DIAS, calcularEstorno, linhasDoEstorno, saldoDaComanda, itensNegativos, gorjetasNegativas, pagamentosNegativos, comandasEstornadasTotal, diasEntre };

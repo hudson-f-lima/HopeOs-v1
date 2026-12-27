@@ -2,7 +2,7 @@
 // profissionais (D-020), sob a CSP de produção. Um cliente, uma comanda: corte com
 // um profissional, barba com outro, um kit de 2 produtos vendido por um deles e um
 // produto avulso; remoção de item; fechamento; conferência no banco.
-const { autorizacaoAdmin } = require('./sessao-fixture');
+const { autorizacaoAdmin, conceder } = require('./sessao-fixture');
 const { chromium } = require('playwright');
 const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
 const API = process.env.E2E_API || 'http://127.0.0.1:3399';
@@ -26,6 +26,8 @@ async function escolher(p, campo, texto) {
   confere('forma Crédito 6x criada', seisx.ok, JSON.stringify(seisx.error));
   const profs = await db('profissionais');
   const ana = profs.find(x => x.nome === 'Ana'); const bruno = profs.find(x => x.id !== ana.id);
+
+  await conceder(API, 'recepcao', ['comanda:carteira']); // valor recebido, fiado e troco (D-146)
 
   const b = await chromium.launch();
   const p = await (await b.newContext({ viewport: { width: 390, height: 844 } })).newPage();

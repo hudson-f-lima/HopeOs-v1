@@ -31,7 +31,9 @@ function financeiroDoIntervalo({ comandos, estornos, estornoItens }, de, ate) {
   const receitaEmpresa = Array.isArray(estornoItens)
     ? soma(cs, 'receita_empresa_centavos') - parteSalaoEstornadaDosItens(estornoItens, new Set(es.map(e => e.id)))
     : null;
-  const recebido = soma(cs, 'total_recebido_centavos') - soma(es, 'reembolso_centavos');
+  // Recebido é dinheiro: crédito do cliente e fiado (D-146) são venda, não entrada. `carteira_centavos` vem de
+  // repositories/carteiraDasComandas; quem usa `recebido` ou `taxas/recebido` precisa carregá-lo.
+  const recebido = soma(cs, 'total_recebido_centavos') - soma(cs, 'carteira_centavos') - soma(es, 'reembolso_centavos') + soma(es, 'carteira_centavos');
   const taxas = soma(cs, 'taxa_total_centavos');
   return { receita, receitaEmpresa, recebido, taxas, comandas: cs.length };
 }

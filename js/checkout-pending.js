@@ -5,7 +5,7 @@ const BANCO = 'hopeos.checkout';
 const PENDENCIAS = 'pendentes';
 
 export function dadosDoFechamento(body) {
-  const { clienteId, idempotencyKey, itens, payments, gorjetaCentavos, descontoCentavos, agendamentoId, agendamentoIds } = body;
+  const { clienteId, idempotencyKey, itens, payments, carteira, gorjetaCentavos, descontoCentavos, agendamentoId, agendamentoIds } = body;
   const ids = Array.isArray(agendamentoIds) ? agendamentoIds.filter(Boolean) : [];
   return {
     clienteId: clienteId || null,
@@ -15,6 +15,9 @@ export function dadosDoFechamento(body) {
       tipo === 'servico' ? { tipo, servicoId, profissionalId, assinaturaId } : { tipo, produtoId, quantidade, profissionalId }
     )),
     payments: payments.map(({ formaCode, valorCentavos }) => ({ formaCode, valorCentavos })),
+    // Pendência gravada antes da D-146 não tem o campo e continua sem: o servidor precisa saber a diferença.
+    ...(carteira === undefined ? {} : { carteira: carteira && { resgateCentavos: carteira.resgateCentavos, fiadoCentavos: carteira.fiadoCentavos,
+      trocoCentavos: carteira.trocoCentavos, trocoFormaCode: carteira.trocoFormaCode } }),
     gorjetaCentavos,
     descontoCentavos,
     agendamentoId,
