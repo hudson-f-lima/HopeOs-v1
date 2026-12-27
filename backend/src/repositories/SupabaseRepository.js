@@ -197,7 +197,8 @@ class SupabaseRepository {
       .eq('empresa_id', this.empresaId)
       .select('*')
       .single();
-    if (error) throw error;
+    // O gatilho da agenda (042) recusa horário ocupado também no update: é 409, não erro interno.
+    if (error) throw table === 'agendamentos' ? erroDaAgenda(error) : error;
     return data;
   }
 

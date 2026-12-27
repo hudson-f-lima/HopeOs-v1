@@ -1,5 +1,10 @@
 # Changelog
 
+## Agenda avisa quando a duração bate com outro atendimento
+
+- Esticar a duração por cima do próximo cliente responde "Horário ocupado", e nada muda. Antes, o banco já impedia, mas a tela mostrava "Erro interno".
+- Sem mudança de tela e sem migration.
+
 ## Estorno: cashback que o cliente já gastou
 
 - Ao estornar uma comanda que gerou cashback, a parte que o cliente já gastou sai do crédito que ele ainda tiver: primeiro cashback a vencer, depois crédito livre.
