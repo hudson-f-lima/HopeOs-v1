@@ -79,10 +79,20 @@ function venceu(item) {
   return (h * 60 + m + (Number(item.duracao_min) || 0)) * 60 <= segundos;
 }
 
-const precoDe = item => item.valor_centavos ?? (state.catalog.servicos || []).find(s => s.id === item.servico_id)?.valor_centavos ?? null;
+// O preço que o checkout vai abrir: o do profissional, depois o do catálogo. O valor gravado no
+// agendamento é o do catálogo no dia em que foi marcado, então só entra na falta dos dois.
+function precoDe(item) {
+  let proprio = (state.catalog.profissionais || []).find(p => p.id === item.profissional_id)?.overrides;
+  if (typeof proprio === 'string') {
+    try { proprio = JSON.parse(proprio); } catch (_) { proprio = null; }
+  }
+  const o = proprio?.[item.servico_id];
+  return o?.valor_centavos ?? o?.valorCentavos ?? (state.catalog.servicos || []).find(s => s.id === item.servico_id)?.valor_centavos ?? item.valor_centavos ?? null;
+}
 const somar = itens => itens.reduce((s, i) => s + (precoDe(i) || 0), 0);
 const recebidoDe = c => c.recebidoCentavos ?? c.totalRecebidoCentavos;
-const estornadoDe = c => (c.estornos || []).reduce((s, e) => s + (e.reembolsoCentavos || 0), 0);
+// Como no resumo do servidor: o que voltou em crédito ou fiado não era dinheiro recebido.
+const estornadoDe = c => (c.estornos || []).reduce((s, e) => s + (e.reembolsoCentavos || 0) - (e.reembolsoCarteiraCentavos || 0), 0);
 const liquidoDe = c => recebidoDe(c) - estornadoDe(c);
 const itensDaBase = () => (base?.dia === hoje() ? Object.values(base.porDia).flat() : []);
 const servicosDaVenda = c => [...new Set(c.itens.map(i => i.descricao || (i.tipo === 'produto' ? 'Produto' : 'Serviço')))].join(', ');
@@ -102,16 +112,16 @@ async function lerSemanas(inicio, final) {
   return Object.fromEntries(partes.flatMap(p => Object.entries(p).map(([d, l]) => [d, abertosDe(l || [])])));
 }
 
-// Hoje e os 6 dias antes vêm num pedido só e valem para a faixa, o topo e esses dias.
+// Hoje e os 6 dias antes vêm num pedido só e valem para a faixa, o topo e esses dias. É relido junto
+// com /comandas: agenda guardada com caixa novo mostraria o mesmo cliente a cobrar e já recebido.
 async function lerAgenda(inicio, final) {
   const h = hoje();
   const comeco = addDays(h, -6);
-  let nova = base?.dia === h ? base : null;
   const [semana, fora] = await Promise.all([
-    nova ? nova.porDia : lerSemanas(comeco, h),
+    lerSemanas(comeco, h),
     inicio >= comeco && final <= h ? {} : lerSemanas(inicio, final)
   ]);
-  nova ||= { dia: h, porDia: semana };
+  const nova = { dia: h, porDia: semana };
   const dias = { ...fora, ...semana };
   const itens = Object.keys(dias).filter(d => d >= inicio && d <= final).sort().flatMap(d => dias[d]);
   return { nova, itens };
@@ -133,6 +143,7 @@ async function carregarLista() {
   const lista = el('comandasRegistros');
   const status = el('comandasStatus');
   const [inicio, final] = [de(), ate()];
+  if (limparAntes) base = null;
   if (limparAntes || chaveNaTela !== chave()) limparDados();
   limparAntes = false;
   aplicarPermissoes();
@@ -177,8 +188,8 @@ async function carregarLista() {
     listaDesatualizada = true;
     const hora = carregadaEm && new Date(carregadaEm.segundos * 1000).toISOString().slice(11, 16);
     status.textContent = chaveNaTela
-      ? `Não foi possível atualizar. Esta é a lista das ${hora}. ${erro.message}`
-      : `Não foi possível carregar a lista. ${erro.message}`;
+      ? `Não foi possível atualizar. Esta é a lista das ${hora}. ` + erro.message
+      : 'Não foi possível carregar a lista. ' + erro.message;
     el('btnComandasTentar').classList.remove('hidden');
     desenhar();
   } finally {
@@ -262,6 +273,7 @@ function desenharFaixa() {
   }
   const atrasados = new Set(itensDaBase().filter(venceu).map(diaDe));
   const antes = faixa.innerHTML ? faixa.scrollLeft : null;
+  const tinhaFoco = Boolean(document.activeElement?.closest?.('#comandasDias'));
   let html = '';
   for (let n = -DIAS_ATRAS; n <= DIAS_A_FRENTE; n++) {
     const d = addDays(h, n);
@@ -271,6 +283,7 @@ function desenharFaixa() {
   faixa.innerHTML = html;
   const marcado = faixa.querySelector?.('[aria-pressed="true"]');
   if (!marcado) return;
+  if (tinhaFoco) marcado.focus({ preventScroll: true });
   const alvo = marcado.offsetLeft - faixa.clientWidth / 2 + marcado.offsetWidth / 2;
   if (antes === null) { faixa.scrollLeft = alvo; return; }
   faixa.scrollLeft = antes;
@@ -286,8 +299,8 @@ function desenharResumo({ atrasados, abertos }) {
   const dois = vePassado && veFuturo;
   if (!dois) filtro = null;
   const cartao = (tipo, titulo, valor, nota) => (dois
-    ? `<button type="button" class="comandas-cartao ${tipo}" data-comandas-filtro="${tipo}" aria-pressed="${filtro === tipo}"><small>${titulo}</small><strong>${valor}</strong><small>${nota}</small></button>`
-    : `<div class="comandas-cartao ${tipo}"><small>${titulo}</small><strong>${valor}</strong><small>${nota}</small></div>`);
+    ? `<button type="button" class="comandas-cartao ${tipo}" data-comandas-filtro="${tipo}" aria-pressed="${filtro === tipo}"><small>${escapeHtml(titulo)}</small><strong>${valor}</strong><small>${nota}</small></button>`
+    : `<div class="comandas-cartao ${tipo}"><small>${escapeHtml(titulo)}</small><strong>${valor}</strong><small>${nota}</small></div>`);
   let html = '';
   // Líquido das vendas do período. No caixa, o estorno sai no dia em que é feito.
   if (vePassado && resumo) {
@@ -333,11 +346,13 @@ function listaDoPeriodo({ atrasados, abertos }) {
     const nada = filtro === 'recebido' ? 'Nenhuma comanda fechada' : filtro === 'falta' ? 'Nada a cobrar' : passado ? (valores ? 'Nenhuma comanda fechada' : 'Nada sem cobrança') : 'Nada marcado ainda';
     html = `<div class="comandas-vazio"><strong>${nada}</strong>${passado || !pode('comanda:fechar') ? '' : 'Venda sem horário: toque em Nova comanda.'}</div>`;
   }
-  if (agendaConferida) html += `<p class="body-sm text-tertiary">Em período longo, a agenda entra de ${formatDDMM(agendaConferida[0])} a ${formatDDMM(agendaConferida[1])}.</p>`;
+  if (agendaConferida) html += `<p class="body-sm text-tertiary">Em período longo, a agenda entra de ${escapeHtml(formatDDMM(agendaConferida[0]))} a ${escapeHtml(formatDDMM(agendaConferida[1]))}.</p>`;
   return html;
 }
 
 function desenhar() {
+  // Virou o dia com a tela aberta: o que está nela não é mais "hoje".
+  if (chaveNaTela && chaveNaTela !== chave()) return carregarLista();
   const buscando = Boolean(texto.trim() || cliente);
   el('comandasTempo').classList.toggle('hidden', buscando);
   el('btnComandasLimpar').classList.toggle('hidden', !buscando);
@@ -359,7 +374,7 @@ function aplicarPermissoes() {
 }
 
 // ---- Busca que responde -----------------------------------------------------------------------
-const nomeNaBusca = c => `${c.nome}${c.apelido ? ` (${c.apelido})` : ''}`;
+const nomeNaBusca = c => c.nome + (c.apelido ? ` (${c.apelido})` : '');
 const finalDoFone = c => { const n = String(BUSCA_CLIENTE.fone(c) || '').replace(/\D/g, ''); return n.length > 3 ? `final ${n.slice(-4)}` : ''; };
 const acharClientes = () => (pode('clientes:ver') ? buscar(texto, state.catalog.clientes || [], { ...BUSCA_CLIENTE, max: 6 }) : { certos: [], parecidos: [] });
 
@@ -368,22 +383,28 @@ function linhaCliente(c) {
     <span class="comandas-quem"><strong>${escapeHtml(nomeNaBusca(c))}</strong><small>${escapeHtml(finalDoFone(c) || 'Última e próxima vez')}</small></span></button></li>`;
 }
 
-function respostaDaBusca() {
-  if (cliente) return respostaDoCliente();
-  const { certos, parecidos } = acharClientes();
-  const temCliente = certos.length || parecidos.length;
-  // Cliente, serviço ou equipe no período aberto. Só texto igual: aqui não há pessoa a confirmar.
+// Cliente, serviço ou equipe no período aberto. Só texto igual: aqui não há pessoa a confirmar.
+function acharNaLista() {
   const naLista = (itens, ler) => buscar(texto, itens, { texto: ler, max: itens.length }).certos;
   const daAgenda = naLista([...new Map([...separar().atrasados, ...agenda].map(i => [i.id, i])).values()],
     i => [findClienteNome(i.cliente_id), findServicoNome(i.servico_id), findProfissionalNome(i.profissional_id)].join(' ')).sort(porHorario);
   const daVenda = naLista(comandas, c => [c.clienteNome, servicosDaVenda(c), equipeDaVenda(c)].filter(Boolean).join(' ')).sort(maisNova);
+  return { daAgenda, daVenda };
+}
+
+function respostaDaBusca() {
+  if (cliente) return respostaDoCliente();
+  const { certos, parecidos } = acharClientes();
+  const temCliente = certos.length || parecidos.length;
+  const { daAgenda, daVenda } = acharNaLista();
   const rotulo = umDia() ? quando(de()) : `${formatDDMM(de())} a ${formatDDMM(ate())}`;
   const html = bloco('Clientes', certos.slice(0, 6).map(linhaCliente))
     + bloco(`Clientes: ${AVISO_PARECIDOS.toLowerCase()}`, certos.length ? [] : parecidos.map(linhaCliente))
-    + bloco(`A cobrar · ${rotulo}`, daAgenda.slice(0, 20).map(i => linhaAgenda(i, true)))
-    + bloco(`Recebidas · ${rotulo}`, daVenda.slice(0, 20).map(c => linhaComanda(c, true)));
+    + bloco('A cobrar · ' + rotulo, daAgenda.slice(0, 20).map(i => linhaAgenda(i, true)))
+    + bloco('Recebidas · ' + rotulo, daVenda.slice(0, 20).map(c => linhaComanda(c, true)));
   if (html) return html;
-  return `<div class="comandas-vazio"><strong>Nada com “${escapeHtml(texto.trim())}”</strong>${temCliente ? '' : 'Procure por nome, final do telefone, serviço ou equipe.'}</div>`;
+  const dica = temCliente ? '' : 'Procure por nome, final do telefone, serviço ou equipe.';
+  return `<div class="comandas-vazio"><strong>Nada com “${escapeHtml(texto.trim())}”</strong>${dica}</div>`;
 }
 
 function respostaDoCliente() {
@@ -401,23 +422,26 @@ function respostaDoCliente() {
   const prox = proximoAgendamento && !vencidos.has(proximoAgendamento.id) ? proximoAgendamento
     : ultimasVisitas.filter(v => ABERTOS.includes(v.status) && !vencidos.has(v.id) && `${v.data} ${v.horario}` >= `${dia} ${agora}`)
       .sort((a, b) => `${a.data} ${a.horario}`.localeCompare(`${b.data} ${b.horario}`))[0] || null;
-  const ultima = r.ultimaVisita;
+  // Cobrado adiantado fica concluído com data futura: não é visita que já aconteceu.
+  const ultima = r.ultimaVisita > dia ? ultimasVisitas.filter(v => v.status === 'concluido' && v.data <= dia).map(v => v.data).sort().pop() || null : r.ultimaVisita;
   const feita = ultimasVisitas.find(v => v.status === 'concluido' && v.data === ultima);
-  const faz = r.diasDesdeUltimaVisita;
+  const faz = ultima ? daysBetween(ultima, dia) - 1 : null;
   const atraso = r.cicloMedioDias && faz !== null ? faz - r.cicloMedioDias : 0;
-  const lado = (classe, titulo, valor, nota) => `<div class="${classe}"><small>${titulo}</small><strong>${escapeHtml(valor)}</strong>${nota.filter(Boolean).map(n => `<small>${escapeHtml(n)}</small>`).join('')}</div>`;
+  const lado = (classe, titulo, valor, nota) => `<div class="${classe}"><small>${escapeHtml(titulo)}</small><strong>${escapeHtml(valor)}</strong>${nota.filter(Boolean).map(n => `<small>${escapeHtml(n)}</small>`).join('')}</div>`;
   const cobrar = semCobranca.find(i => podeFecharAtendimento(state.session, i))
     || doCliente.find(i => diaDe(i) === dia && podeFecharAtendimento(state.session, i));
   const preco = cobrar && pode('comanda:historico') ? precoDe(cobrar) : null;
   const acao = cobrar
     ? `<button type="button" class="btn btn-primary" data-comandas-checkout="${escapeHtml(cobrar.id)}">Cobrar ${diaDe(cobrar) === dia ? 'hoje' : `o de ${formatDDMM(diaDe(cobrar))}`}${preco === null ? '' : ` · ${centsToBRL(preco)}`}</button>`
     : !prox && pode('agenda:criar') ? '<button type="button" class="btn btn-primary" data-comandas-retorno>Marcar retorno</button>' : '';
-  const visitas = ultimasVisitas.filter(v => v.status === 'concluido' && v.id !== feita?.id).slice(0, 5);
+  const feitoCom = v => [v.servicoNome, v.profissionalNome].join(' com ');
+  const daUltima = lado('', 'Última vez', ultima ? quando(ultima) : 'Nenhuma', ultima ? [faz > 1 ? `há ${faz} dias` : '', feita ? feitoCom(feita) : ''] : ['Sem visita registrada']);
+  const daProxima = prox ? lado('proxima', 'Próxima vez', quando(prox.data), [`às ${prox.horario}`, feitoCom(prox)])
+    : lado('sem-retorno', 'Próxima vez', 'Sem retorno', [atraso > 0 ? `Passou ${plural(atraso, 'dia', 'dias')} do costume` : 'Nada marcado']);
+  const visitas = ultimasVisitas.filter(v => v.status === 'concluido' && v.data <= dia && v.id !== feita?.id).slice(0, 5);
   return `<section class="comandas-resposta">${cabeca}
     <div class="comandas-lados">
-      ${lado('', 'Última vez', ultima ? quando(ultima) : 'Nenhuma', ultima ? [faz > 1 ? `há ${faz} dias` : '', feita ? `${feita.servicoNome} com ${feita.profissionalNome}` : ''] : ['Sem visita registrada'])}
-      ${prox ? lado('proxima', 'Próxima vez', quando(prox.data), [`às ${prox.horario}`, `${prox.servicoNome} com ${prox.profissionalNome}`])
-    : lado('sem-retorno', 'Próxima vez', 'Sem retorno', [atraso > 0 ? `Passou ${plural(atraso, 'dia', 'dias')} do costume` : 'Nada marcado'])}
+      ${daUltima}${daProxima}
     </div>
     ${r.cicloMedioDias ? `<p>Costuma voltar a cada ${plural(r.cicloMedioDias, 'dia', 'dias')}.</p>` : ''}
     ${cliente.ficha.escopo === 'proprio' ? '<p>Conta só os seus atendimentos.</p>' : ''}
@@ -451,8 +475,9 @@ function digitar() {
   fichaSeq++;
   clearTimeout(esperaFicha);
   const { certos, total } = acharClientes();
-  // Uma pessoa só, com nome escrito igual: responde sem mais um toque.
-  if (certos.length === 1 && total === 1 && texto.trim().length > 2) esperaFicha = setTimeout(() => perguntarCliente(certos[0].id), 350);
+  // Uma pessoa só, e nada de outro cliente (serviço, equipe) com esse texto: responde sem mais um toque.
+  const outros = () => { const { daAgenda, daVenda } = acharNaLista(); return daAgenda.some(i => i.cliente_id !== certos[0].id) || daVenda.some(c => c.clienteId !== certos[0].id); };
+  if (certos.length === 1 && total === 1 && texto.trim().length > 2 && !outros()) esperaFicha = setTimeout(() => perguntarCliente(certos[0].id), 350);
   desenhar();
 }
 
@@ -512,29 +537,32 @@ function detalheAgenda(item) {
   const estado = passou ? 'sem cobrança' : { em_atendimento: 'na cadeira', aguardando: 'chegou', confirmado: 'confirmado' }[item.status] || 'agendado';
   const aviso = dia > h ? 'Se cobrar agora, a venda entra no caixa de hoje.' : dia < h ? 'A venda entra no caixa de hoje, não no dia do atendimento.' : '';
   const cobra = podeFecharAtendimento(state.session, item);
+  const servico = linhaDetalhe(findServicoNome(item.servico_id), findProfissionalNome(item.profissional_id), preco === null ? '' : centsToBRL(preco));
+  const irAoCliente = botaoCliente(item.cliente_id, nome);
   return `<h3 id="comandasDetalheTitulo" tabindex="-1">${escapeHtml(nome)}</h3>
     <p>${escapeHtml(quando(dia))} às ${escapeHtml(hhmm(item.horario))} · <b${passou ? ' class="comandas-aviso"' : ''}>${estado}</b></p>
-    <ul class="comandas-detalhe-itens" role="list">${linhaDetalhe(findServicoNome(item.servico_id), findProfissionalNome(item.profissional_id), preco === null ? '' : centsToBRL(preco))}</ul>
+    <ul class="comandas-detalhe-itens" role="list">${servico}</ul>
     ${cobra && aviso ? `<p class="body-sm">${aviso}</p>` : ''}
     ${cobra ? `<button type="button" id="btnComandaDoAtendimento" class="btn ${dia > h ? 'btn-secondary' : 'btn-primary'}">${dia > h ? 'Cobrar adiantado' : 'Cobrar'}${preco === null ? '' : ` · ${centsToBRL(preco)}`}</button>` : ''}
     ${podeMarcarFalta(item) ? '<button type="button" class="btn btn-secondary" data-comandas-faltou>Cliente faltou</button>' : ''}
-    ${botaoCliente(item.cliente_id, nome)}`;
+    ${irAoCliente}`;
 }
 
 function detalheHistorico(c) {
   const nome = c.clienteNome || 'Sem cliente';
-  const itens = c.itens.map(i => linhaDetalhe(`${i.quantidade > 1 ? `${i.quantidade} × ` : ''}${i.descricao || (i.tipo === 'produto' ? 'Produto' : 'Serviço')}`,
+  const itens = c.itens.map(i => linhaDetalhe((i.quantidade > 1 ? `${i.quantidade} × ` : '') + (i.descricao || (i.tipo === 'produto' ? 'Produto' : 'Serviço')),
     i.profissionalId ? findProfissionalNome(i.profissionalId) : i.tipo === 'servico' ? 'sem profissional' : '', centsToBRL(i.valorLiquidoCentavos)));
   const pagos = (c.pagamentos || []).map(p => linhaDetalhe(formaLegivel(p.formaCode), '', centsToBRL(p.valorCentavos)));
   const estornos = (c.estornos || []).map(e => linhaDetalhe(`Estorno ${e.tipo === 'total' ? 'total' : 'parcial'} em ${formatDDMM(diaDe(e))}`,
     e.reembolsoCarteiraCentavos ? `${centsToBRL(e.reembolsoCarteiraCentavos)} em crédito ou fiado` : '', `− ${centsToBRL(e.reembolsoCentavos)}`));
-  const secao = (titulo, linhas) => (linhas.length ? `<h4>${titulo}</h4><ul class="comandas-detalhe-itens" role="list">${linhas.join('')}</ul>` : '');
+  const secao = (titulo, linhas) => (linhas.length ? `<h4>${escapeHtml(titulo)}</h4><ul class="comandas-detalhe-itens" role="list">${linhas.join('')}</ul>` : '');
+  const irAoCliente = botaoCliente(c.clienteId, nome);
   return `<h3 id="comandasDetalheTitulo" tabindex="-1">${escapeHtml(nome)}</h3>
     <p>${escapeHtml(quando(diaDe(c)))}${c.hora ? ` às ${escapeHtml(hhmm(c.hora))}` : ''} · <b${c.status === 'fechado' ? '' : ' class="comandas-erro"'}>${escapeHtml(ESTADOS_HISTORICO[c.status] || c.status)}</b></p>
     ${secao('Itens', itens)}${secao('Pagamento', pagos)}${secao('Estornos', estornos)}
     <ul class="comandas-detalhe-itens comandas-total" role="list">${linhaDetalhe(estornos.length ? 'Ficou recebido' : 'Recebido', '', centsToBRL(liquidoDe(c)))}</ul>
     ${c.estornavel && podeEstornar() ? '<button type="button" class="btn btn-secondary comandas-erro" data-comandas-estornar>Estornar</button>' : ''}
-    ${botaoCliente(c.clienteId, nome)}`;
+    ${irAoCliente}`;
 }
 
 // O servidor só aceita falta de quem ainda não chegou; só faz sentido depois do horário.
@@ -546,19 +574,22 @@ function podeMarcarFalta(item) {
 
 async function marcarFalta(item) {
   const nome = findClienteNome(item.cliente_id);
-  const sim = await confirmAction({ title: 'Cliente faltou?', message: `${nome}, ${quando(diaDe(item))} às ${hhmm(item.horario)}. A falta fica no histórico do cliente e o horário não pode mais ser cobrado.`, confirmLabel: 'Marcar falta' });
+  const sim = await confirmAction({ title: 'Cliente faltou?', message: nome + `, ${quando(diaDe(item))} às ${hhmm(item.horario)}. A falta fica no histórico do cliente e o horário não pode mais ser cobrado.`, confirmLabel: 'Marcar falta' });
   if (!sim || selecao?.item !== item) return;
+  const botoes = [...(el('comandasDetalheConteudo').querySelectorAll?.('button') || [])];
+  botoes.forEach(b => { b.disabled = true; });
   try {
     await api(`/agenda/${item.id}/status`, { method: 'PATCH', body: { novoStatus: 'no_show' } });
   } catch (erro) {
+    botoes.forEach(b => { b.disabled = false; });
     showBanner(erro.message, 'error');
     return;
   }
   showBanner(`Falta de ${nome} registrada. Nada foi cobrado.`, 'ok');
-  base = null;
   limparAntes = true;
-  exibirLista();
+  if (selecao?.item === item) exibirLista();
   stateBus.dispatchEvent(new CustomEvent('agenda:recarregar'));
+  if (tela !== 'lista') { listaDesatualizada = true; return; }
   await carregarLista();
   el('comandasTitulo').focus();
 }
@@ -586,7 +617,6 @@ export function abrirComandas() {
   fim = '';
   filtro = null;
   maisDias = false;
-  base = null;
   limparBusca();
   fecharCalendario();
   exibirLista();
@@ -641,7 +671,6 @@ async function voltar() {
 
 function invalidarLista(dinheiro) {
   listaDesatualizada = true;
-  base = null;
   if (dinheiro) limparAntes = true;
   if (cliente) perguntarCliente(cliente.id);
   if (state.activeTab === 'checkout' && tela === 'lista' && sessao && sessao === state.session) return carregarLista();
@@ -654,7 +683,7 @@ function cobrar(item) {
 }
 
 function tocarNaLista(ev) {
-  const id = nome => ev.target.closest(`button[data-comandas-${nome}]`)?.getAttribute(`data-comandas-${nome}`);
+  const id = tipo => ev.target.closest(`button[data-comandas-${tipo}]`)?.getAttribute(`data-comandas-${tipo}`);
   const daAgenda = id('agenda');
   if (daAgenda) { const item = acharAgenda(daAgenda); return item && abrirDetalhe('agenda', item); }
   const daVenda = id('historico');
@@ -712,9 +741,13 @@ export function initComandas(mostrarAbaCheckout) {
   el('btnVoltarCheckoutComandas').addEventListener('click', voltar);
   el('comandasRegistros').addEventListener('click', tocarNaLista);
   el('comandasDetalhe').addEventListener('click', tocarNoDetalhe);
-  el('comandasDetalhe').addEventListener('keydown', ev => {
-    if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); voltar(); }
-  });
+  // Na captura: o Esc geral só esconde a folha, e a lista precisa saber que ela fechou.
+  document.addEventListener?.('keydown', ev => {
+    if (ev.key !== 'Escape' || tela !== 'detalhe' || document.querySelector('dialog[open]')) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    voltar();
+  }, true);
   stateBus.addEventListener('checkout:draft-open', ({ detail: item }) => {
     if (!pode('comanda:fechar')) return;
     if (state.activeTab !== 'checkout' && item) {
@@ -726,7 +759,6 @@ export function initComandas(mostrarAbaCheckout) {
       limparBusca();
       origemLista = { id: item.id, tipo: 'agenda', chave: chave() };
       listaDesatualizada = true;
-      base = null;
     } else if (tela === 'lista') {
       origemLista = { id: item?.id, tipo: 'agenda', chave: chave(), x: window.scrollX, y: window.scrollY };
     }

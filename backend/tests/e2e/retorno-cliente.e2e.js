@@ -127,7 +127,7 @@ async function fecharComanda(p, itens, cliente) {
   await p.waitForFunction(() => /Não consegui consultar a agenda/.test(document.getElementById('coRetornoMsg').textContent));
   await p.unroute('**/api/agenda/combinacoes');
   esperado = null;
-  await p.click('text=Tentar de novo');
+  await p.click('#coRetorno >> text=Tentar de novo');
   confere('falha na consulta: avisa e tentar de novo funciona', (await vagas(p)).length === 3 && await p.isVisible('#resValor'));
 
   // ---- Resposta perdida: o que o servidor gravou vale, e nunca vira uma segunda reserva ----

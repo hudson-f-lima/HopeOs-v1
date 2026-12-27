@@ -54,6 +54,7 @@ async function montar(permissoes, responder) {
   const periodoMod = { ...(await import(pathToFileURL(resolve(raiz, 'js/ui/components/dateCalendar.js')))), ...(await import(pathToFileURL(resolve(raiz, 'js/calendar-grid.js')))) };
   const els = new Map();
   const document = {
+    querySelector: () => null,
     getElementById(id) {
       if (!els.has(id)) els.set(id, elemento(no => { document.activeElement = no; }));
       return els.get(id);
@@ -184,7 +185,7 @@ test('Dia futuro não oferece Cobrar na lista; no detalhe é "adiantado" e avisa
   const f = await montar(TUDO, rota => (rota.includes(`de=${utcDia(1)}`) ? { [utcDia(1)]: [amanha] } : servidor([])(rota)));
   await f.abrirComandas();
   await irAoDia(f, utcDia(1));
-  assert.deepEqual(f.chamadas.slice(2), [`/agenda/semana?de=${utcDia(1)}&ate=${utcDia(1)}`], 'futuro não consulta comandas');
+  assert.deepEqual(f.chamadas.slice(2), [SEMANA, `/agenda/semana?de=${utcDia(1)}&ate=${utcDia(1)}`], 'futuro não consulta comandas');
   assert.match(htmlDe(f), /R\$ 70,00<small>previsto/);
   assert.doesNotMatch(htmlDe(f), /data-comandas-checkout/);
   assert.doesNotMatch(resumoDaTela(f), /Recebido/);
@@ -237,7 +238,7 @@ test('Voltar de um detalhe mantém dia, lista, foco e posição sem consultar o 
   tocar(f, fechada.id, 'historico');
   f.window.scrollTo(0, 0);
   await f.el('btnVoltarComandas').click();
-  assert.deepEqual(f.chamadas, [SEMANA, `/comandas?data=${DATA}`, `/comandas?data=${utcDia(-1)}`], 'dia já lido não consulta a agenda de novo');
+  assert.deepEqual(f.chamadas, [SEMANA, `/comandas?data=${DATA}`, SEMANA, `/comandas?data=${utcDia(-1)}`], 'agenda e caixa são lidos juntos; voltar não consulta');
   assert.equal(f.document.activeElement, f.el(`linha-${fechada.id}`));
   assert.deepEqual(f.document.activeElement.opcoesDeFoco, { preventScroll: true });
   assert.equal(f.window.scrollY, 744);
@@ -345,7 +346,7 @@ test('Período: comandas vão até hoje, agenda em pedaços de 7 dias, dias agru
   f.el('comandasCalendario').click({ dataset: { atalho: 'this_month' } });
   await new Promise(setImmediate);
   assert.deepEqual(f.chamadas.filter(c => c.startsWith('/comandas')).at(-1), `/comandas?inicio=2026-11-01&fim=${DATA}`);
-  assert.equal(f.chamadas.filter(c => c.startsWith('/agenda')).length, 1 + 5);
+  assert.equal(f.chamadas.filter(c => c.startsWith('/agenda')).length, 1 + 1 + 5);
   const html = htmlDe(f);
   assert.equal((html.match(/<h3>/g) || []).length, 2);
   assert.ok(html.indexOf('recente') < html.indexOf('antigo-a') && html.indexOf('antigo-a') < html.indexOf('antigo-b'));
@@ -420,4 +421,58 @@ test('Busca sem clientes:ver não lista nem consulta clientes', async () => {
   f.el('comandasBusca').digitar('ana');
   assert.doesNotMatch(htmlDe(f), /data-comandas-cliente/);
   assert.equal(f.chamadas.some(c => /ficha/.test(c)), false);
+});
+
+test('Estorno de comanda com fiado: o que voltou para a carteira não sai do dinheiro recebido', async () => {
+  const venda = { ...fechada, status: 'estornado', totalRecebidoCentavos: 10000, recebidoCentavos: 6000, fiadoCentavos: 4000, estornos: [{ tipo: 'total', data: DATA, reembolsoCentavos: 10000, reembolsoCarteiraCentavos: 4000 }] };
+  const f = await montar({ 'comanda:historico': 'total' }, () => ({ comandas: [venda], resumo: resumoDe([venda]) }));
+  await f.abrirComandas();
+  tocar(f, venda.id, 'historico');
+  assert.match(f.el('comandasDetalheConteudo').innerHTML, /Ficou recebido[\s\S]*R\$ 0,00/);
+  assert.doesNotMatch(f.el('comandasDetalheConteudo').innerHTML, /R\$ -/);
+});
+
+test('Enquanto relê, ou se a leitura falhar, o que está sem cobrança continua no topo', async () => {
+  let falha = false;
+  const responder = servidor([{ ...agenda('agendado', '17:00:00'), data: utcDia(-2) }], []);
+  const f = await montar(TUDO, rota => (falha ? Promise.reject(new Error('sem rede')) : responder(rota)));
+  await f.abrirComandas();
+  falha = true;
+  f.stateBus.dispatchEvent(new Event('agenda:updated'));
+  assert.match(htmlDe(f), /Passou da hora, sem cobrança · 1/);
+  await new Promise(setImmediate);
+  assert.match(htmlDe(f), /Passou da hora, sem cobrança · 1/);
+});
+
+test('Previsto usa o preço do profissional, como o checkout', async () => {
+  const f = await montar(TUDO, servidor([{ ...agenda('confirmado', '13:00:00'), valor_centavos: 5500 }], []));
+  f.state.catalog.servicos = [{ id: 'serv-a', valor_centavos: 5500 }];
+  f.state.catalog.profissionais = [{ id: 'prof-a', overrides: { 'serv-a': { valor_centavos: 6500 } } }];
+  await f.abrirComandas();
+  assert.match(resumoDaTela(f), /previsto\|+R\$ 65,00/);
+  tocar(f, 'confirmado', 'agenda');
+  assert.match(f.el('comandasDetalheConteudo').innerHTML, /Cobrar · R\$ 65,00/);
+});
+
+test('Texto que também é serviço ou equipe de outro cliente mostra a lista, sem abrir a ficha sozinho', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const f = await montar(TUDO, servidor([{ ...agenda('confirmado', '13:00:00'), cliente_id: 'cli-b' }], []));
+  f.state.catalog.clientes.push({ id: 'cli-c', nome: 'Corteze Silva' });
+  await f.abrirComandas();
+  f.el('comandasBusca').digitar('corte');
+  t.mock.timers.tick(400);
+  assert.equal(f.chamadas.some(c => /ficha/.test(c)), false);
+  assert.match(htmlDe(f), /Corteze Silva[\s\S]*data-comandas-agenda="confirmado"/);
+});
+
+test('Atendimento cobrado adiantado não vira última vez', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const v = (id, n) => ({ id, data: utcDia(n), horario: '10:00', status: 'concluido', servicoNome: 'Corte', profissionalNome: 'Davi' });
+  const f = await montar(TUDO, rota => (rota.endsWith('/ficha')
+    ? { escopo: 'salao', proximoAgendamento: null, resumo: { ultimaVisita: utcDia(12), diasDesdeUltimaVisita: 0, cicloMedioDias: null }, ultimasVisitas: [v('b', 12), v('a', -7)] } : servidor([], [])(rota)));
+  await f.abrirComandas();
+  f.el('comandasBusca').digitar('ana');
+  t.mock.timers.tick(400);
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+  assert.match(htmlDe(f), /Última vez<\/small><strong>Qua, 11\/11<\/strong><small>há 7 dias/);
 });
