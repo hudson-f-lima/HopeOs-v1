@@ -26,7 +26,7 @@ import {
 } from './utils.js';
 import { FuzzyField } from './components/fuzzy-field.js';
 import { initAgenda, updateNovoAgendamentoPreview, refreshAgendaSlots, avisarReguaCliente } from './ui/agenda.js';
-import { initCheckout, onServicoSelected, onCheckoutFieldChanged } from './ui/checkout.js';
+import { initCheckout, onServicoSelected, onCheckoutFieldChanged, rotuloDeServico } from './ui/checkout.js';
 import { initContasOnda05 } from './ui/contasOnda05.js';
 import { initComandas, abrirComandas } from './ui/comandas.js';
 import { initDashboard, atualizarDashboard } from './ui/dashboard.js';
@@ -813,7 +813,7 @@ async function init() {
     });
 
     state.fuzzyServico = new FuzzyField('coServico', state.catalog.servicos.filter(s => s.ativo !== false), {
-      labelFn: s => `${s.nome} (${centsToBRL(s.valor_centavos)})`,
+      labelFn: rotuloDeServico,
       valueFn: s => s.id,
       onSelect: servicoId => {
         onCheckoutFieldChanged('servico');
