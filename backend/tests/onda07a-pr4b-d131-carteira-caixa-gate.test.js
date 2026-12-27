@@ -804,3 +804,104 @@ test('a gorjeta do profissional é a paga no fechamento, uma vez', async () => {
   assert.deepEqual([outra.status, outra.json.error?.code], [409, 'GORJETA_JA_DIVIDIDA']);
   assert.equal(gorjetas(), comUma);
 });
+
+// ---------- Preço combinado e cortesia por serviço (D-150) ----------
+const PRECO = 'comanda:preco';
+const comAjuste = (...ajustes) => ajustes.map(ajustePreco => ({ ...corte()[0], ...(ajustePreco ? { ajustePreco } : {}) }));
+const COMBINADO = { tipo: 'combinado', valorCentavos: 4500 };
+const CORTESIA = { tipo: 'cortesia' };
+const itensDe = id => memDb.comando_itens.filter(i => i.comando_id === id);
+const cotaParte = id => (flowStore.state.professional_wallet_ledger || []).filter(l => itensDe(id).some(i => i.id === l.source_id));
+
+test('preço combinado: total, comissão e recibo seguem o combinado, e o preço de tabela fica guardado', async () => {
+  const id = await vender(cx.antigo, { pago: 4500, carteira: null, itens: comAjuste(COMBINADO) });
+  const [item] = itensDe(id);
+  assert.deepEqual([item.preco_unitario_centavos, item.valor_liquido_centavos, item.comissao_centavos], [4500, 4500, 1800]);
+  assert.deepEqual(cotaParte(id).map(l => l.net_cents), ['1800']);
+  const comando = memDb.comandos.find(c => c.id === id);
+  assert.equal(comando.snapshot.preview.itens[0].precoTabelaCentavos, 6000);
+  assert.deepEqual(comando.snapshot.preview.itens[0].ajustePreco, COMBINADO);
+  assert.equal(comando.actor_id, users.admin, 'quem mudou o preço é quem fechou');
+  const lista = (await req(`/api/comandas?data=${HOJE}`, { actor: 'admin' })).json.data.comandas.find(c => c.id === id);
+  assert.deepEqual([lista.itens[0].ajustePreco, lista.itens[0].precoTabelaCentavos], ['combinado', 6000]);
+  const acima = await vender(cx.antigo, { pago: 7000, carteira: null, itens: comAjuste({ tipo: 'combinado', valorCentavos: 7000 }) });
+  assert.equal(itensDe(acima)[0].comissao_centavos, 2800);
+});
+
+test('cortesia fecha sem pagamento e sem comissão; estornar não devolve dinheiro', async () => {
+  const antes = await gaveta();
+  const id = await vender(cx.antigo, { carteira: null, itens: comAjuste(CORTESIA) });
+  assert.deepEqual([itensDe(id)[0].valor_liquido_centavos, itensDe(id)[0].comissao_centavos, cotaParte(id).length], [0, 0, 0]);
+  assert.equal(memDb.comando_pagamentos.filter(p => p.comando_id === id).length, 0, 'nenhum pagamento fictício');
+  assert.equal((await caixaDoDia()).ledger.consistente, true);
+  const r = await estornar(id);
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+  assert.equal(await gaveta(), antes);
+});
+
+test('cortesia ao lado de serviço pago e com gorjeta: só o pago entra, e a gorjeta chega inteira', async () => {
+  const antes = await gaveta();
+  const id = await vender(cx.antigo, { pago: 7000, carteira: null, gorjetaCentavos: 1000, itens: comAjuste(CORTESIA, null) });
+  assert.equal(await gaveta() - antes, 7000);
+  assert.deepEqual(itensDe(id).map(i => i.comissao_centavos).sort(), [0, 2400]);
+  const soGorjeta = await vender(cx.antigo, { pago: 1000, carteira: null, gorjetaCentavos: 1000, itens: comAjuste(CORTESIA) });
+  assert.equal(memDb.comando_gorjetas.find(g => g.comando_id === soGorjeta).valor_liquido_centavos, 1000);
+});
+
+test('zero só entra como cortesia escolhida; pedido malformado e pagamento faltando são recusados sem gravar', async () => {
+  const antes = memDb.comandos.length;
+  const codigo = async (ajuste, extra = {}) => (await fechar('admin', cx.antigo, { carteira: null, pago: 6000, itens: comAjuste(ajuste), ...extra })).json.error?.code;
+  for (const a of [{ tipo: 'combinado', valorCentavos: 0 }, { tipo: 'combinado' }, { tipo: 'combinado', valorCentavos: -1 }, { tipo: 'combinado', valorCentavos: 10.5 },
+    { tipo: 'combinado', valorCentavos: '4500' }, { tipo: 'combinado', valorCentavos: 100000001 }, { tipo: 'cortesia', valorCentavos: 100 }, { tipo: 'gratis' },
+    { ...COMBINADO, autor: users.prof1 }, 'cortesia', [], true]) {
+    assert.equal(await codigo(a), 'AJUSTE_PRECO_INVALIDO', JSON.stringify(a));
+  }
+  assert.equal(await codigo(COMBINADO, { pago: 0 }), 'PAYMENT_REQUIRED');
+  assert.equal(await codigo(COMBINADO, { itens: comAjuste(CORTESIA, null), pago: 0 }), 'PAYMENT_REQUIRED', 'a cortesia não cobre o outro serviço');
+  assert.equal(await codigo(COMBINADO), 'PAYMENT_TOTAL_MISMATCH');
+  assert.equal(await codigo(null, { itens: [{ ...corte()[0], precoUnitarioCentavos: 1 }] }), 'FRONTEND_FINANCIAL_INPUT_FORBIDDEN', 'preço solto continua proibido');
+  assert.equal(await codigo(null, { itens: [{ tipo: 'produto', produtoId: randomUUID(), quantidade: 1, ajustePreco: CORTESIA }] }), 'AJUSTE_PRECO_INVALIDO', 'só serviço');
+  assert.equal(await codigo(null, { itens: [{ ...corte()[0], assinaturaId: randomUUID(), ajustePreco: CORTESIA }] }), 'AJUSTE_PRECO_COM_PLANO');
+  assert.equal(memDb.comandos.length, antes);
+});
+
+test('só muda preço, dá cortesia ou desconto quem o proprietário libera; o profissional não recebe a permissão', async () => {
+  const mudar = [{ itens: comAjuste(COMBINADO), pago: 4500 }, { itens: comAjuste(CORTESIA) }, { descontoCentavos: 1500, pago: 4500 }];
+  await conceder(M_REC, []);
+  for (const actor of ['recepcao', 'prof1']) for (const pedido of mudar) {
+    const r = await fechar(actor, cx.antigo, { carteira: null, ...pedido });
+    assert.deepEqual([r.status, r.json.error?.code, r.json.error?.details?.action], [403, 'INSUFFICIENT_ROLE', PRECO], `${actor} ${JSON.stringify(pedido)}`);
+  }
+  const previa = await req('/api/checkout/preview', { actor: 'recepcao', method: 'POST', body: { clienteId: cx.antigo, itens: comAjuste(CORTESIA), payments: [], carteira: null } });
+  assert.equal(previa.status, 403, 'a prévia usa a mesma regra');
+  assert.equal((await conceder(M_PROF, [PRECO])).status, 403);
+  assert.equal((await conceder(M_REC, [PRECO])).status, 200);
+  for (const pedido of mudar) {
+    const r = await fechar('recepcao', cx.antigo, { carteira: null, ...pedido });
+    assert.equal(r.status, 201, JSON.stringify(r.json));
+    assert.equal(memDb.comandos.find(c => c.id === r.json.data.saved.comandoId).actor_id, users.recepcao);
+  }
+});
+
+test('repetir o fechamento com outro preço é recusado; tirar o ajuste volta à tabela', async () => {
+  const key = randomUUID();
+  const pedido = { key, pago: 4500, carteira: null, itens: comAjuste(COMBINADO) };
+  const id = await vender(cx.antigo, pedido);
+  assert.equal((await fechar('admin', cx.antigo, pedido)).json.data.saved.comandoId, id);
+  const outro = await fechar('admin', cx.antigo, { ...pedido, itens: comAjuste(CORTESIA) });
+  assert.equal(outro.json.error?.code, 'IDEMPOTENCY_MISMATCH');
+  const previa = async ajuste => (await req('/api/checkout/preview', { actor: 'admin', method: 'POST',
+    body: { clienteId: cx.antigo, itens: [{ ...corte()[0], ...ajuste }], payments: dinheiro(6000), carteira: null } })).json.data;
+  const [sem, nulo] = [await previa({}), await previa({ ajustePreco: null })];
+  assert.equal(nulo.revisaoFinanceira, sem.revisaoFinanceira);
+  assert.ok(!('ajustePreco' in sem.itens[0]) && !('precoTabelaCentavos' in sem.itens[0]), 'comanda sem ajuste não muda de formato');
+});
+
+test('cortesia não se confunde com uso de plano do mesmo serviço, profissional e valor', () => {
+  const { conferirAjusteComPlano } = require('../src/engines/AjustePrecoEngine');
+  const item = { servicoId: CORTE, profissionalId: PROF, precoUnitarioCentavos: 0, ajustePreco: CORTESIA };
+  const uso = { servicoId: CORTE, profissionalId: PROF, precoUnitarioCentavos: 0 };
+  assert.throws(() => conferirAjusteComPlano([item], [uso]), { code: 'AJUSTE_PRECO_COM_PLANO' });
+  assert.doesNotThrow(() => conferirAjusteComPlano([item], [{ ...uso, profissionalId: PROF2 }]));
+  assert.doesNotThrow(() => conferirAjusteComPlano([{ ...item, ajustePreco: undefined }], [uso]));
+});

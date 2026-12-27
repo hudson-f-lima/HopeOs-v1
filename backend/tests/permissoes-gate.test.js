@@ -127,6 +127,8 @@ test('G03 mínimo por papel; ao profissional só se concede agenda de todos e co
   assert.deepStrictEqual(PERMISSOES.filter(x => x.profissional).map(x => x.codigo), ['agenda:ver', 'comanda:fechar', 'comanda:carteira']);
   const dinheiro = PERMISSOES.filter(x => x.nivel !== 'operacao').map(x => x.codigo);
   for (const c of ['comanda:carteira', 'comanda:estornar', 'comissoes:pagar', 'caixa:fechar', 'caixa:movimentar', 'catalogo:editar', 'pagamentos:editar', 'estoque:ajustar', 'painel:financeiro', 'ganhos:ver', 'clientes:contato']) assert.ok(dinheiro.includes(c), `${c} deveria ser sensível`);
+  assert.deepStrictEqual(PERMISSOES.find(x => x.codigo === 'comanda:preco').padrao, { admin: 'total' }, 'preço e cortesia: só quem o proprietário libera (D-150)');
+  assert.ok(dinheiro.includes('comanda:preco'));
   assert.strictEqual(Object.keys(permissoesEfetivas('admin', [])).length, PERMISSOES.length, 'administrador tem todas');
 });
 

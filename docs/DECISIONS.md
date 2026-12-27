@@ -2725,3 +2725,15 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 - **Limite** — nunca passa do crédito existente, nunca gera fiado e não mexe no caixa. O que faltar fica no aviso da tela e no evento `carteira.estorno_comanda_lancado`; não é cobrado depois, nem quando a comanda que gastou o cashback é estornada em seguida e o devolve.
 - **Uma vez só** — estorno repetido ou em partes não conta de novo o mesmo gasto, inclusive com o cashback vencido. Cashback que a gestão já tirou por ajuste, que venceu ou que voltou por outro estorno não conta como gasto. Somando cancelamento, ajuste e desconto, nunca sai do cliente mais do que a comanda gerou.
 - **Estornos anteriores** — não são reprocessados.
+
+## D-150 — Preço combinado e cortesia por serviço
+
+**Regras ditas pelo Platform Owner em 2026-12-27:** preço zero no serviço entra como cortesia; na cortesia o colaborador "Não recebe" comissão; a comissão segue o preço combinado; muda preço ou dá cortesia "Só quem eu liberar", com registro. Sem migration. O merge e a liberação para cada pessoa têm autorização própria.
+
+- **Pedido** — `itens[].ajustePreco`: `{ tipo: 'combinado', valorCentavos }` ou `{ tipo: 'cortesia' }`; sem ele, vale a tabela. A tela transforma o zero digitado em cortesia escolhida; o servidor recusa combinado com zero. Preço solto no item continua proibido.
+- **Conta** — o servidor resolve o preço de tabela (ou o do profissional), troca pelo ajuste e segue a conta de sempre: comissão, taxa e rateio da gorjeta saem do valor efetivo. Comanda só de cortesia fecha com total zero, sem pagamento fictício.
+- **Permissão** — `comanda:preco`, sensível, só do proprietário por padrão; ele libera por pessoa (gerente ou recepção). O profissional continua fora, pela D-032. O desconto no total, que muda o preço do mesmo jeito, passa a pedir a mesma permissão.
+- **Registro** — a comanda guarda o preço de tabela, o ajuste e o autor do fechamento no recibo imutável. Corrigir depois é estornar e refazer (D-013).
+- **Estorno** — devolve o que entrou. Cortesia não devolve dinheiro.
+- **Não mistura** — o mesmo item não usa plano e ajuste; item ajustado igual a um uso do plano na mesma comanda é recusado; comanda com sinal pago não aceita ajuste.
+- **Fora** — produto (o custo mínimo continua valendo), a tela e motivo escrito.

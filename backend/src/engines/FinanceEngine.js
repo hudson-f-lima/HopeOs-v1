@@ -29,6 +29,7 @@ function normalizeResolvedItem(item) {
     descricao: item.descricao || (item.tipo === 'produto' ? 'Produto' : 'Serviço'),
     quantidade,
     precoUnitarioCentavos,
+    ...(item.ajustePreco ? { precoTabelaCentavos: item.precoTabelaCentavos, ajustePreco: item.ajustePreco } : {}),
     custoUnitarioCentavos,
     totalVendaCentavos,
     totalCustoCentavos,

@@ -604,15 +604,15 @@ async function roteiroDaCarteira(f, store, linhas) {
       estornos: (await deles('comanda_estornos', 'comando_id')).length };
   };
   await comApi(store, f, async post => {
-    const fechar = (cliente, { pago = 0, carteira = null, key = randomUUID(), unidade } = {}) => post('/checkout/close', { idempotencyKey: key, clienteId: cliente,
-      itens: [{ tipo: 'servico', servicoId: f.servico, profissionalId: f.prof }], payments: pago ? [{ formaCode: 'pix', valorCentavos: pago }] : [], carteira }, unidade);
+    const fechar = (cliente, { pago = 0, carteira = null, key = randomUUID(), unidade, ajustePreco } = {}) => post('/checkout/close', { idempotencyKey: key, clienteId: cliente,
+      itens: [{ tipo: 'servico', servicoId: f.servico, profissionalId: f.prof, ...(ajustePreco ? { ajustePreco } : {}) }], payments: pago ? [{ formaCode: 'pix', valorCentavos: pago }] : [], carteira }, unidade);
     const depositar = async (cliente, valorCentavos) => {
       const r = await post(`/contas/cliente/${cliente}/creditos`, { valorCentavos, formaCode: 'pix', motivo: 'Crédito de teste', idempotencyKey: randomUUID() });
       assert.equal(r.status, 201, r.raw);
     };
     const estornar = (id, extra = {}) => post(`/comandas/${id}/estorno`, { tipo: 'total', motivoCodigo: 'erro_lancamento', motivo: 'Estorno de teste', idempotencyKey: randomUUID(), ...extra });
     const oito = fn => Promise.all(Array.from({ length: 8 }, (_, i) => fn(i)));
-    const [disputa, limite, volta, misto, gasto] = f.clientes;
+    const [disputa, limite, volta, misto, gasto, preco] = f.clientes;
 
     // Oito comandas disputam o mesmo crédito.
     await depositar(disputa, 1000);
@@ -657,12 +657,27 @@ async function roteiroDaCarteira(f, store, linhas) {
     assert.deepEqual(descontos.map(r => r.status).sort(), [200, 200, 200, 200, 200, 200, 200, 201], descontos.map(r => r.raw).join('\n'));
     assert.deepEqual([...new Set(descontos.map(r => r.data.carteira.cashbackDescontadoCentavos))], [100]);
     saida.gasto = await estado(gasto);
+
+    // Preço combinado e cortesia (D-150): gravam o valor efetivo, guardam o de tabela e estornam só o que entrou.
+    saida.preco = [];
+    for (const [ajustePreco, pago] of [[{ tipo: 'combinado', valorCentavos: 700 }, 700], [{ tipo: 'cortesia' }, 0]]) {
+      const r = await fechar(preco, { ajustePreco, pago });
+      assert.equal(r.status, 201, r.raw);
+      const id = r.data.saved.comandoId;
+      const [item] = await linhas('comando_itens', { comando_id: id });
+      const [comando] = await linhas('comandos', { id });
+      const e = await estornar(id);
+      assert.equal(e.status, 201, e.raw);
+      saida.preco.push([item.preco_unitario_centavos, comando.snapshot.preview.itens[0].precoTabelaCentavos, comando.snapshot.preview.itens[0].ajustePreco.tipo,
+        comando.actor_id === f.ator, (await linhas('comando_pagamentos', { comando_id: id })).length]);
+    }
+    saida.preco.push(await estado(preco));
   });
   return saida;
 }
 
 const cenarioDaCarteira = () => ({ empresa: randomUUID(), u1: randomUUID(), u2: randomUUID(), ator: randomUUID(), membership: randomUUID(),
-  servico: randomUUID(), prof: randomUUID(), clientes: Array.from({ length: 5 }, () => randomUUID()) });
+  servico: randomUUID(), prof: randomUUID(), clientes: Array.from({ length: 6 }, () => randomUUID()) });
 
 test('D-146 PG17 × memória: carteira no fechamento e no estorno, com oito pedidos ao mesmo tempo', async () => {
   restaurarPrototipoReal();
@@ -713,6 +728,8 @@ test('D-146 PG17 × memória: carteira no fechamento e no estorno, com oito pedi
   assert.deepEqual([noBanco.estorno[2].credito, noBanco.estorno[2].divida, noBanco.estorno[2].estornos], [400, 0, 1]);
   assert.deepEqual([noBanco.misto.credito, noBanco.misto.divida, noBanco.misto.comandas, noBanco.misto.estornos], [5400, 0, 8, 4]);
   assert.deepEqual([noBanco.gasto.credito, noBanco.gasto.divida, noBanco.gasto.ledger, noBanco.gasto.estornos], [900, 0, 900, 1]);
+  assert.deepEqual(noBanco.preco, [[700, 1000, 'combinado', true, 1], [0, 1000, 'cortesia', true, 0],
+    { credito: 0, divida: 0, comandas: 2, ledger: 0, vendido: 700, pagamentos: 700, estornos: 2 }]);
   assert.deepEqual(emMemoria, noBanco);
 });
 

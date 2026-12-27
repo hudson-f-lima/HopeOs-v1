@@ -1,5 +1,12 @@
 # Changelog
 
+## Preço combinado e cortesia por serviço, no servidor
+
+- O fechamento aceita preço combinado ou cortesia em cada serviço. A comissão segue o combinado, e na cortesia o colaborador não recebe comissão.
+- O recibo guarda o preço de tabela, o preço cobrado e quem fechou.
+- Preço combinado, cortesia e desconto pedem uma permissão nova. Só o proprietário começa com ela e libera por pessoa.
+- A tela ainda não mostra a opção. Sem migration.
+
 ## Agenda avisa quando a duração bate com outro atendimento
 
 - Esticar a duração por cima do próximo cliente responde "Horário ocupado", e nada muda. Antes, o banco já impedia, mas a tela mostrava "Erro interno".

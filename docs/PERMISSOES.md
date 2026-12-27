@@ -63,6 +63,7 @@
 |---|---|---|---|---|---|---|---|
 | Simular e fechar comanda | `comanda:fechar` | Sim | Sim | Sim | Só o próprio | Proprietário ou gerente | Sim |
 | Lançar fiado, crédito e troco | `comanda:carteira` | Sim | Sim | — | — | Só o proprietário (sensível) | Sim |
+| Mudar o preço do serviço, dar cortesia e desconto | `comanda:preco` | Sim | — | — | — | Só o proprietário (sensível) | Não |
 | Ver comandas fechadas e seus estornos | `comanda:historico` | Sim | Sim | — | — | Só o proprietário (sensível) | Não |
 | Estornar comanda | `comanda:estornar` | Sim | Sim | — | — | Só o proprietário (sensível) | Não |
 

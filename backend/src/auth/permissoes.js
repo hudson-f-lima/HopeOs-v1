@@ -69,6 +69,9 @@ const PERMISSOES = Object.freeze([
   // D-146: fiado, crédito e troco. Só a gestão por padrão; o proprietário concede a quem quiser, inclusive ao
   // profissional. Não amplia o alcance de comanda:fechar: a comanda do colega continua fechada para ele.
   p('comanda:carteira', 'Comanda', 'Lançar fiado, crédito e troco', 'checkout:write', GESTAO, 'sensivel', { profissional: true }),
+  // D-150: preço combinado, cortesia e desconto. Só o proprietário por padrão; ele libera por pessoa. O profissional
+  // continua fora, pela D-032.
+  p('comanda:preco', 'Comanda', 'Mudar o preço do serviço, dar cortesia e desconto', 'checkout:write', { admin: T }, 'sensivel'),
   p('comanda:historico', 'Comanda', 'Ver comandas fechadas e seus estornos', 'relatorios:full', GESTAO, 'sensivel'),
   p('comanda:estornar', 'Comanda', 'Estornar comanda', 'checkout:estornar', GESTAO, 'sensivel'),
   p('caixa:conferir', 'Caixa', 'Conferir o caixa do dia', 'relatorios:operacional', OPERACAO, 'sensivel'),
