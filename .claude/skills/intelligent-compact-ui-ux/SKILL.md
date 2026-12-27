@@ -1,53 +1,34 @@
 ---
 name: intelligent-compact-ui-ux
-description: Projetar, auditar e implementar interfaces SaaS, PWA, mobile, dashboards e checkout orientadas por intenção, com Bento adaptativo, Material 3 Expressive, Apple HIG, tokens semânticos 80-15-5, densidade espacial inteligente e divulgação progressiva. Usar em redesign, auditoria UX, prototipagem e evolução de interfaces sem regressão funcional.
+description: Use para CRIAR ou MUDAR interface do HopeOs antes ou durante o código — tela nova, redesign, protótipo, componente, fluxo, layout, dashboard, "bento", "Material 3", "Apple HIG", "ocupar menos espaço", "menos toques", mostrar, esconder ou tirar dado ou campo da tela. Pedido misto em que layout ou fluxo vai mudar é desta. Não use para testar ou revisar tela pronta (usabilidade-pwa), grade e cards da agenda (agenda-cards), função que também precisa de rota ou gate no servidor (completar-lacuna) nem carrinho e reserva do App Cliente (app-cliente-multiservico).
 ---
 
-# Intelligent Compact UI/UX — HopeOs-v1
+# Criar tela — HopeOs
 
-Reduza esforço, erros e espaço sem ocultar informação nem regredir domínio. Git/QA/terminal: [AGENTS.md](../../../AGENTS.md). Detalhes sob demanda: [references/spec.md](references/spec.md).
+Função: transformar a intenção em tela. Quem revisa a tela pronta é a `usabilidade-pwa`, em outra tarefa. As regras ficam só em [references/spec.md](references/spec.md). Antes de desenhar, leia a parte comum, os tokens e o domínio da tela; o arquivo inteiro só em redesign que cruza domínios:
 
-## Prioridade e execução
-Conflitos: integridade/segurança > acessibilidade/ergonomia > clareza > esforço cognitivo > eficiência > espaço > consistência > estética; requisitos obrigatórios prevalecem.
-- **FAST:** ajuste local; intenção, ação, estados e validação focal.
-- **STANDARD:** fluxo/navegação/componentes compartilhados; mapear dependências, permissões, estados, viewport e QA proporcional.
-- **DEEP:** checkout, agenda, auth, RBAC, financeiro, multi-tenant; um ciclo no diff e dependências diretas, Red/Blue Team P0/P1 e QA focal. Máximo 2 ciclos só para fechar bloqueio P0, cada um com evidência nova; sem progresso: HALT. Sem varredura global.
-
-Identifique intenção, frequência, criticidade e contexto; separe fatos de hipóteses. Preserve stack/design system. Use Bento (organização), Material 3 Expressive (componentes/estados) e Apple HIG (clareza/ergonomia), subordinados à hierarquia. Não alegue validação não feita.
-
-## Densidade e ergonomia
-Quatro modos: **Compact** (simples), **Comfort** (múltiplos itens), **Expanded** (complexidade/exceções), **Focus** (ação prioritária/confirmação). Expanda só o necessário; preserve foco, scroll e rascunho. Alvo interativo 48×48 CSS px; piso absoluto 44×44; meça área real e não sobreponha alvos. Nunca esconda saldos, alertas, conteúdo crítico ou atribuição profissional. Respeite safe area, teclado, texto ampliado e movimento reduzido; viewport estreito sem scroll horizontal de página. Tokens: `references/spec.md`.
-
-## Cor, acessibilidade e estados
-Cromática semântica **80–15–5** (superfícies/hierarquia/ações e estados; alertas podem exceder). WCAG 2.2 AA: >=4,5:1 texto normal, >=3:1 texto grande e componentes aplicáveis. Marca não sobrescreve status financeiro; estado não depende só da cor. Cálculo sRGB/white-label: `references/spec.md`.
-
-Cubra estados aplicáveis: vazio, carregando, erro, offline, conflito, sem permissão, pendente, sucesso e inválido. Preserve entrada, informe recuperação; nunca simule pagamento confirmado. Sugestão reversível; default não autoriza. Estados/aceite: `references/spec.md`.
-
-## Padrões de domínio
-- **Checkout/comanda:** profissional por item, benefícios elegíveis, gorjeta/desconto separados, saldo residual; preservar permissão, idempotência, concorrência, estoque, comissão, preço cheio e estorno. Offline não confirma pagamento.
-- **Agenda:** tempo, disponibilidade, ações rápidas e exceções visíveis; editar sem perder posição.
-- **Dashboard:** KPI com período/unidade/contexto, detalhe sob demanda, métricas críticas visíveis.
-- **Formulário:** contexto, validação inline, condicionais e rascunho; sem passos artificiais.
-- **Gestão:** busca/filtros por intenção, lote de escopo claro, confirmação proporcional ao risco.
-- **Microcard:** dado de apoio que muda a decisão da tarefa (saldo, dívida, pendência) ocupa uma linha e só aparece quando há algo a apresentar. Zero confirmado some; falha de consulta nunca some. Não vale para tela de consulta, total nem indicador. Regra completa: `references/spec.md`.
-Algoritmo e padrões completos: `references/spec.md`.
-
-## Scorecard e gate
-Evidencie cada dimensão; sem prova, “não avaliado”. Nota = soma(nota × peso/100); meta >=8,5/10 e nenhuma dimensão <7. Falha crítica de integridade/segurança/RLS/isolamento/permissão/acessibilidade bloqueia aprovação.
-```yaml
-scorecard:
-  intencao: 15%
-  cognitivo: 20%
-  espaco: 15%
-  interacao: 20%
-  acessibilidade: 15%
-  semantica: 10%
-  responsividade_desempenho: 5%
-  meta: ">=8.5/10; nenhuma dimensao <7"
-  bloqueio: "falha critica de integridade/seguranca/RLS/permissao/acessibilidade"
+```bash
+S=.claude/skills/intelligent-compact-ui-ux/references/spec.md
+sed '/^## Padrões/,$d' $S; sed -n '/^## Tokens/,$p' $S
+sed -n '/^### Checkout/,/^##/p' $S   # ou Microcard, Painel, Agenda, Formulário, Gestão
 ```
+Microcard entra sempre que um dado de apoio aparece, some ou pode ser zero.
 
-## Homologação piloto — HopeOs-v1
-Antes da exigência em todo app, comparar baseline e proposta no mesmo viewport em **Checkout/Comanda**; só após homologar ampliar. Cobrir cenário simples, múltiplos profissionais, assinatura, pagamento dividido, falha de rede e permissões distintas; distinguir teste, inspeção e observação humana. Não alegue ganhos sem medição; método: `references/spec.md`.
+Conflito de regras: integridade/segurança > acessibilidade > clareza > menos esforço > menos espaço > estética.
 
-Entregue intenção, estados, código/protótipo, scorecard, evidências e riscos. Não aprove dimensão sem prova.
+**Ajuste pontual** (texto, cor, um controle): leia só a parte comum e a seção que ele toca (cor ou espaço: Tokens; controle: o domínio), entregue os estados afetados e dispense a contagem de toques.
+
+## Passos
+1. **Intenção:** escreva em uma frase o que a pessoa veio fazer, qual papel e em que momento. Separe fato de hipótese.
+2. **Leia a tela atual** no código: componentes, permissões e motores que já existem. Reuse; não crie token, cor ou componente se houver um que sirva.
+3. **Corte:** agrupe o que responde à mesma pergunta e elimine o repetido. O frequente fica a um toque; o ocasional, sob demanda. O que nunca se esconde está na spec.
+4. **Desenhe** conforme "Hierarquia e interação" da spec.
+5. **Preencha a matriz de estados** da spec, inclusive "depois de concluir". Estado que não se aplica recebe "não se aplica" e o motivo.
+6. **Implemente** só se o pedido incluir código, sem mudar regra de negócio.
+
+## Entrega
+- Intenção e papel.
+- Tela (protótipo ou código) e matriz de estados.
+- Critérios de aceite que um E2E consiga provar, com viewport e papel.
+- Toques e campos antes e depois, contados no mesmo cenário. Sem contagem, não alegue ganho.
+- O que não foi verificado. Não dê nota à própria tela.
