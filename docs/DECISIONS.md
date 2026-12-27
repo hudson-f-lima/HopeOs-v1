@@ -2735,4 +2735,4 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 - **Dia futuro** — a lista não oferece Cobrar, porque a venda entra no caixa de hoje. "Cobrar adiantado" fica no detalhe, com esse aviso.
 - **Quem vê o quê** — a tela usa as permissões que já existem. Sem `comanda:historico`, nenhum valor e nenhuma comanda recebida. Estornar abre o mesmo formulário do Painel, para quem já podia.
 - **Busca** — responde última e próxima vez de um cliente com a ficha (`GET /clientes/:id/ficha`). Quem não voltou por serviço depende de consulta nova no servidor e fica fora.
-- **Leitura** — hoje e os 6 dias antes vêm num pedido só de `/agenda/semana`. Em período com mais de 35 dias, a tela diz que trecho da agenda entrou.
+- **Leitura** — hoje e os 6 dias antes vêm num pedido só de `/agenda/semana`. Em período com mais de 35 dias, o cartão A cobrar e a lista vazia dizem o trecho conferido e não afirmam zero. Com a tela aberta, o que vence sobe pelo relógio do aparelho no fuso do salão, sem consulta; na virada do dia, lê uma vez.

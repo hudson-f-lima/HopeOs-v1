@@ -43,6 +43,7 @@ let texto = '';
 let cliente = null; // { id, ficha, erro }
 let fichaSeq = 0;
 let esperaFicha = null;
+let relogio = null;
 
 const hoje = () => agoraNoSalao().dia;
 const de = () => ini || hoje();
@@ -70,13 +71,17 @@ function quando(dia) {
   return `${WEEKDAY_LABELS[semanaDe(dia)]}, ${formatDDMM(dia)}${dia.slice(0, 4) === h.slice(0, 4) ? '' : `/${dia.slice(0, 4)}`}`;
 }
 
+function terminoDe(item) {
+  const [h, m] = hhmm(item.horario).split(':').map(Number);
+  return (h * 60 + m + (Number(item.duracao_min) || 0)) * 60;
+}
+
 // Passou da hora: dia anterior, ou hoje com o horário de término vencido e ninguém na cadeira.
 function venceu(item) {
   const { dia, segundos } = agoraNoSalao();
   if (diaDe(item) !== dia) return diaDe(item) < dia;
   if (item.status === 'em_atendimento') return false;
-  const [h, m] = hhmm(item.horario).split(':').map(Number);
-  return (h * 60 + m + (Number(item.duracao_min) || 0)) * 60 <= segundos;
+  return terminoDe(item) <= segundos;
 }
 
 // O preço que o checkout vai abrir: o do profissional, depois o do catálogo. O valor gravado no
@@ -130,7 +135,7 @@ async function lerAgenda(inicio, final) {
 function trechoDaAgenda(inicio, final) {
   if (daysBetween(inicio, final) <= DIAS_DE_AGENDA) return [inicio, final];
   const h = hoje();
-  if (final < h) return [addDays(final, 1 - DIAS_DE_AGENDA), final];
+  if (final <= h) return [addDays(final, 1 - DIAS_DE_AGENDA), final];
   const comeco = inicio > addDays(h, -6) ? inicio : addDays(h, -6);
   const limite = addDays(comeco, DIAS_DE_AGENDA - 1);
   return [comeco, final < limite ? final : limite];
@@ -291,16 +296,20 @@ function desenharFaixa() {
   if (!visivel) faixa.scrollLeft = alvo;
 }
 
+const trechoConferido = () => `${formatDDMM(agendaConferida[0])} a ${formatDDMM(agendaConferida[1])}`;
+
 function desenharResumo({ atrasados, abertos }) {
   const h = hoje();
   const vePassado = pode('comanda:historico') && de() <= h;
   const falta = [...atrasados, ...abertos];
-  const veFuturo = pode('agenda:ver') && (ate() >= h || falta.length > 0);
+  // Período longo: a agenda foi lida só num trecho. Sem isso no cartão, a soma passaria pelo todo.
+  const parcial = pode('agenda:ver') && agendaConferida;
+  const veFuturo = pode('agenda:ver') && (ate() >= h || falta.length > 0 || Boolean(parcial));
   const dois = vePassado && veFuturo;
   if (!dois) filtro = null;
   const cartao = (tipo, titulo, valor, nota) => (dois
-    ? `<button type="button" class="comandas-cartao ${tipo}" data-comandas-filtro="${tipo}" aria-pressed="${filtro === tipo}"><small>${escapeHtml(titulo)}</small><strong>${valor}</strong><small>${nota}</small></button>`
-    : `<div class="comandas-cartao ${tipo}"><small>${escapeHtml(titulo)}</small><strong>${valor}</strong><small>${nota}</small></div>`);
+    ? `<button type="button" class="comandas-cartao ${tipo}" data-comandas-filtro="${tipo}" aria-pressed="${filtro === tipo}"><small>${escapeHtml(titulo)}</small><strong>${valor}</strong><small>${escapeHtml(nota)}</small></button>`
+    : `<div class="comandas-cartao ${tipo}"><small>${escapeHtml(titulo)}</small><strong>${valor}</strong><small>${escapeHtml(nota)}</small></div>`);
   let html = '';
   // Líquido das vendas do período. No caixa, o estorno sai no dia em que é feito.
   if (vePassado && resumo) {
@@ -311,8 +320,10 @@ function desenharResumo({ atrasados, abertos }) {
   if (veFuturo) {
     const valores = pode('comanda:historico');
     const n = plural(falta.length, 'atendimento', 'atendimentos');
-    html += cartao('falta', falta.length && !abertos.length ? 'Sem cobrança' : valores ? 'A cobrar, previsto' : 'A cobrar',
-      valores ? centsToBRL(somar(falta)) : String(falta.length), valores ? n : falta.length === 1 ? 'atendimento' : 'atendimentos');
+    const nome = parcial ? 'A cobrar, em parte' : falta.length && !abertos.length ? 'Sem cobrança' : valores ? 'A cobrar, previsto' : 'A cobrar';
+    const valor = parcial && !falta.length ? '—' : valores ? centsToBRL(somar(falta)) : String(falta.length);
+    const unidade = valores ? n : falta.length === 1 ? 'atendimento' : 'atendimentos';
+    html += cartao('falta', nome, valor, parcial ? (falta.length ? `${unidade}, ` : '') + `só de ${trechoConferido()}` : unidade);
   }
   el('comandasResumo').innerHTML = html;
 }
@@ -343,10 +354,12 @@ function listaDoPeriodo({ atrasados, abertos }) {
   }
   if (!html) {
     const passado = ate() < h;
-    const nada = filtro === 'recebido' ? 'Nenhuma comanda fechada' : filtro === 'falta' ? 'Nada a cobrar' : passado ? (valores ? 'Nenhuma comanda fechada' : 'Nada sem cobrança') : 'Nada marcado ainda';
-    html = `<div class="comandas-vazio"><strong>${nada}</strong>${passado || !pode('comanda:fechar') ? '' : 'Venda sem horário: toque em Nova comanda.'}</div>`;
+    const parcial = agendaConferida && filtro !== 'recebido' && pode('agenda:ver');
+    let nada = filtro === 'recebido' ? 'Nenhuma comanda fechada' : filtro === 'falta' ? 'Nada a cobrar' : passado ? (valores ? 'Nenhuma comanda fechada' : 'Nada sem cobrança') : 'Nada marcado ainda';
+    if (parcial) nada = (filtro === 'falta' || !valores ? 'Nada a cobrar' : 'Nenhuma comanda, e nada a cobrar') + ` de ${trechoConferido()}`;
+    html = `<div class="comandas-vazio"><strong>${escapeHtml(nada)}</strong>${passado || !pode('comanda:fechar') ? '' : 'Venda sem horário: toque em Nova comanda.'}</div>`;
   }
-  if (agendaConferida) html += `<p class="body-sm text-tertiary">Em período longo, a agenda entra de ${escapeHtml(formatDDMM(agendaConferida[0]))} a ${escapeHtml(formatDDMM(agendaConferida[1]))}.</p>`;
+  if (agendaConferida && pode('agenda:ver')) html += `<p class="body-sm text-tertiary">A cobrar foi conferido só de ${escapeHtml(trechoConferido())}. O resto do período não foi conferido: escolha até ${DIAS_DE_AGENDA} dias.</p>`;
   return html;
 }
 
@@ -362,6 +375,29 @@ function desenhar() {
   desenharResumo(chaveNaTela ? partes : { atrasados: [], abertos: [] });
   el('comandasResumo').classList.toggle('hidden', !chaveNaTela);
   el('comandasRegistros').innerHTML = buscando ? respostaDaBusca() : chaveNaTela ? listaDoPeriodo(partes) : '';
+  acertarRelogio();
+}
+
+// Tela aberta parada: no fim do próximo atendimento, só redesenha (o que venceu sobe para o topo);
+// na virada do dia, lê uma vez. Entre um e outro, nenhuma consulta ao servidor.
+function acertarRelogio() {
+  clearTimeout(relogio);
+  if (!sessao) return;
+  const { dia, segundos } = agoraNoSalao();
+  const fins = [...agenda, ...itensDaBase()].filter(i => diaDe(i) === dia && i.status !== 'em_atendimento').map(terminoDe).filter(s => s > segundos);
+  relogio = setTimeout(() => {
+    if (!sessao || sessao !== state.session) return;
+    const virou = agoraNoSalao().dia !== dia;
+    if (virou) listaDesatualizada = true;
+    if (state.activeTab !== 'checkout' || tela !== 'lista') return acertarRelogio();
+    if (virou) return carregarLista();
+    // O redesenho não pode tirar o foco de quem usa teclado ou leitor de tela.
+    const foco = document.activeElement;
+    const atributo = ['agenda', 'checkout', 'historico', 'cliente', 'filtro'].map(t => `data-comandas-${t}`).find(a => foco?.hasAttribute?.(a));
+    const id = atributo && foco.getAttribute(atributo);
+    desenhar();
+    if (id) [...el('comandasHome').querySelectorAll(`[${atributo}]`)].find(b => b.getAttribute(atributo) === id)?.focus({ preventScroll: true });
+  }, (Math.min(86400, ...fins) - segundos) * 1000 + 500);
 }
 
 function aplicarPermissoes() {
@@ -777,6 +813,7 @@ export function initComandas(mostrarAbaCheckout) {
     if (dia !== carregadaEm.dia || segundos - carregadaEm.segundos > 60) invalidarLista(false);
   });
   onAuthContextChanged(() => {
+    clearTimeout(relogio);
     busca++;
     base = null;
     listaDesatualizada = true;

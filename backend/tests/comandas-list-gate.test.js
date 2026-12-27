@@ -86,7 +86,9 @@ async function montar(permissoes, responder) {
     centsToBRL: utils.centsToBRL,
     escapeHtml: utils.escapeHtml,
     addDays: utils.addDays, formatDDMM: utils.formatDDMM,
-    agoraNoSalao: () => ({ dia: DATA, segundos: 12 * 3600 }),
+    agoraNoSalao: () => fixture.horaDoSalao,
+    // O aviso do próximo horário pode ser para daqui a horas: não segura o processo do teste.
+    setTimeout: (fn, ms) => { const t = globalThis.setTimeout(fn, ms); t.unref?.(); return t; },
     openModal: id => document.getElementById(id).classList.toggle('hidden', false),
     closeModal: id => document.getElementById(id).classList.toggle('hidden', true),
     confirmAction: async () => true, showBanner: () => {},
@@ -102,6 +104,7 @@ async function montar(permissoes, responder) {
     ...periodoMod,
     WEEKDAY_LABELS: utils.WEEKDAY_LABELS
   };
+  fixture.horaDoSalao = { dia: DATA, segundos: 12 * 3600 };
   globalThis.__comandasListFixture = fixture;
   let mod;
   try {
@@ -111,7 +114,7 @@ async function montar(permissoes, responder) {
   } finally {
     delete globalThis.__comandasListFixture;
   }
-  return { ...fixture, ...mod, chamadas, estornos, el: document.getElementById };
+  return { ...fixture, ...mod, irPara: relogio => { fixture.horaDoSalao = relogio; }, chamadas, estornos, el: document.getElementById };
 }
 
 const TUDO = { 'agenda:ver': 'total', 'agenda:atender': 'total', 'comanda:fechar': 'total', 'comanda:historico': 'total', 'comanda:estornar': 'total', 'clientes:ver': 'total', 'agenda:criar': 'total' };
@@ -475,4 +478,61 @@ test('Atendimento cobrado adiantado não vira última vez', async t => {
   t.mock.timers.tick(400);
   for (let i = 0; i < 5; i++) await Promise.resolve();
   assert.match(htmlDe(f), /Última vez<\/small><strong>Qua, 11\/11<\/strong><small>há 7 dias/);
+});
+
+test('Período longo conferido em parte: o cartão e o vazio dizem o trecho, e não afirmam zero', async () => {
+  const f = await montar(TUDO, rota => (rota.startsWith('/comandas') ? { comandas: [], resumo: { comandas: 0, vendidoCentavos: 0, recebidoCentavos: 0, estornadoCentavos: 0 } } : {}));
+  await f.abrirComandas();
+  f.el('btnComandasPeriodo').click();
+  const cal = dia => f.el('comandasCalendario').click({ dataset: { dia } });
+  cal(utcDia(-80)); cal(utcDia(0));
+  await new Promise(setImmediate);
+  // Conferido: os últimos 35 dias. Os outros 46 não foram lidos na agenda.
+  assert.match(resumoDaTela(f), /A cobrar, em parte\|+—\|+só de 15\/10 a 18\/11/);
+  assert.doesNotMatch(resumoDaTela(f).split('A cobrar')[1], /R\$ 0,00/);
+  f.el('comandasResumo').click({ getAttribute: () => 'falta' });
+  assert.match(htmlDe(f), /Nada a cobrar de 15\/10 a 18\/11[\s\S]*resto do período não foi conferido/i);
+  // Período inteiro conferido: aí sim, zero.
+  f.el('btnComandasPeriodo').click();
+  cal(utcDia(-10)); cal(utcDia(0));
+  await new Promise(setImmediate);
+  assert.match(resumoDaTela(f), /A cobrar, previsto\|+R\$ 0,00\|+0 atendimentos/);
+});
+
+test('Período longo todo no passado: sem pendência no trecho lido, o cartão ainda diz que é em parte', async () => {
+  const f = await montar(TUDO, rota => (rota.startsWith('/comandas') ? { comandas: [], resumo: { comandas: 0, vendidoCentavos: 0, recebidoCentavos: 0, estornadoCentavos: 0 } } : {}));
+  await f.abrirComandas();
+  f.el('btnComandasPeriodo').click();
+  for (const dia of [utcDia(-90), utcDia(-10)]) f.el('comandasCalendario').click({ dataset: { dia } });
+  await new Promise(setImmediate);
+  assert.match(resumoDaTela(f), /em parte\|+—\|+só de 05\/10 a 08\/11/);
+});
+
+test('Tela aberta parada: o horário que vence sobe para o topo pelo relógio, sem consultar o servidor', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const item = { ...agenda('confirmado', '12:00:00'), duracao_min: 30 };
+  const f = await montar(TUDO, servidor([item], []));
+  await f.abrirComandas();
+  const antes = f.chamadas.length;
+  assert.match(htmlDe(f), /Agora e depois · 1/);
+  f.irPara({ dia: DATA, segundos: 12.5 * 3600 + 1 });
+  t.mock.timers.tick(31 * 60 * 1000);
+  assert.match(htmlDe(f), /Passou da hora, sem cobrança · 1/);
+  assert.equal(f.chamadas.length, antes);
+});
+
+test('Virada do dia com a tela aberta: carrega o dia novo uma vez só, mesmo se a leitura falhar', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let falha = false;
+  const responder = servidor([], []);
+  const f = await montar(TUDO, rota => (falha ? Promise.reject(new Error('sem rede')) : responder(rota)));
+  await f.abrirComandas();
+  const antes = f.chamadas.length;
+  falha = true;
+  f.irPara({ dia: utcDia(1), segundos: 1 });
+  t.mock.timers.tick(12 * 3600 * 1000 + 1000);
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  assert.deepEqual(f.chamadas.slice(antes), [`/agenda/semana?de=${utcDia(-5)}&ate=${utcDia(1)}`, `/comandas?data=${utcDia(1)}`]);
+  t.mock.timers.tick(3600 * 1000);
+  assert.equal(f.chamadas.length, antes + 2, 'não fica consultando');
 });
