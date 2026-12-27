@@ -248,9 +248,11 @@
         <div class="co-topbar-title">
           <h2>Comanda</h2>
           <p id="coVinculo" class="co-vinculo-pill hidden" role="status"></p>
+          <p id="coRascunhoStatus" class="co5-rascunho hidden"></p>
         </div>
       </div>
-      <div id="coOfflineAviso" class="co5-offline-banner hidden" role="alert">Sem conexão: confirmação de comanda bloqueada até reconectar.</div>
+      <div id="coOfflineAviso" class="co5-offline-banner hidden" role="alert">Sem conexão. Você pode montar a comanda, mas simular e fechar só voltam com a internet.</div>
+      <div id="coRascunhoAviso" class="taxa-aviso hidden" role="status"></div>
 
       <div class="checkout-grid">
         <div class="card checkout-card co-card-compact">
@@ -375,6 +377,7 @@
                 <p id="coDeltaErro" class="co5-status-msg co5-status-err hidden" role="alert"></p>
               </div>
             </details>
+            <button type="button" class="btn btn-secondary hidden" id="btnDescartarComanda">Descartar comanda</button>
           </div>
 
           <!-- Zona 4: Barra de ação persistente com total vivo -->

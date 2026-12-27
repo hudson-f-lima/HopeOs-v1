@@ -484,3 +484,7 @@
 
 /* Comanda em três cartões por intenção: contexto, itens e recebimento. */
 #comandasCheckout .co-card-compact>.co-section{padding:8px;border:1px solid var(--border);border-radius:12px;}
+
+/* Comanda guardada neste aparelho: linha discreta no topo; em falha, cor de erro. */
+.co5-rascunho{margin:0;flex-basis:100%;font-size:12px;line-height:1.3;color:var(--co5-ink-muted);}
+.co5-rascunho-erro{color:var(--co5-err-ink);font-weight:700;}

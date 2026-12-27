@@ -1,6 +1,7 @@
 import { unmaskToCents } from '../components/number-mask.js';
 import { api, getSession, onAuthContextChanged, getInsightsRebooking, getInsightsAttach } from '../api.js';
 import { criarRegistroDeFechamentos, dadosDoFechamento } from '../checkout-pending.js';
+import { criarRegistroDeRascunhos, novoRascunho } from '../checkout-rascunho.js';
 import { sessionIdentity } from '../auth-storage.js';
 import { state, stateBus, sessionPode, podeFecharAtendimento, findAgendaItemById } from '../state.js';
 import {
@@ -19,7 +20,9 @@ import {
   exibirResultadoEcossistema as _exibirResultadoEcossistema,
   resetarEcossistemaCheckout as _resetarEcossistemaCheckout,
   isOfflineCheckoutBlocked as _isOfflineCheckoutBlocked,
-  syncOfflineBanner as _syncOfflineBanner
+  syncOfflineBanner as _syncOfflineBanner,
+  lerExtrasDoRascunho as _lerExtrasDoRascunho,
+  restaurarExtrasDoRascunho as _restaurarExtrasDoRascunho
 } from './contasOnda05.js';
 
 const atualizarCarteiraCliente = (...a) => (typeof _atualizarCarteiraCliente === 'function' ? _atualizarCarteiraCliente(...a) : undefined);
@@ -29,6 +32,8 @@ const coletarDadosEcossistema = (...a) => (typeof _coletarDadosEcossistema === '
 const exibirResultadoEcossistema = (...a) => (typeof _exibirResultadoEcossistema === 'function' ? _exibirResultadoEcossistema(...a) : undefined);
 const resetarEcossistemaCheckout = (...a) => (typeof _resetarEcossistemaCheckout === 'function' ? _resetarEcossistemaCheckout(...a) : undefined);
 const isOfflineCheckoutBlocked = () => (typeof _isOfflineCheckoutBlocked === 'function' ? _isOfflineCheckoutBlocked() : false);
+const lerExtrasDoRascunho = () => (typeof _lerExtrasDoRascunho === 'function' ? _lerExtrasDoRascunho() : {});
+const restaurarExtrasDoRascunho = (...a) => (typeof _restaurarExtrasDoRascunho === 'function' ? _restaurarExtrasDoRascunho(...a) : undefined);
 const syncOfflineBanner = () => (typeof _syncOfflineBanner === 'function' ? _syncOfflineBanner() : undefined);
 
 export function getVisibleCartItems() {
@@ -97,6 +102,15 @@ let profissionalDosPrecos = null;
 let agendamentosGrupoDisponiveis = [];
 let rascunhoInicial = null;
 let editingItemIdx = null;
+// Comanda em andamento guardada no aparelho. Só grava depois de tentar recuperar a anterior.
+const rascunhos = criarRegistroDeRascunhos();
+let comandaGuardada = novoRascunho();
+let recuperacaoPedida = false;
+let guardarAtivo = false;
+let guardarAgendado = false;
+let textoGuardado = 'null';
+let filaDoRascunho = Promise.resolve();
+let falhaAvisada = false;
 state.comandaItens = state.comandaItens || [];
 state.agendamentoIdsParaCheckout = state.agendamentoIdsParaCheckout || [];
 
@@ -330,6 +344,7 @@ function renderBarraViva() {
   const pendenteEl = document.getElementById('coCampoPendenteAviso');
   sincronizarPrecos();
   sincronizarCobertura();
+  guardarRascunho();
   let nosCampos = [];
   try { nosCampos = itensDosCamposComCobertura(false); } catch (_) { nosCampos = []; }
   const escolha = renderAcoesDeServico(nosCampos);
@@ -1001,7 +1016,20 @@ async function enviarFechamento(retomando) {
   btn.textContent = 'Fechando…';
   let tentativa;
   let payload;
+  let marcada = false;
   try {
+    if (!retomando) {
+      // Duas janelas com a mesma comanda guardada: só a primeira envia.
+      await filaDoRascunho;
+      const trava = await rascunhos.marcar(sessao, comandaGuardada, candidato.idempotencyKey);
+      marcada = trava.ok;
+      if (!mesmoContexto(sessao, identidade)) return;
+      if (!trava.ok) {
+        falhaAvisada = false;
+        mostrarSalvamento(trava.motivo);
+        return;
+      }
+    }
     tentativa = await fechamentos.iniciar(sessao, candidato, retomando);
     if (!mesmoContexto(sessao, identidade)) return;
     if (!tentativa.iniciou) {
@@ -1017,6 +1045,9 @@ async function enviarFechamento(retomando) {
     const s = resultado?.saved;
     if (!s?.comandoId) throw new Error('O servidor não confirmou qual comanda foi fechada.');
     let limpo = true;
+    // Antes da pendência: se o app cair no meio, sobra a pendência, que repete o mesmo envio sem duplicar.
+    // Se falhar, a marca fica, e ao reabrir a comanda enviada não volta como nova.
+    try { await rascunhos.concluir(sessao, payload.idempotencyKey); } catch (_) { /* a marca protege */ }
     try { await fechamentos.confirmar(sessao, payload); }
     catch (_) { limpo = false; }
     if (!mesmoContexto(sessao, identidade)) return;
@@ -1047,6 +1078,9 @@ async function enviarFechamento(retomando) {
 
     esconderPendencia();
     const podeLimpar = pertenceAoRascunho();
+    comandaGuardada = novoRascunho();
+    textoGuardado = 'null';
+    mostrarSalvamento('');
     rascunhoDaPendencia = null;
     const trocouRascunho = !podeLimpar && temDadosDoRascunho();
     if (podeLimpar) limparRascunho();
@@ -1084,6 +1118,9 @@ async function enviarFechamento(retomando) {
     if (!mesmoContexto(sessao, identidade)) return;
     if (recusada) {
       esconderPendencia();
+      try { await rascunhos.desmarcar(sessao, payload.idempotencyKey); } catch (_) { /* segue marcada: não volta como nova */ }
+      if (!mesmoContexto(sessao, identidade)) return;
+      if (!temDadosDoRascunho()) await recuperarRascunho();
       if (pertenceAoRascunho()) {
         invalidatePreview();
         const msg = desvincularSeAgendaInvalida(err);
@@ -1097,6 +1134,8 @@ async function enviarFechamento(retomando) {
     if (payload) mostrarPendencia(payload);
     showBanner(payload ? err.message + ' Confira o caixa ou retome o mesmo fechamento.' : err.message, 'error');
   } finally {
+    // Marcada sem nenhum envio registrado: a comanda continua editável.
+    if (marcada && !tentativa?.iniciou) await rascunhos.desmarcar(sessao, candidato.idempotencyKey).catch(() => {});
     fechamentoEmCurso = false;
     if (mesmoContexto(sessao, identidade)) {
       simularBtn.disabled = false;
@@ -1221,6 +1260,7 @@ function limparRascunho() {
   state.splitEnabled = false;
   state.splits = [{ id: 's1', method: '', amount: '' }];
   resetarEcossistemaCheckout();
+  avisarRecuperacao('');
   limparCamposDeItem();
   invalidatePreview();
   renderVinculo();
@@ -1234,6 +1274,204 @@ function limparRascunho() {
   renderSplitRows();
   renderFormaChips();
   renderBarraViva();
+}
+
+// ---- Comanda em andamento guardada neste aparelho ----
+const TEXTO_DO_SALVAMENTO = {
+  salvando: 'Salvando…',
+  falhou: 'Não salvo: este aparelho não deixou guardar a comanda. Se fechar o app, ela se perde.',
+  outra: 'Não salvo: há outra comanda em andamento guardada neste aparelho.',
+  fechada: 'Esta comanda foi fechada ou descartada em outra janela. Descarte esta cópia.',
+  mudou: 'Esta comanda mudou em outra janela. Reabra o app para continuar da versão mais nova.',
+  pendente: 'Há um fechamento pendente. Mudanças feitas agora não são salvas até concluir.'
+};
+
+function mostrarSalvamento(estado, em = Date.now()) {
+  const el = document.getElementById('coRascunhoStatus');
+  const texto = estado === 'salvo'
+    ? 'Salvo neste aparelho às ' + new Date(em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) +
+      (lerExtrasDoRascunho().tinhaResgate ? '. O uso da carteira não fica salvo.' : '')
+    : TEXTO_DO_SALVAMENTO[estado] || '';
+  const erro = Boolean(estado) && !['salvo', 'salvando'].includes(estado);
+  if (el) {
+    el.textContent = texto;
+    el.classList.toggle('hidden', !texto);
+    el.classList.toggle('co5-rascunho-erro', erro);
+  }
+  document.getElementById('btnDescartarComanda')?.classList.toggle('hidden', !estado);
+  if (erro && !falhaAvisada) showBanner(texto, 'error');
+  if (estado !== 'salvando') falhaAvisada = erro;
+}
+
+function avisarRecuperacao(texto) {
+  const el = document.getElementById('coRascunhoAviso');
+  if (!el) return;
+  el.textContent = texto;
+  el.classList.toggle('hidden', !texto);
+}
+
+const totalDeTabela = () => state.comandaItens.reduce((t, item) => t + precoDoItem({ ...item, assinaturaId: null }), 0);
+
+// Só ids, quantidades e valores digitados. Profissional ou forma sozinhos não são uma comanda.
+function dadosDoRascunho() {
+  const [servicoId, produtoId, profissionalId, quantidade] = selecaoDeItem();
+  const clienteId = state.fuzzyCliente?.getValue() || clienteDoRascunho || null;
+  if (!state.comandaItens.length && !clienteId && !state.agendamentoIdParaCheckout && !servicoId && !produtoId) return null;
+  const daAgenda = a => ({ id: a.id, data: a.data, horario: a.horario, cliente_id: a.cliente_id, servico_id: a.servico_id, profissional_id: a.profissional_id });
+  return {
+    clienteId,
+    itens: state.comandaItens.map(i => ({ tipo: i.tipo, servicoId: i.servicoId, produtoId: i.produtoId, quantidade: i.quantidade,
+      profissionalId: i.profissionalId, semPlano: i.semPlano, _agendamentoId: i._agendamentoId })),
+    itemDaAgenda: state.comandaItens.indexOf(itemDaAgenda),
+    campos: { servicoId, produtoId, profissionalId, quantidade },
+    forma: state.fuzzyForma?.getValue() || null,
+    dividir: Boolean(state.splitEnabled),
+    splits: (state.splits || []).map(({ method, amount }) => ({ method, amount })),
+    gorjetaCentavos: state.tip || 0,
+    agendamentoId: state.agendamentoIdParaCheckout || null,
+    agendamentoIds: state.agendamentoIdsParaCheckout || [],
+    agendamento: agendamentoDoRascunho ? daAgenda(agendamentoDoRascunho) : null,
+    grupo: agendamentosGrupoDisponiveis.map(daAgenda),
+    intacta: rascunhoInicial !== null && chaveDoRascunho() === rascunhoInicial,
+    tabelaCentavos: totalDeTabela(),
+    extras: lerExtrasDoRascunho()
+  };
+}
+
+// Uma gravação por rodada de eventos: quem limpa e preenche a tela em sequência gera um só registro.
+function guardarRascunho() {
+  if (!guardarAtivo || guardarAgendado) return;
+  guardarAgendado = true;
+  queueMicrotask(() => { guardarAgendado = false; gravarRascunho(); });
+}
+
+function gravarRascunho() {
+  const sessao = state.session;
+  const identidade = sessionIdentity(getSession());
+  if (!guardarAtivo || fechamentoEmCurso || !mesmoContexto(sessao, identidade)) return;
+  const dados = dadosDoRascunho();
+  const texto = JSON.stringify(dados);
+  if (texto === textoGuardado) return;
+  textoGuardado = texto;
+  const comanda = comandaGuardada;
+  if (!dados) {
+    comandaGuardada = novoRascunho();
+    mostrarSalvamento('');
+    filaDoRascunho = filaDoRascunho.then(() => rascunhos.apagar(sessao, comanda)).catch(() => {
+      if (mesmoContexto(sessao, identidade)) showBanner('Não foi possível apagar a comanda anterior deste aparelho. Ela pode reaparecer ao reabrir o app.', 'error');
+    });
+    return;
+  }
+  mostrarSalvamento('salvando');
+  filaDoRascunho = filaDoRascunho.then(async () => {
+    if (texto !== textoGuardado) return; // uma mudança mais nova já está na fila
+    let r;
+    try { r = await rascunhos.salvar(sessao, comanda, dados); }
+    catch (_) { r = { ok: false, motivo: 'falhou' }; }
+    if (r.ok) comanda.rev = r.rev;
+    if (texto !== textoGuardado) return;
+    if (!r.ok) textoGuardado = ''; // a próxima ação tenta gravar de novo
+    if (mesmoContexto(sessao, identidade)) mostrarSalvamento(r.ok ? 'salvo' : r.motivo);
+  });
+}
+
+// Preço, plano e vínculo não voltam prontos: a tela mostra o catálogo de agora e o Simular é obrigatório.
+function restaurarRascunho({ id, rev, em, dados }) {
+  const mudancas = [];
+  const ativo = (lista, x) => (lista || []).some(i => i.id === x && i.ativo !== false);
+  const { servicos, produtos, profissionais, formas_pagamento: formas } = state.catalog;
+  const atual = a => (a ? findAgendaItemById(a.id) || a : null);
+  state.fuzzyCliente.setValue(dados.clienteId || null);
+  clienteDoRascunho = state.fuzzyCliente.getValue();
+  if (dados.clienteId && !clienteDoRascunho) mudancas.push('o cliente não está mais no cadastro');
+  const guardados = dados.itens.map(i => ({ ...i }));
+  state.comandaItens = guardados.filter(i => (i.tipo === 'servico' ? ativo(servicos, i.servicoId) : ativo(produtos, i.produtoId)));
+  if (state.comandaItens.length < guardados.length) mudancas.push('saiu item que não está mais no catálogo');
+  let semProfissional = false;
+  for (const item of state.comandaItens) {
+    if (!item.profissionalId || ativo(profissionais, item.profissionalId)) continue;
+    item.profissionalId = item.tipo === 'servico' ? null : undefined;
+    semProfissional = true;
+  }
+  if (semProfissional) mudancas.push('há item sem profissional ativo');
+  itemDaAgenda = state.comandaItens.find(i => i === guardados[dados.itemDaAgenda]) || null;
+  state.agendamentoIdParaCheckout = dados.agendamentoId || null;
+  state.agendamentoIdsParaCheckout = dados.agendamentoIds || [];
+  agendamentoDoRascunho = atual(dados.agendamento);
+  agendamentosGrupoDisponiveis = (dados.grupo || []).map(atual);
+  const campos = dados.campos || {};
+  state.fuzzyProfissional.setValue(campos.profissionalId || null);
+  state.fuzzyServico.setValue(campos.servicoId || null);
+  state.fuzzyProduto.setValue(campos.produtoId || null);
+  document.getElementById('coProdutoQtd').value = campos.quantidade || '1';
+  state.fuzzyForma.setValue(dados.forma || null);
+  state.tip = dados.gorjetaCentavos || 0;
+  state.splitEnabled = Boolean(dados.dividir);
+  state.splits = (dados.splits || []).map(({ method, amount }, i) => ({
+    id: 's' + (i + 1), method: (formas || []).some(f => f.code === method && f.ativo !== false) ? method : '', amount
+  }));
+  restaurarExtrasDoRascunho(dados.extras);
+  if (dados.extras?.tinhaResgate) mudancas.push('o uso da carteira precisa ser informado de novo');
+  if (!mudancas.length && totalDeTabela() !== dados.tabelaCentavos) {
+    mudancas.push('o preço de tabela mudou de ' + centsToBRL(dados.tabelaCentavos) + ' para ' + centsToBRL(totalDeTabela()));
+  }
+  renderVinculo();
+  renderGrupoAgendamentos();
+  renderComandaItens();
+  renderTipStepper();
+  document.getElementById('coFormaField')?.classList.toggle('hidden', state.splitEnabled);
+  renderSplitToggle();
+  renderSplitRows();
+  renderFormaChips();
+  rascunhoInicial = dados.intacta && !mudancas.length ? chaveDoRascunho() : null;
+  comandaGuardada = { id, rev };
+  textoGuardado = JSON.stringify(dadosDoRascunho());
+  mostrarSalvamento('salvo', em);
+  avisarRecuperacao(mudancas.length ? 'Comanda recuperada, mas confira: ' + mudancas.join('; ') + '.' : '');
+  const nome = state.catalog.clientes?.find(c => c.id === clienteDoRascunho)?.nome;
+  showBanner('Comanda ' + (nome ? 'de ' + nome : 'em andamento') + ' recuperada. Abra Comandas e toque em "Continuar comanda".', 'ok');
+}
+
+async function recuperarRascunho() {
+  const sessao = state.session;
+  const identidade = sessionIdentity(getSession());
+  const continua = () => mesmoContexto(sessao, identidade);
+  if (!continua()) return;
+  try {
+    const guardado = await rascunhos.ler(sessao);
+    if (!continua() || !guardado) return;
+    if (guardado.expirado) {
+      await rascunhos.apagar(sessao, guardado);
+      if (continua()) showBanner('Uma comanda ficou mais de 24 horas sem mudanças e saiu deste aparelho.', 'error');
+      return;
+    }
+    if (guardado.chave) {
+      const pendente = await fechamentos.ler(sessao);
+      if (!continua()) return;
+      if (pendente?.idempotencyKey === guardado.chave) {
+        mostrarPendencia(pendente);
+        showBanner('Há um fechamento pendente. Abra Comandas para conferir e retomar.', 'error');
+        return;
+      }
+      // Enviada e já resolvida: pode estar no caixa. Nunca volta como comanda nova.
+      await rascunhos.concluir(sessao, guardado.chave);
+      if (continua()) showBanner('A última comanda foi enviada para fechamento. Confira no Histórico antes de lançar de novo.', 'error');
+      return;
+    }
+    if (!temDadosDoRascunho()) restaurarRascunho(guardado);
+  } catch (_) {
+    if (continua()) showBanner('Não foi possível ler a comanda guardada neste aparelho.', 'error');
+  } finally {
+    if (continua()) {
+      guardarAtivo = true;
+      guardarRascunho();
+    }
+  }
+}
+
+function descartarComanda() {
+  if (fechamentoEmCurso || !window.confirm('Descartar esta comanda? Os itens saem da tela e deste aparelho.')) return;
+  limparRascunho();
 }
 
 function renderVinculo() {
@@ -1678,6 +1916,7 @@ export function initCheckout() {
   document.getElementById('cardPreview').before(pendente);
   document.getElementById('btnRetomarFechamento').addEventListener('click', () => enviarFechamento(true));
   onAuthContextChanged(() => {
+    guardarAtivo = false; // a tela esvazia na troca de conta: isso não pode apagar o que está guardado
     pedidoDeSimulacao++;
     versaoDosAtalhos++;
     consultaDosAtalhos = null;
@@ -1696,6 +1935,9 @@ export function initCheckout() {
   document.getElementById('btnSimular').addEventListener('click', simular);
   document.getElementById('btnFechar').addEventListener('click', fechar);
   document.getElementById('btnAddItem').addEventListener('click', adicionarItem);
+  document.getElementById('btnDescartarComanda').addEventListener('click', descartarComanda);
+  // Campos do bloco de recebimento não passam pela barra de total.
+  for (const evento of ['input', 'change', 'click']) document.getElementById('comandasCheckout').addEventListener(evento, guardarRascunho);
   document.getElementById('btnSubstituirServico').addEventListener('click', substituirServico);
   document.getElementById('coAtalhosLista').addEventListener('click', ev => {
     const btn = ev.target.closest('[data-atalho]');
@@ -1713,6 +1955,9 @@ export function initCheckout() {
     renderAtalhos();
     renderFormaChips();
     renderComandaItens();
+    if (recuperacaoPedida || !state.fuzzyForma) return;
+    recuperacaoPedida = true; // primeira pintura do app, com catálogo e campos prontos
+    recuperarRascunho();
   });
   stateBus.addEventListener('checkout:draft-open', () => {
     carregarAtalhos();

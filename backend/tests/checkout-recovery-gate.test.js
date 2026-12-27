@@ -6,6 +6,7 @@ const { test } = require('node:test');
 
 const raiz = resolve(__dirname, '../..');
 const journalUrl = pathToFileURL(resolve(raiz, 'js/checkout-pending.js')).href;
+const rascunhoUrl = pathToFileURL(resolve(raiz, 'js/checkout-rascunho.js')).href;
 const numberMaskUrl = pathToFileURL(resolve(raiz, 'js/components/number-mask.js')).href;
 const checkoutSource = readFileSync(resolve(raiz, 'js/ui/checkout.js'), 'utf8');
 const sessao = { principal: 'user', user_id: 'prof-a', empresa_id: 'salao-a' };
@@ -122,6 +123,7 @@ const previewDe = (payload, revisaoFinanceira = 'revisao-1') => ({
 async function montarCheckout(contexto, storage, enviar, opcoes = {}) {
   const { unmaskToCents } = await import(numberMaskUrl);
   const { criarRegistroDeFechamentos, dadosDoFechamento } = await import(journalUrl);
+  const { criarRegistroDeRascunhos, novoRascunho } = await import(rascunhoUrl);
   const document = criaTela();
   const campo = (value = null) => ({
     getValue: () => value,
@@ -150,6 +152,7 @@ async function montarCheckout(contexto, storage, enviar, opcoes = {}) {
   let ativa = { instance: 'sessao-' + contexto.user_id, empresa_id: contexto.empresa_id };
   const chamadas = [];
   const avisos = [];
+  opcoes.catalogo?.(state.catalog);
   let chaves = 0;
   const fixture = {
     document, state, chamadas, avisos,
@@ -170,6 +173,9 @@ async function montarCheckout(contexto, storage, enviar, opcoes = {}) {
     showBanner: (...args) => avisos.push(args),
     criarRegistroDeFechamentos: () => criarRegistroDeFechamentos(storage),
     dadosDoFechamento,
+    novoRascunho,
+    // Sem `rascunhos`, cada tela tem o próprio armazenamento: os casos antigos medem só a pendência.
+    criarRegistroDeRascunhos: () => criarRegistroDeRascunhos(opcoes.rascunhos || armazenamentoEmMemoria().transacao),
     api: async (rota, opcoes) => {
       chamadas.push({ rota, opcoes });
       if (rota === '/checkout/close') return enviar(opcoes.body);
@@ -713,3 +719,233 @@ test('agrupa automaticamente todos os agendamentos abertos do mesmo cliente no d
   assert.equal(close.opcoes.body.itens.length, 2);
 });
 
+
+// ---- Comanda em andamento guardada no aparelho (A7 do teste real de 27/12/2026) ----
+const assentar = () => new Promise(r => setTimeout(r, 5));
+const texto = (fixture, id) => fixture.document.getElementById(id).textContent;
+// O app avisa "catálogo pronto" uma vez, na primeira pintura, com os campos já montados.
+async function abrirApp(storage, opcoes = {}, contexto = sessao, enviar = () => assert.fail('nenhum fechamento esperado')) {
+  const fixture = await montarCheckout(contexto, opcoes.pendencias || storage.transacao, enviar, { vazia: true, rascunhos: storage.transacao, ...opcoes });
+  fixture.stateBus.dispatchEvent(new Event('catalog:updated'));
+  await assentar();
+  return fixture;
+}
+async function montarComanda(fixture) {
+  fixture.state.fuzzyCliente.setValue('cliente-1');
+  fixture.mod.onCheckoutFieldChanged('cliente');
+  fixture.state.fuzzyServico.setValue('serv-1');
+  fixture.state.fuzzyProfissional.setValue('prof-1');
+  fixture.document.getElementById('btnAddItem').click();
+  fixture.state.fuzzyForma.setValue('pix');
+  fixture.mod.onCheckoutFieldChanged('forma');
+  fixture.mod.incrementTip();
+  await assentar();
+}
+const resumoDaTela = f => [f.state.fuzzyCliente.getValue(), f.state.comandaItens.map(i => [i.tipo, i.servicoId, i.profissionalId]), f.state.fuzzyForma.getValue(), f.state.tip];
+const COMANDA = ['cliente-1', [['servico', 'serv-1', 'prof-1']], 'pix', 100];
+const VAZIA = [null, [], null, 0];
+
+test('A7: fechar o app e reabrir devolve a comanda, e ela fecha uma vez só', async () => {
+  const storage = armazenamentoEmMemoria();
+  const antes = await abrirApp(storage);
+  await montarComanda(antes);
+  assert.match(texto(antes, 'coRascunhoStatus'), /^Salvo neste aparelho às \d\d:\d\d$/);
+  const gravado = [...storage.valores.values()].join();
+  assert.doesNotMatch(gravado, /Joana|Corte|Ana|Pix|token/, 'só ids e valores');
+
+  const fechadas = [];
+  const depois = await abrirApp(storage, {}, sessao, payload => { fechadas.push(payload); return { saved: { comandoId: 'c1' } }; });
+  assert.deepEqual(resumoDaTela(depois), COMANDA);
+  assert.equal(depois.mod.temRascunhoCheckout(), true);
+  assert.equal(visivel(depois, 'cardPreview'), false, 'o resumo não volta: é preciso simular de novo');
+  await depois.mod.fechar();
+  assert.equal(fechadas.length, 0);
+  await depois.mod.simular();
+  await depois.mod.fechar();
+  await assentar();
+  assert.equal(fechadas.length, 1);
+  assert.equal(storage.valores.size, 0);
+  assert.deepEqual(resumoDaTela(await abrirApp(storage)), VAZIA, 'comanda fechada não volta');
+});
+
+test('rascunho não aparece para outra pessoa nem outra empresa, e sobrevive ao logout de quem criou', async () => {
+  const storage = armazenamentoEmMemoria();
+  const antes = await abrirApp(storage);
+  await montarComanda(antes);
+  antes.state.comandaItens = [];
+  antes.state.fuzzyCliente.setValue(null);
+  antes.sair(); // a tela esvazia na troca de conta
+  await assentar();
+  for (const outro of [{ ...sessao, user_id: 'prof-b' }, { ...sessao, empresa_id: 'salao-b' }]) {
+    const f = await abrirApp(storage, {}, outro);
+    assert.deepEqual(resumoDaTela(f), VAZIA);
+    assert.equal(f.avisos.length, 0);
+  }
+  assert.deepEqual(resumoDaTela(await abrirApp(storage)), COMANDA);
+});
+
+test('fechamento sem resposta: ao reabrir só há a pendência, e a comanda não vira uma segunda', async () => {
+  const storage = armazenamentoEmMemoria();
+  const antes = await abrirApp(storage, {}, sessao, () => { throw new Error('Sem resposta do servidor.'); });
+  await montarComanda(antes);
+  await antes.mod.simular();
+  const { idempotencyKey } = antes.state.currentPayload;
+  await antes.mod.fechar();
+  antes.mod.incrementTip();
+  await assentar();
+  assert.match(texto(antes, 'coRascunhoStatus'), /não são salvas/, 'mudança depois do envio não finge que salvou');
+
+  const chaves = [];
+  const depois = await abrirApp(storage, {}, sessao, p => { chaves.push(p.idempotencyKey); return { saved: { comandoId: 'c1', idempotent: true } }; });
+  assert.deepEqual(resumoDaTela(depois), VAZIA);
+  assert.equal(visivel(depois, 'checkoutPendente'), true);
+  await depois.document.getElementById('btnRetomarFechamento').click();
+  await assentar();
+  assert.deepEqual(chaves, [idempotencyKey]);
+  assert.equal(storage.valores.size, 0);
+  assert.deepEqual(resumoDaTela(await abrirApp(storage)), VAZIA);
+});
+
+test('retomada recusada pelo servidor devolve a comanda para corrigir', async () => {
+  const storage = armazenamentoEmMemoria();
+  const antes = await abrirApp(storage, {}, sessao, () => { throw new Error('Sem resposta do servidor.'); });
+  await montarComanda(antes);
+  await antes.mod.simular();
+  await antes.mod.fechar();
+  // O primeiro envio segue incerto: a recusa da retomada não libera a comanda.
+  const incerta = await abrirApp(storage, {}, sessao, () => { throw estoqueInsuficiente(); });
+  await incerta.document.getElementById('btnRetomarFechamento').click();
+  assert.deepEqual(resumoDaTela(incerta), VAZIA);
+  assert.equal(visivel(incerta, 'checkoutPendente'), true);
+
+  const outro = armazenamentoEmMemoria();
+  const direta = await abrirApp(outro, {}, sessao, () => { throw estoqueInsuficiente(); });
+  await montarComanda(direta);
+  await direta.mod.simular();
+  await direta.mod.fechar();
+  direta.mod.incrementTip();
+  await assentar();
+  assert.match(texto(direta, 'coRascunhoStatus'), /^Salvo/, 'recusa comprovada libera a edição e o salvamento');
+  assert.deepEqual(resumoDaTela(await abrirApp(outro)), [...COMANDA.slice(0, 3), 200]);
+});
+
+test('comanda marcada como enviada, já sem pendência, não volta como nova', async () => {
+  const storage = armazenamentoEmMemoria();
+  await montarComanda(await abrirApp(storage));
+  const [[chave, bruto]] = storage.valores;
+  storage.valores.set(chave, JSON.stringify({ ...JSON.parse(bruto), chave: 'enviada' }));
+  const depois = await abrirApp(storage);
+  assert.deepEqual(resumoDaTela(depois), VAZIA);
+  assert.match(depois.avisos.at(-1)[0], /Confira no Histórico/);
+  assert.equal(storage.valores.size, 0);
+});
+
+test('duas janelas com a mesma comanda: a segunda não fecha nem sobrescreve', async () => {
+  const storage = armazenamentoEmMemoria();
+  const a = await abrirApp(storage, {}, sessao, () => ({ saved: { comandoId: 'c1' } }));
+  await montarComanda(a);
+  const b = await abrirApp(storage);
+  assert.deepEqual(resumoDaTela(b), COMANDA);
+  await b.mod.simular();
+  a.mod.incrementTip();
+  await assentar();
+  await b.mod.fechar();
+  assert.match(texto(b, 'coRascunhoStatus'), /mudou em outra janela/);
+  await a.mod.simular();
+  await a.mod.fechar();
+  await assentar();
+  await b.mod.fechar();
+  assert.equal(chamadasClose(a).length, 1);
+  assert.equal(chamadasClose(b).length, 0);
+  assert.match(texto(b, 'coRascunhoStatus'), /fechada ou descartada em outra janela/);
+  b.mod.incrementTip();
+  await assentar();
+  assert.equal(storage.valores.size, 0, 'a cópia velha não volta para o aparelho');
+});
+
+test('sem armazenamento a tela diz que não salvou, uma vez, e nunca diz que salvou', async () => {
+  const storage = armazenamentoEmMemoria();
+  const f = await abrirApp({ transacao: (chave, gravar, decidir) => {
+    if (gravar) throw new Error('QuotaExceeded');
+    return storage.transacao(chave, gravar, decidir);
+  } });
+  await montarComanda(f);
+  assert.match(texto(f, 'coRascunhoStatus'), /^Não salvo/);
+  assert.equal(f.avisos.filter(a => /^Não salvo/.test(a[0])).length, 1);
+});
+
+test('enquanto a gravação não termina, a tela diz "Salvando…"', async () => {
+  const storage = armazenamentoEmMemoria();
+  let liberar;
+  const trava = new Promise(r => { liberar = r; });
+  const f = await abrirApp({ transacao: async (chave, gravar, decidir) => {
+    if (gravar) await trava;
+    return storage.transacao(chave, gravar, decidir);
+  } });
+  await montarComanda(f);
+  assert.equal(texto(f, 'coRascunhoStatus'), 'Salvando…');
+  liberar();
+  await assentar();
+  assert.match(texto(f, 'coRascunhoStatus'), /^Salvo/);
+});
+
+test('catálogo que mudou com a comanda guardada: preço novo na tela, com aviso, e item fora do catálogo sai', async () => {
+  const storage = armazenamentoEmMemoria();
+  await montarComanda(await abrirApp(storage));
+  const caro = await abrirApp(storage, { catalogo: c => { c.servicos[0].valor_centavos = 1500; } });
+  assert.match(texto(caro, 'coRascunhoAviso'), /preço de tabela mudou de 1000 para 1500/);
+  await caro.mod.simular();
+  assert.equal(caro.chamadas.find(c => c.rota === '/checkout/preview').opcoes.body.payments[0].valorCentavos, 1600);
+  const semProfissional = await abrirApp(storage, { catalogo: c => { c.profissionais[0].ativo = false; } });
+  await semProfissional.mod.simular();
+  assert.match(semProfissional.avisos.at(-1)[0], /sem profissional/);
+  const semItem = await abrirApp(storage, { catalogo: c => { c.servicos[0].ativo = false; } });
+  assert.deepEqual(semItem.state.comandaItens, []);
+  assert.match(texto(semItem, 'coRascunhoAviso'), /não está mais no catálogo/);
+});
+
+test('descartar apaga do aparelho; mais de 24 horas sem mudança também não volta', async () => {
+  const storage = armazenamentoEmMemoria();
+  const f = await abrirApp(storage);
+  await montarComanda(f);
+  f.document.getElementById('btnDescartarComanda').click();
+  await assentar();
+  assert.equal(storage.valores.size, 0);
+  assert.equal(texto(f, 'coRascunhoStatus'), '');
+  await montarComanda(f);
+  const [[chave, bruto]] = storage.valores;
+  storage.valores.set(chave, JSON.stringify({ ...JSON.parse(bruto), em: Date.now() - 25 * 3600e3 }));
+  const velha = await abrirApp(storage);
+  assert.deepEqual(resumoDaTela(velha), VAZIA);
+  assert.match(velha.avisos.at(-1)[0], /24 horas/);
+  assert.equal(storage.valores.size, 0);
+});
+
+test('vínculo com a agenda e pagamento dividido voltam, e a entrada intacta segue sem pedir confirmação', async () => {
+  const storage = armazenamentoEmMemoria();
+  const antes = await abrirApp(storage);
+  await antes.mod.prefillCheckoutFromAgendamento(agendaA);
+  await assentar();
+  let confirmacoes = 0;
+  const intacta = await abrirApp(storage, { confirmar: () => { confirmacoes++; return true; } });
+  assert.equal(intacta.state.agendamentoIdParaCheckout, 'agenda-1');
+  assert.equal(texto(intacta, 'coVinculo'), 'Agendamento de 2026-11-25 às 10:00');
+  await intacta.mod.prefillCheckoutFromAgendamento(agendaB);
+  assert.equal(confirmacoes, 0);
+  await assentar();
+  intacta.mod.toggleSplitPayment();
+  Object.assign(intacta.state.splits[0], { method: 'pix', amount: 'R$ 2,00' });
+  intacta.state.splits[1].method = 'dinheiro';
+  intacta.mod.incrementTip();
+  await assentar();
+  const dividida = await abrirApp(storage, { confirmar: () => { confirmacoes++; return false; } });
+  assert.equal(dividida.state.agendamentoIdParaCheckout, 'agenda-2');
+  assert.deepEqual(dividida.state.splits.map(({ method, amount }) => [method, amount]), [['pix', 'R$ 2,00'], ['dinheiro', '']]);
+  await dividida.mod.prefillCheckoutFromAgendamento(agendaA);
+  assert.equal(confirmacoes, 1, 'comanda editada pede confirmação antes de ser trocada');
+});
+
+test('nenhum texto do app diz que a comanda foi salva no servidor', () => {
+  const html = readFileSync(resolve(raiz, 'index.html'), 'utf8');
+  assert.doesNotMatch(checkoutSource + html, /salv[oa] no servidor|sincronizad[oa] com o servidor/i);
+});

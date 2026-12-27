@@ -92,6 +92,10 @@ Só UI e E2E com dados sintéticos; sem backend, SQL ou contrato. Atalho "Abrir 
 
 Só UI e testes. Opções e atalhos de serviço mostram o preço do profissional do campo (mesma regra de `precoDoItem`; "A confirmar" quando não dá para afirmar). Com o item da agenda na lista, escolher outro serviço não muda nada: "Substituir" troca só o serviço desse item (mantém profissional e agendamento), "Adicionar item" soma, e o Simular fica bloqueado até a escolha. Substitui a regra "trocar pelo campo" do LAB-01. SW `v1-176`. Antes do push, rodar `npm test` na raiz (o mesmo da CI, inclui `redteam`). Falta: decisão do Owner/Codex, aparelho real e operador.
 
+### HOPE-CHECKOUT-RASCUNHO-01 — em rascunho, sobre o #279 (2026-12-27)
+
+A7 do teste real reprovou (P0): a comanda em andamento vivia só na memória. Agora fica no IndexedDB do aparelho, no mesmo banco da pendência de fechamento (`js/checkout-rascunho.js`), uma por pessoa e empresa, por 24 h sem mudança; só ids, quantidades e valores digitados. A tela só diz "Salvo neste aparelho" depois que a gravação terminou. Ao recuperar, valem catálogo e servidor de agora e o Simular é obrigatório; comanda enviada para fechamento não volta como nova, e janela com cópia velha não fecha. O uso da carteira não é guardado. Sem servidor, SQL ou contrato: não há cópia em outro aparelho, e abrir o app sem internet continua parando na tela de conexão. SW `v1-177`. Falta: aparelho real (repetir A7), decisão do Owner.
+
 ## 1. Identificação e produção (conferido em 2026-12-02)
 
 | Item | Estado | Evidência |

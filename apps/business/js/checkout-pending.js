@@ -30,7 +30,8 @@ function abrirBanco() {
   });
 }
 
-async function transacionar(chave, gravar, decidir) {
+// Mesmo armazenamento para o rascunho da comanda (checkout-rascunho.js), com chave própria.
+export async function transacionar(chave, gravar, decidir) {
   const banco = await abrirBanco();
   try {
     return await new Promise((resolve, reject) => {
