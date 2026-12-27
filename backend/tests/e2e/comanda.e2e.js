@@ -170,6 +170,22 @@ async function escolher(p, campo, texto) {
   await p2.click('#navCheckout'); await p2.waitForTimeout(500);
   confere('comanda recuperada fecha uma vez e não volta', (await db('comandos')).length === 4 && (await p2.textContent('#btnNovaComanda')) === '+ Nova comanda');
 
+  // Valor recebido também volta; descartar tira a comanda da tela e do aparelho.
+  await p2.click('#btnNovaComanda');
+  await escolher(p2, '#coServico', 'Barba'); await escolher(p2, '#coProfissional', ana.nome); await p2.click('#btnAddItem');
+  await p2.click('#coDeltaDetails summary'); await p2.fill('#coValorRecebido', '5000');
+  const recebido = await p2.inputValue('#coValorRecebido');
+  await p2.waitForFunction(() => /^Salvo neste aparelho/.test(document.getElementById('coRascunhoStatus').textContent));
+  await p2.reload(); await p2.waitForSelector('#appRoot:not(.hidden)');
+  await p2.waitForFunction(() => document.querySelectorAll('#coItensLista [data-item]').length === 1);
+  confere('valor recebido volta', /50,00/.test(recebido) && await p2.inputValue('#coValorRecebido') === recebido, recebido);
+  await p2.click('#navCheckout'); await p2.click('#btnNovaComanda');
+  p2.once('dialog', d => d.accept()); await p2.click('#btnDescartarComanda');
+  await p2.waitForFunction(() => document.querySelectorAll('#coItensLista [data-item]').length === 0);
+  await p2.waitForTimeout(300); await p2.reload(); await p2.waitForSelector('#appRoot:not(.hidden)');
+  await p2.click('#navCheckout'); await p2.waitForTimeout(500);
+  confere('comanda descartada não volta', (await p2.textContent('#btnNovaComanda')) === '+ Nova comanda' && (await db('comandos')).length === 4);
+
   console.log('RECEPCAO erros:', JSON.stringify(erros));
   await b.close();
   console.log('ERROS:', JSON.stringify(falhas));

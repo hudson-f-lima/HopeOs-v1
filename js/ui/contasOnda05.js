@@ -550,8 +550,7 @@ export function resetarEcossistemaCheckout() {
   exibirResultadoEcossistema(null, {});
 }
 
-// O que o rascunho guarda deste bloco. O resgate da carteira só é sinalizado: o saldo pode ter mudado,
-// e quem fecha precisa pedir de novo.
+// O que o rascunho guarda deste bloco. O resgate da carteira só é sinalizado: o saldo pode ter mudado.
 export function lerExtrasDoRascunho() {
   const gorjetas = [...tipPerProf].filter(([id, valor]) => id && valor > 0);
   return { valorRecebidoCentavos: el('coValorRecebido') ? readCents(el('coValorRecebido')) : null, gorjetas, tinhaResgate: resgateCents > 0 };
@@ -561,7 +560,7 @@ export function restaurarExtrasDoRascunho({ valorRecebidoCentavos = null, gorjet
   tipPerProf.clear();
   for (const [id, valor] of gorjetas) tipPerProf.set(id, valor);
   lastTipProfSignature = '';
-  if (valorRecebidoCentavos !== null) {
+  if (Number.isFinite(valorRecebidoCentavos)) {
     setMasked(el('coValorRecebido'), valorRecebidoCentavos, 'cents');
     if (el('coDeltaDetails')) el('coDeltaDetails').open = true;
   }

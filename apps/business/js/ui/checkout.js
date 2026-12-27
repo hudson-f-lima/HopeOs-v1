@@ -1017,11 +1017,12 @@ async function enviarFechamento(retomando) {
   let tentativa;
   let payload;
   let marcada = false;
+  const comandaDaTela = comandaGuardada;
   try {
     if (!retomando) {
       // Duas janelas com a mesma comanda guardada: só a primeira envia.
       await filaDoRascunho;
-      const trava = await rascunhos.marcar(sessao, comandaGuardada, candidato.idempotencyKey);
+      const trava = await rascunhos.marcar(sessao, comandaDaTela, candidato.idempotencyKey);
       marcada = trava.ok;
       if (!mesmoContexto(sessao, identidade)) return;
       if (!trava.ok) {
@@ -1039,16 +1040,15 @@ async function enviarFechamento(retomando) {
       return;
     }
     payload = tentativa.payload;
-    if (!retomando) rascunhoDaPendencia = { chave: payload.idempotencyKey, versao: versaoAoEnviar };
+    if (!retomando) rascunhoDaPendencia = { chave: payload.idempotencyKey, versao: versaoAoEnviar, comanda: comandaDaTela };
 
     const resultado = await api('/checkout/close', { method: 'POST', body: payload, retryOnAuth: false });
     const s = resultado?.saved;
     if (!s?.comandoId) throw new Error('O servidor não confirmou qual comanda foi fechada.');
     let limpo = true;
-    // Antes da pendência: se o app cair no meio, sobra a pendência, que repete o mesmo envio sem duplicar.
-    // Se falhar, a marca fica, e ao reabrir a comanda enviada não volta como nova.
-    try { await rascunhos.concluir(sessao, payload.idempotencyKey); } catch (_) { /* a marca protege */ }
-    try { await fechamentos.confirmar(sessao, payload); }
+    // O rascunho sai sempre antes da pendência. Se o app cair ou o aparelho falhar no meio, sobra a pendência,
+    // que repete o mesmo envio sem duplicar; e marca sem pendência passa a provar que nada foi fechado.
+    try { await rascunhos.concluir(sessao, payload.idempotencyKey); await fechamentos.confirmar(sessao, payload); }
     catch (_) { limpo = false; }
     if (!mesmoContexto(sessao, identidade)) return;
     const { clienteId } = payload;
@@ -1078,9 +1078,8 @@ async function enviarFechamento(retomando) {
 
     esconderPendencia();
     const podeLimpar = pertenceAoRascunho();
-    comandaGuardada = novoRascunho();
-    textoGuardado = 'null';
-    mostrarSalvamento('');
+    // Só a comanda enviada encerra. Outra que já esteja na tela continua com o próprio registro.
+    if (rascunhoDaPendencia?.chave === payload.idempotencyKey && rascunhoDaPendencia.comanda === comandaGuardada) encerrarComandaGuardada();
     rascunhoDaPendencia = null;
     const trocouRascunho = !podeLimpar && temDadosDoRascunho();
     if (podeLimpar) limparRascunho();
@@ -1118,9 +1117,8 @@ async function enviarFechamento(retomando) {
     if (!mesmoContexto(sessao, identidade)) return;
     if (recusada) {
       esconderPendencia();
-      try { await rascunhos.desmarcar(sessao, payload.idempotencyKey); } catch (_) { /* segue marcada: não volta como nova */ }
+      try { await rascunhos.desmarcar(sessao, payload.idempotencyKey); } catch (_) { /* ao reabrir, a marca sem pendência devolve a comanda */ }
       if (!mesmoContexto(sessao, identidade)) return;
-      if (!temDadosDoRascunho()) await recuperarRascunho();
       if (pertenceAoRascunho()) {
         invalidatePreview();
         const msg = desvincularSeAgendaInvalida(err);
@@ -1261,6 +1259,7 @@ function limparRascunho() {
   state.splits = [{ id: 's1', method: '', amount: '' }];
   resetarEcossistemaCheckout();
   avisarRecuperacao('');
+  encerrarComandaGuardada();
   limparCamposDeItem();
   invalidatePreview();
   renderVinculo();
@@ -1279,6 +1278,7 @@ function limparRascunho() {
 // ---- Comanda em andamento guardada neste aparelho ----
 const TEXTO_DO_SALVAMENTO = {
   salvando: 'Salvando…',
+  enviando: 'Fechando… Mudanças feitas agora ainda não estão salvas.',
   falhou: 'Não salvo: este aparelho não deixou guardar a comanda. Se fechar o app, ela se perde.',
   outra: 'Não salvo: há outra comanda em andamento guardada neste aparelho.',
   fechada: 'Esta comanda foi fechada ou descartada em outra janela. Descarte esta cópia.',
@@ -1292,7 +1292,7 @@ function mostrarSalvamento(estado, em = Date.now()) {
     ? 'Salvo neste aparelho às ' + new Date(em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) +
       (lerExtrasDoRascunho().tinhaResgate ? '. O uso da carteira não fica salvo.' : '')
     : TEXTO_DO_SALVAMENTO[estado] || '';
-  const erro = Boolean(estado) && !['salvo', 'salvando'].includes(estado);
+  const erro = Boolean(estado) && !['salvo', 'salvando', 'enviando'].includes(estado);
   if (el) {
     el.textContent = texto;
     el.classList.toggle('hidden', !texto);
@@ -1310,7 +1310,7 @@ function avisarRecuperacao(texto) {
   el.classList.toggle('hidden', !texto);
 }
 
-const totalDeTabela = () => state.comandaItens.reduce((t, item) => t + precoDoItem({ ...item, assinaturaId: null }), 0);
+const totalDeTabela = () => [...state.comandaItens, ...camposSemErro()].reduce((t, item) => t + precoDoItem({ ...item, assinaturaId: null }), 0);
 
 // Só ids, quantidades e valores digitados. Profissional ou forma sozinhos não são uma comanda.
 function dadosDoRascunho() {
@@ -1338,6 +1338,20 @@ function dadosDoRascunho() {
   };
 }
 
+// A próxima comanda da tela é outra: não herda o registro (nem o conflito) da que saiu.
+// Comanda marcada como enviada não é apagada aqui; quem resolve é o desfecho do envio.
+function encerrarComandaGuardada() {
+  const sessao = state.session;
+  const identidade = sessionIdentity(getSession());
+  const anterior = comandaGuardada;
+  comandaGuardada = novoRascunho();
+  textoGuardado = 'null';
+  mostrarSalvamento('');
+  filaDoRascunho = filaDoRascunho.then(() => (anterior.rev ? rascunhos.apagar(sessao, anterior) : null)).catch(() => {
+    if (mesmoContexto(sessao, identidade)) showBanner('Não foi possível apagar a comanda anterior deste aparelho. Ela pode reaparecer ao reabrir o app.', 'error');
+  });
+}
+
 // Uma gravação por rodada de eventos: quem limpa e preenche a tela em sequência gera um só registro.
 function guardarRascunho() {
   if (!guardarAtivo || guardarAgendado) return;
@@ -1348,20 +1362,14 @@ function guardarRascunho() {
 function gravarRascunho() {
   const sessao = state.session;
   const identidade = sessionIdentity(getSession());
-  if (!guardarAtivo || fechamentoEmCurso || !mesmoContexto(sessao, identidade)) return;
+  if (!guardarAtivo || !mesmoContexto(sessao, identidade)) return;
   const dados = dadosDoRascunho();
   const texto = JSON.stringify(dados);
   if (texto === textoGuardado) return;
+  if (fechamentoEmCurso) { mostrarSalvamento('enviando'); return; } // grava quando o envio terminar
+  if (!dados) { encerrarComandaGuardada(); return; }
   textoGuardado = texto;
   const comanda = comandaGuardada;
-  if (!dados) {
-    comandaGuardada = novoRascunho();
-    mostrarSalvamento('');
-    filaDoRascunho = filaDoRascunho.then(() => rascunhos.apagar(sessao, comanda)).catch(() => {
-      if (mesmoContexto(sessao, identidade)) showBanner('Não foi possível apagar a comanda anterior deste aparelho. Ela pode reaparecer ao reabrir o app.', 'error');
-    });
-    return;
-  }
   mostrarSalvamento('salvando');
   filaDoRascunho = filaDoRascunho.then(async () => {
     if (texto !== textoGuardado) return; // uma mudança mais nova já está na fila
@@ -1376,14 +1384,19 @@ function gravarRascunho() {
 }
 
 // Preço, plano e vínculo não voltam prontos: a tela mostra o catálogo de agora e o Simular é obrigatório.
-function restaurarRascunho({ id, rev, em, dados }) {
+function restaurarRascunho({ id, rev, em, dados, chave }) {
   const mudancas = [];
+  if (chave) mudancas.push('o último envio não foi concluído; veja no Histórico antes de fechar');
+  // Campo que não aceita mais o valor guardado fica vazio, e a tela diz qual foi.
+  const repor = (campo, valor, rotulo) => {
+    campo.setValue(valor || null);
+    if (valor && !campo.getValue()) mudancas.push(rotulo + ' não está mais disponível');
+  };
   const ativo = (lista, x) => (lista || []).some(i => i.id === x && i.ativo !== false);
   const { servicos, produtos, profissionais, formas_pagamento: formas } = state.catalog;
   const atual = a => (a ? findAgendaItemById(a.id) || a : null);
-  state.fuzzyCliente.setValue(dados.clienteId || null);
+  repor(state.fuzzyCliente, dados.clienteId, 'o cliente');
   clienteDoRascunho = state.fuzzyCliente.getValue();
-  if (dados.clienteId && !clienteDoRascunho) mudancas.push('o cliente não está mais no cadastro');
   const guardados = dados.itens.map(i => ({ ...i }));
   state.comandaItens = guardados.filter(i => (i.tipo === 'servico' ? ativo(servicos, i.servicoId) : ativo(produtos, i.produtoId)));
   if (state.comandaItens.length < guardados.length) mudancas.push('saiu item que não está mais no catálogo');
@@ -1400,20 +1413,27 @@ function restaurarRascunho({ id, rev, em, dados }) {
   agendamentoDoRascunho = atual(dados.agendamento);
   agendamentosGrupoDisponiveis = (dados.grupo || []).map(atual);
   const campos = dados.campos || {};
-  state.fuzzyProfissional.setValue(campos.profissionalId || null);
-  state.fuzzyServico.setValue(campos.servicoId || null);
-  state.fuzzyProduto.setValue(campos.produtoId || null);
+  repor(state.fuzzyProfissional, campos.profissionalId, 'o profissional escolhido');
+  repor(state.fuzzyServico, campos.servicoId, 'o serviço escolhido');
+  repor(state.fuzzyProduto, campos.produtoId, 'o produto escolhido');
   document.getElementById('coProdutoQtd').value = campos.quantidade || '1';
-  state.fuzzyForma.setValue(dados.forma || null);
+  repor(state.fuzzyForma, dados.forma, 'a forma de pagamento');
   state.tip = dados.gorjetaCentavos || 0;
   state.splitEnabled = Boolean(dados.dividir);
   state.splits = (dados.splits || []).map(({ method, amount }, i) => ({
     id: 's' + (i + 1), method: (formas || []).some(f => f.code === method && f.ativo !== false) ? method : '', amount
   }));
-  restaurarExtrasDoRascunho(dados.extras);
-  if (dados.extras?.tinhaResgate) mudancas.push('o uso da carteira precisa ser informado de novo');
-  if (!mudancas.length && totalDeTabela() !== dados.tabelaCentavos) {
-    mudancas.push('o preço de tabela mudou de ' + centsToBRL(dados.tabelaCentavos) + ' para ' + centsToBRL(totalDeTabela()));
+  if (state.splits.some((x, i) => x.method !== dados.splits[i].method)) mudancas.push('uma forma da divisão não está mais disponível');
+  // Gorjeta separada só tem campo na tela com dois ou mais profissionais: sem campo, não volta escondida.
+  const { valorRecebidoCentavos, gorjetas = [], tinhaResgate } = dados.extras || {};
+  const naComanda = new Set([...state.comandaItens.map(i => i.profissionalId), state.fuzzyProfissional.getValue()].filter(Boolean));
+  const visiveis = gorjetas.filter(([prof]) => naComanda.size > 1 && naComanda.has(prof));
+  if (visiveis.length < gorjetas.length) mudancas.push('confira a gorjeta por profissional');
+  // O saldo da carteira pode ter mudado, e o valor recebido dependia dele: os dois são pedidos de novo.
+  if (tinhaResgate) mudancas.push('informe de novo o uso da carteira e o valor recebido');
+  restaurarExtrasDoRascunho({ gorjetas: visiveis, valorRecebidoCentavos: tinhaResgate ? null : valorRecebidoCentavos });
+  if (totalDeTabela() !== dados.tabelaCentavos) {
+    mudancas.push('o total de tabela mudou de ' + centsToBRL(dados.tabelaCentavos) + ' para ' + centsToBRL(totalDeTabela()));
   }
   renderVinculo();
   renderGrupoAgendamentos();
@@ -1453,10 +1473,9 @@ async function recuperarRascunho() {
         showBanner('Há um fechamento pendente. Abra Comandas para conferir e retomar.', 'error');
         return;
       }
-      // Enviada e já resolvida: pode estar no caixa. Nunca volta como comanda nova.
-      await rascunhos.concluir(sessao, guardado.chave);
-      if (continua()) showBanner('A última comanda foi enviada para fechamento. Confira no Histórico antes de lançar de novo.', 'error');
-      return;
+      // Marca sem pendência: o app caiu antes do envio, ou o servidor recusou. Um envio aceito apaga o rascunho primeiro.
+      await rascunhos.desmarcar(sessao, guardado.chave);
+      if (!continua()) return;
     }
     if (!temDadosDoRascunho()) restaurarRascunho(guardado);
   } catch (_) {
