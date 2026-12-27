@@ -83,7 +83,6 @@
 .co5-panel :focus-visible,
 .co5-wallet :focus-visible,
 .co5-disclosure :focus-visible,
-.co5-tip-prof :focus-visible,
 .co5-quick-rebook :focus-visible {
   outline: 2px solid var(--co5-accent);
   outline-offset: 2px;
@@ -130,7 +129,6 @@
 
 .co5-offline-banner.hidden,
 .co5-wallet.hidden,
-.co5-tip-prof.hidden,
 .co5-result.hidden,
 .co5-quick-rebook.hidden,
 .co5-panel.hidden {
@@ -314,48 +312,6 @@
 .co5-status-err {
   background: var(--co5-err-bg);
   color: var(--co5-err-ink);
-}
-
-/* Gorjetas multi-profissional (tip_exempt) */
-.co5-tip-prof {
-  width: 100%;
-  display: grid;
-  gap: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--co5-border);
-}
-
-.co5-tip-prof-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px;
-  font-size: 12.5px;
-  color: var(--co5-ink-muted);
-}
-
-.co5-tip-prof-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 44px;
-}
-
-.co5-tip-prof-row label {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow-wrap: anywhere;
-  font-size: 13px;
-  color: var(--co5-ink);
-  font-weight: 600;
-}
-
-.co5-tip-prof-row input {
-  width: 124px;
-  min-height: 44px;
-  font-variant-numeric: tabular-nums;
 }
 
 /* Resultado pós-fechamento + reagendamento 15d/21d */

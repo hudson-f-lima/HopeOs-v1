@@ -2,6 +2,7 @@ const { isDeepStrictEqual } = require('node:util');
 const { createHash } = require('node:crypto');
 const { previewCheckout } = require('../engines/FinanceEngine');
 const { createAppError } = require('../errors');
+const { normalizarCarteira } = require('../flow/CarteiraNoFechamento');
 
 function agendamentosDoCheckout(payload) {
   if (!payload || typeof payload !== 'object') return [];
@@ -45,12 +46,14 @@ function conflitoComandaDoAgendamento() {
 // O retrier confirma a intenção original, não refaz a conta com preços/estoque de agora.
 function intent(payload) {
   const ids = agendamentosDoCheckout(payload);
+  const carteira = normalizarCarteira(payload.carteira);
   return {
     clienteId: payload.clienteId || payload.cliente_id || null,
     agendamentoId: ids[0] || null,
     ...(ids.length > 1 ? { agendamentoIds: ids } : {}),
     itens: payload.itens,
     payments: payload.payments,
+    ...(carteira ? { carteira } : {}),
     descontoCentavos: Number(payload.descontoCentavos ?? payload.desconto_centavos ?? 0),
     gorjetaCentavos: Number(payload.gorjetaCentavos ?? payload.gorjeta_centavos ?? 0)
   };
@@ -58,8 +61,8 @@ function intent(payload) {
 
 // Vincula a revisão exibida pela PWA ao cálculo financeiro conferido no fechamento.
 function revisaoFinanceira(preview, cobertura) {
-  const { itens, totals, payments, gorjetas } = preview;
-  const dados = JSON.stringify([itens, totals, payments, gorjetas, cobertura.itens, cobertura.usos]);
+  const { itens, totals, payments, gorjetas, carteira } = preview;
+  const dados = JSON.stringify([itens, totals, payments, gorjetas, cobertura.itens, cobertura.usos, ...(carteira ? [carteira] : [])]);
   return createHash('sha256').update(dados).digest('hex');
 }
 

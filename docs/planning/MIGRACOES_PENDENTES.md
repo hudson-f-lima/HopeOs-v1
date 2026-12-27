@@ -19,7 +19,7 @@ Os números a partir da 048 são reserva; o definitivo sai no PR.
 | 2 | Pacotes flexíveis (`048`) | Especificado, sem DDL | Destino das sessões vencidas e equivalência de serviços | `SAIDA_APPBARBER_V5_SPEC.md` §6 |
 | 3 | Contas a pagar (`049`) | Especificado, sem DDL | Autorização | `SAIDA_APPBARBER_V5_SPEC.md` |
 | 4 | Asaas como provedor | Contrato pronto; o banco recusa o valor `asaas` (CHECK em 038–040) | Sandbox, cotação, desenho da DDL e Red Team do webhook | `INTEGRACOES_FUTURAS.md` §1 e §8 |
-| 5 | Fila de conciliação do estorno | Regra aprovada na D-142 | Conferir se o schema atual comporta; se sim, sai da lista | D-142 |
+| 5 | Fila de conciliação do estorno | Regra aprovada na D-142 | O schema não comporta fila com estado e responsável. Até lá, a D-146 registra o cashback gasto em evento e recusa o fiado ambíguo | D-142, D-146 |
 | 6 | Fim da gravação dupla de `comando_gorjetas` | Bloqueado (046+) | Confirmar que nenhum leitor usa o legado | `PROJECT_STATE.md`, M16 PR 5 |
 | 7 | Comanda aberta e venda interna persistentes | Contrato proposto | Regras de acesso, cancelamento e preço | D-057 |
 | 8 | Consentimento e opt-out de mensagens | Colunas já existem em `clientes` desde a `032` (D-116) | Fornecedor de WhatsApp ou SMS; conferir se sobra alguma necessidade de SQL (cota, inbox) | `INTEGRACOES_FUTURAS.md` §3 |

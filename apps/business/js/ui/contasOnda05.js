@@ -1,5 +1,5 @@
 // Onda 05 (M11 · M14 · M15 · M16) — Controlador modular de UI para Contas Correntes,
-// Resgate FIFO, Delta Crédito/Fiado, Gorjeta Multi-Profissional, Reagendamento 15d/21d e Ganhos M16.
+// crédito, fiado e troco da comanda (D-146), Reagendamento 15d/21d e Ganhos M16.
 import { api, onAuthContextChanged } from '../api.js';
 import { state, stateBus, sessionPode } from '../state.js';
 import { readCents, setMasked, resetMasked, maskAttrs } from '../components/number-mask.js';
@@ -23,8 +23,6 @@ let resgateCents = 0;
 let lastOrderTotalCents = 0;
 let creditLimitViolation = false;
 let quickRebookCtx = null;
-let lastTipProfSignature = '';
-const tipPerProf = new Map();
 let gainsDrawer = null;
 
 function el(id) {
@@ -82,7 +80,9 @@ export function itensLotesCarteira(lots) {
 
 const TIPO_LANCAMENTO = { topup: 'Crédito', debit: 'Uso do saldo', off_peak_cashback: 'Cashback',
   overpayment_credit: 'Troco em crédito', checkout_fiado: 'Fiado', manual_adjust: 'Ajuste',
-  manual_credit_deposit: 'Crédito avulso', debt_settled_manual: 'Quitação de fiado' };
+  manual_credit_deposit: 'Crédito avulso', debt_settled_manual: 'Quitação de fiado',
+  estorno_resgate: 'Crédito devolvido', estorno_fiado: 'Fiado cancelado', estorno_fiado_pago: 'Fiado pago virou crédito',
+  estorno_cashback: 'Cashback cancelado' };
 const BALDE_LANCAMENTO = { cashback_expiring: 'com validade', free_credit_non_expiring: 'sem validade' };
 
 // Conta do cliente em modo leitura (Ficha do Cliente): 3 saldos, lotes a expirar e extrato. Sem ação.
@@ -169,7 +169,7 @@ export function htmlContaClienteLeitura(summary) {
       ${lotes ? `<ul class="fconta-lista">${lotes}</ul>` : '<p class="fconta-vazio">Sem cashback com validade ativa.</p>'}
       <h3 class="fconta-titulo">Extrato desta unidade (mais recentes primeiro)</h3>
       ${extrato ? `<ul class="fconta-lista">${extrato}</ul>` : '<p class="fconta-vazio">Sem lançamentos.</p>'}`}
-      <p class="fconta-nota">Resgate, troco em crédito e fiado de atendimento são feitos na Comanda.</p>
+      <p class="fconta-nota">Usar crédito, guardar troco e deixar fiado são feitos na Comanda.</p>
     </section>`;
 }
 
@@ -225,6 +225,30 @@ export function textoPreviaQuitacao(debtCentavos, valorCentavos) {
     + ' — entra no caixa do dia.';
 }
 
+export const podeLancarCarteira = () => sessionPode('comanda:carteira');
+
+// Crédito usado ou valor recebido mudou: o resumo simulado não vale mais (checkout.js escuta).
+function mudouCarteira() {
+  atualizarPreviewDelta(lastOrderTotalCents);
+  stateBus.dispatchEvent(new Event('comanda:carteira'));
+}
+
+// O que está na tela, em centavos (null no recebido = valor exato). Entra na chave do rascunho.
+export function carteiraDigitada() {
+  const campo = podeLancarCarteira() ? el('coValorRecebido') : null;
+  return { resgate: podeLancarCarteira() ? resgateCents : 0, recebido: campo ? readCents(campo) : null };
+}
+
+// Como o total se divide: dinheiro que paga a comanda, crédito usado, fiado e troco guardado (D-146).
+export function dividirComCarteira(totalCentavos) {
+  const total = Math.max(0, Number(totalCentavos) || 0);
+  const { resgate, recebido } = carteiraDigitada();
+  const residual = Math.max(0, total - resgate);
+  const entrou = recebido === null ? residual : recebido;
+  const pago = Math.min(entrou, residual);
+  return { resgateCentavos: resgate, fiadoCentavos: residual - pago, trocoCentavos: entrou - pago, dinheiroCentavos: pago };
+}
+
 function renderWalletBox(summary, erroMsg = '') {
   const box = el('coCarteiraBox');
   if (!box) return;
@@ -259,11 +283,11 @@ function renderWalletBox(summary, erroMsg = '') {
         <span class="co5-pill ${debt > 0 ? 'co5-pill-warn' : 'co5-pill-neutral'}">Fiado: ${escapeHtml(centsToBRL(debt))} · Limite rest.: ${escapeHtml(centsToBRL(remLimit))}</span>
       </div>
     </div>
-    <div class="co5-wallet-redeem">
+    ${podeLancarCarteira() ? `<div class="co5-wallet-redeem">
       <label for="coCarteiraUsar">Abater com carteira (FIFO)</label>
       <input id="coCarteiraUsar" class="input-light" ${maskAttrs('currency', resgateCents)} />
       <button type="button" id="btnCoUsarSaldo" class="co5-btn-sm">Usar máximo</button>
-    </div>
+    </div>` : ''}
     <p id="coFifoSimulacaoMsg" class="co5-status-msg hidden" role="status"></p>
     <details class="co5-disclosure">
       <summary>Extrato e lotes FIFO (${escapeHtml(String(entries.length))})</summary>
@@ -278,13 +302,13 @@ function renderWalletBox(summary, erroMsg = '') {
     const inp = el('coCarteiraUsar');
     if (inp) setMasked(inp, cap, 'cents');
     simularResgateFifo();
-    atualizarPreviewDelta(lastOrderTotalCents);
+    mudouCarteira();
   });
 
   el('coCarteiraUsar')?.addEventListener('input', () => {
     resgateCents = Math.max(0, readCents(el('coCarteiraUsar')) || 0);
     simularResgateFifo();
-    atualizarPreviewDelta(lastOrderTotalCents);
+    mudouCarteira();
   });
 }
 
@@ -369,6 +393,7 @@ export function atualizarPreviewDelta(orderTotalCentavos = lastOrderTotalCents) 
   const recebidoEl = el('coValorRecebido');
   const receivedRaw = recebidoEl ? readCents(recebidoEl) : null;
   const resgate = Math.max(0, Number(resgateCents) || 0);
+  detailsEl?.classList.toggle('hidden', !podeLancarCarteira());
 
   if (!residualEl || !previewEl || !errEl) return;
 
@@ -422,82 +447,16 @@ export function atualizarPreviewDelta(orderTotalCentavos = lastOrderTotalCents) 
   }
 }
 
-export function sincronizarGorjetasProfissionais() {
-  const box = el('coGorjetaProfBox');
-  if (!box) return;
-  const ids = [];
-  const seen = new Set();
-  for (const item of state.comandaItens || []) {
-    if (item?.profissionalId && !seen.has(item.profissionalId)) {
-      seen.add(item.profissionalId);
-      ids.push(item.profissionalId);
-    }
-  }
-  const campoProf = state.fuzzyProfissional?.getValue();
-  if (campoProf && !seen.has(campoProf)) {
-    seen.add(campoProf);
-    ids.push(campoProf);
-  }
-  if (ids.length < 2) {
-    lastTipProfSignature = '';
-    box.classList.add('hidden');
-    box.innerHTML = '';
-    return;
-  }
-
-  box.classList.remove('hidden');
-  const signature = ids.join('|');
-  if (signature === lastTipProfSignature) return;
-  lastTipProfSignature = signature;
-
-  const profs = state.catalog?.profissionais || [];
-  const rowsHtml = ids.map((id, idx) => {
-    const person = profs.find(p => p.id === id);
-    const display = escapeHtml(person?.nome || `Profissional ${idx + 1}`);
-    const inputId = `coGorjetaProf_${idx}`;
-    const val = tipPerProf.get(id) || 0;
-    return `
-      <div class="co5-tip-prof-row">
-        <label for="${inputId}">${display}</label>
-        <input id="${inputId}" class="input-light co5-tip-prof-input" data-tip-prof="${escapeHtml(id)}" ${maskAttrs('currency', val)} />
-      </div>
-    `;
-  }).join('');
-
-  box.innerHTML = `
-    <div class="co5-tip-prof-head">
-      <strong>Gorjeta separada por profissional</strong>
-      <span class="co5-pill co5-pill-ok">Isenta de taxa do salão</span>
-    </div>
-    ${rowsHtml}
-  `;
-
-  box.querySelectorAll('.co5-tip-prof-input').forEach((inp) => {
-    inp.addEventListener('input', () => {
-      const pid = inp.dataset.tipProf;
-      if (pid) tipPerProf.set(pid, Math.max(0, readCents(inp) || 0));
-    });
-  });
-}
-
-export function coletarDadosEcossistema(orderTotalCentavos = lastOrderTotalCents) {
-  atualizarPreviewDelta(orderTotalCentavos);
-  const resgate = Math.max(0, Number(resgateCents) || 0);
-  const recebidoEl = el('coValorRecebido');
-  const valorRecebidoCentavos = recebidoEl ? readCents(recebidoEl) : null;
-  const gorjetas = [];
-  for (const [profissionalId, valorCentavos] of tipPerProf.entries()) {
-    if (profissionalId && valorCentavos > 0) gorjetas.push({ profissionalId, valorCentavos });
-  }
-  const active = Boolean(resgate > 0 || valorRecebidoCentavos !== null || gorjetas.length > 0 || activeClienteId);
-  return {
-    active,
-    resgateCarteiraCentavos: resgate,
-    valorRecebidoCentavos,
-    gorjetas,
-    creditLimitExceeded: creditLimitViolation,
-    offline: isOfflineCheckoutBlocked()
-  };
+// Pedido de carteira para o fechamento: null quando a comanda não usa crédito, fiado nem troco.
+export function carteiraDoFechamento(totalCentavos, trocoFormaCode) {
+  atualizarPreviewDelta(totalCentavos);
+  const { resgateCentavos, fiadoCentavos, trocoCentavos } = dividirComCarteira(totalCentavos);
+  if (!resgateCentavos && !fiadoCentavos && !trocoCentavos) return null;
+  if (!activeClienteId) throw new Error('Selecione um cliente para usar carteira ou registrar crédito/fiado.');
+  if (resgateCentavos > totalCentavos) throw new Error('O crédito usado passa do valor da comanda.');
+  if (creditLimitViolation) throw new Error('Saldo devedor excede o limite de crédito configurado para este cliente.');
+  if (trocoCentavos && !trocoFormaCode) throw new Error('Selecione a forma de pagamento em que o troco entrou.');
+  return { resgateCentavos, fiadoCentavos, trocoCentavos, trocoFormaCode: trocoCentavos ? trocoFormaCode : null };
 }
 
 export function exibirResultadoEcossistema(ecoData, context = {}) {
@@ -505,24 +464,22 @@ export function exibirResultadoEcossistema(ecoData, context = {}) {
   const quickBox = el('coQuickRebook');
   const msgEl = el('coQuickRebookMsg');
   if (resBox) {
-    if (!ecoData) {
+    const { carteira } = context;
+    if (!ecoData && !carteira) {
       resBox.classList.add('hidden');
       resBox.innerHTML = '';
     } else {
-      const redeemed = Number(ecoData.resgate?.redeemed_cents || 0);
-      const deltaCents = Number(ecoData.delta?.balance_delta_cents || 0);
-      const cbCents = Number(ecoData.cashback?.cashback_cents || 0);
-      const expText = ecoData.cashback?.expires_at ? ` · vence ${formatBrDate(ecoData.cashback.expires_at)}` : '';
-      const tipCount = Array.isArray(ecoData.gorjetas?.tips) ? ecoData.gorjetas.tips.length : 0;
-      const tipSum = (ecoData.gorjetas?.tips || []).reduce((acc, t) => acc + Number(t.amount_cents || 0), 0);
+      const linha = (rotulo, valor) => (valor > 0 ? `<div class="row"><span>${escapeHtml(rotulo)}</span><b>${escapeHtml(centsToBRL(valor))}</b></div>` : '');
+      const cbCents = Number(ecoData?.cashback?.cashback_cents || 0);
+      const expText = ecoData?.cashback?.expires_at ? ` · vence ${formatBrDate(ecoData.cashback.expires_at)}` : '';
       resBox.innerHTML = `
-        <strong>Ecossistema Onda 05</strong>
-        ${redeemed > 0 ? `<div class="row"><span>Resgate carteira FIFO</span><b>${escapeHtml(centsToBRL(redeemed))}</b></div>` : ''}
-        ${ecoData.delta ? `<div class="row"><span>Ajuste em conta corrente</span><b>${escapeHtml((deltaCents >= 0 ? '+' : '-') + centsToBRL(Math.abs(deltaCents)))} (${escapeHtml(ecoData.delta.kind === 'fiado_debt' ? 'Fiado unidade' : ecoData.delta.kind === 'free_credit' ? 'Crédito livre' : 'Quitado')})</b></div>` : ''}
-        ${cbCents > 0 ? `<div class="row"><span>Cashback gerado${escapeHtml(expText)}</span><b>${escapeHtml(centsToBRL(cbCents))}</b></div>` : ''}
-        ${tipCount > 0 ? `<div class="row"><span>Gorjetas separadas (${escapeHtml(String(tipCount))}) · isenta salão</span><b>${escapeHtml(centsToBRL(tipSum))}</b></div>` : ''}
+        <strong>Conta do cliente</strong>
+        ${linha('Crédito usado', carteira?.resgateCentavos)}
+        ${linha('Ficou fiado', carteira?.fiadoCentavos)}
+        ${linha('Troco guardado como crédito', carteira?.trocoCentavos)}
+        ${linha('Cashback gerado' + expText, cbCents)}
       `;
-      resBox.classList.remove('hidden');
+      resBox.classList.toggle('hidden', !carteira && !cbCents);
     }
   }
   if (quickBox) {
@@ -538,33 +495,25 @@ export function resetarEcossistemaCheckout() {
   accountSummary = null;
   resgateCents = 0;
   creditLimitViolation = false;
-  lastTipProfSignature = '';
-  tipPerProf.clear();
   const recEl = el('coValorRecebido');
   if (recEl) resetMasked(recEl);
   const detEl = el('coDeltaDetails');
   if (detEl) detEl.open = false;
   renderWalletBox(null);
-  sincronizarGorjetasProfissionais();
   atualizarPreviewDelta(0);
   exibirResultadoEcossistema(null, {});
 }
 
 // O que o rascunho guarda deste bloco. O resgate da carteira só é sinalizado: o saldo pode ter mudado.
 export function lerExtrasDoRascunho() {
-  const gorjetas = [...tipPerProf].filter(([id, valor]) => id && valor > 0);
-  return { valorRecebidoCentavos: el('coValorRecebido') ? readCents(el('coValorRecebido')) : null, gorjetas, tinhaResgate: resgateCents > 0 };
+  return { valorRecebidoCentavos: el('coValorRecebido') ? readCents(el('coValorRecebido')) : null, tinhaResgate: resgateCents > 0 };
 }
 
-export function restaurarExtrasDoRascunho({ valorRecebidoCentavos = null, gorjetas = [] } = {}) {
-  tipPerProf.clear();
-  for (const [id, valor] of gorjetas) tipPerProf.set(id, valor);
-  lastTipProfSignature = '';
+export function restaurarExtrasDoRascunho({ valorRecebidoCentavos = null } = {}) {
   if (Number.isFinite(valorRecebidoCentavos)) {
     setMasked(el('coValorRecebido'), valorRecebidoCentavos, 'cents');
     if (el('coDeltaDetails')) el('coDeltaDetails').open = true;
   }
-  sincronizarGorjetasProfissionais();
 }
 
 async function agendarManutencaoRapida(dias) {
@@ -866,9 +815,7 @@ export function initContasOnda05() {
   window.addEventListener('online', syncOfflineBanner);
   window.addEventListener('offline', syncOfflineBanner);
 
-  el('coValorRecebido')?.addEventListener('input', () => {
-    atualizarPreviewDelta(lastOrderTotalCents);
-  });
+  el('coValorRecebido')?.addEventListener('input', mudouCarteira);
 
   el('btnReagendar15d')?.addEventListener('click', () => agendarManutencaoRapida(15));
   el('btnReagendar21d')?.addEventListener('click', () => agendarManutencaoRapida(21));
@@ -891,6 +838,5 @@ export function initContasOnda05() {
   stateBus.addEventListener('checkout:draft-open', () => {
     syncOfflineBanner();
     atualizarCarteiraCliente(state.fuzzyCliente?.getValue() || null);
-    sincronizarGorjetasProfissionais();
   });
 }

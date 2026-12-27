@@ -14,7 +14,7 @@ export function sessionRoleIn(...roles) {
 // Sem a lista (API ainda sem a 012), cai no padrão de cada papel para os códigos usados aqui.
 const PADRAO_SEM_LISTA = {
   'agenda:ver': ['admin', 'gestor', 'recepcao', 'profissional'],
-  'comanda:fechar': ['admin', 'gestor', 'recepcao', 'profissional'],
+  'comanda:fechar': ['admin', 'gestor', 'recepcao', 'profissional'], 'comanda:carteira': ['admin', 'gestor'],
   'caixa:conferir': ['admin', 'gestor', 'recepcao'], 'painel:operacional': ['admin', 'gestor', 'recepcao'],
   'espera:ver': ['admin', 'gestor', 'recepcao'], 'painel:financeiro': ['admin', 'gestor'], 'metas:definir': ['admin', 'gestor'],
   'metas:ver': ['admin', 'gestor', 'profissional'], 'ganhos:ver': ['admin', 'gestor', 'profissional'], 'comissoes:pagar': ['admin', 'gestor'],
