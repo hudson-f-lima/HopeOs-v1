@@ -6,7 +6,7 @@
 // dias em Agenda, equipe em Equipe e o simulador no Simulador); cada parte leva [data-ck-parte].
 import { api } from '../api.js';
 import { state, stateBus, sessionPode, loadWeekAgenda } from '../state.js';
-import { escapeHtml, centsToBRL, startOfWeek, todayStr, addDays, showBanner } from '../utils.js';
+import { escapeHtml, centsToBRL, hojeNoSalao, startOfWeek, todayStr, addDays, showBanner } from '../utils.js';
 import {
   atualizandoOcupacao, detalheOcupacao, minutosTxt, notaEscalaHistorica, ocupacaoPctTxt, resumoOcupacao, temOcupacaoRealizada
 } from './ocupacao.js';
@@ -314,6 +314,7 @@ export async function atualizarCockpit() {
   void atualizarAlertasFinanceiros();
   el('ckStatus').textContent = 'Calculando…';
   const mes = mesDoPainel();
+  const dia = hojeNoSalao(); // o dia em que foi pedido, não o da resposta
   mesPedido = mes;
   const doMesAtual = mes === mesAtual();
   try {
@@ -330,7 +331,7 @@ export async function atualizarCockpit() {
     el('ckStatus').textContent = (doMesAtual ? '' : 'Hoje: ') + (atualizada ? rotulo : atualizandoOcupacao);
     el('ckStatus').className = 'ck-saude' + (atualizada ? ' ' + classe : '');
     renderCards(dados); renderAlertas(dados.alertas); renderDias(dados); renderEquipe(dados); simular();
-    avisarPainel({ dados });
+    avisarPainel({ dados, dia });
   } catch (err) {
     if (meu !== pedido) return;
     dados = null;
