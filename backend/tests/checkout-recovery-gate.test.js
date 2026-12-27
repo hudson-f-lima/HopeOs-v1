@@ -1401,3 +1401,50 @@ test('total corrigido pelo servidor refaz a divisão; resposta perdida retoma o 
   assert.deepEqual(reaberta.pedidos, [enviado]);
   assert.equal(storage.valores.size, 0);
 });
+
+// ---- Depois de fechar: só o resultado, e o retorno do cliente em dia aberto ----
+test('fechar esconde o formulário e avisa o retorno; "Nova comanda" e qualquer edição desfazem os dois', async () => {
+  const f = await montarCheckout(sessao, armazenamentoEmMemoria().transacao, () => ({ saved: { comandoId: 'fechada-02' } }));
+  const avisos = [];
+  f.stateBus.addEventListener('checkout:resultado', e => avisos.push(e.detail));
+  const fechada = () => f.document.getElementById('coGrade').classList.contains('co-fechada');
+  f.state.fuzzyCliente.setValue('cliente-1');
+  await f.mod.simular();
+  assert.equal(fechada(), false);
+  await f.mod.fechar();
+  assert.equal(fechada(), true);
+  assert.equal(visivel(f, 'cardResultado'), true);
+  assert.match(f.document.getElementById('resForma').textContent, /Pix · Joana/);
+  assert.deepEqual([avisos.at(-1).clienteId, avisos.at(-1).itens.map(i => i.servicoId)], ['cliente-1', ['serv-1']]);
+  f.document.getElementById('btnOutraComanda').click();
+  assert.equal(fechada(), false);
+  assert.equal(visivel(f, 'cardResultado'), false);
+  assert.equal(avisos.at(-1), null);
+});
+
+test('sem internet, Simular fica parado e diz por quê; volta com a conexão', async () => {
+  let offline = true;
+  const f = await montarCheckout(sessao, armazenamentoEmMemoria().transacao, () => ({}), { extras: { _isOfflineCheckoutBlocked: () => offline } });
+  const btn = f.document.getElementById('btnSimular');
+  f.mod.updateSubmitButtonState();
+  assert.deepEqual([btn.disabled, btn.textContent], [true, 'Simular quando a internet voltar']);
+  offline = false;
+  f.mod.updateSubmitButtonState();
+  assert.deepEqual([btn.disabled, btn.textContent], [false, 'Simular comanda']);
+});
+
+test('retorno: dias abertos mais perto da data, hora mais perto da de costume, e outra pessoa só à parte', async () => {
+  const { acharHorarios, diasEmVolta } = await import(pathToFileURL(resolve(raiz, 'apps/business/js/ui/retornoCliente.js')).href);
+  assert.deepEqual(diasEmVolta('2027-01-01', 2), ['2027-01-01', '2027-01-02', '2026-12-31', '2027-01-03', '2026-12-30']);
+  const vaga = inicio => ({ inicio, etapas: [] });
+  const agenda = { '2026-12-31': { opcoes: [vaga('09:00'), vaga('13:30'), vaga('18:00')] }, '2027-01-02': { opcoes: [vaga('10:00')], semOpcaoComEscolhido: true, alternativas: true }, '2027-01-04': { opcoes: [vaga('15:00')] } };
+  const consultas = [];
+  const achar = dados => { consultas.length = 0; return acharHorarios({ alvo: '2027-01-01', hora: '14:00', itens: [], consultar: async ({ data }) => { consultas.push(data); return dados[data] || { opcoes: [] }; } }); };
+  const { certos, outros } = await achar(agenda);
+  assert.deepEqual(certos.map(o => [o.data, o.inicio]), [['2026-12-31', '13:30'], ['2027-01-04', '15:00']]);
+  assert.deepEqual(outros.map(o => o.data), ['2027-01-02']);
+  assert.equal(consultas.length, 11, 'agenda quase cheia: para no alcance de 5 dias');
+  const aberta = Object.fromEntries(diasEmVolta('2027-01-01').map(d => [d, { opcoes: [vaga('14:00')] }]));
+  assert.deepEqual((await achar(aberta)).certos.map(o => o.data), ['2026-12-31', '2027-01-01', '2027-01-02']);
+  assert.equal(consultas.length, 3, 'agenda aberta: uma rodada de consultas basta');
+});

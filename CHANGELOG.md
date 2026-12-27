@@ -7,6 +7,13 @@
 - O que só parece com o digitado vem depois, no grupo "Parecidos, confira".
 - Em Assinantes, a busca passa a aceitar o espaço entre nome e sobrenome.
 - Tudo roda no aparelho, sobre o que a tela já carregou. Sem migration e sem mudança de permissão.
+## Depois de fechar a comanda: resultado simples e retorno em dia aberto
+
+- Fechou, o formulário sai da tela. Fica o valor, a forma, o cliente e o recibo num toque; "Nova comanda" traz o formulário de volta.
+- Um bloco só para marcar o retorno, no lugar dos dois de antes: 15, 21 ou 30 dias, com até três horários livres em dias abertos, de quem atendeu, somando os serviços da comanda. Marcar é um toque e dá para desfazer.
+- Antes, a data era hoje mais 15 ou 21 dias, sem olhar se o salão abria, e só o primeiro serviço entrava.
+- Sem internet, "Simular" espera a conexão, e abrir o app diz que falta internet em vez de "Acesso indisponível".
+- Sem migration, sem mudança em cálculo, caixa ou servidor.
 
 ## Crédito, fiado e troco no próprio fechamento (D-146)
 

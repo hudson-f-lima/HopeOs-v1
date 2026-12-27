@@ -1,5 +1,5 @@
 import { unmaskToCents } from '../components/number-mask.js';
-import { api, getSession, onAuthContextChanged, getInsightsRebooking, getInsightsAttach } from '../api.js';
+import { api, getSession, onAuthContextChanged, getInsightsAttach } from '../api.js';
 import { criarRegistroDeFechamentos, dadosDoFechamento, transacionar } from '../checkout-pending.js';
 import { criarRegistroDeRascunhos, novoRascunho } from '../checkout-rascunho.js';
 import { sessionIdentity } from '../auth-storage.js';
@@ -852,7 +852,6 @@ export async function simular() {
   clearBanner();
   limparResumo();
   ocultarResultado();
-  document.getElementById('rebookingCard').classList.add('hidden');
   hideAttachSuggestion();
   try {
     const pendente = await fechamentos.ler(sessao);
@@ -1020,6 +1019,7 @@ async function enviarFechamento(retomando) {
   }
   const resumo = retomando ? null : resumoAtual();
   const candidato = retomando ? pendenciaExibida : resumo?.payload;
+  const previewEnviado = resumo ? state.currentPreview : null; // rótulos e preços do recibo
   if (!candidato) {
     if (!retomando) limparResumo();
     return;
@@ -1073,7 +1073,6 @@ async function enviarFechamento(retomando) {
     catch (_) { limpo = false; }
     if (!mesmoContexto(sessao, identidade)) return;
     const { clienteId } = payload;
-    const servicoItem = payload.itens.find(i => i.tipo === 'servico');
 
     let ecoData = null;
     let ecoAlert = '';
@@ -1099,13 +1098,8 @@ async function enviarFechamento(retomando) {
     const trocouRascunho = !daTela && temDadosDoRascunho();
     if (!trocouRascunho) {
       const pendente = resultado.vinculoAgenda?.aplicado === false && payload.agendamentoId;
-      mostrarResultado(s, pendente ? { comandoId: s.comandoId, payload, sessao, identidade } : null);
-      exibirResultadoEcossistema(ecoData, {
-        clienteId,
-        carteira: payload.carteira,
-        servicoId: servicoItem?.servicoId,
-        profissionalId: servicoItem?.profissionalId
-      });
+      mostrarResultado(s, payload, { preview: previewEnviado, horario: findAgendaItemById(payload.agendamentoId)?.horario }, pendente ? { comandoId: s.comandoId, payload, sessao, identidade } : null);
+      exibirResultadoEcossistema(ecoData, { carteira: payload.carteira });
     }
     if (resultado.vinculoAgenda?.aplicado === false) {
       showBanner('Comanda salva. A conclusão do agendamento ficou pendente. Confira na Agenda.' + (limpo ? '' : ' Confira também a pendência no caixa.'), 'error');
@@ -1115,15 +1109,10 @@ async function enviarFechamento(retomando) {
       showBanner('Comanda fechada, mas o cashback não foi gerado: ' + ecoAlert, 'error');
     } else {
       if (mudouDepois) showBanner('Comanda fechada como foi enviada. O que você mudou depois do envio não entrou.', 'error');
-      else showBanner(trocouRascunho ? 'Comanda anterior fechada com sucesso.' : 'Comanda fechada com sucesso.', 'ok');
+      else if (trocouRascunho) showBanner('Comanda anterior fechada com sucesso.', 'ok'); // sem troca, o próprio resultado diz
     }
 
     stateBus.dispatchEvent(new CustomEvent('checkout:closed', { detail: { comandoId: s.comandoId } }));
-
-    // A sugestão pertence ao fechamento exibido e perde validade com a próxima edição.
-    if (!trocouRascunho && clienteId && servicoItem) {
-      showRebookingSuggestion(clienteId, servicoItem.servicoId, servicoItem.profissionalId);
-    }
   } catch (err) {
     let recusada = false;
     if (payload && err.status >= 400 && err.status < 500 && err.status !== 401 && err.details?.checkoutNotCommitted === true) {
@@ -1149,7 +1138,6 @@ async function enviarFechamento(retomando) {
   } finally {
     fechamentoEmCurso = false;
     if (mesmoContexto(sessao, identidade)) {
-      simularBtn.disabled = false;
       btn.textContent = retomando ? 'Retomar fechamento pendente' : 'Fechar comanda';
       if (retomando) btn.disabled = false;
       updateSubmitButtonState();
@@ -1160,7 +1148,9 @@ async function enviarFechamento(retomando) {
 function ocultarResultado() {
   reparoDaAgenda = null;
   document.getElementById('cardResultado').classList.add('hidden');
+  document.getElementById('coGrade').classList.remove('co-fechada');
   exibirResultadoEcossistema(null, {});
+  stateBus.dispatchEvent(new CustomEvent('checkout:resultado', { detail: null }));
 }
 
 async function repararVinculo() {
@@ -1192,7 +1182,8 @@ async function repararVinculo() {
   }
 }
 
-function mostrarResultado(s, reparo) {
+// Depois de fechar, só o resultado fica na tela: o formulário volta em "Nova comanda" ou ao abrir outra.
+function mostrarResultado(s, payload, { preview, horario }, reparo) {
   reparoDaAgenda = reparo;
   const btn = document.getElementById('btnRepararVinculo');
   btn.disabled = false;
@@ -1201,57 +1192,39 @@ function mostrarResultado(s, reparo) {
     ? 'Comanda salva. A conclusão do agendamento está pendente.' : '';
   limparResumo();
   document.getElementById('resComandaId').textContent = s.comandoId;
-  document.getElementById('resStatus').textContent = s.status || (s.idempotent ? 'já fechada (idempotente)' : '—');
-  document.getElementById('resCounts').textContent = `${s.itens ?? '—'} / ${s.pagamentos ?? '—'} / ${s.gorjetas ?? '—'}`;
+  document.getElementById('resStatus').textContent = s.idempotent ? 'Esta comanda já estava fechada. Nada foi cobrado de novo.' : '';
+  const cliente = payload.clienteId && ((state.catalog.clientes || []).find(c => c.id === payload.clienteId)?.nome || 'Cliente selecionado');
+  document.getElementById('resValor').textContent = centsToBRL(payload.payments.reduce((t, p) => t + p.valorCentavos, 0));
+  document.getElementById('resForma').textContent = [formasDoPagamento(payload, preview).join(' + ') || 'Nada recebido agora', cliente].filter(Boolean).join(' · ');
+  document.getElementById('resItens').innerHTML = linhasDoRecibo(payload, preview);
   document.getElementById('resCaixa').textContent = s.caixaMovimentos ?? '—';
   document.getElementById('cardResultado').classList.remove('hidden');
+  document.getElementById('coGrade').classList.add('co-fechada');
+  document.getElementById('resTitulo').focus?.({ preventScroll: true });
+  document.getElementById('comandasCheckout').scrollIntoView?.({ block: 'start' });
+  stateBus.dispatchEvent(new CustomEvent('checkout:resultado', { detail: { clienteId: payload.clienteId, clienteNome: cliente, itens: payload.itens, horario } }));
 }
 
-async function showRebookingSuggestion(clienteId, servicoId, profissionalId) {
-  const card = document.getElementById('rebookingCard');
-  if (!card) return;
-  card.classList.add('hidden');
-  // Sugestões vêm do painel da operação; quem não tem (profissional) não chama a rota.
-  if (!sessionPode('painel:operacional')) return;
-  const sessao = state.session;
-  const identidade = sessionIdentity(getSession());
-  const versao = versaoDoRascunho();
-  try {
-    const suggestion = await getInsightsRebooking(clienteId, servicoId);
-    if (!mesmoContexto(sessao, identidade) || versao !== versaoDoRascunho() || !suggestion?.dataSugerida) return;
-    document.getElementById('rebookingText').textContent =
-      `Sugerir retorno em ${formatDDMM(suggestion.dataSugerida)} às ${suggestion.horaSugerida}?`;
-    card.dataset.clienteId = clienteId;
-    card.dataset.servicoId = servicoId || '';
-    card.dataset.profissionalId = profissionalId || '';
-    card.dataset.data = suggestion.dataSugerida;
-    card.dataset.horario = suggestion.horaSugerida;
-    card.classList.remove('hidden');
-  } catch (err) {
-    // Sugestão de reagendamento é um extra — falha silenciosa não deve confundir o usuário
-    // logo após o fechamento real da comanda já ter dado certo.
-  }
+const formasDoPagamento = (payload, preview, comValor = payload.payments.length > 1) => payload.payments.map((p, i) => {
+  const label = preview?.payments?.[i]?.label || state.catalog.formas_pagamento?.find(f => f.code === p.formaCode)?.label || p.formaCode;
+  return comValor ? label + ' ' + centsToBRL(p.valorCentavos) : label;
+});
+
+function linhasDoRecibo(payload, preview) {
+  const linha = (rotulo, valor) => `<div class="row"><span>${escapeHtml(rotulo)}</span><b>${escapeHtml(valor)}</b></div>`;
+  const itens = payload.itens.map((item, i) => {
+    const valor = preview?.itens?.[i]?.valorLiquidoCentavos;
+    return linha(rotuloDoItem(item), Number.isFinite(valor) ? centsToBRL(valor) : '');
+  });
+  const { gorjetaBrutaCentavos: gorjeta, taxaTotalCentavos: taxa } = preview?.totals || {};
+  if (gorjeta > 0) itens.push(linha('Gorjeta', centsToBRL(gorjeta)));
+  if (taxa > 0) itens.push(linha('Taxa do pagamento', centsToBRL(taxa)));
+  return itens.join('');
 }
 
-async function confirmRebooking() {
-  const card = document.getElementById('rebookingCard');
-  const { clienteId, servicoId, profissionalId, data, horario } = card.dataset;
-  if (!servicoId || !profissionalId || !data || !horario) {
-    card.classList.add('hidden');
-    return;
-  }
-  const btn = document.getElementById('btnRebookingConfirm');
-  btn.disabled = true;
-  try {
-    await api('/agenda', { method: 'POST', body: { clienteId, servicoId, profissionalId, data, horario, permitirConflito: false } });
-    showBanner('Reagendamento criado na agenda.', 'ok');
-    card.classList.add('hidden');
-    stateBus.dispatchEvent(new Event('agenda:recarregar'));
-  } catch (err) {
-    showBanner('Não foi possível criar o reagendamento: ' + err.message, 'error');
-  } finally {
-    btn.disabled = false;
-  }
+function comecarOutra() {
+  ocultarResultado();
+  document.getElementById('coCliente').focus?.();
 }
 
 function limparRascunho() {
@@ -1728,7 +1701,6 @@ function invalidatePayload() {
   revisaoRascunho++;
   limparResumo();
   ocultarResultado();
-  document.getElementById('rebookingCard').classList.add('hidden');
   if (state.splitEnabled) updateLastSplitRowDisplay();
 }
 
@@ -1877,7 +1849,10 @@ export function updateSubmitButtonState() {
   }
   const btnSimular = document.getElementById('btnSimular');
   if (btnSimular) {
-    btnSimular.disabled = fechamentoEmCurso || coberturaPendente;
+    // Sem internet, Simular não teria resposta: o botão espera, em vez de falhar depois do toque.
+    const semInternet = isOfflineCheckoutBlocked();
+    btnSimular.disabled = fechamentoEmCurso || coberturaPendente || semInternet;
+    btnSimular.textContent = semInternet ? 'Simular quando a internet voltar' : 'Simular comanda';
     btnSimular.classList.toggle('co-btn-secundario', temResumo);
   }
   renderBarraViva();
@@ -1960,6 +1935,7 @@ export function initCheckout() {
   });
   document.getElementById('btnRepararVinculo').addEventListener('click', repararVinculo);
   document.getElementById('btnSimular').addEventListener('click', simular);
+  for (const evento of ['online', 'offline']) window.addEventListener?.(evento, updateSubmitButtonState);
   document.getElementById('btnFechar').addEventListener('click', fechar);
   document.getElementById('btnAddItem').addEventListener('click', adicionarItem);
   document.getElementById('btnDescartarComanda').addEventListener('click', descartarComanda);
@@ -2114,10 +2090,7 @@ export function initCheckout() {
   const addSplitRowBtn = document.getElementById('addSplitRowBtn');
   if (addSplitRowBtn) addSplitRowBtn.addEventListener('click', addSplitRow);
 
-  document.getElementById('btnRebookingConfirm')?.addEventListener('click', confirmRebooking);
-  document.getElementById('btnRebookingDismiss')?.addEventListener('click', () => {
-    document.getElementById('rebookingCard').classList.add('hidden');
-  });
+  document.getElementById('btnOutraComanda').addEventListener('click', comecarOutra);
 
   document.getElementById('coGrupoAgendamentos')?.addEventListener('change', (ev) => {
     const chk = ev.target && ev.target.closest ? ev.target.closest('input[data-co-ag]') : null;

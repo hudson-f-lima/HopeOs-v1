@@ -39,7 +39,7 @@ Também existe uma cópia estática no Render (`hopeos-v1-frontend`), que public
 1. **Corrigir carteira, fiado, troco e estorno.** No ar desde 27/12 (#286, D-146, `c98a8c7`), sem migration; a API publicou só depois do CI, como combinado. Faltam dois passos do Owner: conceder `comanda:carteira` à equipe e testar no celular.
 2. Nada mais tem ordem aprovada. As outras frentes esperam a escolha do Owner.
 
-Em desenho, **sem código autorizado:** nova tela de comanda e gorjeta para vários colaboradores; o código delas só começa depois da prioridade 1 e com o sim do Owner.
+Em desenho, **sem código autorizado:** montagem nova da comanda e gorjeta para vários colaboradores; o código delas só começa depois da prioridade 1 e com o sim do Owner. A primeira parte, só a tela depois de fechar e os avisos sem internet, teve o rascunho autorizado em 27/12 e não mexe em cálculo.
 
 ### PRs e merge
 - **Nenhum merge na `main` sem o sim do Owner para aquele PR.** Vale também para documentação. CI verde, revisão aprovada, comentário em PR e o sim dado a outro PR não substituem esse sim. O classificador de risco está em sombra e não libera nada.

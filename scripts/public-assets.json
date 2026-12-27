@@ -58,6 +58,7 @@
     "js/ui/ganhos.js",
     "js/ui/ganhosLinhas.js",
     "js/ui/pagarEquipe.js",
+    "js/ui/retornoCliente.js",
     "js/ui/graficoComposicao.js",
     "js/ui/identidadeMarca.js",
     "js/ui/lembretes.js",

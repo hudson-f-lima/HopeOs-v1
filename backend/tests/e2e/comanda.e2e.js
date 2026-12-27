@@ -95,11 +95,13 @@ async function escolher(p, campo, texto) {
   confere('lista zerada depois de fechar', await p.locator('#coItensLista [data-item]').count() === 0 && !(await p.isVisible('#coItens')));
 
   // Fluxo simples continua: escolher um serviço e simular, sem "Adicionar".
+  await p.click('#btnOutraComanda');
   await escolher(p, '#coServico', 'Barba'); await escolher(p, '#coProfissional', ana.nome); await escolher(p, '#coForma', 'Pix');
   await p.click('#btnSimular'); await p.waitForSelector('#cardPreview:not(.hidden)'); await p.click('#btnFechar'); await p.waitForSelector('#cardResultado:not(.hidden)');
   confere('fluxo simples de um serviço continua funcionando', (await db('comandos')).length === 2 && (await db('comando_itens')).length === 5);
 
   // ---- Atalhos "Mais vendidos" (aparecem depois das vendas acima) ----
+  await p.click('#btnOutraComanda');
   await p.waitForSelector('#coAtalhos:not(.hidden)');
   const atalhos = await p.$$eval('#coAtalhosLista [data-atalho]', ns => ns.map(n => [n.dataset.atalho, n.querySelector('span').textContent]));
   // Barba 2 vendas, Corte 1; Pomada 2 unidades, Shampoo 1.
@@ -125,6 +127,7 @@ async function escolher(p, campo, texto) {
   confere('comanda montada por atalho fecha com os itens certos', (await db('comandos')).length === 3 && ultimos.filter(i => i.tipo === 'servico').length === 2 && ultimos.some(i => i.tipo === 'produto' && i.descricao === 'Pomada' && i.profissional_id === ana.id && i.quantidade === 1));
 
   // ---- Piloto Intelligent Compact UI/UX v1.1 (chips 1-toque, total vivo, alvos >=44px, CTA único) ----
+  await p.click('#btnOutraComanda');
   await escolher(p, '#coProfissional', ana.nome);
   await p.click('[data-atalho="servico"] >> text=Barba');
   await escolher(p, '#coServico', 'Corte');

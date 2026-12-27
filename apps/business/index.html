@@ -251,10 +251,10 @@
           <p id="coRascunhoStatus" class="co5-rascunho hidden"></p>
         </div>
       </div>
-      <div id="coOfflineAviso" class="co5-offline-banner hidden" role="alert">Sem conexão. Você pode montar a comanda, mas simular e fechar só voltam com a internet.</div>
+      <div id="coOfflineAviso" class="co5-offline-banner hidden" role="alert">Sem internet. Você pode continuar montando a comanda; simular e fechar só voltam com a internet.</div>
       <div id="coRascunhoAviso" class="taxa-aviso hidden" role="status"></div>
 
-      <div class="checkout-grid">
+      <div class="checkout-grid" id="coGrade">
         <div class="card checkout-card co-card-compact">
           <!-- Zona 1: Contexto compacto (Cliente + Profissional) -->
           <div class="co-section" aria-label="Contexto do atendimento">
@@ -429,28 +429,21 @@
           </div>
 
           <div class="card checkout-result hidden" id="cardResultado">
-            <h2>Comanda fechada</h2>
-            <div class="row"><span>Comanda ID</span><b id="resComandaId">—</b></div>
-            <div class="row"><span>Status</span><b id="resStatus">—</b></div>
-            <div class="row"><span>Itens / Pagamentos / Gorjetas</span><b id="resCounts">—</b></div>
-            <div class="row"><span>Movimentos de caixa</span><b id="resCaixa">—</b></div>
+            <h2 id="resTitulo" tabindex="-1">Comanda fechada</h2>
+            <p class="co-res-valor" id="resValor"></p>
+            <p class="co-res-forma" id="resForma"></p>
+            <p id="resStatus" class="body-sm" role="status"></p>
             <p id="resVinculoAgenda" role="status"></p>
             <button type="button" id="btnRepararVinculo" class="btn btn-secondary hidden">Tentar concluir o agendamento</button>
             <div id="coOnda05Result" class="co5-result hidden"></div>
-            <div id="coQuickRebook" class="co5-quick-rebook hidden" role="group" aria-label="Reagendamento rápido de manutenção">
-              <button type="button" class="btn btn-secondary" id="btnReagendar15d">Reagendar +15d</button>
-              <button type="button" class="btn btn-secondary" id="btnReagendar21d">Reagendar +21d</button>
-              <p id="coQuickRebookMsg" class="body-sm" role="status"></p>
-            </div>
-          </div>
-
-          <div class="card checkout-result hidden" id="rebookingCard">
-            <h2>Sugestão de reagendamento</h2>
-            <p id="rebookingText" class="body-sm text-tertiary"></p>
-            <div class="co-rebooking-actions">
-              <button type="button" class="btn btn-secondary" id="btnRebookingDismiss">Dispensar</button>
-              <button type="button" class="btn btn-primary" id="btnRebookingConfirm">Confirmar</button>
-            </div>
+            <details class="co-res-recibo">
+              <summary>Ver recibo</summary>
+              <div id="resItens"></div>
+              <div class="row"><span>Lançamentos no caixa</span><b id="resCaixa">—</b></div>
+              <div class="row"><span>Código da comanda</span><b id="resComandaId">—</b></div>
+            </details>
+            <section id="coRetorno" class="co-retorno hidden" aria-labelledby="coRetornoTitulo"></section>
+            <button type="button" class="btn btn-primary co-cta-primary" id="btnOutraComanda">Nova comanda</button>
           </div>
         </div>
       </div>

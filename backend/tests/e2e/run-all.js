@@ -70,6 +70,7 @@ const CASOS = [
   { nome: 'comandas-navegacao' }, // 046: fechamento unitário e agrupado na unidade da sessão.
   { nome: 'comandas-checkout-lista' },
   { nome: 'comandas-periodo' },
+  { nome: 'retorno-cliente' },
   { nome: 'estorno-periodo' },
   { nome: 'caixa-periodo', env: { DEV_CLOCK_ISO: '2026-12-01T02:59:59Z' } },
   { nome: 'caixa-cego' },

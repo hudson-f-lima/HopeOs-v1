@@ -27,6 +27,7 @@ import { FuzzyField, buscar, BUSCA_CLIENTE, AVISO_PARECIDOS } from './components
 import { initAgenda, updateNovoAgendamentoPreview, refreshAgendaSlots, avisarReguaCliente } from './ui/agenda.js';
 import { initCheckout, onServicoSelected, onCheckoutFieldChanged, rotuloDeServico } from './ui/checkout.js';
 import { initContasOnda05 } from './ui/contasOnda05.js';
+import { initRetornoCliente } from './ui/retornoCliente.js';
 import { initComandas, abrirComandas } from './ui/comandas.js';
 import { initDashboard, atualizarDashboard } from './ui/dashboard.js';
 import { initCockpit, atualizarCockpit } from './ui/cockpit.js';
@@ -639,9 +640,11 @@ function showFatalError(error, retry = () => window.location.reload()) {
   if (fatal) fatal.classList.remove('hidden');
   const title = document.getElementById('fatalTitulo');
   const message = document.getElementById('fatalMensagem');
-  if (title) title.textContent = error?.status === 429 ? 'Aguarde antes de tentar' : 'Acesso indisponível';
+  const semInternet = error?.status !== 429 && navigator.onLine === false;
+  if (title) title.textContent = error?.status === 429 ? 'Aguarde antes de tentar' : semInternet ? 'Você está sem internet' : 'Acesso indisponível';
   if (message) message.textContent = error?.status === 429
     ? 'Muitas tentativas. Aguarde e tente novamente.'
+    : semInternet ? 'O app abre quando a conexão voltar. Se havia uma comanda salva neste aparelho, ela continua guardada.'
     : 'Não foi possível conectar ao servidor agora. Tente novamente em instantes.';
   document.getElementById('btnTentarNovamente').onclick = retry;
 }
@@ -749,6 +752,7 @@ async function init() {
     initAgenda();
     initLembretes();
     initCheckout();
+    initRetornoCliente();
     initContasOnda05();
     initComandas(() => showTab('checkout', { abrirLista: false }));
     initDashboard();
