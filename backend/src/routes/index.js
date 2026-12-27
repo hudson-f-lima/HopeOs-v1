@@ -7,7 +7,7 @@ const { buildDashboard, indicadoresOperacionais, pagamentosERepassesDoPainel } =
 const { buildFinanceReadModel } = require('../services/FinanceReadModel');
 const { previewCheckout } = require('../engines/FinanceEngine');
 const { resolveCheckoutInput } = require('../engines/CheckoutInputResolver');
-const { validateCheckoutPayload } = require('../validators/checkout.validator');
+const { validateCheckoutPayload, exigirChaveDoFechamento } = require('../validators/checkout.validator');
 const { DEPOSIT_PAYMENT_CODE } = require('../flow/BookingDepositService');
 const { ehFormaCarteira, partesDaCarteira } = require('../engines/formasInternas');
 const { prepararEstornoCarteira, lancarEstornoCarteira, resumoDoEstorno } = require('../flow/EstornoCarteira');
@@ -119,8 +119,14 @@ async function coberturaDaComanda(req, repo, payload, resolved, vinculo, agora) 
   return aplicarAssinaturas({ repo, auth: req.auth, actorId: autoriaDe(req.auth).actorId || null, payload, resolved, dia, horario });
 }
 
-async function buildServerResolvedCheckout(repo, payload) {
-  const context = await repo.loadCheckoutContext();
+// Com agendamento, o cliente já foi conferido contra a agenda da empresa.
+async function buildServerResolvedCheckout(repo, payload, vinculo) {
+  const informado = vinculo ? null : clienteDoCheckout(payload);
+  const clienteId = informado ? validateUUID(informado, 'clienteId') : null;
+  const [context, cliente] = await Promise.all([
+    repo.loadCheckoutContext(), clienteId ? repo.getByIdScoped('clientes', clienteId) : null
+  ]);
+  if (clienteId && !cliente) throw createAppError('CLIENT_NOT_FOUND', 'Cliente não encontrado.', 404);
   return resolveCheckoutInput({ payload, ...context });
 }
 
@@ -1201,7 +1207,7 @@ router.get('/catalog', authorize('clientes:ver'), authorize('cadastros:ver'), as
 // acontece antes desta validação, sem abrir outro lançamento financeiro.
 const STATUS_JA_PAGOS = ['concluido', 'fechado'];
 function clienteDoCheckout(pedido) {
-  return pedido.clienteId ?? pedido.cliente_id ?? null;
+  return pedido.clienteId || pedido.cliente_id || null; // mesma leitura do repositório: o conferido é o gravado
 }
 const MAX_AGENDAMENTOS_POR_COMANDA = 20;
 function extrairIdsVinculoBody(body) {
@@ -1331,7 +1337,7 @@ router.post('/checkout/preview', authorize('comanda:fechar'), async (req, res, n
     const payload = validateCheckoutPayload(req.body);
     const carteira = await carteiraDoCheckout(req, payload);
     const agora = agoraNoFuso(env.APP_TIMEZONE, clock.agora());
-    const resolved = await buildServerResolvedCheckout(repo, payload);
+    const resolved = await buildServerResolvedCheckout(repo, payload, vinculo);
     const cobertura = await coberturaDaComanda(req, repo, payload, resolved, vinculo, agora);
     const sinal = incluirSinalNoCheckout(req, vinculo, resolved, cobertura);
     const formasDoComparativo = resolved.formasPagamento;
@@ -1456,6 +1462,7 @@ router.post('/checkout/close', authorize('comanda:fechar'), async (req, res, nex
     autoria = autoriaDe(req.auth);
     repo = new SupabaseRepository(req.auth.empresa_id);
     pedido = validateCheckoutPayload(req.body);
+    exigirChaveDoFechamento(pedido);
     if (await confirmarFechamentoAnterior()) return;
     verificouAusencia = true;
     recusarAppAntigo(pedido);
@@ -1484,7 +1491,7 @@ router.post('/checkout/close', authorize('comanda:fechar'), async (req, res, nex
     const agora = agoraNoFuso(env.APP_TIMEZONE, clock.agora());
     const hora = `${String(Math.floor(agora.minuto / 60)).padStart(2, '0')}:${String(agora.minuto % 60).padStart(2, '0')}`;
     payload.data = agora.data; payload.hora = hora;
-    const resolved = await buildServerResolvedCheckout(repo, payload);
+    const resolved = await buildServerResolvedCheckout(repo, payload, vinculo);
     const cobertura = await coberturaDaComanda(req, repo, payload, resolved, vinculo, agora);
     const sinal = incluirSinalNoCheckout(req, vinculo, resolved, cobertura);
     incluirCarteiraNoCheckout(resolved, carteira);

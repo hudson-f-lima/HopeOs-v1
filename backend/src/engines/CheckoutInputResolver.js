@@ -113,6 +113,11 @@ function resolveCheckoutInput({ payload, servicos, profissionais, profissionalSe
       forms: invalidPayments.map(p => p.formaCode || p.formaId || p.code || p.id)
     });
   }
+  const inativas = new Set((formasPagamento || []).filter(f => f.ativo === false).map(f => f.code || f.id || f.formaCode));
+  const formaInativa = (payload.payments || []).map(p => p.formaCode || p.formaId || p.code || p.id).find(code => inativas.has(code));
+  if (formaInativa) {
+    throw createAppError('PAYMENT_METHOD_INACTIVE', `Forma de pagamento inativa: ${formaInativa}`, 422, { formaCode: formaInativa });
+  }
 
   // Desconto e gorjeta são valores informados pelo operador: precisam ser
   // inteiros >= 0, e o desconto não pode passar do total dos itens. Antes a
