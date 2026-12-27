@@ -56,8 +56,8 @@ async function seedFixture() {
       [profissional.id, empresa.id, profissional.nome]);
     await client.query('insert into public.servicos(id,empresa_id,nome,valor_centavos) values($1,$2,$3,1000)',
       [servico.id, empresa.id, servico.nome]);
-    await client.query(`insert into public.comandos(id,empresa_id,cliente_id,data,status,total_recebido_centavos)
-      values($1,$2,$3,$4,'fechado',1000)`, [order.id, empresa.id, cliente.id, order.data]);
+    await client.query(`insert into public.comandos(id,empresa_id,cliente_id,data,status,total_recebido_centavos,gorjeta_bruta_centavos)
+      values($1,$2,$3,$4,'fechado',1000,50)`, [order.id, empresa.id, cliente.id, order.data]);
     await client.query(`insert into public.comando_itens
       (id,empresa_id,comando_id,tipo,servico_id,profissional_id,descricao,
        valor_bruto_centavos,valor_liquido_centavos,comissao_centavos,receita_empresa_centavos)
@@ -157,7 +157,7 @@ test('boot real por DATABASE_URL atende as quatro rotas financeiras e persiste s
   assert.equal(simulation.redeemable_cents, '100');
   assert.equal(simulation.remaining_wallet_cents, '400');
   const checkoutBody = { comandoId: fixture.order.id, clienteId: fixture.cliente.id,
-    resgateCarteiraCentavos: 100, valorRecebidoCentavos: 900, cashbackOffPeak: false,
+    resgateCarteiraCentavos: 0, valorRecebidoCentavos: 1000, cashbackOffPeak: false,
     gorjetas: [{ profissionalId: fixture.profissional.id, valorCentavos: 50 }],
     idempotencyKey: 'pg-http/' + fixture.order.id };
   const checkout = await request('/contas/checkout/ecossistema', checkoutBody);
@@ -173,9 +173,16 @@ test('boot real por DATABASE_URL atende as quatro rotas financeiras e persiste s
   const after = await runtimeStore.transaction(tx => tx.ledger.rows(fixture.scope,
     'client_wallet_ledger', { cliente_id: fixture.cliente.id }));
   assert.equal(after.length, before.length);
-  const persisted = await fixturePool.query(`select amount_cents::text from public.client_wallet_ledger
-    where empresa_id=$1 and order_id=$2 and tx_type='debit'`, [fixture.empresa.id, fixture.order.id]);
-  assert.deepEqual(persisted.rows, [{ amount_cents: '-100' }]);
+  // D-146: depois da comanda gravada a carteira não muda; nada é lançado no banco.
+  for (const carteira of [{ resgateCarteiraCentavos: 100, valorRecebidoCentavos: 900 }, { valorRecebidoCentavos: 5000 }]) {
+    const recusa = await fetch(base + '/contas/checkout/ecossistema', { method: 'POST',
+      headers: { authorization: 'Bearer fixture.admin.token', 'content-type': 'application/json' },
+      body: JSON.stringify({ ...checkoutBody, resgateCarteiraCentavos: 0, ...carteira, idempotencyKey: randomUUID() }) });
+    assert.deepEqual([recusa.status, (await recusa.json()).error.code], [409, 'CARTEIRA_NO_FECHAMENTO']);
+  }
+  const persisted = await fixturePool.query(`select count(*)::int as n from public.client_wallet_ledger
+    where empresa_id=$1 and order_id=$2`, [fixture.empresa.id, fixture.order.id]);
+  assert.equal(persisted.rows[0].n, 0);
 });
 
 async function exerciseAccount(services, fixture, received) {

@@ -1,5 +1,13 @@
 # Changelog
 
+## Crédito, fiado e troco no próprio fechamento (D-146)
+
+- A comanda fecha num pedido só, com o dinheiro que entrou separado do crédito usado, do fiado e do troco guardado. Se o saldo ou o limite não dá, nada é gravado.
+- Caixa, Comandas e relatórios mostram o vendido e o recebido. Fiado entra no caixa quando é pago.
+- O estorno devolve cada parte para onde ela veio: dinheiro, crédito ou dívida.
+- Nova permissão "Lançar fiado, crédito e troco", que começa só com a gestão.
+- Sem migration.
+
 ## Fundação reproduzível e apps modulares (D-112)
 
 - As fontes da PWA do salão e do app Cliente passam para `apps/business/` e `apps/client/`. Os módulos públicos compartilhados ficam em `packages/shared/`.

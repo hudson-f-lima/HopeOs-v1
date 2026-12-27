@@ -3,7 +3,10 @@
 // totais em centavos inteiros. Fonte: o que o RPC checkout_close gravou
 // (migrations 002/003/007) — comandos, comando_pagamentos e caixa_movimentos.
 // Nada é estimado: campo sem dado gravado é omitido.
+// Vendido × recebido (D-146): vendidoCentavos é o total das comandas; totalBrutoCentavos, porForma, estornos e
+// saldo só têm dinheiro que entrou ou saiu. Crédito usado e fiado aparecem à parte, em `carteira`.
 const { roundCents, sumCents } = require('./money');
+const { ehFormaCarteira, recebidos, partesDaCarteira } = require('./formasInternas');
 
 const FORMA_DINHEIRO = 'dinheiro';
 const TIPO_ENTRADA = 'entrada_pagamento';
@@ -30,7 +33,7 @@ function buildFechamentoCaixa({ data, comandos = [], pagamentos = [], movimentos
     g.taxaCentavos += roundCents(p.taxa_total_centavos);
     grupos.set(p.forma_code, g);
   }
-  const porForma = [...grupos.values()]
+  const porForma = [...grupos.values()].filter(g => !ehFormaCarteira(g.formaCode))
     .sort((a, b) => b.valorCentavos - a.valorCentavos || String(a.formaCode).localeCompare(String(b.formaCode)))
     .map(g => {
       const forma = formas.get(g.formaCode);
@@ -55,10 +58,14 @@ function buildFechamentoCaixa({ data, comandos = [], pagamentos = [], movimentos
     .map(code => ({ formaCode: code, pagamentosCentavos: (grupos.get(code) || {}).valorCentavos || 0, caixaMovimentosCentavos: ledgerPorForma.get(code) || 0 }))
     .filter(d => d.pagamentosCentavos !== d.caixaMovimentosCentavos);
 
-  const totalBrutoCentavos = sumCents(pagsDoDia, 'valor_centavos');
+  const vendidoCentavos = sumCents(pagsDoDia, 'valor_centavos');
+  const totalBrutoCentavos = sumCents(recebidos(pagsDoDia), 'valor_centavos');
   const taxaTotalCentavos = sumCents(pagsDoDia, 'taxa_total_centavos');
   // Estornos lançados neste dia (de comandas deste dia ou de dias anteriores).
-  const saidas = movimentos.filter(m => String(m.data) === data && m.tipo === TIPO_ESTORNO);
+  const estornosDoDia = movimentos.filter(m => String(m.data) === data && m.tipo === TIPO_ESTORNO);
+  const saidas = recebidos(estornosDoDia);
+  const usadoDaCarteira = partesDaCarteira(pagsDoDia);
+  const devolvidoNaCarteira = partesDaCarteira(estornosDoDia);
   const estornoPorForma = new Map();
   for (const m of saidas) estornoPorForma.set(m.forma_code, (estornoPorForma.get(m.forma_code) || 0) + roundCents(m.valor_centavos));
   const estornosValor = sumCents(saidas, 'valor_centavos');
@@ -73,6 +80,12 @@ function buildFechamentoCaixa({ data, comandos = [], pagamentos = [], movimentos
   return {
     data,
     quantidadeComandas: doDia.length,
+    vendidoCentavos,
+    carteira: {
+      creditoUsadoCentavos: usadoDaCarteira.creditoUsadoCentavos,
+      fiadoCentavos: usadoDaCarteira.fiadoCentavos,
+      estornadoCentavos: devolvidoNaCarteira.totalCentavos
+    },
     totalBrutoCentavos,
     taxaTotalCentavos,
     liquidoEsperadoCentavos: totalBrutoCentavos - taxaTotalCentavos,
@@ -180,6 +193,10 @@ function resumoCaixaPeriodo({ inicio, fim, comandos = [], pagamentos = [], movim
     return {
       data,
       quantidadeComandas: base.quantidadeComandas,
+      vendidoCentavos: base.vendidoCentavos,
+      creditoUsadoCentavos: base.carteira.creditoUsadoCentavos,
+      fiadoCentavos: base.carteira.fiadoCentavos,
+      estornadoCarteiraCentavos: base.carteira.estornadoCentavos,
       totalBrutoCentavos: base.totalBrutoCentavos,
       liquidoEsperadoCentavos: base.liquidoEsperadoCentavos,
       estornosCentavos: base.estornos.valorCentavos,
@@ -206,6 +223,10 @@ function resumoCaixaPeriodo({ inicio, fim, comandos = [], pagamentos = [], movim
     inicio, fim,
     totais: {
       quantidadeComandas: soma('quantidadeComandas'),
+      vendidoCentavos: soma('vendidoCentavos'),
+      creditoUsadoCentavos: soma('creditoUsadoCentavos'),
+      fiadoCentavos: soma('fiadoCentavos'),
+      estornadoCarteiraCentavos: soma('estornadoCarteiraCentavos'),
       totalBrutoCentavos: soma('totalBrutoCentavos'),
       taxaTotalCentavos: soma('taxaTotalCentavos'),
       liquidoEsperadoCentavos: soma('liquidoEsperadoCentavos'),

@@ -131,13 +131,13 @@ router.post('/comissoes/pagamentos/:id/estorno', authorize('comissoes:pagar'), a
 // Recebimentos de carteira (D-131) do caixa, pelo FlowStore em leitura pura. Unidade em uso, se houver
 // (decisão 4 da D-131); sem unidade em uso, as da empresa, como o resto do caixa. Sem fluxo financeiro
 // configurado não há como gravar recebimento, então a lista é vazia.
-async function recebimentosCarteiraDoPeriodo(req, inicio, fim) {
+async function recebimentosCarteiraDoPeriodo(req, inicio, fim, { daEmpresa = false } = {}) {
   const svc = req.app && req.app.locals && req.app.locals.onda05;
   if (!svc || !svc.store) return [];
   const empresaId = req.auth && req.auth.empresa_id;
   const permitidas = Array.isArray(req.auth && req.auth.unit_ids) ? req.auth.unit_ids : [];
   const unidadeEmUso = (req.auth && req.auth.unit_id) || (permitidas.length === 1 ? permitidas[0] : null);
-  const filtro = { empresa_id: empresaId, unidade_id: unidadeEmUso && permitidas.includes(unidadeEmUso) ? unidadeEmUso : null };
+  const filtro = { empresa_id: empresaId, unidade_id: !daEmpresa && unidadeEmUso && permitidas.includes(unidadeEmUso) ? unidadeEmUso : null };
   const run = tx => onda05Repo.listCashReceiptsReadOnly(tx, filtro, { inicio, fim });
   return typeof svc.store.readOnly === 'function' ? svc.store.readOnly(run) : svc.store.transaction(run);
 }
@@ -400,29 +400,30 @@ router.post('/contas/checkout/ecossistema', authorize('comanda:fechar'), async (
       const effectiveClientId = order.cliente_id || clienteId || null;
       const orderTotal = BigInt(order.total_recebido_centavos ?? 0);
 
-      let resgateRes = null;
-      if (resgate > 0) {
-        if (!effectiveClientId) throw createAppError('CLIENT_REQUIRED', 'Informe o cliente para resgatar carteira.', 422);
-        if (BigInt(resgate) > orderTotal) {
-          throw createAppError('REDEEM_EXCEEDS_ORDER_TOTAL', 'Resgate excede o valor da comanda.', 422);
-        }
-        resgateRes = await onda05.clientAccount.redeemFifo(scope, {
-          cliente_id: effectiveClientId,
-          amount_cents: resgate,
-          order_id: comandoId,
-          idempotency_key: `eco-redeem:${key}`
-        }, { tx });
+      // D-146: crédito, fiado e troco só saem dentro do fechamento, na mesma transação da comanda. Aqui ela já
+      // está gravada com o valor total.
+      if (resgate > 0 || (recebido !== null && BigInt(recebido) !== orderTotal)) {
+        throw createAppError('CARTEIRA_NO_FECHAMENTO', 'A comanda já foi fechada com o valor total. Crédito, fiado e troco agora são lançados junto com o fechamento: atualize o app e, se precisar corrigir, estorne e refaça a comanda.', 409);
       }
 
       let tipsRes = null;
-      // Hotfix H: o fechamento já espelhou a gorjeta da RPC (chave close-tip:). A gorjeta enviada
-      // pelo navegador não reparte de novo; replays de comandas antigas seguem como antes.
+      // Hotfix H: o fechamento já lançou a gorjeta paga (chave close-tip:). A mesma divisão é só repetição;
+      // outra divisão é recusada em vez de ignorada (D-146).
       const tipsDoFechamento = gorjetas.length > 0
         ? (await onda05Repo.listOrderTips(tx, scope, { order_id: comandoId })).filter(t => String(t.idempotency_key).startsWith('close-tip:'))
         : [];
       if (tipsDoFechamento.length) {
+        const porProfissional = (lista, id, valor) => JSON.stringify(Object.entries(lista.reduce((o, g) => ({ ...o, [g[id]]: (o[g[id]] || 0) + Number(g[valor]) }), {})).sort());
+        if (porProfissional(gorjetas, 'profissionalId', 'valorCentavos') !== porProfissional(tipsDoFechamento, 'professional_id', 'amount_cents')) {
+          throw createAppError('GORJETA_JA_DIVIDIDA', 'A gorjeta desta comanda já foi lançada no fechamento, com outra divisão. Nada mudou.', 409);
+        }
         tipsRes = { order_id: comandoId, tips: tipsDoFechamento, salon_revenue_cents: '0', tax_classification: 'tip_exempt', jaLancadas: true };
       } else if (gorjetas.length > 0) {
+        // D-146: a gorjeta lançada é a que entrou no pagamento da comanda.
+        const pedida = gorjetas.reduce((soma, g) => soma + BigInt(g.valorCentavos), 0n);
+        if (pedida > BigInt(order.gorjeta_bruta_centavos ?? 0)) {
+          throw createAppError('GORJETA_NAO_PAGA', 'Esta gorjeta não entrou no pagamento da comanda, por isso não foi lançada para o profissional.', 409);
+        }
         tipsRes = await onda05.professionalAccount.recordOrderTips(scope, {
           order_id: comandoId,
           tips: gorjetas.map((g, i) => ({
@@ -430,20 +431,6 @@ router.post('/contas/checkout/ecossistema', authorize('comanda:fechar'), async (
             amount_cents: g.valorCentavos,
             idempotency_key: `eco-tip:${key}:${i}:${g.profissionalId}`
           }))
-        }, { tx });
-      }
-
-      let deltaRes = null;
-      if (effectiveClientId && (recebido !== null || resgate > 0)) {
-        const defaultReceived = orderTotal > BigInt(resgate) ? orderTotal - BigInt(resgate) : 0n;
-        const receivedCents = recebido !== null ? BigInt(recebido) : defaultReceived;
-        deltaRes = await onda05.clientAccount.applyCheckoutBalanceDelta(scope, {
-          cliente_id: effectiveClientId,
-          order_id: comandoId,
-          order_total_cents: orderTotal.toString(),
-          received_amount_cents: receivedCents.toString(),
-          wallet_redeemed_cents: String(resgate),
-          idempotency_key: `eco-delta:${key}`
         }, { tx });
       }
 
@@ -471,9 +458,7 @@ router.post('/contas/checkout/ecossistema', authorize('comanda:fechar'), async (
         comandoId,
         unidadeId: scope.unidade_id,
         orderTotalCents: orderTotal.toString(),
-        resgate: resgateRes,
         gorjetas: tipsRes,
-        delta: deltaRes,
         cashback: cashbackRes,
         comissoesCredited
       };

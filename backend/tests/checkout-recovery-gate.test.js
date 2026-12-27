@@ -704,7 +704,9 @@ test('pendência de versão anterior sem revisão ainda pode ser retomada pela c
   await fixture.mod.simular();
   await fixture.document.getElementById('btnRetomarFechamento').click();
   assert.equal(await registro.ler(sessao), null);
-  assert.deepEqual(fixture.chamadas.map(c => c.rota), ['/checkout/close']);
+  // Retomar conclui também o cashback, que não mexe em dinheiro e usa a chave da própria comanda.
+  assert.deepEqual(fixture.chamadas.map(c => c.rota), ['/checkout/close', '/contas/checkout/ecossistema']);
+  assert.deepEqual(fixture.chamadas[1].opcoes.body, { comandoId: 'fechada-01', clienteId: 'cliente-1', cashbackOffPeak: true, idempotencyKey: 'eco:tentativa-01' });
 });
 
 test('agrupa automaticamente todos os agendamentos abertos do mesmo cliente no dia e permite desmarcar antes de fechar', async () => {
@@ -1261,8 +1263,9 @@ test('plano recusado, quantidade, produto no campo, item da agenda e recebimento
     [['servico', true, undefined, 'prof-1'], ['produto', undefined, 3, 'prof-2']]);
   assert.equal(depois.state.fuzzyProduto.getValue(), 'prod-1');
   assert.equal(depois.document.getElementById('coProdutoQtd').value, '2');
-  assert.deepEqual(restaurados.at(-1), { gorjetas: extras.gorjetas, valorRecebidoCentavos: 5000 });
-  assert.equal(texto(depois, 'coRascunhoAviso'), '');
+  assert.deepEqual(restaurados.at(-1), { valorRecebidoCentavos: 5000 });
+  // Rascunho de versão anterior com gorjeta por profissional: o valor não volta e a tela pede de novo.
+  assert.match(texto(depois, 'coRascunhoAviso'), /^Comanda recuperada, mas confira: informe a gorjeta de novo/);
   depois.state.fuzzyServico.setValue('serv-1');
   depois.mod.renderComandaItens();
   assert.equal(visivel(depois, 'btnSubstituirServico'), true, 'o item da agenda segue sendo o alvo da troca');
@@ -1275,12 +1278,110 @@ test('plano recusado, quantidade, produto no campo, item da agenda e recebimento
   depois.mod.incrementTip();
   await assentar();
   const mudou = await abrirApp(storage, { ...eco, catalogo: c => { c.formas_pagamento[1].ativo = false; c.produtos[0].preco_venda_centavos = 700; } });
-  assert.deepEqual(restaurados.at(-1), { gorjetas: [], valorRecebidoCentavos: null });
-  assert.match(texto(mudou, 'coRascunhoAviso'), /forma da divisão.*gorjeta por profissional.*uso da carteira.*total de tabela mudou de 3500 para 4500/);
+  assert.deepEqual(restaurados.at(-1), { valorRecebidoCentavos: null });
+  assert.match(texto(mudou, 'coRascunhoAviso'), /forma da divisão.*gorjeta de novo.*uso da carteira.*total de tabela mudou de 3500 para 4500/);
   assert.equal(mudou.state.splits[0].method, '');
 });
 
 test('nenhum texto do app diz que a comanda foi salva no servidor', () => {
   const html = readFileSync(resolve(raiz, 'index.html'), 'utf8');
   assert.doesNotMatch(checkoutSource + html, /salv[oa] no servidor|sincronizad[oa] com o servidor/i);
+});
+
+// D-146: crédito, fiado e troco no pedido de fechamento. A divisão é a do módulo real da carteira.
+const carteiraSource = readFileSync(resolve(raiz, 'js/ui/contasOnda05.js'), 'utf8').replace(/^import [\s\S]*?;\n/gm, '').replace(/^export /gm, '');
+async function abrirComCarteira({ credito = 0, limite = 0, permissao = true, storage = armazenamentoEmMemoria(), enviar, preview } = {}) {
+  const nomes = ['carteiraDigitada', 'dividirComCarteira', 'carteiraDoFechamento', 'atualizarCarteiraCliente', 'atualizarPreviewDelta', 'resetarEcossistemaCheckout', 'exibirResultadoEcossistema'];
+  const previews = [];
+  const extras = {
+    sessionPode: codigo => codigo === 'comanda:carteira' && permissao,
+    ...Object.fromEntries(nomes.map(n => ['_' + n, (...a) => (conta ? conta[n](...a) : n === 'dividirComCarteira' ? { dinheiroCentavos: a[0], trocoCentavos: 0 } : undefined)]))
+  };
+  let conta;
+  const pedidos = [];
+  const fixture = await montarCheckout(sessao, storage.transacao, body => { pedidos.push(body); return (enviar || (() => ({ saved: { comandoId: 'fechada-01' } })))(body); }, {
+    extras, preview: body => { previews.push(body); return (preview || (b => ({ revisaoFinanceira: 'r1', totals: { totalRecebidoCentavos:
+      b.payments.reduce((t, x) => t + x.valorCentavos, 0) + (b.carteira?.resgateCentavos || 0) + (b.carteira?.fiadoCentavos || 0) } })))(body); }
+  });
+  const { document, state, stateBus } = fixture;
+  const campo = document.getElementById('coValorRecebido');
+  const deps = { document, state, stateBus, sessionPode: extras.sessionPode, onAuthContextChanged() {}, navigator: { onLine: true }, window: { addEventListener() {} },
+    api: async rota => (rota.endsWith('/simular-resgate') ? {} : { total_available_cents: String(credito), remaining_credit_limit_cents: String(limite), entries: [] }),
+    readCents: e => (e.centavos === undefined ? null : e.centavos), setMasked: (e, v) => { e.centavos = v; }, resetMasked: e => { e.centavos = undefined; }, maskAttrs: () => '',
+    escapeHtml: String, centsToBRL: String, genIdempotencyKey: () => 'k', showBanner() {}, todayStr: () => '2026-12-27', addDays: d => d };
+  conta = new Function(...Object.keys(deps), `'use strict';\n${carteiraSource}\nreturn { ${nomes.join()}, initContasOnda05 };`)(...Object.values(deps));
+  conta.initContasOnda05();
+  state.fuzzyCliente.setValue('cliente-1');
+  await conta.atualizarCarteiraCliente('cliente-1');
+  fixture.mod.renderComandaItens();
+  const digitar = (id, centavos) => { const e = document.getElementById(id); e.centavos = centavos; e.input(); };
+  return Object.assign(fixture, { pedidos, previews, campo, usar: v => digitar('coCarteiraUsar', v), receber: v => digitar('coValorRecebido', v),
+    fecharTudo: async () => { await fixture.mod.simular(); await fixture.mod.fechar(); return pedidos.at(-1); } });
+}
+const dinheiroECarteira = p => [p.payments, p.carteira];
+const parte = (resgateCentavos, fiadoCentavos, trocoCentavos, trocoFormaCode = null) => ({ resgateCentavos, fiadoCentavos, trocoCentavos, trocoFormaCode });
+
+test('crédito, fiado e troco vão no próprio fechamento; payments leva só o dinheiro que entrou', async () => {
+  const pix = v => [{ formaCode: 'pix', valorCentavos: v }];
+  for (const [nome, preparar, esperado] of [
+    ['sem carteira', () => {}, [pix(1000), null]],
+    ['fiado parcial', t => t.receber(400), [pix(400), parte(0, 600, 0)]],
+    ['fiado inteiro', t => t.receber(0), [[], parte(0, 1000, 0)]],
+    ['crédito parcial', t => t.usar(300), [pix(700), parte(300, 0, 0)]],
+    ['crédito inteiro, sem escolher forma', t => { t.usar(1000); t.state.fuzzyForma.setValue(null); }, [[], parte(1000, 0, 0)]],
+    ['troco', t => t.receber(1500), [pix(1000), parte(0, 0, 500, 'pix')]],
+    ['crédito e troco', t => { t.usar(300); t.receber(1000); }, [pix(700), parte(300, 0, 300, 'pix')]],
+    ['dividido', t => { t.usar(200); t.receber(900); t.state.splitEnabled = true; t.state.splits = [{ method: 'dinheiro', amount: '3,00' }, { method: 'pix', amount: '' }]; },
+      [[{ formaCode: 'dinheiro', valorCentavos: 300 }, { formaCode: 'pix', valorCentavos: 500 }], parte(200, 0, 100, 'dinheiro')]]
+  ]) {
+    const tela = await abrirComCarteira({ credito: 1000, limite: 5000 });
+    preparar(tela);
+    assert.deepEqual(dinheiroECarteira(await tela.fecharTudo()), esperado, nome + ' ' + JSON.stringify(tela.avisos));
+    const eco = tela.chamadas.filter(c => c.rota === '/contas/checkout/ecossistema');
+    assert.deepEqual(eco.map(c => Object.keys(c.opcoes.body)), [['comandoId', 'clienteId', 'cashbackOffPeak', 'idempotencyKey']], nome + ': a segunda chamada é só cashback');
+  }
+});
+
+test('mudar o crédito ou o valor recebido depois de simular exige simular de novo', async () => {
+  const tela = await abrirComCarteira({ credito: 1000, limite: 5000 });
+  await tela.mod.simular();
+  assert.equal(tela.document.getElementById('btnFechar').disabled, false);
+  tela.receber(400);
+  assert.equal(tela.document.getElementById('btnFechar').disabled, true);
+  await tela.mod.fechar();
+  assert.equal(tela.pedidos.length, 0);
+  assert.deepEqual(dinheiroECarteira(await tela.fecharTudo())[1], parte(0, 600, 0));
+});
+
+test('sem a permissão ou acima do limite nada de carteira é enviado', async () => {
+  const semPermissao = await abrirComCarteira({ credito: 1000, limite: 5000, permissao: false });
+  semPermissao.campo.centavos = 0;
+  assert.deepEqual(dinheiroECarteira(await semPermissao.fecharTudo()), [[{ formaCode: 'pix', valorCentavos: 1000 }], null]);
+  assert.equal(semPermissao.document.getElementById('coDeltaDetails').classList.contains('hidden'), true);
+  const semLimite = await abrirComCarteira({ limite: 500 });
+  semLimite.receber(400);
+  await semLimite.mod.simular();
+  assert.equal(semLimite.previews.length, 0);
+  assert.match(semLimite.avisos.at(-1)[0], /excede o limite/);
+});
+
+test('total corrigido pelo servidor refaz a divisão; resposta perdida retoma o mesmo pedido, com a carteira', async () => {
+  const storage = armazenamentoEmMemoria();
+  let recusou = false;
+  const tela = await abrirComCarteira({ limite: 5000, storage, preview: b => {
+    const soma = b.payments.reduce((t, x) => t + x.valorCentavos, 0) + (b.carteira?.fiadoCentavos || 0);
+    if (soma === 1200) return { revisaoFinanceira: 'r2', totals: { totalRecebidoCentavos: 1200 } };
+    recusou = true;
+    throw Object.assign(new Error('total'), { code: 'PAYMENT_TOTAL_MISMATCH', details: { expectedTotal: 1200 } });
+  }, enviar: () => { throw new Error('sem resposta'); } });
+  tela.receber(400);
+  const enviado = await tela.fecharTudo();
+  assert.equal(recusou, true);
+  assert.deepEqual(dinheiroECarteira(enviado), [[{ formaCode: 'pix', valorCentavos: 400 }], parte(0, 800, 0)]);
+  assert.match(tela.document.getElementById('checkoutPendenteTotal').textContent, /1200 \| Fiado · 800/);
+  const reaberta = await abrirComCarteira({ limite: 5000, storage });
+  await reaberta.mod.simular();
+  await reaberta.document.getElementById('btnRetomarFechamento').click();
+  assert.deepEqual(reaberta.pedidos, [enviado]);
+  assert.equal(storage.valores.size, 0);
 });

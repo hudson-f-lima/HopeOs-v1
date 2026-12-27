@@ -96,8 +96,10 @@ async function getClientForUpdate(tx, empresaId, clienteId) {
   if (tx.state) {
     return (tx.state.clientes || []).find(c => c.id === clienteId && sameCompany(c, empresaId)) || null;
   }
+  // NO KEY UPDATE: só saldos mudam. O FOR UPDATE brigava com a trava de chave estrangeira que a RPC do
+  // fechamento já segura no cliente, e duas comandas simultâneas do mesmo cliente travavam uma à outra.
   const { rows } = await tx.client.query(
-    'select * from public.clientes where empresa_id=$1 and id=$2 for update',
+    'select * from public.clientes where empresa_id=$1 and id=$2 for no key update',
     [empresaId, clienteId]
   );
   return rows[0] || null;
@@ -194,6 +196,26 @@ async function getOrder(tx, empresaId, orderId, unidadeId = null) {
   if (!row) return null;
   if (unidadeId && row.unidade_id && row.unidade_id !== unidadeId) return null;
   return row;
+}
+
+// Carteira no estorno (D-146). Leituras pela empresa inteira: o fiado é um saldo só entre as unidades e a
+// comanda pode ter sido fechada em outra unidade. Cada lançamento novo usa a unidade da linha de origem.
+const LINHA_CARTEIRA = 'id, unidade_id, cliente_id, order_id, reference_ledger_id, tx_type, bucket_type, amount_cents::text as amount_cents, expires_at, idempotency_key, lot_sequence::text as lot_sequence';
+async function linhasDaCarteira(tx, empresaId, filtro, onde, valores) {
+  if (tx.state) return (tx.state.client_wallet_ledger || []).filter(l => l.empresa_id === empresaId && filtro(l)).map(l => ({ ...l }));
+  const { rows } = await tx.client.query(`select ${LINHA_CARTEIRA} from public.client_wallet_ledger where empresa_id=$1 and ${onde} order by lot_sequence`, [empresaId, ...valores]);
+  return rows;
+}
+const listWalletEntriesByOrder = (tx, empresaId, orderId) => linhasDaCarteira(tx, empresaId, l => l.order_id === orderId, 'order_id=$2', [orderId]);
+const listWalletEntriesByLots = (tx, empresaId, lotes) => linhasDaCarteira(tx, empresaId, l => lotes.includes(l.reference_ledger_id), 'reference_ledger_id = any($2::uuid[])', [lotes]);
+const listDebtEntriesByClient = (tx, empresaId, clienteId) => linhasDaCarteira(tx, empresaId,
+  l => l.cliente_id === clienteId && (l.bucket_type === 'debt_ledger' || l.tx_type === 'estorno_fiado_pago'),
+  "cliente_id=$2 and (bucket_type='debt_ledger' or tx_type='estorno_fiado_pago')", [clienteId]);
+
+// A mesma trava da RPC comanda_estornar (009): a conta das partes e o estorno enxergam o mesmo saldo.
+async function lockEstorno(tx, empresaId, comandoId) {
+  if (tx.state) return;
+  await tx.client.query("select pg_advisory_xact_lock(hashtextextended('estorno:' || $1::text || ':' || $2::text, 0))", [empresaId, comandoId]);
 }
 
 async function listOrderItems(tx, empresaId, orderId) {
@@ -1003,6 +1025,10 @@ module.exports = {
   listOrderItems,
   listLegacyOrderTips,
   updateOrderOnda05Fields,
+  listWalletEntriesByOrder,
+  listWalletEntriesByLots,
+  listDebtEntriesByClient,
+  lockEstorno,
   insertOrderTip,
   listOrderTips,
   getOrCreateProfessionalAccountForUpdate,

@@ -15,8 +15,9 @@ import {
 import {
   atualizarCarteiraCliente as _atualizarCarteiraCliente,
   atualizarPreviewDelta as _atualizarPreviewDelta,
-  sincronizarGorjetasProfissionais as _sincronizarGorjetasProfissionais,
-  coletarDadosEcossistema as _coletarDadosEcossistema,
+  carteiraDigitada as _carteiraDigitada,
+  dividirComCarteira as _dividirComCarteira,
+  carteiraDoFechamento as _carteiraDoFechamento,
   exibirResultadoEcossistema as _exibirResultadoEcossistema,
   resetarEcossistemaCheckout as _resetarEcossistemaCheckout,
   isOfflineCheckoutBlocked as _isOfflineCheckoutBlocked,
@@ -27,8 +28,9 @@ import {
 
 const atualizarCarteiraCliente = (...a) => (typeof _atualizarCarteiraCliente === 'function' ? _atualizarCarteiraCliente(...a) : undefined);
 const atualizarPreviewDelta = (...a) => (typeof _atualizarPreviewDelta === 'function' ? _atualizarPreviewDelta(...a) : undefined);
-const sincronizarGorjetasProfissionais = (...a) => (typeof _sincronizarGorjetasProfissionais === 'function' ? _sincronizarGorjetasProfissionais(...a) : undefined);
-const coletarDadosEcossistema = (...a) => (typeof _coletarDadosEcossistema === 'function' ? _coletarDadosEcossistema(...a) : null);
+const carteiraDigitada = () => (typeof _carteiraDigitada === 'function' ? _carteiraDigitada() : null);
+const dividirComCarteira = total => (typeof _dividirComCarteira === 'function' ? _dividirComCarteira(total) : { dinheiroCentavos: total, trocoCentavos: 0 });
+const carteiraDoFechamento = (...a) => (typeof _carteiraDoFechamento === 'function' ? _carteiraDoFechamento(...a) : null);
 const exibirResultadoEcossistema = (...a) => (typeof _exibirResultadoEcossistema === 'function' ? _exibirResultadoEcossistema(...a) : undefined);
 const resetarEcossistemaCheckout = (...a) => (typeof _resetarEcossistemaCheckout === 'function' ? _resetarEcossistemaCheckout(...a) : undefined);
 const isOfflineCheckoutBlocked = () => (typeof _isOfflineCheckoutBlocked === 'function' ? _isOfflineCheckoutBlocked() : false);
@@ -142,7 +144,7 @@ function chaveDoTotal() {
 function chaveDoRascunho() {
   return JSON.stringify([
     chaveDoTotal(), state.fuzzyForma?.getValue(), Boolean(state.splitEnabled),
-    (state.splits || []).map(({ method, amount }) => [method, amount])
+    (state.splits || []).map(({ method, amount }) => [method, amount]), carteiraDigitada()
   ]);
 }
 
@@ -360,7 +362,10 @@ function renderBarraViva() {
   const total = totalParaDividir();
   const todosItens = [...state.comandaItens, ...camposPendentes];
   valorEl.textContent = centsToBRL(total);
-  if (resumoAtual()) {
+  const agora = emDinheiro(total) + dividirComCarteira(total).trocoCentavos;
+  if (total > 0 && agora !== total) {
+    metaEl.textContent = 'Receber agora ' + centsToBRL(agora);
+  } else if (resumoAtual()) {
     metaEl.textContent = 'Total confirmado';
   } else if (semCobranca(total, todosItens)) {
     metaEl.textContent = 'Coberto pelo plano';
@@ -383,7 +388,6 @@ function renderBarraViva() {
       : planoDosCampos ? `${planoDosCampos} — entra na comanda ao adicionar ou simular`
         : `+${camposPendentes.length} nos campos entra ao simular`;
   }
-  sincronizarGorjetasProfissionais();
   atualizarPreviewDelta(total);
 }
 
@@ -703,13 +707,27 @@ function sincronizarCobertura() {
   });
 }
 
+// Quanto entra agora para pagar a comanda: o total menos o crédito usado e o que ficou fiado (D-146).
+const emDinheiro = totalCentavos => dividirComCarteira(totalCentavos).dinheiroCentavos;
+
+// `payments` leva só dinheiro de verdade; crédito, fiado e troco vão em `carteira`, no mesmo pedido.
 function pagamentosDoRascunho(totalCentavos, itens) {
   // Tudo coberto pelo plano (total R$ 0): fecha sem forma de pagamento.
-  if (semCobranca(totalCentavos, itens)) return [];
-  if (state.splitEnabled) return buildSplitPayments(totalCentavos);
+  if (semCobranca(totalCentavos, itens)) return { payments: [], carteira: carteiraDoFechamento(totalCentavos, formaDoTroco()) };
+  const carteira = carteiraDoFechamento(totalCentavos, formaDoTroco());
+  const dinheiro = emDinheiro(totalCentavos);
+  if (carteira && !dinheiro) return { payments: [], carteira };
+  if (state.splitEnabled) return { payments: buildSplitPayments(dinheiro), carteira };
   const formaCode = state.fuzzyForma.getValue();
   if (!formaCode) throw new Error('Selecione uma forma de pagamento.');
-  return [{ formaCode, valorCentavos: totalCentavos }];
+  return { payments: [{ formaCode, valorCentavos: dinheiro }], carteira };
+}
+
+// O troco fica na forma em que entrou. Dividido: dinheiro, se houver, senão a última linha.
+function formaDoTroco() {
+  if (!state.splitEnabled) return state.fuzzyForma.getValue() || null;
+  const formas = state.splits.map(split => split.method).filter(Boolean);
+  return formas.includes('dinheiro') ? 'dinheiro' : formas.at(-1) || null;
 }
 
 function semCobranca(totalCentavos, itens) {
@@ -723,7 +741,7 @@ function buildPayload() {
     clienteId: state.fuzzyCliente.getValue() || null,
     idempotencyKey: genIdempotencyKey(),
     itens,
-    payments: pagamentosDoRascunho(totalParaDividir(), itens),
+    ...pagamentosDoRascunho(totalParaDividir(), itens),
     gorjetaCentavos: state.tip || 0,
     agendamentoId: state.agendamentoIdParaCheckout || undefined,
     ...(ids.length > 1 ? { agendamentoIds: ids } : {})
@@ -778,12 +796,16 @@ function renderIntencao(preview, payload) {
     const valor = preview.itens?.[i]?.valorLiquidoCentavos;
     return Number.isFinite(valor) ? rotuloDoItem(item) + ' · ' + centsToBRL(valor) : rotuloDoItem(item);
   }).join(' | ');
-  document.getElementById('pvFormas').textContent = payload.payments.length
-    ? payload.payments.map((p, i) => {
-      const label = preview.payments?.[i]?.label || state.catalog.formas_pagamento?.find(f => f.code === p.formaCode)?.label;
-      return (label || p.formaCode) + ' · ' + centsToBRL(p.valorCentavos);
-    }).join(' | ')
-    : 'Sem valor a pagar';
+  const formas = payload.payments.map((p, i) => {
+    const label = preview.payments?.[i]?.label || state.catalog.formas_pagamento?.find(f => f.code === p.formaCode)?.label;
+    return (label || p.formaCode) + ' · ' + centsToBRL(p.valorCentavos);
+  }).concat(partesDaCarteira(payload.carteira));
+  document.getElementById('pvFormas').textContent = formas.join(' | ') || 'Sem valor a pagar';
+}
+
+function partesDaCarteira(carteira) {
+  return [['Crédito do cliente', carteira?.resgateCentavos], ['Fiado', carteira?.fiadoCentavos], ['Troco guardado', carteira?.trocoCentavos]]
+    .filter(([, valor]) => valor > 0).map(([rotulo, valor]) => rotulo + ' · ' + centsToBRL(valor));
 }
 
 function mesmoContexto(sessao, identidade) {
@@ -809,7 +831,8 @@ function mostrarPendencia(payload) {
   document.getElementById('checkoutPendenteCliente').textContent = cliente?.nome || (payload.clienteId ? 'Cliente selecionado' : 'Sem cliente');
   document.getElementById('checkoutPendenteItens').textContent = payload.itens.map(rotuloDoItem).join(' | ');
   const total = payload.payments.reduce((soma, pagamento) => soma + pagamento.valorCentavos, 0);
-  document.getElementById('checkoutPendenteTotal').textContent = 'Total informado no fechamento: ' + centsToBRL(total);
+  document.getElementById('checkoutPendenteTotal').textContent = ['Total informado no fechamento: ' + centsToBRL(total + (payload.carteira?.resgateCentavos || 0) + (payload.carteira?.fiadoCentavos || 0)),
+    ...partesDaCarteira(payload.carteira)].join(' | ');
   document.getElementById('checkoutPendente').classList.remove('hidden');
 }
 
@@ -899,7 +922,7 @@ export async function simular() {
       // Só ajusta a parcela calculada. Preserva valores que o operador digitou.
       totalConfirmado = { base: chaveDoTotal(), centavos: esperado };
       if (state.splitEnabled) updateLastSplitRowDisplay();
-      payload.payments = pagamentosDoRascunho(esperado, itens);
+      Object.assign(payload, pagamentosDoRascunho(esperado, itens));
       preview = await api('/checkout/preview', { method: 'POST', body: payload });
     }
     if (!continua()) return;
@@ -924,6 +947,7 @@ export async function simular() {
       : null;
     payload.itens.forEach(Object.freeze);
     payload.payments.forEach(Object.freeze);
+    Object.freeze(payload.carteira);
     Object.freeze(payload.itens);
     Object.freeze(payload.payments);
     state.currentPayload = Object.freeze(payload);
@@ -997,20 +1021,6 @@ async function enviarFechamento(retomando) {
     if (!retomando) limparResumo();
     return;
   }
-  const candidatoTotal = (candidato.payments || []).reduce((acc, p) => acc + Number(p.valorCentavos || 0), 0);
-  const ecoSnap = retomando ? null : coletarDadosEcossistema(candidatoTotal || totalParaDividir());
-  if (ecoSnap && ecoSnap.creditLimitExceeded) {
-    showBanner('Saldo devedor excede o limite de crédito configurado para este cliente.', 'error');
-    return;
-  }
-  if (ecoSnap && (ecoSnap.resgateCarteiraCentavos > 0 || ecoSnap.valorRecebidoCentavos !== null) && !candidato.clienteId) {
-    showBanner('Selecione um cliente para usar carteira ou registrar crédito/fiado.', 'error');
-    return;
-  }
-  if (ecoSnap && ecoSnap.resgateCarteiraCentavos > candidatoTotal && candidatoTotal > 0) {
-    showBanner('Resgate de carteira excede o valor da comanda.', 'error');
-    return;
-  }
   const versaoAoEnviar = versaoDoRascunho();
   const pertenceAoRascunho = () => versaoAoEnviar === versaoDoRascunho() &&
     (!retomando || (comandaGuardada.envio?.chave === candidato.idempotencyKey && comandaGuardada.envio.versao === versaoAoEnviar));
@@ -1064,23 +1074,16 @@ async function enviarFechamento(retomando) {
 
     let ecoData = null;
     let ecoAlert = '';
-    if (ecoSnap && (ecoSnap.active || clienteId)) {
+    // Crédito, fiado e troco já foram no fechamento. Aqui só o cashback, com a chave da comanda: repetir não soma.
+    if (clienteId) {
       try {
         ecoData = await api('/contas/checkout/ecossistema', {
           method: 'POST',
-          body: {
-            comandoId: s.comandoId,
-            ...(clienteId ? { clienteId } : {}),
-            resgateCarteiraCentavos: ecoSnap.resgateCarteiraCentavos,
-            ...(ecoSnap.valorRecebidoCentavos !== null ? { valorRecebidoCentavos: ecoSnap.valorRecebidoCentavos } : {}),
-            ...(ecoSnap.gorjetas.length ? { gorjetas: ecoSnap.gorjetas } : {}),
-            cashbackOffPeak: true,
-            idempotencyKey: `eco:${payload.idempotencyKey}`
-          },
+          body: { comandoId: s.comandoId, clienteId, cashbackOffPeak: true, idempotencyKey: `eco:${payload.idempotencyKey}` },
           retryOnAuth: false
         });
       } catch (ecoErr) {
-        ecoAlert = ecoErr.message || 'Falha ao atualizar carteira/cashback.';
+        ecoAlert = ecoErr.message || 'Falha ao gerar o cashback.';
       }
     }
 
@@ -1096,6 +1099,7 @@ async function enviarFechamento(retomando) {
       mostrarResultado(s, pendente ? { comandoId: s.comandoId, payload, sessao, identidade } : null);
       exibirResultadoEcossistema(ecoData, {
         clienteId,
+        carteira: payload.carteira,
         servicoId: servicoItem?.servicoId,
         profissionalId: servicoItem?.profissionalId
       });
@@ -1105,7 +1109,7 @@ async function enviarFechamento(retomando) {
     } else if (!limpo) {
       showBanner('Comanda fechada. O navegador não removeu a pendência. Confira o caixa antes de seguir.', 'error');
     } else if (ecoAlert) {
-      showBanner('Comanda fechada, mas houve alerta no ajuste de conta/cashback: ' + ecoAlert, 'error');
+      showBanner('Comanda fechada, mas o cashback não foi gerado: ' + ecoAlert, 'error');
     } else {
       if (mudouDepois) showBanner('Comanda fechada como foi enviada. O que você mudou depois do envio não entrou.', 'error');
       else showBanner(trocouRascunho ? 'Comanda anterior fechada com sucesso.' : 'Comanda fechada com sucesso.', 'ok');
@@ -1434,14 +1438,12 @@ function restaurarRascunho({ id, rev, em, dados }) {
     id: 's' + (i + 1), method: (formas || []).some(f => f.code === method && f.ativo !== false) ? method : '', amount
   }));
   if (state.splits.some((x, i) => x.method !== dados.splits[i].method)) mudancas.push('uma forma da divisão não está mais disponível');
-  // Gorjeta separada só tem campo na tela com dois ou mais profissionais: sem campo, não volta escondida.
   const { valorRecebidoCentavos, gorjetas = [], tinhaResgate } = dados.extras || {};
-  const naComanda = new Set([...state.comandaItens.map(i => i.profissionalId), state.fuzzyProfissional.getValue()].filter(Boolean));
-  const visiveis = gorjetas.filter(([prof]) => naComanda.size > 1 && naComanda.has(prof));
-  if (visiveis.length < gorjetas.length) mudancas.push('confira a gorjeta por profissional');
+  // Rascunho de versão anterior: a gorjeta por profissional saiu da tela (D-146).
+  if (gorjetas.length) mudancas.push('informe a gorjeta de novo, no campo Gorjeta');
   // O saldo da carteira pode ter mudado, e o valor recebido dependia dele: os dois são pedidos de novo.
   if (tinhaResgate) mudancas.push('informe de novo o uso da carteira e o valor recebido');
-  restaurarExtrasDoRascunho({ gorjetas: visiveis, valorRecebidoCentavos: tinhaResgate ? null : valorRecebidoCentavos });
+  restaurarExtrasDoRascunho({ valorRecebidoCentavos: tinhaResgate ? null : valorRecebidoCentavos });
   if (totalDeTabela() !== dados.tabelaCentavos) {
     mudancas.push('o total de tabela mudou de ' + centsToBRL(dados.tabelaCentavos) + ' para ' + centsToBRL(totalDeTabela()));
   }
@@ -1763,7 +1765,7 @@ export function toggleSplitPayment() {
 }
 
 // Restante da última linha (não digitável) = total confirmado no preview - soma das outras linhas
-function lastSplitRemainderCentavos(total = totalParaDividir()) {
+function lastSplitRemainderCentavos(total = emDinheiro(totalParaDividir())) {
   const outrasCentavos = state.splits.slice(0, -1).reduce((sum, s) => sum + valorDaLinha(s.amount), 0);
   return total - outrasCentavos;
 }
@@ -1773,10 +1775,12 @@ function updateLastSplitRowDisplay() {
   const el = document.querySelector(`.split-row-amount[data-split-idx="${lastIdx}"]`);
   const dica = document.getElementById('splitDica');
   const total = totalParaDividir();
-  const semPagar = semCobranca(total, state.comandaItens);
-  const restante = lastSplitRemainderCentavos(total);
+  const coberta = semCobranca(total, state.comandaItens);
+  const semPagar = coberta || (total > 0 && !emDinheiro(total));
+  const restante = lastSplitRemainderCentavos();
   if (el) el.textContent = semPagar ? 'sem cobrança' : restante > 0 ? centsToBRL(restante) : 'sem restante';
-  if (dica) dica.textContent = semPagar ? 'Esta comanda está coberta pelo plano.'
+  if (dica) dica.textContent = coberta ? 'Esta comanda está coberta pelo plano.'
+    : semPagar ? 'Nada a receber agora: a comanda fica no crédito ou fiado do cliente.'
     : restante > 0 ? 'A última forma recebe o restante. Depois, toque em "Simular comanda".'
     : 'Os valores já cobrem o total. Diminua um valor ou remova uma forma.';
 }
@@ -1853,13 +1857,13 @@ export function addSplitRow() {
 export function validateSplitPayment() {
   if (!state.splitEnabled) return true; // Sem split, sempre válido
   const total = totalParaDividir();
-  if (semCobranca(total, state.comandaItens)) return true;
+  if (semCobranca(total, state.comandaItens) || !emDinheiro(total)) return true;
   if (state.splits.length < 2 || state.splits.some(split => !split.method)) return false;
 
   const outras = state.splits.slice(0, -1);
   if (outras.some(split => valorDaLinha(split.amount) <= 0)) return false;
 
-  return lastSplitRemainderCentavos(total) > 0;
+  return lastSplitRemainderCentavos() > 0;
 }
 
 export function updateSubmitButtonState() {
@@ -1956,6 +1960,7 @@ export function initCheckout() {
   document.getElementById('btnFechar').addEventListener('click', fechar);
   document.getElementById('btnAddItem').addEventListener('click', adicionarItem);
   document.getElementById('btnDescartarComanda').addEventListener('click', descartarComanda);
+  stateBus.addEventListener('comanda:carteira', invalidatePayload);
   // Campos do bloco de recebimento não passam pela barra de total.
   for (const evento of ['input', 'change', 'click']) document.getElementById('comandasCheckout').addEventListener(evento, guardarRascunho);
   document.getElementById('btnSubstituirServico').addEventListener('click', substituirServico);
