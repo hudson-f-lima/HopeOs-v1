@@ -223,9 +223,11 @@ async function entrar(b, email, esperados = []) {
     /excede o limite/.test(await rec.textContent('#coDeltaErro')));
 
   const cmdsBeforeLimit = (await db('comandos')).length;
-  await rec.click('#btnUsarRecebido');
+  confere('acima do limite o valor não pode ser usado', await rec.isDisabled('#btnUsarRecebido'));
+  await rec.keyboard.press('Enter');
   await rec.waitForTimeout(800);
-  confere('acima do limite não confere nem fecha, e o botão leva ao valor recebido', await rec.isDisabled('#btnFechar') && (await rec.textContent('#btnFalta')) === 'Reveja o valor recebido');
+  confere('acima do limite não confere nem fecha', await rec.isDisabled('#btnFechar') && await rec.locator('#dlgRecebido[open]').count() === 1);
+  await rec.keyboard.press('Escape');
   confere('bloqueio de fiado impediu gravação da comanda acima do limite', (await db('comandos')).length === cmdsBeforeLimit);
 
   // Ajustar para recebido 100,00 -> fiado 80,00 (dentro do limite 150,00) + Split payment

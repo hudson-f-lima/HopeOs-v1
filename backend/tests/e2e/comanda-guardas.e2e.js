@@ -35,8 +35,8 @@ const pedir = async (method, rota, body) => {
   await plantar('profissional_servicos', [[bruno, sobrancelha], [ana, sobrancelha], [ana, luzes]].map(([x, s]) => ({ empresa_id: empresa, profissional_id: x.id, servico_id: s })));
   await pedir('PATCH', `/profissionais/${bruno.id}/servicos/${sobrancelha}/override`, { valorCentavos: 6500 });
   const pessoa = {};
-  for (const nome of ['Recebe Um', 'Recebe Dois', 'Dia Um', 'Dia Dois', 'Dia Nenhum', 'Plano Um', 'Plano Dois', 'Legado Trocar', 'Legado Somar', 'Legado Deixar', 'Legado Remover', 'Legado Ana', 'Agenda Um', 'Volta Um', 'Credito Um']) pessoa[nome] = randomUUID();
-  await plantar('clientes', Object.entries(pessoa).map(([nome, id]) => ({ id, empresa_id: empresa, nome, ativo: true, credit_limit_cents: '15000' })));
+  for (const nome of ['Recebe Um', 'Recebe Dois', 'Dia Um', 'Dia Dois', 'Dia Nenhum', 'Plano Um', 'Plano Dois', 'Legado Trocar', 'Legado Somar', 'Legado Deixar', 'Legado Remover', 'Legado Ana', 'Agenda Um', 'Volta Um', 'Sem Limite']) pessoa[nome] = randomUUID();
+  await plantar('clientes', Object.entries(pessoa).map(([nome, id]) => ({ id, empresa_id: empresa, nome, ativo: true, credit_limit_cents: nome === 'Sem Limite' ? '0' : '15000' })));
   const horario = (nome, hora) => ({ id: randomUUID(), empresa_id: empresa, profissional_id: bruno.id, servico_id: corte.id, cliente_id: pessoa[nome], data: HOJE, horario: hora + ':00', duracao_min: 15, status: 'agendado', valor_centavos: 6000 });
   const legados = Object.fromEntries(['Trocar', 'Somar', 'Deixar', 'Remover', 'Ana'].map((x, i) => [x, horario('Legado ' + x, `1${i}:45`)]));
   const daAgenda = horario('Agenda Um', '19:30');
@@ -204,6 +204,22 @@ const pedir = async (method, rota, body) => {
     await p.click('#btnLinhaContaUsar');
     await esperarConferido(p);
     assert.equal(t.conferencias.at(-1).carteira ?? null, null);
+  });
+
+  await caso('1 cliente sem limite de fiado: a tela diz e não promete fiado', async (p, t) => {
+    await t.abrir();
+    await escolherCliente(p, 'Sem Limite'); await adicionarItem(p, 'Corte', 'Bruno'); await esperarConferido(p);
+    await p.click('#btnValorRecebido'); await p.fill('#coValorRecebido', '5000');
+    await p.waitForFunction(() => /não tem limite de fiado/.test(document.getElementById('coDeltaErro').textContent));
+    assert.equal(await p.isDisabled('#btnUsarRecebido'), true);
+    assert.doesNotMatch(await p.innerText('#dlgRecebido'), /vira fiado/);
+    await p.keyboard.press('Escape');
+    await esperarConferido(p);
+    assert.equal(t.conferencias.at(-1).payments[0].valorCentavos, 6000, 'desistir volta ao que valia');
+    // Sem cliente ou com outro cliente, o que faltar também não é prometido como fiado.
+    await escolherCliente(p, 'Recebe Um'); await informarRecebido(p, 5000); await esperarConferido(p);
+    await escolherCliente(p, 'Sem Limite');
+    await t.barrada(/Confirme o valor recebido/);
   });
 
   // A versão anterior guardava assim: o item da agenda na lista e outro serviço no campo, sem decidir.

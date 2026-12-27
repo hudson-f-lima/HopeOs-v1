@@ -232,6 +232,7 @@ function abrirRecebido() {
   el('coValorRecebido').select();
 }
 
+const recusado = () => !el('coDeltaErro').classList.contains('hidden');
 const aReceber = s => Math.max(0, s.total - s.resgate);
 function pintarRecebido() {
   const digitado = carteiraDigitada().recebido;
@@ -240,7 +241,8 @@ function pintarRecebido() {
   if (digitado === null && total !== sugerido && unmaskToCents(el('coValorRecebido').value) === sugerido) sugerir(total); // o plano chegou com a janela aberta
   // Campo apagado mostra R$ 0,00 sem valor nenhum: não é o total nem tudo fiado, falta digitar.
   const apagado = digitado === null && unmaskToCents(el('coValorRecebido').value) !== total;
-  el('btnUsarRecebido').disabled = apagado;
+  // Sem cliente, a pessoa informa o valor e a tela pede o cliente depois. Com cliente e sem limite, não dá para usar.
+  el('btnUsarRecebido').disabled = apagado || (recusado() && Boolean(state.fuzzyCliente.getValue()));
   texto('btnUsarRecebido', apagado ? 'Digite quanto entrou' : valor || !total ? 'Usar ' + centsToBRL(valor) : 'Deixar tudo fiado');
 }
 
@@ -273,7 +275,7 @@ function oQueFalta(s) {
   if ((s.fiado || s.troco || s.resgate) && !state.fuzzyCliente.getValue()) return [`Escolha o cliente do ${s.troco ? 'crédito' : 'fiado'}`, abrirCliente];
   if (s.resgate > s.total) return ['Reveja o crédito usado', () => abrir('dlgConta')];
   if (s.recebidoAConfirmar) return ['Confirme o valor recebido', abrirRecebido];
-  if (!el('coDeltaErro').classList.contains('hidden')) return ['Reveja o valor recebido', abrirRecebido];
+  if (recusado()) return ['Reveja o valor recebido', abrirRecebido];
   if (s.semCobranca || !s.agora) return null;
   if (state.splitEnabled) return validateSplitPayment() ? null : ['Complete a divisão do pagamento', () => abrir('dlgPagamento')];
   return state.fuzzyForma.getValue() ? null : ['Escolha a forma de pagamento', () => abrir('dlgPagamento')];
@@ -337,7 +339,7 @@ function pintarBarra(s) {
   const semInternet = isOfflineCheckoutBlocked();
   const podeInformar = temItens && podeLancarCarteira() && !s.incerto;
   el('btnValorRecebido').disabled = !podeInformar;
-  const diferenca = s.troco ? `Sobram ${centsToBRL(s.troco)}: vira crédito` : s.fiado ? `Faltam ${centsToBRL(s.fiado)}: vira fiado` : podeInformar ? 'Valor recebido' : '';
+  const diferenca = s.troco ? `Sobram ${centsToBRL(s.troco)}: vira crédito` : s.fiado ? `Faltam ${centsToBRL(s.fiado)}${recusado() ? '' : ': vira fiado'}` : podeInformar ? 'Valor recebido' : '';
   texto('coTotalDif', diferenca);
   el('coTotalDif').classList.toggle('co-dif-fiado', s.fiado > 0);
   texto('coTelaAviso', s.recebidoAConfirmar ? 'A comanda mudou. Diga quanto entrou.' : '');

@@ -517,7 +517,10 @@ export function atualizarPreviewDelta(orderTotalCentavos = lastOrderTotalCents) 
       errEl.classList.remove('hidden');
     } else if (!accountSummary || fiado > remLimit) {
       creditLimitViolation = true;
-      errEl.textContent = `Fiado de ${centsToBRL(fiado)} excede o limite disponível (${centsToBRL(remLimit)}).`;
+      previewEl.textContent = `Faltam ${centsToBRL(fiado)}`;
+      errEl.textContent = !accountSummary ? 'Ainda não deu para ver o limite de fiado deste cliente.'
+        : remLimit <= 0 ? 'Este cliente não tem limite de fiado. Informe o valor completo.'
+        : `Fiado de ${centsToBRL(fiado)} excede o limite disponível (${centsToBRL(remLimit)}).`;
       errEl.classList.remove('hidden');
     } else {
       creditLimitViolation = false;
