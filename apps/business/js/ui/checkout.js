@@ -44,7 +44,7 @@ function valorDaLinha(v) {
 function totalParaDividir() {
   if (totalConfirmado?.base === chaveDoTotal()) return totalConfirmado.centavos;
   let itens = state.comandaItens;
-  try { itens = [...state.comandaItens, ...itensDosCamposComCobertura(false)]; } catch (_) { /* campo incompleto: conta só a lista */ }
+  try { itens = [...state.comandaItens, ...camposQueContam()]; } catch (_) { /* campo incompleto: conta só a lista */ }
   return itens.reduce((t, item) => t + precoDoItem(item), 0) + (state.tip || 0);
 }
 
@@ -90,10 +90,10 @@ let coberturaPendente = false;
 let coberturaDosCampos = null;
 let clienteDoRascunho = null;
 let agendamentoDoRascunho = null;
-// Item que a agenda pôs na lista ao abrir e, enquanto o campo Serviço tiver outra escolha, o mesmo
-// item fora da lista (como quando o serviço ficava no campo).
+// Item que a agenda pôs na lista ao abrir: é o alvo de "Substituir serviço da agenda".
 let itemDaAgenda = null;
-let agendaEmSubstituicao = null;
+// Profissional com que os preços das opções e atalhos de serviço foram escritos.
+let profissionalDosPrecos = null;
 let agendamentosGrupoDisponiveis = [];
 let rascunhoInicial = null;
 let editingItemIdx = null;
@@ -146,19 +146,50 @@ export function temRascunhoCheckout() {
   return Boolean(pendenciaExibida || temDadosDoRascunho());
 }
 
+// Preço de tabela do serviço com o profissional, na mesma ordem do backend (override, catálogo).
+function valorDeTabela(servicoId, profissionalId) {
+  const servico = state.catalog.servicos.find(s => s.id === servicoId);
+  let overrides = state.catalog.profissionais.find(p => p.id === profissionalId)?.overrides;
+  if (typeof overrides === 'string') {
+    try { overrides = JSON.parse(overrides); } catch (_) { overrides = null; }
+  }
+  const override = overrides?.[servicoId];
+  return override?.valor_centavos ?? override?.valorCentavos ?? servico?.valor_centavos ?? servico?.valorCentavos;
+}
+
+// Para exibir antes de escolher. null = não dá para afirmar: sem valor, ou sem profissional quando
+// algum deles cobra diferente.
+function precoDoServico(servicoId, profissionalId) {
+  const valor = valorDeTabela(servicoId, profissionalId);
+  if (valor === undefined || valor === null || !Number.isFinite(Number(valor))) return null;
+  if (!profissionalId && state.catalog.profissionais.some(p => p.ativo !== false && Number(valorDeTabela(servicoId, p.id)) !== Number(valor))) return null;
+  return Math.round(Number(valor));
+}
+
+const textoDoPreco = centavos => centavos === null ? 'A confirmar' : centsToBRL(centavos);
+
+export function rotuloDeServico(servico) {
+  // Texto puro: o FuzzyField escapa ao montar as opções.
+  return servico.nome + ' (' + textoDoPreco(precoDoServico(servico.id, state.fuzzyProfissional?.getValue())) + ')';
+}
+
+// Só quando o profissional muda: reescreve opções, campo e atalhos com o catálogo já carregado.
+function sincronizarPrecos() {
+  const profissionalId = state.fuzzyProfissional?.getValue() || null;
+  if (profissionalId === profissionalDosPrecos) return;
+  profissionalDosPrecos = profissionalId;
+  const campo = state.fuzzyServico;
+  if (campo) {
+    campo.searchLabels = null;
+    if (campo.getValue()) campo.setValue(campo.getValue());
+  }
+  renderAtalhos();
+}
+
 function precoDoItem(item) {
   // Plano de assinatura: valor estimado pela consulta de cobertura; o servidor confirma no resumo.
   if (item.assinaturaId && Number.isFinite(item.precoPlanoCentavos)) return item.precoPlanoCentavos;
-  if (item.tipo === 'servico') {
-    const servico = state.catalog.servicos.find(s => s.id === item.servicoId);
-    const profissional = state.catalog.profissionais.find(p => p.id === item.profissionalId);
-    let overrides = profissional?.overrides;
-    if (typeof overrides === 'string') {
-      try { overrides = JSON.parse(overrides); } catch (_) { overrides = null; }
-    }
-    const override = overrides?.[item.servicoId];
-    return Math.round(Number(override?.valor_centavos ?? override?.valorCentavos ?? servico?.valor_centavos ?? servico?.valorCentavos ?? 0)) || 0;
-  }
+  if (item.tipo === 'servico') return Math.round(Number(valorDeTabela(item.servicoId, item.profissionalId) ?? 0)) || 0;
   return ((state.catalog.produtos || []).find(p => p.id === item.produtoId) || {}).preco_venda_centavos * item.quantidade || 0;
 }
 function rotuloDoItem(item) {
@@ -208,27 +239,17 @@ function profissionalDivergeDaAgenda() {
     item.servicoId === ag.servico_id && campo && campo !== ag.profissional_id && campo !== item.profissionalId);
 }
 
-// Escolher outro serviço no campo substitui o da agenda; desistir devolve o item. Somar é só pelo
-// "+ Adicionar à comanda" (ou pelos atalhos), nunca por só escolher no campo.
-function sincronizarSubstituicao() {
-  if (state.fuzzyServico?.getValue()) {
-    const indice = itemDaAgenda ? state.comandaItens.indexOf(itemDaAgenda) : -1;
-    if (indice < 0) return;
-    state.comandaItens.splice(indice, 1);
-    agendaEmSubstituicao = { item: itemDaAgenda, indice };
-    editingItemIdx = null;
-  } else {
-    if (!agendaEmSubstituicao) return;
-    state.comandaItens.splice(agendaEmSubstituicao.indice, 0, agendaEmSubstituicao.item);
-    agendaEmSubstituicao = null;
-  }
-  renderComandaItens();
+// Com um serviço escolhido no campo e o item da agenda na lista, nada entra sozinho: o operador diz
+// se ele substitui o da agenda ou se soma.
+const MSG_ESCOLHA_PENDENTE = 'Toque em "Substituir serviço da agenda" ou "Adicionar item" antes de simular.';
+function escolhaPendente() {
+  return itemDaAgenda && state.comandaItens.includes(itemDaAgenda) && state.fuzzyServico?.getValue() ? itemDaAgenda : null;
 }
 
-// O item da agenda deixa de ser substituível: ou foi somado ao novo, ou o novo tomou o lugar dele.
-function encerrarSubstituicao() {
-  itemDaAgenda = null;
-  agendaEmSubstituicao = null;
+// O que os campos somam à lista agora (sem o serviço ainda não decidido).
+function camposQueContam() {
+  const itens = itensDosCamposComCobertura(false);
+  return escolhaPendente() ? itens.filter(i => i.tipo !== 'servico') : itens;
 }
 
 function itensDosCampos(exigir) {
@@ -307,7 +328,11 @@ function renderBarraViva() {
   const valorEl = document.getElementById('coTotalVivo');
   const metaEl = document.getElementById('coTotalMeta');
   const pendenteEl = document.getElementById('coCampoPendenteAviso');
+  sincronizarPrecos();
   sincronizarCobertura();
+  let nosCampos = [];
+  try { nosCampos = itensDosCamposComCobertura(false); } catch (_) { nosCampos = []; }
+  const escolha = renderAcoesDeServico(nosCampos);
   if (!valorEl || !metaEl) return;
   if (coberturaPendente) {
     valorEl.textContent = 'calculando…';
@@ -316,7 +341,7 @@ function renderBarraViva() {
     return;
   }
   let camposPendentes = [];
-  try { camposPendentes = itensDosCamposComCobertura(false); } catch (_) { camposPendentes = []; }
+  try { camposPendentes = camposQueContam(); } catch (_) { camposPendentes = []; }
   const total = totalParaDividir();
   const todosItens = [...state.comandaItens, ...camposPendentes];
   valorEl.textContent = centsToBRL(total);
@@ -324,6 +349,8 @@ function renderBarraViva() {
     metaEl.textContent = 'Total confirmado';
   } else if (semCobranca(total, todosItens)) {
     metaEl.textContent = 'Coberto pelo plano';
+  } else if (escolha) {
+    metaEl.textContent = 'Escolha: substituir ou adicionar';
   } else if (state.comandaItens.length && camposPendentes.length) {
     metaEl.textContent = `${state.comandaItens.length} na lista + ${camposPendentes.length} nos campos`;
   } else if (todosItens.length) {
@@ -334,11 +361,10 @@ function renderBarraViva() {
   if (pendenteEl) {
     // Plano do serviço ainda nos campos (agendamento): aparece desde a abertura da comanda.
     const planoDosCampos = camposPendentes.map(i => i.planoTexto).filter(Boolean).join(' · ');
-    const trocando = Boolean(agendaEmSubstituicao);
-    const mostrarPendente = trocando || (state.comandaItens.length > 0 && camposPendentes.length > 0) || Boolean(planoDosCampos);
+    const mostrarPendente = Boolean(escolha) || (state.comandaItens.length > 0 && camposPendentes.length > 0) || Boolean(planoDosCampos);
     pendenteEl.classList.toggle('hidden', !mostrarPendente);
     pendenteEl.textContent = !mostrarPendente ? ''
-      : trocando ? 'Substitui o serviço da agenda. Para somar, toque em "+ Adicionar à comanda".' + (planoDosCampos ? ` ${planoDosCampos}` : '')
+      : escolha ? escolha + (planoDosCampos ? ` ${planoDosCampos}` : '')
       : planoDosCampos ? `${planoDosCampos} — entra na comanda ao adicionar ou simular`
         : `+${camposPendentes.length} nos campos entra ao simular`;
   }
@@ -373,14 +399,51 @@ function renderFormaChips() {
   box.classList.remove('hidden');
 }
 
+// Botões "Substituir" e "Adicionar item", cada um com o preço que vai valer. Devolve a explicação.
+function renderAcoesDeServico(nosCampos) {
+  const trocar = document.getElementById('btnSubstituirServico');
+  const somar = document.getElementById('btnAddItem');
+  const alvo = escolhaPendente();
+  trocar?.classList.toggle('hidden', !alvo);
+  if (!alvo) {
+    if (somar) somar.textContent = '+ Adicionar à comanda';
+    return '';
+  }
+  const novo = state.fuzzyServico.getValue();
+  const profissional = state.fuzzyProfissional.getValue();
+  const nome = id => state.catalog.servicos.find(s => s.id === id)?.nome || 'Serviço';
+  const quem = id => state.catalog.profissionais.find(p => p.id === id)?.nome;
+  const noCampo = nosCampos.find(i => i.tipo === 'servico');
+  // Com plano, o valor de tabela não é o que se cobra: só a consulta de cobertura sabe.
+  const comPlano = Boolean(alvo.assinaturaId || noCampo?.assinaturaId);
+  if (trocar) trocar.textContent = `Substituir ${nome(alvo.servicoId)} · ${textoDoPreco(comPlano ? null : precoDoServico(novo, alvo.profissionalId))}`;
+  if (somar) somar.textContent = `+ Adicionar item · ${textoDoPreco(noCampo?.assinaturaId ? precoDoItem(noCampo) : precoDoServico(novo, profissional))}`;
+  // Texto puro: vai para textContent.
+  return 'Substituir: ' + nome(novo) + ' com ' + (quem(alvo.profissionalId) || 'o mesmo profissional') + ' no lugar de ' + nome(alvo.servicoId) +
+    '. Adicionar: soma com ' + (quem(profissional) || 'o profissional que você escolher') + '.';
+}
+
+// O item continua o mesmo (agendamento e profissional); só o serviço muda.
+function substituirServico() {
+  clearBanner();
+  const alvo = escolhaPendente();
+  if (!alvo) return;
+  alvo.servicoId = state.fuzzyServico.getValue();
+  delete alvo.semPlano; // a recusa do plano era do serviço que saiu
+  limparCobertura(alvo);
+  state.fuzzyServico.setValue(null);
+  hideAttachSuggestion();
+  renderComandaItens();
+  invalidatePreview();
+  document.getElementById('btnAddItem').focus?.();
+}
+
 function adicionarItem() {
   clearBanner();
   try {
     validarSelecoesDigitadas();
     const novos = itensDosCamposComCobertura(true);
     if (state.comandaItens.length + novos.length > MAX_ITENS) throw new Error(`Uma comanda aceita até ${MAX_ITENS} itens.`);
-    if (agendaEmSubstituicao) state.comandaItens.splice(agendaEmSubstituicao.indice, 0, agendaEmSubstituicao.item);
-    encerrarSubstituicao();
     state.comandaItens.push(...novos);
     // O profissional continua no campo para o próximo item (teste de 13/12/2026).
     limparCamposDeItem({ manterProfissional: true });
@@ -405,9 +468,11 @@ function renderAtalhos() {
   const produtos = doCatalogo(state.catalog.produtos, maisVendidos.produtos);
   const botao = (tipo, x, preco) => [
     `<button type="button" class="co-atalho" data-atalho="${tipo}" data-id="${escapeHtml(x.id)}">`,
-    `<span>${escapeHtml(x.nome)}</span><small>${centsToBRL(preco || 0)}</small></button>`
+    `<span>${escapeHtml(x.nome)}</span><small>${preco}</small></button>`
   ].join('');
-  document.getElementById('coAtalhosLista').innerHTML = servicos.map(x => botao('servico', x, x.valor_centavos)).concat(produtos.map(x => botao('produto', x, x.preco_venda_centavos))).join('');
+  const profissionalId = state.fuzzyProfissional?.getValue();
+  document.getElementById('coAtalhosLista').innerHTML = servicos.map(x => botao('servico', x, textoDoPreco(precoDoServico(x.id, profissionalId))))
+    .concat(produtos.map(x => botao('produto', x, centsToBRL(x.preco_venda_centavos || 0)))).join('');
   bloco.classList.toggle('hidden', !(servicos.length + produtos.length));
 }
 
@@ -438,8 +503,8 @@ function usarAtalho(tipo, id) {
   const profissionalId = state.fuzzyProfissional.getValue();
   if (tipo === 'servico' && !profissionalId) {
     state.fuzzyServico.setValue(id);
-    sincronizarSubstituicao();
     invalidatePreview();
+    renderBarraViva();
     msg.textContent = 'Escolha o profissional e toque em "Adicionar à comanda".';
     document.getElementById('coProfissional').focus();
     return;
@@ -759,9 +824,8 @@ export async function simular() {
       return;
     }
     esconderPendencia();
-    // O catálogo pode ter limpado o campo sem evento: o item da agenda volta antes da conta.
-    sincronizarSubstituicao();
     validarSelecoesDigitadas();
+    if (escolhaPendente()) throw new Error(MSG_ESCOLHA_PENDENTE);
     const clienteId = state.fuzzyCliente.getValue();
     // O que ficou nos campos (sem tocar em "Adicionar à comanda") entra na lista antes da conta:
     // assim passa pela checagem do plano de assinatura como qualquer item. Antes, ia para o
@@ -772,7 +836,6 @@ export async function simular() {
     if (quantidade > MAX_ITENS) throw new Error(`Uma comanda aceita até ${MAX_ITENS} itens.`);
     if (servicosSemProfissional()) throw new Error(MSG_ITEM_SEM_PROFISSIONAL);
     if (!pendentes.length && profissionalDivergeDaAgenda()) throw new Error(MSG_PROFISSIONAL_DIVERGENTE);
-    encerrarSubstituicao();
     if (pendentes.length) {
       state.comandaItens.push(...pendentes);
       limparCamposDeItem({ manterProfissional: true });
@@ -789,6 +852,9 @@ export async function simular() {
     await atualizarCobertura(itens, clienteId, state.agendamentoIdParaCheckout, continua);
     if (!continua()) return;
     const mudou = coberturaMudou(state.comandaItens, itens);
+    // A lista é trocada pela cópia: o alvo de "Substituir" passa a ser o item copiado.
+    const posicaoDaAgenda = state.comandaItens.indexOf(itemDaAgenda);
+    if (posicaoDaAgenda >= 0) itemDaAgenda = itens[posicaoDaAgenda];
     state.comandaItens = itens;
     coberturaChave = chaveDaCobertura();
     versao = versaoDoRascunho();
@@ -1142,7 +1208,7 @@ function limparRascunho() {
   clienteDoRascunho = null;
   agendamentoDoRascunho = null;
   agendamentosGrupoDisponiveis = [];
-  encerrarSubstituicao();
+  itemDaAgenda = null;
   rascunhoInicial = null;
   editingItemIdx = null;
   state.agendamentoIdParaCheckout = null;
@@ -1321,7 +1387,6 @@ export function prefillCheckoutFromAgendamento(item) {
 }
 
 export function onCheckoutFieldChanged(campo) {
-  if (campo === 'servico') sincronizarSubstituicao();
   if (campo === 'forma') {
     renderFormaChips();
     invalidatePayload();
@@ -1631,6 +1696,7 @@ export function initCheckout() {
   document.getElementById('btnSimular').addEventListener('click', simular);
   document.getElementById('btnFechar').addEventListener('click', fechar);
   document.getElementById('btnAddItem').addEventListener('click', adicionarItem);
+  document.getElementById('btnSubstituirServico').addEventListener('click', substituirServico);
   document.getElementById('coAtalhosLista').addEventListener('click', ev => {
     const btn = ev.target.closest('[data-atalho]');
     if (!btn) return;
@@ -1726,7 +1792,7 @@ export function initCheckout() {
         item.profissionalId = nextProf;
       }
       editingItemIdx = null;
-      // Trocar o serviço pelo campo usa o profissional do campo: ele acompanha a correção feita aqui,
+      // O campo vale para o próximo item: ele acompanha a correção do profissional feita aqui,
       // salvo se o operador já tinha posto outro ali (vendedor do produto, próximo serviço).
       if (item === itemDaAgenda && state.fuzzyProfissional.getValue() === profissionalAnterior) state.fuzzyProfissional.setValue(item.profissionalId);
       limparCobertura(item);
@@ -1802,7 +1868,7 @@ export function initCheckout() {
       if (id === 'coCliente' || id === 'coServico') hideAttachSuggestion();
       if (id === 'coProfissional') marcarProfissionalObrigatorio(false);
       // Este listener roda antes do do FuzzyField, que só então apaga a seleção digitada por cima.
-      if (id === 'coServico') setTimeout(sincronizarSubstituicao, 0);
+      if (id === 'coServico' || id === 'coProfissional') setTimeout(renderBarraViva, 0);
       invalidatePreview();
       queueMicrotask(() => {
         if (state.splitEnabled) updateLastSplitRowDisplay();
