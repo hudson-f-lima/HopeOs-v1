@@ -26,6 +26,14 @@ const CLI = randomUUID();
 const CLI_SEM_FIADO = randomUUID();
 const CLI_CONC = randomUUID();
 const PROF = randomUUID();
+const PROF2 = randomUUID();
+const CORTE = randomUUID();
+const M_REC = randomUUID();
+const M_PROF = randomUUID();
+// Um cliente por caso do fechamento único: saldo, dívida e lotes não se misturam.
+const cx = Object.fromEntries(['fiado', 'quita', 'credito', 'troco', 'semSaldo', 'disputa', 'replay', 'perm', 'antigo', 'gorjeta', 'parcial', 'volta', 'pago',
+  'ambiguo', 'cashback', 'relatorio', 'entrada', 'vencido'].map(k => [k, randomUUID()]));
+const SEM_LIMITE = randomUUID();
 const users = { admin: randomUUID(), recepcao: randomUUID(), prof1: randomUUID() };
 
 let server;
@@ -57,7 +65,7 @@ const cli = id => flowStore.state.clientes.find(c => c.id === id);
 before(async () => {
   clock.definirRelogio(() => new Date(NOW));
   setAuthProvider({ async getUser(token) { const id = users[token.split('.')[1]]; assert.ok(id); return { id }; } });
-  const mAdmin = randomUUID(); const mRec = randomUUID(); const mProf = randomUUID();
+  const mAdmin = randomUUID(); const mRec = M_REC; const mProf = M_PROF;
   setIdentityStore(createMemoryIdentityStore({
     app_users: Object.values(users).map(id => ({ id, ativo: true })),
     empresas: [{ id: E1, nome: 'Salao Gate' }],
@@ -69,15 +77,18 @@ before(async () => {
     ],
     membership_units: [{ membership_id: mAdmin, unit_id: U1 }, { membership_id: mRec, unit_id: U1 }, { membership_id: mProf, unit_id: U1 }]
   }));
-  const clientes = [cliente(CLI, { debt_balance_cents: '600' }), cliente(CLI_SEM_FIADO), cliente(CLI_CONC, { debt_balance_cents: '600' })];
+  const clientes = [cliente(CLI, { debt_balance_cents: '600' }), cliente(CLI_SEM_FIADO), cliente(CLI_CONC, { debt_balance_cents: '600' }),
+    ...Object.values(cx).map(id => cliente(id, { credit_limit_cents: '15000' })), cliente(SEM_LIMITE, { credit_limit_cents: '0' })];
   memDb = {
     empresas: [{ id: E1, nome: 'Salao Gate' }],
     unidades: [{ id: U1, empresa_id: E1, ativo: true }, { id: U2, empresa_id: E1, ativo: true }],
-    profissionais: [{ id: PROF, empresa_id: E1, nome: 'Ana', ativo: true }],
+    profissionais: [{ id: PROF, empresa_id: E1, nome: 'Ana', ativo: true }, { id: PROF2, empresa_id: E1, nome: 'Bruno', ativo: true }],
+    servicos: [{ id: CORTE, empresa_id: E1, nome: 'Corte', valor_centavos: 6000, duracao_min: 60, comissao_pct: 40, ativo: true }],
+    profissional_servicos: [PROF, PROF2].map(profissional_id => ({ empresa_id: E1, profissional_id, servico_id: CORTE })),
     clientes: structuredClone(clientes),
     formas_pagamento: structuredClone(formas)
   };
-  installMemoryBackend(memDb);
+  memDb = installMemoryBackend(memDb);
   flowStore = new MemoryFlowStore({
     empresas: [{ id: E1 }],
     unidades: memDb.unidades,
@@ -253,4 +264,349 @@ test('RBAC: recepção não ajusta; profissional recebe 403 em todas as escritas
   const forma = await req(`/api/contas/cliente/${CLI_SEM_FIADO}/creditos`, { actor: 'recepcao', method: 'POST', body: { ...rc, formaCode: 'boleto', idempotencyKey: 'rb-3' } });
   assert.equal(forma.status, 422);
   assert.equal(forma.json.error.code, 'PAYMENT_METHOD_INVALID');
+});
+
+// ---------- Fechamento único: carteira, fiado e troco na mesma operação da comanda ----------
+const CARTEIRA = 'comanda:carteira';
+const corte = (n = 1, profissionalId = PROF) => Array.from({ length: n }, () => ({ tipo: 'servico', servicoId: CORTE, profissionalId }));
+const dinheiro = v => (v ? [{ formaCode: 'dinheiro', valorCentavos: v }] : []);
+const fechar = (actor, clienteId, { carteira, pago = 0, n = 1, key = randomUUID(), ...extra } = {}) => req('/api/checkout/close', { actor, method: 'POST',
+  body: { idempotencyKey: key, clienteId, itens: corte(n), payments: dinheiro(pago), ...(carteira === undefined ? {} : { carteira }), ...extra } });
+async function vender(clienteId, opcoes) {
+  const r = await fechar('admin', clienteId, opcoes);
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+  return r.json.data.saved.comandoId;
+}
+const depositar = async (clienteId, valorCentavos) => {
+  const r = await req(`/api/contas/cliente/${clienteId}/creditos`, { actor: 'recepcao', method: 'POST',
+    body: { valorCentavos, formaCode: 'dinheiro', motivo: 'Crédito de teste', idempotencyKey: randomUUID() } });
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+};
+const quitar = async (clienteId, valorCentavos) => {
+  const r = await req(`/api/contas/cliente/${clienteId}/quitar-fiado`, { actor: 'recepcao', method: 'POST',
+    body: { valorCentavos, formaCode: 'dinheiro', motivo: 'Pagou o fiado', idempotencyKey: randomUUID() } });
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+};
+const estornar = (comandoId, corpo = { tipo: 'total' }) => req(`/api/comandas/${comandoId}/estorno`, { actor: 'admin', method: 'POST',
+  body: { motivoCodigo: 'erro_lancamento', motivo: 'Teste de estorno da comanda', idempotencyKey: randomUUID(), ...corpo } });
+const caixaDoDia = async () => (await req(`/api/caixa/fechamento?data=${HOJE}`, { actor: 'admin' })).json.data;
+const gaveta = async () => (await caixaDoDia()).dinheiro.esperadoCentavos;
+const conta = async id => {
+  const d = (await req(`/api/contas/cliente/${id}`, { actor: 'admin' })).json.data;
+  return { credito: Number(d.total_available_cents), divida: Number(d.debt_balance_cents) };
+};
+const doCliente = id => ledger().filter(l => l.cliente_id === id);
+const conceder = (membership, permissoes) => req(`/api/equipe/permissoes/${membership}`, { actor: 'admin', method: 'PUT', body: { permissoes } });
+
+test('fiado inteiro: vendido sem recebido, nada na gaveta e dívida lançada junto com a comanda', async () => {
+  const antes = await caixaDoDia();
+  const id = await vender(cx.fiado, { carteira: { fiadoCentavos: 6000 } });
+  const depois = await caixaDoDia();
+  assert.equal(depois.dinheiro.esperadoCentavos, antes.dinheiro.esperadoCentavos, 'nada foi recebido');
+  assert.equal(depois.totalBrutoCentavos, antes.totalBrutoCentavos, 'recebido não muda');
+  assert.equal(depois.vendidoCentavos - antes.vendidoCentavos, 6000, 'a venda aparece como vendida');
+  assert.equal(depois.carteira.fiadoCentavos - antes.carteira.fiadoCentavos, 6000);
+  assert.ok(!depois.porForma.some(f => f.formaCode.startsWith('carteira_')), 'fiado não é forma recebida');
+  assert.equal(depois.ledger.consistente, true);
+  assert.deepEqual(await conta(cx.fiado), { credito: 0, divida: 6000 });
+  const [linha] = doCliente(cx.fiado);
+  assert.deepEqual([linha.tx_type, linha.order_id, linha.amount_cents, linha.created_by_user_id], ['checkout_fiado', id, '-6000', users.admin]);
+});
+
+test('fiado quitado em dinheiro entra na gaveta uma vez só', async () => {
+  const antes = await gaveta();
+  await vender(cx.quita, { carteira: { fiadoCentavos: 6000 } });
+  await quitar(cx.quita, 6000);
+  assert.equal(await gaveta() - antes, 6000);
+  assert.equal((await conta(cx.quita)).divida, 0);
+});
+
+test('venda paga com crédito não entra de novo na gaveta e a comissão continua cheia', async () => {
+  await depositar(cx.credito, 6000);
+  const antes = await gaveta();
+  const id = await vender(cx.credito, { carteira: { resgateCentavos: 6000 } });
+  assert.equal(await gaveta(), antes);
+  assert.deepEqual(await conta(cx.credito), { credito: 0, divida: 0 });
+  assert.equal(memDb.comando_itens.find(i => i.comando_id === id).comissao_centavos, 2400);
+});
+
+test('troco guardado vira recebimento no caixa, com autor, na mesma operação', async () => {
+  const antes = await gaveta();
+  const id = await vender(cx.troco, { pago: 6000, carteira: { trocoCentavos: 4000, trocoFormaCode: 'dinheiro' } });
+  assert.equal(await gaveta() - antes, 10000, 'o cliente entregou R$ 100');
+  assert.deepEqual(await conta(cx.troco), { credito: 4000, divida: 0 });
+  const rec = recebimentos().find(x => x.cliente_id === cx.troco);
+  assert.deepEqual([rec.operation_type, rec.amount_cents, rec.created_by_user_id], ['credit_deposit', '4000', users.admin]);
+  assert.equal(doCliente(cx.troco)[0].order_id, id);
+});
+
+test('parte em dinheiro, parte em crédito e parte em fiado fecham o total da comanda', async () => {
+  await depositar(cx.entrada, 1000);
+  const antes = await gaveta();
+  await vender(cx.entrada, { pago: 3000, carteira: { resgateCentavos: 1000, fiadoCentavos: 2000 } });
+  assert.equal(await gaveta() - antes, 3000);
+  assert.deepEqual(await conta(cx.entrada), { credito: 0, divida: 2000 });
+  const errado = await fechar('admin', cx.entrada, { pago: 3000, carteira: { fiadoCentavos: 2000 } });
+  assert.equal(errado.json.error?.code, 'PAYMENT_TOTAL_MISMATCH', JSON.stringify(errado.json));
+});
+
+test('crédito ou limite insuficiente recusa a comanda inteira, sem nada gravado', async () => {
+  await depositar(cx.semSaldo, 100);
+  const antes = { comandas: memDb.comandos.length, caixa: await gaveta(), ledger: doCliente(cx.semSaldo).length };
+  const semCredito = await fechar('admin', cx.semSaldo, { carteira: { resgateCentavos: 6000 } });
+  assert.deepEqual([semCredito.status, semCredito.json.error?.code, semCredito.json.error?.details?.checkoutNotCommitted], [422, 'INSUFFICIENT_WALLET_BALANCE', true]);
+  const semLimite = await fechar('admin', cx.semSaldo, { n: 3, carteira: { fiadoCentavos: 18000 } });
+  assert.deepEqual([semLimite.status, semLimite.json.error?.code, semLimite.json.error?.details?.checkoutNotCommitted], [422, 'CREDIT_LIMIT_EXCEEDED', true]);
+  assert.deepEqual({ comandas: memDb.comandos.length, caixa: await gaveta(), ledger: doCliente(cx.semSaldo).length }, antes);
+});
+
+test('oito comandas ao mesmo tempo no mesmo crédito: só uma fecha', async () => {
+  await depositar(cx.disputa, 6000);
+  const antes = memDb.comandos.length;
+  const todas = await Promise.all(Array.from({ length: 8 }, () => fechar('admin', cx.disputa, { carteira: { resgateCentavos: 6000 } })));
+  assert.deepEqual(todas.map(r => r.status).sort(), [201, 422, 422, 422, 422, 422, 422, 422]);
+  assert.equal(memDb.comandos.length, antes + 1);
+  assert.equal((await conta(cx.disputa)).credito, 0);
+});
+
+test('repetir o mesmo fechamento não lança de novo; mudar a carteira com a mesma chave é recusado', async () => {
+  const key = randomUUID();
+  const pedido = { key, pago: 2000, carteira: { fiadoCentavos: 4000 } };
+  const primeiro = await fechar('admin', cx.replay, pedido);
+  assert.equal(primeiro.status, 201, JSON.stringify(primeiro.json));
+  const segundo = await fechar('admin', cx.replay, pedido);
+  assert.equal(segundo.json.data.saved.comandoId, primeiro.json.data.saved.comandoId);
+  assert.equal((await conta(cx.replay)).divida, 4000);
+  const outro = await fechar('admin', cx.replay, { key, pago: 2000, carteira: { resgateCentavos: 4000 } });
+  assert.equal(outro.json.error?.code, 'IDEMPOTENCY_MISMATCH');
+  const semCarteira = await fechar('admin', cx.replay, { key, pago: 2000 });
+  assert.equal(semCarteira.json.error?.code, 'IDEMPOTENCY_MISMATCH');
+});
+
+test('o corpo do fechamento não aceita forma interna, campo estranho nem carteira sem cliente', async () => {
+  const codigo = async (extra, clienteId = cx.perm) => (await fechar('admin', clienteId, extra)).json.error?.code;
+  assert.equal(await codigo({ payments: [{ formaCode: 'carteira_credito', valorCentavos: 6000 }] }), 'PAYMENT_METHOD_RESERVED');
+  assert.equal(await codigo({ payments: [{ formaCode: 'carteira_fiado', valorCentavos: 6000 }] }), 'PAYMENT_METHOD_RESERVED');
+  assert.equal(await codigo({ carteira: { fiadoCentavos: 6000 } }, null), 'CLIENT_REQUIRED');
+  for (const carteira of [{ fiadoCentavos: -1 }, { fiadoCentavos: 1.5 }, { fiadoCentavos: '6000' }, { creditoLivre: 1 }, [], 'x',
+    { fiadoCentavos: 1000, trocoCentavos: 1000, trocoFormaCode: 'dinheiro' }, { trocoCentavos: 1000 }, { trocoCentavos: 1000, trocoFormaCode: 'carteira_credito' }]) {
+    assert.equal(await codigo({ pago: 6000, carteira }), 'CARTEIRA_INVALIDA', JSON.stringify(carteira));
+  }
+  const forma = await req('/api/formas-pagamento', { actor: 'admin', method: 'POST', body: { code: 'carteira_fiado', label: 'Fiado' } });
+  assert.deepEqual([forma.status, forma.json.error?.code], [422, 'PAYMENT_METHOD_RESERVED']);
+});
+
+test('só lança fiado, crédito e troco quem tem a permissão, concedida na lista de permissões', async () => {
+  for (const actor of ['recepcao', 'prof1']) {
+    const r = await fechar(actor, cx.perm, { carteira: { fiadoCentavos: 6000 } });
+    assert.deepEqual([r.status, r.json.error?.code, r.json.error?.details?.action], [403, 'INSUFFICIENT_ROLE', CARTEIRA]);
+    assert.equal((await fechar(actor, cx.perm, { pago: 6000, carteira: null })).status, 201, 'a venda comum continua aberta a todos');
+  }
+  assert.deepEqual(doCliente(cx.perm), []);
+  assert.equal((await conceder(M_REC, [CARTEIRA])).status, 200);
+  assert.equal((await conceder(M_PROF, [CARTEIRA])).status, 200);
+  assert.equal((await fechar('recepcao', cx.perm, { carteira: { fiadoCentavos: 6000 } })).status, 201);
+  const antes = await gaveta();
+  const prof = await fechar('prof1', cx.perm, { pago: 6000, carteira: { trocoCentavos: 500, trocoFormaCode: 'dinheiro' } });
+  assert.equal(prof.status, 201, JSON.stringify(prof.json));
+  assert.equal(await gaveta() - antes, 6500, 'o crédito do profissional só nasce com dinheiro no caixa');
+  assert.equal(recebimentos().find(x => x.cliente_id === cx.perm).created_by_user_id, users.prof1);
+  const colega = await fechar('prof1', cx.perm, { pago: 6000, itens: corte(1, PROF2), carteira: { trocoCentavos: 500, trocoFormaCode: 'dinheiro' } });
+  assert.equal(colega.status, 403, 'a permissão não abre a comanda do colega');
+});
+
+test('depois do fechamento a carteira não muda; app antigo é avisado antes de gravar', async () => {
+  const id = await vender(cx.antigo, { pago: 6000, carteira: null });
+  for (const corpo of [{ valorRecebidoCentavos: 100000000 }, { valorRecebidoCentavos: 0 }, { resgateCarteiraCentavos: 1000 }]) {
+    const r = await req('/api/contas/checkout/ecossistema', { actor: 'admin', method: 'POST',
+      body: { comandoId: id, clienteId: cx.antigo, cashbackOffPeak: false, idempotencyKey: randomUUID(), ...corpo } });
+    assert.deepEqual([r.status, r.json.error?.code], [409, 'CARTEIRA_NO_FECHAMENTO'], JSON.stringify(corpo));
+  }
+  assert.deepEqual(doCliente(cx.antigo), []);
+  const corpo = { clienteId: cx.antigo, itens: corte(), payments: dinheiro(6000) };
+  const previa = await req('/api/checkout/preview', { actor: 'admin', method: 'POST', body: corpo });
+  const antes = memDb.comandos.length;
+  const antigo = await req('/api/checkout/close', { actor: 'admin', method: 'POST',
+    body: { ...corpo, idempotencyKey: randomUUID(), revisaoFinanceira: previa.json.data.revisaoFinanceira } });
+  assert.deepEqual([antigo.status, antigo.json.error?.code, antigo.json.error?.details?.checkoutNotCommitted], [409, 'APP_DESATUALIZADO', true]);
+  const semSaldoNemLimite = await req('/api/checkout/close', { actor: 'admin', method: 'POST',
+    body: { ...corpo, clienteId: SEM_LIMITE, idempotencyKey: randomUUID(), revisaoFinanceira: previa.json.data.revisaoFinanceira } });
+  assert.equal(semSaldoNemLimite.json.error?.code, 'APP_DESATUALIZADO', 'o troco também pertence ao fechamento');
+  assert.equal(memDb.comandos.length, antes, 'nada gravado, nada cobrado');
+  const novo = await req('/api/checkout/close', { actor: 'admin', method: 'POST',
+    body: { ...corpo, carteira: null, idempotencyKey: randomUUID(), revisaoFinanceira: previa.json.data.revisaoFinanceira } });
+  assert.equal(novo.status, 201, JSON.stringify(novo.json));
+});
+
+test('a prévia confere saldo e limite e a revisão muda quando a carteira muda', async () => {
+  const previa = carteira => req('/api/checkout/preview', { actor: 'admin', method: 'POST',
+    body: { clienteId: cx.antigo, itens: corte(), payments: dinheiro(6000 - (carteira?.fiadoCentavos || 0)), carteira } });
+  const [sem, fiado, troco] = [await previa(null), await previa({ fiadoCentavos: 1000 }), await previa({ trocoCentavos: 1000, trocoFormaCode: 'dinheiro' })];
+  assert.equal(new Set([sem, fiado, troco].map(r => r.json.data.revisaoFinanceira)).size, 3);
+  assert.deepEqual(fiado.json.data.carteira, { resgateCentavos: 0, fiadoCentavos: 1000, trocoCentavos: 0, trocoFormaCode: null, recebidoCentavos: 5000 });
+  assert.ok(!fiado.json.data.comparativoFormas.some(f => f.formaCode.startsWith('carteira_')));
+  const excesso = await req('/api/checkout/preview', { actor: 'admin', method: 'POST',
+    body: { clienteId: cx.antigo, itens: corte(), payments: [], carteira: { resgateCentavos: 6000 } } });
+  assert.equal(excesso.json.error?.code, 'INSUFFICIENT_WALLET_BALANCE');
+});
+
+// ---------- Estorno (D-142) ----------
+test('estorno total devolve o crédito usado, cancela o fiado e só tira da gaveta o que entrou', async () => {
+  await depositar(cx.volta, 1000);
+  const id = await vender(cx.volta, { pago: 3000, carteira: { resgateCentavos: 1000, fiadoCentavos: 2000 } });
+  const antes = await caixaDoDia();
+  const r = await estornar(id);
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+  const depois = await caixaDoDia();
+  assert.deepEqual(await conta(cx.volta), { credito: 1000, divida: 0 });
+  assert.equal(depois.dinheiro.esperadoCentavos - antes.dinheiro.esperadoCentavos, -3000);
+  assert.equal(depois.estornos.valorCentavos - antes.estornos.valorCentavos, -3000);
+  assert.deepEqual(r.json.data.carteira, { dinheiroDevolvidoCentavos: 3000, creditoDevolvidoCentavos: 1000, fiadoCanceladoCentavos: 2000,
+    fiadoPagoViraCreditoCentavos: 0, cashbackCanceladoCentavos: 0, cashbackJaUsadoCentavos: 0 });
+  assert.equal((await estornar(id)).status, 409, 'segundo estorno é recusado');
+  assert.deepEqual(await conta(cx.volta), { credito: 1000, divida: 0 });
+});
+
+test('estorno repetido com a mesma chave tem um único efeito', async () => {
+  const id = await vender(cx.fiado, { carteira: { fiadoCentavos: 3000 }, pago: 3000 });
+  const corpo = { tipo: 'total', idempotencyKey: randomUUID() };
+  assert.equal((await estornar(id, corpo)).status, 201);
+  const linhas = ledger().length;
+  const de = await estornar(id, corpo);
+  assert.deepEqual([de.status, de.json.data.idempotent], [200, true]);
+  assert.equal(ledger().length, linhas);
+  assert.equal((await conta(cx.fiado)).divida, 6000, 'só o fiado da primeira comanda');
+});
+
+test('estorno parcial devolve cada parte na proporção e o último leva o resíduo', async () => {
+  await depositar(cx.parcial, 1000);
+  const id = await vender(cx.parcial, { n: 3, pago: 16000, carteira: { resgateCentavos: 1000, fiadoCentavos: 1000 } });
+  const itens = memDb.comando_itens.filter(i => i.comando_id === id).map(i => i.id);
+  const antes = await gaveta();
+  const efeitos = [];
+  for (const comandoItemId of itens) {
+    const r = await estornar(id, { tipo: 'parcial', itens: [{ comandoItemId, quantidade: 1 }] });
+    assert.equal(r.status, 201, JSON.stringify(r.json));
+    const { dinheiroDevolvidoCentavos: d, creditoDevolvidoCentavos: c, fiadoCanceladoCentavos: f } = r.json.data.carteira;
+    efeitos.push([d, c, f]);
+    assert.equal(d + c + f, 6000);
+  }
+  assert.deepEqual(efeitos, [[5334, 333, 333], [5332, 334, 334], [5334, 333, 333]]);
+  assert.equal(await gaveta() - antes, -16000);
+  assert.deepEqual(await conta(cx.parcial), { credito: 1000, divida: 0 });
+});
+
+test('fiado já pago volta como crédito; quando não dá para saber qual foi pago, o estorno é recusado sem efeito', async () => {
+  const pago = await vender(cx.pago, { carteira: { fiadoCentavos: 6000 } });
+  await quitar(cx.pago, 2500);
+  const r = await estornar(pago);
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+  assert.deepEqual([r.json.data.carteira.fiadoCanceladoCentavos, r.json.data.carteira.fiadoPagoViraCreditoCentavos], [3500, 2500]);
+  assert.deepEqual(await conta(cx.pago), { credito: 2500, divida: 0 });
+
+  const [a] = [await vender(cx.ambiguo, { carteira: { fiadoCentavos: 6000 } }), await vender(cx.ambiguo, { carteira: { fiadoCentavos: 6000 } })];
+  await quitar(cx.ambiguo, 3000);
+  const antes = { estornos: (memDb.comanda_estornos || []).length, ledger: ledger().length, caixa: await gaveta() };
+  const recusa = await estornar(a);
+  assert.deepEqual([recusa.status, recusa.json.error?.code], [409, 'ESTORNO_FIADO_INDETERMINADO']);
+  assert.deepEqual({ estornos: memDb.comanda_estornos.length, ledger: ledger().length, caixa: await gaveta() }, antes);
+  await quitar(cx.ambiguo, 9000);
+  assert.equal((await estornar(a)).status, 201, 'com tudo pago, volta como crédito');
+  assert.deepEqual(await conta(cx.ambiguo), { credito: 6000, divida: 0 });
+});
+
+test('cashback da venda estornada: cancela o que não foi gasto e informa o que já foi', async () => {
+  flowStore.state.dynamic_pricing_rules = [{ id: randomUUID(), empresa_id: E1, unidade_id: U1, rule_type: 'off_peak_cashback', eligible_scope: 'off_peak_service',
+    cashback_type: 'pct', cashback_value_cents_or_bps: '1000', min_margin_floor_bps: 1000, expiration_fallback_days: 30, is_active: true, created_at: '2026-07-01T00:00:00Z' }];
+  const comCashback = async () => {
+    const id = await vender(cx.cashback, { pago: 6000, carteira: null });
+    const r = await req('/api/contas/checkout/ecossistema', { actor: 'admin', method: 'POST', body: { comandoId: id, clienteId: cx.cashback, idempotencyKey: randomUUID() } });
+    assert.equal(r.json.data?.cashback?.cashback_cents, '600', JSON.stringify(r.json));
+    return id;
+  };
+  const inteiro = await estornar(await comCashback());
+  assert.equal(inteiro.json.data.carteira.cashbackCanceladoCentavos, 600);
+  assert.equal((await conta(cx.cashback)).credito, 0);
+  const usada = await comCashback();
+  await vender(cx.cashback, { pago: 5800, carteira: { resgateCentavos: 200 } });
+  const parte = await estornar(usada);
+  assert.deepEqual([parte.json.data.carteira.cashbackCanceladoCentavos, parte.json.data.carteira.cashbackJaUsadoCentavos], [400, 200]);
+  assert.deepEqual(await conta(cx.cashback), { credito: 0, divida: 0 });
+  flowStore.state.dynamic_pricing_rules = [];
+});
+
+test('comanda antiga com carteira lançada à parte não estorna em dinheiro', async () => {
+  const id = await vender(cx.vencido, { pago: 6000, carteira: null });
+  flowStore.state.client_wallet_ledger.push({ id: randomUUID(), empresa_id: E1, unidade_id: U1, cliente_id: cx.vencido, order_id: id, agendamento_id: null,
+    tx_type: 'checkout_fiado', bucket_type: 'debt_ledger', amount_cents: '-6000', balance_after_cents: '-6000', expires_at: null, reference_ledger_id: null,
+    idempotency_key: 'delta-debt/antiga', created_at: '2026-07-10T00:00:00Z', lot_sequence: '999' });
+  const r = await estornar(id);
+  assert.deepEqual([r.status, r.json.error?.code], [409, 'ESTORNO_CARTEIRA_SEPARADA']);
+});
+
+test('relatórios separam vendido de recebido', async () => {
+  const ler = async () => {
+    const get = async rota => (await req(rota, { actor: 'admin' })).json.data;
+    const [comandas, periodo, resumo, painel, margem, fluxo, saude] = [await get(`/api/comandas?data=${HOJE}`), await get(`/api/caixa/periodo?inicio=${HOJE}&fim=${HOJE}`),
+      await get('/api/financeiro/resumo'), await get('/api/dashboard?visao=painel'), await get(`/api/insights/margin?from=${HOJE}&to=${HOJE}`),
+      await get('/api/insights/cashflow?days=1'), await get('/api/cockpit/saude')];
+    const internas = lista => lista.filter(f => f.formaCode.startsWith('carteira_'));
+    assert.deepEqual([periodo.totais.porForma, resumo.porForma, painel.paymentsByMethod, margem.porForma, fluxo.porForma].flatMap(internas), []);
+    return { comandasRecebido: comandas.resumo.recebidoCentavos, comandasVendido: comandas.resumo.vendidoCentavos,
+      periodoRecebido: periodo.totais.totalBrutoCentavos, periodoVendido: periodo.totais.vendidoCentavos,
+      resumoRecebido: resumo.totals.totalRecebidoCentavos, resumoVendido: resumo.totals.totalVendidoCentavos,
+      margemForma: margem.porForma.reduce((s, f) => s + f.valorCentavos, 0), fluxo: fluxo.curva[0].liquidoCentavos,
+      saudeRecebido: saude.caixa.recebidoCentavos };
+  };
+  const delta = (a, b) => Object.fromEntries(Object.keys(a).map(k => [k, b[k] - a[k]]));
+  const zero = await ler();
+  const id = await vender(cx.relatorio, { pago: 2000, carteira: { fiadoCentavos: 4000 } });
+  const venda = await ler();
+  assert.deepEqual(delta(zero, venda), { comandasRecebido: 2000, comandasVendido: 6000, periodoRecebido: 2000, periodoVendido: 6000, resumoRecebido: 2000,
+    resumoVendido: 6000, margemForma: 2000, fluxo: 2000, saudeRecebido: 2000 });
+  await quitar(cx.relatorio, 4000);
+  assert.equal((await ler()).fluxo - venda.fluxo, 4000, 'o fiado pago aparece no fluxo de caixa quando entra');
+  const antes = await ler();
+  assert.equal((await estornar(id)).status, 201);
+  const d = delta(antes, await ler());
+  assert.deepEqual([d.margemForma, d.fluxo, d.saudeRecebido, d.resumoRecebido], [-2000, -2000, -2000, -2000]);
+});
+
+test('gorjeta não fica fiada: o que entra agora cobre a gorjeta', async () => {
+  const antes = JSON.stringify(flowStore.state.order_tips || []);
+  const fiada = await fechar('admin', cx.gorjeta, { pago: 0, carteira: { fiadoCentavos: 8000 }, gorjetaCentavos: 2000 });
+  assert.deepEqual([fiada.status, fiada.json.error?.code, fiada.json.error?.details?.checkoutNotCommitted], [422, 'GORJETA_FIADA', true]);
+  assert.equal(JSON.stringify(flowStore.state.order_tips || []), antes);
+  assert.equal((await fechar('admin', cx.gorjeta, { pago: 2000, carteira: { fiadoCentavos: 6000 }, gorjetaCentavos: 2000 })).status, 201);
+});
+
+test('cashback não nasce de comanda já estornada', async () => {
+  flowStore.state.dynamic_pricing_rules = [{ id: randomUUID(), empresa_id: E1, unidade_id: U1, rule_type: 'off_peak_cashback', eligible_scope: 'off_peak_service',
+    cashback_type: 'pct', cashback_value_cents_or_bps: '1000', min_margin_floor_bps: 1000, expiration_fallback_days: 30, is_active: true, created_at: '2026-07-01T00:00:00Z' }];
+  const id = await vender(cx.gorjeta, { pago: 6000, carteira: null });
+  assert.equal((await estornar(id)).status, 201);
+  const antes = await conta(cx.gorjeta);
+  const r = await req('/api/contas/checkout/ecossistema', { actor: 'admin', method: 'POST', body: { comandoId: id, clienteId: cx.gorjeta, idempotencyKey: randomUUID() } });
+  assert.deepEqual([r.status, r.json.data.cashback], [201, null]);
+  assert.deepEqual(await conta(cx.gorjeta), antes);
+  flowStore.state.dynamic_pricing_rules = [];
+});
+
+test('a gorjeta do profissional é a paga no fechamento, uma vez', async () => {
+  const lancar = (comandoId, valorCentavos) => req('/api/contas/checkout/ecossistema', { actor: 'recepcao', method: 'POST',
+    body: { comandoId, gorjetas: [{ profissionalId: PROF, valorCentavos }], cashbackOffPeak: false, idempotencyKey: randomUUID() } });
+  const gorjetas = () => JSON.stringify([flowStore.state.order_tips || [],
+    (flowStore.state.professional_wallet_ledger || []).filter(l => l.tax_classification === 'tip_exempt')]);
+  const antes = gorjetas();
+  const semGorjeta = await lancar(await vender(cx.antigo, { pago: 6000, carteira: null }), 5000);
+  assert.deepEqual([semGorjeta.status, semGorjeta.json.error?.code], [409, 'GORJETA_NAO_PAGA']);
+  assert.equal(gorjetas(), antes);
+  // Controle: a gorjeta paga no fechamento chega ao profissional uma vez, mesmo com o app antigo repetindo o envio.
+  const paga = await vender(cx.antigo, { pago: 7000, carteira: null, gorjetaCentavos: 1000 });
+  const comUma = gorjetas();
+  assert.notEqual(comUma, antes);
+  assert.equal((await lancar(paga, 1000)).status, 201);
+  const outra = await lancar(paga, 5000);
+  assert.deepEqual([outra.status, outra.json.error?.code], [409, 'GORJETA_JA_DIVIDIDA']);
+  assert.equal(gorjetas(), comUma);
 });

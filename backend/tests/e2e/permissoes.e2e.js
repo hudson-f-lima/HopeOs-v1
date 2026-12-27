@@ -42,7 +42,7 @@ async function abrirPermissoesDaAna(a) {
   await abrirPermissoesDaAna(a);
   confere('editor: o que vem do papel aparece marcado e travado', await a.locator('#permGrupos .perm-do-papel').count() >= 2);
   const concediveis = await a.$$eval('#permGrupos input[data-perm]', ns => ns.map(n => n.dataset.perm).sort());
-  confere('ao profissional só se oferece agenda de todos e comanda (nada de dinheiro)', JSON.stringify(concediveis) === '["agenda:ver","comanda:fechar"]', JSON.stringify(concediveis));
+  confere('o proprietário pode oferecer ao profissional agenda de todos, comanda e fiado/crédito/troco (D-146)', JSON.stringify(concediveis) === '["agenda:ver","comanda:carteira","comanda:fechar"]', JSON.stringify(concediveis));
   await a.check('#permGrupos input[data-perm="agenda:ver"]');
   await a.check('#permGrupos input[data-perm="comanda:fechar"]');
   const alvos = await a.$$eval('#modalPermissoes button, #permGrupos .perm-item', ns => ns.filter(n => n.offsetParent).map(n => Math.round(n.getBoundingClientRect().height)));

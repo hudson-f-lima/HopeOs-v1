@@ -130,7 +130,7 @@ class ClientAccountService {
     };
   }
 
-  async redeemFifo(scope, { cliente_id, amount_cents, order_id = null, agendamento_id = null, idempotency_key }, { tx } = {}) {
+  async redeemFifo(scope, { cliente_id, amount_cents, order_id = null, agendamento_id = null, idempotency_key, actor_id = null }, { tx } = {}) {
     requireScope(scope);
     const requested = cents(amount_cents, 'amount_cents');
     if (requested <= 0n) throw createAppError('INVALID_REDEEM_AMOUNT', 'Valor de resgate deve ser positivo.', 422);
@@ -138,7 +138,7 @@ class ClientAccountService {
       throw createAppError('IDEMPOTENCY_REQUIRED', 'idempotency_key obrigatório.', 422);
     }
     if (!tx) {
-      return this.store.transaction(t => this.redeemFifo(scope, { cliente_id, amount_cents, order_id, agendamento_id, idempotency_key }, { tx: t }));
+      return this.store.transaction(t => this.redeemFifo(scope, { cliente_id, amount_cents, order_id, agendamento_id, idempotency_key, actor_id }, { tx: t }));
     }
 
     await repo.lockScope(tx, scope);
@@ -175,7 +175,8 @@ class ClientAccountService {
         amount_cents: requested.toString(),
         idempotency_key,
         order_id,
-        agendamento_id
+        agendamento_id,
+        created_by_user_id: actor_id
       }, { tx });
     } catch (err) {
       if (err.message === 'SALDO_INSUFICIENTE') {
@@ -212,7 +213,8 @@ class ClientAccountService {
     order_total_cents,
     received_amount_cents,
     wallet_redeemed_cents = 0,
-    idempotency_key
+    idempotency_key,
+    actor_id = null
   }, { tx } = {}) {
     requireScope(scope);
     if (!cliente_id || !order_id || typeof idempotency_key !== 'string' || !idempotency_key.trim()) {
@@ -223,7 +225,7 @@ class ClientAccountService {
     const redeemed = nonNeg(wallet_redeemed_cents, 'wallet_redeemed_cents');
     if (!tx) {
       return this.store.transaction(t => this.applyCheckoutBalanceDelta(scope, {
-        cliente_id, order_id, order_total_cents, received_amount_cents, wallet_redeemed_cents, idempotency_key
+        cliente_id, order_id, order_total_cents, received_amount_cents, wallet_redeemed_cents, idempotency_key, actor_id
       }, { tx: t }));
     }
 
@@ -303,6 +305,7 @@ class ClientAccountService {
           tx_type: txType,
           bucket_type: bucketType,
           amount_cents: delta.toString(),
+          created_by_user_id: actor_id,
           idempotency_key: ledgerKey
         }
       }], { tx });
@@ -420,7 +423,8 @@ class ClientAccountService {
 
   // Recebimento no caixa (D-131): crédito avulso (só crédito) ou quitação de fiado (abate o fiado primeiro;
   // o excedente vira crédito livre). Uma linha em caixa_recebimentos_carteira e os lançamentos ligados a ela.
-  async receiveCash(scope, { cliente_id, operation_type, amount_cents, forma_code, data, reason, idempotency_key, actor_id }, { tx } = {}) {
+  // order_id liga o crédito à comanda em que o troco foi guardado (D-146); fora dela, fica nulo.
+  async receiveCash(scope, { cliente_id, operation_type, amount_cents, forma_code, data, reason, idempotency_key, actor_id, order_id = null }, { tx } = {}) {
     requireScope(scope);
     if (!cliente_id) throw createAppError('CLIENT_REQUIRED', 'clienteId obrigatório.', 422);
     if (!['credit_deposit', 'debt_settlement'].includes(operation_type)) throw createAppError('INVALID_OPERATION', 'Operação inválida.', 422);
@@ -434,7 +438,7 @@ class ClientAccountService {
     const chave = chaveValida(idempotency_key);
     const autor = exigirAutor(actor_id);
     if (!tx) {
-      const req = { cliente_id, operation_type, amount_cents, forma_code, data, reason, idempotency_key, actor_id };
+      const req = { cliente_id, operation_type, amount_cents, forma_code, data, reason, idempotency_key, actor_id, order_id };
       return this.store.transaction(t => this.receiveCash(scope, req, { tx: t }));
     }
 
@@ -468,7 +472,7 @@ class ClientAccountService {
       debt_settled_cents: quitado.toString(), credit_added_cents: credito.toString(),
       idempotency_key: receiptKey, created_by_user_id: autor, reason: motivo
     });
-    const base = { cliente_id, order_id: null, agendamento_id: null, expires_at: null, reference_ledger_id: null,
+    const base = { cliente_id, order_id, agendamento_id: null, expires_at: null, reference_ledger_id: null,
       created_by_user_id: autor, reason: motivo, cash_receipt_id: receipt.id };
     const lancamentos = [];
     if (quitado > 0n) lancamentos.push({ table: 'client_wallet_ledger', record: { ...base, tx_type: 'debt_settled_manual',

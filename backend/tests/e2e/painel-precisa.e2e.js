@@ -150,7 +150,7 @@ const temasRepetidos = itens => { const vistos = new Set(); const rep = new Set(
   await semear('comandos', comandas);
   await semear('comando_itens', itensComanda);
   const agenda = (cli, horario) => ({ id: randomUUID(), empresa_id: empresa, profissional_id: ana.id, servico_id: barba.id, cliente_id: cli.id, data: hojeSP, horario, duracao_min: 30, status: 'agendado', valor_centavos: 4000 });
-  await semear('agendamentos', [agenda(rita, '14:00:00'), agenda(dani, '15:00:00')]);
+  await semear('agendamentos', [agenda(rita, '14:00:00'), agenda(dani, '23:59:00')]);
 
   // ---- 2b. Respostas fora de ordem: o cartão só conclui quando toda fonte que o papel vê respondeu ou falhou ----
   const FONTES = { cockpit: ['/api/cockpit', 'avulsos_frequentes'], caixa: ['/api/caixa/fechamento', 'caixa'], retenção: ['/api/painel/resumo', 'chamar'] };

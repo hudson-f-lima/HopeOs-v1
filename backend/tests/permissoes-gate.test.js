@@ -116,17 +116,17 @@ test('G02 matriz documentada = matriz implementada (docs/PERMISSOES.md gerado do
   assert.strictEqual(doc, gerarMatriz(), 'rode: node backend/scripts/gerar-matriz-permissoes.js --escrever');
 });
 
-test('G03 mínimo por papel; ao profissional só se concede agenda de todos e comanda de qualquer um (nada de dinheiro)', () => {
+test('G03 mínimo por papel; ao profissional só se concede agenda de todos e comanda de qualquer um e, a critério do dono, fiado, crédito e troco (D-146)', () => {
   const r = permissoesEfetivas('recepcao', []);
-  for (const c of ['comanda:estornar', 'painel:financeiro', 'comissoes:pagar', 'metas:definir', 'catalogo:editar', 'equipe:permissoes', 'ganhos:ver']) assert.ok(!r[c], `recepção não deveria ter ${c}`);
+  for (const c of ['comanda:carteira', 'comanda:estornar', 'painel:financeiro', 'comissoes:pagar', 'metas:definir', 'catalogo:editar', 'equipe:permissoes', 'ganhos:ver']) assert.ok(!r[c], `recepção não deveria ter ${c}`);
   assert.deepStrictEqual([r['agenda:lembretes'], r['clientes:contato']], ['total', 'total']);
   const p = permissoesEfetivas('profissional', []);
   for (const c of ['agenda:ver', 'agenda:criar', 'agenda:encaixar', 'agenda:editar', 'agenda:atender', 'agenda:cancelar', 'comanda:fechar', 'ganhos:ver', 'metas:ver', 'desempenho:ver']) assert.strictEqual(p[c], 'proprio', c);
-  for (const c of ['espera:ver', 'caixa:conferir', 'painel:operacional', 'clientes:editar', 'clientes:contato', 'agenda:lembretes']) assert.ok(!p[c], `profissional não deveria ter ${c}`);
+  for (const c of ['comanda:carteira', 'espera:ver', 'caixa:conferir', 'painel:operacional', 'clientes:editar', 'clientes:contato', 'agenda:lembretes']) assert.ok(!p[c], `profissional não deveria ter ${c}`);
   assert.deepStrictEqual([p['clientes:ver'], p['clientes:criar']], ['total', 'total'], 'vê o nome e cadastra cliente novo');
-  assert.deepStrictEqual(PERMISSOES.filter(x => x.profissional).map(x => x.codigo), ['agenda:ver', 'comanda:fechar']);
+  assert.deepStrictEqual(PERMISSOES.filter(x => x.profissional).map(x => x.codigo), ['agenda:ver', 'comanda:fechar', 'comanda:carteira']);
   const dinheiro = PERMISSOES.filter(x => x.nivel !== 'operacao').map(x => x.codigo);
-  for (const c of ['comanda:estornar', 'comissoes:pagar', 'caixa:fechar', 'caixa:movimentar', 'catalogo:editar', 'pagamentos:editar', 'estoque:ajustar', 'painel:financeiro', 'ganhos:ver', 'clientes:contato']) assert.ok(dinheiro.includes(c), `${c} deveria ser sensível`);
+  for (const c of ['comanda:carteira', 'comanda:estornar', 'comissoes:pagar', 'caixa:fechar', 'caixa:movimentar', 'catalogo:editar', 'pagamentos:editar', 'estoque:ajustar', 'painel:financeiro', 'ganhos:ver', 'clientes:contato']) assert.ok(dinheiro.includes(c), `${c} deveria ser sensível`);
   assert.strictEqual(Object.keys(permissoesEfetivas('admin', [])).length, PERMISSOES.length, 'administrador tem todas');
 });
 
@@ -217,7 +217,7 @@ test('G11 profissional nunca recebe dinheiro (nem do dono); gerente não concede
   }
   const ok = await definir('prof', ['agenda:ver', 'comanda:fechar'], 'h.gestor.s');
   assert.strictEqual(ok.status, 200, 'controle negativo: o que é permitido passa');
-  for (const c of ['comanda:estornar', 'comissoes:pagar', 'painel:financeiro', 'ganhos:ver']) {
+  for (const c of ['comanda:carteira', 'comanda:estornar', 'comissoes:pagar', 'painel:financeiro', 'ganhos:ver']) {
     const r = await definir('recep', [c], 'h.gestor.s');
     assert.deepStrictEqual([r.status, motivo(r)], [403, 'SO_ADMIN_CONCEDE'], c);
   }
@@ -286,7 +286,7 @@ test('G16 tela de equipe: o gerente só mexe no profissional, e só em agenda de
   const r = await request('GET', '/api/equipe/permissoes', { token: 'h.gestor.s' });
   assert.strictEqual(r.status, 200);
   const por = Object.fromEntries(r.data.data.pessoas.map(p => [p.role === 'gestor' && p.voce ? 'eu' : p.nome, p]));
-  assert.deepStrictEqual(por.Ana.editaveis, ['agenda:ver', 'comanda:fechar']);
+  assert.deepStrictEqual(por.Ana.editaveis, ['agenda:ver', 'comanda:fechar'], 'o gerente não concede fiado, crédito e troco: é sensível');
   assert.deepStrictEqual([por.eu.editaveis, por['Gerente Dois'].editaveis, por.Dona.editaveis, por.Recepcionista.editaveis], [[], [], [], []]);
   const doDono = (await request('GET', '/api/equipe/permissoes')).data.data.pessoas.find(p => p.nome === 'Recepcionista');
   assert.ok(doDono.editaveis.includes('comanda:estornar'), 'controle negativo: o dono concede o sensível à recepção');

@@ -1,9 +1,9 @@
 // E2E + Homologação Piloto DEEP (Playwright/Chromium): Onda 05 (M11 · M14 · M15 · M16)
 // Cobre: simples + métricas viewport (390x844 / 360x800, alvos >=44px, contraste sRGB >=4,5:1 claro/escuro),
-// multi-profissional + edição inline (sem campo Token) + gorjeta separada tip_exempt,
-// carteira FIFO + delta (+crédito / -fiado / bloqueio limite) + cashback off-peak + reagendamento 15d/21d,
+// multi-profissional + edição inline (sem campo Token) + gorjeta paga na comanda,
+// carteira FIFO + fiado, crédito e troco no próprio fechamento (D-146) + bloqueio de limite + cashback off-peak + reagendamento 15d/21d,
 // split + guarda offline (setOffline(true)), permissões (admin/recepcao/profissional) e Ganhos M16 (vale 80% + lote NFSe).
-const { autorizacaoAdmin } = require('./sessao-fixture');
+const { autorizacaoAdmin, conceder } = require('./sessao-fixture');
 const { chromium } = require('playwright');
 
 const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
@@ -59,6 +59,18 @@ async function entrar(b, email, esperados = []) {
   confere('seed dev pronto (Ana, Bruno, Cliente Teste)', Boolean(ana && bruno && clienteTeste));
 
   const b = await chromium.launch();
+
+  // Sem a permissão, a comanda não oferece crédito, fiado nem troco.
+  const { ctx: ctxSem, p: sem } = await entrar(b, 'recepcao@dev.local');
+  await sem.click('#navCheckout');
+  await sem.click('#btnNovaComanda');
+  await escolher(sem, '#coCliente', 'Cliente Teste');
+  await sem.waitForFunction(() => /Disponível/.test(document.getElementById('coCarteiraBox')?.textContent || ''));
+  confere('sem a permissão: vê o saldo, mas não usa crédito nem lança fiado',
+    (await sem.locator('#coCarteiraUsar').count()) === 0 && !(await sem.isVisible('#coDeltaDetails')));
+  await ctxSem.close();
+  // D-146: fiado, crédito e troco começam só com a gestão; o proprietário concede.
+  await conceder(API, 'recepcao', ['comanda:carteira']);
 
   // ---- 1. Recepção: métricas viewport (claro & escuro), contraste, alvos, edição inline, gorjetas separadas, FIFO, crédito/fiado, 15d, offline ----
   const { ctx: ctxRec, p: rec } = await entrar(b, 'recepcao@dev.local');
@@ -133,11 +145,6 @@ async function entrar(b, email, esperados = []) {
   await rec.selectOption('[data-edit-prof="1"]', bruno.id);
   await rec.click('[data-salvar-item="1"]');
 
-  // Gorjeta separada multi-profissional (Ana 10,00; Bruno 5,00)
-  await rec.waitForSelector('#coGorjetaProfBox:not(.hidden)');
-  await rec.fill('#coGorjetaProf_0', '1000');
-  await rec.fill('#coGorjetaProf_1', '500');
-
   // Validar sRGB contrast ratio >= 4.5:1 no claro e no escuro
   const verificarContraste = async () => rec.evaluate(() => {
     const parseColor = (str) => {
@@ -161,7 +168,7 @@ async function entrar(b, email, esperados = []) {
       }
       return { r: 255, g: 255, b: 255, a: 1 };
     };
-    const targets = ['#coCarteiraBox .co5-pill-ok', '#coCarteiraBox .co5-pill-warn', '#coGorjetaProfBox .co5-tip-prof-head strong', '#coGorjetaProfBox .co5-pill-ok', '#btnSimular'];
+    const targets = ['#coCarteiraBox .co5-pill-ok', '#coCarteiraBox .co5-pill-warn', '#btnSimular'];
     return targets.map(sel => {
       const el = document.querySelector(sel);
       if (!el) return { sel, ratio: 0 };
@@ -196,20 +203,18 @@ async function entrar(b, email, esperados = []) {
 
   await rec.click('#btnSimular');
   await rec.waitForSelector('#cardPreview:not(.hidden)');
+  confere('resumo destaca o que entra agora: R$ 85,00', /85,00/.test(await rec.textContent('#pvRecebido')), await rec.textContent('#pvRecebido'));
   await rec.click('#btnFechar');
   await rec.waitForSelector('#coOnda05Result:not(.hidden)');
 
   const resTxt = await rec.textContent('#coOnda05Result');
-  confere('resultado mostra FIFO R$ 30,00, +R$ 15,00 crédito, cashback e gorjetas isentas',
-    /30,00/.test(resTxt) && /15,00/.test(resTxt) && /Crédito livre/.test(resTxt) && /10,00/.test(resTxt) && /15,00/.test(resTxt), resTxt);
+  confere('resultado mostra crédito usado R$ 30,00 e troco guardado R$ 15,00',
+    /Crédito usado\s*R\$\s*30,00/.test(resTxt) && /Troco guardado como crédito\s*R\$\s*15,00/.test(resTxt), resTxt);
+  const pagos = (await db('comando_pagamentos')).map(x => [x.forma_code, x.valor_centavos]).sort();
+  confere('comanda de R$ 100,00 grava R$ 70,00 em Pix e R$ 30,00 de crédito, sem inflar o caixa',
+    JSON.stringify(pagos) === JSON.stringify([['carteira_credito', 3000], ['pix', 7000]]), JSON.stringify(pagos));
 
-  const tipsDb = await db('order_tips');
-  confere('order_tips gravadas com tip_exempt separadas por Ana (10,00) e Bruno (5,00)',
-    tipsDb.length === 2 &&
-    tipsDb.every(t => t.tax_classification === 'tip_exempt') &&
-    tipsDb.some(t => t.professional_id === ana.id && t.amount_cents === '1000') &&
-    tipsDb.some(t => t.professional_id === bruno.id && t.amount_cents === '500'),
-    JSON.stringify(tipsDb));
+  confere('comanda sem gorjeta não lança gorjeta', (await db('order_tips')).length === 0);
 
   // Quick rebook +15d
   await rec.waitForSelector('#coQuickRebook:not(.hidden)');
@@ -240,20 +245,20 @@ async function entrar(b, email, esperados = []) {
 
   const cmdsBeforeLimit = (await db('comandos')).length;
   await rec.click('#btnSimular');
-  await rec.waitForSelector('#cardPreview:not(.hidden)');
-  await rec.click('#btnFechar');
   await rec.waitForTimeout(400);
+  confere('acima do limite não simula nem fecha', !(await rec.isVisible('#cardPreview')) && await rec.isDisabled('#btnFechar'));
   confere('bloqueio de fiado impediu gravação da comanda acima do limite', (await db('comandos')).length === cmdsBeforeLimit);
 
   // Ajustar para recebido 100,00 -> fiado 80,00 (dentro do limite 150,00) + Split payment
   await rec.fill('#coValorRecebido', '10000');
   confere('fiado de 80,00 aceito dentro do limite', await rec.locator('#coDeltaErro').evaluate(e => e.classList.contains('hidden')));
 
-  // Split: 100,00 pix + 80,00 dinheiro
+  // Split do que entra agora (100,00): 60,00 pix + 40,00 dinheiro; os outros 80,00 ficam fiados
   await rec.click('#splitToggle');
   await rec.selectOption('.split-row-form[data-split-idx="0"]', 'pix');
-  await rec.fill('.split-row-input[data-split-idx="0"]', '10000');
+  await rec.fill('.split-row-input[data-split-idx="0"]', '6000');
   await rec.selectOption('.split-row-form[data-split-idx="1"]', 'dinheiro');
+  confere('a última linha recebe só o que falta em dinheiro', /40,00/.test(await rec.textContent('.split-row-amount[data-split-idx="1"]')));
   await rec.click('#btnSimular');
   await rec.waitForSelector('#cardPreview:not(.hidden)');
 

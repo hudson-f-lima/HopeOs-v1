@@ -12,6 +12,11 @@ on:
 permissions:
   contents: read
 
+# Commit novo ou etiqueta no PR cancela a rodada anterior do mesmo PR. A main nunca é cancelada.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   offline-gates:
     name: Gates offline (sem Supabase)

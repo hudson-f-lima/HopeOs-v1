@@ -24,7 +24,7 @@ Todo PR já precisa dos 5 checks verdes para entrar na `main`. A coluna do meio 
 | Parte | Quando vai ao ar | Espera o CI da `main`? | No ar em 27/12, antes deste documento entrar |
 |---|---|---|---|
 | App (PWA), GitHub Pages | Workflow `Publicar PWA`, depois do CI verde da `main` | **Sim** (#280) | `06ecb81`, cache `hope-os-shell-32e68f5843010d0b` |
-| API, Render `hopeos-v1` | A cada commit na `main` que muda `backend/` | **Não.** A troca para esperar o CI foi autorizada pelo Owner em 27/12; até ela ser conferida no Render, conte que não espera | `e4c3df0` |
+| API, Render `hopeos-v1` | Commit na `main` que muda `backend/`, depois de todas as checagens dele | **Sim**, desde 27/12, às 14h36 (`After CI Checks Pass`, conferido no Render). Uma checagem que falhe segura a API, inclusive a prévia do Supabase; aí a publicação é manual | `e4c3df0` |
 | Banco, Supabase `hopeos-v1` | O merge na `main` aplica a migration nova (D-010) | **Não** | `001`–`047` (a `036` não existe) |
 
 Também existe uma cópia estática no Render (`hopeos-v1-frontend`), que publica por commit e não é o endereço oficial. A API no Cloud Run (D-139) é só homologação.
@@ -36,16 +36,16 @@ Também existe uma cópia estática no Render (`hopeos-v1-frontend`), que public
 - **BLOQUEADAS:** V1.5, rede de unidades (D-073) e escala global.
 
 ### Prioridade
-1. **Corrigir carteira, fiado, troco e estorno.** Em andamento, autorizada pelo Owner em 27/12; ainda sem PR mesclado. Condição combinada: a API passa a esperar o CI antes de essa correção ir ao ar.
+1. **Corrigir carteira, fiado, troco e estorno.** No ar desde 27/12 (#286, D-146, `c98a8c7`), sem migration; a API publicou só depois do CI, como combinado. Faltam dois passos do Owner: conceder `comanda:carteira` à equipe e testar no celular.
 2. Nada mais tem ordem aprovada. As outras frentes esperam a escolha do Owner.
 
-Em desenho, **sem código autorizado:** nova tela de comanda e gorjeta para vários colaboradores; o código delas só começa depois da prioridade 1 e com o sim do Owner. Em análise, sem merge: revisão das duas skills de interface.
+Em desenho, **sem código autorizado:** nova tela de comanda e gorjeta para vários colaboradores; o código delas só começa depois da prioridade 1 e com o sim do Owner.
 
 ### PRs e merge
 - **Nenhum merge na `main` sem o sim do Owner para aquele PR.** Vale também para documentação. CI verde, revisão aprovada, comentário em PR e o sim dado a outro PR não substituem esse sim. O classificador de risco está em sombra e não libera nada.
 - **Retidos pelo Owner, não mexer sem o sim dele:** #236 e #238 (caixa; só entram juntos, porque envolvem banco, API e app), #262 (prévia semanal da equipe) e #273 (laboratório de unidade na agenda).
 - Qualquer outro PR aberto também espera o sim. Não estar na lista de retidos não o libera.
-- Integrados por último: #279, #280, #281 e #282, em 27/12. O #232 (migration `047`, D-143) entrou em 26/12.
+- O que está aberto e o que entrou por último **não** se lista aqui, porque envelhece a cada merge: veja os [PRs abertos](https://github.com/hudson-f-lima/HopeOs-v1/pulls) e o `git log` da `main`.
 
 Fluxo adotado pelo Owner em 27/12: teste de segurança local existente → revisão independente → CI → integração → validação publicada, sem criar novos controles.
 
@@ -64,13 +64,13 @@ Se um item abaixo divergir do texto, vale o que a conferência mostrar, e esta s
 | Quais PRs estão abertos? | `gh api "repos/hudson-f-lima/HopeOs-v1/pulls?state=open"` |
 | Qual versão da API está no ar? | `commit_sha` em `https://hopeos-v1.onrender.com/api/health`; compare com `git log -1 --format=%H origin/main -- backend/` |
 | Qual versão do app está no ar? | Linha "No ar" na última execução de `Publicar PWA` em que o job de publicação rodou |
-| A API já espera o CI? | Render → `hopeos-v1` → Settings → Auto-Deploy |
+| A API espera o CI? | Render → `hopeos-v1` → Settings → Auto-Deploy em `After CI Checks Pass` |
 | Até que migration o repositório vai? | `tail -1 supabase/migrations.lock` |
 | Até que migration o banco vai? | `list_migrations` do projeto `hopeos-v1`, só leitura |
 | O salão já usa o HOPE OS? O que está retido? | Só o Owner responde. Sem palavra nova dele, vale o que está aqui |
 
 ### Como manter
-Corrija esta seção no lugar, com data e SHA novos, em vez de acrescentar parágrafos. Escreva como o projeto fica **depois** do merge, sem dizer que o próprio PR está em rascunho. Em conflito, fica a conferência mais recente. Evidência e detalhe vão para o PR e para [DECISIONS.md](DECISIONS.md).
+Corrija esta seção no lugar, com data e SHA novos, em vez de acrescentar parágrafos. Trabalho em andamento fica no GitHub; aqui entra só o que muda pouco: uso, publicação, prioridade e o que o Owner reteve. Escreva como o projeto fica **depois** do merge, sem dizer que o próprio PR está em rascunho. Em conflito, fica a conferência mais recente. Evidência e detalhe vão para o PR e para [DECISIONS.md](DECISIONS.md).
 
 ---
 
@@ -108,7 +108,7 @@ Corrija esta seção no lugar, com data e SHA novos, em vez de acrescentar pará
 | CI Postgres 17 + Auditoria V2 × evolução V1 | Integrado (PR #208, squash `ed92cb4`, 15/12): job SQL do CI em `postgres:17` (alinhado à produção 17.11) e veredito de evoluir V1 | [PR #208](https://github.com/hudson-f-lima/HopeOs-v1/pull/208) · [AUDITORIA_V2](audit/AUDITORIA_V2_2026-12-15.md) |
 | M16 · PR 5 (virada de leitura D-137 + 410 + estorno no ledger) | Integrada em 17/12 (squash `7cbd54c`), após o corte de produção do mesmo dia (`diferenca = 0`, Passo 6a `PASS`); zero migration/UI. Fim do dual-write de `comando_gorjetas` segue **BLOQUEADO** (046+) | [PR #207](https://github.com/hudson-f-lima/HopeOs-v1/pull/207) |
 | M16 · PR 6 (tela "Pagar a equipe") | Integrada em 18/12 (squash `f28d685`), zero migration. Uso depende de `EQUIPE_PAGAMENTOS_LIBERADOS`, decisão separada do Owner | [PR #210](https://github.com/hudson-f-lima/HopeOs-v1/pull/210) |
-| D-142 · compensação da carteira no estorno | Regra aprovada em 20/12; não implementada até 26/12. Situação em [Estado atual](#estado-atual) | [D-142](DECISIONS.md#d-142--compensação-da-carteira-do-cliente-e-conciliação-de-ciclos-absorvidos) |
+| D-142 · compensação da carteira no estorno | Regra aprovada em 20/12; implementada pela D-146, com limite no item 5 (sem fila de conciliação). Situação em [Estado atual](#estado-atual) | [D-142](DECISIONS.md#d-142--compensação-da-carteira-do-cliente-e-conciliação-de-ciclos-absorvidos) |
 | Painel, capacidade e PWA (24 a 26/12) | Integrados, zero migration: Raio-X na lente Financeiro ([#245](https://github.com/hudson-f-lima/HopeOs-v1/pull/245)), capacidade histórica ([#246](https://github.com/hudson-f-lima/HopeOs-v1/pull/246), [#249](https://github.com/hudson-f-lima/HopeOs-v1/pull/249), [#250](https://github.com/hudson-f-lima/HopeOs-v1/pull/250), [#253](https://github.com/hudson-f-lima/HopeOs-v1/pull/253)), simulação pura de cashback ([#251](https://github.com/hudson-f-lima/HopeOs-v1/pull/251)), fonte Inter local ([#260](https://github.com/hudson-f-lima/HopeOs-v1/pull/260)) e revalidação da entrada da PWA ([#267](https://github.com/hudson-f-lima/HopeOs-v1/pull/267)). O PRD do M28.2 segue bloqueado | PRs citados |
 | Checkout: cobertura do plano antes do Simular | Integrado (PR #199, squash `2e01f30`, 14/12). Toca `checkout.js`, o mesmo arquivo dos PRs 10–12 (M30) | [PR #199](https://github.com/hudson-f-lima/HopeOs-v1/pull/199) |
 | Checkout · PR-4a / PR-4b (046) | **Integrada e aplicada em produção em 22/12** (D-141): spec PR #214 (`97f3b4f`), código e migration PR #223 (`6553f10`), paridade PostgreSQL 17 × `memoryBackend` PR #228 (`37f6668`). Prova com uma comanda sintética vinda da agenda aceita pelo Owner em 26/12 (PR #232). `EQUIPE_PAGAMENTOS_LIBERADOS=false`; ligar é decisão separada do Owner | [PR #223](https://github.com/hudson-f-lima/HopeOs-v1/pull/223) · [PR #228](https://github.com/hudson-f-lima/HopeOs-v1/pull/228) · [SPEC e inventário](planning/CHECKOUT_046_UNICIDADE_ASSINATURA_DRAFT.md) |
