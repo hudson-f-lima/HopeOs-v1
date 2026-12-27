@@ -29,6 +29,7 @@ Cubra estados aplicáveis: vazio, carregando, erro, offline, conflito, sem permi
 - **Dashboard:** KPI com período/unidade/contexto, detalhe sob demanda, métricas críticas visíveis.
 - **Formulário:** contexto, validação inline, condicionais e rascunho; sem passos artificiais.
 - **Gestão:** busca/filtros por intenção, lote de escopo claro, confirmação proporcional ao risco.
+- **Microcard:** dado de apoio que muda a decisão da tarefa (saldo, dívida, pendência) ocupa uma linha e só aparece quando há algo a apresentar. Zero confirmado some; falha de consulta nunca some. Não vale para tela de consulta, total nem indicador. Regra completa: `references/spec.md`.
 Algoritmo e padrões completos: `references/spec.md`.
 
 ## Scorecard e gate

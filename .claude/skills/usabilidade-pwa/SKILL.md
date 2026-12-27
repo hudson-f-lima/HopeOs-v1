@@ -22,7 +22,7 @@ Para auditoria completa, entre com cada conta do seed (`admin@dev.local`, `recep
 | Nenhuma resposta ≥ 400 ao abrir e navegar | `p.on('response', r => { if (r.status() >= 400) erros.push(...) })` — o runner reprova lista não vazia |
 | Nenhum erro de página nem violação de CSP | `p.on('pageerror')`; roteiro `csp` |
 | O papel só vê o que pode usar | Botão e aba escondidos por `sessionRoleIn`; o backend continua negando (403) |
-| Estado vazio explica o que fazer | Texto em `.empty-state`, nunca área em branco |
+| Estado vazio explica o que fazer | Em tela, lista ou busca: texto em `.empty-state`, nunca área em branco. Exceção: microcard com zero confirmado não aparece (regra em `intelligent-compact-ui-ux/references/spec.md`) |
 | Erro diz o que aconteceu, em português | Mensagem do backend em pt-BR; nada de "updated", "Error", código cru |
 | Carregamento visível | Ação com rede mostra "Gerando…/Carregando…" e desabilita o botão |
 | Valor da tela = valor do banco | Compare `data-*` da tela com `GET /__db/<tabela>` do dev-memory-api |
