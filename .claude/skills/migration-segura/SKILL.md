@@ -1,6 +1,6 @@
 ---
 name: migration-segura
-description: Ciclo completo e seguro de criação, validação e registro de uma migration SQL autorizada (mediante autorização específica) no HOPE OS / KortexOS — pré-condições de governança, regras SECURITY DEFINER / RLS / locks sem deadlock, rollback obrigatório, gate SQL, concorrência, espelho em memoryBackend.js e migrations.lock. Use sempre que o Platform Owner autorizar uma migration nova (os casos 031/032 abaixo são referência histórica).
+description: Ciclo seguro de uma migration SQL no HOPE OS (RLS, SECURITY DEFINER, locks, rollback, gate SQL e migrations.lock). Use somente quando o Platform Owner autorizar uma migration nova.
 ---
 
 # Migration segura autorizada — HOPE OS / KortexOS

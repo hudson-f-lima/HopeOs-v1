@@ -1,6 +1,6 @@
 ---
 name: fechar-pendencias
-description: Triar e ordenar as tarefas em aberto do HOPE OS / KortexOS e levar cada uma a um PR rascunho que se mescla sem conflito — classificar (livre, precisa de autorização, precisa de migration, bloqueado), escolher a de maior impacto, um PR por decisão a partir da main, numeração D-xxx, pontos de conflito entre PRs paralelos e o que nunca fazer sem ordem. Use quando o usuário disser "iniciar pendências", "tarefas em aberto", "o que falta", "seguir a decisão mais inteligente" ou ao terminar uma entrega e escolher a próxima.
+description: Triar o que está em aberto no HOPE OS, escolher a próxima tarefa e evitar conflito entre PRs paralelos. Use para "iniciar pendências", "tarefas em aberto", "o que ficou pendente", "seguir a decisão mais inteligente" ou ao terminar uma entrega.
 ---
 
 # Fechar pendências — HOPE OS / KortexOS
@@ -11,7 +11,7 @@ A triagem seleciona uma tarefa de implementação posterior conforme AGENTS.md.
 
 ## 1. Levantar o que está aberto (fatos, não memória)
 - `docs/PROJECT_STATE.md`: a seção Estado atual. As linhas "pendente" do histórico podem já estar resolvidas; confira antes de listar.
-- `docs/DECISIONS.md`: as linhas "Pendente:" das últimas D-xxx.
+- `docs/planning/MIGRACOES_PENDENTES.md`: o que espera migration e o que falta em cada item.
 - PRs abertos: conector GitHub disponível ou `gh pr list --state open`. Um PR verde à espera do dono **não** é tarefa sua. Só o cite.
 - `docs/planning/INTEGRACOES_FUTURAS.md`: o que já está encaminhado.
 

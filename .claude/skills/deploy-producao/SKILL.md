@@ -1,6 +1,6 @@
 ---
 name: deploy-producao
-description: Publicar o HOPE OS em produção com segurança (Supabase hopeos-v1 + backend Render + PWA) — ordem dos passos, lista exata de variáveis do Render, ferramentas doctor / bootstrap-admin / smoke, primeiro admin, rollback e o que nunca fazer. Use quando o usuário pedir para "publicar", "subir", "reativar o Render", "fazer o deploy", "criar o primeiro admin" ou "conferir produção".
+description: Publicar o HOPE OS (Supabase, Render, PWA) com segurança. Use para "publicar", "subir", "fazer o deploy", "reativar o Render", "criar o primeiro admin", rollback ou "conferir produção".
 ---
 
 # Deploy em produção — HOPE OS
