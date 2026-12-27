@@ -1,14 +1,6 @@
 # Regras de tela do HopeOs
 
-Fonte única das regras visuais, de estados e de padrões. A skill `intelligent-compact-ui-ux` cria com elas; a `usabilidade-pwa` revisa contra elas. Mude a regra aqui, nunca nas skills.
-
-## Tokens
-Os valores vivem no código, não neste arquivo: `:root` de `apps/business/css/app.css` (Business) e de `apps/client/css/agendar.css` (Cliente), nos temas claro e escuro. Leia lá o nome e o valor, porque os nomes mudam de um app para o outro; em código novo, não escreva cor, espaço ou raio direto no componente.
-
-- **Texto de estado:** no Business, `--success`, `--error`, `--warning` e `--info`; no Cliente, `--ok` e `--erro` (não há token de aviso nem de espaço: siga o padrão vizinho). Os `--status-*` servem para ponto, borda e preenchimento, sempre com rótulo: no tema claro não têm contraste para texto.
-- **Marca:** cor do salão só entra por `packages/shared/src/brand-theme.js`, que calcula o contraste. Marca nunca altera cor de estado.
-- **Proporção 80-15-5:** superfície, hierarquia, ação e estado. Alerta pode exceder.
-- **Movimento:** 150 a 250 ms, desligado para quem pede menos movimento.
+Fonte única das regras de tela: `intelligent-compact-ui-ux` cria com elas, `usabilidade-pwa` revisa contra elas. Mude a regra aqui, nunca nas skills.
 
 ## Toque, leitura e acesso
 - Alvo abaixo de 44×44 px reprova (`--tap-min` no Business); 48×48 é a meta para tela nova. Meça a área real; alvos não se sobrepõem e nada depende de hover.
@@ -23,7 +15,7 @@ Os valores vivem no código, não neste arquivo: `:root` de `apps/business/css/a
 - Edição simples é inline; tarefa contextual abre gaveta; tarefa longa, página; risco pede diálogo de confirmação.
 
 ## Matriz de estados
-Microcard tem tabela própria, abaixo, e ela prevalece.
+Para microcard, vale a tabela dele.
 
 | Estado | A tela deve |
 |---|---|
@@ -79,6 +71,14 @@ Contexto já preenchido, validação no campo, campo condicional e rascunho; sem
 
 ### Gestão
 Busca e filtro por intenção. Lote mostra o escopo antes de aplicar; a confirmação é proporcional ao risco.
+
+## Tokens
+Os valores vivem no código, não neste arquivo: `:root` de `apps/business/css/app.css` (Business) e de `apps/client/css/agendar.css` (Cliente), nos temas claro e escuro. Leia lá o nome e o valor, porque os nomes mudam de um app para o outro; em código novo, não escreva cor, espaço ou raio direto no componente.
+
+- **Texto de estado:** no Business, `--success`, `--error`, `--warning` e `--info`; no Cliente, `--ok` e `--erro` (não há token de aviso nem de espaço: siga o padrão vizinho). Os `--status-*` servem para ponto, borda e preenchimento, sempre com rótulo: no tema claro não têm contraste para texto.
+- **Marca:** cor do salão só entra por `packages/shared/src/brand-theme.js`, que calcula o contraste. Marca nunca altera cor de estado.
+- **Proporção 80-15-5:** superfície, hierarquia, ação e estado. Alerta pode exceder.
+- **Movimento:** 150 a 250 ms, desligado para quem pede menos movimento.
 
 ## Medir antes e depois
 Mesmo aparelho, viewport e cenário: toques, campos, altura e rolagem, erros. Separe medição automática, inspeção e observação humana. Meta de espaço nunca justifica esconder dado crítico.

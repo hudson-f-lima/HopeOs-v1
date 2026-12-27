@@ -5,11 +5,18 @@ description: Use para CRIAR ou MUDAR interface do HopeOs antes ou durante o cód
 
 # Criar tela — HopeOs
 
-Função: transformar a intenção em tela. Quem revisa a tela pronta é a `usabilidade-pwa`, em outra tarefa. Regras visuais, estados e padrões ficam só em [references/spec.md](references/spec.md): leia antes de desenhar e não copie para cá.
+Função: transformar a intenção em tela. Quem revisa a tela pronta é a `usabilidade-pwa`, em outra tarefa. As regras ficam só em [references/spec.md](references/spec.md). Antes de desenhar, leia a parte comum, os tokens e o domínio da tela; o arquivo inteiro só em redesign que cruza domínios:
+
+```bash
+S=.claude/skills/intelligent-compact-ui-ux/references/spec.md
+sed '/^## Padrões/,$d' $S; sed -n '/^## Tokens/,$p' $S
+sed -n '/^### Checkout/,/^##/p' $S   # ou Microcard, Painel, Agenda, Formulário, Gestão
+```
+Microcard entra sempre que um dado de apoio aparece, some ou pode ser zero.
 
 Conflito de regras: integridade/segurança > acessibilidade > clareza > menos esforço > menos espaço > estética.
 
-**Ajuste pontual** (texto, cor, um controle): leia só a seção da spec que ele toca, entregue os estados afetados e dispense a contagem de toques.
+**Ajuste pontual** (texto, cor, um controle): leia só a parte comum e a seção que ele toca (cor ou espaço: Tokens; controle: o domínio), entregue os estados afetados e dispense a contagem de toques.
 
 ## Passos
 1. **Intenção:** escreva em uma frase o que a pessoa veio fazer, qual papel e em que momento. Separe fato de hipótese.
