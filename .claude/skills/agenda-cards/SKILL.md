@@ -9,7 +9,7 @@ Aplique AGENTS.md para boot, Git, orçamento, QA e saída. Preserve abaixo as re
 
 Protótipo aprovado (25/11): artifact "Cards da Agenda" (claude.ai/artifact/2TnU3ipgUZu2UifBuQT4WE). Decisões: D-074 (grade, etapa 1) e D-076 (série com encaixe).
 
-Abra [references/historico.md](references/historico.md) apenas ao rastrear etapas/decisões; confira o estado atual na frente ativa.
+Abra [references/historico.md](references/historico.md) apenas ao rastrear etapas/decisões; confira a seção Estado atual de docs/PROJECT_STATE.md.
 
 ## Escolhas do Platform Owner (não reabrir sem ele)
 - Intensidade **suave** é o padrão. A agenda **não** tem botão suave/marcante: a escolha seria por serviço, no cadastro (bloqueado). Enquanto isso, todos ficam suaves.

@@ -1,6 +1,6 @@
 # Especificação dos cards
 
-Consultar ao alterar cores, ícones, densidade, colunas ou gestos. Preservar decisões do Owner; números de etapas e afirmações de disponibilidade são históricos e exigem confronto com a frente ativa antes de implementar.
+Consultar ao alterar cores, ícones, densidade, colunas ou gestos. Preservar decisões do Owner; números de etapas e afirmações de disponibilidade são históricos e exigem confronto com a seção Estado atual antes de implementar.
 
 ## Pedidos do dono em 26/11 (etapa 4)
 - **Cores das estrelas:** amarela = plano ativo e pago; vermelha = inadimplente (atrasada ou suspensa); laranja = plano de outra unidade (**BLOQUEADO**, D-073/V1.5). Pausada e cancelada não mostram estrela.
