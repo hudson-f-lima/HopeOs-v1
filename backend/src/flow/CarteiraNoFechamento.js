@@ -58,7 +58,7 @@ function resumoDaCarteira(carteira, { totalRecebidoCentavos, gorjetaBrutaCentavo
 // Só leitura: recusa antes de gravar qualquer coisa. Quem decide de verdade é a transação, sob trava.
 async function conferirCarteira(clientAccount, scope, { clienteId, carteira }) {
   if (carteira.trocoCentavos > TROCO_MAX_CENTAVOS) {
-    throw createAppError('TROCO_ACIMA_DO_TETO', 'O troco guardado passa do limite por comanda. Confira o valor recebido; se estiver certo, devolva o troco e registre o restante como crédito avulso na ficha do cliente.', 422,
+    throw createAppError('TROCO_ACIMA_DO_TETO', 'O troco guardado passa do limite por comanda. Confira o valor recebido; se estiver certo, devolva o troco e peça à recepção para registrar crédito avulso na ficha do cliente.', 422,
       { tetoCentavos: TROCO_MAX_CENTAVOS });
   }
   const conta = await clientAccount.getAccountSummary(scope, clienteId);
