@@ -95,13 +95,17 @@ const recusa = (status, message, details = {}) => ({ status, contentType: 'appli
     // ---- Trocar o cliente mantém os itens; saldo usado e valor recebido eram da outra conta ----
     await p.click('#btnLinhaContaUsar');
     assert.match(await texto('#btnLinhaConta'), /Crédito usado: − R\$\s45,00/);
+    await p.click('#btnFalta'); await p.click('#btnUsarRecebido'); // o que entrou era para R$ 90,00
     await esperarConferido(p);
     assert.equal(conferencias.at(-1).carteira.resgateCentavos, 4500);
     await escolherCliente(p, 'Marcos Outro');
     assert.deepEqual(perguntas, [], 'sem horário da agenda, não há o que perguntar');
     assert.equal(await p.locator('#coItensLista [data-item]').count(), 2);
+    assert.equal(await texto('#btnFalta'), 'Confirme o valor recebido');
+    await p.click('#btnFalta'); await p.click('#btnUsarRecebido');
     await esperarConferido(p);
     assert.equal(conferencias.at(-1).carteira ?? null, null);
+    await p.click('#btnValorRecebido'); await p.click('#btnRecebidoExato'); // daqui em diante, acompanha o total
     assert.equal(conferencias.at(-1).clienteId, (await db('clientes')).find(c => c.nome === 'Marcos Outro').id);
 
     // ---- Dois toques no mesmo produto somam na linha; remover volta ----

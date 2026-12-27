@@ -199,11 +199,11 @@ export function rotuloDeServico(servico) {
   return servico.nome + ' (' + textoDoPreco(precoDoServico(servico.id, state.fuzzyProfissional?.getValue())) + ')';
 }
 
-// Só quando o profissional muda: reescreve opções, campo e atalhos com o catálogo já carregado.
+// Só quando muda quem pode fazer o próximo item: reescreve opções, campo e atalhos com o catálogo já carregado.
 function sincronizarPrecos() {
-  const profissionalId = state.fuzzyProfissional?.getValue() || null;
-  if (profissionalId === profissionalDosPrecos) return;
-  profissionalDosPrecos = profissionalId;
+  const pessoas = JSON.stringify([state.fuzzyProfissional?.getValue() || null, ...(state.comandaItens || []).map(i => (i.tipo === 'servico' && i.profissionalId) || null)]);
+  if (pessoas === profissionalDosPrecos) return;
+  profissionalDosPrecos = pessoas;
   const campo = state.fuzzyServico;
   if (campo) {
     campo.searchLabels = null;
@@ -579,7 +579,8 @@ function mudouItens() {
 export function trocarProfissional(indices, profissionalId) {
   for (const i of indices) {
     const item = state.comandaItens[i];
-    if (!item || (item.tipo === 'servico' && !profissionalId)) continue;
+    // Mesma pessoa: nada mudou, e a cobertura do plano já consultada continua valendo.
+    if (!item || (item.tipo === 'servico' && !profissionalId) || (item.profissionalId || '') === (profissionalId || '')) continue;
     item.profissionalId = profissionalId || undefined;
     limparCobertura(item);
   }
@@ -591,7 +592,7 @@ export function trocarProfissional(indices, profissionalId) {
 // pergunta: passar sozinho para outra pessoa mudaria a comissão.
 export function trocarServico(indice, servicoId) {
   const item = state.comandaItens[indice];
-  if (item?.tipo !== 'servico') return;
+  if (item?.tipo !== 'servico' || item.servicoId === servicoId) return;
   item.servicoId = servicoId;
   if (!quemFaz([servicoId]).some(p => p.id === item.profissionalId)) item.profissionalId = null;
   delete item.semPlano; // a recusa do plano era do serviço que saiu
@@ -639,7 +640,13 @@ export function escolhaDeServico() {
 export function encerrarEscolha() {
   servicoEmDuvida = false;
   state.fuzzyServico.setValue(null);
+  alinharProfissionalDaAgenda();
   mudouItens();
+}
+
+// Quem faria o próximo item saiu junto com ele: não é dúvida sobre quem fez o da agenda.
+function alinharProfissionalDaAgenda() {
+  if (profissionalDivergeDaAgenda()) state.fuzzyProfissional.setValue(state.comandaItens[0].profissionalId);
 }
 
 export function removerItem(indice) {
@@ -651,8 +658,7 @@ export function removerItem(indice) {
     renderVinculo();
     renderGrupoAgendamentos();
   }
-  // Quem faria o próximo item saiu junto com ele: não é dúvida sobre quem fez o da agenda.
-  if (profissionalDivergeDaAgenda()) state.fuzzyProfissional.setValue(state.comandaItens[0].profissionalId);
+  alinharProfissionalDaAgenda();
   renderComandaItens();
   invalidatePreview();
 }
@@ -1549,7 +1555,7 @@ function restaurarRascunho({ id, rev, em, dados }) {
   if (tinhaResgate) mudancas.push('informe de novo o uso da carteira e o valor recebido');
   restaurarExtrasDoRascunho({
     valorRecebidoCentavos: tinhaResgate ? null : valorRecebidoCentavos, recebidoBaseCentavos,
-    recebidoAConfirmar: Boolean(recebidoAConfirmar || tinhaResgate || (Number.isFinite(valorRecebidoCentavos) && (tabelaMudou || gorjetas.length)))
+    recebidoAConfirmar: Boolean(recebidoAConfirmar || tinhaResgate || (Number.isFinite(valorRecebidoCentavos) && (recebidoBaseCentavos === null || tabelaMudou || gorjetas.length > 0)))
   });
   if (tabelaMudou) {
     mudancas.push('o total de tabela mudou de ' + centsToBRL(dados.tabelaCentavos) + ' para ' + centsToBRL(totalDeTabela()));
@@ -1630,7 +1636,10 @@ function alternarAgendamentoNoGrupo(agendamentoId, marcado) {
   state.agendamentoIdParaCheckout = state.agendamentoIdsParaCheckout[0] || null;
   agendamentoDoRascunho = agendamentosGrupoDisponiveis.find(a => a.id === state.agendamentoIdParaCheckout) || null;
   if (marcado) {
-    const jaExiste = state.comandaItens.some(i => i._agendamentoId === ag.id);
+    // O mesmo serviço com a mesma pessoa, sem horário (ficou de uma troca de cliente), é este: não soma outro.
+    const semHorario = state.comandaItens.find(i => i.tipo === 'servico' && !i._agendamentoId && i.servicoId === ag.servico_id && i.profissionalId === ag.profissional_id);
+    const jaExiste = state.comandaItens.some(i => i._agendamentoId === ag.id) || Boolean(semHorario);
+    if (semHorario && !state.comandaItens.some(i => i._agendamentoId === ag.id)) semHorario._agendamentoId = ag.id;
     if (!jaExiste && ag.servico_id && state.comandaItens.length < MAX_ITENS) {
       state.comandaItens.push({ tipo: 'servico', servicoId: ag.servico_id, profissionalId: ag.profissional_id || null, _agendamentoId: ag.id });
       if (!ag.profissional_id) showBanner(MSG_ITEM_SEM_PROFISSIONAL, 'error');

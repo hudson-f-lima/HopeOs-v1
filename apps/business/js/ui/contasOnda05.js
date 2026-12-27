@@ -21,6 +21,7 @@ let activeClienteId = null;
 let accountSummary = null;
 let resgateCents = 0;
 let recebidoBase = null; // total para o qual o valor recebido foi informado
+let recebidoConfirmado = null; // com a janela aberta, o que valia antes: digitar não é confirmar
 let recebidoAConfirmar = false; // havia valor recebido e a comanda mudou: ninguém disse ainda quanto entrou
 let carteiraErro = '';
 let lastOrderTotalCents = 0;
@@ -274,9 +275,23 @@ export function definirRecebido(centavos) {
 export const baseDoRecebido = () => recebidoBase;
 export const anotarBaseDoRecebido = centavos => { recebidoBase = centavos; };
 
+// Janela aberta: o rascunho guarda o que já estava confirmado até alguém confirmar de novo.
+export function editarRecebido() {
+  recebidoConfirmado = { recebido: carteiraDigitada().recebido, base: recebidoBase };
+  return recebidoConfirmado;
+}
+export function desistirDoRecebido() {
+  if (!recebidoConfirmado) return;
+  const { recebido, base } = recebidoConfirmado;
+  recebidoConfirmado = null;
+  recebidoBase = base;
+  if (carteiraDigitada().recebido !== recebido) definirRecebido(recebido);
+}
+
 // Alguém disse quanto entrou para este total. null: entrou o total.
 export function confirmarRecebido(centavos, base) {
   recebidoAConfirmar = false;
+  recebidoConfirmado = null;
   recebidoBase = centavos === null ? null : base;
   definirRecebido(centavos);
 }
@@ -475,7 +490,7 @@ export function atualizarPreviewDelta(orderTotalCentavos = lastOrderTotalCents) 
 
   if (delta === 0) {
     previewEl.className = 'co5-pill co5-pill-ok';
-    previewEl.textContent = `Quitado · carteira ${centsToBRL(resgate)} + caixa ${centsToBRL(received)}`;
+    previewEl.textContent = resgate ? `Igual ao total: crédito ${centsToBRL(resgate)} e recebido ${centsToBRL(received)}` : 'Igual ao total: sem fiado nem crédito.';
     errEl.classList.add('hidden');
     errEl.textContent = '';
     creditLimitViolation = false;
@@ -550,6 +565,7 @@ export function exibirResultadoEcossistema(ecoData, context = {}) {
 
 export function resetarEcossistemaCheckout({ perguntarRecebido: perguntar = false } = {}) {
   const { recebido, aConfirmar } = carteiraDigitada();
+  recebidoConfirmado = null;
   recebidoAConfirmar = perguntar && (aConfirmar || recebido !== null);
   recebidoBase = null;
   activeClienteId = null;
@@ -565,7 +581,8 @@ export function resetarEcossistemaCheckout({ perguntarRecebido: perguntar = fals
 
 // O que o rascunho guarda deste bloco. O resgate da carteira só é sinalizado: o saldo pode ter mudado.
 export function lerExtrasDoRascunho() {
-  return { valorRecebidoCentavos: el('coValorRecebido') ? readCents(el('coValorRecebido')) : null, tinhaResgate: resgateCents > 0, recebidoBaseCentavos: recebidoBase, recebidoAConfirmar };
+  const { recebido, base } = recebidoConfirmado || { recebido: el('coValorRecebido') ? readCents(el('coValorRecebido')) : null, base: recebidoBase };
+  return { valorRecebidoCentavos: recebido, tinhaResgate: resgateCents > 0, recebidoBaseCentavos: base, recebidoAConfirmar };
 }
 
 export function restaurarExtrasDoRascunho({ valorRecebidoCentavos = null, recebidoBaseCentavos = null, recebidoAConfirmar: aConfirmar = false } = {}) {

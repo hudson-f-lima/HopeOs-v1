@@ -35,12 +35,12 @@ const pedir = async (method, rota, body) => {
   await plantar('profissional_servicos', [[bruno, sobrancelha], [ana, sobrancelha], [ana, luzes]].map(([x, s]) => ({ empresa_id: empresa, profissional_id: x.id, servico_id: s })));
   await pedir('PATCH', `/profissionais/${bruno.id}/servicos/${sobrancelha}/override`, { valorCentavos: 6500 });
   const pessoa = {};
-  for (const nome of ['Recebe Um', 'Recebe Dois', 'Dia Um', 'Dia Dois', 'Dia Nenhum', 'Plano Um', 'Plano Dois', 'Legado Trocar', 'Legado Somar', 'Legado Deixar', 'Legado Remover', 'Agenda Um']) pessoa[nome] = randomUUID();
+  for (const nome of ['Recebe Um', 'Recebe Dois', 'Dia Um', 'Dia Dois', 'Dia Nenhum', 'Plano Um', 'Plano Dois', 'Legado Trocar', 'Legado Somar', 'Legado Deixar', 'Legado Remover', 'Legado Ana', 'Agenda Um', 'Volta Um', 'Credito Um']) pessoa[nome] = randomUUID();
   await plantar('clientes', Object.entries(pessoa).map(([nome, id]) => ({ id, empresa_id: empresa, nome, ativo: true, credit_limit_cents: '15000' })));
   const horario = (nome, hora) => ({ id: randomUUID(), empresa_id: empresa, profissional_id: bruno.id, servico_id: corte.id, cliente_id: pessoa[nome], data: HOJE, horario: hora + ':00', duracao_min: 15, status: 'agendado', valor_centavos: 6000 });
-  const legados = Object.fromEntries(['Trocar', 'Somar', 'Deixar', 'Remover'].map((x, i) => [x, horario('Legado ' + x, `2${i}:45`)]));
+  const legados = Object.fromEntries(['Trocar', 'Somar', 'Deixar', 'Remover', 'Ana'].map((x, i) => [x, horario('Legado ' + x, `1${i}:45`)]));
   const daAgenda = horario('Agenda Um', '19:30');
-  await plantar('agendamentos', [horario('Dia Um', '20:00'), horario('Dia Um', '20:15'), horario('Dia Dois', '21:00'), horario('Dia Dois', '21:15'), daAgenda, ...Object.values(legados)]);
+  await plantar('agendamentos', [horario('Dia Um', '20:00'), horario('Dia Um', '20:15'), horario('Dia Dois', '21:00'), horario('Dia Dois', '21:15'), horario('Volta Um', '22:00'), horario('Volta Um', '22:15'), daAgenda, ...Object.values(legados)]);
   const plano = await pedir('POST', '/assinaturas/planos', { nome: 'Clube', precoCentavos: 11500, comissao: { regra: 'rateio', percentual: 50 }, itens: [{ servicoId: corte.id, limitePorCiclo: 4 }] });
   for (const nome of ['Plano Um', 'Plano Dois']) await pedir('POST', '/assinaturas', { clienteId: pessoa[nome], planoId: plano.id, pagamento: { forma: 'dinheiro' } });
 
@@ -83,6 +83,7 @@ const pedir = async (method, rota, body) => {
         await p.waitForTimeout(1300);
         assert.equal(await p.isVisible('#btnFechar'), false, 'fechar não pode ser oferecido');
         assert.equal(conferencias.length, antes, 'nada é conferido sozinho');
+        assert.equal(await p.isVisible('#btnFalta'), true, 'a tela diz o que falta');
         assert.match(await p.textContent('#btnFalta'), motivo);
       }
     };
@@ -138,21 +139,73 @@ const pedir = async (method, rota, body) => {
     await t.barrada(/Confirme o valor recebido/);
   });
 
+  await caso('1 valor igual ao total também vale só para aquele total', async (p, t) => {
+    await t.abrir();
+    await escolherCliente(p, 'Recebe Um'); await adicionarItem(p, 'Corte', 'Bruno');
+    await informarRecebido(p, 6000); await esperarConferido(p);
+    assert.equal(t.conferencias.at(-1).carteira ?? null, null);
+    await adicionarItem(p, 'Pomada');
+    await t.barrada(/Confirme o valor recebido/);
+    await t.recarregar();
+    await t.barrada(/Confirme o valor recebido/);
+    // Voltar para o total é dizer que não há valor informado: daí em diante acompanha a comanda.
+    await informarRecebido(p, 5000); await esperarConferido(p);
+    await p.click('#btnValorRecebido'); await p.click('#btnRecebidoExato');
+    await esperarConferido(p);
+    await removerItem(p, 1); await esperarConferido(p);
+    assert.equal(t.conferencias.at(-1).payments[0].valorCentavos, 6000);
+  });
+  await caso('1 recarregar no meio da digitação não guarda o que não foi confirmado', async (p, t) => {
+    await t.abrir();
+    await escolherCliente(p, 'Recebe Um'); await adicionarItem(p, 'Corte', 'Bruno');
+    await informarRecebido(p, 5000); await esperarConferido(p);
+    for (const tecla of ['Backspace', '4']) {
+      await p.click('#btnValorRecebido'); await p.keyboard.press(tecla);
+      await p.waitForTimeout(400);
+      await t.recarregar(); await esperarConferido(p);
+      assert.equal(t.conferencias.at(-1).carteira?.fiadoCentavos, 1000, 'vale o que foi confirmado: R$ 50');
+    }
+  });
+  await caso('1 campo apagado não vira valor', async (p, t) => {
+    await t.abrir();
+    await escolherCliente(p, 'Recebe Um'); await adicionarItem(p, 'Corte', 'Bruno');
+    await esperarConferido(p);
+    await p.click('#btnValorRecebido'); await p.keyboard.press('Backspace');
+    assert.equal(await p.isDisabled('#btnUsarRecebido'), true, 'mostra R$ 0,00 e ofereceria usar R$ 60,00');
+    await p.keyboard.press('Enter');
+    assert.equal(await p.locator('#dlgRecebido[open]').count(), 1);
+    await p.keyboard.type('5000'); await p.click('#btnUsarRecebido');
+    await esperarConferido(p);
+    assert.equal(t.conferencias.at(-1).carteira.fiadoCentavos, 1000);
+  });
+  await caso('1 crédito maior que o total dá para desfazer', async (p, t) => {
+    await t.abrir();
+    await escolherCliente(p, 'Cliente Teste'); await adicionarItem(p, 'Corte', 'Bruno'); await adicionarItem(p, 'Pomada');
+    await p.click('#btnLinhaContaUsar'); await esperarConferido(p);
+    assert.equal(t.conferencias.at(-1).carteira.resgateCentavos, 4500);
+    await removerItem(p, 0);
+    await t.barrada(/crédito/);
+    await p.click('#btnLinhaContaUsar');
+    await esperarConferido(p);
+    assert.equal(t.conferencias.at(-1).carteira ?? null, null);
+  });
+
   // A versão anterior guardava assim: o item da agenda na lista e outro serviço no campo, sem decidir.
-  const legado = async (p, t, qual) => {
+  const legado = async (p, t, qual, servico = sobrancelha, quem = null) => {
     await p.click('#navCheckout');
     await p.click(`[data-comandas-checkout="${legados[qual].id}"]`);
     await itemN(p, 0).waitFor();
-    await p.evaluate(async id => {
+    await p.evaluate(async ([id, pessoaDoCampo]) => {
       const { state } = await import('/js/state.js');
       const { onCheckoutFieldChanged } = await import('/js/ui/checkout.js');
       state.fuzzyServico.setValue(id);
+      if (pessoaDoCampo) state.fuzzyProfissional.setValue(pessoaDoCampo);
       onCheckoutFieldChanged('servico');
-    }, sobrancelha);
+    }, [servico, quem]);
     await p.waitForTimeout(400);
     await t.recarregar();
     assert.equal(await t.itens(), 1, 'o serviço em dúvida não entra sozinho');
-    await t.barrada(/Sobrancelha/);
+    await t.barrada(servico === luzes ? /Luzes/ : /Sobrancelha/);
     await t.recarregar();
     assert.equal(await t.itens(), 1, 'recarregar de novo também não soma');
   };
@@ -176,10 +229,16 @@ const pedir = async (method, rota, body) => {
     await esperarConferido(p);
     assert.deepEqual(t.conferencias.at(-1).itens.map(i => i.servicoId), [corte.id]);
   });
+  await caso('2 escolha pendente: deixar de fora leva junto quem faria', async (p, t) => {
+    await legado(p, t, 'Ana', luzes, ana.id);
+    await p.click('#btnFalta'); await p.click('[data-escolha="deixar"]');
+    await esperarConferido(p);
+    assert.deepEqual(t.conferencias.at(-1).itens.map(i => i.profissionalId), [bruno.id]);
+  });
   await caso('2 escolha pendente: remover o item da agenda não soma o outro', async (p, t) => {
     await legado(p, t, 'Remover');
     await removerItem(p, 0); await adicionarItem(p, 'Pomada');
-    assert.match(await t.texto('#coTotalVivo'), /30,00/);
+    await p.waitForFunction(() => /30,00/.test(document.getElementById('coTotalVivo').textContent));
     await t.barrada(/Sobrancelha/);
     await t.recarregar();
     assert.equal(await t.itens(), 1);
@@ -200,6 +259,31 @@ const pedir = async (method, rota, body) => {
     assert.equal(await t.itens(), 1);
   });
 
+  await caso('3 voltar ao primeiro cliente e marcar os horários não dobra os serviços', async (p, t) => {
+    const marcar = async () => { for (const i of [0, 1]) await p.locator('#coGrupoAgendamentos input').nth(i).check(); };
+    await t.abrir();
+    await escolherCliente(p, 'Volta Um'); await marcar();
+    assert.equal(await t.itens(), 2);
+    await escolherCliente(p, 'Dia Nenhum'); await escolherCliente(p, 'Volta Um'); await marcar();
+    assert.equal(await t.itens(), 2, 'o item que ficou volta a ser o do horário');
+    await esperarConferido(p);
+    assert.equal(t.conferencias.at(-1).payments[0].valorCentavos, 12000);
+    assert.equal(t.conferencias.at(-1).agendamentoIds.length, 2);
+  });
+
+  await caso('4 atalho mostra o preço de quem vai fazer', async (p, t) => {
+    await p.route('**/api/checkout/mais-vendidos', r => r.fulfill({ json: { ok: true, data: { servicos: [sobrancelha], produtos: [] } } }));
+    await t.abrir();
+    await escolherCliente(p, 'Volta Um');
+    const atalho = p.locator('#coAtalhosLista [data-atalho]').filter({ hasText: 'Sobrancelha' });
+    await atalho.waitFor();
+    assert.match(await atalho.innerText(), /A confirmar/);
+    await p.locator('#coGrupoAgendamentos input').first().check();
+    assert.match(await atalho.innerText(), /65,00/);
+    await p.locator('#coGrupoAgendamentos input').first().uncheck();
+    assert.match(await atalho.innerText(), /A confirmar/);
+  });
+
   await caso('4 preço de quem fez', async (p, t) => {
     await t.abrir();
     await p.click('#btnOutroItem'); await buscarEm(p, '#coBuscaItem', 'Sobrancelha');
@@ -217,6 +301,19 @@ const pedir = async (method, rota, body) => {
     await p.waitForSelector('#dlgColaborador[open]');
     await p.keyboard.press('Escape');
     assert.match(await itemN(p, 0).innerText(), /Falta quem fez/);
+  });
+
+  await caso('5 escolher a mesma pessoa não derruba o plano', async (p, t) => {
+    await t.abrir();
+    await escolherCliente(p, 'Plano Um'); await adicionarItem(p, 'Corte', 'Bruno');
+    await p.waitForFunction(() => /coberto/.test(document.getElementById('coItensLista').textContent));
+    await esperarConferido(p);
+    await itemN(p, 0).click();
+    await p.locator('#coItemCorpo [data-colaborador]').filter({ hasText: 'Bruno' }).click();
+    await p.click('#coItemCorpo [data-co-fechar]');
+    assert.match(await itemN(p, 0).innerText(), /coberto/);
+    await esperarConferido(p);
+    assert.match(await t.texto('#btnFechar'), /Fechar pelo plano/);
   });
 
   await caso('6 somar e desistir não trava o serviço da agenda', async (p, t) => {

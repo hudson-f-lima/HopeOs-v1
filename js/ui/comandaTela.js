@@ -4,13 +4,13 @@ import { state, stateBus } from '../state.js';
 import { onAuthContextChanged } from '../api.js';
 import { centsToBRL, escapeHtml, todayStr } from '../utils.js';
 import { FuzzyField, BUSCA_CLIENTE } from '../components/fuzzy-field.js';
-import { readCents, setMasked } from '../components/number-mask.js';
+import { readCents, setMasked, unmaskToCents } from '../components/number-mask.js';
 import {
   adicionarNaComanda, definirGorjeta, dispensarPlano, encerrarEscolha, escolhaDeServico, formaPadrao, mudarQuantidade, onCheckoutFieldChanged, quemFaria, quemFaz, removerItem,
   rotuloDePreco, simular, situacaoDaComanda, textosDoItem, trocarProfissional, trocarServico, validateSplitPayment
 } from './checkout.js';
 import {
-  anotarBaseDoRecebido, baseDoRecebido, carteiraDigitada, confirmarRecebido, consultarContaDeNovo, definirRecebido, isOfflineCheckoutBlocked,
+  anotarBaseDoRecebido, baseDoRecebido, carteiraDigitada, confirmarRecebido, consultarContaDeNovo, desistirDoRecebido, editarRecebido, isOfflineCheckoutBlocked,
   perguntarRecebido, podeLancarCarteira, resumoDaConta, sugerirRecebido, usarCredito
 } from './contasOnda05.js';
 
@@ -32,7 +32,6 @@ let buscaCliente, buscaItem, buscaColaborador;
 let trocandoServico = null; // índice do item que a busca de item vai trocar; null adiciona
 let escolhendo = []; // itens que vão receber o colaborador escolhido
 let editando = null; // índice do item aberto
-let antesDeAbrir = {}; // valor recebido (e o total dele) que voltam se a pessoa desistir
 
 // ---------- Janelas ----------
 function abrir(id) {
@@ -221,9 +220,9 @@ function pintarGorjeta(outro = false) {
 
 function abrirRecebido() {
   if (!podeLancarCarteira() || !state.comandaItens.length) return;
-  antesDeAbrir = { recebido: carteiraDigitada().recebido, base: baseDoRecebido() };
-  if (antesDeAbrir.recebido === null) sugerirRecebido(aReceber(situacaoDaComanda()));
-  mostrar('btnRecebidoExato', antesDeAbrir.recebido !== null);
+  const { recebido } = editarRecebido();
+  if (recebido === null) sugerirRecebido(aReceber(situacaoDaComanda()));
+  mostrar('btnRecebidoExato', recebido !== null);
   pintarRecebido();
   abrir('dlgRecebido');
   el('coValorRecebido').focus();
@@ -233,19 +232,18 @@ function abrirRecebido() {
 const aReceber = s => Math.max(0, s.total - s.resgate);
 function pintarRecebido() {
   const digitado = carteiraDigitada().recebido;
-  const valor = digitado === null ? aReceber(situacaoDaComanda()) : digitado;
-  texto('btnUsarRecebido', valor ? 'Usar ' + centsToBRL(valor) : 'Deixar tudo fiado');
+  const total = aReceber(situacaoDaComanda());
+  const valor = digitado === null ? total : digitado;
+  // Campo apagado mostra R$ 0,00 sem valor nenhum: não é o total nem tudo fiado, falta digitar.
+  const apagado = digitado === null && unmaskToCents(el('coValorRecebido').value) !== total;
+  el('btnUsarRecebido').disabled = apagado;
+  texto('btnUsarRecebido', apagado ? 'Digite quanto entrou' : valor || !total ? 'Usar ' + centsToBRL(valor) : 'Deixar tudo fiado');
 }
 
 function usarRecebido() {
-  const digitado = carteiraDigitada().recebido;
-  const base = aReceber(situacaoDaComanda());
-  informar(digitado === base ? null : digitado, base);
-}
-
-function informar(recebido, base) {
-  confirmarRecebido(recebido, base);
-  antesDeAbrir = { recebido, base: baseDoRecebido() };
+  if (el('btnUsarRecebido').disabled) return;
+  const total = aReceber(situacaoDaComanda());
+  confirmarRecebido(carteiraDigitada().recebido ?? total, total); // o valor exato também vale só para este total
   fecharJanelas();
 }
 
@@ -254,7 +252,8 @@ function conferirRecebido(s) {
   const { recebido, aConfirmar } = carteiraDigitada();
   if (recebido === null || aConfirmar) return false;
   const base = aReceber(s);
-  if (s.ocupada || s.incerto || base === baseDoRecebido()) return false; // consulta do plano em andamento: o total ainda pode mudar
+  // Consulta do plano em andamento ou serviço sem quem fez: o total ainda pode mudar.
+  if (s.ocupada || servicos().some(x => !x.item.profissionalId) || base === baseDoRecebido()) return false;
   if (baseDoRecebido() === null || aberta('dlgRecebido')) { anotarBaseDoRecebido(base); return false; }
   perguntarRecebido();
   return true;
@@ -268,6 +267,7 @@ function oQueFalta(s) {
   const semQuem = servicos().find(x => !x.item.profissionalId);
   if (semQuem) return ['Escolha quem fez ' + textosDoItem(semQuem.item).titulo, () => abrirColaborador([semQuem.i])];
   if ((s.fiado || s.troco || s.resgate) && !state.fuzzyCliente.getValue()) return [`Escolha o cliente do ${s.troco ? 'crédito' : 'fiado'}`, abrirCliente];
+  if (s.resgate > s.total) return ['Reveja o crédito usado', () => abrir('dlgConta')];
   if (s.recebidoAConfirmar) return ['Confirme o valor recebido', abrirRecebido];
   if (!el('coDeltaErro').classList.contains('hidden')) return ['Reveja o valor recebido', abrirRecebido];
   if (s.semCobranca || !s.agora) return null;
@@ -316,7 +316,7 @@ function pintarBlocos(s) {
 // Sem saldo e sem fiado, a linha não aparece. Se a consulta falha, ela avisa: sumir pareceria zero.
 function pintarConta(s) {
   const conta = resumoDaConta();
-  const aparece = Boolean(conta && (conta.erro || conta.divida || (conta.saldo && s.total)));
+  const aparece = Boolean(conta && (conta.erro || conta.divida || conta.usado || (conta.saldo && s.total)));
   mostrar('coLinhaConta', aparece);
   if (!aparece) return;
   const { erro, saldo, divida, usado, podeUsar } = conta;
@@ -408,13 +408,10 @@ export function initComandaTela() {
   toque('btnDescartarComanda', fecharJanelas);
   toque('btnValorRecebido', abrirRecebido);
   toque('btnUsarRecebido', usarRecebido);
-  toque('btnRecebidoExato', () => informar(null));
+  toque('btnRecebidoExato', () => { confirmarRecebido(null); fecharJanelas(); });
   el('coValorRecebido').addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); usarRecebido(); } });
   // Cancelar, Esc ou tocar fora devolve o que valia antes.
-  el('dlgRecebido').addEventListener('close', () => {
-    anotarBaseDoRecebido(antesDeAbrir.base);
-    if (carteiraDigitada().recebido !== antesDeAbrir.recebido) definirRecebido(antesDeAbrir.recebido);
-  });
+  el('dlgRecebido').addEventListener('close', desistirDoRecebido);
 
   // Um toque na forma resolve e fecha; dividir continua na janela até "Pronto".
   toque('coFormaChips', ev => { if (ev.target.closest('[data-forma-chip]')) fecharJanelas(); });
