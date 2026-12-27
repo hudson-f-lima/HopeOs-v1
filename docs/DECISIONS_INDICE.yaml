@@ -1,5 +1,5 @@
 # Qual decisão ainda vale. Índice de DECISIONS.md: uma linha por decisão, o texto completo continua lá.
-# Conferido em 2026-12-27 contra a main 909e132. Cobre até a D-146; decisão mais nova que isso: leia em DECISIONS.md.
+# Conferido em 2026-12-27 contra a main d25fcd5. Cobre até a D-146; decisão mais nova que isso: leia em DECISIONS.md.
 #
 # Como usar: rg -n 'fiado|estorno' docs/DECISIONS_INDICE.yaml (por tema) ou rg -n '^D-013' (por número). Não leia o arquivo inteiro.
 # Depois abra só a decisão que vale: awk '/^## D-013 /{p=1;print;next} /^## D-/{p=0} p' docs/DECISIONS.md
