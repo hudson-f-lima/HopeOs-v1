@@ -311,6 +311,23 @@ router.post('/contas/cliente/:clienteId/ajustes', authorize('comissoes:pagar'), 
   } catch (err) { next(err); }
 });
 
+// Limite de fiado do cliente (D-151): só a gestão (comissoes:pagar). Não mexe em dívida nem no caixa.
+router.post('/contas/cliente/:clienteId/limite-fiado', authorize('comissoes:pagar'), async (req, res, next) => {
+  try {
+    semAlcanceProprio(req);
+    const scope = resolverEscopoUnidade(req);
+    const clienteId = validateUUID(req.params.clienteId, 'clienteId');
+    const b = corpo(req, ['limiteCentavos', 'limiteAnteriorCentavos']);
+    const svc = getOnda05(req).clientAccount;
+    const out = await svc.setCreditLimit(scope, {
+      cliente_id: clienteId, limit_cents: centavos(b.limiteCentavos, 'limiteCentavos', { min: 0 }),
+      anterior_cents: centavos(b.limiteAnteriorCentavos, 'limiteAnteriorCentavos', { min: 0 }), actor_id: req.auth.actor_id
+    });
+    const conta = await svc.getAccountSummary(scope, clienteId);
+    res.set('Cache-Control', 'no-store').json({ ok: true, data: { mudou: out.changed, conta } });
+  } catch (err) { next(err); }
+});
+
 // Crédito avulso e quitação de fiado: recepção e gestão (comanda:fechar, alcance total). Entram no caixa do dia.
 function rotaRecebimento(operacao) {
   return async (req, res, next) => {

@@ -2725,3 +2725,13 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 - **Limite** — nunca passa do crédito existente, nunca gera fiado e não mexe no caixa. O que faltar fica no aviso da tela e no evento `carteira.estorno_comanda_lancado`; não é cobrado depois, nem quando a comanda que gastou o cashback é estornada em seguida e o devolve.
 - **Uma vez só** — estorno repetido ou em partes não conta de novo o mesmo gasto, inclusive com o cashback vencido. Cashback que a gestão já tirou por ajuste, que venceu ou que voltou por outro estorno não conta como gasto. Somando cancelamento, ajuste e desconto, nunca sai do cliente mais do que a comanda gerou.
 - **Estornos anteriores** — não são reprocessados.
+
+## D-151 — Limite de fiado definido na ficha do cliente
+
+**Pedido do Platform Owner em 2026-12-27 ("Preparar o limite").** Sem migration: usa `clientes.credit_limit_cents` (041, padrão zero). O merge tem autorização própria. Até aqui nenhuma tela ou rota gravava o limite, e todo fiado era recusado com `CREDIT_LIMIT_EXCEEDED`.
+
+- **Quem** — só a gestão (`comissoes:pagar`, a mesma do ajuste da D-131). Recepção e profissional recebem 403. O cadastro e a edição comum do cliente ignoram o campo.
+- **O que vale** — um limite por cliente, para a empresa inteira. Zero, o padrão, é "sem fiado". O fechamento continua conferindo sob trava (D-146).
+- **Baixar o limite** — não mexe na dívida nem impede de quitar; só impede fiado novo.
+- **Duas pessoas ao mesmo tempo** — o pedido leva o limite que a tela mostrava. Se outra pessoa mudou antes, 409 `LIMITE_JA_MUDOU` e a ficha recarrega. Repetir o mesmo pedido não grava de novo.
+- **Registro** — evento `carteira.limite_fiado_alterado` na mesma transação, com autor, valor anterior e novo. É o mesmo lugar do evento do estorno (D-146); a trilha própria e a tela de histórico dependem de migration e ficam para depois.

@@ -6,6 +6,7 @@
 //  2) Quitação com compensação cruzada (fiado R$ 30,00, recebe R$ 45,00 em dinheiro) → Ficha: fiado R$ 0,00 e
 //     R$ 15,00 de crédito livre; Caixa: Dinheiro R$ 45,00 na seção, gaveta +R$ 45,00, vendas e comissões iguais.
 //  3) Ajuste compensatório (gestão, +R$ 20,00 livre) → Ficha: disponível +20 e motivo; Caixa: nada muda.
+//  3b) Limite de fiado (D-151, gestão): sem limite por padrão; define, e some a trava do fiado. Outra pessoa mudou antes: avisa.
 //  4) RBAC e proteção: profissional não vê as ações; motivo é obrigatório (nenhum envio); o botão fica travado
 //     enquanto envia e o duplo clique grava um recebimento só.
 const assert = require('node:assert/strict');
@@ -199,6 +200,29 @@ async function lerCaixa(p) {
     console.log('CAIXA 3:', JSON.stringify(caixa3));
     assert.deepEqual({ ...caixa3 }, { ...caixa2 }, 'ajuste não muda nada no Caixa');
 
+    // ---- 3b) Limite de fiado (D-151): a gestão define na ficha ----
+    await fecharFolhas(admin);
+    await abrirContaDoCliente(admin, semFiado.id);
+    assert.equal(texto(await admin.textContent('#fcontaLimiteAtual')), 'Sem fiado');
+    await admin.click('#fichaClienteCorpo [data-conta-acao="limite"]');
+    await admin.fill('#fcontaValor', '100,00');
+    if (process.env.E2E_FOTO) await admin.screenshot({ path: process.env.E2E_FOTO });
+    await admin.click('#fcontaEnviar');
+    await admin.waitForFunction(() => /100,00/.test(document.getElementById('fcontaLimiteAtual')?.textContent || ''));
+    assert.match(await saldos(admin), /Limite restante da empresa R\$ 100,00/);
+    const limiteNoBanco = async () => (await db('clientes')).find(c => c.id === semFiado.id).credit_limit_cents;
+    assert.equal(String(await limiteNoBanco()), '10000');
+    // Outra pessoa muda com a ficha aberta: a tela avisa e mostra o valor atual, sem passar por cima.
+    const outro = await api(`/contas/cliente/${semFiado.id}/limite-fiado`, { limiteCentavos: 5000, limiteAnteriorCentavos: 10000 });
+    assert.ok(outro.ok, JSON.stringify(outro));
+    await admin.click('#fichaClienteCorpo [data-conta-acao="limite"]');
+    await admin.fill('#fcontaValor', '300,00');
+    await admin.click('#fcontaEnviar');
+    await admin.waitForFunction(() => /50,00/.test(document.getElementById('fcontaLimiteAtual')?.textContent || ''));
+    assert.equal(String(await limiteNoBanco()), '5000');
+    admin.erros = admin.erros.filter(e => !/409/.test(e)); // o conflito é o caso testado
+    await fecharFicha(admin);
+
     // ---- 4) RBAC e motivo obrigatório ----
     const prof = await entrar(browser, 'profissional@dev.local');
     await abrirContaDoCliente(prof, semFiado.id);
@@ -214,7 +238,7 @@ async function lerCaixa(p) {
     await recep.waitForSelector('#fcontaErro:not(.hidden)');
     assert.match(await recep.textContent('#fcontaErro'), /motivo/i);
     assert.equal(enviosSemMotivo.length, 0, 'sem motivo, nada é enviado');
-    assert.equal(await recep.locator('#fichaClienteCorpo [data-conta-acao="ajuste"]').count(), 0, 'recepção não vê ajuste');
+    assert.equal(await recep.locator('#fichaClienteCorpo [data-conta-acao="ajuste"], #fcontaLimiteAtual').count(), 0, 'recepção não vê ajuste nem limite');
     assert.equal((await db('caixa_recebimentos_carteira')).length, recebimentosAntes + 2, 'só os dois recebimentos esperados');
 
     for (const [nome, p] of [['admin', admin], ['recepção', recep], ['profissional', prof]]) {

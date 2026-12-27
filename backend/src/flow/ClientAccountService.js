@@ -1,3 +1,4 @@
+const { randomUUID } = require('node:crypto');
 const { createAppError } = require('../errors');
 const repo = require('../repositories/Onda05Repository');
 
@@ -419,6 +420,33 @@ class ClientAccountService {
     }
     await repo.updateClientWalletState(tx, scope.empresa_id, cliente_id, { wallet_balance_cents: (carteira + amount).toString() });
     return { idempotent: false, kind: 'manual_adjust', amount_cents: amount.toString(), entries };
+  }
+
+  // Limite de fiado do cliente (D-151), um só para a empresa. Vale para fiado novo: a dívida não muda.
+  // `anterior_cents` é o que a tela mostrava; se outra pessoa mudou antes, recusa em vez de passar por cima.
+  async setCreditLimit(scope, { cliente_id, limit_cents, anterior_cents, actor_id }, { tx } = {}) {
+    requireScope(scope);
+    const novo = nonNeg(limit_cents, 'limiteCentavos');
+    const visto = nonNeg(anterior_cents, 'limiteAnteriorCentavos');
+    const autor = exigirAutor(actor_id);
+    if (!tx) return this.store.transaction(t => this.setCreditLimit(scope, { cliente_id, limit_cents, anterior_cents, actor_id }, { tx: t }));
+
+    await repo.lockScope(tx, scope);
+    const client = await repo.getClientForUpdate(tx, scope.empresa_id, cliente_id);
+    if (!client) throw createAppError('CLIENT_NOT_FOUND', 'Cliente não encontrado.', 404);
+    const atual = nonNeg(client.credit_limit_cents ?? 0, 'credit_limit_cents');
+    if (atual === novo) return { changed: false };
+    if (atual !== visto) {
+      throw createAppError('LIMITE_JA_MUDOU', 'O limite deste cliente mudou enquanto a tela estava aberta. Confira o valor atual e tente de novo.', 409,
+        { limiteAtualCentavos: atual.toString() });
+    }
+    await repo.updateClientWalletState(tx, scope.empresa_id, cliente_id, { credit_limit_cents: novo.toString() });
+    await tx.appendEvent({
+      empresa_id: scope.empresa_id, unidade_id: scope.unidade_id, event_type: 'carteira.limite_fiado_alterado', aggregate_type: 'clientes', aggregate_id: cliente_id,
+      payload_json: { cliente_id, limite_anterior_cents: atual.toString(), limite_novo_cents: novo.toString(), actor_id: autor },
+      idempotency_key: `carteira-limite-fiado/${randomUUID()}`
+    });
+    return { changed: true };
   }
 
   // Recebimento no caixa (D-131): crédito avulso (só crédito) ou quitação de fiado (abate o fiado primeiro;

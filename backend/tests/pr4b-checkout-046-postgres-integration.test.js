@@ -621,6 +621,10 @@ async function roteiroDaCarteira(f, store, linhas) {
     // Oito comandas fiadas em duas unidades: o limite de R$ 25 é da empresa inteira.
     saida.fiado = [contar(await oito(i => fechar(limite, { carteira: { fiadoCentavos: 1000 }, unidade: i % 2 ? f.u2 : f.u1 }))), await estado(limite)];
 
+    // Oito pessoas mudam o limite do mesmo cliente (D-151): uma grava, as outras são avisadas, e a dívida fica igual.
+    saida.limite = [contar(await oito(i => post(`/contas/cliente/${limite}/limite-fiado`, { limiteCentavos: 100 * (i + 1), limiteAnteriorCentavos: 2500 }, i % 2 ? f.u2 : f.u1))),
+      (await estado(limite)).divida, (await linhas('domain_events', { event_type: 'carteira.limite_fiado_alterado' })).length];
+
     // Partes iguais em dinheiro, crédito e fiado: fechar repetido e estornar repetido, ao mesmo tempo, têm um efeito.
     await depositar(volta, 400);
     const key = randomUUID();
@@ -700,7 +704,7 @@ test('D-146 PG17 × memória: carteira no fechamento e no estorno, com oito pedi
   const db = installMemoryBackend(structuredClone(base));
   const store = new MemoryFlowStore(structuredClone(base));
   const emMemoria = await roteiroDaCarteira(m, store, async (tabela, filtro = {}) =>
-    ((['clientes', 'client_wallet_ledger'].includes(tabela) ? store.state : db)[tabela] || [])
+    ((['clientes', 'client_wallet_ledger', 'domain_events'].includes(tabela) ? store.state : db)[tabela] || [])
       .filter(l => l.empresa_id === m.empresa && Object.entries(filtro).every(([k, v]) => l[k] === v)));
   restaurarPrototipoReal();
 
@@ -708,6 +712,7 @@ test('D-146 PG17 × memória: carteira no fechamento e no estorno, com oito pedi
     { credito: 0, divida: 0, comandas: 1, ledger: 0, vendido: 1000, pagamentos: 1000, estornos: 0 }]);
   assert.deepEqual(noBanco.fiado, [{ 201: 2, '422 CREDIT_LIMIT_EXCEEDED': 6 },
     { credito: 0, divida: 2000, comandas: 2, ledger: -2000, vendido: 2000, pagamentos: 2000, estornos: 0 }]);
+  assert.deepEqual(noBanco.limite, [{ 200: 1, '409 LIMITE_JA_MUDOU': 7 }, 2000, 1]);
   assert.deepEqual(noBanco.estorno[1], { dinheiroDevolvidoCentavos: 300, creditoDevolvidoCentavos: 400, fiadoCanceladoCentavos: 300,
     fiadoPagoViraCreditoCentavos: 0, cashbackCanceladoCentavos: 0, cashbackDescontadoCentavos: 0 });
   assert.deepEqual([noBanco.estorno[2].credito, noBanco.estorno[2].divida, noBanco.estorno[2].estornos], [400, 0, 1]);
