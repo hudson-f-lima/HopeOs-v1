@@ -12,7 +12,7 @@ let seq = 0;
 const ag = (cliente_id, data, status = 'concluido', extra = {}) => ({ id: `a${++seq}`, empresa_id: E, cliente_id, data, horario: '10:00', status, ...extra });
 const cmd = (id, cliente_id, data, status = 'fechado') => ({ id, empresa_id: E, cliente_id, data, status });
 const item = (comando_id, tipo = 'servico') => ({ empresa_id: E, comando_id, tipo, profissional_id: tipo === 'servico' ? 'p1' : null });
-const COB = { desde: '2025-01-01', truncado: false, agendaFuturaCarregada: true };
+const COB = { desde: '2025-01-01', historicoCompleto: true, truncado: false, agendaFuturaCarregada: true };
 const calc = (dados = {}, extra = {}) => computeClientesLeitura({ empresaId: E, hoje: HOJE, cobertura: COB, agendamentos: [], comandos: [], comandoItens: [], ...dados, ...extra });
 const mes = (r, m) => r.coortes.meses.find(x => x.mes === m);
 const par = j => [j.elegiveis, j.voltaram, j.taxa];
@@ -48,14 +48,14 @@ test('C04 cobertura: antes do 1º dia comprovado ninguém é novo; mês de iníc
     { cobertura: { ...COB, desde: '2026-03-15' } });
   assert.strictEqual(r.coortes.clientesAnterioresACobertura, 1);
   assert.strictEqual(r.coortes.meses[0].mes, '2026-03');
-  assert.deepStrictEqual([mes(r, '2026-03').novos, mes(r, '2026-03').entradaParcial], [1, true]);
+  assert.deepStrictEqual([mes(r, '2026-03').primeirosRegistrados, mes(r, '2026-03').novos, mes(r, '2026-03').entradaParcial], [1, null, true]);
   assert.deepStrictEqual([mes(r, '2026-12').entradaAberta, mes(r, '2026-11').entradaAberta], [true, false]);
 });
 
-test('C05 sem cobertura conhecida: coortes indisponíveis e ausentes parcial', () => {
+test('C05 sem cobertura comprovada: tudo indisponível, sem zero inferido', () => {
   const r = calc({ agendamentos: frequente('A', 50) }, { cobertura: { truncado: false } });
-  assert.deepStrictEqual([r.coortes.estado, r.coortes.meses, r.ausentes.estado], ['indisponivel', null, 'parcial']);
-  assert.deepStrictEqual(aus(r), [1, 1]);
+  assert.deepStrictEqual([r.coortes.estado, r.coortes.meses, r.ausentes.estado], ['indisponivel', null, 'indisponivel']);
+  assert.deepStrictEqual([...aus(r), r.semCliente], [null, null, null]);
 });
 
 test('C06 leitura truncada ou sem declaração: nada é contado', () => {
@@ -67,9 +67,25 @@ test('C06 leitura truncada ou sem declaração: nada é contado', () => {
   }
 });
 
-test('C07 janela de 365 dias parcial quando a cobertura começa depois', () => {
+test('C07 cobertura menor que 365 dias: ausentes indisponíveis, não zero', () => {
   assert.strictEqual(calc({}, { cobertura: { ...COB, desde: addDays(HOJE, -364) } }).ausentes.estado, 'ok');
-  assert.strictEqual(calc({}, { cobertura: { ...COB, desde: addDays(HOJE, -363) } }).ausentes.estado, 'parcial');
+  const curta = calc({ agendamentos: frequente('A', 50) }, { cobertura: { ...COB, desde: addDays(HOJE, -363) } });
+  assert.deepStrictEqual([curta.ausentes.estado, ...aus(curta), curta.semCliente], ['indisponivel', null, null, null]);
+  assert.strictEqual(curta.coortes.estado, 'ok', 'coorte só depende do início comprovado');
+});
+
+test('C08 primeiro registrado só é novo com histórico completo comprovado', () => {
+  const agendamentos = [ag('A', '2026-03-10'), ag('A', '2026-04-01')];
+  const completo = mes(calc({ agendamentos }), '2026-03');
+  assert.deepStrictEqual([completo.primeirosRegistrados, completo.novos], [1, 1]);
+  for (const historicoCompleto of [undefined, false, 'sim']) {
+    const r = calc({ agendamentos }, { cobertura: { ...COB, historicoCompleto } });
+    assert.deepStrictEqual([r.coortes.estado, mes(r, '2026-03').primeirosRegistrados, mes(r, '2026-03').novos], ['parcial', 1, null]);
+    assert.deepStrictEqual(par(mes(r, '2026-03').janelas[30]), [1, 1, 100]);
+  }
+  // Visita anterior ao início declarado contradiz "histórico completo": volta a parcial.
+  const contradiz = calc({ agendamentos: [...agendamentos, ag('B', '2024-12-01')] });
+  assert.deepStrictEqual([contradiz.coortes.estado, mes(contradiz, '2026-03').novos], ['parcial', null]);
 });
 
 test('A01 45 dias não é ausente; 46 é', () => {
@@ -116,6 +132,48 @@ test('A06 atendimento sem cliente é contado à parte; visita com data futura é
   assert.deepStrictEqual(r.semCliente, { agendamentosRealizados: 1, comandasServico: 1 });
   assert.strictEqual(r.visitasComDataFutura, 1);
   assert.strictEqual(mes(r, '2026-12').novos, 0);
+});
+
+// Casos-limite do Owner, com o corte em 24/12/2026 e datas literais.
+const CORTE = '2026-12-24';
+const visitas = (id, ...datas) => datas.map(d => ag(id, d));
+
+test('O01 corte 24/12: última em 08/11 (46 dias) entra, em 09/11 (45 dias) não', () => {
+  const agendamentos = [...visitas('A', '2026-09-01', '2026-10-01', '2026-11-08'), ...visitas('B', '2026-09-01', '2026-10-01', '2026-11-09')];
+  assert.deepStrictEqual(aus(calc({ agendamentos }, { hoje: CORTE })), [2, 1]);
+});
+
+test('O02 três serviços no mesmo dia são uma visita, não três', () => {
+  const d = '2026-10-01';
+  const r = calc({
+    agendamentos: visitas('A', d, d, d), comandos: [cmd('k1', 'A', d)], comandoItens: [item('k1'), item('k1'), item('k1')]
+  }, { hoje: CORTE });
+  assert.deepStrictEqual(aus(r), [0, 0]);
+});
+
+test('O03 agenda futura válida marca o subconjunto reativável e não tira ninguém do histórico', () => {
+  const base = ['A', 'B'].flatMap(id => visitas(id, '2026-08-01', '2026-09-01', '2026-10-01'));
+  const sem = calc({ agendamentos: base }, { hoje: CORTE });
+  const com = calc({ agendamentos: [...base, ag('A', '2027-01-05', 'confirmado')] }, { hoje: CORTE });
+  assert.deepStrictEqual([sem.ausentes.ausentes, sem.ausentes.semAgendaFutura], [2, 2]);
+  assert.deepStrictEqual([com.ausentes.ausentes, com.ausentes.comAgendaFutura, com.ausentes.semAgendaFutura], [2, 1, 1]);
+});
+
+test('O04 primeira 24/11 com retorno 24/12 conta; primeira 25/11 fica em observação', () => {
+  const agendamentos = [...visitas('A', '2026-11-24', '2026-12-24'), ...visitas('B', '2026-11-25', '2026-12-20')];
+  const j = mes(calc({ agendamentos }, { hoje: CORTE }), '2026-11').janelas[30];
+  assert.deepStrictEqual([j.elegiveis, j.voltaram, j.emMaturacao, j.estado, j.taxa], [1, 1, 1, 'aberta', null]);
+});
+
+test('O05 retorno depois de 30 dias não entra na janela de 30', () => {
+  const j = mes(calc({ agendamentos: visitas('A', '2026-10-01', '2026-11-01') }, { hoje: CORTE }), '2026-10').janelas; // +31
+  assert.deepStrictEqual([j[30].elegiveis, j[30].voltaram, j[60].voltaram], [1, 0, 1]);
+});
+
+test('U01 recorte por unidade falha fechado: comanda não tem unidade', () => {
+  const r = calc({ agendamentos: frequente('A', 50).map(a => ({ ...a, unidade_id: 'u1' })) }, { unidadeId: 'u1' });
+  assert.deepStrictEqual([r.coortes.estado, r.coortes.meses, r.ausentes.estado, ...aus(r), r.semCliente], ['indisponivel', null, 'indisponivel', null, null, null]);
+  assert.match(r.ausentes.motivo, /unidade/i);
 });
 
 test('T01 linha de outra empresa ou sem empresa_id falha fechado, em qualquer coleção', () => {
