@@ -19,7 +19,7 @@
 | `cobertura.agendaFuturaCarregada` | `true` para separar quem tem agenda; senão `null` |
 
 ## Definições
-- **Visita:** cliente x dia; agendamento `concluido`/`fechado` ou comanda fechada com item de serviço (`atendimentosDe`). Estorno não desfaz visita (D-070).
+- **Visita:** cliente x dia; agendamento `concluido`/`fechado` ou comanda fechada com item de serviço (`atendimentosDe`). Estorno não desfaz visita (D-013).
 - **Coorte:** mês civil da 1ª visita registrada, a partir de `desde`. `primeirosRegistrados` conta todos; `novos` só com histórico completo. Retorno em N = outra visita em (1ª, 1ª+N].
 - **Censura:** `taxa` só quando último dia do mês + N <= hoje. Antes disso: `estado: aberta`, `taxa: null`. `elegiveis` é o denominador; `emMaturacao` fica fora.
 - **Zero x ausente:** `0` é medido; `null` é sem denominador, aberto ou indisponível.
@@ -31,7 +31,7 @@
 | Ponto | Hoje (`piloto.js`) | Laboratório |
 |---|---|---|
 | Janelas | 60/90/120 | 30/60/90 por mês de entrada |
-| Comanda só de produto | conta como visita | não conta (como `desempenhoSalao.js`) |
+| Comanda sem serviço (só produto ou sem itens) | conta como visita | não conta (como `desempenhoSalao.js`) |
 | Maturação | por cliente | por cliente no denominador, taxa retida até a coorte fechar |
 | Início do histórico | implícito | declarado em `cobertura.desde` |
 | Ausentes > 45 dias | não existe | contagem agregada |
@@ -41,6 +41,7 @@
 - `desde`, `historicoCompleto`, `truncado` e `agendaFuturaCarregada` são declarações do chamador; o motor não as verifica. Quem promover precisa definir de onde vêm.
 - Cliente antigo sem registro anterior a `desde` entra como primeiro registrado, sobretudo nos primeiros meses.
 - Atendimento sem cliente não entra; `semCliente` conta registros (agendamento e comanda podem ser o mesmo atendimento, não somar) nos 365 dias. Isso pode inflar "não voltou" e "ausente".
+- Comanda fechada sem nenhum item não é visita; `comandasSemItens` > 0 indica possível falha na carga dos itens.
 - Cadastro duplicado infla "novo" e "não voltou".
 - Origem do cliente: `indisponivel` (não há coluna).
 
@@ -48,7 +49,7 @@
 ```bash
 node --test labs/clientes-leitura/metricas.test.cjs
 ```
-- 24 testes, fixtures sintéticas, Node 22. `tests/clientes-leitura-lab.test.mjs` os leva ao `npm run test:architecture`, que o CI oficial executa no job "Gates offline".
+- 25 testes, fixtures sintéticas, Node 22. `tests/clientes-leitura-lab.test.mjs` os leva ao `npm run test:architecture`, que o CI oficial executa no job "Gates offline".
 - Controle negativo dirigido (mutar, ver falhar, restaurar): 45d inclusivo → A01; 365d inclusivo → A02; dia N exclusivo → C01, P01; sem censura → C02; ignorar truncamento → C06; sem guarda de empresa → T01; comanda de produto como visita → A04; primeiro registrado como novo → C08; cobertura curta aceita → C07; unidade ignorada → U01.
 - **Gaps:** sem banco, `memoryBackend`, RBAC em execução (não há rota) ou dado real.
 

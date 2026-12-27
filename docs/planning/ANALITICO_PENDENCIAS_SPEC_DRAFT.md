@@ -29,10 +29,10 @@ Vale o [PRD](M28_2_RAIO_X_MENSAL_PRD.md): só começa com (1) quadro de corte co
 - **Coorte:** mês civil da 1ª visita realizada. Retorno em N (30/60/90) = nova visita em (1ª, 1ª+N].
 - **Maturação:** o denominador conta só quem completou N dias; os demais ficam em observação. Corte 24/12: 1ª em 24/11 com retorno em 24/12 conta; 1ª em 25/11 está em observação; retorno no dia 31 não entra na janela de 30. A taxa do mês só sai com a coorte fechada.
 - **Cobertura:** precisa ser comprovada e autorizada. Sem o primeiro dia comprovado, coortes e ausentes ficam indisponíveis; com menos de 365 dias, ausentes ficam indisponíveis. Nunca inferir zero.
-- **Primeiro registrado ≠ novo:** só é cliente novo com histórico completo comprovado.
+- **Primeiro registrado ≠ novo:** só é cliente novo com histórico completo comprovado. Sem isso, a coorte sai como `parcial`, sem contagem de novos: a taxa é retorno após o primeiro registro, não retorno de cliente novo.
 - **Escopo:** empresa inteira. Recorte por unidade fica indisponível, porque a comanda não tem `unidade_id`; usuário restrito a unidade não recebe o agregado da empresa.
 
-**Diferença para o `piloto.js`:** o motor oficial conta comanda fechada só com produto como visita, usa 60/90/120 e não separa a coorte por mês. Ele não muda aqui. A prova em [`labs/clientes-leitura`](../../labs/clientes-leitura/README.md) reusa `atendimentosDe` e filtra antes as comandas sem serviço; em 60 e 90 dias, o resultado bate com `computePiloto` quando não há comanda só de produto.
+**Diferença para o `piloto.js`:** o motor oficial conta como visita a comanda fechada sem serviço (só produto ou sem itens), usa 60/90/120 e não separa a coorte por mês. Ele não muda aqui. A prova em [`labs/clientes-leitura`](../../labs/clientes-leitura/README.md) reusa `atendimentosDe` e filtra antes as comandas sem serviço; em 60 e 90 dias, o resultado bate com `computePiloto` quando não há comanda desse tipo. Comandas sem itens são contadas à parte, como sinal de carga incompleta.
 
 **Risco:** base importada ou cadastro duplicado infla "novo" e "não voltou". Probabilidade: média. Impacto: decisão comercial errada.
 

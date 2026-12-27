@@ -95,10 +95,11 @@ function computeClientesLeitura({ empresaId, unidadeId = null, agendamentos, com
     ? 'Recorte por unidade não comprovável: comanda não registra unidade.'
     : cobertura.truncado !== false ? 'Leitura truncada ou sem declaração de completude.' : null;
   if (bloqueio) {
-    return { ...base, coortes: coortesIndisponiveis(bloqueio), ausentes: ausentesIndisponiveis(bloqueio), semCliente: null, visitasComDataFutura: null };
+    return { ...base, coortes: coortesIndisponiveis(bloqueio), ausentes: ausentesIndisponiveis(bloqueio), semCliente: null, comandasSemItens: null, visitasComDataFutura: null };
   }
 
   const comServico = new Set(comandoItens.filter(i => i.tipo === 'servico').map(i => i.comando_id));
+  const comItem = new Set(comandoItens.map(i => i.comando_id));
   const comandasServico = comandos.filter(c => comServico.has(c.id) && isClosedCommand(c));
   const todas = atendimentosDe(agendamentos, comandasServico, []); // cliente x dia, ordenado por data
   const porCliente = new Map();
@@ -122,6 +123,7 @@ function computeClientesLeitura({ empresaId, unidadeId = null, agendamentos, com
       agendamentosRealizados: agendamentos.filter(a => ATENDIDO.includes(a.status) && semClienteNaJanela(a)).length,
       comandasServico: comandasServico.filter(semClienteNaJanela).length
     },
+    comandasSemItens: comandos.filter(c => c.data <= hoje && isClosedCommand(c) && !comItem.has(c.id)).length, // possível falha de carga
     visitasComDataFutura: todas.filter(v => v.data > hoje).length
   };
 }

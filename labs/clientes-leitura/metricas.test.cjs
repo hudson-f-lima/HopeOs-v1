@@ -134,6 +134,11 @@ test('A06 atendimento sem cliente é contado à parte; visita com data futura é
   assert.strictEqual(mes(r, '2026-12').novos, 0);
 });
 
+test('A07 comanda fechada sem nenhum item não é visita, mas aparece no contador', () => {
+  const r = calc({ comandos: [cmd('k1', 'A', '2026-05-10'), cmd('k2', 'A', '2026-05-11'), cmd('k3', 'A', '2026-05-12', 'aberto')], comandoItens: [item('k2', 'produto')] });
+  assert.deepStrictEqual([r.comandasSemItens, mes(r, '2026-05').primeirosRegistrados], [1, 0]);
+});
+
 // Casos-limite do Owner, com o corte em 24/12/2026 e datas literais.
 const CORTE = '2026-12-24';
 const visitas = (id, ...datas) => datas.map(d => ag(id, d));
