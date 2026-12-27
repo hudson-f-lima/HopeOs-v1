@@ -16,7 +16,7 @@ O HOPE OS está em **desenvolvimento e teste**. Está publicado, mas **ninguém 
 | Produção, "em produção", "publicado" | O ambiente publicado (banco, API e app no ar). **Não** quer dizer uso pelo salão. As travas de SQL e deploy valem mesmo com dado de teste |
 | REAL | Comprovado no código ou por evidência. Não quer dizer liberado nem usado |
 | "Dado real", "comanda real", "piloto" | Registro gravado no ambiente publicado, com dado de teste. Não houve piloto com clientes |
-| HOPE OS, HopeOs, HopeOs-v1 | O produto deste repositório. KortexOS, quando aparece em títulos daqui, é este mesmo produto. KortexOS 5.1, KortexOS v2 e SMART Flow são planos ou projetos anteriores, só referência. `kortex-os-v2-staging` é outro projeto |
+| HOPE OS, HopeOs, HopeOs-v1 | O produto deste repositório. KortexOS, quando aparece em títulos daqui, é este mesmo produto. KortexOS 5.1, KortexOS v2 e SMART Flow são planos ou projetos anteriores, só referência. `kortex-os-v2-staging` é outro projeto: nunca aplicar nada nele |
 
 ### O que publica o quê
 Todo PR já precisa dos 5 checks verdes para entrar na `main`. A coluna do meio trata do CI que roda **de novo na `main`, depois do merge**.
@@ -77,7 +77,7 @@ Corrija esta seção no lugar, com data e SHA novos, em vez de acrescentar pará
 <a id="historico-das-frentes"></a>
 ## Histórico das frentes (até 27/12/2026)
 
-> **Não é o estado atual.** Daqui até o fim do arquivo, cada trecho vale para a data dele. "Atual", "ativa", "pendente", "em rascunho" e "não mesclar" descrevem aquele dia. Merge e CI não comprovam ativação de provedores, aplicação remota de SQL ou homologação humana.
+> **Não é o estado atual.** Daqui até o fim do arquivo, exceto os riscos aceitos (§5), cada trecho vale para a data dele. "Atual", "ativa", "pendente", "em rascunho" e "não mesclar" descrevem aquele dia. Merge e CI não comprovam ativação de provedores, aplicação remota de SQL ou homologação humana.
 
 | Frente | Estado na referência | Evidência |
 |---|---|---|
