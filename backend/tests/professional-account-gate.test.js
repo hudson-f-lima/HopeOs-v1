@@ -88,7 +88,7 @@ before(async () => {
       { id: PROF1, empresa_id: E1, nome: 'Ana', ativo: true },
       { id: PROF2, empresa_id: E1, nome: 'Bruno', ativo: true }
     ],
-    comandos: [{ id: ORD1, empresa_id: E1, status: 'fechado', total_recebido_centavos: 10000 }],
+    comandos: [{ id: ORD1, empresa_id: E1, status: 'fechado', total_recebido_centavos: 10000, gorjeta_bruta_centavos: 3500 }],
     comando_itens: [],
     professional_wallet_accounts: [{
       id: randomUUID(), empresa_id: E1, unidade_id: U1, professional_id: PROF1,

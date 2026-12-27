@@ -78,7 +78,7 @@ test('CP01 novembro: 3 comandas da empresa, mais recentes primeiro; resumo do se
   const d = r.data.data;
   assert.deepStrictEqual([d.inicio, d.fim], ['2026-11-01', '2026-11-26']);
   assert.deepStrictEqual(d.comandas.map(c => c.id), ['k3', 'k2', 'k1']);
-  assert.deepStrictEqual(d.resumo, { comandas: 3, recebidoCentavos: 16000, estornadoCentavos: 2000 });
+  assert.deepStrictEqual(d.resumo, { comandas: 3, vendidoCentavos: 16000, recebidoCentavos: 16000, estornadoCentavos: 2000 });
 });
 
 test('CP02 `data` continua valendo (um dia): 20/11 → k3, k2; resumo 11000', async () => {

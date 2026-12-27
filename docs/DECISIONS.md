@@ -2692,3 +2692,18 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 - **Limite de uso** — `API_RATE_LIMIT_MAX=0` em produção até haver medição do pico por usuário.
 - **E-mail transacional e entrada do salão** — aguardar; na retomada, escolher pelo melhor custo-benefício. Até lá, a entrada do salão continua assistida.
 - **Migrations** — nenhuma nova por enquanto. As pendências serão tratadas numa campanha futura, inventariada em `docs/planning/MIGRACOES_PENDENTES.md`. Cada arquivo continua exigindo autorização específica; esta decisão não autoriza SQL.
+
+## D-146 — Crédito, fiado e troco dentro do fechamento da comanda; vendido separado de recebido
+
+**Desenho aprovado pelo Platform Owner em 2026-12-27 ("Todos, e instale"; "Tudo aprovado").** Sem migration. Merge, concessão da permissão à equipe e qualquer mudança no banco têm autorização própria. A numeração pula a D-145, usada pelo rascunho do PR #236.
+
+- **Um pedido só** — `POST /checkout/close` aceita `carteira { resgateCentavos, fiadoCentavos, trocoCentavos, trocoFormaCode }`. `payments` leva só dinheiro que entrou; a soma com crédito e fiado fecha o total. Saldo e limite são conferidos sob trava e os lançamentos saem na mesma transação da comanda: recusou, nada é gravado. `/contas/checkout/ecossistema` fica com cashback e comissões.
+- **Vendido × recebido** — as formas internas `carteira_credito` e `carteira_fiado` são reservadas ao servidor e não aparecem no cadastro nem somam em caixa, período, resumo, fluxo e cockpit. Troco guardado e quitação entram no dia em que o dinheiro entra (`caixa_recebimentos_carteira`).
+- **Permissão** — `comanda:carteira` ("Lançar fiado, crédito e troco"), sensível, começa só com a gestão e pode ser concedida pelo proprietário a qualquer papel. Isso substitui, só para esta ação, a regra de 2026-11-15 de que o profissional não recebe permissão ligada a dinheiro. Comanda de colega continua exigindo `comanda:fechar` por inteiro, e o limite de fiado de cada cliente continua valendo. Crédito avulso, quitação e ajuste mantêm as regras da D-131.
+- **Estorno (D-142)** — reparte dinheiro, crédito e fiado pela fração acumulada; o último absorve o resíduo; repetir tem um efeito. Fiado em aberto é cancelado; fiado comprovadamente pago volta como crédito. Crédito devolvido volta com o tipo e a validade do lote de onde saiu; se venceu, volta como crédito livre.
+- **Limites frente à D-142, item 5** — o schema não tem fila de conciliação com estado e responsável. Cashback já gasto não é debitado: fica no evento `carteira.estorno_comanda_lancado`, na mesma transação, e no aviso da tela. Fiado cuja quitação não dá para individualizar é recusado com 409, sem efeito. A fila continua em `planning/MIGRACOES_PENDENTES.md`.
+- **Limite conhecido** — cashback gasto numa comanda e devolvido pelo estorno dela volta num lançamento novo. Se a venda que o gerou também for estornada depois, ele aparece como já usado, sem cancelamento automático. Fica para a mesma fila.
+- **Comandas anteriores** — não são reprocessadas. Comanda com carteira lançada à parte não estorna por aqui (`ESTORNO_CARTEIRA_SEPARADA`).
+- **App em cache** — a versão anterior recebe 409 `APP_DESATUALIZADO` antes de gravar, quando a comanda tem cliente.
+- **Gorjeta** — a do profissional é a que entrou no pagamento, repartida no fechamento. Não pode ficar fiada (`GORJETA_FIADA`). A caixa "Gorjeta separada por profissional" saiu da tela; a divisão por pessoa é decisão à parte.
+- **Fora** — teto para o troco guardado e desligar a carteira por empresa ficam para depois.

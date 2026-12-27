@@ -53,8 +53,16 @@ function linhasRecebimentosCarteira(f) {
   const formas = r.porForma.map(p => '<div class="row" data-receb-forma="' + escapeHtml(p.formaCode) + '"><span>' + escapeHtml(p.label || p.formaCode)
     + ' (' + Number(p.quantidade) + 'x)</span><b>' + escapeHtml(centsToBRL(p.valorCentavos)) + '</b></div>').join('');
   return '<h3 class="body-sm text-tertiary caixa-receb-titulo">Recebimentos de carteira (fora das vendas)</h3>' + formas
-    + '<div class="row" id="caixaRecebCarteira" data-total="' + Number(r.totalCentavos) + '"><span>Quitação de fiado / crédito avulso</span><b>'
+    + '<div class="row" id="caixaRecebCarteira" data-total="' + Number(r.totalCentavos) + '"><span>Quitação de fiado / crédito e troco guardado</span><b>'
     + escapeHtml(centsToBRL(r.quitacaoFiadoCentavos)) + ' / ' + escapeHtml(centsToBRL(r.creditoAvulsoCentavos)) + '</b></div>';
+}
+
+// Vendido × recebido (D-146): só aparece quando parte da venda foi paga com crédito ou ficou fiada.
+function linhasVendido(vendido, credito, fiado) {
+  if (!credito && !fiado) return '';
+  const linha = (rotulo, valor) => '<div class="row"><span>' + rotulo + '</span><b>' + escapeHtml(centsToBRL(valor)) + '</b></div>';
+  return '<div id="caixaVendido" data-vendido="' + Number(vendido) + '">' + linha('Total vendido', vendido)
+    + (credito ? linha('Pago com crédito do cliente', credito) : '') + (fiado ? linha('Ficou fiado', fiado) : '') + '</div>';
 }
 
 function linhasAjustes(f) {
@@ -90,6 +98,7 @@ function render(f) {
     : '<p class="empty-state">Nenhuma comanda fechada neste dia.</p>';
   el('caixaResultado').innerHTML = `
     <div class="row"><span>Comandas fechadas</span><b id="caixaQtd">${f.quantidadeComandas}</b></div>
+    ${linhasVendido(f.vendidoCentavos, f.carteira?.creditoUsadoCentavos, f.carteira?.fiadoCentavos)}
     <div class="row"><span>Total recebido (bruto)</span><b id="caixaBruto">${centsToBRL(f.totalBrutoCentavos)}</b></div>
     <div class="row"><span>Taxas de pagamento</span><b>${centsToBRL(f.taxaTotalCentavos)}</b></div>
     <div class="row"><span>Líquido esperado</span><b>${centsToBRL(f.liquidoEsperadoCentavos)}</b></div>
@@ -137,6 +146,7 @@ function renderPeriodo(r) {
   el('caixaResultado').innerHTML = `
     <p class="aviso-periodo" id="caixaAvisoPeriodo" role="status"><b>Período de ${n} dias: só consulta.</b> Para conferir a gaveta e fechar o caixa, escolha um dia.</p>
     <div class="row"><span>Comandas fechadas</span><b id="caixaQtd">${t.quantidadeComandas}</b></div>
+    ${linhasVendido(t.vendidoCentavos, t.creditoUsadoCentavos, t.fiadoCentavos)}
     <div class="row"><span>Total recebido (bruto)</span><b id="caixaBruto">${centsToBRL(t.totalBrutoCentavos)}</b></div>
     <div class="row"><span>Taxas de pagamento</span><b>${centsToBRL(t.taxaTotalCentavos)}</b></div>
     <div class="row"><span>Líquido esperado</span><b>${centsToBRL(t.liquidoEsperadoCentavos)}</b></div>

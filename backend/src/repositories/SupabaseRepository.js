@@ -591,6 +591,7 @@ class SupabaseRepository {
         agendamentoId: payload.agendamentoId || null,
         ...(agendamentoIds ? { agendamentoIds } : {}),
         ...(unidadeOrigemId ? { unidadeOrigemId } : {}),
+        ...(payload.carteira ? { carteira: payload.carteira } : {}),
         revisaoFinanceira: payload.revisaoFinanceira ?? null,
         itens: payload.itens,
         payments: payload.payments,
@@ -631,6 +632,7 @@ class SupabaseRepository {
       raw: { clienteId: payload.clienteId || payload.cliente_id || null, agendamentoId: payload.agendamentoId || null,
         ...(agendamentoIds ? { agendamentoIds } : {}),
         ...(unidadeOrigemId ? { unidadeOrigemId } : {}),
+        ...(payload.carteira ? { carteira: payload.carteira } : {}),
         revisaoFinanceira: payload.revisaoFinanceira ?? null, itens: payload.itens, payments: payload.payments,
         descontoCentavos: payload.descontoCentavos ?? payload.desconto_centavos ?? 0, gorjetaCentavos: payload.gorjetaCentavos ?? payload.gorjeta_centavos ?? 0 }
     };

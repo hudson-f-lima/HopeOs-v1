@@ -194,7 +194,7 @@ Na remarcação pela equipe, `novaDuracaoMin` (opcional, inteiro de 10 a 480; fo
 
 ## Comandas por período (D-082)
 
-`GET /api/comandas?data=AAAA-MM-DD` (um dia, como antes) ou `?inicio=&fim=` (até 92 dias, inclusive), com permissão `comanda:historico`. Devolve `{data, inicio, fim, hoje, prazoDias, comandas, resumo:{comandas, recebidoCentavos, estornadoCentavos}}`, com as mais recentes primeiro. Erros 422: `INVALID_RANGE` (fim antes do início), `RANGE_TOO_LONG` e `INVALID_DATE`.
+`GET /api/comandas?data=AAAA-MM-DD` (um dia, como antes) ou `?inicio=&fim=` (até 92 dias, inclusive), com permissão `comanda:historico`. Devolve `{data, inicio, fim, hoje, prazoDias, comandas, resumo:{comandas, vendidoCentavos, recebidoCentavos, estornadoCentavos}}` (recebido só soma dinheiro, D-146), com as mais recentes primeiro. Erros 422: `INVALID_RANGE` (fim antes do início), `RANGE_TOO_LONG` e `INVALID_DATE`.
 
 ## D-013 — estorno de comanda (migration 009)
 - `POST /api/comandas/:id/estorno` (`checkout:estornar`: admin/gestor, só usuário)
@@ -202,7 +202,8 @@ Na remarcação pela equipe, `novaDuracaoMin` (opcional, inteiro de 10 a 480; fo
   - Resposta: 201 (novo) ou 200 (repetição idempotente) com `{estornoId, tipo, data, itensCentavos, comissaoCentavos, receitaEmpresaCentavos, gorjeta*, reembolsoCentavos, reembolsos, statusComanda}`.
   - 403 `INSUFFICIENT_ROLE` | `USER_PRINCIPAL_REQUIRED` | `ESTORNO_FORBIDDEN`.
   - 404 `COMANDA_NOT_FOUND`.
-  - 409 `ESTORNO_EXCEDE` | `ESTORNO_JA_TOTAL` | `IDEMPOTENCY_MISMATCH`.
+  - Com carteira (D-146), a resposta traz `carteira{dinheiroDevolvidoCentavos, creditoDevolvidoCentavos, fiadoCanceladoCentavos, fiadoPagoViraCreditoCentavos, cashbackCanceladoCentavos, cashbackJaUsadoCentavos}` (o último é `null` na repetição).
+  - 409 `ESTORNO_EXCEDE` | `ESTORNO_JA_TOTAL` | `IDEMPOTENCY_MISMATCH` | `ESTORNO_FIADO_INDETERMINADO` | `ESTORNO_CARTEIRA_SEPARADA` | `ESTORNO_CARTEIRA_DIVERGENTE`.
   - 422 `IDEMPOTENCY_KEY_REQUIRED` | `ESTORNO_PAYLOAD_INVALIDO` | `ESTORNO_PRAZO_EXPIRADO` (> 30 dias) | `ESTORNO_DATA_INVALIDA` | `ESTORNO_ITEM_INVALIDO` | `ESTORNO_ITENS_OBRIGATORIOS` | `ESTORNO_FORMA_OBRIGATORIA` | `ESTORNO_REEMBOLSO_DIVERGENTE` | `FORBIDDEN_FIELD`.
 - `GET /api/comandas/:id/estornos` e `GET /api/comandas?data=` (lista do dia com saldo estornável): RBAC `comanda:historico`.
 - Campos novos:
@@ -243,6 +244,8 @@ Na remarcação pela equipe, `novaDuracaoMin` (opcional, inteiro de 10 a 480; fo
 - **Checkout** (`/checkout/preview` e `/checkout/close`):
   - `descontoCentavos` e `gorjetaCentavos` inteiros ≥ 0 → senão 422 `INVALID_FIELD`;
   - desconto > total dos itens → 422 `INVALID_DISCOUNT`;
+  - **`carteira` (D-146, opcional):** `{resgateCentavos, fiadoCentavos, trocoCentavos, trocoFormaCode}` ou `null`; exige `comanda:carteira` e cliente. `payments` leva só dinheiro (pode ser `[]`) e `payments + resgate + fiado = total`. A prévia devolve `carteira.recebidoCentavos`. 403 `INSUFFICIENT_ROLE`; 409 `APP_DESATUALIZADO`; 422 `CARTEIRA_INVALIDA` | `CLIENT_REQUIRED` | `PAYMENT_METHOD_RESERVED` | `INSUFFICIENT_WALLET_BALANCE` | `CREDIT_LIMIT_EXCEEDED` | `GORJETA_FIADA`;
+  - `POST /contas/checkout/ecossistema` só gera cashback e comissão: 409 `CARTEIRA_NO_FECHAMENTO` | `GORJETA_NAO_PAGA` | `GORJETA_JA_DIVIDIDA`;
   - `/checkout/close` ignora `data`/`hora` do cliente: usa agora no `APP_TIMEZONE`.
 - **`GET /api/caixa/fechamento[?data=YYYY-MM-DD][&contadoDinheiroCentavos=N][&fundoTrocoCentavos=N]`**
   - **Contagem cega (D-099):** sem `painel:financeiro`, a resposta é `{ data, contagemCega: true, fechado, persistido, quantidadeComandas, fundoTrocoCentavos, ajustes: { itens (só os da própria pessoa) }, ultimoFechamento: { id, data, fundoTrocoCentavos, esperadoDinheiroCentavos, contadoDinheiroCentavos, diferencaCentavos, observacao, fechadoEm, desatualizado } | null, quantidadeFechamentos }`; o `contadoDinheiroCentavos` da consulta é ignorado. Com a permissão, a resposta completa ganha `contagemCega: false` e `fechado`. `POST /api/caixa/fechamentos`: com diferença ≠ 0, `observacao` (5 a 500 caracteres) é obrigatória → senão 422 `JUSTIFICATIVA_OBRIGATORIA`; sem `painel:financeiro` a resposta não traz `totalBrutoCentavos`.
