@@ -152,6 +152,7 @@ const abertas = () => db.gap_fill_offers.filter(o => o.status === 'open').length
 test('controle: a mesma vaga geraria ofertas se o serviço fosse chamado', async () => {
   assert.equal((await disparar()).ofertas.length, 5);
   assert.equal(abertas(), 5);
+  assert.equal(db.waitlist_entries.length, 7);
 });
 test('cancelamento pela equipe não cria oferta automática', async () => {
   db.agendamentos[0].status = 'agendado';
@@ -160,6 +161,7 @@ test('cancelamento pela equipe não cria oferta automática', async () => {
   assert.equal(response.body.data.original.status, 'cancelado');
   assert.equal(db.agendamentos[0].status, 'cancelado');
   assert.equal(abertas(), 0);
+  assert.equal(db.waitlist_entries.length, 4);
   assert.equal('cascata' in response.body.data, false);
 });
 test('cancelamento pelo cliente, simples ou em grupo, não cria oferta automática', async () => {
@@ -169,12 +171,14 @@ test('cancelamento pelo cliente, simples ou em grupo, não cria oferta automáti
   await cancelar();
   assert.equal(db.agendamentos[0].status, 'cancelado');
   assert.equal(abertas(), 0);
+  assert.equal(db.waitlist_entries.length, 4);
   db = semear();
   const grupo = '91210000-0000-4000-8000-0000000000aa';
   Object.assign(db.agendamentos[0], { status: 'agendado', grupo_id: grupo, grupo_seq: 1 });
   await cancelar({ ehGrupo: true });
   assert.equal(db.agendamentos[0].status, 'cancelado');
   assert.equal(abertas(), 0);
+  assert.equal(db.waitlist_entries.length, 4);
 });
 test('API aplica RBAC, unidade da sessão, cliente associado e recusa tenant do corpo', async () => {
   assert.equal((await request('/unit-resources', { role: null })).status, 401);
