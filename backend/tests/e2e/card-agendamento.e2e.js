@@ -148,6 +148,9 @@ const topoEm = (p, sel) => p.evaluate(s => {
   await presas[0].soltar(); await assentar();
   confere('digitação rápida: a lista de espera atrasada não apaga a busca', await temChip(outro.id) && /^Busca/.test(await lista()), await lista());
 
+  await r.fill('#agcClienteBusca', 'Jaona');
+  confere('letra invertida: o cliente aparece com o aviso de parecido', await temChip(outro.id) && /^Parecidos, confira/.test(await lista()), await lista());
+
   await recomecar();
   await r.fill('#agcClienteBusca', 'Joana');
   await criar('/lista-espera', { clienteId: outro.id, servicoId: CORTE });

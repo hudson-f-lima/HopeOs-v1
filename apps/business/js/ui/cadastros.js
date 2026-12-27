@@ -1,11 +1,11 @@
 import { api, getListaEspera, createListaEspera, updateListaEspera } from '../api.js';
 import { state, stateBus, sessionRoleIn, sessionPode } from '../state.js';
 import { readCents, readNumber, setMasked, resetMasked, maskAttrs } from '../components/number-mask.js';
+import { buscar, BUSCA_CLIENTE, AVISO_PARECIDOS } from '../components/fuzzy-field.js';
 import { abrirSobDemanda } from './toast.js';
 import {
   centsToBRL,
   escapeHtml,
-  normalizeSearchText,
   openModal,
   closeModal,
   clearModalError,
@@ -54,22 +54,23 @@ export function renderClientesList() {
   const mostrarInativos = document.getElementById('chkClientesInativos').checked;
   const soAniversarioMes = Boolean(document.getElementById('chkClientesAniversarioMes')?.checked);
   const mesAtual = new Date().getMonth() + 1;
-  const query = normalizeSearchText(document.getElementById('buscaClientes').value.trim());
+  const query = document.getElementById('buscaClientes').value.trim();
   const base = (state.catalog.clientes || [])
     .filter(c => mostrarInativos || c.ativo !== false)
     .filter(c => !soAniversarioMes || mesAniversarioDe(c) === mesAtual);
-  const filtered = query
-    ? base.filter(c => normalizeSearchText(`${c.nome || ''} ${c.apelido || ''} ${c.whatsapp || ''}`).includes(query))
-    : base;
   const limit = query || soAniversarioMes ? 50 : 20;
-  const visible = filtered.slice(0, limit);
+  const { certos, parecidos, total } = query
+    ? buscar(query, base, { ...BUSCA_CLIENTE, max: limit })
+    : { certos: base.slice(0, limit), parecidos: [], total: base.length };
   const hint = document.getElementById('clientesListHint');
   if (hint) {
     if (!base.length) hint.textContent = soAniversarioMes ? 'Nenhum aniversariante cadastrado neste mês.' : 'Nenhum cliente cadastrado.';
-    else if (query) hint.textContent = `${visible.length} de ${filtered.length} resultado(s) para a busca.`;
-    else hint.textContent = `Mostrando ${visible.length} de ${filtered.length} cliente(s). Use a busca para encontrar rapidamente.`;
+    else if (query && !certos.length && parecidos.length) hint.textContent = 'Ninguém escrito assim. Confira os parecidos.';
+    else if (query) hint.textContent = `${certos.length} de ${total} resultado(s) para a busca.`;
+    else hint.textContent = `Mostrando ${certos.length} de ${total} cliente(s). Use a busca para encontrar rapidamente.`;
   }
-  renderList('listClientes', visible, renderClienteRow);
+  renderList('listClientes', [...certos, ...parecidos], c =>
+    (c === parecidos[0] ? `<p class="list-count-hint" data-parecidos>${AVISO_PARECIDOS}</p>` : '') + renderClienteRow(c));
 }
 
 function openClienteModal(cliente) {

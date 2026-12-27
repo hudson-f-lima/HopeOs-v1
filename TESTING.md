@@ -41,7 +41,7 @@ npm run test:e2e
 npm run test:e2e -- monorepo
 ```
 
-Sem filtro, o runner lista **79 roteiros** em `CASOS` de [`backend/tests/e2e/run-all.js`](backend/tests/e2e/run-all.js) (com seleção cirúrgica por impacto via `select-cases.js` em PRs). O smoke M26 verifica os artefatos em origens separadas, prefixos, links com query e fragmento, fronteira do app Cliente e atualização da PWA. Evidência de resultado deve incluir revisão, comando e saída.
+Sem filtro, o runner lista **93 roteiros** em `CASOS` de [`backend/tests/e2e/run-all.js`](backend/tests/e2e/run-all.js) (com seleção cirúrgica por impacto via `select-cases.js` em PRs). O smoke M26 verifica os artefatos em origens separadas, prefixos, links com query e fragmento, fronteira do app Cliente e atualização da PWA. Evidência de resultado deve incluir revisão, comando e saída.
 
 Em ambiente Cloud com proxy, o cliente de rede do Playwright e o Chromium precisam usar o proxy configurado, respeitar `NO_PROXY` para as APIs locais e acessar o armazenamento de confiança com a CA fornecida pelo executor. Falhas de certificado ou conexão de fontes externas são falhas de ambiente que devem ser diagnosticadas e registradas. Mantenha a validação TLS ativa. O CI padrão não precisa de adaptação de proxy.
 
