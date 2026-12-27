@@ -851,3 +851,12 @@ test('limite de fiado: só a gestão muda, com valor inteiro e sem negativo; o c
   }
   assert.equal(cli(SEM_LIMITE).credit_limit_cents, '0');
 });
+
+test('limite de fiado: pedidos em laço da mesma pessoa param, sem travar outra', async () => {
+  const url = `/api/contas/cliente/${SEM_LIMITE}/limite-fiado`;
+  const pedir = actor => req(url, { actor, method: 'POST', body: { limiteCentavos: 0, limiteAnteriorCentavos: 0 } }).then(r => r.status);
+  const respostas = [];
+  for (let i = 0; i < 31; i++) respostas.push(await pedir('prof1'));
+  assert.deepEqual([respostas[0], respostas.at(-1)], [403, 429]);
+  assert.equal(await pedir('admin'), 200);
+});

@@ -2,6 +2,7 @@
 // Tudo é lançamento imutável com autor humano (userOnly no RBAC): corrigir é estornar
 // (comissão) ou fechar o dia de novo (caixa). Tenant e autor vêm só do req.auth.
 const express = require('express');
+const { rateLimit } = require('express-rate-limit');
 const { createAppError } = require('../errors');
 const { authorize, assertOwn, assertNaoProprioDinheiro, pode } = require('../auth/rbac');
 const { TROCO_MAX_CENTAVOS } = require('../flow/CarteiraNoFechamento');
@@ -312,7 +313,13 @@ router.post('/contas/cliente/:clienteId/ajustes', authorize('comissoes:pagar'), 
 });
 
 // Limite de fiado do cliente (D-151): só a gestão (comissoes:pagar). Não mexe em dívida nem no caixa.
-router.post('/contas/cliente/:clienteId/limite-fiado', authorize('comissoes:pagar'), async (req, res, next) => {
+// Contagem por pessoa e por processo, antes da autorização: segura laço de tela ou de script.
+const rateLimitLimiteFiado = rateLimit({
+  windowMs: 60000, limit: 30, standardHeaders: 'draft-8', legacyHeaders: false,
+  keyGenerator: req => `${req.auth?.empresa_id || '-'}|${req.auth?.actor_id || '-'}`,
+  handler: (req, res, next) => next(createAppError('API_RATE_LIMITED', 'Muitas mudanças de limite em sequência. Espere um minuto e tente de novo.', 429))
+});
+router.post('/contas/cliente/:clienteId/limite-fiado', rateLimitLimiteFiado, authorize('comissoes:pagar'), async (req, res, next) => {
   try {
     semAlcanceProprio(req);
     const scope = resolverEscopoUnidade(req);
