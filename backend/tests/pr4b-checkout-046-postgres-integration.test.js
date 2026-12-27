@@ -62,7 +62,7 @@ function criarStubSupabaseSobrePg(pgPool) {
       }
     },
     from(table) {
-      const state = { eq: {}, in: {}, limitVal: null };
+      const state = { eq: {}, in: {}, nulo: [], limitVal: null, patch: null, apagar: false };
       const runQuery = async () => {
         const clauses = [];
         const vals = [];
@@ -72,9 +72,16 @@ function criarStubSupabaseSobrePg(pgPool) {
         }
         for (const [k, arr] of Object.entries(state.in)) {
           vals.push(arr);
-          clauses.push(`${k} = any($${vals.length}::uuid[])`);
+          clauses.push(`${k}::text = any($${vals.length}::text[])`);
         }
+        for (const k of state.nulo) clauses.push(`${k} is null`);
         const where = clauses.length ? `where ${clauses.join(' and ')}` : '';
+        if (state.patch || state.apagar) {
+          const colunas = Object.entries(state.patch || {}).map(([k, v]) => { vals.push(v); return `${k} = $${vals.length}`; });
+          const comando = state.apagar ? `delete from public.${table} t` : `update public.${table} t set ${colunas.join(', ')}`;
+          const { rows } = await pgPool.query(`${comando} ${where} returning to_jsonb(t) as linha`, vals);
+          return { data: rows.map(r => r.linha), error: null };
+        }
         const lim = state.limitVal ? `limit ${Number(state.limitVal)}` : '';
         // to_jsonb devolve datas como texto, igual ao PostgREST.
         const { rows } = await pgPool.query(`select to_jsonb(t) as linha from public.${table} t ${where} order by 1 ${lim}`, vals);
@@ -84,6 +91,13 @@ function criarStubSupabaseSobrePg(pgPool) {
         select() { return b; },
         eq(k, v) { state.eq[k] = v; return b; },
         in(k, v) { state.in[k] = v; return b; },
+        is(k) { state.nulo.push(k); return b; },
+        update(patch) { state.patch = patch; return b; },
+        delete() { state.apagar = true; return b; },
+        async single() {
+          const { data } = await runQuery();
+          return data.length === 1 ? { data: data[0], error: null } : { data: null, error: { code: 'PGRST116', message: `${data.length} linhas` } };
+        },
         order() { return b; },
         limit(n) { state.limitVal = n; return runQuery(); },
         range(from, to) { state.limitVal = to - from + 1; return runQuery(); },
@@ -685,4 +699,61 @@ test('D-146 PG17 × memória: carteira no fechamento e no estorno, com oito pedi
   assert.deepEqual([noBanco.estorno[2].credito, noBanco.estorno[2].divida, noBanco.estorno[2].estornos], [400, 0, 1]);
   assert.deepEqual([noBanco.misto.credito, noBanco.misto.divida, noBanco.misto.comandas, noBanco.misto.estornos], [5400, 0, 8, 4]);
   assert.deepEqual(emMemoria, noBanco);
+});
+
+test('repositório no PG17: leitura e gravação por id ficam na empresa do repositório', async () => {
+  restaurarPrototipoReal();
+  const q = (sql, vals) => pool.query(sql, vals);
+  const criar = async nome => {
+    const e = Object.fromEntries(['empresa', 'cliente', 'prof', 'servico', 'agenda', 'comanda', 'pagamento'].map(k => [k, randomUUID()]));
+    await q('insert into public.empresas(id,nome) values($1,$2)', [e.empresa, nome]);
+    await q('insert into public.clientes(id,empresa_id,nome) values($1,$2,$3)', [e.cliente, e.empresa, 'Cliente']);
+    await q('insert into public.profissionais(id,empresa_id,nome) values($1,$2,$3)', [e.prof, e.empresa, 'Prof']);
+    await q('insert into public.servicos(id,empresa_id,nome,valor_centavos) values($1,$2,$3,1000)', [e.servico, e.empresa, 'Corte']);
+    await q("insert into public.formas_pagamento(empresa_id,code,label) values($1,'pix','Pix')", [e.empresa]);
+    await q(`insert into public.agendamentos(id,empresa_id,cliente_id,profissional_id,servico_id,data,horario,duracao_min,status)
+      values($1,$2,$3,$4,$5,'2026-12-28','10:00',30,'agendado')`, [e.agenda, e.empresa, e.cliente, e.prof, e.servico]);
+    await q("insert into public.comandos(id,empresa_id,data,status) values($1,$2,'2026-12-28','fechado')", [e.comanda, e.empresa]);
+    await q("insert into public.comando_pagamentos(id,empresa_id,comando_id,forma_code,valor_centavos) values($1,$2,$3,'pix',1000)", [e.pagamento, e.empresa, e.comanda]);
+    const repo = new SupabaseRepository(e.empresa);
+    repo.supabase = criarStubSupabaseSobrePg(pool);
+    return { ...e, repo };
+  };
+  const a = await criar('Empresa A');
+  const b = await criar('Empresa B');
+  const fotografia = async e => (await q(`select
+    (select to_jsonb(t) from public.clientes t where id=$2) cliente, (select to_jsonb(t) from public.profissionais t where id=$3) prof,
+    (select to_jsonb(t) from public.agendamentos t where id=$4) agenda, (select to_jsonb(t) from public.formas_pagamento t where empresa_id=$1) forma`,
+  [e.empresa, e.cliente, e.prof, e.agenda])).rows[0];
+  const semLinha = { code: 'PGRST116' };
+  const patchAgenda = { status: 'confirmado' };
+  const atendimento = { cliente_id: a.cliente, profissional_id: a.prof };
+
+  // B conhece os ids de A, mas não lê nem grava nada dela.
+  const antes = await fotografia(a);
+  for (const [tabela, id] of [['clientes', a.cliente], ['profissionais', a.prof], ['agendamentos', a.agenda], ['comandos', a.comanda]]) {
+    assert.equal(await b.repo.getByIdScoped(tabela, id), null, tabela);
+  }
+  assert.deepEqual(await b.repo.listPagamentosDasComandas([a.comanda]), []);
+  assert.deepEqual(await b.repo.listDasComandas('comando_pagamentos', [a.comanda]), []);
+  await assert.rejects(b.repo.updateScoped('clientes', a.cliente, { nome: 'Trocado' }), semLinha);
+  await assert.rejects(b.repo.updateScoped('profissionais', a.prof, { nome: 'Trocado' }), semLinha);
+  assert.equal(await b.repo.atualizarStatusSe('agendamentos', a.agenda, ['agendado'], patchAgenda), null);
+  assert.equal(await b.repo.atualizarStatusAgendamentoSe(a.agenda, ['agendado'], patchAgenda, atendimento), null);
+  await b.repo.deleteScoped('clientes', a.cliente);
+  await b.repo.updateFormaPagamento('pix', { label: 'Pix da B' });
+  assert.deepEqual(await fotografia(a), antes);
+
+  // Os mesmos métodos funcionam na própria empresa.
+  assert.equal((await a.repo.getByIdScoped('clientes', a.cliente)).id, a.cliente);
+  assert.deepEqual((await a.repo.listPagamentosDasComandas([a.comanda])).map(p => p.id), [a.pagamento]);
+  assert.deepEqual((await a.repo.listDasComandas('comando_pagamentos', [a.comanda])).map(p => p.id), [a.pagamento]);
+  assert.equal((await a.repo.updateScoped('clientes', a.cliente, { nome: 'Novo nome' })).nome, 'Novo nome');
+  assert.equal((await a.repo.atualizarStatusSe('agendamentos', a.agenda, ['agendado'], patchAgenda)).status, 'confirmado');
+  assert.equal((await a.repo.atualizarStatusAgendamentoSe(a.agenda, ['confirmado'], { status: 'agendado' }, atendimento)).status, 'agendado');
+  assert.equal((await fotografia(b)).forma.label, 'Pix da B');
+  const avulso = randomUUID();
+  await q("insert into public.clientes(id,empresa_id,nome) values($1,$2,'Avulso')", [avulso, a.empresa]);
+  await a.repo.deleteScoped('clientes', avulso);
+  assert.equal(await a.repo.getByIdScoped('clientes', avulso), null);
 });
