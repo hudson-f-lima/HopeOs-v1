@@ -62,7 +62,7 @@ const visivelSemRolar = async (p, quantos) => {
     { id: UNICO, empresa_id: empresa, nome: 'Sintetico Unico', ativo: true },
     { id: GRUPO, empresa_id: empresa, nome: 'Sintetico Grupo', ativo: true },
     // Casos de troca/soma/sem profissional. Antes do login: o catálogo de clientes carrega na entrada.
-    ...[['a', 'Sintetico Troca'], ['b', 'Sintetico Soma'], ['c', 'Sintetico SemProf'], ['9', 'Sintetico Edicao']].map(([n, nome]) => ({ id: uid(n), empresa_id: empresa, nome, ativo: true }))
+    ...[['a', 'Sintetico Troca'], ['b', 'Sintetico Soma'], ['c', 'Sintetico SemProf'], ['9', 'Sintetico Edicao'], ['8', 'Sintetico Vendedor']].map(([n, nome]) => ({ id: uid(n), empresa_id: empresa, nome, ativo: true }))
   ]);
   const ag = (id, cliente, horario) => ({ id, empresa_id: empresa, profissional_id: bruno.id, servico_id: PEZINHO,
     cliente_id: cliente, data: HOJE, horario, duracao_min: 30, status: 'agendado', valor_centavos: 2000 });
@@ -78,6 +78,10 @@ const visivelSemRolar = async (p, quantos) => {
       const { api } = await import('/js/api.js');
       await api('/equipe/permissoes/' + id, { method: 'PUT', body: { permissoes: ['agenda:ver'] } });
     }, membro.id);
+    const cera = await admin.evaluate(async () => {
+      const { api } = await import('/js/api.js');
+      return api('/produtos', { method: 'POST', body: { nome: 'Cera Sintetica', custoCentavos: 500, precoVendaCentavos: 1000, estoqueInicial: 5, comissaoPct: 10 } });
+    });
     const prof = await entrar(browser, 'profissional', erros);
     await prof.click('#navCheckout');
     await prof.locator(`[data-comandas-agenda="${agSeedBruno.id}"]`).waitFor();
@@ -240,6 +244,25 @@ const visivelSemRolar = async (p, quantos) => {
     await p.click('#btnSimular');
     await p.locator('#cardPreview').waitFor();
     assert.deepEqual(posts.at(-1)[1].itens, [{ tipo: 'servico', servicoId: corte.id, profissionalId: ana.id }]);
+
+    // Quem vendeu, escolhido de propósito no campo, não é trocado ao salvar o ✎ do serviço.
+    await plantar('agendamentos', [ag(uid('8'), uid('8'), '23:00:00')]);
+    await abrir(uid('8'));
+    const escolher = async (campo, texto) => {
+      await p.fill(campo, texto);
+      await p.locator(`${campo} ~ div [data-value]`).filter({ hasText: texto }).first().click();
+    };
+    await escolher('#coProfissional', ana.nome);
+    await escolher('#coProduto', 'Cera Sintetica');
+    await p.click('[data-editar-item="0"]');
+    await p.click('[data-salvar-item="0"]');
+    await p.click('#coFormaChips [data-forma-chip="dinheiro"]');
+    await p.click('#btnSimular');
+    await p.locator('#cardPreview').waitFor();
+    const vendidos = posts.at(-1)[1].itens;
+    assert.equal(vendidos.find(i => i.tipo === 'produto').profissionalId, ana.id, 'o vendedor escolhido permanece');
+    assert.equal(vendidos.find(i => i.tipo === 'servico').profissionalId, bruno.id);
+    assert.ok(cera.id || cera.data?.id, 'produto sintético criado');
 
     // Sem profissional: segue no campo e a simulação continua bloqueada.
     await abrir(uid('f'));

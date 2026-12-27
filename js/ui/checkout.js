@@ -1706,6 +1706,7 @@ export function initCheckout() {
       const idx = Number(salvarEdit.dataset.salvarItem);
       const item = state.comandaItens[idx];
       if (!item) return;
+      const profissionalAnterior = item.profissionalId;
       const profSel = document.querySelector(`[data-edit-prof="${idx}"]`);
       const nextProf = profSel ? profSel.value : '';
       if (item.tipo === 'servico' && !nextProf) {
@@ -1725,8 +1726,9 @@ export function initCheckout() {
         item.profissionalId = nextProf;
       }
       editingItemIdx = null;
-      // Trocar o serviço pelo campo usa o profissional do campo: ele acompanha a correção feita aqui.
-      if (item === itemDaAgenda) state.fuzzyProfissional.setValue(item.profissionalId);
+      // Trocar o serviço pelo campo usa o profissional do campo: ele acompanha a correção feita aqui,
+      // salvo se o operador já tinha posto outro ali (vendedor do produto, próximo serviço).
+      if (item === itemDaAgenda && state.fuzzyProfissional.getValue() === profissionalAnterior) state.fuzzyProfissional.setValue(item.profissionalId);
       limparCobertura(item);
       renderComandaItens();
       invalidatePreview();
