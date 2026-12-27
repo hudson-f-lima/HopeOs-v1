@@ -266,12 +266,20 @@
                 <input id="coProfissional" type="text" placeholder="Quem atendeu..." class="input-light"/>
               </div>
             </div>
-            <div id="coGrupoAgendamentos" class="co-grupo hidden" role="group" aria-label="Horários do cliente no dia"></div>
-            <section id="coCarteiraBox" class="co5-wallet hidden" aria-label="Conta corrente do cliente"></section>
           </div>
 
           <!-- Zona 2: Consumo unificado (Mais vendidos + Adição compacta + Itens) -->
           <div class="co-section" aria-label="Consumo da comanda">
+            <div id="coItens" class="co-itens hidden" aria-live="polite">
+              <div class="co-itens-head">
+                <h3 class="co-section-label">Itens da comanda</h3>
+                <span class="co-itens-count" id="coItensCount"></span>
+              </div>
+              <div id="coItensLista"></div>
+              <div class="row total co-subtotal-row"><span>Subtotal dos itens</span><b id="coItensSubtotal" data-subtotal="0">R$ 0,00</b></div>
+            </div>
+            <div id="coGrupoAgendamentos" class="co-grupo hidden" role="group" aria-label="Horários do cliente no dia"></div>
+
             <div class="co-atalhos hidden" id="coAtalhos">
               <div class="co-section-head">
                 <h3 class="co-section-label" id="coAtalhosTitulo">Mais vendidos</h3>
@@ -307,18 +315,11 @@
               <span id="coCampoPendenteAviso" class="co-pendente-chip hidden" role="status"></span>
             </div>
 
-            <div id="coItens" class="co-itens hidden" aria-live="polite">
-              <div class="co-itens-head">
-                <h3 class="co-section-label">Itens da comanda</h3>
-                <span class="co-itens-count" id="coItensCount"></span>
-              </div>
-              <div id="coItensLista"></div>
-              <div class="row total co-subtotal-row"><span>Subtotal dos itens</span><b id="coItensSubtotal" data-subtotal="0">R$ 0,00</b></div>
-            </div>
           </div>
 
           <!-- Zona 3: Pagamento adaptativo (Chips 1 toque + Campo + Gorjeta + Split) -->
           <div class="co-section co-pay-section" aria-label="Pagamento">
+            <section id="coCarteiraBox" class="co5-wallet hidden" aria-label="Conta corrente do cliente"></section>
             <div class="field co-field" id="coFormaField">
               <label for="coForma">Forma de pagamento</label>
               <div id="coFormaChips" class="co-forma-chips hidden" role="group" aria-label="Formas rápidas de pagamento"></div>

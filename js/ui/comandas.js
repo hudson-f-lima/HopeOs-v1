@@ -98,10 +98,13 @@ function renderLista() {
     const resumo = agenda
       ? [findServicoNome(item.servico_id), findProfissionalNome(item.profissional_id)].join(' · ')
       : centsToBRL(item.totalRecebidoCentavos);
-    return `${cabecalho}<li><button type="button" class="comandas-registro" data-comandas-${modo}="${escapeHtml(item.id)}">
+    const atalho = agenda && podeFecharAtendimento(state.session, item)
+      ? `<button type="button" class="btn btn-secondary comandas-abrir" data-comandas-checkout="${escapeHtml(item.id)}" aria-label="${escapeHtml(`Abrir checkout de ${cliente}${horario ? `, ${horario}` : ''}`)}">Abrir checkout</button>`
+      : '';
+    return `${cabecalho}<li${atalho ? ' class="comandas-linha"' : ''}><button type="button" class="comandas-registro" data-comandas-${modo}="${escapeHtml(item.id)}">
       <span class="comandas-registro-titulo"><strong>${escapeHtml(cliente)}</strong><span>${escapeHtml(resumo)}</span></span>
       <span class="comandas-registro-status"><strong>${escapeHtml(estado)}</strong>${horario ? `<span>${escapeHtml(horario)}</span>` : ''}</span>
-    </button></li>`;
+    </button>${atalho}</li>`;
   }).join('');
 }
 
@@ -323,7 +326,11 @@ export function initComandas(mostrarAbaCheckout) {
   el('comandasRegistros').addEventListener('click', ev => {
     const id = ev.target.closest(`button[data-comandas-${modo}]`)?.getAttribute(`data-comandas-${modo}`);
     const item = registros.find(r => r.id === id);
-    if (item) abrirDetalhe(item);
+    if (item) return abrirDetalhe(item);
+    // Atalho "Abrir checkout" da linha da agenda: mesmo evento e mesma permissão do detalhe.
+    const atalho = ev.target.closest('button[data-comandas-checkout]')?.getAttribute('data-comandas-checkout');
+    const alvo = modo === 'agenda' && registros.find(r => r.id === atalho);
+    if (alvo && podeFecharAtendimento(state.session, alvo)) stateBus.dispatchEvent(new CustomEvent('checkout:prefill', { detail: alvo }));
   });
   el('comandasDetalhe').addEventListener('click', ev => {
     if (ev.target.closest('#btnComandaDoAtendimento') && selecao && modo === 'agenda' && podeFecharAtendimento(state.session, selecao)) {
@@ -340,7 +347,7 @@ export function initComandas(mostrarAbaCheckout) {
       origemLista = { id: item.id, modo, data };
       listaDesatualizada = true;
     } else if (tela === 'lista') {
-      origemLista = { modo, data: chaveFiltro(), x: window.scrollX, y: window.scrollY };
+      origemLista = { id: item?.id, modo, data: chaveFiltro(), x: window.scrollX, y: window.scrollY };
     }
     mostrarAbaCheckout();
     exibir('checkout');

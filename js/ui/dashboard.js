@@ -8,7 +8,7 @@ import {
   getInsightsRetention
 } from '../api.js';
 import { state, findProfissionalNome, stateBus, sessionRoleIn, sessionPode } from '../state.js';
-import { baixarArquivo, centsToBRL, centsToDecimal, escapeHtml, formatDDMM, todayStr, toCsv, waLink } from '../utils.js';
+import { baixarArquivo, centsToBRL, csvMoeda, escapeHtml, formatDDMM, todayStr, toCsv, waLink } from '../utils.js';
 import { atualizandoOcupacao, detalheOcupacao, minutosTxt, ocupacaoPctTxt, resumoOcupacao } from './ocupacao.js';
 import { abrirFolha, atualizarCartoes, renderFaces } from './painelBento.js';
 import { atualizarOportunidades } from './painelPrecisa.js';
@@ -430,7 +430,7 @@ async function exportarParaContador() {
     if (!r.linhas.length) { msg.textContent = 'Nenhuma comanda fechada neste mês.'; return; }
     const csv = toCsv(
       ['Data', 'Lançamento', 'Comanda', 'Tipo', 'Descrição', 'Profissional', 'Quantidade', 'Valor (R$)', 'Cota-parte profissional (R$)', 'Cota-parte salão (R$)', 'ID do profissional'],
-      r.linhas.map(l => [l.data, l.lancamento, l.comandaId, l.tipo, l.descricao, l.profissional, l.quantidade, centsToDecimal(l.valorCentavos), centsToDecimal(l.cotaParteProfissionalCentavos), centsToDecimal(l.cotaParteSalaoCentavos), l.profissionalId || ''])
+      r.linhas.map(l => [l.data, l.lancamento, l.comandaId, l.tipo, l.descricao, l.profissional, l.quantidade, csvMoeda(l.valorCentavos), csvMoeda(l.cotaParteProfissionalCentavos), csvMoeda(l.cotaParteSalaoCentavos), l.profissionalId || ''])
     );
     baixarArquivo(`servicos-prestados-${mes}.csv`, csv);
     msg.textContent = `${r.linhas.length} linha(s) exportada(s). Total ${centsToBRL(r.totais.valorCentavos)}.`;
