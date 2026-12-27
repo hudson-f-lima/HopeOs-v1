@@ -107,7 +107,9 @@ function analisarGrade({ agendamentos, profissionais, empresa = {} }, de, ate, o
       const minutosLivresComFalta = minutos(intersecao(livres, a?.ausencias || []));
       linhas.push({
         data, dow, profissionalId: p.id, profissionalNome: p.nome, ativo: p.ativo !== false,
-        trabalho, ocupados, previstos, livres, minutosLivresComFalta, noShowMin: a?.faltas || 0
+        trabalho, ocupados, previstos, livres, minutosLivresComFalta, noShowMin: a?.faltas || 0,
+        // Fora da união recortada: o que a grade ocupada não mostra (sobreposição e fora da escala).
+        agendaBruta: a?.ocupados || [], compromissos: normalizar([...(a?.ocupados || []), ...executados])
       });
     }
   }
