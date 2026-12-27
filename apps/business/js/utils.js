@@ -45,6 +45,14 @@ export function toDateStr(d) { return new Date(d - d.getTimezoneOffset() * 60000
 
 export function todayStr() { return toDateStr(new Date()); }
 
+// Relógio do salão (America/Sao_Paulo), mesmo com o aparelho em outro fuso: dia YYYY-MM-DD e segundos desde a meia-noite.
+export function agoraNoSalao() {
+  const d = new Date();
+  const [h, m, s] = d.toLocaleTimeString('en-GB', { timeZone: 'America/Sao_Paulo', hourCycle: 'h23' }).split(':').map(Number);
+  return { dia: d.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }), segundos: h * 3600 + m * 60 + s };
+}
+export const hojeNoSalao = () => agoraNoSalao().dia;
+
 export function addDays(dateStr, days) {
   const d = new Date(dateStr + 'T12:00:00');
   d.setDate(d.getDate() + days);
@@ -258,12 +266,32 @@ export function escolherOpcao({ title, message, opcoes, voltar = 'Voltar' }) {
   });
 }
 
+const CSV_MOEDA = Symbol('csvMoeda');
+
+// Célula monetária CSV a partir de centavos inteiros seguros: serializa como número pt-BR
+// (ex.: -2000 -> -20,00) sem apóstrofo, mantendo texto livre sob neutralização de fórmulas.
+export function csvMoeda(cents) {
+  if (typeof cents !== 'number' || !Number.isSafeInteger(cents)) {
+    throw new TypeError('Valor monetário CSV deve ser inteiro seguro em centavos.');
+  }
+  return Object.freeze({ [CSV_MOEDA]: cents });
+}
+
 // CSV para planilha pt-BR: ";" como separador, vírgula decimal e BOM (acentos no Excel).
-// Texto que começa com = + - @ ganha apóstrofo: planilha não executa como fórmula.
+// Texto que começa com = + - @ \t \r ganha apóstrofo: planilha não executa como fórmula.
+// Apenas valores monetários marcados via csvMoeda(centavosInteiros) saem como número pt-BR.
 export function toCsv(cabecalho, linhas) {
   const cel = v => {
+    if (v && typeof v === 'object' && Object.prototype.hasOwnProperty.call(v, CSV_MOEDA)) {
+      const n = v[CSV_MOEDA];
+      if (typeof n !== 'number' || !Number.isSafeInteger(n)) {
+        throw new TypeError('Valor monetário CSV deve ser inteiro seguro em centavos.');
+      }
+      return centsToDecimal(n);
+    }
     let t = v === null || v === undefined ? '' : String(v);
-    if (typeof v === 'string' && /^[=+\-@\t\r]/.test(t)) t = "'" + t;
+    const numeroFinito = typeof v === 'number' && Number.isFinite(v);
+    if (!numeroFinito && /^[=+\-@\t\r]/.test(t)) t = "'" + t;
     return /[";\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
   };
   return '\uFEFF' + [cabecalho, ...linhas].map(l => l.map(cel).join(';')).join('\r\n') + '\r\n';

@@ -13,7 +13,7 @@ async function fixture() {
   f.api = url => new Promise((resolve, reject) => f.calls.push({ url, resolve, reject }));
   f.change = session => { f.session = session; f.listeners.forEach(fn => fn('context')); };
   global[key] = f;
-  const header = `const f = globalThis.${key}; const api = f.api; const getSession = () => f.session; const onAuthContextChanged = fn => f.listeners.push(fn);\nconst todayStr = () => '2026-12-07'; const startOfWeek = d => d; const weekDates = d => Array.from({length:7}, (_, i) => d.slice(0,8) + String(Number(d.slice(8)) + i).padStart(2, '0'));\n`;
+  const header = `const f = globalThis.${key}; const api = f.api; const getSession = () => f.session; const onAuthContextChanged = fn => f.listeners.push(fn);\nconst todayStr = () => '2026-12-07'; const hojeNoSalao = () => '2026-12-07'; const startOfWeek = d => d; const weekDates = d => Array.from({length:7}, (_, i) => d.slice(0,8) + String(Number(d.slice(8)) + i).padStart(2, '0'));\n`;
   f.mod = await import(moduleUrl(header + source('state.js').replace(/^import .*;\n/gm, '')));
   f.mod.state.session = { ...f.session };
   f.request = prefix => {

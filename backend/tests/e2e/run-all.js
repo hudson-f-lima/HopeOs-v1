@@ -68,6 +68,7 @@ const CASOS = [
   { nome: 'metas' },
   { nome: 'comanda' },
   { nome: 'comandas-navegacao' }, // 046: fechamento unitário e agrupado na unidade da sessão.
+  { nome: 'comandas-checkout-lista' },
   { nome: 'comandas-periodo' },
   { nome: 'estorno-periodo' },
   { nome: 'caixa-periodo', env: { DEV_CLOCK_ISO: '2026-12-01T02:59:59Z' } },
@@ -87,6 +88,7 @@ const CASOS = [
   { nome: 'painel-saude' },
   { nome: 'painel-preferencias' },
   { nome: 'painel-precisa' },
+  { nome: 'painel-precisa-dia' },
   { nome: 'painel-ritmo' },
   { nome: 'painel-periodo' },
   { nome: 'painel-sob-demanda' },

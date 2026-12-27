@@ -7,7 +7,7 @@
 // O período (vários dias) é só da gestão. Com diferença, a justificativa é obrigatória.
 import { api, StaleContextError } from '../api.js';
 import { sessionRoleIn, stateBus, sessionPode } from '../state.js';
-import { escapeHtml, centsToBRL, genIdempotencyKey, confirmAction, todayStr } from '../utils.js';
+import { escapeHtml, centsToBRL, genIdempotencyKey, confirmAction, hojeNoSalao, todayStr } from '../utils.js';
 import { readCents, resetMasked } from '../components/number-mask.js';
 import { createHopeDateCalendar, PAST_PRESETS } from './components/dateCalendar.js';
 import { formatRange, daysBetween, MAX_RANGE_DAYS } from '../calendar-grid.js';
@@ -159,6 +159,14 @@ let ultimaConsulta = 0;
 export async function atualizarCaixa() {
   const consulta = ++ultimaConsulta;
   if (!sessionPode('caixa:conferir')) return;
+  const pedidoEm = hojeNoSalao();
+  const dia = await consultarCaixa(consulta);
+  // Terminou, com ou sem erro: "Precisa de você" sabe se o caixa de hoje foi mesmo respondido.
+  if (consulta === ultimaConsulta) stateBus.dispatchEvent(new CustomEvent('caixa:consultado', { detail: { dia: dia === pedidoEm ? dia : null } }));
+}
+
+// Devolve o dia que o servidor respondeu; nada em erro, período ou resposta superada.
+async function consultarCaixa(consulta) {
   const erro = el('caixaErro');
   erro.textContent = '';
   el('caixaPeriodo').classList.toggle('hidden', !gestaoDoCaixa());
@@ -187,12 +195,12 @@ export async function atualizarCaixa() {
     const qs = params.toString();
     const f = await api(`/caixa/fechamento${qs ? `?${qs}` : ''}`);
     if (consulta !== ultimaConsulta) return;
-    if (!hojeDoSalao) hojeDoSalao = todayStr();
     render(f);
-    if (f.data === hojeDoSalao) {
+    if (f.data === hojeNoSalao()) {
       const u = f.ultimoFechamento;
-      stateBus.dispatchEvent(new CustomEvent('caixa:status', { detail: { comandas: f.quantidadeComandas, totalBrutoCentavos: f.totalBrutoCentavos, fechado: !!u, desatualizado: !!(u && u.desatualizado) } }));
+      stateBus.dispatchEvent(new CustomEvent('caixa:status', { detail: { data: f.data, comandas: f.quantidadeComandas, totalBrutoCentavos: f.totalBrutoCentavos, fechado: !!u, desatualizado: !!(u && u.desatualizado) } }));
     }
+    return f.data;
   } catch (err) {
     if (consulta === ultimaConsulta && !(err instanceof StaleContextError)) erro.textContent = err.message;
   }
@@ -200,7 +208,6 @@ export async function atualizarCaixa() {
 
 // Uma chave por intenção: se a rede cair e a pessoa tentar de novo, não grava duas vezes.
 const chaves = { fechamento: null, ajuste: null };
-let hojeDoSalao = null;
 
 async function fecharCaixa() {
   const msg = el('caixaFechamentoMsg');
