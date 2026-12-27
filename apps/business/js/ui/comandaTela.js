@@ -32,6 +32,7 @@ let buscaCliente, buscaItem, buscaColaborador;
 let trocandoServico = null; // índice do item que a busca de item vai trocar; null adiciona
 let escolhendo = []; // itens que vão receber o colaborador escolhido
 let editando = null; // índice do item aberto
+let sugerido = null; // total que a janela do valor recebido mostra antes de alguém digitar
 
 // ---------- Janelas ----------
 function abrir(id) {
@@ -218,10 +219,12 @@ function pintarGorjeta(outro = false) {
   setMasked(el('coGorjetaValor'), state.tip || 0, 'cents');
 }
 
+const sugerir = total => { sugerido = total; sugerirRecebido(total); };
+
 function abrirRecebido() {
   if (!podeLancarCarteira() || !state.comandaItens.length) return;
   const { recebido } = editarRecebido();
-  if (recebido === null) sugerirRecebido(aReceber(situacaoDaComanda()));
+  if (recebido === null) sugerir(aReceber(situacaoDaComanda()));
   mostrar('btnRecebidoExato', recebido !== null);
   pintarRecebido();
   abrir('dlgRecebido');
@@ -234,6 +237,7 @@ function pintarRecebido() {
   const digitado = carteiraDigitada().recebido;
   const total = aReceber(situacaoDaComanda());
   const valor = digitado === null ? total : digitado;
+  if (digitado === null && total !== sugerido && unmaskToCents(el('coValorRecebido').value) === sugerido) sugerir(total); // o plano chegou com a janela aberta
   // Campo apagado mostra R$ 0,00 sem valor nenhum: não é o total nem tudo fiado, falta digitar.
   const apagado = digitado === null && unmaskToCents(el('coValorRecebido').value) !== total;
   el('btnUsarRecebido').disabled = apagado;
@@ -409,7 +413,7 @@ export function initComandaTela() {
   toque('btnValorRecebido', abrirRecebido);
   toque('btnUsarRecebido', usarRecebido);
   toque('btnRecebidoExato', () => { confirmarRecebido(null); fecharJanelas(); });
-  el('coValorRecebido').addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); usarRecebido(); } });
+  el('coValorRecebido').addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); if (carteiraDigitada().recebido !== 0) usarRecebido(); } }); // tudo fiado, só pelo botão
   // Cancelar, Esc ou tocar fora devolve o que valia antes.
   el('dlgRecebido').addEventListener('close', desistirDoRecebido);
 

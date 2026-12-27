@@ -518,8 +518,11 @@ function renderAtalhos() {
   ].join('');
   // Três atalhos: com "Outro item", a grade fecha em duas linhas.
   const naTela = servicos.slice(0, produtos.length ? 2 : 3);
-  document.getElementById('coAtalhosLista').innerHTML = naTela.map(x => botao('servico', x, textoDoPreco(precoDoServico(x.id, quemFaria(x.id)))))
+  const lista = document.getElementById('coAtalhosLista');
+  const emFoco = document.activeElement?.dataset?.atalho ? document.activeElement.dataset.id : null;
+  lista.innerHTML = naTela.map(x => botao('servico', x, textoDoPreco(precoDoServico(x.id, quemFaria(x.id)))))
     .concat(produtos.slice(0, 3 - naTela.length).map(x => botao('produto', x, centsToBRL(x.preco_venda_centavos || 0)))).join('');
+  if (emFoco) [...lista.querySelectorAll('[data-atalho]')].find(b => b.dataset.id === emFoco)?.focus({ preventScroll: true });
   bloco.classList.toggle('hidden', !(servicos.length + produtos.length));
 }
 
@@ -1437,7 +1440,7 @@ function dadosDoRascunho() {
   return {
     clienteId,
     itens: state.comandaItens.map(i => ({ tipo: i.tipo, servicoId: i.servicoId, produtoId: i.produtoId, quantidade: i.quantidade,
-      profissionalId: i.profissionalId, semPlano: i.semPlano, _agendamentoId: i._agendamentoId })),
+      profissionalId: i.profissionalId, semPlano: i.semPlano, _agendamentoId: i._agendamentoId, _ficou: i._ficou })),
     itemDaAgenda: state.comandaItens.indexOf(itemDaAgenda),
     campos: { servicoId, produtoId, profissionalId, quantidade },
     servicoEmDuvida: escolhaEmAberto(),
@@ -1636,8 +1639,8 @@ function alternarAgendamentoNoGrupo(agendamentoId, marcado) {
   state.agendamentoIdParaCheckout = state.agendamentoIdsParaCheckout[0] || null;
   agendamentoDoRascunho = agendamentosGrupoDisponiveis.find(a => a.id === state.agendamentoIdParaCheckout) || null;
   if (marcado) {
-    // O mesmo serviço com a mesma pessoa, sem horário (ficou de uma troca de cliente), é este: não soma outro.
-    const semHorario = state.comandaItens.find(i => i.tipo === 'servico' && !i._agendamentoId && i.servicoId === ag.servico_id && i.profissionalId === ag.profissional_id);
+    // Item que ficou de uma troca de cliente, com o mesmo serviço e a mesma pessoa, é este: não soma outro.
+    const semHorario = state.comandaItens.find(i => i._ficou && !i._agendamentoId && i.servicoId === ag.servico_id && i.profissionalId === ag.profissional_id);
     const jaExiste = state.comandaItens.some(i => i._agendamentoId === ag.id) || Boolean(semHorario);
     if (semHorario && !state.comandaItens.some(i => i._agendamentoId === ag.id)) semHorario._agendamentoId = ag.id;
     if (!jaExiste && ag.servico_id && state.comandaItens.length < MAX_ITENS) {
@@ -1645,7 +1648,9 @@ function alternarAgendamentoNoGrupo(agendamentoId, marcado) {
       if (!ag.profissional_id) showBanner(MSG_ITEM_SEM_PROFISSIONAL, 'error');
     }
   } else {
-    state.comandaItens = state.comandaItens.filter(i => i._agendamentoId !== ag.id);
+    // Desmarcar desfaz só o que marcar fez: o item que já estava na comanda continua, sem horário.
+    state.comandaItens = state.comandaItens.filter(i => i._agendamentoId !== ag.id || i._ficou);
+    state.comandaItens.forEach(i => { if (i._agendamentoId === ag.id) delete i._agendamentoId; });
   }
   renderVinculo();
   renderGrupoAgendamentos();
@@ -1784,7 +1789,7 @@ export function onCheckoutFieldChanged(campo) {
         agendamentosGrupoDisponiveis = [];
         itemDaAgenda = null;
         rascunhoInicial = null;
-        state.comandaItens.forEach(i => { delete i._agendamentoId; });
+        state.comandaItens.forEach(i => { if (i._agendamentoId) i._ficou = true; delete i._agendamentoId; });
         renderVinculo();
         renderGrupoAgendamentos();
       }

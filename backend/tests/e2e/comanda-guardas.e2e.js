@@ -174,9 +174,25 @@ const pedir = async (method, rota, body) => {
     assert.equal(await p.isDisabled('#btnUsarRecebido'), true, 'mostra R$ 0,00 e ofereceria usar R$ 60,00');
     await p.keyboard.press('Enter');
     assert.equal(await p.locator('#dlgRecebido[open]').count(), 1);
+    // Apagado dígito a dígito: tudo fiado é escolha de quem toca no botão, não de um Enter.
+    await p.keyboard.press('End'); for (let i = 0; i < 6; i++) await p.keyboard.press('Backspace');
+    await p.keyboard.press('Enter');
+    assert.equal(await p.locator('#dlgRecebido[open]').count(), 1);
     await p.keyboard.type('5000'); await p.click('#btnUsarRecebido');
     await esperarConferido(p);
     assert.equal(t.conferencias.at(-1).carteira.fiadoCentavos, 1000);
+  });
+  await caso('1 total que muda com a janela aberta', async (p, t) => {
+    await t.abrir();
+    await p.route('**/api/assinaturas/cobertura*', async r => { await new Promise(x => setTimeout(x, 900)); await r.continue(); });
+    await adicionarItem(p, 'Corte', 'Bruno'); await adicionarItem(p, 'Pomada');
+    await escolherCliente(p, 'Plano Um');
+    await p.click('#btnValorRecebido');
+    await p.waitForFunction(() => /30,00/.test(document.getElementById('coSaldoResidual').textContent));
+    await p.waitForFunction(() => /30,00/.test(document.getElementById('coValorRecebido').value));
+    await p.click('#btnUsarRecebido');
+    await esperarConferido(p);
+    assert.equal(t.conferencias.at(-1).payments[0].valorCentavos, 3000);
   });
   await caso('1 crédito maior que o total dá para desfazer', async (p, t) => {
     await t.abrir();
@@ -269,6 +285,17 @@ const pedir = async (method, rota, body) => {
     await esperarConferido(p);
     assert.equal(t.conferencias.at(-1).payments[0].valorCentavos, 12000);
     assert.equal(t.conferencias.at(-1).agendamentoIds.length, 2);
+    // Desmarcar desfaz só o que marcar fez.
+    await p.locator('#coGrupoAgendamentos input').first().uncheck();
+    assert.equal(await t.itens(), 2);
+  });
+  await caso('3 item posto à mão não é do horário', async (p, t) => {
+    await t.abrir();
+    await escolherCliente(p, 'Volta Um'); await adicionarItem(p, 'Corte', 'Bruno');
+    await p.locator('#coGrupoAgendamentos input').first().check();
+    assert.equal(await t.itens(), 2, 'o horário soma o dele');
+    await p.locator('#coGrupoAgendamentos input').first().uncheck();
+    assert.equal(await t.itens(), 1, 'e leva só o dele');
   });
 
   await caso('4 atalho mostra o preço de quem vai fazer', async (p, t) => {
@@ -278,6 +305,10 @@ const pedir = async (method, rota, body) => {
     const atalho = p.locator('#coAtalhosLista [data-atalho]').filter({ hasText: 'Sobrancelha' });
     await atalho.waitFor();
     assert.match(await atalho.innerText(), /A confirmar/);
+    await atalho.focus();
+    await p.evaluate(() => document.querySelector('#coGrupoAgendamentos input').click()); // os atalhos se redesenham sem perder o foco
+    assert.equal(await p.evaluate(() => document.activeElement.dataset.atalho), 'servico');
+    await p.locator('#coGrupoAgendamentos input').first().uncheck();
     await p.locator('#coGrupoAgendamentos input').first().check();
     assert.match(await atalho.innerText(), /65,00/);
     await p.locator('#coGrupoAgendamentos input').first().uncheck();
