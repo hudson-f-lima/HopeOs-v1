@@ -506,9 +506,9 @@ async function enviarAcaoCarteira(ev) {
     if (fichaClienteAba === 'conta') renderFichaClienteAba();
     showBanner(tipo === 'limite' ? 'Limite de fiado salvo.' : tipo === 'ajuste' ? 'Ajuste registrado.' : tipo === 'quitacao' ? 'Fiado quitado.' : 'Crédito registrado.', 'ok');
   } catch (err) {
-    if (!contaAcao) return;
+    if (!contaAcao || clienteId !== fichaClienteAtualId) return; // a ficha já é de outro cliente
     contaAcao.enviando = false;
-    if (err.code === 'LIMITE_JA_MUDOU' && clienteId === fichaClienteAtualId) {
+    if (err.code === 'LIMITE_JA_MUDOU') {
       contaAcao = null;
       showBanner(err.message, 'error');
       void carregarFichaClienteConta(); // mostra o limite que a outra pessoa gravou
