@@ -2736,5 +2736,5 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 - **Registro** — a comanda guarda o preço de tabela, o ajuste e o autor do fechamento no recibo imutável. Preço, cortesia e desconto exigem pessoa identificada; integração não muda preço. Ajuste igual à tabela não conta como mudança, e por isso o histórico sabe qual linha mudou. Corrigir depois é estornar e refazer (D-013).
 - **Estorno** — devolve o que entrou. Cortesia não devolve dinheiro.
 - **Não mistura** — o mesmo item não usa plano e ajuste; item ajustado igual a um uso do plano na mesma comanda é recusado; comanda com sinal pago não aceita ajuste.
-- **Risco aceito** — quem fecha a própria comanda pode receber em dinheiro e lançar cortesia. O recibo mostra quem deu cada cortesia, e o proprietário retira a permissão quando quiser.
+- **Risco aceito** — quem fecha a própria comanda pode receber em dinheiro e lançar cortesia. O recibo guarda quem deu cada cortesia (o nome no histórico entra com a tela), e o proprietário retira a permissão quando quiser.
 - **Fora** — produto (o custo mínimo continua valendo), a tela e motivo escrito.

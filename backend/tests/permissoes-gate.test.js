@@ -15,7 +15,7 @@ const { setIdentityStore, createMemoryIdentityStore } = require('../src/auth/ide
 const { installMemoryBackend } = require('../src/dev/memoryBackend');
 const { SupabaseRepository } = require('../src/repositories/SupabaseRepository');
 const { ACTIONS, authorizeAuth } = require('../src/auth/rbac');
-const { PERMISSOES, permissoesEfetivas } = require('../src/auth/permissoes');
+const { PERMISSOES, permissoesEfetivas, motivoRecusa } = require('../src/auth/permissoes');
 const { gerarMatriz } = require('../scripts/gerar-matriz-permissoes');
 const { createAppError } = require('../src/errors');
 const { app } = require('../src/app');
@@ -129,6 +129,8 @@ test('G03 mínimo por papel; ao profissional só se concede agenda de todos e co
   for (const c of ['comanda:carteira', 'comanda:estornar', 'comissoes:pagar', 'caixa:fechar', 'caixa:movimentar', 'catalogo:editar', 'pagamentos:editar', 'estoque:ajustar', 'painel:financeiro', 'ganhos:ver', 'clientes:contato']) assert.ok(dinheiro.includes(c), `${c} deveria ser sensível`);
   assert.deepStrictEqual(PERMISSOES.find(x => x.codigo === 'comanda:preco').padrao, { admin: 'total' }, 'preço e cortesia: só quem o proprietário libera (D-150)');
   assert.ok(dinheiro.includes('comanda:preco'));
+  const conceder = role => motivoRecusa({ ator: { membership_id: 'x', role, permissoes_extras: ['comanda:preco'] }, alvo: { id: 'y', role: 'profissional' }, codigo: 'comanda:preco' });
+  assert.deepStrictEqual([conceder('admin'), conceder('gestor')], [null, 'SO_ADMIN_CONCEDE'], 'gerente liberado não repassa a permissão');
   assert.strictEqual(Object.keys(permissoesEfetivas('admin', [])).length, PERMISSOES.length, 'administrador tem todas');
 });
 
