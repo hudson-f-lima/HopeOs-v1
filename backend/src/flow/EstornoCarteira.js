@@ -63,27 +63,18 @@ function planejarReembolsos({ pedido, ledger, produtos = [] }) {
   return { reembolsos, credito, fiado, valorItens };
 }
 
-// O fiado do cliente é um saldo só, da empresa: a quitação não diz qual comanda pagou. Entre o menor e o maior
-// valor que ainda pode estar em aberto nesta comanda não há dúvida quando os dois são iguais, ou quando a parte
-// estornada cabe no mínimo. Fora disso o vínculo não está provado (D-142, item 3) e o estorno é recusado.
+// O fiado do cliente é um saldo só, da empresa: a quitação não diz qual comanda pagou. Por isso o estorno abate
+// primeiro o que o cliente ainda deve e só o que passar disso volta como crédito (D-147). Crédito menos dívida dá
+// o mesmo resultado em qualquer divisão, e o estorno não gera crédito enquanto há dívida.
 function dividirFiado({ linhas, dividaAtual, comandoId, valor }) {
   if (valor <= 0n) return { aberto: 0n, pago: 0n };
   const divida = linhas.filter(l => l.bucket_type === 'debt_ledger');
-  const indeterminado = () => createAppError('ESTORNO_FIADO_INDETERMINADO',
-    'Este cliente tem mais de um fiado e já pagou uma parte, então não dá para saber qual foi pago. Receba o restante do fiado e estorne de novo: o valor volta como crédito.', 409);
-  if (-somaCents(divida) !== dividaAtual) throw indeterminado();
-  const restantePorComanda = new Map();
-  for (const l of linhas) {
-    if (!l.order_id || !['checkout_fiado', TX.fiado, TX.fiadoPago].includes(l.tx_type)) continue;
-    restantePorComanda.set(l.order_id, (restantePorComanda.get(l.order_id) || 0n) - BigInt(l.amount_cents));
+  const desta = -somaCents(linhas.filter(l => l.order_id === comandoId && ['checkout_fiado', TX.fiado, TX.fiadoPago].includes(l.tx_type)));
+  if (-somaCents(divida) !== dividaAtual || valor > desta) {
+    throw createAppError('ESTORNO_FIADO_INDETERMINADO',
+      'O fiado deste cliente não bate com os lançamentos. Nada foi estornado: avise o suporte.', 409);
   }
-  const desta = restantePorComanda.get(comandoId) || 0n;
-  if (valor > desta) throw indeterminado();
-  const pagoNoTotal = naoNegativo([...restantePorComanda.values()].reduce((s, v) => s + v, 0n) - dividaAtual);
-  const minimoAberto = naoNegativo(desta - pagoNoTotal);
-  const maximoAberto = menor(desta, dividaAtual);
-  if (valor > minimoAberto && minimoAberto !== maximoAberto) throw indeterminado();
-  const aberto = menor(valor, minimoAberto);
+  const aberto = menor(valor, dividaAtual);
   return { aberto, pago: valor - aberto };
 }
 

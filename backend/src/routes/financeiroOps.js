@@ -4,6 +4,7 @@
 const express = require('express');
 const { createAppError } = require('../errors');
 const { authorize, assertOwn, assertNaoProprioDinheiro, pode } = require('../auth/rbac');
+const { TROCO_MAX_CENTAVOS } = require('../flow/CarteiraNoFechamento');
 const { env, pagamentosEquipeLiberados } = require('../config/env');
 const clock = require('../config/clock');
 const { agoraNoFuso } = require('../engines/SlotEngine');
@@ -270,7 +271,7 @@ router.get('/contas/cliente/:clienteId', authorize('comanda:fechar'), async (req
     const scope = resolverEscopoUnidade(req);
     const clienteId = validateUUID(req.params.clienteId, 'clienteId');
     const data = await getOnda05(req).clientAccount.getAccountSummary(scope, clienteId);
-    res.set('Cache-Control', 'no-store').json({ ok: true, data });
+    res.set('Cache-Control', 'no-store').json({ ok: true, data: { ...data, troco_max_cents: String(TROCO_MAX_CENTAVOS) } });
   } catch (err) { next(err); }
 });
 

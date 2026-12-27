@@ -383,6 +383,9 @@ export async function atualizarCarteiraCliente(clienteId) {
   }
 }
 
+// O teto vem do servidor, que decide de novo no fechamento (D-147).
+const trocoAcimaDoTeto = troco => Boolean(accountSummary?.troco_max_cents) && troco > Number(accountSummary.troco_max_cents);
+
 export function atualizarPreviewDelta(orderTotalCentavos = lastOrderTotalCents) {
   lastOrderTotalCents = Math.max(0, Number(orderTotalCentavos) || 0);
   const residualEl = el('coSaldoResidual');
@@ -416,6 +419,13 @@ export function atualizarPreviewDelta(orderTotalCentavos = lastOrderTotalCents) 
     previewEl.textContent = `Quitado · carteira ${centsToBRL(resgate)} + caixa ${centsToBRL(received)}`;
     errEl.classList.add('hidden');
     errEl.textContent = '';
+    creditLimitViolation = false;
+  } else if (delta > 0 && trocoAcimaDoTeto(delta)) {
+    previewEl.className = 'co5-pill co5-pill-warn';
+    previewEl.textContent = `+${centsToBRL(delta)} de troco`;
+    errEl.textContent = `Dá para guardar até ${centsToBRL(accountSummary.troco_max_cents)} de troco por comanda. Confira o valor recebido.`;
+    errEl.classList.remove('hidden');
+    if (detailsEl) detailsEl.open = true;
     creditLimitViolation = false;
   } else if (delta > 0) {
     previewEl.className = 'co5-pill co5-pill-ok';
@@ -454,6 +464,7 @@ export function carteiraDoFechamento(totalCentavos, trocoFormaCode) {
   if (!activeClienteId) throw new Error('Selecione um cliente para usar carteira ou registrar crédito/fiado.');
   if (resgateCentavos > totalCentavos) throw new Error('O crédito usado passa do valor da comanda.');
   if (creditLimitViolation) throw new Error('Saldo devedor excede o limite de crédito configurado para este cliente.');
+  if (trocoAcimaDoTeto(trocoCentavos)) throw new Error(`O troco guardado passa de ${centsToBRL(accountSummary.troco_max_cents)}. Confira o valor recebido.`);
   if (trocoCentavos && !trocoFormaCode) throw new Error('Selecione a forma de pagamento em que o troco entrou.');
   return { resgateCentavos, fiadoCentavos, trocoCentavos, trocoFormaCode: trocoCentavos ? trocoFormaCode : null };
 }

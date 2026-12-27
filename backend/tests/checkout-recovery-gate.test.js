@@ -1295,7 +1295,7 @@ const comoServidor = b => {
   return { revisaoFinanceira: 'r1', totals: { totalRecebidoCentavos: recebidoCentavos + (b.carteira?.resgateCentavos || 0) + (b.carteira?.fiadoCentavos || 0) },
     ...(b.carteira ? { carteira: { ...b.carteira, recebidoCentavos } } : {}) };
 };
-async function abrirComCarteira({ credito = 0, limite = 0, permissao = true, storage = armazenamentoEmMemoria(), enviar, preview } = {}) {
+async function abrirComCarteira({ credito = 0, limite = 0, tetoTroco, permissao = true, storage = armazenamentoEmMemoria(), enviar, preview } = {}) {
   const nomes = ['carteiraDigitada', 'dividirComCarteira', 'carteiraDoFechamento', 'atualizarCarteiraCliente', 'atualizarPreviewDelta', 'resetarEcossistemaCheckout', 'exibirResultadoEcossistema'];
   const previews = [];
   const extras = {
@@ -1310,7 +1310,7 @@ async function abrirComCarteira({ credito = 0, limite = 0, permissao = true, sto
   const { document, state, stateBus } = fixture;
   const campo = document.getElementById('coValorRecebido');
   const deps = { document, state, stateBus, sessionPode: extras.sessionPode, onAuthContextChanged() {}, navigator: { onLine: true }, window: { addEventListener() {} },
-    api: async rota => (rota.endsWith('/simular-resgate') ? {} : { total_available_cents: String(credito), remaining_credit_limit_cents: String(limite), entries: [] }),
+    api: async rota => (rota.endsWith('/simular-resgate') ? {} : { total_available_cents: String(credito), remaining_credit_limit_cents: String(limite), ...(tetoTroco ? { troco_max_cents: String(tetoTroco) } : {}), entries: [] }),
     readCents: e => (e.centavos === undefined ? null : e.centavos), setMasked: (e, v) => { e.centavos = v; }, resetMasked: e => { e.centavos = undefined; }, maskAttrs: () => '',
     escapeHtml: String, centsToBRL: String, genIdempotencyKey: () => 'k', showBanner() {}, todayStr: () => '2026-12-27', addDays: d => d };
   conta = new Function(...Object.keys(deps), `'use strict';\n${carteiraSource}\nreturn { ${nomes.join()}, initContasOnda05 };`)(...Object.values(deps));
@@ -1346,6 +1346,17 @@ test('crédito, fiado e troco vão no próprio fechamento; payments leva só o d
     const eco = tela.chamadas.filter(c => c.rota === '/contas/checkout/ecossistema');
     assert.deepEqual(eco.map(c => Object.keys(c.opcoes.body)), [['comandoId', 'clienteId', 'cashbackOffPeak', 'idempotencyKey']], nome + ': a segunda chamada é só cashback');
   }
+});
+
+test('troco acima do teto do servidor avisa na tela e não segue; no teto, fecha', async () => {
+  const tela = await abrirComCarteira({ limite: 5000, tetoTroco: 500 });
+  tela.receber(1501);
+  assert.match(tela.document.getElementById('coDeltaErro').textContent, /até 500 de troco/);
+  await tela.fecharTudo();
+  assert.deepEqual([tela.previews.length, tela.pedidos.length], [0, 0], 'nada é enviado');
+  tela.receber(1500);
+  assert.equal(tela.document.getElementById('coDeltaErro').textContent, '');
+  assert.deepEqual(dinheiroECarteira(await tela.fecharTudo())[1], parte(0, 0, 500, 'pix'));
 });
 
 test('mudar o crédito ou o valor recebido depois de simular exige simular de novo', async () => {
