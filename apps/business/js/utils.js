@@ -45,6 +45,14 @@ export function toDateStr(d) { return new Date(d - d.getTimezoneOffset() * 60000
 
 export function todayStr() { return toDateStr(new Date()); }
 
+// Relógio do salão (America/Sao_Paulo), mesmo com o aparelho em outro fuso: dia YYYY-MM-DD e segundos desde a meia-noite.
+export function agoraNoSalao() {
+  const d = new Date();
+  const [h, m, s] = d.toLocaleTimeString('en-GB', { timeZone: 'America/Sao_Paulo', hourCycle: 'h23' }).split(':').map(Number);
+  return { dia: d.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }), segundos: h * 3600 + m * 60 + s };
+}
+export const hojeNoSalao = () => agoraNoSalao().dia;
+
 export function addDays(dateStr, days) {
   const d = new Date(dateStr + 'T12:00:00');
   d.setDate(d.getDate() + days);
