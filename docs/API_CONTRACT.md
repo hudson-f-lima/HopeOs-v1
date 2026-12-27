@@ -244,6 +244,8 @@ Na remarcação pela equipe, `novaDuracaoMin` (opcional, inteiro de 10 a 480; fo
 - **Checkout** (`/checkout/preview` e `/checkout/close`):
   - `descontoCentavos` e `gorjetaCentavos` inteiros ≥ 0 → senão 422 `INVALID_FIELD`;
   - desconto > total dos itens → 422 `INVALID_DISCOUNT`;
+  - forma de pagamento desativada → 422 `PAYMENT_METHOD_INACTIVE`; cliente que não é da empresa → 404 `CLIENT_NOT_FOUND`;
+  - `/checkout/close` exige `idempotencyKey` (1 a 200 caracteres) → senão 422 `IDEMPOTENCY_KEY_REQUIRED`; a prévia dispensa. Repetir um fechamento já gravado devolve o comprovante, mesmo com a forma desativada depois;
   - **`carteira` (D-146, opcional):** `{resgateCentavos, fiadoCentavos, trocoCentavos, trocoFormaCode}` ou `null`; exige `comanda:carteira` e cliente. `payments` leva só dinheiro (pode ser `[]`) e `payments + resgate + fiado = total`. A prévia devolve `carteira.recebidoCentavos`. 403 `INSUFFICIENT_ROLE`; 409 `APP_DESATUALIZADO`; 422 `CARTEIRA_INVALIDA` | `CLIENT_REQUIRED` | `PAYMENT_METHOD_RESERVED` | `INSUFFICIENT_WALLET_BALANCE` | `CREDIT_LIMIT_EXCEEDED` | `GORJETA_FIADA`;
   - `POST /contas/checkout/ecossistema` só gera cashback e comissão: 409 `CARTEIRA_NO_FECHAMENTO` | `GORJETA_NAO_PAGA` | `GORJETA_JA_DIVIDIDA`;
   - `/checkout/close` ignora `data`/`hora` do cliente: usa agora no `APP_TIMEZONE`.

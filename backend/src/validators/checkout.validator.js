@@ -81,4 +81,12 @@ function validateCheckoutPayload(body) {
   return body;
 }
 
-module.exports = { validateCheckoutPayload, assertNoForbiddenFinancialInputs };
+// Sem a chave, o mesmo pedido enviado duas vezes viraria duas comandas. A prévia não grava e não precisa dela.
+function exigirChaveDoFechamento(payload) {
+  const chave = payload.idempotencyKey || payload.idempotency_key;
+  if (typeof chave !== 'string' || !chave.trim() || chave.length > 200) {
+    throw createAppError('IDEMPOTENCY_KEY_REQUIRED', 'idempotencyKey é obrigatória (1 a 200 caracteres).', 422, { field: 'idempotencyKey' });
+  }
+}
+
+module.exports = { validateCheckoutPayload, exigirChaveDoFechamento, assertNoForbiddenFinancialInputs };

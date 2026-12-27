@@ -1,5 +1,11 @@
 # Changelog
 
+## Fechamento confere forma, cliente e chave
+
+- O servidor recusa forma de pagamento desativada e cliente que não está no cadastro da empresa, na prévia e no fechamento. Nada é gravado.
+- Todo fechamento precisa da chave que impede a mesma comanda de ser gravada duas vezes. O app já envia.
+- Sem mudança de tela e sem migration.
+
 ## Comandas: recebido líquido e linha completa no histórico
 
 - O resumo do histórico mostra o recebido já sem os estornos ("Recebido líquido"), com o estornado ao lado. O caixa não muda: nele, o estorno continua saindo no dia em que é feito.

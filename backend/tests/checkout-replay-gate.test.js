@@ -22,6 +22,7 @@ const db = installMemoryBackend({
   profissionais: [{ id: PROF, empresa_id: E, nome: 'Profissional', ativo: true, comissao_padrao_pct: 50 }],
   agendamentos: [{ id: G, empresa_id: E, profissional_id: PROF, servico_id: S, data: '2026-11-17', horario: '10:00:00', status: 'confirmado' }],
   agendamento_eventos: [],
+  clientes: [],
   formas_pagamento: [{ empresa_id: E, code: 'pix', label: 'Pix', taxa_pct: 0, taxa_fixa_centavos: 0, dias_recebimento: 0, ativo: true }]
 });
 before(async () => {
@@ -469,3 +470,35 @@ test('comanda agrupada do dia: fecha e conclui todos os agendamentos do mesmo cl
   assert.equal(db.comandos.length, antes + 1);
 });
 
+
+test('fechamento exige chave, forma ativa e cliente da empresa; recusa não grava nada', async () => {
+  const cliente = randomUUID(), deOutraEmpresa = randomUUID();
+  db.clientes.push({ id: cliente, empresa_id: E, nome: 'Cliente A' }, { id: deOutraEmpresa, empresa_id: B, nome: 'Cliente B' });
+  const velha = { empresa_id: E, code: 'velha', label: 'Velha', taxa_pct: 0, taxa_fixa_centavos: 0, dias_recebimento: 0, ativo: true };
+  db.formas_pagamento.push(velha);
+  const venda = extra => ({ idempotencyKey: randomUUID(), clienteId: cliente, itens: [{ tipo: 'servico', servicoId: S, profissionalId: PROF }],
+    payments: [{ formaCode: 'pix', valorCentavos: 1000 }], ...extra });
+  const comVelha = venda({ payments: [{ formaCode: 'velha', valorCentavos: 1000 }] });
+  const fechada = await post(comVelha);
+  assert.equal(fechada.status, 201, JSON.stringify(fechada.body));
+
+  velha.ativo = false;
+  const quantos = () => ['comandos', 'comando_itens', 'comando_pagamentos', 'caixa_movimentos'].map(t => db[t].length);
+  const antes = quantos();
+  const recusa = async (extra, action) => { const r = await post(venda(extra), 'h.a.s', action); return [r.status, r.body.error?.code]; };
+  for (const chave of [undefined, null, '', '   ', 7, 'x'.repeat(201)]) {
+    assert.deepEqual(await recusa({ idempotencyKey: chave }), [422, 'IDEMPOTENCY_KEY_REQUIRED'], String(chave));
+  }
+  for (const action of ['preview', 'close']) {
+    assert.deepEqual(await recusa({ payments: [{ formaCode: 'velha', valorCentavos: 1000 }] }, action), [422, 'PAYMENT_METHOD_INACTIVE'], action);
+    assert.deepEqual(await recusa({ clienteId: randomUUID() }, action), [404, 'CLIENT_NOT_FOUND'], action);
+    assert.deepEqual(await recusa({ clienteId: deOutraEmpresa }, action), [404, 'CLIENT_NOT_FOUND'], action);
+    assert.deepEqual(await recusa({ clienteId: 'nao-e-uuid' }, action), [422, 'INVALID_UUID'], action);
+  }
+  assert.deepEqual(quantos(), antes);
+
+  assert.equal((await post(venda({ idempotencyKey: undefined }), 'h.a.s', 'preview')).status, 200, 'a prévia não grava: dispensa a chave');
+  const repetida = await post(comVelha);
+  assert.deepEqual([repetida.status, repetida.body.data?.saved.comandoId], [201, fechada.body.data.saved.comandoId], 'desativar a forma não derruba a retomada');
+  assert.equal((await post(venda({ clienteId: undefined }))).status, 201, 'venda sem cliente continua valendo');
+});
