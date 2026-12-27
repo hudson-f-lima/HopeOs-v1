@@ -173,12 +173,13 @@ export function htmlContaClienteLeitura(summary) {
 }
 
 // Ações da carteira na Ficha do Cliente (D-131). Cada botão aparece só para quem pode: recepção/gestão
-// (comanda:fechar total) recebem crédito avulso e quitação; só a gestão (comissoes:pagar) ajusta.
-export function htmlAcoesCarteira(summary, { podeReceber = false, podeAjustar = false } = {}) {
+// (comanda:fechar total) recebem crédito avulso e quitação; quem lança fiado também quita (D-147); só a gestão
+// (comissoes:pagar) ajusta.
+export function htmlAcoesCarteira(summary, { podeReceber = false, podeQuitar = podeReceber, podeAjustar = false } = {}) {
   const { debt } = valoresCarteira(summary);
   const botoes = [];
   if (podeReceber) botoes.push('<button type="button" class="btn btn-secondary fconta-acao" data-ficha-cl="conta-acao" data-conta-acao="credito">+ Crédito avulso</button>');
-  if (podeReceber && debt > 0) botoes.push('<button type="button" class="btn btn-secondary fconta-acao" data-ficha-cl="conta-acao" data-conta-acao="quitacao">Quitar fiado</button>');
+  if (podeQuitar && debt > 0) botoes.push('<button type="button" class="btn btn-secondary fconta-acao" data-ficha-cl="conta-acao" data-conta-acao="quitacao">Quitar fiado</button>');
   if (podeAjustar) botoes.push('<button type="button" class="btn btn-secondary fconta-acao" data-ficha-cl="conta-acao" data-conta-acao="ajuste">Ajuste / Estorno</button>');
   if (!botoes.length) return '';
   return '<div class="fconta-acoes" role="group" aria-label="Ações da carteira">' + botoes.join('') + '</div><div id="fcontaPainel"></div>';
@@ -216,10 +217,11 @@ export function htmlFormCarteira(tipo, summary, formas = []) {
 }
 
 // Prévia da compensação cruzada (o servidor é quem decide; isto só antecipa a mesma conta).
-export function textoPreviaQuitacao(debtCentavos, valorCentavos) {
+export function textoPreviaQuitacao(debtCentavos, valorCentavos, soFiado = false) {
   if (!valorCentavos || valorCentavos <= 0) return 'Fiado em aberto: ' + centsToBRL(debtCentavos) + '. Informe o valor recebido.';
   const quita = Math.min(debtCentavos, valorCentavos);
   const credito = valorCentavos - quita;
+  if (soFiado && credito > 0) return 'O valor passa do fiado em aberto: ' + centsToBRL(debtCentavos) + '. Receba só o que o cliente deve.';
   return 'Abate ' + centsToBRL(quita) + ' do fiado' + (credito > 0 ? ' e adiciona ' + centsToBRL(credito) + ' em crédito livre nesta unidade' : '')
     + ' — entra no caixa do dia.';
 }
@@ -383,6 +385,9 @@ export async function atualizarCarteiraCliente(clienteId) {
   }
 }
 
+// O teto vem do servidor, que decide de novo no fechamento (D-147).
+const trocoAcimaDoTeto = troco => Boolean(accountSummary?.troco_max_cents) && troco > Number(accountSummary.troco_max_cents);
+
 export function atualizarPreviewDelta(orderTotalCentavos = lastOrderTotalCents) {
   lastOrderTotalCents = Math.max(0, Number(orderTotalCentavos) || 0);
   const residualEl = el('coSaldoResidual');
@@ -416,6 +421,13 @@ export function atualizarPreviewDelta(orderTotalCentavos = lastOrderTotalCents) 
     previewEl.textContent = `Quitado · carteira ${centsToBRL(resgate)} + caixa ${centsToBRL(received)}`;
     errEl.classList.add('hidden');
     errEl.textContent = '';
+    creditLimitViolation = false;
+  } else if (delta > 0 && trocoAcimaDoTeto(delta)) {
+    previewEl.className = 'co5-pill co5-pill-warn';
+    previewEl.textContent = `+${centsToBRL(delta)} de troco`;
+    errEl.textContent = `Dá para guardar até ${centsToBRL(accountSummary.troco_max_cents)} de troco por comanda. Confira o valor recebido.`;
+    errEl.classList.remove('hidden');
+    if (detailsEl) detailsEl.open = true;
     creditLimitViolation = false;
   } else if (delta > 0) {
     previewEl.className = 'co5-pill co5-pill-ok';
@@ -454,6 +466,7 @@ export function carteiraDoFechamento(totalCentavos, trocoFormaCode) {
   if (!activeClienteId) throw new Error('Selecione um cliente para usar carteira ou registrar crédito/fiado.');
   if (resgateCentavos > totalCentavos) throw new Error('O crédito usado passa do valor da comanda.');
   if (creditLimitViolation) throw new Error('Saldo devedor excede o limite de crédito configurado para este cliente.');
+  if (trocoAcimaDoTeto(trocoCentavos)) throw new Error(`O troco guardado passa de ${centsToBRL(accountSummary.troco_max_cents)}. Confira o valor recebido.`);
   if (trocoCentavos && !trocoFormaCode) throw new Error('Selecione a forma de pagamento em que o troco entrou.');
   return { resgateCentavos, fiadoCentavos, trocoCentavos, trocoFormaCode: trocoCentavos ? trocoFormaCode : null };
 }

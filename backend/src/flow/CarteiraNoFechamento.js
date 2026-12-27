@@ -7,6 +7,8 @@ const { createAppError } = require('../errors');
 const { FORMA_CREDITO, FORMA_FIADO, FORMAS_CARTEIRA, ehFormaCarteira, codigoReservado } = require('../engines/formasInternas');
 
 const CAMPOS = ['resgateCentavos', 'fiadoCentavos', 'trocoCentavos', 'trocoFormaCode'];
+// Teto do troco guardado numa comanda (D-147). Valor maior entra pelo Crédito avulso da ficha, com motivo.
+const TROCO_MAX_CENTAVOS = 20000;
 const MOTIVO_TROCO = 'Troco guardado na comanda';
 const invalida = (message, field = 'carteira') => createAppError('CARTEIRA_INVALIDA', message, 422, { field });
 
@@ -55,6 +57,10 @@ function resumoDaCarteira(carteira, { totalRecebidoCentavos, gorjetaBrutaCentavo
 
 // Só leitura: recusa antes de gravar qualquer coisa. Quem decide de verdade é a transação, sob trava.
 async function conferirCarteira(clientAccount, scope, { clienteId, carteira }) {
+  if (carteira.trocoCentavos > TROCO_MAX_CENTAVOS) {
+    throw createAppError('TROCO_ACIMA_DO_TETO', 'O troco guardado passa do limite por comanda. Confira o valor recebido; se estiver certo, devolva o troco e registre o restante como crédito avulso na ficha do cliente.', 422,
+      { tetoCentavos: TROCO_MAX_CENTAVOS });
+  }
   const conta = await clientAccount.getAccountSummary(scope, clienteId);
   if (BigInt(conta.total_available_cents) < BigInt(carteira.resgateCentavos)) {
     throw createAppError('INSUFFICIENT_WALLET_BALANCE', 'Saldo insuficiente na carteira para usar este valor de crédito.', 422,
@@ -83,4 +89,4 @@ async function lancarCarteiraNoFechamento(clientAccount, scope, { comandoId, cli
   }
 }
 
-module.exports = { normalizarCarteira, incluirCarteiraNoCheckout, resumoDaCarteira, conferirCarteira, lancarCarteiraNoFechamento };
+module.exports = { TROCO_MAX_CENTAVOS, normalizarCarteira, incluirCarteiraNoCheckout, resumoDaCarteira, conferirCarteira, lancarCarteiraNoFechamento };

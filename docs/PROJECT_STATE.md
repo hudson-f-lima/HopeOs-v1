@@ -36,7 +36,7 @@ Também existe uma cópia estática no Render (`hopeos-v1-frontend`), que public
 - **BLOQUEADAS:** V1.5, rede de unidades (D-073) e escala global.
 
 ### Prioridade
-1. **Corrigir carteira, fiado, troco e estorno.** No ar desde 27/12 (#286, D-146, `c98a8c7`), sem migration; a API publicou só depois do CI, como combinado. Faltam dois passos do Owner: conceder `comanda:carteira` à equipe e testar no celular.
+1. **Corrigir carteira, fiado, troco e estorno.** No ar desde 27/12 (#286, D-146, `c98a8c7`), sem migration; a API publicou só depois do CI, como combinado. A D-147 fecha os limites de estorno com vários fiados, teto do troco e quitação pelo profissional. Faltam dois passos do Owner: conceder `comanda:carteira` à equipe e testar no celular.
 2. Nada mais tem ordem aprovada. As outras frentes esperam a escolha do Owner.
 
 Em desenho, **sem código autorizado:** montagem nova da comanda e gorjeta para vários colaboradores; o código delas só começa depois da prioridade 1 e com o sim do Owner. A primeira parte, só a tela depois de fechar e os avisos sem internet, teve o rascunho autorizado em 27/12 e não mexe em cálculo.

@@ -423,8 +423,9 @@ class ClientAccountService {
 
   // Recebimento no caixa (D-131): crédito avulso (só crédito) ou quitação de fiado (abate o fiado primeiro;
   // o excedente vira crédito livre). Uma linha em caixa_recebimentos_carteira e os lançamentos ligados a ela.
+  // so_fiado recusa valor acima da dívida, para quem recebe o fiado mas não registra crédito (D-147).
   // order_id liga o crédito à comanda em que o troco foi guardado (D-146); fora dela, fica nulo.
-  async receiveCash(scope, { cliente_id, operation_type, amount_cents, forma_code, data, reason, idempotency_key, actor_id, order_id = null }, { tx } = {}) {
+  async receiveCash(scope, { cliente_id, operation_type, amount_cents, forma_code, data, reason, idempotency_key, actor_id, order_id = null, so_fiado = false }, { tx } = {}) {
     requireScope(scope);
     if (!cliente_id) throw createAppError('CLIENT_REQUIRED', 'clienteId obrigatório.', 422);
     if (!['credit_deposit', 'debt_settlement'].includes(operation_type)) throw createAppError('INVALID_OPERATION', 'Operação inválida.', 422);
@@ -438,7 +439,7 @@ class ClientAccountService {
     const chave = chaveValida(idempotency_key);
     const autor = exigirAutor(actor_id);
     if (!tx) {
-      const req = { cliente_id, operation_type, amount_cents, forma_code, data, reason, idempotency_key, actor_id, order_id };
+      const req = { cliente_id, operation_type, amount_cents, forma_code, data, reason, idempotency_key, actor_id, order_id, so_fiado };
       return this.store.transaction(t => this.receiveCash(scope, req, { tx: t }));
     }
 
@@ -463,6 +464,9 @@ class ClientAccountService {
     let quitado = 0n;
     if (operation_type === 'debt_settlement') {
       if (fiado === 0n) throw createAppError('NO_OPEN_DEBT', 'Este cliente não tem fiado em aberto.', 409);
+      if (so_fiado && amount > fiado) {
+        throw createAppError('VALOR_ACIMA_DO_FIADO', 'O valor passa do fiado em aberto. Receba só o que o cliente deve.', 422, { fiadoCentavos: fiado.toString() });
+      }
       quitado = fiado < amount ? fiado : amount;
     }
     const credito = amount - quitado;
