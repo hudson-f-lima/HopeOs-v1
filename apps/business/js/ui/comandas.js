@@ -44,6 +44,7 @@ let cliente = null; // { id, ficha, erro }
 let fichaSeq = 0;
 let esperaFicha = null;
 let relogio = null;
+let diaLido = null; // dia do salão na última leitura, tenha dado certo ou não
 
 const hoje = () => agoraNoSalao().dia;
 const de = () => ini || hoje();
@@ -143,6 +144,7 @@ function trechoDaAgenda(inicio, final) {
 
 async function carregarLista() {
   const atual = ++busca;
+  diaLido = hoje();
   listaDesatualizada = false;
   const contexto = state.session;
   const lista = el('comandasRegistros');
@@ -298,6 +300,10 @@ function desenharFaixa() {
 
 const trechoConferido = () => `${formatDDMM(agendaConferida[0])} a ${formatDDMM(agendaConferida[1])}`;
 
+const avisoDoTrecho = () => (agendaConferida && pode('agenda:ver')
+  ? `<p class="body-sm text-tertiary">A cobrar foi conferido só de ${escapeHtml(trechoConferido())}. O resto do período não foi conferido: escolha até ${DIAS_DE_AGENDA} dias.</p>`
+  : '');
+
 function desenharResumo({ atrasados, abertos }) {
   const h = hoje();
   const vePassado = pode('comanda:historico') && de() <= h;
@@ -356,16 +362,17 @@ function listaDoPeriodo({ atrasados, abertos }) {
     const passado = ate() < h;
     const parcial = agendaConferida && filtro !== 'recebido' && pode('agenda:ver');
     let nada = filtro === 'recebido' ? 'Nenhuma comanda fechada' : filtro === 'falta' ? 'Nada a cobrar' : passado ? (valores ? 'Nenhuma comanda fechada' : 'Nada sem cobrança') : 'Nada marcado ainda';
+    if (!pode('agenda:ver')) nada = 'Nenhuma comanda fechada';
     if (parcial) nada = (filtro === 'falta' || !valores ? 'Nada a cobrar' : 'Nenhuma comanda, e nada a cobrar') + ` de ${trechoConferido()}`;
     html = `<div class="comandas-vazio"><strong>${escapeHtml(nada)}</strong>${passado || !pode('comanda:fechar') ? '' : 'Venda sem horário: toque em Nova comanda.'}</div>`;
   }
-  if (agendaConferida && pode('agenda:ver')) html += `<p class="body-sm text-tertiary">A cobrar foi conferido só de ${escapeHtml(trechoConferido())}. O resto do período não foi conferido: escolha até ${DIAS_DE_AGENDA} dias.</p>`;
+  html += avisoDoTrecho();
   return html;
 }
 
 function desenhar() {
   // Virou o dia com a tela aberta: o que está nela não é mais "hoje".
-  if (chaveNaTela && chaveNaTela !== chave()) return carregarLista();
+  if (chaveNaTela && (chaveNaTela !== chave() || diaLido !== hoje())) return carregarLista();
   const buscando = Boolean(texto.trim() || cliente);
   el('comandasTempo').classList.toggle('hidden', buscando);
   el('btnComandasLimpar').classList.toggle('hidden', !buscando);
@@ -387,16 +394,16 @@ function acertarRelogio() {
   const fins = [...agenda, ...itensDaBase()].filter(i => diaDe(i) === dia && i.status !== 'em_atendimento').map(terminoDe).filter(s => s > segundos);
   relogio = setTimeout(() => {
     if (!sessao || sessao !== state.session) return;
-    const virou = agoraNoSalao().dia !== dia;
+    const virou = hoje() !== diaLido;
     if (virou) listaDesatualizada = true;
     if (state.activeTab !== 'checkout' || tela !== 'lista') return acertarRelogio();
     if (virou) return carregarLista();
     // O redesenho não pode tirar o foco de quem usa teclado ou leitor de tela.
     const foco = document.activeElement;
-    const atributo = ['agenda', 'checkout', 'historico', 'cliente', 'filtro'].map(t => `data-comandas-${t}`).find(a => foco?.hasAttribute?.(a));
+    const atributo = ['agenda', 'checkout', 'historico', 'cliente', 'filtro', 'mais', 'retorno'].map(t => `data-comandas-${t}`).find(a => foco?.hasAttribute?.(a));
     const id = atributo && foco.getAttribute(atributo);
     desenhar();
-    if (id) [...el('comandasHome').querySelectorAll(`[${atributo}]`)].find(b => b.getAttribute(atributo) === id)?.focus({ preventScroll: true });
+    if (atributo) [...el('comandasHome').querySelectorAll(`[${atributo}]`)].find(b => b.getAttribute(atributo) === id)?.focus({ preventScroll: true });
   }, (Math.min(86400, ...fins) - segundos) * 1000 + 500);
 }
 
@@ -436,11 +443,11 @@ function respostaDaBusca() {
   const rotulo = umDia() ? quando(de()) : `${formatDDMM(de())} a ${formatDDMM(ate())}`;
   const html = bloco('Clientes', certos.slice(0, 6).map(linhaCliente))
     + bloco(`Clientes: ${AVISO_PARECIDOS.toLowerCase()}`, certos.length ? [] : parecidos.map(linhaCliente))
-    + bloco('A cobrar · ' + rotulo, daAgenda.slice(0, 20).map(i => linhaAgenda(i, true)))
+    + bloco('A cobrar · ' + (agendaConferida ? trechoConferido() : rotulo), daAgenda.slice(0, 20).map(i => linhaAgenda(i, true)))
     + bloco('Recebidas · ' + rotulo, daVenda.slice(0, 20).map(c => linhaComanda(c, true)));
-  if (html) return html;
+  if (html) return html + avisoDoTrecho();
   const dica = temCliente ? '' : 'Procure por nome, final do telefone, serviço ou equipe.';
-  return `<div class="comandas-vazio"><strong>Nada com “${escapeHtml(texto.trim())}”</strong>${dica}</div>`;
+  return `<div class="comandas-vazio"><strong>Nada com “${escapeHtml(texto.trim())}”</strong>${dica}</div>` + avisoDoTrecho();
 }
 
 function respostaDoCliente() {
@@ -685,7 +692,7 @@ async function voltar() {
     await carregamento;
     if (pedido !== busca || contexto !== state.session || state.activeTab !== 'checkout' ||
         tela !== 'lista' || document.activeElement !== titulo) return;
-  }
+  } else desenhar(); // o que venceu enquanto o detalhe ou a comanda estava aberta
   if (!origem.id) {
     el('btnNovaComanda').focus({ preventScroll: true });
     window.scrollTo(origem.x, origem.y);
@@ -739,7 +746,7 @@ function tocarNoDetalhe(ev) {
   const achou = seletor => Boolean(ev.target.closest(seletor));
   if (tipo === 'agenda' && achou('#btnComandaDoAtendimento')) return cobrar(item);
   if (tipo === 'agenda' && achou('[data-comandas-faltou]') && podeMarcarFalta(item)) return marcarFalta(item);
-  if (tipo === 'historico' && achou('[data-comandas-estornar]') && podeEstornar()) { exibirLista(); return abrirEstornoDaComanda(item); }
+  if (tipo === 'historico' && achou('[data-comandas-estornar]') && podeEstornar()) { exibirLista(); desenhar(); return abrirEstornoDaComanda(item); }
   const quem = ev.target.closest('[data-comandas-cliente]')?.getAttribute('data-comandas-cliente');
   if (!quem) return;
   exibirLista();

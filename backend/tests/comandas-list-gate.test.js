@@ -536,3 +536,54 @@ test('Virada do dia com a tela aberta: carrega o dia novo uma vez só, mesmo se 
   t.mock.timers.tick(3600 * 1000);
   assert.equal(f.chamadas.length, antes + 2, 'não fica consultando');
 });
+
+test('O que vence com o detalhe ou a comanda aberta já está no topo ao voltar, sem consulta', async t => {
+  for (const saida of ['detalhe', 'checkout']) {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const item = { ...agenda('confirmado', '12:00:00'), duracao_min: 30 };
+    const f = await montar(TUDO, servidor([item], []));
+    await f.abrirComandas();
+    const antes = f.chamadas.length;
+    if (saida === 'detalhe') tocar(f, item.id, 'agenda');
+    else f.stateBus.dispatchEvent(new CustomEvent('checkout:draft-open', { detail: item }));
+    f.irPara({ dia: DATA, segundos: 12.5 * 3600 + 1 });
+    t.mock.timers.tick(31 * 60 * 1000);
+    await f.el(saida === 'detalhe' ? 'btnVoltarComandas' : 'btnVoltarCheckoutComandas').click();
+    assert.match(htmlDe(f), /Passou da hora, sem cobrança · 1/, saida);
+    assert.equal(f.chamadas.length, antes, saida);
+    assert.equal(f.document.activeElement, f.el(`linha-${item.id}`), saida);
+    t.mock.timers.reset();
+  }
+});
+
+test('Busca em período longo diz o trecho que foi conferido, também quando não acha nada', async () => {
+  const f = await montar(TUDO, rota => (rota.startsWith('/comandas') ? { comandas: [], resumo: resumoDe([]) } : rota.includes(`ate=${DATA}`) ? { [DATA]: [agenda('confirmado', '13:00:00')] } : {}));
+  await f.abrirComandas();
+  f.el('btnComandasPeriodo').click();
+  for (const dia of [utcDia(-80), DATA]) f.el('comandasCalendario').click({ dataset: { dia } });
+  await new Promise(setImmediate);
+  f.el('comandasBusca').digitar('corte');
+  assert.match(htmlDe(f), /A cobrar · 15\/10 a 18\/11[\s\S]*resto do período não foi conferido/);
+  f.el('comandasBusca').digitar('zzzz');
+  assert.match(htmlDe(f), /Nada com “zzzz”[\s\S]*resto do período não foi conferido/);
+});
+
+test('Sem acesso à agenda, o vazio fala só das comandas', async () => {
+  const f = await montar({ 'comanda:historico': 'total' }, () => ({ comandas: [], resumo: resumoDe([]) }));
+  await f.abrirComandas();
+  assert.match(htmlDe(f), /Nenhuma comanda fechada/);
+  assert.doesNotMatch(htmlDe(f), /marcado|a cobrar/i);
+});
+
+test('Virada com um dia fixo escolhido: qualquer redesenho relê uma vez e aponta os vencidos', async () => {
+  const amanha = { ...agenda('confirmado', '08:00:00'), data: utcDia(1), duracao_min: 30 };
+  const f = await montar(TUDO, rota => (rota.startsWith('/comandas') ? { comandas: [], resumo: resumoDe([]) } : rota.includes(`ate=${utcDia(1)}`) ? { [utcDia(1)]: [amanha] } : {}));
+  await f.abrirComandas();
+  await irAoDia(f, utcDia(1));
+  const antes = f.chamadas.length;
+  f.irPara({ dia: utcDia(1), segundos: 9 * 3600 });
+  f.stateBus.dispatchEvent(new Event('catalog:updated'));
+  await new Promise(setImmediate);
+  assert.equal(f.chamadas.length, antes + 2);
+  assert.match(htmlDe(f), /Passou da hora, sem cobrança · 1/);
+});
