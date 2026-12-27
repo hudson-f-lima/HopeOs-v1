@@ -2673,7 +2673,8 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 
 ## D-143 — 047: fim da leitura direta das tabelas da 040 e índices de agenda e caixa
 
-- **Status** — PR rascunho autorizado pelo Platform Owner em 2026-12-23 ("abra a 047 em PR rascunho"). **Merge e SQL remoto não autorizados.**
+- **Status** — PR rascunho autorizado pelo Platform Owner em 2026-12-23 ("abra a 047 em PR rascunho"). **Merge e SQL remoto não autorizados** naquela data.
+- **Atualização de 2026-12-26** — Mesclada no PR #232 (`1f766e7`) com liberação do Platform Owner e aplicada em produção, depois da prova da 046 com comanda sintética e da pré-checagem somente leitura registradas no PR. `047` conferida em `list_migrations` em 2026-12-27.
 - **Decisão** — Revogar `SELECT` de `authenticated` em `no_show_governance_policies`, `appointment_deposits_ledger`, `client_b2c_subscriptions` e `no_show_attendance_events`. A API passa a ser a única via de leitura, com o RBAC do backend. Policies e grants de `service_role` permanecem.
 - **Índices** — Criar `agendamento_eventos (empresa_id, tipo, created_at desc)` e `caixa_movimentos (empresa_id, data)`, sem `CONCURRENTLY`, na mesma transação e com `lock_timeout` de 5 s.
 - **Motivo** — O grant da 040 permite que qualquer vínculo ativo na filial, inclusive `profissional`, leia assinaturas e sinais de clientes sem verificação da ação.
@@ -2685,7 +2686,7 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 
 ## D-144 — Asaas como fornecedor de cobrança, limite de uso desligado e SQL reunido em campanha futura
 
-**Decidido pelo Platform Owner em 2026-12-23.** Sem migration, ativação ou contratação. A 047 (D-143) é a única exceção, em PR rascunho.
+**Decidido pelo Platform Owner em 2026-12-23.** Sem migration, ativação ou contratação. A 047 (D-143) é a única exceção, em PR rascunho naquela data e aplicada em 26/12.
 
 - **Cobrança** — Asaas é o fornecedor. Encerra a comparação aberta com GalaxPay e outros; confirma a direção de 2026-11-30 (D-113). O banco só aceita `stripe_b2b`, `stripe_connect` e `pix_psp` como provedor, então a ativação depende de migration. Não registrar cobrança do Asaas sob um provedor Stripe para contornar a restrição. Webhook, billing e outbox seguem bloqueados até sandbox, migration e Red Team próprios; a cobrança dos salões mantém os pré-requisitos de `INTEGRACOES_FUTURAS.md` §8.
 - **Limite de uso** — `API_RATE_LIMIT_MAX=0` em produção até haver medição do pico por usuário.

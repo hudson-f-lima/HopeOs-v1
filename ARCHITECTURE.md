@@ -1,6 +1,6 @@
 # Arquitetura do KortexOS
 
-A D-112 separa as fontes dos dois frontends e prepara sua publicação independente. A API Express/CommonJS continua em `backend/`, com seu próprio lock. Os apps HTML/CSS/ESM e `packages/shared/` são workspaces npm da raiz. O Postgres/Supabase mantém um único histórico SQL em `supabase/migrations/001–030`. [D-112](docs/DECISIONS.md#d-112--m26-fundação-reproduzível-e-transição-modular-dos-apps-sem-migration) · [Plano M26](docs/planning/M26_MONOREPO_ONDAS_00_01.md)
+A D-112 separa as fontes dos dois frontends e prepara sua publicação independente. A API Express/CommonJS continua em `backend/`, com seu próprio lock. Os apps HTML/CSS/ESM e `packages/shared/` são workspaces npm da raiz. O Postgres/Supabase mantém um único histórico SQL em `supabase/migrations/`, com a lista vigente em `supabase/migrations.lock`. [D-112](docs/DECISIONS.md#d-112--m26-fundação-reproduzível-e-transição-modular-dos-apps-sem-migration) · [Plano M26](docs/planning/M26_MONOREPO_ONDAS_00_01.md)
 
 ## Fronteiras de código e publicação
 
@@ -27,7 +27,7 @@ Business e Cliente mantêm entradas, manifests e service workers próprios. O wo
 
 ## Oito domínios da M26
 
-A tabela atribui responsabilidade conceitual aos domínios. Os **52 arquivos de engines** permanecem em `backend/src/engines/`, inclusive `insights/`. O mapa orienta futuras fronteiras sem reorganizar o backend nesta onda. [Inventário de origem](docs/planning/M26_BASELINE.md)
+A tabela atribui responsabilidade conceitual aos domínios. A contagem é da M26 (01/12): **52 arquivos de engines** em `backend/src/engines/`, inclusive `insights/`; em 27/12 são 57. O mapa orienta futuras fronteiras sem reorganizar o backend nesta onda. [Inventário de origem](docs/planning/M26_BASELINE.md)
 
 | Domínio | Engines | Responsabilidade conceitual |
 |---|---:|---|
@@ -42,6 +42,6 @@ A tabela atribui responsabilidade conceitual aos domínios. Os **52 arquivos de 
 
 ## Dependências de evolução
 
-- **Gateways, adapters e outbox — BLOQUEADO.** Integrações externas de pagamento e faturamento dependem de provedores e decisões próprias. Uma integração futura passa por orquestrador e adapters, com verificação e deduplicação dos eventos antes da persistência autoritativa. O checkout que existe registra formas de pagamento e suas regras no ledger. Orquestrador de pagamentos externos, adapters de gateway, webhook e outbox transacional ainda estão ausentes. [Integrações futuras](docs/planning/INTEGRACOES_FUTURAS.md)
+- **Gateways, adapters e outbox — código integrado, ativação BLOQUEADA.** Integrações externas de pagamento e faturamento dependem de provedores e decisões próprias. Uma integração futura passa por orquestrador e adapters, com verificação e deduplicação dos eventos antes da persistência autoritativa. O checkout que existe registra formas de pagamento e suas regras no ledger. O orquestrador, o adapter Pix, a caixa de entrada de webhook e a outbox existem no código desde a `038` (D-122), sem fornecedor ativo. [Integrações futuras](docs/planning/INTEGRACOES_FUTURAS.md)
 - **Identidade de cliente — PARCIAL.** O número compartilhado por uma família continua sujeito à deduplicação atual da RPC 027. Carteira, histórico B2C e reserva pública de uma visita com vários serviços dependem de decisões próprias. [Proposta Cliente](docs/planning/APP_CLIENTE_ARQUITETURA.md)
 - **Multi-instância e unidade — PARCIAL.** Rate limit e algumas travas são locais ao processo. A cobertura operacional por unidade permanece parcial. A validação de fronteira e a autorização para escala constam no [Estado do Projeto](docs/PROJECT_STATE.md).

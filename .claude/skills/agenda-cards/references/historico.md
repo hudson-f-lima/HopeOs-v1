@@ -1,6 +1,6 @@
 # Histórico de etapas
 
-Consultar somente para rastrear decisões. Estado atual vem da frente ativa de PROJECT_STATE.md, não desta fotografia histórica.
+Consultar somente para rastrear decisões. O status vem da seção Estado atual de docs/PROJECT_STATE.md, não desta fotografia histórica.
 
 ## Etapas e estado
 | Etapa | Escopo | Estado |

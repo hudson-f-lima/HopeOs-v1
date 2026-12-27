@@ -2,7 +2,7 @@
 
 Sistema operacional para beauty tech com agenda, comandas e caixa, assinaturas, comissões, cockpit do gestor e cadastros. A API usa Node.js 22 e Express, o banco é Supabase/Postgres e as PWAs usam HTML, CSS e JavaScript ESM.
 
-O estado operacional e o handoff estão em [Estado do projeto](docs/PROJECT_STATE.md). Os guias de trabalho e as decisões estão no [Índice documental](docs/INDEX.md).
+**Em desenvolvimento e teste, sem uso real.** O estado operacional está em [Estado do projeto](docs/PROJECT_STATE.md#estado-atual). Os guias de trabalho e as decisões estão no [Índice documental](docs/INDEX.md).
 
 ## Estrutura do repositório
 
