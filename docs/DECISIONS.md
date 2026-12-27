@@ -2733,7 +2733,7 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 - **Pedido** — `itens[].ajustePreco`: `{ tipo: 'combinado', valorCentavos }` ou `{ tipo: 'cortesia' }`; sem ele, vale a tabela. A tela transforma o zero digitado em cortesia escolhida; o servidor recusa combinado com zero. Preço solto no item continua proibido.
 - **Conta** — o servidor resolve o preço de tabela (ou o do profissional), troca pelo ajuste e segue a conta de sempre: comissão, taxa e rateio da gorjeta saem do valor efetivo. Comanda só de cortesia fecha com total zero, sem pagamento fictício.
 - **Permissão** — `comanda:preco`, sensível, só do proprietário por padrão; ele libera por pessoa (gerente ou recepção). O profissional continua fora, pela D-032. O desconto no total, que muda o preço do mesmo jeito, passa a pedir a mesma permissão.
-- **Registro** — a comanda guarda o preço de tabela, o ajuste e o autor do fechamento no recibo imutável. Corrigir depois é estornar e refazer (D-013).
+- **Registro** — a comanda guarda o preço de tabela, o ajuste e o autor do fechamento no recibo imutável. Preço, cortesia e desconto exigem pessoa identificada; integração não muda preço. Ajuste igual à tabela não conta como mudança, e por isso o histórico sabe qual linha mudou. Corrigir depois é estornar e refazer (D-013).
 - **Estorno** — devolve o que entrou. Cortesia não devolve dinheiro.
 - **Não mistura** — o mesmo item não usa plano e ajuste; item ajustado igual a um uso do plano na mesma comanda é recusado; comanda com sinal pago não aceita ajuste.
 - **Fora** — produto (o custo mínimo continua valendo), a tela e motivo escrito.

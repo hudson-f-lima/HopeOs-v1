@@ -905,3 +905,29 @@ test('cortesia não se confunde com uso de plano do mesmo serviço, profissional
   assert.doesNotThrow(() => conferirAjusteComPlano([item], [{ ...uso, profissionalId: PROF2 }]));
   assert.doesNotThrow(() => conferirAjusteComPlano([{ ...item, ajustePreco: undefined }], [uso]));
 });
+
+test('mudar preço ou dar desconto exige pessoa identificada: integração com acesso ao caixa é recusada', async () => {
+  const nova = await req('/api/admin/integrations', { actor: 'admin', method: 'POST', body: { nome: 'Totem', scopes: ['checkout:write'] } });
+  assert.equal(nova.status, 201, JSON.stringify(nova.json));
+  const previa = async extra => {
+    const r = await fetch(base + '/api/checkout/preview', { method: 'POST',
+      headers: { authorization: 'Bearer ' + nova.json.data.secret, 'content-type': 'application/json' },
+      body: JSON.stringify({ itens: corte(), payments: dinheiro(6000), ...extra }) });
+    return [r.status, (await r.json()).error?.code];
+  };
+  assert.deepEqual(await previa({}), [200, undefined], 'pelo preço de tabela continua como antes');
+  assert.deepEqual(await previa({ itens: comAjuste(COMBINADO), payments: dinheiro(4500) }), [403, 'ACTOR_REQUIRED']);
+  assert.deepEqual(await previa({ descontoCentavos: 1500, payments: dinheiro(4500) }), [403, 'ACTOR_REQUIRED']);
+});
+
+test('o histórico marca só a linha que teve o preço mudado, mesmo com serviços iguais', async () => {
+  const marcas = async (pago, ...ajustes) => {
+    const id = await vender(cx.antigo, { pago, carteira: null, itens: comAjuste(...ajustes) });
+    const c = (await req(`/api/comandas?data=${HOJE}`, { actor: 'admin' })).json.data.comandas.find(x => x.id === id);
+    return c.itens.map(i => [i.valorLiquidoCentavos, i.ajustePreco || null]).sort((a, b) => a[0] - b[0]);
+  };
+  assert.deepEqual(await marcas(10500, COMBINADO, null), [[4500, 'combinado'], [6000, null]]);
+  assert.deepEqual(await marcas(9000, COMBINADO, COMBINADO), [[4500, 'combinado'], [4500, 'combinado']]);
+  // Combinar o próprio preço de tabela não muda nada: não há ajuste para marcar em nenhuma das linhas iguais.
+  assert.deepEqual(await marcas(12000, { tipo: 'combinado', valorCentavos: 6000 }, null), [[6000, null], [6000, null]]);
+});

@@ -26,6 +26,8 @@ function normalizarAjuste(item, itemIndex) {
 function aplicarAjuste(item, ajuste) {
   if (!ajuste) return item;
   const preco = ajuste.tipo === 'cortesia' ? 0 : ajuste.valorCentavos;
+  // Preço igual ao de tabela não muda nada. Marcá-lo confundiria o item com outro igual, sem ajuste, no histórico.
+  if (preco === item.precoUnitarioCentavos) return item;
   return { ...item, precoTabelaCentavos: item.precoUnitarioCentavos, ajustePreco: ajuste,
     precoUnitarioCentavos: preco, totalVendaCentavos: preco, valorBrutoCentavos: preco, lucroBrutoCentavos: preco };
 }

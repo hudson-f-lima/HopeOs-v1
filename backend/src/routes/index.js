@@ -1321,12 +1321,11 @@ function incluirSinalNoCheckout(req, vinculo, resolved, cobertura) {
 
 // Quem muda o preço da comanda (D-150): preço combinado, cortesia e desconto. A prévia e o fechamento usam a mesma regra.
 function conferirQuemMudaPreco(req, pedido) {
-  const ajuste = mudaPreco(pedido);
-  if (!ajuste && !(Number(pedido.descontoCentavos ?? pedido.desconto_centavos ?? 0) > 0)) return;
+  if (!mudaPreco(pedido) && !(Number(pedido.descontoCentavos ?? pedido.desconto_centavos ?? 0) > 0)) return;
   if (!pode(req.auth, 'comanda:preco')) {
     throw createAppError('INSUFFICIENT_ROLE', 'Você não tem permissão para mudar o preço, dar cortesia ou desconto. Peça ao proprietário em Conta › Equipe.', 403, { action: 'comanda:preco' });
   }
-  if (ajuste && !req.auth.actor_id) throw createAppError('ACTOR_REQUIRED', 'Mudar o preço exige usuário autenticado.', 403);
+  if (!req.auth.actor_id) throw createAppError('ACTOR_REQUIRED', 'Mudar o preço ou dar desconto exige usuário autenticado.', 403);
 }
 
 // Carteira do cliente nesta comanda (D-146): quem pode lançar, em qual unidade e se há saldo e limite.
@@ -1628,7 +1627,7 @@ function validarDataQuery(valor, padrao) {
 }
 
 // Preço de tabela do item que teve o preço mudado (D-150). O recibo guarda o item da prévia; serviço, profissional e
-// valor bastam para achá-lo, porque dois itens iguais nesses três têm o mesmo preço de tabela.
+// valor bastam para achá-lo: iguais nesses três têm a mesma tabela, e preço igual ao de tabela não é ajuste.
 function ajusteDoItem(comanda, item) {
   const original = (comanda.snapshot?.preview?.itens || []).find(i => i.ajustePreco && i.servicoId === item.servico_id &&
     i.profissionalId === item.profissional_id && i.precoUnitarioCentavos === Number(item.preco_unitario_centavos));
