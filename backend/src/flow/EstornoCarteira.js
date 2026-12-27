@@ -83,7 +83,7 @@ function dividirFiado({ linhas, dividaAtual, comandoId, valor }) {
 // o que um estorno parcial anterior já contou.
 // `familia` = o lote original e os lotes em que ele voltou quando a comanda que o gastou foi estornada: o que
 // voltou não é mais gasto, e o que venceu ou a gestão tirou por ajuste também não.
-function apurarCashback({ familias, ledger, pedido, valorItens, agora }) {
+function apurarCashback({ familias, linhasDaComanda, ledger, pedido, valorItens, agora }) {
   const base = soma(ledger.itens, 'valor_liquido_centavos');
   const antes = soma(ledger.estornoItens, 'valor_liquido_centavos');
   const tirado = m => [TX.cashback, 'manual_adjust'].includes(m.tx_type);
@@ -95,7 +95,10 @@ function apurarCashback({ familias, ledger, pedido, valorItens, agora }) {
     const parcela = BigInt(pedido.tipo === 'total' ? valor : alvo(valor, antes + valorItens, base)) - alvoAntes;
     const gasto = -somaCents(movimentos.filter(m => !tirado(m))) - somaCents(voltas.map(v => v.lote));
     const saiu = -somaCents(movimentos.filter(tirado));
-    let falta = naoNegativo(parcela);
+    // Teto: somando cancelamento, ajuste e desconto, nunca sai do cliente mais do que a comanda gerou.
+    const cobrado = -somaCents(linhasDaComanda.filter(l => l.tx_type === TX.cashbackGasto && String(l.idempotency_key).includes(`/${original.id}/`)));
+    const teto = naoNegativo(BigInt(original.amount_cents) - saiu - cobrado);
+    let falta = menor(naoNegativo(parcela), teto);
     const cancelar = [];
     for (const { lote, movimentos: doLote } of familia) {
       if (lote.expires_at && new Date(lote.expires_at).getTime() <= agora.getTime()) continue;
@@ -105,7 +108,8 @@ function apurarCashback({ familias, ledger, pedido, valorItens, agora }) {
     }
     const cancelado = cancelar.reduce((t, c) => t + c.valor, 0n);
     const contado = alvoAcumulado => menor(naoNegativo(alvoAcumulado), naoNegativo(gasto));
-    return { lote: original, cancelar, usado: contado(alvoAntes + parcela - saiu - cancelado) - contado(alvoAntes - saiu) };
+    const usado = contado(alvoAntes + parcela - saiu - cancelado) - contado(alvoAntes - saiu);
+    return { lote: original, cancelar, usado: menor(usado, teto - cancelado) };
   });
 }
 
@@ -146,7 +150,7 @@ async function apurar({ tx, empresaId, comandoId, plano, pedido, ledger, agora }
       dividaAtual: BigInt(cliente?.debt_balance_cents ?? 0), valor: BigInt(plano.fiado) });
   }
   const familias = await familiasDoCashback(tx, empresaId, clienteId, daVenda('off_peak_cashback').filter(l => BigInt(l.amount_cents) > 0n));
-  const cashback = apurarCashback({ familias, ledger, pedido, valorItens: plano.valorItens, agora });
+  const cashback = apurarCashback({ familias, linhasDaComanda, ledger, pedido, valorItens: plano.valorItens, agora });
   return { clienteId, linhasDaComanda, devolvido, divida, cashback };
 }
 
