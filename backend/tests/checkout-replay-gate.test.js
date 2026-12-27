@@ -493,12 +493,14 @@ test('fechamento exige chave, forma ativa e cliente da empresa; recusa não grav
     assert.deepEqual(await recusa({ payments: [{ formaCode: 'velha', valorCentavos: 1000 }] }, action), [422, 'PAYMENT_METHOD_INACTIVE'], action);
     assert.deepEqual(await recusa({ clienteId: randomUUID() }, action), [404, 'CLIENT_NOT_FOUND'], action);
     assert.deepEqual(await recusa({ clienteId: deOutraEmpresa }, action), [404, 'CLIENT_NOT_FOUND'], action);
+    assert.deepEqual(await recusa({ clienteId: '', cliente_id: deOutraEmpresa }, action), [404, 'CLIENT_NOT_FOUND'], action);
     assert.deepEqual(await recusa({ clienteId: 'nao-e-uuid' }, action), [422, 'INVALID_UUID'], action);
   }
   assert.deepEqual(quantos(), antes);
 
   assert.equal((await post(venda({ idempotencyKey: undefined }), 'h.a.s', 'preview')).status, 200, 'a prévia não grava: dispensa a chave');
+  db.clientes.splice(db.clientes.findIndex(c => c.id === cliente), 1);
   const repetida = await post(comVelha);
-  assert.deepEqual([repetida.status, repetida.body.data?.saved.comandoId], [201, fechada.body.data.saved.comandoId], 'desativar a forma não derruba a retomada');
+  assert.deepEqual([repetida.status, repetida.body.data?.saved.comandoId], [201, fechada.body.data.saved.comandoId], 'forma desativada e cliente removido não derrubam a retomada');
   assert.equal((await post(venda({ clienteId: undefined }))).status, 201, 'venda sem cliente continua valendo');
 });

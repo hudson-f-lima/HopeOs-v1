@@ -121,8 +121,8 @@ async function coberturaDaComanda(req, repo, payload, resolved, vinculo, agora) 
 
 // Com agendamento, o cliente já foi conferido contra a agenda da empresa.
 async function buildServerResolvedCheckout(repo, payload, vinculo) {
-  const clienteId = vinculo ? null : clienteDoCheckout(payload);
-  if (clienteId) validateUUID(clienteId, 'clienteId');
+  const informado = vinculo ? null : clienteDoCheckout(payload);
+  const clienteId = informado ? validateUUID(informado, 'clienteId') : null;
   const [context, cliente] = await Promise.all([
     repo.loadCheckoutContext(), clienteId ? repo.getByIdScoped('clientes', clienteId) : null
   ]);
@@ -1207,7 +1207,7 @@ router.get('/catalog', authorize('clientes:ver'), authorize('cadastros:ver'), as
 // acontece antes desta validação, sem abrir outro lançamento financeiro.
 const STATUS_JA_PAGOS = ['concluido', 'fechado'];
 function clienteDoCheckout(pedido) {
-  return pedido.clienteId ?? pedido.cliente_id ?? null;
+  return pedido.clienteId || pedido.cliente_id || null; // mesma leitura do repositório: o conferido é o gravado
 }
 const MAX_AGENDAMENTOS_POR_COMANDA = 20;
 function extrairIdsVinculoBody(body) {
