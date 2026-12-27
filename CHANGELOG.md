@@ -1,5 +1,15 @@
 # Changelog
 
+## Comanda: montar e fechar em blocos
+
+- A tela de montar segue o protótipo aprovado: cliente e colaborador lado a lado, itens, pagamento e gorjeta em um botão cada, e o total com o valor recebido. O lápis marca o que muda com um toque, e cada escolha abre uma janela.
+- O pagamento já vem em cartão de crédito, com a taxa à vista, e o botão repete o valor e a forma: "Fechar R$ 60,00 no crédito".
+- O total é conferido no servidor assim que a comanda fica completa. "Simular" sai da tela; fechar continua sendo um toque, e só do total conferido. Depois de erro, recusa ou preço do plano que mudou, a conferência espera a pessoa.
+- Uma busca só acha serviço e produto. Quem fez aparece só entre quem faz o serviço: até 6 pessoas em botões, acima disso por busca. Sem ninguém na comanda, a tela pergunta.
+- Trocar o cliente mantém os itens. Se havia horário da agenda, a tela pergunta, a comanda segue sem ele e o horário continua aberto. Saldo usado e valor recebido não passam para o outro cliente.
+- Se o total muda depois de informado o valor recebido, a tela pede o valor de novo, para não criar fiado ou crédito por engano.
+- Só tela. As contas, o pedido enviado e o servidor não mudam. Sem migration. Preço combinado, cortesia e gorjeta em percentual ficam para depois.
+
 ## Agenda confere se o profissional faz o serviço
 
 - Marcar, trocar o profissional ou o serviço e criar série seguem a mesma regra do fechamento: o servidor recusa serviço que o profissional não faz, e nada é gravado. Antes, o horário entrava e a comanda não fechava.

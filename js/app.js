@@ -27,6 +27,7 @@ import { FuzzyField, buscar, BUSCA_CLIENTE, AVISO_PARECIDOS } from './components
 import { initAgenda, updateNovoAgendamentoPreview, refreshAgendaSlots, avisarReguaCliente } from './ui/agenda.js';
 import { initCheckout, onServicoSelected, onCheckoutFieldChanged, rotuloDeServico } from './ui/checkout.js';
 import { initContasOnda05 } from './ui/contasOnda05.js';
+import { initComandaTela } from './ui/comandaTela.js';
 import { initRetornoCliente } from './ui/retornoCliente.js';
 import { initComandas, abrirComandas } from './ui/comandas.js';
 import { initDashboard, atualizarDashboard } from './ui/dashboard.js';
@@ -754,6 +755,7 @@ async function init() {
     initCheckout();
     initRetornoCliente();
     initContasOnda05();
+    initComandaTela();
     initComandas(() => showTab('checkout', { abrirLista: false }));
     initDashboard();
     initCockpit();

@@ -20,6 +20,7 @@ let gainsSeq = 0;
 let activeClienteId = null;
 let accountSummary = null;
 let resgateCents = 0;
+let carteiraErro = '';
 let lastOrderTotalCents = 0;
 let creditLimitViolation = false;
 let gainsDrawer = null;
@@ -238,6 +239,43 @@ export function carteiraDigitada() {
   return { resgate: podeLancarCarteira() ? resgateCents : 0, recebido: campo ? readCents(campo) : null };
 }
 
+// A conta do cliente em uma linha, para a barra da comanda. null: nada a mostrar ainda.
+export function resumoDaConta() {
+  if (!activeClienteId) return null;
+  if (carteiraErro) return { erro: true };
+  if (!accountSummary) return null;
+  const { totalAvail, debt } = valoresCarteira(accountSummary);
+  return { saldo: totalAvail, divida: debt, usado: resgateCents, podeUsar: podeLancarCarteira() };
+}
+
+// Crédito usado, de fora da janela da conta: null usa o máximo.
+export function usarCredito(centavos) {
+  if (centavos === null) { el('btnCoUsarSaldo')?.click(); return; }
+  const campo = el('coCarteiraUsar');
+  if (!campo) return;
+  setMasked(campo, centavos, 'cents');
+  campo.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+export function consultarContaDeNovo() {
+  const id = activeClienteId;
+  activeClienteId = null;
+  return atualizarCarteiraCliente(id);
+}
+
+// Valor recebido: null volta a valer o total da comanda.
+export function definirRecebido(centavos) {
+  setMasked(el('coValorRecebido'), centavos, 'cents');
+  mudouCarteira();
+}
+
+// Mostra o total no campo sem informar valor nenhum: só vira valor recebido se alguém digitar.
+export function sugerirRecebido(centavos) {
+  const campo = el('coValorRecebido');
+  setMasked(campo, centavos, 'cents');
+  delete campo.dataset.maskTouched;
+}
+
 // Como o total se divide: dinheiro que paga a comanda, crédito usado, fiado e troco guardado (D-146).
 export function dividirComCarteira(totalCentavos) {
   const total = Math.max(0, Number(totalCentavos) || 0);
@@ -251,6 +289,8 @@ export function dividirComCarteira(totalCentavos) {
 function renderWalletBox(summary, erroMsg = '') {
   const box = el('coCarteiraBox');
   if (!box) return;
+  carteiraErro = erroMsg;
+  queueMicrotask(() => stateBus.dispatchEvent(new Event('comanda:tela')));
   if (!activeClienteId) {
     box.classList.add('hidden');
     box.innerHTML = '';
@@ -274,22 +314,22 @@ function renderWalletBox(summary, erroMsg = '') {
 
   box.innerHTML = `
     <div class="co5-wallet-top">
-      <strong>Carteira do cliente</strong>
+      <strong>Saldo e fiado</strong>
       <div class="co5-wallet-nums">
         <span class="co5-pill ${totalAvail > 0 ? 'co5-pill-ok' : 'co5-pill-neutral'}">Disponível: ${escapeHtml(centsToBRL(totalAvail))}</span>
-        ${expiring > 0 ? `<span class="co5-pill co5-pill-warn">Expira (FIFO): ${escapeHtml(centsToBRL(expiring))}</span>` : ''}
-        ${freeCredit > 0 ? `<span class="co5-pill co5-pill-neutral">Livre: ${escapeHtml(centsToBRL(freeCredit))}</span>` : ''}
+        ${expiring > 0 ? `<span class="co5-pill co5-pill-warn">Com validade: ${escapeHtml(centsToBRL(expiring))}</span>` : ''}
+        ${freeCredit > 0 ? `<span class="co5-pill co5-pill-neutral">Sem validade: ${escapeHtml(centsToBRL(freeCredit))}</span>` : ''}
         <span class="co5-pill ${debt > 0 ? 'co5-pill-warn' : 'co5-pill-neutral'}">Fiado: ${escapeHtml(centsToBRL(debt))} · Limite rest.: ${escapeHtml(centsToBRL(remLimit))}</span>
       </div>
     </div>
     ${podeLancarCarteira() ? `<div class="co5-wallet-redeem">
-      <label for="coCarteiraUsar">Abater com carteira (FIFO)</label>
+      <label for="coCarteiraUsar">Usar do saldo</label>
       <input id="coCarteiraUsar" class="input-light" ${maskAttrs('currency', resgateCents)} />
       <button type="button" id="btnCoUsarSaldo" class="co5-btn-sm">Usar máximo</button>
     </div>` : ''}
     <p id="coFifoSimulacaoMsg" class="co5-status-msg hidden" role="status"></p>
     <details class="co5-disclosure">
-      <summary>Extrato e lotes FIFO (${escapeHtml(String(entries.length))})</summary>
+      <summary>Extrato (${escapeHtml(String(entries.length))})</summary>
       ${lotsText ? `<ul class="co5-list">${lotsText}</ul>` : '<p class="body-sm text-tertiary">Sem cashback com validade ativa.</p>'}
       ${stmtText ? `<ul class="co5-list">${stmtText}</ul>` : '<p class="body-sm text-tertiary">Sem lançamentos recentes.</p>'}
     </details>
@@ -404,7 +444,7 @@ export function atualizarPreviewDelta(orderTotalCentavos = lastOrderTotalCents) 
 
   if (resgate === 0 && receivedRaw === null) {
     previewEl.className = 'co5-pill co5-pill-neutral';
-    previewEl.textContent = 'Pagamento exato (sem ajuste)';
+    previewEl.textContent = 'Igual ao total: sem fiado nem crédito.';
     errEl.classList.add('hidden');
     errEl.textContent = '';
     creditLimitViolation = false;
@@ -422,14 +462,13 @@ export function atualizarPreviewDelta(orderTotalCentavos = lastOrderTotalCents) 
     creditLimitViolation = false;
   } else if (delta > 0 && trocoAcimaDoTeto(delta)) {
     previewEl.className = 'co5-pill co5-pill-warn';
-    previewEl.textContent = `+${centsToBRL(delta)} de troco`;
+    previewEl.textContent = `Sobram ${centsToBRL(delta)}`;
     errEl.textContent = `Dá para guardar até ${centsToBRL(accountSummary.troco_max_cents)} de troco por comanda. Confira o valor recebido.`;
     errEl.classList.remove('hidden');
-    if (detailsEl) detailsEl.open = true;
     creditLimitViolation = false;
   } else if (delta > 0) {
     previewEl.className = 'co5-pill co5-pill-ok';
-    previewEl.textContent = `+${centsToBRL(delta)} vira crédito livre (não expira)`;
+    previewEl.textContent = `Sobram ${centsToBRL(delta)}: vira crédito do cliente`;
     errEl.classList.add('hidden');
     errEl.textContent = '';
     creditLimitViolation = false;
@@ -437,17 +476,15 @@ export function atualizarPreviewDelta(orderTotalCentavos = lastOrderTotalCents) 
     const fiado = -delta;
     const remLimit = accountSummary ? Number(accountSummary.remaining_credit_limit_cents || 0) : 0;
     previewEl.className = 'co5-pill co5-pill-warn';
-    previewEl.textContent = `-${centsToBRL(fiado)} saldo devedor (100% unidade · comissão garantida)`;
+    previewEl.textContent = `Faltam ${centsToBRL(fiado)}: vira fiado do cliente`;
     if (!activeClienteId) {
       creditLimitViolation = true;
       errEl.textContent = 'Selecione um cliente antes de lançar saldo devedor.';
       errEl.classList.remove('hidden');
-      if (detailsEl) detailsEl.open = true;
     } else if (!accountSummary || fiado > remLimit) {
       creditLimitViolation = true;
       errEl.textContent = `Fiado de ${centsToBRL(fiado)} excede o limite disponível (${centsToBRL(remLimit)}).`;
       errEl.classList.remove('hidden');
-      if (detailsEl) detailsEl.open = true;
     } else {
       creditLimitViolation = false;
       errEl.classList.add('hidden');
@@ -499,8 +536,6 @@ export function resetarEcossistemaCheckout() {
   creditLimitViolation = false;
   const recEl = el('coValorRecebido');
   if (recEl) resetMasked(recEl);
-  const detEl = el('coDeltaDetails');
-  if (detEl) detEl.open = false;
   renderWalletBox(null);
   atualizarPreviewDelta(0);
   exibirResultadoEcossistema(null, {});
@@ -514,7 +549,6 @@ export function lerExtrasDoRascunho() {
 export function restaurarExtrasDoRascunho({ valorRecebidoCentavos = null } = {}) {
   if (Number.isFinite(valorRecebidoCentavos)) {
     setMasked(el('coValorRecebido'), valorRecebidoCentavos, 'cents');
-    if (el('coDeltaDetails')) el('coDeltaDetails').open = true;
   }
 }
 

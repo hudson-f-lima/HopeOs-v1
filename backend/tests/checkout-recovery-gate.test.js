@@ -1040,7 +1040,7 @@ test('vínculo com a agenda e pagamento dividido voltam, e a entrada intacta seg
   let confirmacoes = 0;
   const intacta = await abrirApp(storage, { confirmar: () => { confirmacoes++; return true; } });
   assert.equal(intacta.state.agendamentoIdParaCheckout, 'agenda-1');
-  assert.equal(texto(intacta, 'coVinculo'), 'Agendamento de 2026-11-25 às 10:00');
+  assert.equal(texto(intacta, 'coVinculo'), 'Agenda de 2026-11-25, 10:00');
   await intacta.mod.prefillCheckoutFromAgendamento(agendaB);
   assert.equal(confirmacoes, 0);
   await assentar();
@@ -1435,15 +1435,15 @@ test('fechar esconde o formulário e avisa o retorno; "Nova comanda" e qualquer 
   assert.equal(avisos.at(-1), null);
 });
 
-test('sem internet, Simular fica parado e diz por quê; volta com a conexão', async () => {
+test('sem internet, o botão fica parado e diz por quê; volta com a conexão', async () => {
   let offline = true;
   const f = await montarCheckout(sessao, armazenamentoEmMemoria().transacao, () => ({}), { extras: { _isOfflineCheckoutBlocked: () => offline } });
   const btn = f.document.getElementById('btnSimular');
   f.mod.updateSubmitButtonState();
-  assert.deepEqual([btn.disabled, btn.textContent], [true, 'Simular quando a internet voltar']);
+  assert.deepEqual([btn.disabled, btn.textContent], [true, 'Fechar quando a internet voltar']);
   offline = false;
   f.mod.updateSubmitButtonState();
-  assert.deepEqual([btn.disabled, btn.textContent], [false, 'Simular comanda']);
+  assert.deepEqual([btn.disabled, btn.textContent], [false, 'Conferir o total']);
 });
 
 test('retorno: dias abertos mais perto da data, hora mais perto da de costume, e outra pessoa só à parte', async () => {

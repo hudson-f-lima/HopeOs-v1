@@ -1,0 +1,411 @@
+// Tela de montar e fechar a comanda: blocos de um toque e janelas de escolha (protótipo aprovado em 27/12/2026).
+// Só apresentação. As contas, o rascunho, a conferência e o fechamento continuam em checkout.js e contasOnda05.js.
+import { state, stateBus } from '../state.js';
+import { onAuthContextChanged } from '../api.js';
+import { centsToBRL, escapeHtml, todayStr } from '../utils.js';
+import { FuzzyField, BUSCA_CLIENTE } from '../components/fuzzy-field.js';
+import { readCents, setMasked } from '../components/number-mask.js';
+import {
+  adicionarNaComanda, definirGorjeta, dispensarPlano, formaPadrao, mudarQuantidade, onCheckoutFieldChanged, quemFaria, quemFaz, removerItem,
+  rotuloDePreco, simular, situacaoDaComanda, textosDoItem, trocarProfissional, trocarServico, validateSplitPayment
+} from './checkout.js';
+import { carteiraDigitada, consultarContaDeNovo, definirRecebido, isOfflineCheckoutBlocked, podeLancarCarteira, resumoDaConta, sugerirRecebido, usarCredito } from './contasOnda05.js';
+
+const ATE_QUANTOS_BOTOES = 6; // acima disso, escolher pessoa é buscar pelo nome
+const ESPERA_PARA_CONFERIR = 400;
+const COMO_PAGA = { credito: 'no crédito', debito: 'no débito', pix: 'no Pix', dinheiro: 'em dinheiro' };
+
+const el = id => document.getElementById(id);
+const mostrar = (id, sim) => el(id).classList.toggle('hidden', !sim);
+const texto = (id, t) => { if (el(id).textContent !== t) el(id).textContent = t; };
+const servicos = () => state.comandaItens.map((item, i) => ({ item, i })).filter(x => x.item.tipo === 'servico');
+const nomeDe = (lista, id) => (lista || []).find(x => x.id === id)?.nome;
+const nomeDoColaborador = id => nomeDe(state.catalog.profissionais, id);
+const rotuloDaForma = code => (state.catalog.formas_pagamento || []).find(f => f.code === code)?.label || '';
+const semRepetir = lista => [...new Set(lista)];
+
+let espera = 0;
+let buscaCliente, buscaItem, buscaColaborador;
+let trocandoServico = null; // índice do item que a busca de item vai trocar; null adiciona
+let escolhendo = []; // itens que vão receber o colaborador escolhido
+let editando = null; // índice do item aberto
+let recebidoAntes = null;
+let baseDoRecebido = null; // o total para o qual o valor recebido foi informado
+
+// ---------- Janelas ----------
+function abrir(id) {
+  clearTimeout(espera);
+  for (const d of document.querySelectorAll('#comandasCheckout dialog[open]')) if (d.id !== id) d.close();
+  if (!el(id).open) el(id).showModal();
+}
+const fecharJanelas = () => { for (const d of document.querySelectorAll('#comandasCheckout dialog[open]')) d.close(); };
+const aberta = id => el(id).open;
+
+function abrirCliente() {
+  // Quem tem horário hoje vem primeiro; digitando, vale a busca em todos.
+  const hoje = new Set((state.weekAgenda[todayStr()] || []).map(a => a.cliente_id));
+  const clientes = state.catalog.clientes || [];
+  buscaCliente.setItems([...clientes.filter(c => hoje.has(c.id)), ...clientes.filter(c => !hoje.has(c.id))]);
+  buscaCliente.clear();
+  mostrar('btnSemCliente', Boolean(state.fuzzyCliente.getValue()));
+  abrir('dlgCliente');
+  el('coBuscaCliente').focus();
+}
+
+function escolherCliente(id) {
+  fecharJanelas();
+  state.fuzzyCliente.setValue(id);
+  onCheckoutFieldChanged('cliente');
+}
+
+function abrirBuscaDeItem(indice = null) {
+  trocandoServico = indice;
+  const ativos = lista => (lista || []).filter(x => x.ativo !== false);
+  const deServico = ativos(state.catalog.servicos).map(s => ({ tipo: 'servico', id: s.id, nome: s.nome, preco: rotuloDePreco(s.id, quemFaria(s.id)) }));
+  const deProduto = ativos(state.catalog.produtos).map(p => ({ tipo: 'produto', id: p.id, nome: p.nome, preco: centsToBRL(p.preco_venda_centavos || 0) }));
+  buscaItem.setItems(indice === null ? [...deServico, ...deProduto] : deServico);
+  buscaItem.clear();
+  texto('dlgItemNovoTitulo', indice === null ? 'Outro item' : 'Trocar o serviço');
+  abrir('dlgItemNovo');
+  el('coBuscaItem').focus();
+}
+
+function escolherItem(chave) {
+  const [tipo, id] = chave.split(':');
+  const indice = trocandoServico;
+  fecharJanelas();
+  if (indice === null) adicionar(tipo, id);
+  else {
+    trocarServico(indice, id);
+    if (!state.comandaItens[indice]?.profissionalId) abrirColaborador([indice]);
+  }
+}
+
+function adicionar(tipo, id) {
+  const indice = adicionarNaComanda(tipo, id);
+  if (indice < 0) return;
+  if (tipo === 'servico' && !state.comandaItens[indice].profissionalId) abrirColaborador([indice]);
+  else texto('coAtalhosMsg', textosDoItem(state.comandaItens[indice]).titulo + ' na comanda.');
+}
+
+// ---------- Quem atendeu ----------
+const candidatos = indices => {
+  const itens = indices.map(i => state.comandaItens[i]).filter(Boolean);
+  const deServico = itens.filter(i => i.tipo === 'servico').map(i => i.servicoId);
+  const lista = quemFaz(deServico);
+  const naComanda = new Set(state.comandaItens.map(i => i.profissionalId));
+  return [...lista.filter(p => naComanda.has(p.id)), ...lista.filter(p => !naComanda.has(p.id))];
+};
+
+function botoesDePessoa(pessoas, atual, semNinguem) {
+  const botao = (id, nome) => `<button type="button" class="co-opcao" data-colaborador="${escapeHtml(id)}" aria-pressed="${id === atual ? 'true' : 'false'}">${escapeHtml(nome)}</button>`;
+  const botoes = pessoas.map(p => botao(p.id, p.nome));
+  if (semNinguem) botoes.unshift(botao('', 'Sem vendedor'));
+  return '<div class="co-opcoes">' + botoes.join('') + '</div>';
+}
+
+// O bloco Colaborador: com uma pessoa só, um toque vale para todos os serviços; com mais, a escolha é por serviço.
+function abrirColaboradores() {
+  const itens = servicos();
+  const indices = itens.map(x => x.i);
+  const quem = semRepetir(itens.map(x => x.item.profissionalId).filter(Boolean));
+  if (quem.length < 2 && candidatos(indices).length) return abrirColaborador(indices);
+  texto('dlgColaboradorTitulo', 'Quem atendeu');
+  el('coColaboradorOpcoes').innerHTML = itens.map(({ item, i }) => {
+    const { titulo, falta } = textosDoItem(item);
+    return `<button type="button" class="co-opcao co-opcao-linha" data-colaborador-de="${i}"><span>${escapeHtml(titulo)}<small>${escapeHtml(falta ? 'Falta quem fez' : nomeDoColaborador(item.profissionalId))}</small></span></button>`;
+  }).join('');
+  mostrar('coBuscaColaboradorBox', false);
+  texto('coColaboradorNota', '');
+  abrir('dlgColaborador');
+}
+
+function abrirColaborador(indices) {
+  const itens = indices.map(i => state.comandaItens[i]).filter(Boolean);
+  if (!itens.length) return;
+  escolhendo = indices;
+  const pessoas = candidatos(indices);
+  const produto = itens[0].tipo === 'produto';
+  const atual = itens.every(i => i.profissionalId === itens[0].profissionalId) ? itens[0].profissionalId || '' : null;
+  const nome = textosDoItem(itens[0]).titulo;
+  texto('dlgColaboradorTitulo', produto ? 'Quem vendeu ' + nome : itens.length > 1 ? 'Quem atendeu' : 'Quem fez ' + nome);
+  const comBusca = pessoas.length > ATE_QUANTOS_BOTOES;
+  el('coColaboradorOpcoes').innerHTML = !comBusca ? botoesDePessoa(pessoas, atual, produto) : produto ? botoesDePessoa([], atual, true) : '';
+  texto('coColaboradorNota', !pessoas.length ? 'Ninguém da equipe ativa faz este serviço. Isso se ajusta no cadastro da equipe.'
+    : itens.length > 1 ? `Vale para os ${itens.length} serviços. Para trocar só um, toque no item.` : '');
+  mostrar('coBuscaColaboradorBox', comBusca);
+  if (comBusca) {
+    el('coBuscaColaborador').placeholder = `Buscar entre ${pessoas.length} pessoas`;
+    buscaColaborador.setItems(pessoas);
+    buscaColaborador.clear();
+  }
+  abrir('dlgColaborador');
+  if (comBusca) el('coBuscaColaborador').focus();
+}
+
+function escolherColaborador(id) {
+  const indices = escolhendo;
+  fecharJanelas();
+  trocarProfissional(indices, id);
+}
+
+// ---------- Item ----------
+function abrirItem(indice) {
+  const item = state.comandaItens[indice];
+  if (!item) return fecharJanelas();
+  editando = indice;
+  const { titulo } = textosDoItem({ ...item, quantidade: 1 });
+  texto('dlgItemTitulo', titulo);
+  const pessoas = candidatos([indice]);
+  const produto = item.tipo === 'produto';
+  const escolha = pessoas.length > ATE_QUANTOS_BOTOES
+    ? `<button type="button" class="co-opcao co-opcao-linha" data-colaborador-de="${indice}"><span>${escapeHtml(nomeDoColaborador(item.profissionalId) || 'Escolher')}<small>${produto ? 'Quem vendeu' : 'Quem fez'}</small></span></button>`
+    : `<p class="co-dlg-nota">${produto ? 'Quem vendeu' : 'Quem fez'}</p>${botoesDePessoa(pessoas, item.profissionalId || '', produto)}`;
+  const quantidade = !produto ? '' : `<div class="co-quantidade" role="group" aria-label="Quantidade"><span>Quantidade</span>
+    <button type="button" class="stepper-btn" data-quantidade="-1" aria-label="Diminuir"${item.quantidade < 2 ? ' disabled' : ''}>−</button><b id="coItemQuantidade">${Number(item.quantidade)}</b>
+    <button type="button" class="stepper-btn" data-quantidade="1" aria-label="Aumentar">+</button></div>`;
+  const plano = item.assinaturaId ? `<p class="co-dlg-nota">${escapeHtml(item.planoTexto || '')}</p><button type="button" class="co-opcao" data-sem-plano="${indice}">Não usar o plano</button>` : '';
+  el('coItemCorpo').innerHTML = `${escolha}${quantidade}${plano}
+    ${produto ? '' : '<button type="button" class="co-opcao" id="btnTrocarServico">Trocar o serviço</button>'}
+    <div class="co-dlg-acoes"><button type="button" class="co-opcao co-opcao-perigo" data-remover-item="${indice}">Remover</button><button type="button" class="co-cta" data-co-fechar>Pronto</button></div>`;
+  abrir('dlgItem');
+}
+
+// ---------- Gorjeta e valor recebido ----------
+function pintarGorjeta(outro = false) {
+  const atalhos = [...document.querySelectorAll('[data-gorjeta]')];
+  const noAtalho = atalhos.some(b => Number(b.dataset.gorjeta) === state.tip);
+  const outroValor = outro || (state.tip > 0 && !noAtalho);
+  for (const b of atalhos) b.setAttribute('aria-pressed', String(!outroValor && Number(b.dataset.gorjeta) === state.tip));
+  el('btnOutraGorjeta').setAttribute('aria-pressed', String(outroValor));
+  mostrar('coGorjetaForm', outroValor);
+  mostrar('btnSemGorjeta', state.tip > 0);
+  setMasked(el('coGorjetaValor'), state.tip || 0, 'cents');
+}
+
+function abrirRecebido() {
+  if (!podeLancarCarteira() || !state.comandaItens.length) return;
+  recebidoAntes = carteiraDigitada().recebido;
+  if (recebidoAntes === null) sugerirRecebido(aReceber(situacaoDaComanda()));
+  mostrar('btnRecebidoExato', recebidoAntes !== null);
+  texto('coTelaAviso', '');
+  pintarRecebido();
+  abrir('dlgRecebido');
+  el('coValorRecebido').focus();
+  el('coValorRecebido').select();
+}
+
+const aReceber = s => Math.max(0, s.total - s.resgate);
+function pintarRecebido() {
+  const digitado = carteiraDigitada().recebido;
+  const valor = digitado === null ? aReceber(situacaoDaComanda()) : digitado;
+  texto('btnUsarRecebido', valor ? 'Usar ' + centsToBRL(valor) : 'Deixar tudo fiado');
+}
+
+function usarRecebido() {
+  const digitado = carteiraDigitada().recebido;
+  baseDoRecebido = aReceber(situacaoDaComanda());
+  if (digitado !== null && digitado === baseDoRecebido) definirRecebido(null);
+  recebidoAntes = carteiraDigitada().recebido;
+  fecharJanelas();
+}
+
+// O valor foi informado para um total. Se o total muda, ele não vale mais: viraria fiado ou crédito por engano.
+function conferirRecebido(s) {
+  if (carteiraDigitada().recebido === null) { baseDoRecebido = null; return false; }
+  const base = aReceber(s);
+  if (s.ocupada || base === baseDoRecebido) return false; // consulta do plano em andamento: o total ainda pode mudar
+  if (baseDoRecebido === null || aberta('dlgRecebido')) { baseDoRecebido = base; return false; }
+  baseDoRecebido = null;
+  texto('coTelaAviso', 'O total mudou. Informe de novo o valor recebido.');
+  definirRecebido(null);
+  return true;
+}
+
+// ---------- O que falta para fechar ----------
+function oQueFalta(s) {
+  if (!state.comandaItens.length) return ['Adicione um serviço ou produto', () => { el('btnOutroItem').scrollIntoView({ block: 'center' }); el('btnOutroItem').focus({ preventScroll: true }); }];
+  const semQuem = servicos().find(x => !x.item.profissionalId);
+  if (semQuem) return ['Escolha quem fez ' + textosDoItem(semQuem.item).titulo, () => abrirColaborador([semQuem.i])];
+  if ((s.fiado || s.troco || s.resgate) && !state.fuzzyCliente.getValue()) return [`Escolha o cliente do ${s.troco ? 'crédito' : 'fiado'}`, abrirCliente];
+  if (!el('coDeltaErro').classList.contains('hidden')) return ['Reveja o valor recebido', abrirRecebido];
+  if (s.semCobranca || !s.agora) return null;
+  if (state.splitEnabled) return validateSplitPayment() ? null : ['Complete a divisão do pagamento', () => abrir('dlgPagamento')];
+  return state.fuzzyForma.getValue() ? null : ['Escolha a forma de pagamento', () => abrir('dlgPagamento')];
+}
+
+function textoDeFechar(s) {
+  if (s.semCobranca) return 'Fechar pelo plano';
+  if (!s.agora) return s.fiado ? 'Fechar tudo no fiado' : 'Fechar com o crédito do cliente';
+  const forma = state.fuzzyForma.getValue();
+  const como = state.splitEnabled ? `em ${state.splits.length} formas` : COMO_PAGA[forma] || '· ' + rotuloDaForma(forma);
+  return `Fechar ${centsToBRL(s.agora)} ${como}`;
+}
+
+// ---------- Pintura ----------
+function pintarBlocos(s) {
+  const clienteId = state.fuzzyCliente.getValue();
+  const vinculo = !el('coVinculo').classList.contains('hidden');
+  texto('coTileClienteNome', nomeDe(state.catalog.clientes, clienteId) || (clienteId ? 'Cliente selecionado' : 'Escolher'));
+  el('coTileClienteNome').classList.toggle('co-vazio', !clienteId);
+  mostrar('coTileClienteInfo', !vinculo);
+  texto('coTileClienteInfo', clienteId ? 'Sem agendamento' : 'Opcional');
+
+  const itens = servicos();
+  const quem = semRepetir(itens.map(x => x.item.profissionalId).filter(Boolean)).map(nomeDoColaborador).filter(Boolean);
+  mostrar('coTileColaborador', itens.length > 0);
+  texto('coTileColaboradorNome', !quem.length ? 'Escolher' : quem.length > 2 ? quem[0] + ' e mais ' + (quem.length - 1) : quem.join(' e '));
+  el('coTileColaboradorNome').classList.toggle('co-vazio', !quem.length);
+  texto('coTileColaboradorInfo', itens.length > 1 ? itens.length + ' serviços' : 'Fez o serviço');
+
+  const temItens = state.comandaItens.length > 0;
+  const nadaAgora = temItens && !s.agora;
+  el('coTilePagamento').disabled = !temItens || nadaAgora;
+  texto('coTilePagamentoNome', s.semCobranca && temItens ? 'Coberto pelo plano' : nadaAgora && s.fiado ? 'Tudo fiado' : nadaAgora && s.resgate ? 'Crédito do cliente'
+    : state.splitEnabled ? 'Dividido' : rotuloDaForma(state.fuzzyForma.getValue() || formaPadrao()) || 'Escolher');
+  texto('coTilePagamentoInfo', nadaAgora ? 'Nada a receber' : state.splitEnabled ? state.splits.map(x => rotuloDaForma(x.method) || '?').join(' + ') : '');
+  mostrar('coTilePagamentoTaxa', s.taxa > 0);
+  texto('coTilePagamentoTaxa', s.taxa > 0 ? 'Taxa ' + centsToBRL(s.taxa) : '');
+
+  el('coTileGorjeta').disabled = !temItens && !state.tip;
+  texto('coTileGorjetaValor', state.tip ? centsToBRL(state.tip) : 'Adicionar');
+  el('coTileGorjetaValor').classList.toggle('co-vazio', !state.tip);
+}
+
+// Sem saldo e sem fiado, a linha não aparece. Se a consulta falha, ela avisa: sumir pareceria zero.
+function pintarConta(s) {
+  const conta = resumoDaConta();
+  const aparece = Boolean(conta && (conta.erro || conta.divida || (conta.saldo && s.total)));
+  mostrar('coLinhaConta', aparece);
+  if (!aparece) return;
+  const { erro, saldo, divida, usado, podeUsar } = conta;
+  texto('btnLinhaConta', erro ? 'Não consegui ver o saldo do cliente' : usado ? 'Crédito usado: − ' + centsToBRL(usado)
+    : [divida ? 'Deve ' + centsToBRL(divida) : '', saldo ? 'Saldo ' + centsToBRL(saldo) : ''].filter(Boolean).join(' · '));
+  el('coLinhaConta').classList.toggle('co-linha-aviso', Boolean(erro || (divida && !usado)));
+  mostrar('btnLinhaContaUsar', Boolean(erro || usado || (saldo && podeUsar && s.total)));
+  texto('btnLinhaContaUsar', erro ? 'Tentar de novo' : usado ? 'Desfazer' : 'Usar');
+}
+
+function pintarBarra(s) {
+  const falta = oQueFalta(s);
+  const temItens = state.comandaItens.length > 0;
+  const semInternet = isOfflineCheckoutBlocked();
+  const podeInformar = temItens && podeLancarCarteira();
+  el('btnValorRecebido').disabled = !podeInformar;
+  const diferenca = s.troco ? `Sobram ${centsToBRL(s.troco)}: vira crédito` : s.fiado ? `Faltam ${centsToBRL(s.fiado)}: vira fiado` : podeInformar ? 'Valor recebido' : '';
+  texto('coTotalDif', diferenca);
+  el('coTotalDif').classList.toggle('co-dif-fiado', s.fiado > 0);
+  mostrar('coTelaAviso', Boolean(el('coTelaAviso').textContent));
+
+  mostrar('btnFalta', Boolean(falta) && !s.pendente);
+  if (falta) texto('btnFalta', falta[0]);
+  mostrar('btnFechar', !falta && (s.conferido || s.fechando));
+  mostrar('btnSimular', !falta && !s.conferido && !s.fechando);
+  if (s.conferido && !s.fechando) texto('btnFechar', textoDeFechar(s));
+  const automatica = !semInternet && !s.parada && !s.pendente;
+  el('btnSimular').classList.toggle('co-cta-espera', automatica || semInternet);
+  if (!falta && automatica) { texto('btnSimular', 'Conferindo…'); el('btnSimular').disabled = true; }
+  return falta;
+}
+
+const telaAberta = () => state.activeTab === 'checkout' && !el('comandasCheckout').classList.contains('hidden') && !el('coGrade').classList.contains('co-fechada');
+
+function pintar() {
+  if (!state.fuzzyCliente || !state.fuzzyForma) return;
+  const s = situacaoDaComanda();
+  if (conferirRecebido(s)) return; // já pediu nova pintura
+  pintarBlocos(s);
+  pintarConta(s);
+  const falta = pintarBarra(s);
+  if (aberta('dlgRecebido')) pintarRecebido();
+  // Comanda completa: o total é conferido no servidor sem ninguém pedir. Fechar continua sendo um toque.
+  clearTimeout(espera);
+  if (falta || s.conferido || s.ocupada || s.pendente || s.parada || isOfflineCheckoutBlocked() || !telaAberta() || document.querySelector('#comandasCheckout dialog[open]')) return;
+  espera = setTimeout(() => { if (telaAberta()) simular(); }, ESPERA_PARA_CONFERIR);
+}
+
+export function initComandaTela() {
+  const paraRotulo = { valueFn: x => x.id, fixa: true };
+  buscaCliente = new FuzzyField('coBuscaCliente', [], { ...paraRotulo, labelFn: c => c.nome, busca: BUSCA_CLIENTE, onSelect: escolherCliente,
+    detalheFn: c => [c.apelido, BUSCA_CLIENTE.fone(c) ? 'final ' + String(BUSCA_CLIENTE.fone(c)).replace(/\D/g, '').slice(-4) : ''].filter(Boolean).join(' · ') });
+  buscaItem = new FuzzyField('coBuscaItem', [], { fixa: true, valueFn: x => x.tipo + ':' + x.id, labelFn: x => x.nome, detalheFn: x => x.preco, onSelect: escolherItem });
+  buscaColaborador = new FuzzyField('coBuscaColaborador', [], { ...paraRotulo, labelFn: p => p.nome, onSelect: escolherColaborador });
+
+  // Desenha uma vez por rodada de eventos.
+  let marcada = false;
+  stateBus.addEventListener('comanda:tela', () => {
+    if (marcada) return;
+    marcada = true;
+    queueMicrotask(() => { marcada = false; pintar(); });
+  });
+  stateBus.addEventListener('comanda:adicionar', ({ detail }) => adicionar(detail.tipo, detail.id));
+  onAuthContextChanged(() => { clearTimeout(espera); fecharJanelas(); baseDoRecebido = null; texto('coTelaAviso', ''); });
+  // Comanda nova ou outra: o aviso da anterior não vale mais.
+  stateBus.addEventListener('checkout:draft-open', () => { texto('coTelaAviso', ''); pintar(); });
+
+  const toque = (id, fn) => el(id).addEventListener('click', fn);
+  toque('coTileCliente', abrirCliente);
+  toque('btnSemCliente', () => escolherCliente(null));
+  toque('coTileColaborador', abrirColaboradores);
+  toque('btnOutroItem', () => abrirBuscaDeItem());
+  toque('coTilePagamento', () => abrir('dlgPagamento'));
+  toque('coTileGorjeta', () => { pintarGorjeta(); abrir('dlgGorjeta'); });
+  toque('btnFalta', () => oQueFalta(situacaoDaComanda())?.[1]());
+  toque('btnLinhaConta', () => abrir('dlgConta'));
+  toque('btnLinhaContaUsar', () => {
+    const conta = resumoDaConta();
+    if (conta?.erro) consultarContaDeNovo();
+    else usarCredito(conta?.usado ? 0 : null);
+  });
+  toque('btnMaisComanda', () => {
+    el('btnVerConta').disabled = !state.fuzzyCliente.getValue();
+    el('btnVerDinheiro').disabled = !situacaoDaComanda().conferido;
+    abrir('dlgMais');
+  });
+  toque('btnVerConta', () => abrir('dlgConta'));
+  toque('btnVerDinheiro', () => abrir('dlgDinheiro'));
+  toque('btnDescartarComanda', fecharJanelas);
+  toque('btnValorRecebido', abrirRecebido);
+  toque('btnUsarRecebido', usarRecebido);
+  toque('btnRecebidoExato', () => { definirRecebido(null); recebidoAntes = null; fecharJanelas(); });
+  el('coValorRecebido').addEventListener('keydown', ev => { if (ev.key === 'Enter') { ev.preventDefault(); usarRecebido(); } });
+  // Cancelar, Esc ou tocar fora devolve o que valia antes.
+  el('dlgRecebido').addEventListener('close', () => { if (carteiraDigitada().recebido !== recebidoAntes) definirRecebido(recebidoAntes); });
+
+  // Um toque na forma resolve e fecha; dividir continua na janela até "Pronto".
+  toque('coFormaChips', ev => { if (ev.target.closest('[data-forma-chip]')) fecharJanelas(); });
+  el('dlgGorjeta').addEventListener('click', ev => {
+    const atalho = ev.target.closest('[data-gorjeta]');
+    if (atalho) { definirGorjeta(Number(atalho.dataset.gorjeta)); fecharJanelas(); }
+  });
+  toque('btnOutraGorjeta', () => { pintarGorjeta(true); el('coGorjetaValor').focus(); el('coGorjetaValor').select(); });
+  toque('btnSemGorjeta', () => { definirGorjeta(0); fecharJanelas(); });
+  for (const id of ['tipMinusBtn', 'tipPlusBtn']) toque(id, () => pintarGorjeta(true));
+  el('coGorjetaForm').addEventListener('submit', ev => { ev.preventDefault(); definirGorjeta(readCents(el('coGorjetaValor'))); fecharJanelas(); });
+
+  toque('coItensLista', ev => { const linha = ev.target.closest('[data-item]'); if (linha) abrirItem(Number(linha.dataset.item)); });
+  toque('coItemCorpo', ev => {
+    const alvo = seletor => ev.target.closest(seletor);
+    const item = state.comandaItens[editando];
+    if (alvo('[data-remover-item]')) { fecharJanelas(); removerItem(editando); }
+    else if (alvo('[data-quantidade]')) { mudarQuantidade(editando, item.quantidade + Number(alvo('[data-quantidade]').dataset.quantidade)); abrirItem(editando); }
+    else if (alvo('[data-sem-plano]')) { fecharJanelas(); dispensarPlano(editando); }
+    else if (alvo('#btnTrocarServico')) abrirBuscaDeItem(editando);
+    else if (alvo('[data-colaborador]')) { trocarProfissional([editando], alvo('[data-colaborador]').dataset.colaborador); abrirItem(editando); }
+    else if (alvo('[data-colaborador-de]')) abrirColaborador([editando]);
+  });
+  toque('coColaboradorOpcoes', ev => {
+    const pessoa = ev.target.closest('[data-colaborador]');
+    const servico = ev.target.closest('[data-colaborador-de]');
+    if (pessoa) escolherColaborador(pessoa.dataset.colaborador);
+    else if (servico) abrirColaborador([Number(servico.dataset.colaboradorDe)]);
+  });
+
+  for (const janela of document.querySelectorAll('#comandasCheckout dialog')) {
+    janela.addEventListener('click', ev => { if (ev.target === janela || ev.target.closest('[data-co-fechar]')) janela.close(); });
+    // No campo de busca, o primeiro Esc só limparia o texto: aqui ele fecha a janela, como nas outras.
+    janela.addEventListener('keydown', ev => { if (ev.key === 'Escape') { ev.preventDefault(); janela.close(); } });
+    janela.addEventListener('close', pintar);
+  }
+  for (const evento of ['online', 'offline']) window.addEventListener(evento, pintar);
+}
