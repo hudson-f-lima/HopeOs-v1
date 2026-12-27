@@ -53,7 +53,7 @@ jobs:
     timeout-minutes: 15
     concurrency:
       group: publicar-pwa
-      cancel-in-progress: false
+      queue: max # cada publicação espera a vez; a padrão cancelaria a pendente, que pode ser a mais nova
     permissions:
       contents: read
       actions: read

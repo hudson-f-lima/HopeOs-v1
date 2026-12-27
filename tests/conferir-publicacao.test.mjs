@@ -39,12 +39,14 @@ test('só a ponta da main com CI verde pode ser publicada', (t) => {
 
 test('a conferência se repete dentro da fila, no passo imediatamente anterior ao deploy', () => {
   const publicar = workflow.slice(workflow.indexOf('\n  publicar:'));
-  assert.match(publicar, /concurrency:\n      group: publicar-pwa\n      cancel-in-progress: false/);
+  assert.match(publicar, /concurrency:\n      group: publicar-pwa\n      queue: max/);
   const passos = publicar.split(/\n      - /).slice(1);
   const deploy = passos.findIndex((passo) => passo.startsWith('uses: actions/deploy-pages@'));
   assert.ok(deploy > 0);
   const conferencia = passos[deploy - 1];
-  assert.match(conferencia, /run: bash scripts\/conferir-publicacao\.sh "\$\(git rev-parse HEAD\)"/);
-  assert.doesNotMatch(conferencia, /\n        if:|continue-on-error/, 'roda em toda execução e barra o deploy');
-  assert.doesNotMatch(passos[deploy], /\n        if:/);
+  assert.match(conferencia, /\n        run: bash scripts\/conferir-publicacao\.sh "\$\(git rev-parse HEAD\)"\s*$/);
+  assert.doesNotMatch(conferencia, /^if:|\n        if:|continue-on-error/, 'roda em toda execução e barra o deploy');
+  assert.doesNotMatch(passos[deploy], /^if:|\n        if:/);
+  assert.match(publicar, /permissions:\n      contents: read\n      actions: read\n/, 'a consulta do CI precisa de actions: read');
+  assert.match(workflow, /\n            3\) echo "Há revisão mais nova[^\n]*GITHUB_STEP_SUMMARY" ;;\n/, 'superada nunca pede publicação');
 });

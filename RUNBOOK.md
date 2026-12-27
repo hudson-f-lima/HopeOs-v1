@@ -10,7 +10,7 @@ A árvore de projeção `js/**/*.js` e `css/**/*.css` é gerenciada pelo build: 
 
 ## Publicação e compatibilidade
 
-O workflow `Publicar PWA` publica `dist/legacy` no Pages, com o prefixo `/HopeOs-v1/`, depois do CI verde da main, e confere a versão servida. A ponta da main e o CI são conferidos de novo dentro da fila, antes do deploy; revisão superada não vai ao ar. Requer Settings > Pages > Source = GitHub Actions. Os assets da raiz seguem versionados como projeção da D-112. O Blueprint em [`render.yaml`](render.yaml) prepara o estático para `npm ci && npm run build:legacy` e `dist/legacy`. Confira a revisão e a configuração efetivas antes de tratar o Blueprint como aplicado no serviço. [Estado em produção](docs/PROJECT_STATE.md)
+O workflow `Publicar PWA` publica `dist/legacy` no Pages, com o prefixo `/HopeOs-v1/`, depois do CI verde da main, e confere a versão servida. A ponta da main e o CI são conferidos de novo dentro da fila, antes do deploy; revisão superada não vai ao ar. Se uma publicação falhar, acione `Publicar PWA` manualmente em vez de reexecutar a antiga. Requer Settings > Pages > Source = GitHub Actions. Os assets da raiz seguem versionados como projeção da D-112. O Blueprint em [`render.yaml`](render.yaml) prepara o estático para `npm ci && npm run build:legacy` e `dist/legacy`. Confira a revisão e a configuração efetivas antes de tratar o Blueprint como aplicado no serviço. [Estado em produção](docs/PROJECT_STATE.md)
 
 | Alvo | Saída | Uso |
 |---|---|---|
