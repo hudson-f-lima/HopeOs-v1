@@ -2031,8 +2031,6 @@ body{font-variant-numeric:tabular-nums;}
 .co-preview-receita{padding:8px 10px;border-radius:12px;border:1px solid var(--border);background:var(--bg-surface);font-size:14px;font-variant-numeric:tabular-nums;}
 #cardPreview .checkout-actions{margin-top:8px;}
 #cardPreview .co-cta-primary{width:100%;}
-.co-rebooking-actions{display:flex;gap:8px;margin-top:12px;}
-.co-rebooking-actions .btn{flex:1;min-height:44px;}
 
 @media (max-width:359px){
   .co-context-grid{grid-template-columns:1fr;}

@@ -209,7 +209,7 @@ async function conferirSelecaoPorTeclado(p) {
     assert.match(await p.locator('#pvRecebido').innerText(), /60,00/);
     await p.click('#btnFechar');
     await p.locator('#cardResultado').waitFor();
-    const id = (await p.locator('#resComandaId').innerText()).trim();
+    const id = (await p.locator('#resComandaId').textContent()).trim();
     assert.ok(id);
     const [comandas, pagamentos, agendaDepois] = await Promise.all([db('comandos'), db('comando_pagamentos'), db('agendamentos')]);
     assert.deepEqual(comandas.map(c => [c.id, c.total_recebido_centavos]), [[id, 6000]]);
@@ -233,7 +233,7 @@ async function conferirSelecaoPorTeclado(p) {
     assert.match(await p.locator('#pvRecebido').innerText(), /100,00/);
     await p.click('#btnFechar');
     await p.locator('#cardResultado').waitFor();
-    const idGrupo = (await p.locator('#resComandaId').innerText()).trim();
+    const idGrupo = (await p.locator('#resComandaId').textContent()).trim();
     assert.ok(idGrupo && idGrupo !== id);
     const [comandas2, agendaGrupo] = await Promise.all([db('comandos'), db('agendamentos')]);
     assert.deepEqual(comandas2.map(c => [c.id, c.total_recebido_centavos]), [[id, 6000], [idGrupo, 10000]]);

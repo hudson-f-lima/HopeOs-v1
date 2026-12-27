@@ -62,6 +62,7 @@ const escolher = async (p, campo, texto) => { await p.fill(campo, texto); await 
   const pag = (await db('comando_pagamentos')).map(x => [x.forma_code, x.valor_centavos, x.taxa_total_centavos]);
   confere('três pagamentos gravados: Pix 30,50, Débito 20,00, Dinheiro 49,50', JSON.stringify(pag) === JSON.stringify([['pix', 3050, 0], ['debito', 2000, 30], ['dinheiro', 4950, 0]]), JSON.stringify(pag));
   confere('uma comanda de 100,00', (await db('comandos')).length === 1 && (await db('comandos'))[0].total_recebido_centavos === 10000);
+  await p.click('#btnOutraComanda');
   confere('depois de fechar: divisão desligada e forma única de volta', await p.getAttribute('#splitToggle', 'aria-checked') === 'false' && await p.isVisible('#coForma') && !(await p.isVisible('#splitRowsContainer')));
 
   // 5) Forma única já escolhida vira a primeira linha; mudar um item atualiza o restante.

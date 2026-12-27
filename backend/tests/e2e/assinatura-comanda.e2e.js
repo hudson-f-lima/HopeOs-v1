@@ -100,6 +100,7 @@ async function novaComanda(pg) {
 
   // 2b) Caso do dono (16/11): serviço deixado nos campos, sem "Adicionar à comanda", e Simular.
   //     Antes ia para o fechamento sem passar pelo plano (valor cheio, sem aviso).
+  await p.click('#btnOutraComanda');
   await escolher(p, '#coCliente', cliente.nome);
   await escolher(p, '#coServico', 'Corte'); await escolher(p, '#coProfissional', bruno.nome);
   // Serviço ainda nos campos: a cobertura já aparece (aviso do campo e total R$ 0,00) antes do Simular,

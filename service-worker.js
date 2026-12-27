@@ -78,6 +78,7 @@ const SHELL_ASSETS = [
   './js/ui/ganhos.js',
   './js/ui/ganhosLinhas.js',
   './js/ui/pagarEquipe.js',
+  './js/ui/retornoCliente.js',
   './js/ui/metas.js',
   './js/ui/desempenho.js',
   './js/ui/decisaoRendimento.js',

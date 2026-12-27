@@ -1,7 +1,7 @@
 // E2E + Homologação Piloto DEEP (Playwright/Chromium): Onda 05 (M11 · M14 · M15 · M16)
 // Cobre: simples + métricas viewport (390x844 / 360x800, alvos >=44px, contraste sRGB >=4,5:1 claro/escuro),
 // multi-profissional + edição inline (sem campo Token) + gorjeta paga na comanda,
-// carteira FIFO + fiado, crédito e troco no próprio fechamento (D-146) + bloqueio de limite + cashback off-peak + reagendamento 15d/21d,
+// carteira FIFO + fiado, crédito e troco no próprio fechamento (D-146) + bloqueio de limite + cashback off-peak,
 // split + guarda offline (setOffline(true)), permissões (admin/recepcao/profissional) e Ganhos M16 (vale 80% + lote NFSe).
 const { autorizacaoAdmin, conceder } = require('./sessao-fixture');
 const { chromium } = require('playwright');
@@ -72,7 +72,7 @@ async function entrar(b, email, esperados = []) {
   // D-146: fiado, crédito e troco começam só com a gestão; o proprietário concede.
   await conceder(API, 'recepcao', ['comanda:carteira']);
 
-  // ---- 1. Recepção: métricas viewport (claro & escuro), contraste, alvos, edição inline, gorjetas separadas, FIFO, crédito/fiado, 15d, offline ----
+  // ---- 1. Recepção: métricas viewport (claro & escuro), contraste, alvos, edição inline, gorjetas separadas, FIFO, crédito/fiado, offline ----
   const { ctx: ctxRec, p: rec } = await entrar(b, 'recepcao@dev.local');
   await rec.click('#navCheckout');
   await rec.click('#btnNovaComanda');
@@ -210,18 +210,18 @@ async function entrar(b, email, esperados = []) {
   const resTxt = await rec.textContent('#coOnda05Result');
   confere('resultado mostra crédito usado R$ 30,00 e troco guardado R$ 15,00',
     /Crédito usado\s*R\$\s*30,00/.test(resTxt) && /Troco guardado como crédito\s*R\$\s*15,00/.test(resTxt), resTxt);
+  confere('comanda fechada destaca o mesmo valor do resumo, com o troco guardado: R$ 85,00',
+    /85,00/.test(await rec.textContent('#resValor')) && /^Pix · Cliente Teste$/.test(await rec.textContent('#resForma')), (await rec.textContent('#resValor')) + ' ' + (await rec.textContent('#resForma')));
   const pagos = (await db('comando_pagamentos')).map(x => [x.forma_code, x.valor_centavos]).sort();
   confere('comanda de R$ 100,00 grava R$ 70,00 em Pix e R$ 30,00 de crédito, sem inflar o caixa',
     JSON.stringify(pagos) === JSON.stringify([['carteira_credito', 3000], ['pix', 7000]]), JSON.stringify(pagos));
 
   confere('comanda sem gorjeta não lança gorjeta', (await db('order_tips')).length === 0);
 
-  // Quick rebook +15d
-  await rec.waitForSelector('#coQuickRebook:not(.hidden)');
-  const agBefore = (await db('agendamentos')).length;
-  await rec.click('#btnReagendar15d');
-  await rec.waitForFunction(() => /Manutenção \(\+15d\) marcada/.test(document.getElementById('coQuickRebookMsg')?.textContent || ''));
-  confere('reagendamento rápido +15d criou agendamento na agenda', (await db('agendamentos')).length === agBefore + 1);
+  // Depois de fechar, só o resultado fica na tela; "Nova comanda" devolve o formulário.
+  confere('comanda fechada esconde o formulário', !(await rec.isVisible('#coCliente')) && !(await rec.isVisible('#btnSimular')));
+  await rec.click('#btnOutraComanda');
+  confere('"Nova comanda" devolve o formulário vazio e tira o resultado', (await rec.isVisible('#coCliente')) && !(await rec.isVisible('#cardResultado')) && (await rec.inputValue('#coCliente')) === '');
 
   // ---- 2. Teste de Fiado (-fiado) + Bloqueio de Limite + Split + Offline Guard ----
   await escolher(rec, '#coCliente', 'Cliente Teste');

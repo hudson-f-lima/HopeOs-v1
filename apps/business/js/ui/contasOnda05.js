@@ -1,5 +1,5 @@
 // Onda 05 (M11 · M14 · M15 · M16) — Controlador modular de UI para Contas Correntes,
-// crédito, fiado e troco da comanda (D-146), Reagendamento 15d/21d e Ganhos M16.
+// crédito, fiado e troco da comanda (D-146), e Ganhos M16.
 import { api, onAuthContextChanged } from '../api.js';
 import { state, stateBus, sessionPode } from '../state.js';
 import { readCents, setMasked, resetMasked, maskAttrs } from '../components/number-mask.js';
@@ -22,7 +22,6 @@ let accountSummary = null;
 let resgateCents = 0;
 let lastOrderTotalCents = 0;
 let creditLimitViolation = false;
-let quickRebookCtx = null;
 let gainsDrawer = null;
 
 function el(id) {
@@ -461,8 +460,6 @@ export function carteiraDoFechamento(totalCentavos, trocoFormaCode) {
 
 export function exibirResultadoEcossistema(ecoData, context = {}) {
   const resBox = el('coOnda05Result');
-  const quickBox = el('coQuickRebook');
-  const msgEl = el('coQuickRebookMsg');
   if (resBox) {
     const { carteira } = context;
     if (!ecoData && !carteira) {
@@ -481,12 +478,6 @@ export function exibirResultadoEcossistema(ecoData, context = {}) {
       `;
       resBox.classList.toggle('hidden', !carteira && !cbCents);
     }
-  }
-  if (quickBox) {
-    const canRebook = Boolean(context.clienteId && context.servicoId && context.profissionalId);
-    quickRebookCtx = canRebook ? { ...context } : null;
-    quickBox.classList.toggle('hidden', !canRebook);
-    if (msgEl) msgEl.textContent = '';
   }
 }
 
@@ -513,54 +504,6 @@ export function restaurarExtrasDoRascunho({ valorRecebidoCentavos = null } = {})
   if (Number.isFinite(valorRecebidoCentavos)) {
     setMasked(el('coValorRecebido'), valorRecebidoCentavos, 'cents');
     if (el('coDeltaDetails')) el('coDeltaDetails').open = true;
-  }
-}
-
-async function agendarManutencaoRapida(dias) {
-  const ctx = quickRebookCtx;
-  const msgEl = el('coQuickRebookMsg');
-  if (!ctx || !ctx.clienteId || !ctx.servicoId || !ctx.profissionalId) return;
-  const btn15 = el('btnReagendar15d');
-  const btn21 = el('btnReagendar21d');
-  if (btn15) btn15.disabled = true;
-  if (btn21) btn21.disabled = true;
-  if (msgEl) msgEl.textContent = `Agendando retorno para +${dias} dias…`;
-
-  const targetDate = addDays(todayStr(), dias);
-  const horarios = ['10:00', '11:00', '12:00', '09:00'];
-  try {
-    let agendamentoCriado = null;
-    let lastErr = null;
-    for (const horario of horarios) {
-      try {
-        agendamentoCriado = await api('/agenda', {
-          method: 'POST',
-          body: {
-            clienteId: ctx.clienteId,
-            servicoId: ctx.servicoId,
-            profissionalId: ctx.profissionalId,
-            data: targetDate,
-            horario,
-            permitirConflito: false
-          }
-        });
-        break;
-      } catch (err) {
-        lastErr = err;
-        if (err.status !== 409) throw err;
-      }
-    }
-    if (!agendamentoCriado) throw lastErr || new Error('Sem horário livre na data sugerida.');
-    const hora = String(agendamentoCriado.horario || '10:00').slice(0, 5);
-    if (msgEl) msgEl.textContent = `Manutenção (+${dias}d) marcada para ${formatBrDate(targetDate)} às ${hora}.`;
-    showBanner(`Retorno +${dias}d agendado.`, 'ok');
-    stateBus.dispatchEvent(new Event('agenda:recarregar'));
-  } catch (err) {
-    if (msgEl) msgEl.textContent = err.message || 'Não foi possível agendar retorno.';
-    showBanner(err.message || 'Erro no reagendamento rápido.', 'error');
-  } finally {
-    if (btn15) btn15.disabled = false;
-    if (btn21) btn21.disabled = false;
   }
 }
 
@@ -816,9 +759,6 @@ export function initContasOnda05() {
   window.addEventListener('offline', syncOfflineBanner);
 
   el('coValorRecebido')?.addEventListener('input', mudouCarteira);
-
-  el('btnReagendar15d')?.addEventListener('click', () => agendarManutencaoRapida(15));
-  el('btnReagendar21d')?.addEventListener('click', () => agendarManutencaoRapida(21));
 
   onAuthContextChanged(limparDrawerGanhos);
   el('mgDrawer')?.addEventListener('close', () => {
