@@ -1,7 +1,7 @@
 // Guardas da comanda em blocos (revisão de 27/12/2026): o que a tela não pode decidir sozinha.
 //   1) valor recebido: se a comanda muda, alguém confirma o que entrou, também depois de recarregar;
 //   2) comanda guardada com "trocar ou somar" em aberto: a pergunta volta, nada é somado;
-//   3) trocar o cliente refaz os horários do dia;
+//   3) trocar o cliente refaz os horários do dia, e a tela só oferece o horário que está fora da comanda;
 //   4) o preço mostrado é o de quem fez; sem saber quem, "A confirmar";
 //   5) dispensar o plano vale para o cliente que dispensou;
 //   7) dinheiro informado não some quando o plano ou o crédito zera a conta.
@@ -36,12 +36,16 @@ const pedir = async (method, rota, body) => {
   await plantar('profissional_servicos', [[bruno, sobrancelha], [ana, sobrancelha], [ana, luzes]].map(([x, s]) => ({ empresa_id: empresa, profissional_id: x.id, servico_id: s })));
   await pedir('PATCH', `/profissionais/${bruno.id}/servicos/${sobrancelha}/override`, { valorCentavos: 6500 });
   const pessoa = {};
-  for (const nome of ['Recebe Um', 'Recebe Dois', 'Dia Um', 'Dia Dois', 'Dia Nenhum', 'Plano Um', 'Plano Dois', 'Legado Trocar', 'Legado Somar', 'Legado Deixar', 'Legado Remover', 'Legado Ana', 'Agenda Um', 'Volta Um', 'Sem Limite', 'Limite Usado', 'Zera Plano', 'Zera Troca', 'Zera Nunca']) pessoa[nome] = randomUUID();
+  for (const nome of ['Recebe Um', 'Recebe Dois', 'Dia Um', 'Dia Dois', 'Dia Nenhum', 'Plano Um', 'Plano Dois', 'Legado Trocar', 'Legado Somar', 'Legado Deixar', 'Legado Remover', 'Legado Ana', 'Agenda Um', 'Volta Um', 'Sem Limite', 'Limite Usado', 'Zera Plano', 'Zera Troca', 'Zera Nunca', 'Dupla Um', 'Dupla Dois', 'Dupla Fecha', 'Hora Só', 'Hora Fecha']) pessoa[nome] = randomUUID();
   await plantar('clientes', Object.entries(pessoa).map(([nome, id]) => ({ id, empresa_id: empresa, nome, ativo: true, credit_limit_cents: nome === 'Sem Limite' ? '0' : '15000', debt_balance_cents: nome === 'Limite Usado' ? '15000' : '0' })));
   const horario = (nome, hora) => ({ id: randomUUID(), empresa_id: empresa, profissional_id: bruno.id, servico_id: corte.id, cliente_id: pessoa[nome], data: HOJE, horario: hora + ':00', duracao_min: 15, status: 'agendado', valor_centavos: 6000 });
   const legados = Object.fromEntries(['Trocar', 'Somar', 'Deixar', 'Remover', 'Ana'].map((x, i) => [x, horario('Legado ' + x, `1${i}:45`)]));
   const daAgenda = horario('Agenda Um', '19:30');
-  await plantar('agendamentos', [horario('Dia Um', '20:00'), horario('Dia Um', '20:15'), horario('Dia Dois', '21:00'), horario('Dia Dois', '21:15'), horario('Volta Um', '22:00'), horario('Volta Um', '22:15'), daAgenda, ...Object.values(legados)]);
+  const comAna = { profissional_id: ana.id };
+  const dupla = nome => [horario(nome, '18:00'), { ...horario(nome, '18:20'), ...comAna }];
+  const duplaUm = dupla('Dupla Um'), duplaFecha = dupla('Dupla Fecha'), horaFecha = horario('Hora Fecha', '18:40');
+  const iguais = [horario('Dupla Dois', '17:00'), horario('Dupla Dois', '17:20')];
+  await plantar('agendamentos', [...duplaUm, ...duplaFecha, ...iguais, horaFecha, horario('Hora Só', '18:50'), horario('Dia Um', '20:00'), horario('Dia Um', '20:15'), horario('Dia Dois', '21:00'), horario('Dia Dois', '21:15'), horario('Volta Um', '22:00'), horario('Volta Um', '22:15'), daAgenda, ...Object.values(legados)]);
   const plano = await pedir('POST', '/assinaturas/planos', { nome: 'Clube', precoCentavos: 11500, comissao: { regra: 'rateio', percentual: 50 }, itens: [{ servicoId: corte.id, limitePorCiclo: 4 }] });
   for (const nome of ['Plano Um', 'Plano Dois', 'Zera Plano', 'Zera Troca', 'Zera Nunca']) await pedir('POST', '/assinaturas', { clienteId: pessoa[nome], planoId: plano.id, pagamento: { forma: 'dinheiro' } });
 
@@ -285,41 +289,107 @@ const pedir = async (method, rota, body) => {
     await t.barrada(/Sobrancelha/);
   });
 
+  const fora = '#coHorariosFora', incluir = '#coHorariosFora [data-incluir-horario]';
+  const cobrar = async (p, ag) => {
+    await p.waitForSelector('#appRoot:not(.hidden)'); await p.click('#navCheckout');
+    await p.locator(`[data-comandas-checkout="${ag.id}"]`).first().click();
+    await itemN(p, 0).waitFor();
+  };
   await caso('3 horários do dia seguem o cliente', async (p, t) => {
     await t.abrir();
     await escolherCliente(p, 'Dia Um');
-    assert.match(await p.innerText('#coGrupoAgendamentos'), /20:00[\s\S]*20:15/);
+    assert.match(await p.innerText(fora), /20:00[\s\S]*20:15/);
     await adicionarItem(p, 'Pomada');
     await escolherCliente(p, 'Dia Dois');
-    const horas = await p.innerText('#coGrupoAgendamentos');
+    const horas = await p.innerText(fora);
     assert.doesNotMatch(horas, /20:/, 'horário do cliente anterior');
     assert.match(horas, /21:00[\s\S]*21:15/);
     await escolherCliente(p, 'Dia Nenhum');
-    assert.equal(await p.isVisible('#coGrupoAgendamentos'), false);
+    assert.equal(await p.isVisible(fora), false);
     assert.equal(await t.itens(), 1);
   });
 
-  await caso('3 voltar ao primeiro cliente e marcar os horários não dobra os serviços', async (p, t) => {
-    const marcar = async () => { for (const i of [0, 1]) await p.locator('#coGrupoAgendamentos input').nth(i).check(); };
+  await caso('3 voltar ao primeiro cliente e incluir os horários não dobra os serviços', async (p, t) => {
+    const incluirOsDois = async () => { for (const falta of [1, 0]) { await p.locator(incluir).first().click(); assert.equal(await p.locator(incluir).count(), falta); } };
     await t.abrir();
-    await escolherCliente(p, 'Volta Um'); await marcar();
+    await escolherCliente(p, 'Volta Um'); await incluirOsDois();
     assert.equal(await t.itens(), 2);
-    await escolherCliente(p, 'Dia Nenhum'); await escolherCliente(p, 'Volta Um'); await marcar();
+    await escolherCliente(p, 'Dia Nenhum'); await escolherCliente(p, 'Volta Um'); await incluirOsDois();
     assert.equal(await t.itens(), 2, 'o item que ficou volta a ser o do horário');
     await esperarConferido(p);
     assert.equal(t.conferencias.at(-1).payments[0].valorCentavos, 12000);
     assert.equal(t.conferencias.at(-1).agendamentoIds.length, 2);
-    // Desmarcar desfaz só o que marcar fez.
-    await p.locator('#coGrupoAgendamentos input').first().uncheck();
-    assert.equal(await t.itens(), 2);
+    // Remover tira o item e devolve só o horário dele.
+    await removerItem(p, 0);
+    assert.equal(await t.itens(), 1);
+    assert.match(await p.innerText(fora), /22:00/); assert.doesNotMatch(await p.innerText(fora), /22:15/);
   });
   await caso('3 item posto à mão não é do horário', async (p, t) => {
     await t.abrir();
     await escolherCliente(p, 'Volta Um'); await adicionarItem(p, 'Corte', 'Bruno');
-    await p.locator('#coGrupoAgendamentos input').first().check();
+    await p.locator(incluir).first().click();
     assert.equal(await t.itens(), 2, 'o horário soma o dele');
-    await p.locator('#coGrupoAgendamentos input').first().uncheck();
-    assert.equal(await t.itens(), 1, 'e leva só o dele');
+    assert.doesNotMatch(await itemN(p, 0).innerText(), /22:/, 'o posto à mão não tem hora');
+    assert.match(await itemN(p, 1).innerText(), /22:00/, 'a hora diz qual dos dois é o da agenda');
+    await removerItem(p, 0);
+    assert.doesNotMatch(await p.innerText(fora), /22:00/, 'remover o posto à mão não solta o horário');
+    await removerItem(p, 0);
+    assert.match(await p.innerText(fora), /22:00[\s\S]*22:15/);
+  });
+  await caso('3 horário que já está nos itens não se repete', async (p, t) => {
+    await cobrar(p, duplaUm[0]);
+    assert.equal(await t.itens(), 2);
+    assert.equal(await p.getByText('Horários deste cliente').count(), 0);
+    assert.equal(await p.isVisible(fora), false);
+    assert.doesNotMatch(await p.innerText('#coItensLista'), /18:/, 'pessoas diferentes já distinguem os itens');
+    await esperarConferido(p);
+    // O principal sai: o outro assume, e recarregar mantém a escolha.
+    await removerItem(p, 0);
+    for (const vez of ['removido', 'recarregado']) {
+      if (vez === 'recarregado') await t.recarregar();
+      assert.match(await p.innerText(fora), /18:00[\s\S]*Bruno/, vez); assert.doesNotMatch(await p.innerText(fora), /18:20/, vez);
+      assert.match(await t.texto('#coVinculo'), /18:20/, vez);
+      await esperarConferido(p);
+      assert.equal(t.conferencias.at(-1).agendamentoId, duplaUm[1].id, vez);
+      assert.equal(t.conferencias.at(-1).agendamentoIds, undefined, vez);
+    }
+    await p.click(incluir);
+    assert.equal(await p.isVisible(fora), false);
+    await esperarConferido(p);
+    assert.deepEqual([...t.conferencias.at(-1).agendamentoIds].sort(), duplaUm.map(a => a.id).sort());
+    // O secundário sai: o principal continua.
+    const daAna = await itemN(p, 0).innerText().then(x => (/Ana/.test(x) ? 0 : 1));
+    await removerItem(p, daAna);
+    await esperarConferido(p);
+    assert.equal(t.conferencias.at(-1).agendamentoId, duplaUm[0].id);
+    // Sem nenhum item, os dois voltam a ser oferecidos e nada fica ligado à agenda.
+    await removerItem(p, 0);
+    assert.equal(await p.locator(incluir).count(), 2);
+    assert.equal(await p.isVisible('#coVinculo'), false);
+  });
+  await caso('3 dois itens iguais mostram a hora', async (p) => {
+    await cobrar(p, iguais[0]);
+    assert.match(await itemN(p, 0).innerText(), /Bruno · 17:00/); assert.match(await itemN(p, 1).innerText(), /Bruno · 17:20/);
+    await removerItem(p, 1);
+    assert.doesNotMatch(await p.innerText('#coItensLista'), /17:/, 'sozinho, não precisa da hora');
+    assert.match(await p.innerText(fora), /17:20/);
+  });
+  await caso('3 fechar conclui só o horário que ficou na comanda', async (p) => {
+    await cobrar(p, duplaFecha[0]);
+    await removerItem(p, 0); await fecharComanda(p);
+    const situacao = Object.fromEntries((await db('agendamentos')).map(a => [a.id, a.status]));
+    assert.deepEqual(duplaFecha.map(a => situacao[a.id]), ['agendado', 'concluido']);
+  });
+  await caso('3 comanda sem horário oferece o único horário aberto do cliente', async (p, t) => {
+    await t.abrir();
+    await escolherCliente(p, 'Hora Só');
+    assert.match(await p.innerText(fora), /Horário aberto hoje, fora desta comanda[\s\S]*18:50/);
+    await escolherCliente(p, 'Hora Fecha'); await adicionarItem(p, 'Pomada');
+    assert.match(await t.texto('#coTileClienteInfo'), /Sem horário na comanda/);
+    await p.click(incluir);
+    assert.match(await t.texto('#coVinculo'), /18:40/);
+    await fecharComanda(p);
+    assert.equal((await db('agendamentos')).find(a => a.id === horaFecha.id).status, 'concluido');
   });
 
   await caso('4 atalho mostra o preço de quem vai fazer', async (p, t) => {
@@ -330,12 +400,10 @@ const pedir = async (method, rota, body) => {
     await atalho.waitFor();
     assert.match(await atalho.innerText(), /A confirmar/);
     await atalho.focus();
-    await p.evaluate(() => document.querySelector('#coGrupoAgendamentos input').click()); // os atalhos se redesenham sem perder o foco
+    await p.evaluate(() => document.querySelector('#coHorariosFora [data-incluir-horario]').click()); // os atalhos se redesenham sem perder o foco
     assert.equal(await p.evaluate(() => document.activeElement.dataset.atalho), 'servico');
-    await p.locator('#coGrupoAgendamentos input').first().uncheck();
-    await p.locator('#coGrupoAgendamentos input').first().check();
     assert.match(await atalho.innerText(), /65,00/);
-    await p.locator('#coGrupoAgendamentos input').first().uncheck();
+    await removerItem(p, 0);
     assert.match(await atalho.innerText(), /A confirmar/);
   });
 

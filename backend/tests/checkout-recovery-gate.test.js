@@ -709,7 +709,7 @@ test('pendência de versão anterior sem revisão ainda pode ser retomada pela c
   assert.deepEqual(fixture.chamadas[1].opcoes.body, { comandoId: 'fechada-01', clienteId: 'cliente-1', cashbackOffPeak: true, idempotencyKey: 'eco:tentativa-01' });
 });
 
-test('agrupa automaticamente todos os agendamentos abertos do mesmo cliente no dia e permite desmarcar antes de fechar', async () => {
+test('agrupa automaticamente todos os agendamentos abertos do mesmo cliente no dia e fecha todos', async () => {
   const storage = armazenamentoEmMemoria();
   const fixture = await montarCheckout(sessao, storage.transacao, () => ({ saved: { comandoId: 'fechada-grupo' } }), { vazia: true });
   const ag1 = { id: 'ag-grupo-1', cliente_id: 'cliente-1', servico_id: 'serv-1', profissional_id: 'prof-1', data: '2026-11-17', horario: '09:00:00', status: 'confirmado' };
