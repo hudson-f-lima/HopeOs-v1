@@ -135,9 +135,9 @@ const doDia = async d => (await db('disponibilidade_excecoes')).filter(e => e.da
 
   // 6) Datas diferentes (D3 tem folga do Bruno, D4 não): aviso e mudança aplicada às duas.
   await a.click('#escConteudo [data-esc-modo="multi"]');
+  const marcado = await a.$$eval('#escCal [data-dia][aria-pressed="true"]', bs => bs.map(x => x.dataset.dia));
+  for (const d of marcado) { await irAoMes(a, d); await a.click(`#escCal [data-dia="${d}"]:not(.fora)`); }
   await irAoMes(a, D3);
-  const marcado = await a.$$eval('#escCal [aria-pressed="true"]', bs => bs.map(x => x.dataset.dia));
-  for (const d of marcado) await a.click(`#escCal [data-dia="${d}"]:not(.fora)`);
   await a.click(`#escCal [data-dia="${D3}"]:not(.fora)`); await irAoMes(a, D4); await a.click(`#escCal [data-dia="${D4}"]:not(.fora)`);
   await a.click('#escCalDia [data-esc-configurar-datas]'); await a.waitForSelector('#modalEscDia:not(.hidden)');
   confere('folha de 2 datas avisa que não estão iguais', /2 datas/.test(await a.textContent('#escDiaTitulo')) && /não estão iguais/.test(await a.textContent('#escDiaCorpo')));

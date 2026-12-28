@@ -96,8 +96,10 @@ async function getClientForUpdate(tx, empresaId, clienteId) {
   if (tx.state) {
     return (tx.state.clientes || []).find(c => c.id === clienteId && sameCompany(c, empresaId)) || null;
   }
+  // NO KEY UPDATE: só saldos mudam. O FOR UPDATE brigava com a trava de chave estrangeira que a RPC do
+  // fechamento já segura no cliente, e duas comandas simultâneas do mesmo cliente travavam uma à outra.
   const { rows } = await tx.client.query(
-    'select * from public.clientes where empresa_id=$1 and id=$2 for update',
+    'select * from public.clientes where empresa_id=$1 and id=$2 for no key update',
     [empresaId, clienteId]
   );
   return rows[0] || null;
@@ -114,6 +116,21 @@ async function getClientReadOnly(tx, empresaId, clienteId) {
     [empresaId, clienteId]
   );
   return rows[0] || null;
+}
+
+// Versão do limite de fiado (D-151): quantas mudanças já foram registradas. Leia sob a trava do cliente para gravar.
+const EVENTO_LIMITE_FIADO = 'carteira.limite_fiado_alterado';
+async function countCreditLimitChanges(tx, empresaId, clienteId) {
+  if (tx.state) {
+    return (tx.state.domain_events || []).filter(e => e.empresa_id === empresaId && e.aggregate_type === 'clientes' &&
+      e.aggregate_id === clienteId && e.event_type === EVENTO_LIMITE_FIADO).length;
+  }
+  const { rows } = await tx.client.query(
+    `select count(*)::int as n from public.domain_events
+      where empresa_id=$1 and aggregate_type='clientes' and aggregate_id=$2 and event_type=$3`,
+    [empresaId, clienteId, EVENTO_LIMITE_FIADO]
+  );
+  return rows[0].n;
 }
 
 async function updateClientWalletState(tx, empresaId, clienteId, patch) {
@@ -196,6 +213,34 @@ async function getOrder(tx, empresaId, orderId, unidadeId = null) {
   return row;
 }
 
+// Carteira no estorno (D-146). Leituras pela empresa inteira: o fiado é um saldo só entre as unidades e a
+// comanda pode ter sido fechada em outra unidade. Cada lançamento novo usa a unidade da linha de origem.
+const LINHA_CARTEIRA = 'id, unidade_id, cliente_id, order_id, reference_ledger_id, tx_type, bucket_type, amount_cents::text as amount_cents, expires_at, idempotency_key, lot_sequence::text as lot_sequence';
+async function linhasDaCarteira(tx, empresaId, filtro, onde, valores) {
+  if (tx.state) return (tx.state.client_wallet_ledger || []).filter(l => l.empresa_id === empresaId && filtro(l)).map(l => ({ ...l }));
+  const { rows } = await tx.client.query(`select ${LINHA_CARTEIRA} from public.client_wallet_ledger where empresa_id=$1 and ${onde} order by lot_sequence`, [empresaId, ...valores]);
+  return rows;
+}
+const listWalletEntriesByOrder = (tx, empresaId, orderId) => linhasDaCarteira(tx, empresaId, l => l.order_id === orderId, 'order_id=$2', [orderId]);
+const listWalletEntriesByLots = (tx, empresaId, lotes) => linhasDaCarteira(tx, empresaId, l => lotes.includes(l.reference_ledger_id), 'reference_ledger_id = any($2::uuid[])', [lotes]);
+const listWalletReturnsByClient = (tx, empresaId, clienteId) => linhasDaCarteira(tx, empresaId,
+  l => l.cliente_id === clienteId && l.tx_type === 'estorno_resgate', "cliente_id=$2 and tx_type='estorno_resgate'", [clienteId]);
+const listDebtEntriesByClient = (tx, empresaId, clienteId) => linhasDaCarteira(tx, empresaId,
+  l => l.cliente_id === clienteId && (l.bucket_type === 'debt_ledger' || l.tx_type === 'estorno_fiado_pago'),
+  "cliente_id=$2 and (bucket_type='debt_ledger' or tx_type='estorno_fiado_pago')", [clienteId]);
+
+// A mesma trava da RPC comanda_estornar (009): a conta das partes e o estorno enxergam o mesmo saldo.
+async function lockEstorno(tx, empresaId, comandoId) {
+  if (tx.state) return;
+  await tx.client.query("select pg_advisory_xact_lock(hashtextextended('estorno:' || $1::text || ':' || $2::text, 0))", [empresaId, comandoId]);
+}
+
+async function comandaTemEstorno(tx, empresaId, comandoId) {
+  if (tx.state) return (tx.state.comanda_estorno_itens || []).some(e => e.empresa_id === empresaId && e.comando_id === comandoId);
+  const { rows } = await tx.client.query('select 1 from public.comanda_estornos where empresa_id=$1 and comando_id=$2 limit 1', [empresaId, comandoId]);
+  return rows.length > 0;
+}
+
 async function listOrderItems(tx, empresaId, orderId) {
   if (!orderId) return [];
   if (tx.state) {
@@ -245,6 +290,46 @@ async function listEstornoLinhas(tx, empresaId, estornoId) {
   const gorjetas = (await tx.client.query(`select id, comando_gorjeta_id, profissional_id, valor_liquido_centavos
     from public.comanda_estorno_gorjetas where empresa_id=$1 and estorno_id=$2 order by id`, [empresaId, estornoId])).rows;
   return { itens, gorjetas };
+}
+
+// Extrato do colaborador: de onde veio cada lançamento (serviço, comanda e código do motivo do estorno).
+// Só leitura, uma consulta por extrato; o texto livre do motivo fica de fora. Origem que não é comanda
+// (vale, pagamento, saldo inicial...) não entra: quem descreve é o source_type.
+const ORIGENS_COMANDA = ['comando_item', 'order_tip', 'comanda_estorno_item', 'comanda_estorno_gorjeta'];
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+async function listOrigemLancamentos(tx, empresaId, lancamentos) {
+  const alvo = lancamentos.filter(l => ORIGENS_COMANDA.includes(l.source_type) && UUID.test(String(l.source_id)));
+  if (!alvo.length) return new Map();
+  let linhas;
+  if (tx.state) {
+    const achar = (tabela, id) => (id && (tx.state[tabela] || []).find(r => r.empresa_id === empresaId && r.id === id)) || {};
+    linhas = alvo.map(l => {
+      const de = tipo => (l.source_type === tipo ? l.source_id : null);
+      const ei = achar('comanda_estorno_itens', de('comanda_estorno_item'));
+      const eg = achar('comanda_estorno_gorjetas', de('comanda_estorno_gorjeta'));
+      const ci = achar('comando_itens', de('comando_item') || ei.comando_item_id);
+      const c = achar('comandos', ci.comando_id || eg.comando_id || achar('order_tips', de('order_tip')).order_id);
+      return { id: l.id, descricao: ci.descricao, comanda_id: c.id, comanda_data: c.data, comanda_hora: c.hora,
+        motivo_codigo: achar('comanda_estornos', ei.estorno_id || eg.estorno_id).motivo_codigo };
+    });
+  } else {
+    linhas = (await tx.client.query(`
+      select l.id, ci.descricao, c.id as comanda_id, to_char(c.data, 'YYYY-MM-DD') as comanda_data,
+        to_char(c.hora, 'HH24:MI') as comanda_hora, e.motivo_codigo
+      from unnest($2::text[], $3::text[], $4::uuid[]) as l(id, tipo, origem)
+      left join public.comanda_estorno_itens ei on l.tipo = 'comanda_estorno_item' and ei.id = l.origem and ei.empresa_id = $1
+      left join public.comanda_estorno_gorjetas eg on l.tipo = 'comanda_estorno_gorjeta' and eg.id = l.origem and eg.empresa_id = $1
+      left join public.order_tips t on l.tipo = 'order_tip' and t.id = l.origem and t.empresa_id = $1
+      left join public.comando_itens ci on ci.id = coalesce(ei.comando_item_id, case when l.tipo = 'comando_item' then l.origem end)
+        and ci.empresa_id = $1
+      left join public.comandos c on c.id = coalesce(ci.comando_id, eg.comando_id, t.order_id) and c.empresa_id = $1
+      left join public.comanda_estornos e on e.id = coalesce(ei.estorno_id, eg.estorno_id) and e.empresa_id = $1`,
+    [empresaId, alvo.map(l => String(l.id)), alvo.map(l => l.source_type), alvo.map(l => l.source_id)])).rows;
+  }
+  return new Map(linhas.map(r => [String(r.id), {
+    descricao: r.descricao || null, comanda_id: r.comanda_id || null, comanda_data: r.comanda_data || null,
+    comanda_hora: r.comanda_hora ? String(r.comanda_hora).slice(0, 5) : null, motivo_codigo: r.motivo_codigo || null
+  }]));
 }
 
 // Hotfix H: gorjetas que a RPC checkout_close gravou em comando_gorjetas (fonte legada,
@@ -460,16 +545,19 @@ async function insertCashReceipt(tx, scope, receipt) {
 }
 
 // Leitura pura para o caixa: por empresa, dias [inicio, fim] e, se houver, a unidade em uso.
+// Chave que lancarCarteiraNoFechamento dá ao troco guardado na comanda.
+const RECIBO_DO_TROCO = 'carteira-receb/comanda-troco:';
 async function listCashReceiptsReadOnly(tx, { empresa_id, unidade_id = null }, { inicio, fim }) {
   if (tx.state) {
     return (tx.state.caixa_recebimentos_carteira || [])
       .filter(r => r.empresa_id === empresa_id && (!unidade_id || r.unidade_id === unidade_id) && String(r.data) >= inicio && String(r.data) <= fim)
-      .map(r => ({ ...r, data: String(r.data).slice(0, 10) }))
+      .map(r => ({ ...r, data: String(r.data).slice(0, 10), troco: String(r.idempotency_key).startsWith(RECIBO_DO_TROCO) }))
       .sort((a, b) => a.data.localeCompare(b.data) || Date.parse(a.created_at) - Date.parse(b.created_at) || a.id.localeCompare(b.id));
   }
   const { rows } = await tx.client.query(
     `select id, unidade_id, cliente_id, to_char(data, 'YYYY-MM-DD') as data, operation_type, forma_code,
-            amount_cents::text as amount_cents, debt_settled_cents::text as debt_settled_cents, credit_added_cents::text as credit_added_cents
+            amount_cents::text as amount_cents, debt_settled_cents::text as debt_settled_cents, credit_added_cents::text as credit_added_cents,
+            starts_with(idempotency_key, '${RECIBO_DO_TROCO}') as troco
        from public.caixa_recebimentos_carteira
       where empresa_id = $1 and ($2::uuid is null or unidade_id = $2) and data between $3 and $4
       order by data, created_at, id`,
@@ -991,6 +1079,7 @@ async function listUnitPayoutsForKey(tx, scope, key) {
 
 module.exports = {
   listEstornoLinhas,
+  listOrigemLancamentos,
   listUnidadesOrigemComanda,
   lockScope,
   findActivePricingRules,
@@ -998,11 +1087,17 @@ module.exports = {
   getClientForUpdate,
   getClientReadOnly,
   updateClientWalletState,
+  countCreditLimitChanges, EVENTO_LIMITE_FIADO,
   hasActiveB2cSubscription,
   getOrder,
   listOrderItems,
   listLegacyOrderTips,
   updateOrderOnda05Fields,
+  listWalletEntriesByOrder,
+  listWalletEntriesByLots,
+  listDebtEntriesByClient, listWalletReturnsByClient,
+  lockEstorno,
+  comandaTemEstorno,
   insertOrderTip,
   listOrderTips,
   getOrCreateProfessionalAccountForUpdate,

@@ -27,6 +27,7 @@ const S = require('../src/engines/SlotEngine');
 const E = require('../src/engines/ListaEsperaEngine');
 const { app } = require('../src/app');
 const { SupabaseRepository } = require('../src/repositories/SupabaseRepository');
+const updateScopedDoBanco = SupabaseRepository.prototype.updateScoped; // antes de o espelho em memória trocar
 
 const AGORA = new Date('2026-11-10T12:00:00Z');
 const DIA = '2026-11-11';
@@ -348,6 +349,102 @@ test('C19 opção C: OUTRO cliente nunca baixa, nem com a decisão', async () =>
   assert.strictEqual(r.status, 422, r.raw.slice(0, 200)); assert.strictEqual(code(r), 'WAITLIST_MISMATCH');
   assert.strictEqual(db.lista_espera.find(x => x.id === W(3)).status, antes, 'pedido intacto');
   assert.ok(!db.agendamentos.some(a => a.cliente_id === CLI[0] && a.data === DIA && String(a.horario).startsWith('10:30') && a.status === 'agendado'), 'nada gravado');
+});
+
+test('C20 serviço que o profissional não faz: agenda, remarcação e série recusam sem gravar; horário antigo ainda muda de dia', async () => {
+  const novo = { clienteId: CLI[4], data: '2026-11-19', horario: '11:00', aceitarAvisos: true };
+  const naoFaz = r => assert.deepStrictEqual([r.status, code(r)], [422, 'SERVICE_NOT_ALLOWED_FOR_PROFESSIONAL'], r.raw.slice(0, 200));
+  const antes = db.agendamentos.length;
+  naoFaz(await request('POST', '/api/agenda', { body: { ...novo, servicoId: MANICURE, profissionalId: ANA } }));
+  naoFaz(await request('POST', '/api/agenda', { body: { ...novo, servicoId: CORTE, profissionalId: CAIO } })); // sem nenhum vínculo
+  const serie = { clienteId: CLI[4], servicoId: MANICURE, profissionalId: ANA, dataInicio: '2026-11-19', horario: '11:00', frequencia: 'semanal', ocorrencias: 2 };
+  naoFaz(await request('POST', '/api/agenda/series/previa', { body: serie }));
+  naoFaz(await request('POST', '/api/agenda/series', { body: serie }));
+  assert.strictEqual(db.agendamentos.length, antes, 'nada gravado');
+
+  const r = await request('POST', '/api/agenda', { body: { ...novo, servicoId: CORTE, profissionalId: ANA } });
+  assert.strictEqual(r.status, 201, r.raw.slice(0, 200));
+  const remarcar = (id, body) => request('PATCH', `/api/agenda/${id}/status`, { body: { novoStatus: 'reagendado', novaData: '2026-11-19', novoHorario: '12:00', aceitarAvisos: true, ...body } });
+  naoFaz(await remarcar(r.data.data.id, { novoServicoId: MANICURE }));
+  naoFaz(await remarcar(r.data.data.id, { novoProfissionalId: CAIO }));
+  assert.strictEqual(db.agendamentos.find(a => a.id === r.data.data.id).status, 'agendado', 'o original não muda');
+
+  // O vínculo saiu do cadastro depois: o cliente ainda pode trocar de dia ou hora.
+  const vinculos = db.profissional_servicos.splice(0);
+  try {
+    db.profissional_servicos.push(...vinculos.filter(v => !(v.profissional_id === ANA && v.servico_id === CORTE)));
+    assert.strictEqual((await remarcar(r.data.data.id, {})).status, 200);
+    // Salão sem nenhum vínculo cadastrado: todos fazem tudo, como no fechamento.
+    db.profissional_servicos.splice(0);
+    const livre = await request('POST', '/api/agenda', { body: { ...novo, horario: '15:00', servicoId: MANICURE, profissionalId: ANA } });
+    assert.strictEqual(livre.status, 201, livre.raw.slice(0, 200));
+  } finally { db.profissional_servicos.splice(0, db.profissional_servicos.length, ...vinculos); }
+});
+
+test('C21 esticar a duração por cima do próximo cliente: 409 claro, nada muda; até o limite, aceita', async () => {
+  const novo = { servicoId: CORTE, profissionalId: ANA, data: '2026-11-20', aceitarAvisos: true };
+  const a = await request('POST', '/api/agenda', { body: { ...novo, clienteId: CLI[0], horario: '10:00' } });
+  const b = await request('POST', '/api/agenda', { body: { ...novo, clienteId: CLI[1], horario: '11:00' } });
+  assert.deepStrictEqual([a.status, b.status], [201, 201]);
+  const id = a.data.data.id;
+  const eventos = db.agendamento_eventos.length;
+  const duracao = duracaoMin => request('PATCH', `/api/agenda/${id}/duracao`, { body: { duracaoMin } });
+  const ocupado = await duracao(75);
+  assert.deepStrictEqual([ocupado.status, code(ocupado)], [409, 'SCHEDULE_CONFLICT'], ocupado.raw.slice(0, 200));
+  assert.match(ocupado.raw, /Horário ocupado/);
+  assert.strictEqual(db.agendamentos.find(x => x.id === id).duracao_min, 30, 'a duração não muda');
+  assert.strictEqual(db.agendamento_eventos.length, eventos, 'sem evento no histórico');
+  assert.strictEqual((await duracao(60)).status, 200, 'encostar no próximo é permitido');
+
+  // No banco quem recusa é o gatilho da agenda (HS409): o repositório traduz só o que é da agenda.
+  const banco = error => { const q = {}; for (const m of ['from', 'update', 'eq', 'select']) q[m] = () => q; q.single = async () => ({ data: null, error }); return { supabase: q, empresaId: A }; };
+  const gravar = (tabela, erro) => updateScopedDoBanco.call(banco(erro), tabela, id, { duracao_min: 75 });
+  const hs409 = { code: 'HS409', message: 'SCHEDULE_CONFLICT: Horário não está mais disponível', details: null };
+  await assert.rejects(gravar('agendamentos', hs409), e => e.code === 'SCHEDULE_CONFLICT' && e.statusCode === 409);
+  await assert.rejects(gravar('clientes', hs409), e => e === hs409);
+  const outro = { code: '57014', message: 'timeout' };
+  await assert.rejects(gravar('agendamentos', outro), e => e === outro);
+});
+
+test('C22 data que não existe (30/02) ou fora do calendário: toda a agenda recusa com aviso, nada é gravado; 29/02 de ano bissexto vale', async () => {
+  const RUIM = '2027-02-30';
+  const novo = { clienteId: CLI[2], servicoId: CORTE, profissionalId: ANA, horario: '14:00', aceitarAvisos: true };
+  const base22 = await request('POST', '/api/agenda', { body: { ...novo, data: '2026-11-23' } });
+  assert.strictEqual(base22.status, 201, base22.raw.slice(0, 200));
+  const antes = [db.agendamentos.length, db.lista_espera.length];
+  const serie = { clienteId: CLI[2], servicoId: CORTE, profissionalId: ANA, dataInicio: RUIM, horario: '14:00', frequencia: 'semanal', ocorrencias: 2 };
+  const casos = [
+    ['POST', '/api/agenda', { ...novo, data: RUIM }],
+    ['PATCH', `/api/agenda/${base22.data.data.id}/status`, { novoStatus: 'reagendado', novaData: RUIM, novoHorario: '15:00', aceitarAvisos: true }],
+    ['POST', '/api/agenda/series/previa', serie],
+    ['POST', '/api/agenda/series', serie],
+    ['POST', '/api/lista-espera', { clienteId: CLI[2], servicoId: CORTE, dataPreferencia: RUIM }],
+    ['POST', '/api/agenda/atendimentos', { data: RUIM, clienteId: CLI[2], etapas: [{ servicoId: CORTE, profissionalId: ANA, horario: '14:00' }] }],
+    ['POST', '/api/agenda/combinacoes', { data: RUIM, itens: [{ servicoId: CORTE }] }],
+    ['GET', `/api/agenda?data=${RUIM}`],
+    ['GET', `/api/agenda/lembretes?data=${RUIM}`],
+    ['GET', `/api/agenda/slots?data=${RUIM}&profissionalId=${ANA}&servicoId=${CORTE}`],
+    ['GET', `/api/lista-espera/compativeis?data=${RUIM}&horario=14:00&profissionalId=${ANA}`]
+  ];
+  const errados = [];
+  for (const [m, rota, body] of casos) {
+    const r = await request(m, rota, body ? { body } : {});
+    if (r.status !== 422) errados.push(`${m} ${rota.split('?')[0]} → ${r.status}`);
+  }
+  // Fora do calendário da agenda (1900 a 2199): o ano 0000 não existe no banco, e a série a partir de 9999 passa de 4 dígitos.
+  for (const fora of ['0000-01-01', '1899-12-31', '2200-01-01', '9999-12-31']) {
+    for (const [m, rota, body] of casos) {
+      const troca = x => JSON.parse(JSON.stringify(x).replaceAll(RUIM, fora));
+      const r = await request(m, troca(rota), body ? { body: troca(body) } : {});
+      if (r.status !== 422) errados.push(`${fora} ${m} ${rota.split('?')[0]} → ${r.status}`);
+    }
+  }
+  assert.deepStrictEqual(errados, []);
+  for (const de of [RUIM, '0000-01-01', '9999-12-31']) assert.strictEqual((await request('GET', `/api/agenda/semana?de=${de}`)).status, 400, `semana ${de}`);
+  assert.match((await request('POST', '/api/agenda', { body: { ...novo, data: RUIM } })).raw, /INVALID_DATE.*Essa data não existe/);
+  assert.deepStrictEqual([db.agendamentos.length, db.lista_espera.length], antes, 'nada gravado');
+  assert.strictEqual(db.agendamentos.find(a => a.id === base22.data.data.id).status, 'agendado', 'o original não muda');
+  assert.strictEqual((await request('GET', '/api/agenda?data=2028-02-29')).status, 200);
 });
 
 (async () => {

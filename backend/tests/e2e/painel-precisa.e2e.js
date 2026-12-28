@@ -26,7 +26,7 @@ const semear = async (tabela, linhas) => {
   confere('preparo: ' + tabela, (await r.json()).ok === true);
 };
 
-async function entrar(b, email) {
+async function entrar(b, email, preparo = async () => {}) {
   const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
   const p = await ctx.newPage();
   p.errs = [];
@@ -40,6 +40,7 @@ async function entrar(b, email) {
     if (rota === '/api/insights/oportunidades') p.oportunidades.push(r.status());
     if (rota === '/api/painel/resumo') { try { const c = await r.json(); p.oportunidades.push(c.data.oportunidades.ok ? r.status() : 'parte com erro'); } catch { p.oportunidades.push(r.status()); } }
   });
+  await preparo(p);
   await p.goto(BASE); await p.waitForSelector('#loginScreen:not(.hidden)');
   await p.fill('#loginEmail', email); await p.fill('#loginSenha', 'dev12345'); await p.click('#btnLogin');
   await p.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 }); await p.waitForTimeout(500);
@@ -52,6 +53,17 @@ async function abrirPrecisa(p) {
   await abrirFolha(p, 'precisa');
   await p.waitForFunction(() => !document.getElementById('precisaOportCarregando'), null, { timeout: 10000 });
 }
+// HOPE-QA-PRECISA-01: segura uma rota até `soltar()`; a ordem das respostas vem do teste, não do relógio.
+async function segurar(p, rota, responder = r => r.continue()) {
+  let soltar; const liberada = new Promise(ok => { soltar = ok; });
+  await p.route(u => u.pathname === rota, async r => { await liberada; await responder(r); });
+  return soltar;
+}
+const estadoPrecisa = p => p.evaluate(() => ({
+  valor: document.getElementById('bentoPrecisaValor').textContent.trim(), linha: document.getElementById('bentoPrecisaLinha').textContent.trim(),
+  ids: [...document.querySelectorAll('#precisaLista .precisa-item')].map(n => n.dataset.pendencia),
+  carregando: !!document.getElementById('precisaCarregando'), vazio: !!document.getElementById('precisaVazio')
+}));
 const textoOport = p => p.innerText('#precisaOportunidades').then(t => t.replace(/\s+/g, ' '));
 const linhaCom = (p, texto) => p.locator('#precisaOportunidades .oport-linha').filter({ hasText: texto });
 const temPreco = p => p.locator('#precisaOportunidades').evaluate(n => /R\$\s*\d/.test(n.innerText) || !!n.querySelector('.oport-preco, .oport-soma'));
@@ -138,7 +150,80 @@ const temasRepetidos = itens => { const vistos = new Set(); const rep = new Set(
   await semear('comandos', comandas);
   await semear('comando_itens', itensComanda);
   const agenda = (cli, horario) => ({ id: randomUUID(), empresa_id: empresa, profissional_id: ana.id, servico_id: barba.id, cliente_id: cli.id, data: hojeSP, horario, duracao_min: 30, status: 'agendado', valor_centavos: 4000 });
-  await semear('agendamentos', [agenda(rita, '14:00:00'), agenda(dani, '15:00:00')]);
+  await semear('agendamentos', [agenda(rita, '14:00:00'), agenda(dani, '23:59:00')]);
+
+  // ---- 2b. Respostas fora de ordem: o cartão só conclui quando toda fonte que o papel vê respondeu ou falhou ----
+  const FONTES = { cockpit: ['/api/cockpit', 'avulsos_frequentes'], caixa: ['/api/caixa/fechamento', 'caixa'], retenção: ['/api/painel/resumo', 'chamar'] };
+  const falhar = rota => rota.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ ok: false, error: { code: 'TESTE', message: 'Falha simulada.' } }) });
+  for (const [email, atrasada, outra, falha] of [
+    ['admin@dev.local', 'cockpit', 'caixa', false], ['admin@dev.local', 'caixa', 'avulsos_frequentes', false],
+    ['admin@dev.local', 'cockpit', 'caixa', true], ['admin@dev.local', 'caixa', 'avulsos_frequentes', true],
+    ['admin@dev.local', 'retenção', 'avulsos_frequentes', true], ['recepcao@dev.local', 'caixa', 'confirmar', false]
+  ]) {
+    const [rota, item] = FONTES[atrasada];
+    const caso = `${email.split('@')[0]}, ${atrasada} ${falha ? 'falha' : 'chega'} por último`;
+    let soltar;
+    const o = await entrar(b, email, async p => { soltar = await segurar(p, rota, falha ? falhar : undefined); });
+    // Agenda vazia na tela: é o caso em que o cartão dizia "Tudo em dia" sem ter ouvido as fontes.
+    const semAgenda = email.startsWith('recepcao');
+    if (semAgenda) await o.evaluate(async () => { const { state, stateBus } = await import('/js/state.js'); state.weekAgenda = {}; stateBus.dispatchEvent(new CustomEvent('agenda:updated')); });
+    await o.click('#navDashboard');
+    // Todo o resto já chegou: a outra fonte está na lista (ou, na recepção, as oportunidades carregaram).
+    if (semAgenda) await o.waitForFunction(() => !document.getElementById('precisaOportCarregando'), null, { timeout: 10000 });
+    else await o.waitForFunction(id => document.querySelector(`#precisaLista [data-pendencia="${id}"]`), outra, { timeout: 10000 });
+    const antes = await estadoPrecisa(o);
+    confere(`${caso}: antes da resposta o cartão diz "Carregando…", sem total nem "nenhum urgente"`, antes.valor === '…' && antes.linha === 'Carregando…', JSON.stringify(antes));
+    confere(`${caso}: a lista mostra o que já chegou, avisa que falta e não diz que está vazia`, antes.carregando && !antes.vazio && !antes.ids.includes(item) && (semAgenda || antes.ids.includes(outra)));
+    soltar();
+    await o.waitForFunction(() => document.getElementById('bentoPrecisaValor').textContent.trim() !== '…', null, { timeout: 10000 });
+    const depois = await estadoPrecisa(o);
+    confere(`${caso}: depois, total = lista, sem "Carregando…"`, !depois.carregando && depois.valor === String(depois.ids.length), JSON.stringify(depois));
+    confere(`${caso}: ${falha ? 'a falha não prende o cartão nem inventa o item' : 'o item atrasado entrou'}`, depois.ids.includes(item) === !falha);
+    await o.context().close();
+  }
+
+  // ---- 2c. Fonte que falhou não é zero: só diz "Tudo em dia" com todas as fontes válidas ----
+  const semComandas = async rota => { const r = await rota.fetch(); const j = await r.json(); (j.data || j).quantidadeComandas = 0; await rota.fulfill({ response: r, json: j }); };
+  const vazia = rota => rota.fetch().then(async r => { const j = await r.json(); const dias = j.data || j; for (const d of Object.keys(dias)) if (Array.isArray(dias[d])) dias[d] = []; await rota.fulfill({ response: r, json: j }); });
+  const CAIXA = '/api/caixa/fechamento'; const AGENDA = '/api/agenda/semana'; const RESUMO = '/api/painel/resumo';
+  const concluir = async o => { await o.waitForFunction(() => document.getElementById('bentoPrecisaValor').textContent.trim() !== '…', null, { timeout: 10000 });
+    return { ...(await estadoPrecisa(o)), aviso: (await o.locator('#precisaLista .precisa-aviso').allTextContents()).join(' ') }; };
+  const conclui = e => /Tudo em dia|nenhum urgente|Nada pendente/.test(e.valor + ' ' + e.linha) || e.vazio;
+  const abrirCom = async (email, rotas) => {
+    const o = await entrar(b, email, async p => { for (const [rota, responder] of Object.entries(rotas)) await p.route(u => u.pathname === rota, responder); });
+    await o.click('#navDashboard');
+    return o;
+  };
+  const emDia = await abrirCom('recepcao@dev.local', { [CAIXA]: semComandas, [AGENDA]: vazia });
+  const ok = await concluir(emDia);
+  confere('todas as fontes válidas e sem item: "Tudo em dia", sem aviso', ok.valor === 'Tudo em dia' && ok.vazio && !ok.aviso, JSON.stringify(ok));
+  await emDia.context().close();
+  for (const [fonte, rotas, falta] of [
+    ['caixa', { [CAIXA]: falhar, [AGENDA]: vazia }, /caixa de hoje/],
+    ['agenda', { [CAIXA]: semComandas, [AGENDA]: falhar }, /agenda de hoje/],
+    ['retenção e oportunidades', { [CAIXA]: semComandas, [AGENDA]: vazia, [RESUMO]: falhar, '/api/insights/retention': falhar, '/api/insights/oportunidades': falhar }, /clientes a chamar.*oportunidades/]
+  ]) {
+    const o = await abrirCom('recepcao@dev.local', rotas);
+    const e = await concluir(o);
+    confere(`${fonte} com erro 500 e lista vazia: "Parcial", dizendo o que falta`, e.valor === 'Parcial' && falta.test(e.linha) && falta.test(e.aviso) && !e.ids.length, JSON.stringify(e));
+    confere(`${fonte} com erro 500 e lista vazia: não conclui que está tudo em dia`, !conclui(e));
+    confere(`${fonte} com erro 500: o papel não ouve falar de fonte que não pode ver`, !/gestão/.test(e.linha + e.aviso));
+    await o.context().close();
+  }
+  const comItens = await abrirCom('admin@dev.local', { '/api/cockpit': falhar });
+  const p1 = await concluir(comItens);
+  confere('Cockpit com erro 500 e itens conhecidos: mantém os itens e avisa que é parcial', p1.ids.includes('caixa') && p1.ids.includes('confirmar') && p1.valor === String(p1.ids.length) && /alertas de gestão/.test(p1.linha) && /alertas de gestão/.test(p1.aviso), JSON.stringify(p1));
+  confere('Cockpit com erro 500 e itens conhecidos: não diz "nenhum urgente"', !conclui(p1));
+  await comItens.context().close();
+  // O caixa de hoje só vale com resposta de hoje: escolher outro período antes dela não o confirma.
+  let soltarHoje;
+  const outro = await entrar(b, 'admin@dev.local', async p => { soltarHoje = await segurar(p, CAIXA); });
+  await outro.click('#navDashboard'); await abrirFolha(outro, 'caixa');
+  const periodo = outro.waitForResponse(r => new URL(r.url()).pathname === '/api/caixa/periodo');
+  await outro.click('#caixaPeriodo [data-atalho="last_month"]'); await periodo;
+  const p2 = await concluir(outro);
+  confere('caixa consultado em outro período: o de hoje aparece como faltando, com os itens conhecidos', /caixa de hoje/.test(p2.linha) && /caixa de hoje/.test(p2.aviso) && p2.ids.includes('confirmar') && !conclui(p2), JSON.stringify(p2));
+  soltarHoje(); await outro.context().close();
 
   // ---- 3. Gestor com oportunidades ----
   const g = await entrar(b, 'admin@dev.local');

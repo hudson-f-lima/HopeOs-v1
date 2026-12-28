@@ -50,9 +50,10 @@ const CASOS = [
   { nome: 'consultas-brasil-onboarding', env: { DEV_EMPRESA_VAZIA: '1' } },
   { nome: 'consultas-brasil-escala' },
   { nome: 'onda-b' },
+  { nome: 'agenda-novo' },
   { nome: 'slots', env: { E2E_DATE: amanha } },
   { nome: 'lembretes' },
-  { nome: 'presenca' },
+  { nome: 'presenca', env: { DEV_CLOCK_ISO: '2026-12-01T02:59:59Z' } },
   { nome: 'caixa' },
   { nome: 'cliente-familia-sinal', env: { DEV_PUBLIC_SLUG: 'salao-dev', AUTH_OTP_ENABLED: 'true', AUTH_MAGIC_LINK_ENABLED: 'true', SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_e2e' } },
   { nome: 'agenda-conta-saas' },
@@ -67,15 +68,21 @@ const CASOS = [
   { nome: 'finops', env: { EQUIPE_PAGAMENTOS_LIBERADOS: 'true' } },
   { nome: 'metas' },
   { nome: 'comanda' },
+  { nome: 'comanda-tela' },
+  { nome: 'comanda-guardas' },
+  { nome: 'comanda-origem' },
   { nome: 'comandas-navegacao' }, // 046: fechamento unitário e agrupado na unidade da sessão.
+  { nome: 'comandas-checkout-lista' },
   { nome: 'comandas-periodo' },
+  { nome: 'retorno-cliente' },
   { nome: 'estorno-periodo' },
-  { nome: 'caixa-periodo' },
+  { nome: 'caixa-periodo', env: { DEV_CLOCK_ISO: '2026-12-01T02:59:59Z' } },
   { nome: 'caixa-cego' },
   { nome: 'periodo-escala' },
   { nome: 'periodo-mes' },
   { nome: 'gestao-navegacao' },
   { nome: 'gestao-aparencia' },
+  { nome: 'busca' },
   { nome: 'checkout-retomada' },
   { nome: 'agora' },
   { nome: 'dashboard' },
@@ -87,10 +94,11 @@ const CASOS = [
   { nome: 'painel-saude' },
   { nome: 'painel-preferencias' },
   { nome: 'painel-precisa' },
+  { nome: 'painel-precisa-dia' },
   { nome: 'painel-ritmo' },
   { nome: 'painel-periodo' },
   { nome: 'painel-sob-demanda' },
-  { nome: 'painel-resumo' },
+  { nome: 'painel-resumo', env: { DEV_CLOCK_ISO: '2026-11-29T15:00:00Z' } },
   { nome: 'desempenho-salao' },
   { nome: 'ocupacao-realizada' },
   { nome: 'split' },
@@ -186,7 +194,7 @@ async function main() {
   const NODE_PATH = process.env.NODE_PATH || execSync('npm root -g').toString().trim();
   // Os E2E têm 5599/3399 fixos: com outro servidor nessas portas o resultado seria de outro processo.
   for (const porta of [5599, 3399]) if (!(await portaLivre(porta))) throw new Error(`porta ${porta} já está em uso; pare o servidor antigo antes`);
-  execFileSync(process.execPath, ['scripts/build-apps.mjs', casos.some(caso => caso.nome === 'monorepo') ? 'all' : 'legacy'], { cwd: ROOT, stdio: 'inherit' });
+  execFileSync(process.execPath, ['scripts/build-apps.mjs', casos.some(caso => caso.nome === 'monorepo') ? 'all' : 'legacy', '--publish'], { cwd: ROOT, stdio: 'inherit' });
   const estatico = rodar('python3', ['-I', 'backend/tests/e2e/static-server.py', '--root', path.join(ROOT, 'dist/legacy'), '--render', path.join(ROOT, 'render.yaml'), '--port', '5599', '--connect-extra', 'http://127.0.0.1:3399'], {}, '[static]');
   const resultados = [];
   try {

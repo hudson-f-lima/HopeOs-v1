@@ -2671,9 +2671,22 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 
 - **Escolhas confirmadas pelo Owner (2026-12-20)** — fiado já pago com vínculo comprovado vira crédito livre do cliente (item 3); cashback consumido, valor inconclusivo e ciclo absorvido sem evidência seguem para a fila de conciliação, sem débito automático e sem geração de fiado. Estornos anteriores à implementação não são reprocessados automaticamente; levantamento e eventual compensação exigem inventário somente leitura e autorização própria.
 
+## D-143 — 047: fim da leitura direta das tabelas da 040 e índices de agenda e caixa
+
+- **Status** — PR rascunho autorizado pelo Platform Owner em 2026-12-23 ("abra a 047 em PR rascunho"). **Merge e SQL remoto não autorizados** naquela data.
+- **Atualização de 2026-12-26** — Mesclada no PR #232 (`1f766e7`) com liberação do Platform Owner e aplicada em produção, depois da prova da 046 com comanda sintética e da pré-checagem somente leitura registradas no PR. `047` conferida em `list_migrations` em 2026-12-27.
+- **Decisão** — Revogar `SELECT` de `authenticated` em `no_show_governance_policies`, `appointment_deposits_ledger`, `client_b2c_subscriptions` e `no_show_attendance_events`. A API passa a ser a única via de leitura, com o RBAC do backend. Policies e grants de `service_role` permanecem.
+- **Índices** — Criar `agendamento_eventos (empresa_id, tipo, created_at desc)` e `caixa_movimentos (empresa_id, data)`, sem `CONCURRENTLY`, na mesma transação e com `lock_timeout` de 5 s.
+- **Motivo** — O grant da 040 permite que qualquer vínculo ativo na filial, inclusive `profissional`, leia assinaturas e sinais de clientes sem verificação da ação.
+- **Produção** — Pela D-010, o merge na `main` aplica a 047. Exige liberação própria, prova da 046 com comanda real e pré-checagem somente leitura. Red Team local sem P0/P1 em 2026-12-23.
+- **Rollback** — `047_down.sql` remove os índices e restaura o grant da 040, reabrindo a leitura direta. Exige autorização.
+- **Fonte técnica** — `docs/planning/LEITURA_DIRETA_E_INDICES_047_DRAFT.md`, com os hashes dos blocos. Divergência exige nova revisão.
+- **Imutabilidade** — Migrations e rollbacks 001–046 permanecem inalterados.
+- **Relação com a D-144** — Exceção à regra de não criar migration por enquanto, restrita à preparação deste PR.
+
 ## D-144 — Asaas como fornecedor de cobrança, limite de uso desligado e SQL reunido em campanha futura
 
-**Decidido pelo Platform Owner em 2026-12-23.** Sem migration, ativação ou contratação. A D-143 segue reservada para a proposta da 047.
+**Decidido pelo Platform Owner em 2026-12-23.** Sem migration, ativação ou contratação. A 047 (D-143) é a única exceção, em PR rascunho naquela data e aplicada em 26/12.
 
 - **Cobrança** — Asaas é o fornecedor. Encerra a comparação aberta com GalaxPay e outros; confirma a direção de 2026-11-30 (D-113). O banco só aceita `stripe_b2b`, `stripe_connect` e `pix_psp` como provedor, então a ativação depende de migration. Não registrar cobrança do Asaas sob um provedor Stripe para contornar a restrição. Webhook, billing e outbox seguem bloqueados até sandbox, migration e Red Team próprios; a cobrança dos salões mantém os pré-requisitos de `INTEGRACOES_FUTURAS.md` §8.
 - **Limite de uso** — `API_RATE_LIMIT_MAX=0` em produção até haver medição do pico por usuário.
@@ -2686,3 +2699,90 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 - **Não autorizado** — merge, número de migration, lock, SQL remoto, aplicação em produção e liberação do #235. A promoção exige nova decisão.
 - **Fonte técnica** — `docs/planning/CAIXA_GUARDA_FECHAMENTO_DRAFT.md`.
 - **Inalterado** — D-013, D-099, limite de uso da D-144 e migrations 001–046.
+
+## D-146 — Crédito, fiado e troco dentro do fechamento da comanda; vendido separado de recebido
+
+**Desenho aprovado pelo Platform Owner em 2026-12-27 ("Todos, e instale"; "Tudo aprovado").** Sem migration. Merge, concessão da permissão à equipe e qualquer mudança no banco têm autorização própria. A numeração pula a D-145, usada pelo rascunho do PR #236.
+
+- **Um pedido só** — `POST /checkout/close` aceita `carteira { resgateCentavos, fiadoCentavos, trocoCentavos, trocoFormaCode }`. `payments` leva só dinheiro que entrou; a soma com crédito e fiado fecha o total. Saldo e limite são conferidos sob trava e os lançamentos saem na mesma transação da comanda: recusou, nada é gravado. `/contas/checkout/ecossistema` fica com cashback e comissões.
+- **Vendido × recebido** — as formas internas `carteira_credito` e `carteira_fiado` são reservadas ao servidor e não aparecem no cadastro nem somam em caixa, período, resumo, fluxo e cockpit. Troco guardado e quitação entram no dia em que o dinheiro entra (`caixa_recebimentos_carteira`).
+- **Permissão** — `comanda:carteira` ("Lançar fiado, crédito e troco"), sensível, começa só com a gestão e pode ser concedida pelo proprietário a qualquer papel. Isso substitui, só para esta ação, a regra de 2026-11-15 de que o profissional não recebe permissão ligada a dinheiro. Comanda de colega continua exigindo `comanda:fechar` por inteiro, e o limite de fiado de cada cliente continua valendo. Crédito avulso, quitação e ajuste mantêm as regras da D-131.
+- **Estorno (D-142)** — reparte dinheiro, crédito e fiado pela fração acumulada; o último absorve o resíduo; repetir tem um efeito. Fiado em aberto é cancelado; fiado comprovadamente pago volta como crédito. Crédito devolvido volta com o tipo e a validade do lote de onde saiu; se venceu, volta como crédito livre.
+- **Limites frente à D-142, item 5** — o schema não tem fila de conciliação com estado e responsável. Cashback já gasto fica (até a D-148, que passa a descontar do crédito restante) no evento `carteira.estorno_comanda_lancado`, na mesma transação, e no aviso da tela. Fiado cuja quitação não dá para individualizar é recusado com 409, sem efeito. A fila continua em `planning/MIGRACOES_PENDENTES.md`.
+- **Limite conhecido** — cashback gasto numa comanda e devolvido pelo estorno dela volta num lançamento novo. Se a venda que o gerou também for estornada depois, ele aparece como já usado, sem cancelamento automático. Resolvido na D-148.
+- **Comandas anteriores** — não são reprocessadas. Comanda com carteira lançada à parte não estorna por aqui (`ESTORNO_CARTEIRA_SEPARADA`).
+- **App em cache** — a versão anterior recebe 409 `APP_DESATUALIZADO` antes de gravar, quando a comanda tem cliente.
+- **Gorjeta** — a do profissional é a que entrou no pagamento, repartida no fechamento. Não pode ficar fiada (`GORJETA_FIADA`). A caixa "Gorjeta separada por profissional" saiu da tela; a divisão por pessoa é decisão à parte.
+- **Fora** — teto para o troco guardado e desligar a carteira por empresa ficam para depois.
+
+## D-147 — Fiado com vários lançamentos e teto do troco guardado
+
+**Regras aprovadas pelo Platform Owner em 2026-12-27 ("Seguir as 3 no #295").** Sem migration. O merge tem autorização própria. Os dois primeiros itens fecham limites registrados na D-146.
+
+- **Estorno com vários fiados** — a quitação abate a dívida do cliente como um saldo só e não diz qual comanda pagou. O estorno abate primeiro o que ainda está em aberto e só o que passar disso volta como crédito livre. Na empresa, crédito menos dívida dá o mesmo resultado em qualquer divisão, então nenhum valor é presumido. Com mais de uma unidade, o crédito nasce na unidade da comanda estornada. Substitui, só para o fiado, a parte final do item 3 da D-142 (encaminhar para conciliação quando o recebimento não puder ser individualizado). Dívida que não bate com os lançamentos continua recusada com 409 `ESTORNO_FIADO_INDETERMINADO`.
+- **Teto do troco** — até R$ 200,00 por comanda (`TROCO_MAX_CENTAVOS` em `flow/CarteiraNoFechamento.js`), igual para todos. Acima disso, 422 `TROCO_ACIMA_DO_TETO` na prévia e no fechamento, sem nada gravado. Valor maior entra pelo Crédito avulso da ficha (recepção e gestão, com motivo). Teto por empresa depende de coluna nova e fica para depois.
+- **Quem recebe o fiado** — nada muda: só recepção e gestão (D-131). `comanda:carteira` deixa o profissional lançar fiado, não receber o pagamento dele.
+- **Fora** — cashback já gasto segue a D-142 (informado, sem débito automático) até decisão do Owner.
+
+## D-148 — Cashback já gasto sai do crédito restante no estorno
+
+**Escolha do Platform Owner em 2026-12-27 ("Preparar o desconto").** Sem migration. O merge tem autorização própria. Muda a linha "Cashback gerado na venda e já gasto" da D-142 e a parte correspondente dos itens 2 e 5.
+
+- **Regra** — no estorno, a parte já gasta do cashback que a comanda gerou é descontada do crédito que o cliente ainda tiver na unidade, no mesmo ato e por lançamento novo (`estorno_cashback_gasto`). Sai primeiro o crédito que vence, depois o crédito livre, que pode ser troco guardado ou crédito avulso pago pelo cliente. Entra na conta o crédito devolvido pelo próprio estorno.
+- **Limite** — nunca passa do crédito existente, nunca gera fiado e não mexe no caixa. O que faltar fica no aviso da tela e no evento `carteira.estorno_comanda_lancado`; não é cobrado depois, nem quando a comanda que gastou o cashback é estornada em seguida e o devolve.
+- **Uma vez só** — estorno repetido ou em partes não conta de novo o mesmo gasto, inclusive com o cashback vencido. Cashback que a gestão já tirou por ajuste, que venceu ou que voltou por outro estorno não conta como gasto. Somando cancelamento, ajuste e desconto, nunca sai do cliente mais do que a comanda gerou.
+- **Estornos anteriores** — não são reprocessados.
+
+## D-149 — Comandas em linha do tempo
+
+**Desenho aprovado pelo Platform Owner em 2026-12-27 ("Adotar", "Aprovado").** Só tela: sem migration e sem rota nova. O merge tem autorização própria. A tela Agenda não muda.
+
+- **Uma lista só** — as duas visões de Comandas (atendimentos da agenda e histórico) viram uma linha do tempo aberta em hoje: faixa de dias com o passado à esquerda e o futuro à direita, e período pelo calendário (D-127). Substitui, em Comandas, a troca de modo, o campo de data e o botão Atualizar da D-082. O período do histórico continua limitado a 92 dias.
+- **Sem cobrança no topo** — atendimento aberto cujo término já passou, de hoje e dos 6 dias antes. Quem está em atendimento hoje não conta. "Cliente faltou" pede confirmação e usa a rota de status da agenda.
+- **Dia futuro** — a lista não oferece Cobrar, porque a venda entra no caixa de hoje. "Cobrar adiantado" fica no detalhe, com esse aviso.
+- **Quem vê o quê** — a tela usa as permissões que já existem. Sem `comanda:historico`, nenhum valor e nenhuma comanda recebida. Estornar abre o mesmo formulário do Painel, para quem já podia.
+- **Busca** — responde última e próxima vez de um cliente com a ficha (`GET /clientes/:id/ficha`). Quem não voltou por serviço depende de consulta nova no servidor e fica fora.
+- **Leitura** — hoje e os 6 dias antes vêm num pedido só de `/agenda/semana`. Em período com mais de 35 dias, o cartão A cobrar e a lista vazia dizem o trecho conferido e não afirmam zero. Com a tela aberta, o que vence sobe pelo relógio do aparelho no fuso do salão, sem consulta; na virada do dia, lê uma vez.
+
+## D-150 — Preço combinado e cortesia por serviço
+
+**Regras ditas pelo Platform Owner em 2026-12-27:** preço zero no serviço entra como cortesia; na cortesia o colaborador "Não recebe" comissão; a comissão segue o preço combinado; muda preço ou dá cortesia "Só quem eu liberar", com registro; pode liberar "Profissional também". Sem migration. O merge e a liberação para cada pessoa têm autorização própria.
+
+- **Pedido** — `itens[].ajustePreco`: `{ tipo: 'combinado', valorCentavos }` ou `{ tipo: 'cortesia' }`; sem ele, vale a tabela. A tela transforma o zero digitado em cortesia escolhida; o servidor recusa combinado com zero. Preço solto no item continua proibido.
+- **Conta** — o servidor resolve o preço de tabela (ou o do profissional), troca pelo ajuste e segue a conta de sempre: comissão, taxa e rateio da gorjeta saem do valor efetivo. Comanda só de cortesia fecha com total zero, sem pagamento fictício.
+- **Permissão** — `comanda:preco`, sensível, só do proprietário por padrão; ele libera por pessoa: gerente, recepção ou profissional. Substitui, só para esta ação, a regra da D-032 de que o profissional não recebe permissão de preço; a tabela de preços continua fora do alcance dele. O profissional liberado muda só as próprias comandas; a do colega continua exigindo `comanda:fechar` por inteiro. O desconto no total pede a mesma permissão.
+- **Registro** — a comanda guarda o preço de tabela, o ajuste e o autor do fechamento no recibo imutável. Preço, cortesia e desconto exigem pessoa identificada; integração não muda preço. Ajuste igual à tabela não conta como mudança, e por isso o histórico sabe qual linha mudou. Corrigir depois é estornar e refazer (D-013).
+- **Estorno** — devolve o que entrou. Cortesia não devolve dinheiro.
+- **Não mistura** — o mesmo item não usa plano e ajuste; item ajustado igual a um uso do plano na mesma comanda é recusado; comanda com sinal pago não aceita ajuste.
+- **Risco aceito** — quem fecha a própria comanda pode receber em dinheiro e lançar cortesia. O recibo guarda quem deu cada cortesia (o nome no histórico entra com a tela), e o proprietário retira a permissão quando quiser.
+- **Fora** — produto (o custo mínimo continua valendo), a tela e motivo escrito.
+
+## D-151 — Limite de fiado definido na ficha do cliente
+
+**Pedido do Platform Owner em 2026-12-27 ("Preparar o limite").** Sem migration: usa `clientes.credit_limit_cents` (041, padrão zero). O merge tem autorização própria. Até aqui nenhuma tela ou rota gravava o limite, e todo fiado era recusado com `CREDIT_LIMIT_EXCEEDED`.
+
+- **Quem** — só a gestão (`comissoes:pagar`, a mesma do ajuste da D-131). Recepção e profissional recebem 403. O cadastro e a edição comum do cliente ignoram o campo.
+- **O que vale** — um limite por cliente, para a empresa inteira. Zero, o padrão, é "sem fiado". O fechamento continua conferindo sob trava (D-146).
+- **Baixar o limite** — não mexe na dívida nem impede de quitar; só impede fiado novo.
+- **Um pedido vale uma vez** — o pedido leva a versão do limite que a tela leu: quantas mudanças ele já teve. Se outra mudança entrou antes, 409 `LIMITE_JA_MUDOU` e a ficha recarrega. A versão só cresce, então um pedido antigo que chega de novo nunca reativa um limite revogado, nem quando o valor volta ao que ele viu. Confirmar o valor que já vale também conta como mudança e derruba pedido anterior ainda a caminho; só a repetição de um pedido já gravado não grava de novo.
+- **Registro** — evento `carteira.limite_fiado_alterado` na mesma transação, com autor, valor anterior e novo. É o mesmo lugar do evento do estorno (D-146). A versão é a contagem desses eventos: eles não podem ser apagados sem outra forma de versão. A trilha própria e a tela de histórico dependem de migration e ficam para depois.
+
+## D-152 — Comanda só fecha horário de hoje ou de dia passado
+
+**Pedido do Platform Owner em 2026-12-28 ("Impossível fechar comanda futura. Apenas do dia ou passada.").** Sem migration. O merge tem autorização própria. Substitui o "Cobrar adiantado" do item Dia futuro da D-149.
+
+- **Regra** — comanda ligada a um horário só é conferida ou fechada se o dia dele, no fuso da empresa, for hoje ou já passou. Hoje mais tarde fecha; amanhã não. Vale para todos os horários da comanda. Recusa: 409 `AGENDAMENTO_FUTURO`, sem gravar nada.
+- **Repetição** — reenviar uma comanda já gravada devolve o mesmo comprovante, mesmo que o horário dela seja futuro. A reconciliação da agenda de comanda já gravada também continua.
+- **Dia da venda** — não muda: comanda de dia passado entra no caixa de hoje (D-012).
+- **Tela** — horário futuro não oferece fechar e diz o motivo. Quem veio antes tem o horário mudado para hoje na agenda, com as regras e o registro de sempre.
+- **Fora** — comanda sem horário vinculado e a trava de caixa aberto.
+
+## D-153 — Fiado só depois do crédito, e o que entrou em toda tela
+
+**Escolha do Platform Owner em 2026-12-28 ("Preparar os 4"), depois do teste dele no celular.** Sem migration. O merge tem autorização própria. Completa a D-146 e a D-151.
+
+- **Crédito antes do fiado** — enquanto o cliente tiver crédito na unidade da comanda, cashback no prazo incluído, a comanda não aceita fiado: 422 `CREDITO_DISPONIVEL`, na prévia e de novo no fechamento, sob a trava do cliente. Crédito vencido ou de outra unidade não conta. A tela não usa o crédito sozinha: oferece, e a pessoa toca. Se o servidor recusa pelo saldo ou pelo limite, a tela relê a conta.
+- **Limite** — vale para o que sobra depois do crédito. Cliente sem limite de fiado pode completar com o crédito que tem.
+- **Rótulo** — o número grande da barra é o que entra agora; se for diferente do total, o rótulo diz "Recebe agora" e o total. Na comanda fechada, o número grande é o total, e a linha de baixo diz quanto entrou.
+- **Taxa** — o recebimento de carteira não grava taxa. O caixa do dia calcula com a taxa atual do cadastro e diz isso; mudar a taxa muda o que aparece em dia passado. É informativa: não entra em Taxas de pagamento, no bruto nem na gaveta. O troco não paga de novo a taxa fixa da comanda; se só o troco passou no cartão (comanda coberta por plano ou crédito), a taxa fixa dele não aparece. O caixa por período ainda não mostra.
+- **Troco guardado** — aparece no recibo, fora do valor da venda, e no estorno, que não o desfaz: ele já é crédito do cliente (D-146).

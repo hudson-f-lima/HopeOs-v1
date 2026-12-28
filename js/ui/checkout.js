@@ -1,6 +1,7 @@
 import { unmaskToCents } from '../components/number-mask.js';
-import { api, getSession, onAuthContextChanged, getInsightsRebooking, getInsightsAttach } from '../api.js';
-import { criarRegistroDeFechamentos, dadosDoFechamento } from '../checkout-pending.js';
+import { api, getSession, onAuthContextChanged, getInsightsAttach } from '../api.js';
+import { criarRegistroDeFechamentos, dadosDoFechamento, transacionar } from '../checkout-pending.js';
+import { criarRegistroDeRascunhos, novoRascunho } from '../checkout-rascunho.js';
 import { sessionIdentity } from '../auth-storage.js';
 import { state, stateBus, sessionPode, podeFecharAtendimento, findAgendaItemById } from '../state.js';
 import {
@@ -14,21 +15,29 @@ import {
 import {
   atualizarCarteiraCliente as _atualizarCarteiraCliente,
   atualizarPreviewDelta as _atualizarPreviewDelta,
-  sincronizarGorjetasProfissionais as _sincronizarGorjetasProfissionais,
-  coletarDadosEcossistema as _coletarDadosEcossistema,
+  carteiraDigitada as _carteiraDigitada,
+  dividirComCarteira as _dividirComCarteira,
+  carteiraDoFechamento as _carteiraDoFechamento,
   exibirResultadoEcossistema as _exibirResultadoEcossistema,
   resetarEcossistemaCheckout as _resetarEcossistemaCheckout,
   isOfflineCheckoutBlocked as _isOfflineCheckoutBlocked,
-  syncOfflineBanner as _syncOfflineBanner
+  syncOfflineBanner as _syncOfflineBanner,
+  lerExtrasDoRascunho as _lerExtrasDoRascunho,
+  restaurarExtrasDoRascunho as _restaurarExtrasDoRascunho,
+  relerContaRecusada as _relerContaRecusada
 } from './contasOnda05.js';
 
 const atualizarCarteiraCliente = (...a) => (typeof _atualizarCarteiraCliente === 'function' ? _atualizarCarteiraCliente(...a) : undefined);
 const atualizarPreviewDelta = (...a) => (typeof _atualizarPreviewDelta === 'function' ? _atualizarPreviewDelta(...a) : undefined);
-const sincronizarGorjetasProfissionais = (...a) => (typeof _sincronizarGorjetasProfissionais === 'function' ? _sincronizarGorjetasProfissionais(...a) : undefined);
-const coletarDadosEcossistema = (...a) => (typeof _coletarDadosEcossistema === 'function' ? _coletarDadosEcossistema(...a) : null);
+const carteiraDigitada = () => (typeof _carteiraDigitada === 'function' ? _carteiraDigitada() : null);
+const dividirComCarteira = total => (typeof _dividirComCarteira === 'function' ? _dividirComCarteira(total) : { dinheiroCentavos: total, trocoCentavos: 0 });
+const carteiraDoFechamento = (...a) => (typeof _carteiraDoFechamento === 'function' ? _carteiraDoFechamento(...a) : null);
 const exibirResultadoEcossistema = (...a) => (typeof _exibirResultadoEcossistema === 'function' ? _exibirResultadoEcossistema(...a) : undefined);
 const resetarEcossistemaCheckout = (...a) => (typeof _resetarEcossistemaCheckout === 'function' ? _resetarEcossistemaCheckout(...a) : undefined);
 const isOfflineCheckoutBlocked = () => (typeof _isOfflineCheckoutBlocked === 'function' ? _isOfflineCheckoutBlocked() : false);
+const lerExtrasDoRascunho = () => (typeof _lerExtrasDoRascunho === 'function' ? _lerExtrasDoRascunho() : {});
+const restaurarExtrasDoRascunho = (...a) => (typeof _restaurarExtrasDoRascunho === 'function' ? _restaurarExtrasDoRascunho(...a) : undefined);
+const relerContaRecusada = err => (typeof _relerContaRecusada === 'function' ? _relerContaRecusada(err) : undefined);
 const syncOfflineBanner = () => (typeof _syncOfflineBanner === 'function' ? _syncOfflineBanner() : undefined);
 
 export function getVisibleCartItems() {
@@ -44,7 +53,7 @@ function valorDaLinha(v) {
 function totalParaDividir() {
   if (totalConfirmado?.base === chaveDoTotal()) return totalConfirmado.centavos;
   let itens = state.comandaItens;
-  try { itens = [...state.comandaItens, ...itensDosCamposComCobertura(false)]; } catch (_) { /* campo incompleto: conta só a lista */ }
+  try { itens = [...state.comandaItens, ...camposQueContam()]; } catch (_) { /* campo incompleto: conta só a lista */ }
   return itens.reduce((t, item) => t + precoDoItem(item), 0) + (state.tip || 0);
 }
 
@@ -76,7 +85,6 @@ const fechamentos = criarRegistroDeFechamentos();
 let fechamentoEmCurso = false;
 let pendenciaExibida = null;
 let reparoDaAgenda = null;
-let rascunhoDaPendencia = null;
 let resumoExibido = null;
 let totalConfirmado = null;
 let revisaoRascunho = 0;
@@ -90,9 +98,27 @@ let coberturaPendente = false;
 let coberturaDosCampos = null;
 let clienteDoRascunho = null;
 let agendamentoDoRascunho = null;
+// Item que a agenda pôs na lista ao abrir: é o alvo de "Substituir serviço da agenda".
+let itemDaAgenda = null;
+// Profissional com que os preços das opções e atalhos de serviço foram escritos.
+let profissionalDosPrecos = null;
 let agendamentosGrupoDisponiveis = [];
+let servicoEmDuvida = false; // serviço no campo que ninguém disse se troca o da agenda ou se soma
 let rascunhoInicial = null;
-let editingItemIdx = null;
+// Comanda em andamento guardada no aparelho. Só grava depois de tentar recuperar a anterior.
+const rascunhos = criarRegistroDeRascunhos(transacionar);
+// `envio` acompanha a própria comanda: o desfecho de outra nunca apaga a lembrança de que esta já foi enviada.
+let comandaGuardada = novoRascunho();
+let recuperacaoPedida = false;
+let guardarAtivo = false;
+let guardarAgendado = false;
+let textoGuardado = 'null';
+let filaDoRascunho = Promise.resolve();
+let falhaAvisada = false;
+// A tela confere o total sozinha (comandaTela.js). Depois de um erro ou recusa, só de novo quando a comanda
+// mudar ou a pessoa tocar em "Conferir": senão o aviso sumiria e o erro se repetiria.
+let conferindo = false;
+let conferenciaParada = null;
 state.comandaItens = state.comandaItens || [];
 state.agendamentoIdsParaCheckout = state.agendamentoIdsParaCheckout || [];
 
@@ -124,7 +150,7 @@ function chaveDoTotal() {
 function chaveDoRascunho() {
   return JSON.stringify([
     chaveDoTotal(), state.fuzzyForma?.getValue(), Boolean(state.splitEnabled),
-    (state.splits || []).map(({ method, amount }) => [method, amount])
+    (state.splits || []).map(({ method, amount }) => [method, amount]), carteiraDigitada()
   ]);
 }
 
@@ -135,26 +161,66 @@ function versaoDoRascunho() {
 function temDadosDoRascunho() {
   return Boolean(clienteDoRascunho || state.agendamentoIdParaCheckout ||
     state.fuzzyCliente?.getValue() || state.comandaItens?.length || state.tip ||
-    state.fuzzyForma?.getValue() || state.splitEnabled || selecaoDeItem().slice(0, 3).some(Boolean));
+    (state.fuzzyForma?.getValue() || formaPadrao()) !== formaPadrao() || state.splitEnabled || selecaoDeItem().slice(0, 3).some(Boolean) || faltaConfirmarRecebido());
+}
+
+// O pagamento já vem em cartão de crédito, para ninguém fechar em outra forma por impulso.
+export function formaPadrao() {
+  return (state.catalog.formas_pagamento || []).find(f => f.code === 'credito' && f.ativo !== false)?.code || null;
 }
 
 export function temRascunhoCheckout() {
   return Boolean(pendenciaExibida || temDadosDoRascunho());
 }
 
+// Preço de tabela do serviço com o profissional, na mesma ordem do backend (override, catálogo).
+function valorDeTabela(servicoId, profissionalId) {
+  const servico = state.catalog.servicos.find(s => s.id === servicoId);
+  let overrides = state.catalog.profissionais.find(p => p.id === profissionalId)?.overrides;
+  if (typeof overrides === 'string') {
+    try { overrides = JSON.parse(overrides); } catch (_) { overrides = null; }
+  }
+  const override = overrides?.[servicoId];
+  return override?.valor_centavos ?? override?.valorCentavos ?? servico?.valor_centavos ?? servico?.valorCentavos;
+}
+
+// Para exibir antes de escolher. null = não dá para afirmar: sem valor, ou sem profissional quando
+// algum deles cobra diferente.
+function precoDoServico(servicoId, profissionalId) {
+  const valor = valorDeTabela(servicoId, profissionalId);
+  if (valor === undefined || valor === null || !Number.isFinite(Number(valor))) return null;
+  if (!profissionalId && state.catalog.profissionais.some(p => p.ativo !== false && Number(valorDeTabela(servicoId, p.id)) !== Number(valor))) return null;
+  return Math.round(Number(valor));
+}
+
+const textoDoPreco = centavos => centavos === null ? 'A confirmar' : centsToBRL(centavos);
+export const rotuloDePreco = (servicoId, profissionalId) => textoDoPreco(precoDoServico(servicoId, profissionalId));
+
+export function rotuloDeServico(servico) {
+  // Texto puro: o FuzzyField escapa ao montar as opções.
+  return servico.nome + ' (' + textoDoPreco(precoDoServico(servico.id, state.fuzzyProfissional?.getValue())) + ')';
+}
+
+// Só quando muda quem pode fazer o próximo item: reescreve opções, campo e atalhos com o catálogo já carregado.
+function sincronizarPrecos() {
+  const pessoas = JSON.stringify([state.fuzzyProfissional?.getValue() || null, ...(state.comandaItens || []).map(i => (i.tipo === 'servico' && i.profissionalId) || null)]);
+  if (pessoas === profissionalDosPrecos) return;
+  profissionalDosPrecos = pessoas;
+  const campo = state.fuzzyServico;
+  if (campo) {
+    campo.searchLabels = null;
+    if (campo.getValue()) campo.setValue(campo.getValue());
+  }
+  renderAtalhos();
+}
+
+// Serviço sem quem fez, quando o preço depende da pessoa: não há valor a mostrar.
+const precoIncerto = item => item.tipo === 'servico' && !item.profissionalId && !item.assinaturaId && precoDoServico(item.servicoId, null) === null;
+
 function precoDoItem(item) {
   // Plano de assinatura: valor estimado pela consulta de cobertura; o servidor confirma no resumo.
   if (item.assinaturaId && Number.isFinite(item.precoPlanoCentavos)) return item.precoPlanoCentavos;
-  if (item.tipo === 'servico') {
-    const servico = state.catalog.servicos.find(s => s.id === item.servicoId);
-    const profissional = state.catalog.profissionais.find(p => p.id === item.profissionalId);
-    let overrides = profissional?.overrides;
-    if (typeof overrides === 'string') {
-      try { overrides = JSON.parse(overrides); } catch (_) { overrides = null; }
-    }
-    const override = overrides?.[item.servicoId];
-    return Math.round(Number(override?.valor_centavos ?? override?.valorCentavos ?? servico?.valor_centavos ?? servico?.valorCentavos ?? 0)) || 0;
-  }
+  if (item.tipo === 'servico') return Math.round(Number(valorDeTabela(item.servicoId, item.profissionalId) ?? 0)) || 0;
   return ((state.catalog.produtos || []).find(p => p.id === item.produtoId) || {}).preco_venda_centavos * item.quantidade || 0;
 }
 function rotuloDoItem(item) {
@@ -163,6 +229,23 @@ function rotuloDoItem(item) {
   const prof = nomeDe(state.catalog.profissionais, item.profissionalId);
   if (item.tipo === 'servico') return [nomeDe(state.catalog.servicos, item.servicoId) || 'Serviço', prof || '⚠ sem profissional'].concat(item.planoTexto ? [item.planoTexto] : []).join(' · ');
   return [String(item.quantidade) + '× ' + (nomeDe(state.catalog.produtos, item.produtoId) || 'Produto'), prof || 'sem vendedor'].join(' · ');
+}
+
+const horaDe = ag => (ag?.horario ? String(ag.horario).slice(0, 5) : '');
+// Dois itens com o mesmo serviço e a mesma pessoa: a hora diz qual é qual.
+function horaParaDistinguir(item) {
+  const igual = item._agendamentoId && state.comandaItens.some(i => i !== item && i.tipo === 'servico' && i.servicoId === item.servicoId && i.profissionalId === item.profissionalId);
+  return igual ? horaDe(agendamentosGrupoDisponiveis.find(a => a.id === item._agendamentoId)) : '';
+}
+
+// As duas linhas do item na tela. Texto puro: quem monta o HTML escapa.
+export function textosDoItem(item) {
+  const nomeDe = (lista, id) => (lista || []).find(x => x.id === id)?.nome;
+  const quem = nomeDe(state.catalog.profissionais, item.profissionalId);
+  if (item.tipo === 'servico') {
+    return { titulo: nomeDe(state.catalog.servicos, item.servicoId) || 'Serviço', falta: !quem, apoio: [quem || 'Falta quem fez', horaParaDistinguir(item), item.planoTexto].filter(Boolean).join(' · ') };
+  }
+  return { titulo: (nomeDe(state.catalog.produtos, item.produtoId) || 'Produto') + (item.quantidade > 1 ? ' × ' + item.quantidade : ''), falta: false, apoio: quem ? 'Vendido por ' + quem : 'Produto' };
 }
 
 function validarSelecoesDigitadas() {
@@ -182,7 +265,7 @@ function validarSelecoesDigitadas() {
 // Lê os campos de escolha. exigir=true: reclama se não houver nada escolhido.
 // Hotfix H: serviço vindo da agenda sem profissional entra na comanda marcado (antes era descartado
 // em silêncio) e a simulação/fechamento só seguem depois que alguém atribuir quem atendeu.
-const MSG_ITEM_SEM_PROFISSIONAL = 'Há serviço sem profissional na comanda. Toque em ✎ no item e escolha quem atendeu.';
+const MSG_ITEM_SEM_PROFISSIONAL = 'Há serviço sem profissional na comanda. Toque no item e escolha quem atendeu.';
 function servicosSemProfissional() {
   return state.comandaItens.filter(i => i.tipo === 'servico' && !i.profissionalId).length;
 }
@@ -191,6 +274,32 @@ function marcarProfissionalObrigatorio(ligado) {
   if (!campo) return;
   if (ligado) campo.setAttribute?.('aria-invalid', 'true'); else campo.removeAttribute?.('aria-invalid');
   campo.closest?.('.field')?.classList?.toggle('co-campo-obrigatorio', ligado);
+}
+
+// Atendimento único: o item já está na lista e o campo "Profissional" vale para o próximo item. Se o
+// operador troca o campo e não há próximo item, a intenção era corrigir quem atendeu: não seguir calado.
+const MSG_PROFISSIONAL_DIVERGENTE = 'Confirme quem fez o serviço da agenda: toque no item e escolha a pessoa.';
+function profissionalDivergeDaAgenda() {
+  const ag = agendamentoDoRascunho;
+  const [item, ...resto] = state.comandaItens;
+  const campo = state.fuzzyProfissional.getValue();
+  return Boolean(ag && !agendamentosGrupoDisponiveis.length && item && !resto.length && item.tipo === 'servico' &&
+    item.servicoId === ag.servico_id && campo && campo !== ag.profissional_id && campo !== item.profissionalId);
+}
+
+// Com um serviço escolhido no campo e o item da agenda na lista, nada entra sozinho: o operador diz
+// se ele substitui o da agenda ou se soma.
+const MSG_ESCOLHA_PENDENTE = 'Decida se o serviço escolhido troca o da agenda ou soma antes de conferir.';
+function escolhaPendente() {
+  return itemDaAgenda && state.comandaItens.includes(itemDaAgenda) && state.fuzzyServico?.getValue() ? itemDaAgenda : null;
+}
+// Comanda guardada com a escolha em aberto: a dúvida continua mesmo se o item da agenda sair da lista.
+const escolhaEmAberto = () => Boolean(state.fuzzyServico?.getValue() && (servicoEmDuvida || escolhaPendente()));
+
+// O que os campos somam à lista agora (sem o serviço ainda não decidido).
+function camposQueContam() {
+  const itens = itensDosCamposComCobertura(false);
+  return escolhaEmAberto() ? itens.filter(i => i.tipo !== 'servico') : itens;
 }
 
 function itensDosCampos(exigir) {
@@ -222,45 +331,22 @@ export function renderComandaItens() {
   const bloco = document.getElementById('coItens');
   if (!bloco) return;
   const itens = state.comandaItens;
-  if (editingItemIdx !== null && editingItemIdx >= itens.length) editingItemIdx = null;
+  if (itens.length && !state.splitEnabled && !state.fuzzyForma?.getValue() && formaPadrao()) {
+    state.fuzzyForma.setValue(formaPadrao());
+    renderFormaChips();
+  }
   bloco.classList.toggle('hidden', !itens.length);
-  const countEl = document.getElementById('coItensCount');
-  if (countEl) countEl.textContent = itens.length ? `${itens.length} ${itens.length === 1 ? 'item' : 'itens'}` : '';
-  const profsAtivos = (state.catalog.profissionais || []).filter(p => p.ativo !== false);
   document.getElementById('coItensLista').innerHTML = itens.map((item, i) => {
-    const desc = rotuloDoItem(item);
-    const editPanel = editingItemIdx === i ? `
-      <div class="co5-item-edit" data-item-edit="${i}">
-        <div class="co5-item-edit-row">
-          <div class="field co-field">
-            <label for="coEditProf_${i}">Profissional deste item</label>
-            <select id="coEditProf_${i}" class="input-light" data-edit-prof="${i}">
-              ${item.tipo === 'produto' ? '<option value="">Sem vendedor</option>' : ''}
-              ${profsAtivos.map(p => `<option value="${escapeHtml(p.id)}" ${p.id === item.profissionalId ? 'selected' : ''}>${escapeHtml(p.nome)}</option>`).join('')}
-            </select>
-          </div>
-          ${item.tipo === 'produto' ? `
-            <div class="field co-field">
-              <label for="coEditQtd_${i}">Quantidade</label>
-              <input id="coEditQtd_${i}" type="number" min="1" max="99" step="1" class="input-light" data-edit-qtd="${i}" value="${escapeHtml(String(item.quantidade || 1))}"/>
-            </div>
-          ` : ''}
-        </div>
-        <div class="co5-item-edit-actions">
-          <button type="button" class="btn btn-primary" data-salvar-item="${i}">Salvar</button>
-          <button type="button" class="btn btn-secondary" data-cancelar-edit="${i}">Cancelar</button>
-        </div>
-      </div>` : '';
+    const { titulo, apoio, falta } = textosDoItem(item);
     return `
-      <div class="row co-item-row" data-item="${i}" data-tipo="${escapeHtml(item.tipo)}">
-        <span class="co-item-desc">${escapeHtml(desc)}${item.assinaturaId ? ' <button type="button" class="btn co-sem-plano-btn" data-sem-plano="' + i + '">Não usar o plano</button>' : ''}</span>
-        <button type="button" class="co-item-editar" data-editar-item="${i}" aria-label="Editar ${escapeHtml(desc)}">✎</button>
-        <b class="co-item-valor">${centsToBRL(precoDoItem(item))}<button type="button" class="co-item-remover" data-remover-item="${i}" aria-label="Remover ${escapeHtml(desc)}">×</button></b>
-      </div>${editPanel}`;
+      <button type="button" class="co-item" data-item="${i}" data-tipo="${escapeHtml(item.tipo)}" aria-haspopup="dialog">
+        <span class="co-item-desc"><b>${escapeHtml(titulo)}</b><small${falta ? ' class="co-item-falta"' : ''}>${escapeHtml(apoio)}</small></span>
+        <strong class="co-item-valor">${precoIncerto(item) ? 'A confirmar' : centsToBRL(precoDoItem(item))}</strong>
+        <svg class="co-lapis" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4.5L16.5 4a2.1 2.1 0 013 3L8 18.5z"/><path d="M14 6.5l3 3"/></svg>
+      </button>`;
   }).join('');
   const subtotal = itens.reduce((t, item) => t + precoDoItem(item), 0);
   const el = document.getElementById('coItensSubtotal');
-  el.textContent = centsToBRL(subtotal);
   el.dataset.subtotal = String(subtotal);
   renderBarraViva();
 }
@@ -269,23 +355,37 @@ function renderBarraViva() {
   const valorEl = document.getElementById('coTotalVivo');
   const metaEl = document.getElementById('coTotalMeta');
   const pendenteEl = document.getElementById('coCampoPendenteAviso');
+  sincronizarPrecos();
   sincronizarCobertura();
+  guardarRascunho();
+  let nosCampos = [];
+  try { nosCampos = itensDosCamposComCobertura(false); } catch (_) { nosCampos = []; }
+  const escolha = renderAcoesDeServico(nosCampos);
   if (!valorEl || !metaEl) return;
   if (coberturaPendente) {
     valorEl.textContent = 'calculando…';
     metaEl.textContent = 'Consultando o plano do cliente…';
     if (pendenteEl) pendenteEl.classList.add('hidden');
+    avisarTela();
     return;
   }
   let camposPendentes = [];
-  try { camposPendentes = itensDosCamposComCobertura(false); } catch (_) { camposPendentes = []; }
+  try { camposPendentes = camposQueContam(); } catch (_) { camposPendentes = []; }
   const total = totalParaDividir();
   const todosItens = [...state.comandaItens, ...camposPendentes];
-  valorEl.textContent = centsToBRL(total);
-  if (resumoAtual()) {
-    metaEl.textContent = 'Total confirmado';
-  } else if (semCobranca(total, todosItens)) {
+  const agora = emDinheiro(total) + dividirComCarteira(total).trocoCentavos;
+  valorEl.textContent = state.comandaItens.some(precoIncerto) ? 'A confirmar' : centsToBRL(agora);
+  // O número grande é o que entra agora. Se não for o total da comanda, o rótulo diz qual é o total.
+  const parcial = agora !== total && !state.comandaItens.some(precoIncerto);
+  if (parcial && (resumoAtual() || (!escolha && !camposPendentes.length))) {
+    metaEl.textContent = 'Recebe agora · total ' + centsToBRL(total);
+  } else if (resumoAtual()) {
+    const taxa = state.currentPreview?.totals?.taxaTotalCentavos;
+    metaEl.textContent = taxa > 0 ? 'Conferido · taxa ' + centsToBRL(taxa) : 'Total conferido';
+  } else if (semCobranca(total, todosItens) && !agora) {
     metaEl.textContent = 'Coberto pelo plano';
+  } else if (escolha) {
+    metaEl.textContent = 'Escolha: substituir ou adicionar';
   } else if (state.comandaItens.length && camposPendentes.length) {
     metaEl.textContent = `${state.comandaItens.length} na lista + ${camposPendentes.length} nos campos`;
   } else if (todosItens.length) {
@@ -296,17 +396,41 @@ function renderBarraViva() {
   if (pendenteEl) {
     // Plano do serviço ainda nos campos (agendamento): aparece desde a abertura da comanda.
     const planoDosCampos = camposPendentes.map(i => i.planoTexto).filter(Boolean).join(' · ');
-    const mostrarPendente = (state.comandaItens.length > 0 && camposPendentes.length > 0) || Boolean(planoDosCampos);
+    const mostrarPendente = Boolean(escolha) || (state.comandaItens.length > 0 && camposPendentes.length > 0) || Boolean(planoDosCampos);
     pendenteEl.classList.toggle('hidden', !mostrarPendente);
     pendenteEl.textContent = !mostrarPendente ? ''
+      : escolha ? escolha + (planoDosCampos ? ` ${planoDosCampos}` : '')
       : planoDosCampos ? `${planoDosCampos} — entra na comanda ao adicionar ou simular`
         : `+${camposPendentes.length} nos campos entra ao simular`;
   }
-  sincronizarGorjetasProfissionais();
   atualizarPreviewDelta(total);
+  avisarTela();
 }
 
-const ORDEM_FORMAS_RAPIDAS = ['pix', 'debito', 'credito', 'dinheiro'];
+const avisarTela = () => stateBus.dispatchEvent(new Event('comanda:tela'));
+
+// Alguém informou um valor e a comanda mudou: não fecha até a pessoa dizer quanto entrou, também quando o plano
+// ou o crédito zeram a conta. O dinheiro informado não some sem resposta.
+const faltaConfirmarRecebido = () => Boolean(carteiraDigitada()?.aConfirmar);
+
+// O que a tela precisa para se desenhar (comandaTela.js). Só leitura: as contas são as mesmas do fechamento.
+export function situacaoDaComanda() {
+  const total = totalParaDividir();
+  const { dinheiroCentavos, trocoCentavos, fiadoCentavos, resgateCentavos } = dividirComCarteira(total);
+  const conferido = Boolean(resumoAtual());
+  const planoAviso = document.getElementById('coPlanoAviso');
+  return {
+    total, resgate: resgateCentavos, fiado: fiadoCentavos, troco: trocoCentavos, agora: dinheiroCentavos + trocoCentavos,
+    semCobranca: semCobranca(total, state.comandaItens),
+    incerto: state.comandaItens.some(precoIncerto), recebidoAConfirmar: faltaConfirmarRecebido(),
+    conferido, taxa: conferido ? state.currentPreview?.totals?.taxaTotalCentavos || 0 : 0,
+    ocupada: conferindo || coberturaPendente || fechamentoEmCurso, fechando: fechamentoEmCurso, pendente: Boolean(pendenciaExibida),
+    // Erro, recusa ou preço do plano que mudou: a pessoa confere com um toque.
+    parada: conferenciaParada === versaoDoRascunho() || (!planoAviso.classList.contains('hidden') && planoAviso.textContent === AVISO_COBERTURA_MUDOU)
+  };
+}
+
+const ORDEM_FORMAS_RAPIDAS = ['credito', 'debito', 'pix', 'dinheiro'];
 
 function renderFormaChips() {
   const box = document.getElementById('coFormaChips');
@@ -324,13 +448,51 @@ function renderFormaChips() {
     if (ia !== -1) return -1;
     if (ib !== -1) return 1;
     return 0;
-  }).slice(0, 5);
-  const atual = state.fuzzyForma?.getValue() || '';
+  });
+  const atual = state.splitEnabled ? '' : state.fuzzyForma?.getValue() || '';
   box.innerHTML = ordenadas.map(f => {
     const ativo = atual === f.code;
-    return `<button type="button" class="co-forma-chip${ativo ? ' active' : ''}" data-forma-chip="${escapeHtml(f.code)}" aria-pressed="${ativo ? 'true' : 'false'}">${escapeHtml(f.label)}</button>`;
+    return `<button type="button" class="co-opcao" data-forma-chip="${escapeHtml(f.code)}" aria-pressed="${ativo ? 'true' : 'false'}">${escapeHtml(f.label)}</button>`;
   }).join('');
   box.classList.remove('hidden');
+}
+
+// Botões "Substituir" e "Adicionar item", cada um com o preço que vai valer. Devolve a explicação.
+function renderAcoesDeServico(nosCampos) {
+  const trocar = document.getElementById('btnSubstituirServico');
+  const somar = document.getElementById('btnAddItem');
+  const alvo = escolhaPendente();
+  trocar?.classList.toggle('hidden', !alvo);
+  if (!alvo) {
+    if (somar) somar.textContent = '+ Adicionar à comanda';
+    return '';
+  }
+  const novo = state.fuzzyServico.getValue();
+  const profissional = state.fuzzyProfissional.getValue();
+  const nome = id => state.catalog.servicos.find(s => s.id === id)?.nome || 'Serviço';
+  const quem = id => state.catalog.profissionais.find(p => p.id === id)?.nome;
+  const noCampo = nosCampos.find(i => i.tipo === 'servico');
+  // Com plano, o valor de tabela não é o que se cobra: só a consulta de cobertura sabe.
+  const comPlano = Boolean(alvo.assinaturaId || noCampo?.assinaturaId);
+  if (trocar) trocar.textContent = `Substituir ${nome(alvo.servicoId)} · ${textoDoPreco(comPlano ? null : precoDoServico(novo, alvo.profissionalId))}`;
+  if (somar) somar.textContent = `+ Adicionar item · ${textoDoPreco(noCampo?.assinaturaId ? precoDoItem(noCampo) : precoDoServico(novo, profissional))}`;
+  // Texto puro: vai para textContent.
+  return 'Substituir: ' + nome(novo) + ' com ' + (quem(alvo.profissionalId) || 'o mesmo profissional') + ' no lugar de ' + nome(alvo.servicoId) +
+    '. Adicionar: soma com ' + (quem(profissional) || 'o profissional que você escolher') + '.';
+}
+
+// O item continua o mesmo (agendamento e profissional); só o serviço muda.
+function substituirServico() {
+  clearBanner();
+  const alvo = escolhaPendente();
+  if (!alvo) return;
+  alvo.servicoId = state.fuzzyServico.getValue();
+  delete alvo.semPlano; // a recusa do plano era do serviço que saiu
+  limparCobertura(alvo);
+  state.fuzzyServico.setValue(null);
+  hideAttachSuggestion();
+  renderComandaItens();
+  invalidatePreview();
 }
 
 function adicionarItem() {
@@ -363,9 +525,15 @@ function renderAtalhos() {
   const produtos = doCatalogo(state.catalog.produtos, maisVendidos.produtos);
   const botao = (tipo, x, preco) => [
     `<button type="button" class="co-atalho" data-atalho="${tipo}" data-id="${escapeHtml(x.id)}">`,
-    `<span>${escapeHtml(x.nome)}</span><small>${centsToBRL(preco || 0)}</small></button>`
+    `<span>${escapeHtml(x.nome)}</span><small>${preco}</small></button>`
   ].join('');
-  document.getElementById('coAtalhosLista').innerHTML = servicos.map(x => botao('servico', x, x.valor_centavos)).concat(produtos.map(x => botao('produto', x, x.preco_venda_centavos))).join('');
+  // Três atalhos: com "Outro item", a grade fecha em duas linhas.
+  const naTela = servicos.slice(0, produtos.length ? 2 : 3);
+  const lista = document.getElementById('coAtalhosLista');
+  const emFoco = document.activeElement?.dataset?.atalho ? document.activeElement.dataset.id : null;
+  lista.innerHTML = naTela.map(x => botao('servico', x, textoDoPreco(precoDoServico(x.id, quemFaria(x.id)))))
+    .concat(produtos.slice(0, 3 - naTela.length).map(x => botao('produto', x, centsToBRL(x.preco_venda_centavos || 0)))).join('');
+  if (emFoco) [...lista.querySelectorAll('[data-atalho]')].find(b => b.dataset.id === emFoco)?.focus({ preventScroll: true });
   bloco.classList.toggle('hidden', !(servicos.length + produtos.length));
 }
 
@@ -386,36 +554,120 @@ function carregarAtalhos() {
   });
 }
 
-// Serviço precisa de profissional: com um já escolhido no campo, entra direto; sem, o
-// serviço fica escolhido e o foco vai para o campo do profissional. Produto entra direto
-// (1 unidade), com o profissional do campo como vendedor, se houver.
-function usarAtalho(tipo, id) {
-  clearBanner();
-  const msg = document.getElementById('coAtalhosMsg');
-  msg.textContent = '';
-  const profissionalId = state.fuzzyProfissional.getValue();
-  if (tipo === 'servico' && !profissionalId) {
-    state.fuzzyServico.setValue(id);
-    invalidatePreview();
-    msg.textContent = 'Escolha o profissional e toque em "Adicionar à comanda".';
-    document.getElementById('coProfissional').focus();
-    return;
-  }
-  if (state.comandaItens.length + 1 > MAX_ITENS) { showBanner(`Uma comanda aceita até ${MAX_ITENS} itens.`, 'error'); return; }
-  state.comandaItens.push(tipo === 'servico' ? { tipo, servicoId: id, profissionalId } : { tipo, produtoId: id, quantidade: 1, profissionalId: profissionalId || undefined });
-  renderComandaItens();
-  invalidatePreview();
-  msg.textContent = 'Adicionado. O profissional continua escolhido para o próximo item.';
+// Quem faz o serviço, pelo cadastro da equipe (o servidor recusa os outros). Empresa sem nenhum vínculo
+// cadastrado: todos os ativos, como na agenda e no fechamento.
+export function quemFaz(servicoIds) {
+  const vinculos = state.catalog.profissional_servicos || [];
+  return (state.catalog.profissionais || []).filter(p => p.ativo !== false &&
+    (!vinculos.length || servicoIds.every(id => vinculos.some(v => v.profissional_id === p.id && v.servico_id === id))));
 }
 
-function removerItem(indice) {
-  const [removido] = state.comandaItens.splice(indice, 1);
-  if (removido && removido._agendamentoId && agendamentosGrupoDisponiveis.length > 1) {
-    state.agendamentoIdsParaCheckout = (state.agendamentoIdsParaCheckout || []).filter(id => id !== removido._agendamentoId);
-    state.agendamentoIdParaCheckout = state.agendamentoIdsParaCheckout[0] || null;
-    renderVinculo();
-    renderGrupoAgendamentos();
+// Quem já está na comanda e faz este serviço. Sem ninguém, a tela pergunta: comissão não se adivinha.
+export function quemFaria(servicoId) {
+  const aptos = quemFaz([servicoId]).map(p => p.id);
+  return [state.fuzzyProfissional?.getValue(), ...(state.comandaItens || []).map(i => i.tipo === 'servico' && i.profissionalId)]
+    .find(id => id && aptos.includes(id)) || null;
+}
+
+// Um toque põe o item na comanda. Devolve a posição dele, ou -1 se não entrou.
+export function adicionarNaComanda(tipo, id) {
+  clearBanner();
+  const quem = tipo === 'servico' ? quemFaria(id) : state.fuzzyProfissional.getValue() || undefined;
+  const igual = tipo === 'produto' ? state.comandaItens.findIndex(i => i.produtoId === id && (i.profissionalId || undefined) === quem && i.quantidade < 99) : -1;
+  if (igual >= 0) state.comandaItens[igual].quantidade++;
+  else {
+    if (state.comandaItens.length + 1 > MAX_ITENS) { showBanner(`Uma comanda aceita até ${MAX_ITENS} itens.`, 'error'); return -1; }
+    state.comandaItens.push(tipo === 'servico' ? { tipo, servicoId: id, profissionalId: quem } : { tipo, produtoId: id, quantidade: 1, profissionalId: quem });
   }
+  mudouItens();
+  if (tipo === 'servico') onServicoSelected(id);
+  return igual >= 0 ? igual : state.comandaItens.length - 1;
+}
+
+function mudouItens() {
+  renderComandaItens();
+  invalidatePreview();
+}
+
+// Troca quem fez (ou quem vendeu) nos itens indicados. O próximo item já entra com a mesma pessoa.
+export function trocarProfissional(indices, profissionalId) {
+  for (const i of indices) {
+    const item = state.comandaItens[i];
+    // Mesma pessoa: nada mudou, e a cobertura do plano já consultada continua valendo.
+    if (!item || (item.tipo === 'servico' && !profissionalId) || (item.profissionalId || '') === (profissionalId || '')) continue;
+    item.profissionalId = profissionalId || undefined;
+    limparCobertura(item);
+  }
+  if (profissionalId) state.fuzzyProfissional.setValue(profissionalId);
+  mudouItens();
+}
+
+// O horário da agenda e quem atendeu continuam; só o serviço muda. Quem não faz o novo serviço sai, e a tela
+// pergunta: passar sozinho para outra pessoa mudaria a comissão.
+export function trocarServico(indice, servicoId) {
+  const item = state.comandaItens[indice];
+  if (item?.tipo !== 'servico' || item.servicoId === servicoId) return;
+  item.servicoId = servicoId;
+  if (!quemFaz([servicoId]).some(p => p.id === item.profissionalId)) item.profissionalId = null;
+  delete item.semPlano; // a recusa do plano era do serviço que saiu
+  limparCobertura(item);
+  mudouItens();
+}
+
+export function mudarQuantidade(indice, quantidade) {
+  const item = state.comandaItens[indice];
+  if (item?.tipo !== 'produto' || !Number.isInteger(quantidade) || quantidade < 1 || quantidade > 99) return;
+  item.quantidade = quantidade;
+  mudouItens();
+}
+
+export function dispensarPlano(indice) {
+  const item = state.comandaItens[indice];
+  if (!item) return;
+  item.semPlano = true;
+  limparCobertura(item);
+  mudouItens();
+}
+
+// Serviço que ainda estava só nos campos (horário sem profissional, comanda guardada por versão anterior):
+// vira item na abertura, para o que se cobra estar sempre à vista.
+function trazerCamposParaLista() {
+  const [servicoId, produtoId, profissionalId, quantidade] = selecaoDeItem();
+  if (!servicoId && !produtoId) return;
+  servicoEmDuvida = escolhaEmAberto();
+  if (servicoEmDuvida && !produtoId) return;
+  const intacta = rascunhoInicial !== null && chaveDoRascunho() === rascunhoInicial;
+  if (servicoId && !servicoEmDuvida) state.comandaItens.push({ tipo: 'servico', servicoId, profissionalId: profissionalId || null });
+  if (produtoId) state.comandaItens.push({ tipo: 'produto', produtoId, quantidade: Math.min(99, Math.max(1, Math.trunc(Number(quantidade)) || 1)), profissionalId: profissionalId || undefined });
+  if (intacta && servicoId) itemDaAgenda = state.comandaItens[0];
+  limparCamposDeItem({ manterProfissional: true });
+  if (servicoEmDuvida) state.fuzzyServico.setValue(servicoId);
+  renderComandaItens();
+  if (intacta) rascunhoInicial = chaveDoRascunho();
+}
+
+// A escolha em aberto, para a tela perguntar: qual serviço e em qual item ele entraria (-1: o da agenda já saiu).
+export function escolhaDeServico() {
+  return escolhaEmAberto() ? { servicoId: state.fuzzyServico.getValue(), indice: state.comandaItens.indexOf(escolhaPendente()) } : null;
+}
+
+export function encerrarEscolha() {
+  servicoEmDuvida = false;
+  state.fuzzyServico.setValue(null);
+  alinharProfissionalDaAgenda();
+  mudouItens();
+}
+
+// Quem faria o próximo item saiu junto com ele: não é dúvida sobre quem fez o da agenda.
+function alinharProfissionalDaAgenda() {
+  if (profissionalDivergeDaAgenda()) state.fuzzyProfissional.setValue(state.comandaItens[0].profissionalId);
+}
+
+export function removerItem(indice) {
+  servicoEmDuvida = escolhaEmAberto(); // tirar o item da agenda não responde se o outro entra
+  const [removido] = state.comandaItens.splice(indice, 1);
+  if (removido?._agendamentoId) acertarHorarios(); // o horário sai com o item e segue aberto na agenda
+  alinharProfissionalDaAgenda();
   renderComandaItens();
   invalidatePreview();
 }
@@ -430,7 +682,7 @@ function limparCobertura(item) {
   item.planoTexto = item.semPlano ? 'sem o plano' : undefined;
 }
 
-const COBERTURA_INDISPONIVEL = 'Não foi possível consultar a cobertura do plano. Tente simular novamente.';
+const COBERTURA_INDISPONIVEL = 'Não foi possível consultar a cobertura do plano. Tente conferir de novo.';
 
 async function atualizarCobertura(itens, clienteId, agendamentoId, continua) {
   const usadosNaComanda = new Map();
@@ -439,7 +691,7 @@ async function atualizarCobertura(itens, clienteId, agendamentoId, continua) {
   for (const item of itens) {
     if (item.tipo !== 'servico') continue;
     limparCobertura(item);
-    if (!clienteId || item.semPlano || !sessionPode('assinatura:ver')) continue;
+    if (!clienteId || item.semPlano || !item.profissionalId || !sessionPode('assinatura:ver')) continue;
     // Comanda vinda de um agendamento: estima pelo dia e hora dele (o servidor faz o mesmo).
     const q = new URLSearchParams({ clienteId, servicoId: item.servicoId, profissionalId: item.profissionalId,
       data: ag && ag.data ? String(ag.data).slice(0, 10) : agora.toLocaleDateString('en-CA'),
@@ -473,7 +725,7 @@ async function atualizarCobertura(itens, clienteId, agendamentoId, continua) {
 }
 
 const CAMPOS_DA_COBERTURA = ['assinaturaId', 'precoPlanoCentavos', 'planoTexto'];
-const AVISO_COBERTURA_MUDOU = 'Valores do plano atualizados. Confira a comanda e simule novamente.';
+const AVISO_COBERTURA_MUDOU = 'Valores do plano atualizados. Confira a comanda antes de fechar.';
 
 // O que decide a cobertura: cliente, vínculo com a agenda e os serviços (com profissional e a
 // escolha "Não usar o plano"). O resultado da consulta não entra na chave.
@@ -535,7 +787,7 @@ function sincronizarCobertura() {
   const continua = () => pedido === pedidoDeCobertura && chaveDaCobertura() === chave && mesmoContexto(sessao, identidade);
   const itens = [...state.comandaItens, ...camposSemErro()].map(item => ({ ...item }));
   const clienteId = state.fuzzyCliente?.getValue() || null;
-  const consulta = clienteId && sessionPode('assinatura:ver') && itens.some(i => i.tipo === 'servico' && !i.semPlano);
+  const consulta = clienteId && sessionPode('assinatura:ver') && itens.some(i => i.tipo === 'servico' && i.profissionalId && !i.semPlano);
   coberturaDosCampos = null;
   if (!consulta) {
     // Nada a consultar: resolve na hora, sem "calculando…".
@@ -556,7 +808,10 @@ function sincronizarCobertura() {
     const dosCampos = itens.slice(naLista);
     const mudou = coberturaMudou(state.comandaItens, daLista) || dosCampos.some(i => i.assinaturaId);
     const tinhaResumo = Boolean(resumoAtual());
+    // A cobertura do plano muda a chave do rascunho sem o operador ter mexido em nada.
+    const intacto = rascunhoInicial !== null && chaveDoRascunho() === rascunhoInicial;
     copiarCobertura(state.comandaItens, daLista);
+    if (intacto) rascunhoInicial = chaveDoRascunho();
     coberturaDosCampos = { chave, itens: dosCampos };
     if (mudou) {
       invalidatePreview();
@@ -577,13 +832,27 @@ function sincronizarCobertura() {
   });
 }
 
+// Quanto entra agora para pagar a comanda: o total menos o crédito usado e o que ficou fiado (D-146).
+const emDinheiro = totalCentavos => dividirComCarteira(totalCentavos).dinheiroCentavos;
+
+// `payments` leva só dinheiro de verdade; crédito, fiado e troco vão em `carteira`, no mesmo pedido.
 function pagamentosDoRascunho(totalCentavos, itens) {
   // Tudo coberto pelo plano (total R$ 0): fecha sem forma de pagamento.
-  if (semCobranca(totalCentavos, itens)) return [];
-  if (state.splitEnabled) return buildSplitPayments(totalCentavos);
+  if (semCobranca(totalCentavos, itens)) return { payments: [], carteira: carteiraDoFechamento(totalCentavos, formaDoTroco()) };
+  const carteira = carteiraDoFechamento(totalCentavos, formaDoTroco());
+  const dinheiro = emDinheiro(totalCentavos);
+  if (carteira && !dinheiro) return { payments: [], carteira };
+  if (state.splitEnabled) return { payments: buildSplitPayments(dinheiro), carteira };
   const formaCode = state.fuzzyForma.getValue();
   if (!formaCode) throw new Error('Selecione uma forma de pagamento.');
-  return [{ formaCode, valorCentavos: totalCentavos }];
+  return { payments: [{ formaCode, valorCentavos: dinheiro }], carteira };
+}
+
+// O troco fica na forma em que entrou. Dividido: dinheiro, se houver, senão a última linha.
+function formaDoTroco() {
+  if (!state.splitEnabled) return state.fuzzyForma.getValue() || null;
+  const formas = state.splits.map(split => split.method).filter(Boolean);
+  return formas.includes('dinheiro') ? 'dinheiro' : formas.at(-1) || null;
 }
 
 function semCobranca(totalCentavos, itens) {
@@ -597,7 +866,7 @@ function buildPayload() {
     clienteId: state.fuzzyCliente.getValue() || null,
     idempotencyKey: genIdempotencyKey(),
     itens,
-    payments: pagamentosDoRascunho(totalParaDividir(), itens),
+    ...pagamentosDoRascunho(totalParaDividir(), itens),
     gorjetaCentavos: state.tip || 0,
     agendamentoId: state.agendamentoIdParaCheckout || undefined,
     ...(ids.length > 1 ? { agendamentoIds: ids } : {})
@@ -630,8 +899,6 @@ function renderTaxaAviso(preview, payload) {
     aviso.innerHTML = texto.join('');
   }
   aviso.classList.remove('hidden');
-  // Com taxa a pagar, garante que o aviso esteja na tela antes do toque em "Fechar".
-  if (escolhida.taxaCentavos > 0) aviso.scrollIntoView({ block: 'nearest' });
 }
 
 function renderPlanoAviso(preview) {
@@ -652,12 +919,16 @@ function renderIntencao(preview, payload) {
     const valor = preview.itens?.[i]?.valorLiquidoCentavos;
     return Number.isFinite(valor) ? rotuloDoItem(item) + ' · ' + centsToBRL(valor) : rotuloDoItem(item);
   }).join(' | ');
-  document.getElementById('pvFormas').textContent = payload.payments.length
-    ? payload.payments.map((p, i) => {
-      const label = preview.payments?.[i]?.label || state.catalog.formas_pagamento?.find(f => f.code === p.formaCode)?.label;
-      return (label || p.formaCode) + ' · ' + centsToBRL(p.valorCentavos);
-    }).join(' | ')
-    : 'Sem valor a pagar';
+  const formas = payload.payments.map((p, i) => {
+    const label = preview.payments?.[i]?.label || state.catalog.formas_pagamento?.find(f => f.code === p.formaCode)?.label;
+    return (label || p.formaCode) + ' · ' + centsToBRL(p.valorCentavos);
+  }).concat(partesDaCarteira(payload.carteira));
+  document.getElementById('pvFormas').textContent = formas.join(' | ') || 'Sem valor a pagar';
+}
+
+function partesDaCarteira(carteira) {
+  return [['Crédito do cliente', carteira?.resgateCentavos], ['Fiado', carteira?.fiadoCentavos], ['Troco guardado', carteira?.trocoCentavos]]
+    .filter(([, valor]) => valor > 0).map(([rotulo, valor]) => rotulo + ' · ' + centsToBRL(valor));
 }
 
 function mesmoContexto(sessao, identidade) {
@@ -683,7 +954,8 @@ function mostrarPendencia(payload) {
   document.getElementById('checkoutPendenteCliente').textContent = cliente?.nome || (payload.clienteId ? 'Cliente selecionado' : 'Sem cliente');
   document.getElementById('checkoutPendenteItens').textContent = payload.itens.map(rotuloDoItem).join(' | ');
   const total = payload.payments.reduce((soma, pagamento) => soma + pagamento.valorCentavos, 0);
-  document.getElementById('checkoutPendenteTotal').textContent = 'Total informado no fechamento: ' + centsToBRL(total);
+  document.getElementById('checkoutPendenteTotal').textContent = ['Total informado no fechamento: ' + centsToBRL(total + (payload.carteira?.resgateCentavos || 0) + (payload.carteira?.fiadoCentavos || 0)),
+    ...partesDaCarteira(payload.carteira)].join(' | ');
   document.getElementById('checkoutPendente').classList.remove('hidden');
 }
 
@@ -700,11 +972,12 @@ export async function simular() {
   const pedido = ++pedidoDeSimulacao;
   let versao = versaoDoRascunho();
   const continua = () => pedido === pedidoDeSimulacao && mesmoContexto(sessao, identidade) && versao === versaoDoRascunho();
+  let falhou = false;
+  conferindo = true;
+  conferenciaParada = null;
   clearBanner();
   limparResumo();
   ocultarResultado();
-  document.getElementById('rebookingCard').classList.add('hidden');
-  hideAttachSuggestion();
   try {
     const pendente = await fechamentos.ler(sessao);
     if (!continua()) return;
@@ -712,8 +985,17 @@ export async function simular() {
       mostrarPendencia(pendente);
       return;
     }
+    if (comandaGuardada.rev) delete comandaGuardada.envio; // idem: a trava do envio confere o registro
+    if (comandaGuardada.envio) {
+      // Enviada sem nunca ter sido guardada, e a pendência sumiu em outra janela: antes de montar um pedido
+      // novo, o servidor precisa dizer o que aconteceu com o primeiro.
+      mostrarPendencia(comandaGuardada.envio.payload);
+      return;
+    }
     esconderPendencia();
     validarSelecoesDigitadas();
+    if (escolhaEmAberto()) throw new Error(MSG_ESCOLHA_PENDENTE);
+    if (faltaConfirmarRecebido()) throw new Error('A comanda mudou. Confirme o valor recebido antes de conferir.');
     const clienteId = state.fuzzyCliente.getValue();
     // O que ficou nos campos (sem tocar em "Adicionar à comanda") entra na lista antes da conta:
     // assim passa pela checagem do plano de assinatura como qualquer item. Antes, ia para o
@@ -723,6 +1005,7 @@ export async function simular() {
     if (!quantidade) throw new Error('Adicione ao menos um serviço ou produto à comanda.');
     if (quantidade > MAX_ITENS) throw new Error(`Uma comanda aceita até ${MAX_ITENS} itens.`);
     if (servicosSemProfissional()) throw new Error(MSG_ITEM_SEM_PROFISSIONAL);
+    if (!pendentes.length && profissionalDivergeDaAgenda()) throw new Error(MSG_PROFISSIONAL_DIVERGENTE);
     if (pendentes.length) {
       state.comandaItens.push(...pendentes);
       limparCamposDeItem({ manterProfissional: true });
@@ -739,6 +1022,9 @@ export async function simular() {
     await atualizarCobertura(itens, clienteId, state.agendamentoIdParaCheckout, continua);
     if (!continua()) return;
     const mudou = coberturaMudou(state.comandaItens, itens);
+    // A lista é trocada pela cópia: o alvo de "Substituir" passa a ser o item copiado.
+    const posicaoDaAgenda = state.comandaItens.indexOf(itemDaAgenda);
+    if (posicaoDaAgenda >= 0) itemDaAgenda = itens[posicaoDaAgenda];
     state.comandaItens = itens;
     coberturaChave = chaveDaCobertura();
     versao = versaoDoRascunho();
@@ -761,13 +1047,15 @@ export async function simular() {
       // Só ajusta a parcela calculada. Preserva valores que o operador digitou.
       totalConfirmado = { base: chaveDoTotal(), centavos: esperado };
       if (state.splitEnabled) updateLastSplitRowDisplay();
-      payload.payments = pagamentosDoRascunho(esperado, itens);
+      Object.assign(payload, pagamentosDoRascunho(esperado, itens));
       preview = await api('/checkout/preview', { method: 'POST', body: payload });
     }
     if (!continua()) return;
     if (typeof preview?.revisaoFinanceira !== 'string' || !preview.revisaoFinanceira.trim()) {
-      throw new Error('O servidor não confirmou a revisão financeira. Simule novamente antes de fechar.');
+      throw new Error('O servidor não confirmou a revisão financeira. Confira de novo antes de fechar.');
     }
+    // Servidor de outra versão (publicação em andamento): sem a resposta da carteira, nada garante o lançamento.
+    if (payload.carteira && !preview.carteira) throw new Error('O servidor ainda não confirma crédito, fiado e troco. Tente de novo em alguns minutos.');
     payload.revisaoFinanceira = preview.revisaoFinanceira;
     renderPlanoAviso(preview);
     renderIntencao(preview, payload);
@@ -775,7 +1063,8 @@ export async function simular() {
     document.getElementById('pvServicos').textContent = centsToBRL(t.servicosLiquidosCentavos);
     document.getElementById('pvProdutos').textContent = centsToBRL(t.produtosLiquidosCentavos);
     document.getElementById('pvGorjetaBruta').textContent = centsToBRL(t.gorjetaBrutaCentavos);
-    document.getElementById('pvRecebido').textContent = centsToBRL(t.totalRecebidoCentavos);
+    document.getElementById('pvRecebido').textContent = centsToBRL(preview.carteira
+      ? preview.carteira.recebidoCentavos + preview.carteira.trocoCentavos : t.totalRecebidoCentavos);
     document.getElementById('pvCustoProdutos').textContent = centsToBRL(t.totalCustoProdutosCentavos);
     document.getElementById('pvComissao').textContent = centsToBRL(t.totalComissaoCentavos);
     document.getElementById('pvTaxa').textContent = centsToBRL(t.taxaTotalCentavos);
@@ -786,19 +1075,16 @@ export async function simular() {
       : null;
     payload.itens.forEach(Object.freeze);
     payload.payments.forEach(Object.freeze);
+    Object.freeze(payload.carteira);
     Object.freeze(payload.itens);
     Object.freeze(payload.payments);
     state.currentPayload = Object.freeze(payload);
     state.currentPreview = preview;
     resumoExibido = { payload, versao, sessao, identidade };
-    const cardPreview = document.getElementById('cardPreview');
-    cardPreview.classList.remove('hidden');
+    document.getElementById('cardPreview').classList.remove('hidden');
     renderTaxaAviso(preview, payload);
     renderSplitRows();
     updateSubmitButtonState();
-    // Hotfix H: em qualquer largura o resumo aparece sem o operador procurar abaixo da dobra.
-    const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    cardPreview.scrollIntoView?.({ behavior: reduced ? 'auto' : 'smooth', block: 'nearest' });
   } catch (err) {
     if (continua()) {
       limparResumo();
@@ -807,8 +1093,16 @@ export async function simular() {
         aviso.textContent = err.message;
         aviso.classList.remove('hidden');
       } else {
+        relerContaRecusada(err);
         showBanner(desvincularSeAgendaInvalida(err), 'error');
       }
+      falhou = true;
+    }
+  } finally {
+    if (pedido === pedidoDeSimulacao) {
+      conferindo = false;
+      if (falhou) conferenciaParada = versaoDoRascunho();
+      if (mesmoContexto(sessao, identidade)) updateSubmitButtonState();
     }
   }
 }
@@ -825,10 +1119,10 @@ function desvincularSeAgendaInvalida(err) {
   agendamentosGrupoDisponiveis = [];
   state.comandaItens.forEach(limparCobertura);
   renderVinculo();
-  renderGrupoAgendamentos();
+  renderHorariosFora();
   renderComandaItens();
   invalidatePreview();
-  return `${err.message} O vínculo com a agenda foi removido: clique em "Simular comanda" para fechar sem ele.`;
+  return `${err.message} O vínculo com a agenda foi removido: toque em "Conferir o total" para fechar sem ele.`;
 }
 
 export async function fechar() {
@@ -855,27 +1149,14 @@ async function enviarFechamento(retomando) {
   }
   const resumo = retomando ? null : resumoAtual();
   const candidato = retomando ? pendenciaExibida : resumo?.payload;
+  const previewEnviado = resumo ? state.currentPreview : null; // rótulos e preços do recibo
   if (!candidato) {
     if (!retomando) limparResumo();
     return;
   }
-  const candidatoTotal = (candidato.payments || []).reduce((acc, p) => acc + Number(p.valorCentavos || 0), 0);
-  const ecoSnap = retomando ? null : coletarDadosEcossistema(candidatoTotal || totalParaDividir());
-  if (ecoSnap && ecoSnap.creditLimitExceeded) {
-    showBanner('Saldo devedor excede o limite de crédito configurado para este cliente.', 'error');
-    return;
-  }
-  if (ecoSnap && (ecoSnap.resgateCarteiraCentavos > 0 || ecoSnap.valorRecebidoCentavos !== null) && !candidato.clienteId) {
-    showBanner('Selecione um cliente para usar carteira ou registrar crédito/fiado.', 'error');
-    return;
-  }
-  if (ecoSnap && ecoSnap.resgateCarteiraCentavos > candidatoTotal && candidatoTotal > 0) {
-    showBanner('Resgate de carteira excede o valor da comanda.', 'error');
-    return;
-  }
   const versaoAoEnviar = versaoDoRascunho();
   const pertenceAoRascunho = () => versaoAoEnviar === versaoDoRascunho() &&
-    (!retomando || (rascunhoDaPendencia?.chave === candidato.idempotencyKey && rascunhoDaPendencia.versao === versaoAoEnviar));
+    (!retomando || (comandaGuardada.envio?.chave === candidato.idempotencyKey && comandaGuardada.envio.versao === versaoAoEnviar));
   fechamentoEmCurso = true;
   clearBanner();
   const btn = document.getElementById(retomando ? 'btnRetomarFechamento' : 'btnFechar');
@@ -885,9 +1166,26 @@ async function enviarFechamento(retomando) {
   btn.textContent = 'Fechando…';
   let tentativa;
   let payload;
+  const comandaDaTela = comandaGuardada;
   try {
-    tentativa = await fechamentos.iniciar(sessao, candidato, retomando);
+    if (!retomando) await filaDoRascunho; // a trava abaixo compara com a última versão guardada
+    tentativa = await fechamentos.iniciar(sessao, candidato, retomando, comandaDaTela);
     if (!mesmoContexto(sessao, identidade)) return;
+    if (!tentativa.iniciou && tentativa.motivo) {
+      // Outra janela já enviou, fechou ou mudou esta mesma comanda.
+      falhaAvisada = false;
+      mostrarSalvamento(tentativa.motivo);
+      return;
+    }
+    if (!tentativa.iniciou && retomando && !tentativa.payload && comandaDaTela.envio?.chave === candidato.idempotencyKey) {
+      if (comandaDaTela.rev) delete comandaDaTela.envio; // o registro no aparelho diz se ela ainda pode ser enviada
+      else {
+        // Nunca foi guardada, então só esta janela a tem, mas outra resolveu a pendência. O mesmo pedido, com a
+        // mesma chave, faz o servidor dizer: se já fechou, devolve a comanda existente; se não, fecha agora.
+        tentativa = await fechamentos.iniciar(sessao, candidato);
+        if (!mesmoContexto(sessao, identidade)) return;
+      }
+    }
     if (!tentativa.iniciou) {
       if (tentativa.payload) mostrarPendencia(tentativa.payload);
       else esconderPendencia();
@@ -895,7 +1193,7 @@ async function enviarFechamento(retomando) {
       return;
     }
     payload = tentativa.payload;
-    if (!retomando) rascunhoDaPendencia = { chave: payload.idempotencyKey, versao: versaoAoEnviar };
+    if (!retomando) comandaDaTela.envio = { chave: payload.idempotencyKey, versao: versaoAoEnviar, payload };
 
     const resultado = await api('/checkout/close', { method: 'POST', body: payload, retryOnAuth: false });
     const s = resultado?.saved;
@@ -905,60 +1203,46 @@ async function enviarFechamento(retomando) {
     catch (_) { limpo = false; }
     if (!mesmoContexto(sessao, identidade)) return;
     const { clienteId } = payload;
-    const servicoItem = payload.itens.find(i => i.tipo === 'servico');
 
     let ecoData = null;
     let ecoAlert = '';
-    if (ecoSnap && (ecoSnap.active || clienteId)) {
+    // Crédito, fiado e troco já foram no fechamento. Aqui só o cashback, com a chave da comanda: repetir não soma.
+    if (clienteId) {
       try {
         ecoData = await api('/contas/checkout/ecossistema', {
           method: 'POST',
-          body: {
-            comandoId: s.comandoId,
-            ...(clienteId ? { clienteId } : {}),
-            resgateCarteiraCentavos: ecoSnap.resgateCarteiraCentavos,
-            ...(ecoSnap.valorRecebidoCentavos !== null ? { valorRecebidoCentavos: ecoSnap.valorRecebidoCentavos } : {}),
-            ...(ecoSnap.gorjetas.length ? { gorjetas: ecoSnap.gorjetas } : {}),
-            cashbackOffPeak: true,
-            idempotencyKey: `eco:${payload.idempotencyKey}`
-          },
+          body: { comandoId: s.comandoId, clienteId, cashbackOffPeak: true, idempotencyKey: `eco:${payload.idempotencyKey}` },
           retryOnAuth: false
         });
       } catch (ecoErr) {
-        ecoAlert = ecoErr.message || 'Falha ao atualizar carteira/cashback.';
+        ecoAlert = ecoErr.message || 'Falha ao gerar o cashback.';
       }
     }
 
     esconderPendencia();
-    const podeLimpar = pertenceAoRascunho();
-    rascunhoDaPendencia = null;
-    const trocouRascunho = !podeLimpar && temDadosDoRascunho();
-    if (podeLimpar) limparRascunho();
+    // A comanda enviada sai da tela mesmo que tenha sido mexida depois do envio: deixá-la ali cobraria de novo
+    // o que já foi cobrado. Outra comanda que já esteja na tela continua.
+    const daTela = comandaGuardada.envio?.chave === payload.idempotencyKey;
+    const mudouDepois = daTela && !pertenceAoRascunho();
+    if (daTela) limparRascunho();
+    const trocouRascunho = !daTela && temDadosDoRascunho();
     if (!trocouRascunho) {
       const pendente = resultado.vinculoAgenda?.aplicado === false && payload.agendamentoId;
-      mostrarResultado(s, pendente ? { comandoId: s.comandoId, payload, sessao, identidade } : null);
-      exibirResultadoEcossistema(ecoData, {
-        clienteId,
-        servicoId: servicoItem?.servicoId,
-        profissionalId: servicoItem?.profissionalId
-      });
+      mostrarResultado(s, payload, { preview: previewEnviado, horario: findAgendaItemById(payload.agendamentoId)?.horario }, pendente ? { comandoId: s.comandoId, payload, sessao, identidade } : null);
+      exibirResultadoEcossistema(ecoData, { carteira: payload.carteira });
     }
     if (resultado.vinculoAgenda?.aplicado === false) {
       showBanner('Comanda salva. A conclusão do agendamento ficou pendente. Confira na Agenda.' + (limpo ? '' : ' Confira também a pendência no caixa.'), 'error');
     } else if (!limpo) {
       showBanner('Comanda fechada. O navegador não removeu a pendência. Confira o caixa antes de seguir.', 'error');
     } else if (ecoAlert) {
-      showBanner('Comanda fechada, mas houve alerta no ajuste de conta/cashback: ' + ecoAlert, 'error');
+      showBanner('Comanda fechada, mas o cashback não foi gerado: ' + ecoAlert, 'error');
     } else {
-      showBanner(trocouRascunho ? 'Comanda anterior fechada com sucesso.' : 'Comanda fechada com sucesso.', 'ok');
+      if (mudouDepois) showBanner('Comanda fechada como foi enviada. O que você mudou depois do envio não entrou.', 'error');
+      else if (trocouRascunho) showBanner('Comanda anterior fechada com sucesso.', 'ok'); // sem troca, o próprio resultado diz
     }
 
     stateBus.dispatchEvent(new CustomEvent('checkout:closed', { detail: { comandoId: s.comandoId } }));
-
-    // A sugestão pertence ao fechamento exibido e perde validade com a próxima edição.
-    if (!trocouRascunho && clienteId && servicoItem) {
-      showRebookingSuggestion(clienteId, servicoItem.servicoId, servicoItem.profissionalId);
-    }
   } catch (err) {
     let recusada = false;
     if (payload && err.status >= 400 && err.status < 500 && err.status !== 401 && err.details?.checkoutNotCommitted === true) {
@@ -968,14 +1252,17 @@ async function enviarFechamento(retomando) {
     if (!mesmoContexto(sessao, identidade)) return;
     if (recusada) {
       esconderPendencia();
-      if (pertenceAoRascunho()) {
+      const daTela = pertenceAoRascunho();
+      if (comandaDaTela.envio?.chave === payload.idempotencyKey) delete comandaDaTela.envio;
+      if (daTela) {
         invalidatePreview();
         const msg = desvincularSeAgendaInvalida(err);
-        showBanner(msg === err.message ? msg + ' Corrija a comanda e simule novamente.' : msg, 'error');
+        relerContaRecusada(err); // antes de marcar a parada: zerar o crédito usado muda o rascunho
+        conferenciaParada = versaoDoRascunho();
+        showBanner(msg === err.message ? msg + ' Corrija a comanda e confira de novo.' : msg, 'error');
       } else {
         showBanner('A comanda anterior foi recusada. ' + err.message, 'error');
       }
-      rascunhoDaPendencia = null;
       return;
     }
     if (payload) mostrarPendencia(payload);
@@ -983,7 +1270,6 @@ async function enviarFechamento(retomando) {
   } finally {
     fechamentoEmCurso = false;
     if (mesmoContexto(sessao, identidade)) {
-      simularBtn.disabled = false;
       btn.textContent = retomando ? 'Retomar fechamento pendente' : 'Fechar comanda';
       if (retomando) btn.disabled = false;
       updateSubmitButtonState();
@@ -994,7 +1280,9 @@ async function enviarFechamento(retomando) {
 function ocultarResultado() {
   reparoDaAgenda = null;
   document.getElementById('cardResultado').classList.add('hidden');
+  document.getElementById('coGrade').classList.remove('co-fechada');
   exibirResultadoEcossistema(null, {});
+  stateBus.dispatchEvent(new CustomEvent('checkout:resultado', { detail: null }));
 }
 
 async function repararVinculo() {
@@ -1026,7 +1314,8 @@ async function repararVinculo() {
   }
 }
 
-function mostrarResultado(s, reparo) {
+// Depois de fechar, só o resultado fica na tela: o formulário volta ao abrir outra comanda.
+function mostrarResultado(s, payload, { preview, horario }, reparo) {
   reparoDaAgenda = reparo;
   const btn = document.getElementById('btnRepararVinculo');
   btn.disabled = false;
@@ -1035,65 +1324,62 @@ function mostrarResultado(s, reparo) {
     ? 'Comanda salva. A conclusão do agendamento está pendente.' : '';
   limparResumo();
   document.getElementById('resComandaId').textContent = s.comandoId;
-  document.getElementById('resStatus').textContent = s.status || (s.idempotent ? 'já fechada (idempotente)' : '—');
-  document.getElementById('resCounts').textContent = `${s.itens ?? '—'} / ${s.pagamentos ?? '—'} / ${s.gorjetas ?? '—'}`;
+  document.getElementById('resStatus').textContent = s.idempotent ? 'Esta comanda já estava fechada. Nada foi cobrado de novo.' : '';
+  const cliente = payload.clienteId && ((state.catalog.clientes || []).find(c => c.id === payload.clienteId)?.nome || 'Cliente selecionado');
+  const somar = pagamentos => pagamentos.reduce((t, p) => t + p.valorCentavos, 0);
+  const total = somar(payload.payments) + (payload.carteira?.resgateCentavos || 0) + (payload.carteira?.fiadoCentavos || 0);
+  const entrou = somar(oQueEntrou(payload));
+  document.getElementById('resValor').textContent = centsToBRL(total);
+  document.getElementById('resForma').textContent = [entrou && entrou !== total ? 'Entrou ' + centsToBRL(entrou) : '', formasDoPagamento(payload, preview).join(' + ') || 'Nada recebido agora', cliente].filter(Boolean).join(' · ');
+  document.getElementById('resItens').innerHTML = linhasDoRecibo(payload, preview);
   document.getElementById('resCaixa').textContent = s.caixaMovimentos ?? '—';
   document.getElementById('cardResultado').classList.remove('hidden');
+  document.getElementById('coGrade').classList.add('co-fechada');
+  document.getElementById('resTitulo').focus?.({ preventScroll: true });
+  document.getElementById('comandasCheckout').scrollIntoView?.({ block: 'start' });
+  stateBus.dispatchEvent(new CustomEvent('checkout:resultado', { detail: { clienteId: payload.clienteId, clienteNome: cliente, itens: payload.itens, horario } }));
 }
 
-async function showRebookingSuggestion(clienteId, servicoId, profissionalId) {
-  const card = document.getElementById('rebookingCard');
-  if (!card) return;
-  card.classList.add('hidden');
-  // Sugestões vêm do painel da operação; quem não tem (profissional) não chama a rota.
-  if (!sessionPode('painel:operacional')) return;
-  const sessao = state.session;
-  const identidade = sessionIdentity(getSession());
-  const versao = versaoDoRascunho();
-  try {
-    const suggestion = await getInsightsRebooking(clienteId, servicoId);
-    if (!mesmoContexto(sessao, identidade) || versao !== versaoDoRascunho() || !suggestion?.dataSugerida) return;
-    document.getElementById('rebookingText').textContent =
-      `Sugerir retorno em ${formatDDMM(suggestion.dataSugerida)} às ${suggestion.horaSugerida}?`;
-    card.dataset.clienteId = clienteId;
-    card.dataset.servicoId = servicoId || '';
-    card.dataset.profissionalId = profissionalId || '';
-    card.dataset.data = suggestion.dataSugerida;
-    card.dataset.horario = suggestion.horaSugerida;
-    card.classList.remove('hidden');
-  } catch (err) {
-    // Sugestão de reagendamento é um extra — falha silenciosa não deve confundir o usuário
-    // logo após o fechamento real da comanda já ter dado certo.
-  }
+// O que o cliente entregou, como no resumo: os pagamentos da comanda mais o troco que ficou de crédito.
+function oQueEntrou({ payments, carteira }) {
+  const troco = carteira?.trocoCentavos || 0;
+  if (!troco) return payments;
+  const naForma = payments.findIndex(p => p.formaCode === carteira.trocoFormaCode);
+  if (naForma < 0) return [...payments, { formaCode: carteira.trocoFormaCode, valorCentavos: troco }];
+  return payments.map((p, i) => (i === naForma ? { ...p, valorCentavos: p.valorCentavos + troco } : p));
 }
 
-async function confirmRebooking() {
-  const card = document.getElementById('rebookingCard');
-  const { clienteId, servicoId, profissionalId, data, horario } = card.dataset;
-  if (!servicoId || !profissionalId || !data || !horario) {
-    card.classList.add('hidden');
-    return;
-  }
-  const btn = document.getElementById('btnRebookingConfirm');
-  btn.disabled = true;
-  try {
-    await api('/agenda', { method: 'POST', body: { clienteId, servicoId, profissionalId, data, horario, permitirConflito: false } });
-    showBanner('Reagendamento criado na agenda.', 'ok');
-    card.classList.add('hidden');
-    stateBus.dispatchEvent(new Event('agenda:recarregar'));
-  } catch (err) {
-    showBanner('Não foi possível criar o reagendamento: ' + err.message, 'error');
-  } finally {
-    btn.disabled = false;
-  }
+const formasDoPagamento = (payload, preview, entrou = oQueEntrou(payload), comValor = entrou.length > 1) => entrou.map(p => {
+  // Pela forma, nunca pela posição: a prévia também traz crédito e fiado na lista.
+  const label = preview?.payments?.find(x => x.formaCode === p.formaCode)?.label || state.catalog.formas_pagamento?.find(f => f.code === p.formaCode)?.label || p.formaCode;
+  return comValor ? label + ' ' + centsToBRL(p.valorCentavos) : label;
+});
+
+function linhasDoRecibo(payload, preview) {
+  const linha = (rotulo, valor) => `<div class="row"><span>${escapeHtml(rotulo)}</span><b>${escapeHtml(valor)}</b></div>`;
+  const itens = payload.itens.map((item, i) => {
+    const valor = preview?.itens?.[i]?.valorLiquidoCentavos;
+    return linha(rotuloDoItem(item), Number.isFinite(valor) ? centsToBRL(valor) : '');
+  });
+  const { gorjetaBrutaCentavos: gorjeta, taxaTotalCentavos: taxa } = preview?.totals || {};
+  if (gorjeta > 0) itens.push(linha('Gorjeta', centsToBRL(gorjeta)));
+  if (taxa > 0) itens.push(linha('Taxa do pagamento', centsToBRL(taxa)));
+  return itens.join('');
+}
+
+// Acabou: a tela de onde a pessoa veio volta sozinha (comandas.js), com o que aconteceu escrito na chegada.
+function sairDaComanda(aviso) {
+  ocultarResultado();
+  stateBus.dispatchEvent(new CustomEvent('checkout:sair', { detail: aviso }));
 }
 
 function limparRascunho() {
   clienteDoRascunho = null;
   agendamentoDoRascunho = null;
   agendamentosGrupoDisponiveis = [];
+  itemDaAgenda = null;
+  servicoEmDuvida = false;
   rascunhoInicial = null;
-  editingItemIdx = null;
   state.agendamentoIdParaCheckout = null;
   state.agendamentoIdsParaCheckout = [];
   marcarProfissionalObrigatorio(false);
@@ -1104,10 +1390,12 @@ function limparRascunho() {
   state.splitEnabled = false;
   state.splits = [{ id: 's1', method: '', amount: '' }];
   resetarEcossistemaCheckout();
+  avisarRecuperacao('');
+  encerrarComandaGuardada();
   limparCamposDeItem();
   invalidatePreview();
   renderVinculo();
-  renderGrupoAgendamentos();
+  renderHorariosFora();
   renderComandaItens();
   hideAttachSuggestion();
   document.getElementById('coAtalhosMsg').textContent = '';
@@ -1119,6 +1407,228 @@ function limparRascunho() {
   renderBarraViva();
 }
 
+// ---- Comanda em andamento guardada neste aparelho ----
+const TEXTO_DO_SALVAMENTO = {
+  salvando: 'Salvando…',
+  enviando: 'Fechando… Mudanças feitas agora ainda não estão salvas.',
+  falhou: 'Não salvo: este aparelho não deixou guardar a comanda. Se fechar o app, ela se perde.',
+  outra: 'Não salvo: há outra comanda em andamento guardada neste aparelho. Conclua esta antes de fechar o app.',
+  fechada: 'Esta comanda foi fechada ou descartada em outra janela. Descarte esta cópia.',
+  mudou: 'Esta comanda mudou em outra janela. Reabra o app para continuar da versão mais nova.',
+  pendente: 'Há um fechamento pendente. Mudanças feitas agora não são salvas até concluir.'
+};
+
+function mostrarSalvamento(estado, em = Date.now()) {
+  const el = document.getElementById('coRascunhoStatus');
+  const texto = estado === 'salvo'
+    ? 'Salvo neste aparelho às ' + new Date(em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) +
+      (lerExtrasDoRascunho().tinhaResgate ? '. O uso da carteira não fica salvo.' : '')
+    : TEXTO_DO_SALVAMENTO[estado] || '';
+  const erro = Boolean(estado) && !['salvo', 'salvando', 'enviando'].includes(estado);
+  if (el) {
+    el.textContent = texto;
+    el.classList.toggle('hidden', !texto);
+    el.classList.toggle('co5-rascunho-erro', erro);
+  }
+  document.getElementById('btnDescartarComanda')?.classList.toggle('hidden', !estado);
+  if (erro && !falhaAvisada) showBanner(texto, 'error');
+  if (estado !== 'salvando') falhaAvisada = erro;
+}
+
+function avisarRecuperacao(texto) {
+  const el = document.getElementById('coRascunhoAviso');
+  if (!el) return;
+  el.textContent = texto;
+  el.classList.toggle('hidden', !texto);
+}
+
+const totalDeTabela = () => [...state.comandaItens, ...camposSemErro()].reduce((t, item) => t + precoDoItem({ ...item, assinaturaId: null }), 0);
+
+// Só ids, quantidades e valores digitados. Profissional ou forma sozinhos não são uma comanda.
+function dadosDoRascunho() {
+  const [servicoId, produtoId, profissionalId, quantidade] = selecaoDeItem();
+  const clienteId = state.fuzzyCliente?.getValue() || clienteDoRascunho || null;
+  if (!state.comandaItens.length && !clienteId && !state.agendamentoIdParaCheckout && !servicoId && !produtoId && !faltaConfirmarRecebido()) return null;
+  const daAgenda = a => ({ id: a.id, data: a.data, horario: a.horario, cliente_id: a.cliente_id, servico_id: a.servico_id, profissional_id: a.profissional_id });
+  return {
+    clienteId,
+    itens: state.comandaItens.map(i => ({ tipo: i.tipo, servicoId: i.servicoId, produtoId: i.produtoId, quantidade: i.quantidade,
+      profissionalId: i.profissionalId, semPlano: i.semPlano, _agendamentoId: i._agendamentoId })),
+    itemDaAgenda: state.comandaItens.indexOf(itemDaAgenda),
+    campos: { servicoId, produtoId, profissionalId, quantidade },
+    servicoEmDuvida: escolhaEmAberto(),
+    forma: state.fuzzyForma?.getValue() || null,
+    dividir: Boolean(state.splitEnabled),
+    splits: (state.splits || []).map(({ method, amount }) => ({ method, amount })),
+    gorjetaCentavos: state.tip || 0,
+    agendamentoId: state.agendamentoIdParaCheckout || null,
+    agendamentoIds: state.agendamentoIdsParaCheckout || [],
+    agendamento: agendamentoDoRascunho ? daAgenda(agendamentoDoRascunho) : null,
+    grupo: agendamentosGrupoDisponiveis.map(daAgenda),
+    intacta: rascunhoInicial !== null && chaveDoRascunho() === rascunhoInicial,
+    tabelaCentavos: totalDeTabela(),
+    extras: lerExtrasDoRascunho()
+  };
+}
+
+// A próxima comanda da tela é outra: não herda o registro (nem o conflito) da que saiu.
+// Comanda marcada como enviada não é apagada aqui; quem resolve é o desfecho do envio.
+function encerrarComandaGuardada() {
+  const sessao = state.session;
+  const identidade = sessionIdentity(getSession());
+  const anterior = comandaGuardada;
+  comandaGuardada = novoRascunho();
+  textoGuardado = 'null';
+  mostrarSalvamento('');
+  filaDoRascunho = filaDoRascunho.then(() => (anterior.rev ? rascunhos.apagar(sessao, anterior) : null)).catch(() => {
+    if (mesmoContexto(sessao, identidade)) showBanner('Não foi possível apagar a comanda anterior deste aparelho. Ela pode reaparecer ao reabrir o app.', 'error');
+  });
+}
+
+// Uma gravação por rodada de eventos: quem limpa e preenche a tela em sequência gera um só registro.
+function guardarRascunho() {
+  if (!guardarAtivo || guardarAgendado) return;
+  guardarAgendado = true;
+  queueMicrotask(() => { guardarAgendado = false; gravarRascunho(); });
+}
+
+function gravarRascunho() {
+  const sessao = state.session;
+  const identidade = sessionIdentity(getSession());
+  if (!guardarAtivo || !mesmoContexto(sessao, identidade)) return;
+  const dados = dadosDoRascunho();
+  const texto = JSON.stringify(dados);
+  if (texto === textoGuardado) return;
+  if (fechamentoEmCurso) { mostrarSalvamento('enviando'); return; } // grava quando o envio terminar
+  // Envio sem resposta desta mesma comanda: guardá-la solta permitiria cobrar de novo ao reabrir.
+  if (comandaGuardada.envio) { mostrarSalvamento('pendente'); return; }
+  if (!dados) { encerrarComandaGuardada(); return; }
+  textoGuardado = texto;
+  const comanda = comandaGuardada;
+  mostrarSalvamento('salvando');
+  filaDoRascunho = filaDoRascunho.then(async () => {
+    if (texto !== textoGuardado) return; // uma mudança mais nova já está na fila
+    let r;
+    try {
+      r = await rascunhos.salvar(sessao, comanda, dados);
+      if (r.motivo === 'pendente' && (await fechamentos.recuperar(sessao)).orfa) r = await rascunhos.salvar(sessao, comanda, dados);
+    }
+    catch (_) { r = { ok: false, motivo: 'falhou' }; }
+    if (r.ok) comanda.rev = r.rev;
+    if (texto !== textoGuardado) return;
+    if (!r.ok) textoGuardado = ''; // a próxima ação tenta gravar de novo
+    if (mesmoContexto(sessao, identidade)) mostrarSalvamento(r.ok ? 'salvo' : r.motivo);
+  });
+}
+
+// Preço, plano e vínculo não voltam prontos: a tela mostra o catálogo de agora e o Simular é obrigatório.
+function restaurarRascunho({ id, rev, em, dados }) {
+  const mudancas = [];
+  // Campo que não aceita mais o valor guardado fica vazio, e a tela diz qual foi.
+  const repor = (campo, valor, rotulo) => {
+    campo.setValue(valor || null);
+    if (valor && !campo.getValue()) mudancas.push(rotulo + ' não está mais disponível');
+  };
+  const ativo = (lista, x) => (lista || []).some(i => i.id === x && i.ativo !== false);
+  const { servicos, produtos, profissionais, formas_pagamento: formas } = state.catalog;
+  const atual = a => (a ? findAgendaItemById(a.id) || a : null);
+  repor(state.fuzzyCliente, dados.clienteId, 'o cliente');
+  clienteDoRascunho = state.fuzzyCliente.getValue();
+  const guardados = dados.itens.map(i => ({ ...i }));
+  state.comandaItens = guardados.filter(i => (i.tipo === 'servico' ? ativo(servicos, i.servicoId) : ativo(produtos, i.produtoId)));
+  if (state.comandaItens.length < guardados.length) mudancas.push('saiu item que não está mais no catálogo');
+  let semProfissional = false;
+  for (const item of state.comandaItens) {
+    if (!item.profissionalId || ativo(profissionais, item.profissionalId)) continue;
+    item.profissionalId = item.tipo === 'servico' ? null : undefined;
+    semProfissional = true;
+  }
+  if (semProfissional) mudancas.push('há item sem profissional ativo');
+  itemDaAgenda = state.comandaItens.find(i => i === guardados[dados.itemDaAgenda]) || null;
+  state.agendamentoIdParaCheckout = dados.agendamentoId || null;
+  state.agendamentoIdsParaCheckout = dados.agendamentoIds || [];
+  agendamentoDoRascunho = atual(dados.agendamento);
+  agendamentosGrupoDisponiveis = (dados.grupo || []).map(atual);
+  const campos = dados.campos || {};
+  repor(state.fuzzyProfissional, campos.profissionalId, 'o profissional escolhido');
+  repor(state.fuzzyServico, campos.servicoId, 'o serviço escolhido');
+  // Versão anterior: item da agenda na lista e serviço no campo era a pergunta "trocar ou somar" sem resposta.
+  servicoEmDuvida = Boolean(state.fuzzyServico.getValue() && (dados.servicoEmDuvida || dados.itemDaAgenda >= 0));
+  repor(state.fuzzyProduto, campos.produtoId, 'o produto escolhido');
+  document.getElementById('coProdutoQtd').value = campos.quantidade || '1';
+  repor(state.fuzzyForma, dados.forma, 'a forma de pagamento');
+  state.tip = dados.gorjetaCentavos || 0;
+  state.splitEnabled = Boolean(dados.dividir);
+  state.splits = (dados.splits || []).map(({ method, amount }, i) => ({
+    id: 's' + (i + 1), method: (formas || []).some(f => f.code === method && f.ativo !== false) ? method : '', amount
+  }));
+  if (state.splits.some((x, i) => x.method !== dados.splits[i].method)) mudancas.push('uma forma da divisão não está mais disponível');
+  const { valorRecebidoCentavos, gorjetas = [], tinhaResgate, recebidoBaseCentavos = null, recebidoAConfirmar, recebidoAntesCentavos = null } = dados.extras || {};
+  const tabelaMudou = totalDeTabela() !== dados.tabelaCentavos;
+  // Rascunho de versão anterior: a gorjeta por profissional saiu da tela (D-146).
+  if (gorjetas.length) mudancas.push('informe a gorjeta de novo, no campo Gorjeta');
+  // O saldo da carteira pode ter mudado, e o valor recebido dependia dele: os dois são pedidos de novo.
+  // Quem nunca informou valor recebido só refaz o uso da carteira.
+  const informado = Number.isFinite(valorRecebidoCentavos);
+  if (tinhaResgate) mudancas.push('informe de novo o uso da carteira' + (informado ? ' e o valor recebido' : ''));
+  const aConfirmar = Boolean(recebidoAConfirmar || (informado && (tinhaResgate || recebidoBaseCentavos === null || tabelaMudou || gorjetas.length > 0)));
+  restaurarExtrasDoRascunho({
+    valorRecebidoCentavos: tinhaResgate ? null : valorRecebidoCentavos, recebidoBaseCentavos,
+    recebidoAConfirmar: aConfirmar, recebidoAntesCentavos: aConfirmar && informado ? valorRecebidoCentavos : recebidoAntesCentavos
+  });
+  if (tabelaMudou) {
+    mudancas.push('o total de tabela mudou de ' + centsToBRL(dados.tabelaCentavos) + ' para ' + centsToBRL(totalDeTabela()));
+  }
+  // Item que saiu do catálogo leva o horário dele: sem cobrança, ele segue aberto.
+  if (agendamentosGrupoDisponiveis.length) acertarHorarios();
+  else { renderVinculo(); renderHorariosFora(); }
+  renderComandaItens();
+  renderTipStepper();
+  document.getElementById('coFormaField')?.classList.toggle('hidden', state.splitEnabled);
+  renderSplitToggle();
+  renderSplitRows();
+  renderFormaChips();
+  rascunhoInicial = dados.intacta && !mudancas.length ? chaveDoRascunho() : null;
+  comandaGuardada = { id, rev };
+  textoGuardado = JSON.stringify(dadosDoRascunho());
+  mostrarSalvamento('salvo', em);
+  avisarRecuperacao(mudancas.length ? 'Comanda recuperada, mas confira: ' + mudancas.join('; ') + '.' : '');
+  const nome = state.catalog.clientes?.find(c => c.id === clienteDoRascunho)?.nome;
+  showBanner('Comanda ' + (nome ? 'de ' + nome : 'em andamento') + ' recuperada. Abra Comandas e toque em "Continuar comanda".', 'ok');
+}
+
+async function recuperarRascunho() {
+  const sessao = state.session;
+  const identidade = sessionIdentity(getSession());
+  const continua = () => mesmoContexto(sessao, identidade);
+  if (!continua()) return;
+  try {
+    const { pendente, rascunho, orfa, expirada } = await fechamentos.recuperar(sessao);
+    if (!continua()) return;
+    if (orfa) showBanner('A última comanda foi enviada para fechamento. Confira no Histórico antes de lançar de novo.', 'error');
+    if (expirada) showBanner('Uma comanda ficou mais de 24 horas sem mudanças e saiu deste aparelho.', 'error');
+    if (pendente) {
+      mostrarPendencia(pendente);
+      showBanner('Há um fechamento pendente. Abra Comandas para conferir e retomar.', 'error');
+      return;
+    }
+    if (!rascunho) return;
+    if (!temDadosDoRascunho()) restaurarRascunho(rascunho);
+  } catch (_) {
+    if (continua()) showBanner('Não foi possível ler a comanda guardada neste aparelho.', 'error');
+  } finally {
+    if (continua()) {
+      guardarAtivo = true;
+      guardarRascunho();
+    }
+  }
+}
+
+function descartarComanda() {
+  if (fechamentoEmCurso || !window.confirm('Descartar esta comanda? Os itens saem da tela e deste aparelho.')) return;
+  limparRascunho();
+}
+
 function renderVinculo() {
   const el = document.getElementById('coVinculo');
   const ids = Array.isArray(state.agendamentoIdsParaCheckout) ? state.agendamentoIdsParaCheckout.filter(Boolean) : [];
@@ -1128,66 +1638,55 @@ function renderVinculo() {
   if (!id) { el.textContent = ''; return; }
   if (ids.length > 1) {
     const dia = ag?.data ? ` de ${formatDDMM(String(ag.data).slice(0, 10))}` : '';
-    el.textContent = `${ids.length} horários${dia} agrupados na mesma comanda`;
+    el.textContent = `${ids.length} horários${dia}`;
     return;
   }
   el.textContent = ag?.data && ag?.horario
-    ? `Agendamento de ${formatDDMM(String(ag.data).slice(0, 10))} às ${String(ag.horario).slice(0, 5)}`
-    : 'Vinculada ao agendamento';
+    ? `Agenda de ${formatDDMM(String(ag.data).slice(0, 10))}, ${String(ag.horario).slice(0, 5)}`
+    : 'Horário da agenda';
 }
 
-function alternarAgendamentoNoGrupo(agendamentoId, marcado) {
-  const ag = agendamentosGrupoDisponiveis.find(a => a.id === agendamentoId);
-  if (!ag) return;
-  const ativos = new Set(state.agendamentoIdsParaCheckout || []);
-  if (marcado) ativos.add(agendamentoId);
-  else ativos.delete(agendamentoId);
-  state.agendamentoIdsParaCheckout = agendamentosGrupoDisponiveis.filter(a => ativos.has(a.id)).map(a => a.id);
-  state.agendamentoIdParaCheckout = state.agendamentoIdsParaCheckout[0] || null;
-  agendamentoDoRascunho = agendamentosGrupoDisponiveis.find(a => a.id === state.agendamentoIdParaCheckout) || null;
-  if (marcado) {
-    const jaExiste = state.comandaItens.some(i => i._agendamentoId === ag.id);
-    if (!jaExiste && ag.servico_id && state.comandaItens.length < MAX_ITENS) {
-      state.comandaItens.push({ tipo: 'servico', servicoId: ag.servico_id, profissionalId: ag.profissional_id || null, _agendamentoId: ag.id });
-      if (!ag.profissional_id) showBanner(MSG_ITEM_SEM_PROFISSIONAL, 'error');
-    }
-  } else {
-    state.comandaItens = state.comandaItens.filter(i => i._agendamentoId !== ag.id);
-  }
+// Horário do dia está na comanda quando um item é dele: entra e sai junto com o item.
+function acertarHorarios() {
+  const naComanda = new Set(state.comandaItens.map(i => i._agendamentoId).filter(Boolean));
+  const dentro = agendamentosGrupoDisponiveis.filter(a => naComanda.has(a.id));
+  agendamentoDoRascunho = dentro.find(a => a.id === state.agendamentoIdParaCheckout) || dentro[0] || null;
+  state.agendamentoIdsParaCheckout = dentro.map(a => a.id);
+  state.agendamentoIdParaCheckout = agendamentoDoRascunho?.id || null;
   renderVinculo();
-  renderGrupoAgendamentos();
+  renderHorariosFora();
+}
+
+function incluirHorario(agendamentoId) {
+  const ag = agendamentosGrupoDisponiveis.find(a => a.id === agendamentoId);
+  if (!ag || state.comandaItens.some(i => i._agendamentoId === ag.id)) return;
+  // O mesmo serviço, com a mesma pessoa, já lançado sem horário é este: não cobra duas vezes.
+  const semHorario = state.comandaItens.find(i => i.tipo === 'servico' && !i._agendamentoId && i.servicoId === ag.servico_id && i.profissionalId === ag.profissional_id);
+  if (!semHorario && state.comandaItens.length >= MAX_ITENS) return showBanner(`Uma comanda aceita até ${MAX_ITENS} itens.`, 'error');
+  if (semHorario) semHorario._agendamentoId = ag.id;
+  else state.comandaItens.push({ tipo: 'servico', servicoId: ag.servico_id, profissionalId: ag.profissional_id || null, _agendamentoId: ag.id });
+  acertarHorarios();
   renderComandaItens();
   invalidatePreview();
 }
 
-function renderGrupoAgendamentos() {
-  const box = document.getElementById('coGrupoAgendamentos');
+// Só o que falta: horário aberto deste cliente, no dia, que não está em nenhum item.
+function renderHorariosFora() {
+  const box = document.getElementById('coHorariosFora');
   if (!box) return;
-  if (agendamentosGrupoDisponiveis.length < 2) {
-    box.classList.add('hidden');
-    box.innerHTML = '';
-    return;
-  }
-  const ativos = new Set(state.agendamentoIdsParaCheckout || []);
-  const linhas = agendamentosGrupoDisponiveis.map(a => {
-    const hora = a.horario ? String(a.horario).slice(0, 5) : '--:--';
-    const serv = escapeHtml((state.catalog.servicos || []).find(s => s.id === a.servico_id)?.nome || 'Serviço');
-    const prof = escapeHtml((state.catalog.profissionais || []).find(p => p.id === a.profissional_id)?.nome || 'Profissional');
-    const checked = ativos.has(a.id) ? ' checked' : '';
-    return `<label class="co-grupo-item"><input type="checkbox" data-co-ag="${escapeHtml(a.id)}"${checked}/><span><b>${escapeHtml(hora)}</b> · ${serv} (${prof})</span></label>`;
-  });
-  const titulo = ativos.size
-    ? 'Horários deste cliente no dia (desmarque se não for cobrar agora):'
-    : 'Horários abertos deste cliente hoje (marque para incluir na comanda):';
-  box.innerHTML = `<p class="co-grupo-titulo">${escapeHtml(titulo)}</p>${linhas.join('')}`;
-  box.classList.remove('hidden');
+  const fora = agendamentosGrupoDisponiveis.filter(a => a.servico_id && !state.comandaItens.some(i => i._agendamentoId === a.id));
+  box.classList.toggle('hidden', !fora.length);
+  if (!fora.length) { box.innerHTML = ''; return; }
+  const nomeDe = (lista, id) => (lista || []).find(x => x.id === id)?.nome;
+  const dia = String(fora[0].data || '').slice(0, 10);
+  const quando = !dia || dia === new Date().toLocaleDateString('en-CA') ? 'hoje' : 'em ' + formatDDMM(dia);
+  box.innerHTML = `<p class="co-dlg-nota">Horário aberto ${escapeHtml(quando)}, fora desta comanda</p>` + fora.map(a =>
+    `<button type="button" class="co-opcao co-opcao-linha" data-incluir-horario="${escapeHtml(a.id)}"><span>${escapeHtml(horaDe(a))} · ${escapeHtml(nomeDe(state.catalog.servicos, a.servico_id) || 'Serviço')}<small>${escapeHtml(nomeDe(state.catalog.profissionais, a.profissional_id) || 'Sem profissional')}</small></span><b>Incluir</b></button>`).join('');
 }
 
 function aplicarGrupoDoDia(doDia, principal) {
   agendamentosGrupoDisponiveis = doDia;
-  state.agendamentoIdsParaCheckout = doDia.map(a => a.id);
-  state.agendamentoIdParaCheckout = (principal && principal.id) || doDia[0].id;
-  agendamentoDoRascunho = principal || doDia[0];
+  state.agendamentoIdParaCheckout = principal?.id || null;
   state.comandaItens = [];
   for (const a of doDia) {
     if (a.servico_id && state.comandaItens.length < MAX_ITENS) {
@@ -1197,8 +1696,7 @@ function aplicarGrupoDoDia(doDia, principal) {
   if (servicosSemProfissional()) showBanner(MSG_ITEM_SEM_PROFISSIONAL, 'error');
   state.fuzzyServico?.setValue(null);
   state.fuzzyProfissional?.setValue(principal?.profissional_id || doDia[0].profissional_id || null);
-  renderVinculo();
-  renderGrupoAgendamentos();
+  acertarHorarios();
   renderComandaItens();
 }
 
@@ -1216,6 +1714,7 @@ async function atualizarPendenciaAoAbrir() {
 }
 
 function abrirRascunho(item) {
+  trazerCamposParaLista();
   stateBus.dispatchEvent(new CustomEvent('checkout:draft-open', { detail: item }));
   return atualizarPendenciaAoAbrir();
 }
@@ -1243,13 +1742,23 @@ export function prefillCheckoutFromAgendamento(item) {
     state.agendamentoIdsParaCheckout = [item.id];
     state.fuzzyServico.setValue(item.servico_id || null);
     state.fuzzyProfissional.setValue(item.profissional_id || null);
+    // Com serviço e profissional da agenda, o item já entra na lista (o mesmo que o Simular montaria
+    // a partir dos campos). Sem profissional, segue nos campos até alguém dizer quem atendeu.
+    if (item.servico_id && item.profissional_id) {
+      const daAgenda = camposSemErro();
+      if (daAgenda.length) {
+        state.comandaItens.push(...daAgenda);
+        itemDaAgenda = daAgenda[0];
+        limparCamposDeItem({ manterProfissional: true });
+        renderComandaItens();
+      }
+    }
     if (item.servico_id && !item.profissional_id) {
       marcarProfissionalObrigatorio(true);
-      showBanner('Agendamento sem profissional: escolha quem atendeu antes de simular.', 'error');
-      document.getElementById('coProfissional')?.focus();
+      showBanner('Agendamento sem profissional: escolha quem atendeu.', 'error');
     }
     renderVinculo();
-    renderGrupoAgendamentos();
+    renderHorariosFora();
   }
   renderFormaChips();
   renderBarraViva();
@@ -1267,25 +1776,33 @@ export function onCheckoutFieldChanged(campo) {
   if (campo === 'cliente') {
     const cliente = state.fuzzyCliente.getValue();
     if (cliente !== clienteDoRascunho) {
-      if (state.agendamentoIdParaCheckout || clienteDoRascunho) {
-        if (!window.confirm('Trocar de cliente e descartar os dados da comanda atual?')) {
+      // Os itens ficam. O horário da agenda é de quem estava: a comanda segue sem ele, porque o servidor
+      // recusa fechar um atendimento com outro cliente.
+      if (state.agendamentoIdParaCheckout) {
+        if (!window.confirm('Trocar de cliente? Os itens ficam. O horário da agenda continua aberto, no nome de quem marcou.')) {
           state.fuzzyCliente.setValue(clienteDoRascunho);
           return;
         }
-        limparRascunho();
-        state.fuzzyCliente.setValue(cliente);
-      }
-      clienteDoRascunho = cliente;
-      if (cliente && !state.agendamentoIdParaCheckout && !state.comandaItens.length) {
-        const hoje = new Date().toLocaleDateString('en-CA');
-        const doDia = agendamentosAbertosDoClienteNoDia(cliente, hoje);
-        agendamentosGrupoDisponiveis = doDia.length > 1 ? doDia : [];
-        renderGrupoAgendamentos();
-      } else if (!cliente) {
+        state.agendamentoIdParaCheckout = null;
+        state.agendamentoIdsParaCheckout = [];
+        agendamentoDoRascunho = null;
         agendamentosGrupoDisponiveis = [];
-        renderGrupoAgendamentos();
+        itemDaAgenda = null;
+        rascunhoInicial = null;
+        state.comandaItens.forEach(i => { delete i._agendamentoId; });
+        renderVinculo();
+        renderHorariosFora();
       }
-      state.comandaItens.forEach(limparCobertura);
+      // Valor recebido e crédito eram da conta do cliente anterior: não passam para outra pessoa. Se havia
+      // valor informado, a tela pergunta de novo.
+      if (clienteDoRascunho) resetarEcossistemaCheckout({ perguntarRecebido: true });
+      clienteDoRascunho = cliente;
+      // Os horários oferecidos são sempre os do cliente de agora; só entram se alguém marcar.
+      const doDia = agendamentosAbertosDoClienteNoDia(cliente, new Date().toLocaleDateString('en-CA'));
+      agendamentosGrupoDisponiveis = doDia;
+      renderHorariosFora();
+      // "Não usar o plano" era escolha de quem saiu.
+      state.comandaItens.forEach(i => { delete i.semPlano; limparCobertura(i); });
       renderComandaItens();
     }
     atualizarCarteiraCliente(state.fuzzyCliente.getValue() || null);
@@ -1337,7 +1854,6 @@ function invalidatePayload() {
   revisaoRascunho++;
   limparResumo();
   ocultarResultado();
-  document.getElementById('rebookingCard').classList.add('hidden');
   if (state.splitEnabled) updateLastSplitRowDisplay();
 }
 
@@ -1358,26 +1874,41 @@ export function decrementTip() {
 export function renderSplitToggle() {
   const toggle = document.getElementById('splitToggle');
   if (toggle) {
-    toggle.classList.toggle('enabled', state.splitEnabled);
-    toggle.setAttribute('aria-checked', state.splitEnabled ? 'true' : 'false');
+      toggle.setAttribute('aria-checked', state.splitEnabled ? 'true' : 'false');
   }
 }
 
 export function toggleSplitPayment() {
   state.splitEnabled = !state.splitEnabled;
   if (state.splitEnabled && state.splits.length < 2) {
-    // Já abre com duas linhas; a primeira herda a forma escolhida no campo único, se houver.
-    state.splits = [{ id: 's1', method: state.fuzzyForma.getValue() || '', amount: '' }, { id: 's2', method: '', amount: '' }];
+    // Já abre com duas linhas: a primeira herda a forma escolhida, com metade do valor.
+    const metade = Math.ceil(emDinheiro(totalParaDividir()) / 2);
+    state.splits = [{ id: 's1', method: state.fuzzyForma.getValue() || '', amount: metade ? centsToBRL(metade) : '' }, { id: 's2', method: '', amount: '' }];
   }
   // Dividido: o campo de forma única sai da tela para não haver duas respostas à mesma pergunta.
   document.getElementById('coFormaField')?.classList.toggle('hidden', state.splitEnabled);
   renderSplitToggle();
+  renderFormaChips();
   renderSplitRows();
   invalidatePayload();
 }
 
+// Um toque escolhe a forma. Se estava dividido, volta a ser uma só.
+export function escolherForma(code) {
+  if (state.splitEnabled) toggleSplitPayment();
+  state.fuzzyForma.setValue(code);
+  renderFormaChips();
+  invalidatePayload();
+}
+
+export function definirGorjeta(centavos) {
+  state.tip = Math.max(0, Math.trunc(Number(centavos)) || 0);
+  renderTipStepper();
+  invalidatePreview();
+}
+
 // Restante da última linha (não digitável) = total confirmado no preview - soma das outras linhas
-function lastSplitRemainderCentavos(total = totalParaDividir()) {
+function lastSplitRemainderCentavos(total = emDinheiro(totalParaDividir())) {
   const outrasCentavos = state.splits.slice(0, -1).reduce((sum, s) => sum + valorDaLinha(s.amount), 0);
   return total - outrasCentavos;
 }
@@ -1387,11 +1918,14 @@ function updateLastSplitRowDisplay() {
   const el = document.querySelector(`.split-row-amount[data-split-idx="${lastIdx}"]`);
   const dica = document.getElementById('splitDica');
   const total = totalParaDividir();
-  const semPagar = semCobranca(total, state.comandaItens);
-  const restante = lastSplitRemainderCentavos(total);
+  const coberta = semCobranca(total, state.comandaItens);
+  const semPagar = coberta || (total > 0 && !emDinheiro(total));
+  const restante = lastSplitRemainderCentavos();
   if (el) el.textContent = semPagar ? 'sem cobrança' : restante > 0 ? centsToBRL(restante) : 'sem restante';
-  if (dica) dica.textContent = semPagar ? 'Esta comanda está coberta pelo plano.'
-    : restante > 0 ? 'A última forma recebe o restante. Depois, toque em "Simular comanda".'
+  if (dica) dica.textContent = semPagar && dividirComCarteira(total).trocoCentavos ? 'O valor vira crédito do cliente e entra em uma forma só. Desligue a divisão e escolha a forma.'
+    : coberta ? 'Esta comanda está coberta pelo plano.'
+    : semPagar ? 'Nada a receber agora: a comanda fica no crédito ou fiado do cliente.'
+    : restante > 0 ? 'A última forma recebe o restante.'
     : 'Os valores já cobrem o total. Diminua um valor ou remova uma forma.';
 }
 
@@ -1467,13 +2001,13 @@ export function addSplitRow() {
 export function validateSplitPayment() {
   if (!state.splitEnabled) return true; // Sem split, sempre válido
   const total = totalParaDividir();
-  if (semCobranca(total, state.comandaItens)) return true;
+  if (semCobranca(total, state.comandaItens) || !emDinheiro(total)) return true;
   if (state.splits.length < 2 || state.splits.some(split => !split.method)) return false;
 
   const outras = state.splits.slice(0, -1);
   if (outras.some(split => valorDaLinha(split.amount) <= 0)) return false;
 
-  return lastSplitRemainderCentavos(total) > 0;
+  return lastSplitRemainderCentavos() > 0;
 }
 
 export function updateSubmitButtonState() {
@@ -1484,8 +2018,10 @@ export function updateSubmitButtonState() {
   }
   const btnSimular = document.getElementById('btnSimular');
   if (btnSimular) {
-    btnSimular.disabled = fechamentoEmCurso || coberturaPendente;
-    btnSimular.classList.toggle('co-btn-secundario', temResumo);
+    // Sem internet, Simular não teria resposta: o botão espera, em vez de falhar depois do toque.
+    const semInternet = isOfflineCheckoutBlocked();
+    btnSimular.disabled = fechamentoEmCurso || coberturaPendente || semInternet;
+    btnSimular.textContent = semInternet ? 'Fechar quando a internet voltar' : 'Conferir o total';
   }
   renderBarraViva();
 }
@@ -1531,10 +2067,9 @@ export async function onServicoSelected(servicoId) {
 function addAttachSuggestion() {
   const el = document.getElementById('attachSuggestion');
   const produtoId = el?.dataset.produtoId;
-  if (!produtoId || !state.fuzzyProduto) return;
-  state.fuzzyProduto.setValue(produtoId);
+  if (!produtoId) return;
   hideAttachSuggestion();
-  invalidatePreview();
+  adicionarNaComanda('produto', produtoId);
 }
 
 export function initCheckout() {
@@ -1547,14 +2082,15 @@ export function initCheckout() {
     <p id="checkoutPendenteItens"></p>
     <p id="checkoutPendenteTotal"></p>
     <div class="checkout-actions"><button type="button" class="btn btn-primary" id="btnRetomarFechamento">Retomar fechamento pendente</button></div>`;
-  document.getElementById('cardPreview').before(pendente);
+  document.getElementById('coGrade').before(pendente);
   document.getElementById('btnRetomarFechamento').addEventListener('click', () => enviarFechamento(true));
   onAuthContextChanged(() => {
+    guardarAtivo = false; // a tela esvazia na troca de conta: isso não pode apagar o que está guardado
     pedidoDeSimulacao++;
     versaoDosAtalhos++;
     consultaDosAtalhos = null;
     atalhosProntos = false;
-    rascunhoDaPendencia = null;
+    delete comandaGuardada.envio;
     reparoDaAgenda = null;
     totalConfirmado = null;
     resumoExibido = null;
@@ -1566,24 +2102,26 @@ export function initCheckout() {
   });
   document.getElementById('btnRepararVinculo').addEventListener('click', repararVinculo);
   document.getElementById('btnSimular').addEventListener('click', simular);
+  for (const evento of ['online', 'offline']) window.addEventListener?.(evento, updateSubmitButtonState);
   document.getElementById('btnFechar').addEventListener('click', fechar);
   document.getElementById('btnAddItem').addEventListener('click', adicionarItem);
+  document.getElementById('btnDescartarComanda').addEventListener('click', descartarComanda);
+  stateBus.addEventListener('comanda:carteira', invalidatePayload);
+  // Campos do bloco de recebimento não passam pela barra de total.
+  for (const evento of ['input', 'change', 'click']) document.getElementById('comandasCheckout').addEventListener(evento, guardarRascunho);
+  document.getElementById('btnSubstituirServico').addEventListener('click', substituirServico);
   document.getElementById('coAtalhosLista').addEventListener('click', ev => {
     const btn = ev.target.closest('[data-atalho]');
     if (!btn) return;
-    const antes = state.comandaItens.length;
-    usarAtalho(btn.dataset.atalho, btn.dataset.id);
-    // Retorno visual curto só quando o item entrou de fato na comanda.
-    if (state.comandaItens.length > antes) {
-      btn.classList.remove('co-atalho-ok');
-      void btn.offsetWidth; // reinicia a animação em toques seguidos
-      btn.classList.add('co-atalho-ok');
-    }
+    stateBus.dispatchEvent(new CustomEvent('comanda:adicionar', { detail: { tipo: btn.dataset.atalho, id: btn.dataset.id } }));
   });
   stateBus.addEventListener('catalog:updated', () => {
     renderAtalhos();
     renderFormaChips();
     renderComandaItens();
+    if (recuperacaoPedida || !state.fuzzyForma) return;
+    recuperacaoPedida = true; // primeira pintura do app, com catálogo e campos prontos
+    recuperarRascunho();
   });
   stateBus.addEventListener('checkout:draft-open', () => {
     carregarAtalhos();
@@ -1600,10 +2138,7 @@ export function initCheckout() {
   });
   document.getElementById('coFormaChips')?.addEventListener('click', ev => {
     const btn = ev.target.closest('[data-forma-chip]');
-    if (!btn || !state.fuzzyForma) return;
-    state.fuzzyForma.setValue(btn.dataset.formaChip);
-    renderFormaChips();
-    invalidatePayload();
+    if (btn && state.fuzzyForma) escolherForma(btn.dataset.formaChip);
   });
   document.getElementById('coTaxaAviso').addEventListener('click', ev => {
     const btn = ev.target.closest('#btnTrocarForma');
@@ -1615,65 +2150,7 @@ export function initCheckout() {
   });
   document.getElementById('coItensLista').addEventListener('click', ev => {
     const semPlano = ev.target.closest('[data-sem-plano]');
-    if (semPlano) {
-      const item = state.comandaItens[Number(semPlano.dataset.semPlano)];
-      if (item) {
-        item.semPlano = true;
-        limparCobertura(item);
-        renderComandaItens();
-        invalidatePreview();
-      }
-      return;
-    }
-    const editarBtn = ev.target.closest('[data-editar-item]');
-    if (editarBtn) {
-      const idx = Number(editarBtn.dataset.editarItem);
-      editingItemIdx = editingItemIdx === idx ? null : idx;
-      renderComandaItens();
-      return;
-    }
-    const cancelarEdit = ev.target.closest('[data-cancelar-edit]');
-    if (cancelarEdit) {
-      editingItemIdx = null;
-      renderComandaItens();
-      return;
-    }
-    const salvarEdit = ev.target.closest('[data-salvar-item]');
-    if (salvarEdit) {
-      const idx = Number(salvarEdit.dataset.salvarItem);
-      const item = state.comandaItens[idx];
-      if (!item) return;
-      const profSel = document.querySelector(`[data-edit-prof="${idx}"]`);
-      const nextProf = profSel ? profSel.value : '';
-      if (item.tipo === 'servico' && !nextProf) {
-        showBanner('Selecione o profissional do serviço.', 'error');
-        return;
-      }
-      if (item.tipo === 'produto') {
-        const qtdInp = document.querySelector(`[data-edit-qtd="${idx}"]`);
-        const nextQtd = Number(qtdInp ? qtdInp.value : item.quantidade || 1);
-        if (!Number.isInteger(nextQtd) || nextQtd < 1 || nextQtd > 99) {
-          showBanner('Quantidade do produto deve ser um número inteiro de 1 a 99.', 'error');
-          return;
-        }
-        item.quantidade = nextQtd;
-        item.profissionalId = nextProf || undefined;
-      } else {
-        item.profissionalId = nextProf;
-      }
-      editingItemIdx = null;
-      limparCobertura(item);
-      renderComandaItens();
-      invalidatePreview();
-      return;
-    }
-    const btn = ev.target.closest('[data-remover-item]');
-    if (btn) {
-      const idx = Number(btn.dataset.removerItem);
-      if (editingItemIdx === idx) editingItemIdx = null;
-      else if (editingItemIdx !== null && editingItemIdx > idx) editingItemIdx--;
-      removerItem(idx);
-    }
+    if (semPlano) dispensarPlano(Number(semPlano.dataset.semPlano));
   });
 
   const tabs = document.getElementById('checkoutTabs');
@@ -1691,32 +2168,23 @@ export function initCheckout() {
   const tipMinusBtn = document.getElementById('tipMinusBtn');
   if (tipPlusBtn) tipPlusBtn.addEventListener('click', incrementTip);
   if (tipMinusBtn) tipMinusBtn.addEventListener('click', decrementTip);
-  document.querySelector('.co-tip-presets')?.addEventListener('click', ev => {
-    const btn = ev.target.closest('[data-tip-add]');
-    if (!btn) return;
-    const add = Number(btn.dataset.tipAdd) || 0;
-    if (add > 0) {
-      state.tip = (state.tip || 0) + add;
-      renderTipStepper();
-      invalidatePreview();
-    }
-  });
-
   const splitToggle = document.getElementById('splitToggle');
   if (splitToggle) splitToggle.addEventListener('click', toggleSplitPayment);
 
   const addSplitRowBtn = document.getElementById('addSplitRowBtn');
   if (addSplitRowBtn) addSplitRowBtn.addEventListener('click', addSplitRow);
 
-  document.getElementById('btnRebookingConfirm')?.addEventListener('click', confirmRebooking);
-  document.getElementById('btnRebookingDismiss')?.addEventListener('click', () => {
-    document.getElementById('rebookingCard').classList.add('hidden');
+  document.getElementById('btnSairDaComanda').addEventListener('click', () => {
+    const { duvida } = document.getElementById('btnSairDaComanda').dataset || {};
+    sairDaComanda({ tipo: duvida ? 'warning' : 'success', titulo: 'Comanda fechada, ' + document.getElementById('resValor').textContent,
+      mensagem: duvida ? `Confira na Agenda se o retorno das ${duvida} foi marcado.` : '' });
   });
+  // Retorno marcado também encerra, a não ser que a agenda desta comanda ainda peça conserto.
+  stateBus.addEventListener('retorno:marcado', ev => { if (!reparoDaAgenda) sairDaComanda(ev.detail); });
 
-  document.getElementById('coGrupoAgendamentos')?.addEventListener('change', (ev) => {
-    const chk = ev.target && ev.target.closest ? ev.target.closest('input[data-co-ag]') : null;
-    if (!chk) return;
-    alternarAgendamentoNoGrupo(chk.dataset.coAg, Boolean(chk.checked));
+  document.getElementById('coHorariosFora')?.addEventListener('click', ev => {
+    const btn = ev.target.closest('[data-incluir-horario]');
+    if (btn) incluirHorario(btn.dataset.incluirHorario);
   });
 
   document.getElementById('btnAttachSuggestionAdd')?.addEventListener('click', addAttachSuggestion);
@@ -1734,6 +2202,8 @@ export function initCheckout() {
       }
       if (id === 'coCliente' || id === 'coServico') hideAttachSuggestion();
       if (id === 'coProfissional') marcarProfissionalObrigatorio(false);
+      // Este listener roda antes do do FuzzyField, que só então apaga a seleção digitada por cima.
+      if (id === 'coServico' || id === 'coProfissional') setTimeout(renderBarraViva, 0);
       invalidatePreview();
       queueMicrotask(() => {
         if (state.splitEnabled) updateLastSplitRowDisplay();

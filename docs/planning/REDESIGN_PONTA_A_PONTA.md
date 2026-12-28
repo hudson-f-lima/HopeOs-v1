@@ -61,7 +61,9 @@
 - **Remover os 170 usos de `--md-*`**, mapeando cada um para o token novo.
 
 ### 5.2 Componentes base
-Botão (principal, secundário, perigo, só ícone), campo e rótulo, seletor por toque (chips), controle segmentado, cartão, linha de lista, barra de progresso, gaveta, toast, estado vazio com ação, esqueleto, barra inferior. Cada um com estados: normal, foco, pressionado, desabilitado, carregando, erro.
+Botão (principal, secundário, perigo, só ícone), campo e rótulo, seletor por toque (chips), controle segmentado, cartão, linha de lista, barra de progresso, gaveta, toast, estado vazio com ação, microcard, esqueleto, barra inferior. Cada um com estados: normal, foco, pressionado, desabilitado, carregando, erro.
+
+**Microcard:** uma linha para dado de apoio dentro de uma tarefa. Aparece só quando há algo a apresentar e nunca some por falha de consulta. Regra e exemplos: [`references/spec.md`](../../.claude/skills/intelligent-compact-ui-ux/references/spec.md) da skill de interface.
 
 ### 5.3 Telas e fluxos por papel
 

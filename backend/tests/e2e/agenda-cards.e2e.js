@@ -110,6 +110,13 @@ async function irPara(p, data) {
   confere('"Ver todos os ícones" mostra a legenda completa (8) e esconde a do card', todos === 8 && await p.locator('#legendaTodos').isVisible() && !(await p.locator('#legendaDoCard').isVisible()), String(todos));
   await p.evaluate(() => document.getElementById('actionSheet').classList.add('hidden'));
 
+  // D-152: horário de amanhã não oferece fechar a comanda e diz por quê; o já concluído não ganha a explicação.
+  confere('k3 concluído não explica o dia', await p.locator('#sheetDiaFuturo').count() === 0);
+  await card(k[0]).click(); await p.waitForSelector('#sheetDiaFuturo', { timeout: 5000 });
+  confere('k1 de amanhã: sem checkout, com o motivo e com as outras ações', /só fecha no dia do atendimento ou depois/.test(await p.textContent('#sheetDiaFuturo'))
+    && await p.locator('[data-sheet-action="checkout"]').count() === 0 && await p.locator('[data-sheet-action="confirmar"]').count() === 1);
+  await p.evaluate(() => document.getElementById('actionSheet').classList.add('hidden'));
+
   const i4 = await info(k[3]);
   console.log('k4', JSON.stringify(i4));
   confere('k4 falta: contorno de falta e situação Faltou', i4.cls.includes('st-falta') && i4.situacao === 'Faltou');

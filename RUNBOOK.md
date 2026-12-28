@@ -3,20 +3,20 @@
 ## Preparar uma revisão
 
 1. Confira a revisão atual, o alvo da mudança e os bloqueios no [Estado do Projeto](docs/PROJECT_STATE.md).
-2. Para uma alteração de frontend, edite a fonte em `apps/` ou `packages/shared/`. Atualize a lista pública em [`scripts/public-assets.json`](scripts/public-assets.json) quando adicionar, remover ou renomear um asset. Para o shell da PWA Business, atualize o precache e a versão do cache quando o conteúdo do shell mudar.
+2. Para uma alteração de frontend, edite a fonte em `apps/` ou `packages/shared/`. Atualize a lista pública em [`scripts/public-assets.json`](scripts/public-assets.json) quando adicionar, remover ou renomear um asset. Para o shell da PWA Business, atualize o precache quando a lista de arquivos mudar. A versão do cache é gerada na publicação.
 3. Execute `npm run setup`, `npm run compat:sync`, `npm test` e `npm run test:e2e`. Revise o diff da projeção e confira os nomes e os caminhos públicos. Gere os artefatos para publicação depois dos testes, com a configuração do destino aprovado. O gate local já executa `compat:check` e a trava de migrations. [Comandos e pré-requisitos](TESTING.md)
 
 A árvore de projeção `js/**/*.js` e `css/**/*.css` é gerenciada pelo build: `compat:sync` remove arquivos públicos que sobraram fora da lista atual, inclusive um rascunho `.js` criado ali. Mantenha trabalho autoral nas apps e revise o diff antes de sincronizar. Uma sobra fora do contrato público, como `.md`, aborta a sincronização antes de alterar arquivos.
 
 ## Publicação e compatibilidade
 
-A ponte da D-112 atende o Pages legado, com fonte `main:/` e prefixo `/HopeOs-v1/`. A publicação usa os assets gerados versionados na raiz. O Blueprint em [`render.yaml`](render.yaml) prepara o estático para `npm ci && npm run build:legacy` e `dist/legacy`. Confira a revisão e a configuração efetivas antes de tratar o Blueprint como aplicado no serviço. [Estado em produção](docs/PROJECT_STATE.md)
+O workflow `Publicar PWA` publica `dist/legacy` no Pages, com o prefixo `/HopeOs-v1/`, depois do CI verde da main, e confere a versão servida. A ponta da main e o CI são conferidos de novo dentro da fila, antes do deploy; revisão superada não vai ao ar. Se uma publicação falhar, acione `Publicar PWA` manualmente em vez de reexecutar a antiga. Requer Settings > Pages > Source = GitHub Actions. Os assets da raiz seguem versionados como projeção da D-112. O Blueprint em [`render.yaml`](render.yaml) prepara o estático para `npm ci && npm run build:legacy` e `dist/legacy`. Confira a revisão e a configuração efetivas antes de tratar o Blueprint como aplicado no serviço. [Estado em produção](docs/PROJECT_STATE.md)
 
 | Alvo | Saída | Uso |
 |---|---|---|
 | `npm run build:business` | `dist/business` | PWA Business |
 | `npm run build:client` | `dist/client` | Agendamento público e link pessoal |
-| `npm run build:legacy` | `dist/legacy` | União compatível para servir os endereços atuais |
+| `npm run build:legacy` | `dist/legacy` | União compatível publicada nos endereços atuais, com a versão do cache derivada do conteúdo |
 | `npm run build` | Os três diretórios | Desenvolvimento e E2E |
 
 Em publicação **independente** autorizada, configure `KORTEX_CLIENT_PUBLIC_URL` somente em `npm run build:business`. Use uma URL absoluta HTTP(S) de diretório, por exemplo `https://cliente.example/agendamento/`, sem credenciais, query ou fragmento. Com a variável ausente, os links são resolvidos com a origem e o prefixo da página. Mantenha a variável ausente nos builds `all`, `client`, `legacy` e nos comandos da projeção. Sem autorização de corte, preserve as URLs, origens e escopos de service worker.

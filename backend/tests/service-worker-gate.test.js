@@ -212,7 +212,7 @@ test('SW12 rede rápida vence cache, libera relógio e atualiza cache', async ()
 test('SW13 navegação lenta entrega shell em 3000ms e guarda resposta tardia', async () => {
   const relogio = relogioFalso(), rede = diferida();
   const amb = criarAmbiente({ rede: () => rede.promise, relogio });
-  const r = req('index.html?entrada=1', { mode: 'navigate' });
+  const r = req('index.html', { mode: 'navigate' });
   const nome = await guardar(amb, 'https://app.test/repo/index.html', resposta('shell'));
   const evento = iniciar(amb, r); let terminou = false; evento.promise.then(() => { terminou = true; });
   await drenar(); await relogio.avancar(2999); assert.equal(terminou, false);
@@ -382,6 +382,47 @@ test('SW28 fonte local InterVariable.woff2: pré-cacheada no shell, cache-first 
   const resHtml = await eventoHtml.promise;
   assert.equal(resHtml.type, 'error', 'fonte não pode aceitar resposta text/html nem cair para shell');
   await eventoHtml.terminar();
+});
+
+test('SW29 alias Business estático (raiz / ou query) serve shell atual validado com 0 rede e sem gravar preload velho; sem shell cai para a rede', async () => {
+  for (const caminho of ['', 'index.html?entrada=1']) {
+    const chamadas = [];
+    const amb = criarAmbiente({
+      rede: async (r, opts) => { chamadas.push({ url: r.url, cache: opts?.cache || null }); return resposta('html-rede'); }
+    });
+    const r = req(caminho, { mode: 'navigate' });
+    const nome = await guardar(amb, 'https://app.test/repo/index.html', resposta('shell-atual'));
+
+    // 1) Com shell atual pré-cacheado e válido: entrega shell da versão ativa com 0 fetch e não grava preload velho no cache.
+    const ev1 = iniciar(amb, r, Promise.resolve(resposta('preload-velho')));
+    assert.equal((await ev1.promise).corpo, 'shell-atual', caminho || '/');
+    await ev1.terminar();
+    assert.equal(chamadas.length, 0, 'alias com shell atual não pode fazer fetch extra');
+    assert.equal(amb.lojas.get(nome).has(r.url), false, 'preload velho não pode ser gravado no cache atual');
+
+    // 2) Offline com shell atual pré-cacheado entrega o shell sem erro.
+    const ambOff = criarAmbiente({ rede: async () => { throw new Error('offline'); } });
+    await guardar(ambOff, 'https://app.test/repo/index.html', resposta('shell-offline'));
+    assert.equal((await pedir(ambOff, r)).res.corpo, 'shell-offline', `offline ${caminho || '/'}`);
+
+    // 3) Sem shell válido no cache atual (ausente, !ok ou redirected): cai para a rede e preserva fallback offline controlado (sem cache vizinho).
+    for (const shellInvalido of [null, { ok: false, corpo: 'erro' }, { ok: true, redirected: true, corpo: 'redir' }]) {
+      let redeCalls = 0;
+      const ambSem = criarAmbiente({ rede: async () => { redeCalls++; return resposta('html-fallback'); } });
+      await ambSem.caches.open('outro-app-v1');
+      ambSem.lojas.get('outro-app-v1').set('https://app.test/repo/index.html', resposta('vizinho'));
+      if (shellInvalido) await guardar(ambSem, 'https://app.test/repo/index.html', shellInvalido);
+      const evFallback = iniciar(ambSem, r);
+      assert.equal((await evFallback.promise).corpo, 'html-fallback', `fallback rede ${caminho || '/'}`);
+      await evFallback.terminar();
+      assert.equal(redeCalls, 1);
+    }
+
+    const ambSemOff = criarAmbiente({ rede: async () => { throw new Error('offline'); } });
+    await ambSemOff.caches.open('outro-app-v1');
+    ambSemOff.lojas.get('outro-app-v1').set('https://app.test/repo/index.html', resposta('vizinho'));
+    assert.equal((await pedir(ambSemOff, r)).res.type, 'error', `sem shell offline nunca usa vizinho (${caminho || '/'})`);
+  }
 });
 
 (async () => {

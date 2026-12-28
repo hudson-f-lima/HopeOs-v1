@@ -633,11 +633,6 @@ export function getInsightsAttach() {
   return api('/insights/attach');
 }
 
-export function getInsightsRebooking(clienteId, servicoId) {
-  const query = servicoId ? '?' + new URLSearchParams({ servicoId }).toString() : '';
-  return api(`/insights/rebooking/${clienteId}${query}`);
-}
-
 export function getAgendaHistorico(agendamentoId) {
   return api(`/agenda/${encodeURIComponent(agendamentoId)}/historico`);
 }

@@ -7,13 +7,19 @@ const { buildDashboard, indicadoresOperacionais, pagamentosERepassesDoPainel } =
 const { buildFinanceReadModel } = require('../services/FinanceReadModel');
 const { previewCheckout } = require('../engines/FinanceEngine');
 const { resolveCheckoutInput } = require('../engines/CheckoutInputResolver');
-const { validateCheckoutPayload } = require('../validators/checkout.validator');
+const { exigirServicoDoProfissional } = require('../services/ServicoDoProfissional');
+const { validateCheckoutPayload, exigirChaveDoFechamento } = require('../validators/checkout.validator');
 const { DEPOSIT_PAYMENT_CODE } = require('../flow/BookingDepositService');
+const { ehFormaCarteira, partesDaCarteira } = require('../engines/formasInternas');
+const { prepararEstornoCarteira, lancarEstornoCarteira, resumoDoEstorno } = require('../flow/EstornoCarteira');
+const { normalizarCarteira, incluirCarteiraNoCheckout, resumoDaCarteira, conferirCarteira, lancarCarteiraNoFechamento } = require('../flow/CarteiraNoFechamento');
+const { conferirAjusteComPlano, mudaPreco } = require('../engines/AjustePrecoEngine');
 const { fecharComLedger, lancarFechamentoNoLedger, espelharComandaNaMemoria, espelharEstornoNaMemoria, escopoDoFechamento } = require('../flow/FechamentoLedger');
 const { checkoutAnterior, revisaoFinanceira, comandoIdDoAgendamento, agendamentoDoCheckout, agendamentosDoCheckout, conflitoComandaDoAgendamento, AGENDAMENTO_COMANDA_JA_FECHADA } = require('../services/CheckoutReplay');
-const { validateCreateAgendamentoPayload, validateStatusChangePayload, validateReagendamentoPayload, validateSlotsQuery, assertTransicaoStatus, TRANSICOES } = require('../validators/agenda.validator');
+const { exigirDataExistente, validateCreateAgendamentoPayload, validateStatusChangePayload, validateReagendamentoPayload, validateSlotsQuery, assertTransicaoStatus, TRANSICOES } = require('../validators/agenda.validator');
 const {
   validateUUID,
+  dataExiste,
   validateCreateClientePayload,
   validateUpdateClientePayload,
   validateCreateServicoPayload,
@@ -116,8 +122,14 @@ async function coberturaDaComanda(req, repo, payload, resolved, vinculo, agora) 
   return aplicarAssinaturas({ repo, auth: req.auth, actorId: autoriaDe(req.auth).actorId || null, payload, resolved, dia, horario });
 }
 
-async function buildServerResolvedCheckout(repo, payload) {
-  const context = await repo.loadCheckoutContext();
+// Com agendamento, o cliente já foi conferido contra a agenda da empresa.
+async function buildServerResolvedCheckout(repo, payload, vinculo) {
+  const informado = vinculo ? null : clienteDoCheckout(payload);
+  const clienteId = informado ? validateUUID(informado, 'clienteId') : null;
+  const [context, cliente] = await Promise.all([
+    repo.loadCheckoutContext(), clienteId ? repo.getByIdScoped('clientes', clienteId) : null
+  ]);
+  if (clienteId && !cliente) throw createAppError('CLIENT_NOT_FOUND', 'Cliente não encontrado.', 404);
   return resolveCheckoutInput({ payload, ...context });
 }
 
@@ -668,6 +680,7 @@ async function comMarcadores(req, repo, data) {
 router.get('/agenda', authorize('agenda:ver'), async (req, res, next) => {
   try {
     const repo = new SupabaseRepository(req.auth.empresa_id);
+    if (req.query.data) exigirDataExistente(req.query.data, 'data');
     let data = await agendaVisivel(req, repo, req.query.data ? { data: req.query.data } : {});
     // Ícones do card (D-077): só a pedido da tela e só com o dia informado, para não pesar
     // em quem lê a agenda inteira. Assinatura só para quem pode ver assinaturas.
@@ -682,7 +695,7 @@ router.get('/agenda', authorize('agenda:ver'), async (req, res, next) => {
 const DIA_MS = 86400000;
 function diaIso(v, campo) {
   const s = String(v ?? '');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(`${s}T00:00:00Z`)) || new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) !== s) {
+  if (!dataExiste(s)) {
     throw createAppError('INVALID_DATE', `${campo} deve estar no formato AAAA-MM-DD.`, 400, { field: campo });
   }
   return s;
@@ -717,7 +730,7 @@ router.get('/agenda/lembretes', authorize('agenda:ver'), async (req, res, next) 
       const [y, m, d] = hoje.split('-').map(Number);
       data = new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
     }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(data)) || Number.isNaN(Date.parse(`${data}T00:00:00Z`))) {
+    if (!dataExiste(String(data))) {
       throw createAppError('INVALID_DATE', 'data deve estar no formato AAAA-MM-DD.', 422);
     }
     const repo = new SupabaseRepository(req.auth.empresa_id);
@@ -798,7 +811,9 @@ router.post('/agenda', authorize('agenda:criar'), async (req, res, next) => {
     // Mesma regra do GET /agenda/slots: override do profissional > serviço > 30.
     const duracaoMin = resolveDuracaoMin({ servico, profissional, duracaoMin: payload.duracaoMin });
     // Versão da escala ANTES de conferir (D-058): se mudar até a gravação, o banco recusa (026).
-    const dispVersao = await repo.versaoDisponibilidade().catch(() => null);
+    const [dispVersao] = await Promise.all([
+      repo.versaoDisponibilidade().catch(() => null), exigirServicoDoProfissional(repo, profissional.id, servico.id)
+    ]);
     const fora = await assertDentroDaDisponibilidade(req, repo, { profissional, data: payload.data, horario: payload.horario, duracaoMin, forcar: payload.foraDaDisponibilidade });
     const recurso = await carregarRecursoDaAgenda(repo, { ...payload, profissional, auth: req.auth });
     // Unidade sempre resolvida no servidor (nunca do body): recurso, profissional, seleção ou a única.
@@ -945,18 +960,8 @@ router.patch('/agenda/:id/status', authorizePor(permissaoDoStatus, 'agenda:atend
       const updated = await repo.atualizarStatusAgendamentoSe(original.id, [statusAnterior], patch);
       if (!updated) throw createAppError('AGENDAMENTO_ALTERADO', 'A reserva foi alterada. Atualize a agenda.', 409);
       await registrarEventoAgenda(repo, req.auth, { agendamentoId: original.id, tipo: 'status', de: statusAnterior, para: novoStatus });
-      let cascata;
-      if (novoStatus === 'cancelado' && updated.unidade_id) {
-        try {
-          const { CascadeWaitlistService } = require('../capacity/CascadeWaitlistService');
-          cascata = await new CascadeWaitlistService(req.auth.empresa_id, { repo })
-            .dispararCascataCancelamento(updated, { unidadeId: updated.unidade_id });
-        } catch (_) {
-          // O cancelamento já confirmou. A indisponibilidade da cascata não altera seu resultado.
-          cascata = { ofertas: [], motivo: 'indisponivel' };
-        }
-      }
-      return res.json({ ok: true, data: { original: updated, ...(cascata ? { cascata } : {}) } });
+      // D-129: cancelar só libera o horário; a oferta automática da espera fica desligada.
+      return res.json({ ok: true, data: { original: updated } });
     }
 
     const reagendamento = validateReagendamentoPayload(req.body);
@@ -968,6 +973,11 @@ router.patch('/agenda/:id/status', authorizePor(permissaoDoStatus, 'agenda:atend
     let servico = null;
     if (reagendamento.novoServicoId) servico = await requireActiveEntity(repo, 'servicos', novoServicoId, 'Serviço', 'SERVICE_NOT_FOUND');
     const profNovo = await requireActiveEntity(repo, 'profissionais', novoProfissionalId, 'Profissional', 'PROFESSIONAL_NOT_FOUND');
+
+    // Só quando o par muda: remarcar dia ou hora de um horário antigo continua possível.
+    if (novoServicoId !== original.servico_id || novoProfissionalId !== original.profissional_id) {
+      await exigirServicoDoProfissional(repo, novoProfissionalId, novoServicoId);
+    }
 
     const recurso = await carregarRecursoDaAgenda(repo, { resourceId: original.resource_id, unidadeId: original.unidade_id, profissional: profNovo, auth: req.auth });
     const duracaoMinNovo = reagendamento.novaDuracaoMin || (servico ? (servico.duracao_min || original.duracao_min) : original.duracao_min);
@@ -1180,6 +1190,9 @@ router.patch('/agenda/:id/duracao', authorize('agenda:editar'), async (req, res,
       duracao_min: duracaoMin,
       updated_at: new Date().toISOString(),
       updated_by: actorId
+    }).catch(err => {
+      if (err.code === 'SCHEDULE_CONFLICT') err.message = 'Horário ocupado: com essa duração, bate com outro atendimento. Nada foi alterado.';
+      throw err;
     });
     await registrarEventoAgenda(repo, req.auth, { agendamentoId: id, tipo: 'duracao', de: duracaoAnterior, para: duracaoMin, extra: foraDur.forcado ? { fora_da_disponibilidade: foraDur.origem } : {} });
     res.json({ ok: true, data: { id: updated.id, duracaoMin: updated.duracao_min } });
@@ -1208,7 +1221,7 @@ router.get('/catalog', authorize('clientes:ver'), authorize('cadastros:ver'), as
 // acontece antes desta validação, sem abrir outro lançamento financeiro.
 const STATUS_JA_PAGOS = ['concluido', 'fechado'];
 function clienteDoCheckout(pedido) {
-  return pedido.clienteId ?? pedido.cliente_id ?? null;
+  return pedido.clienteId || pedido.cliente_id || null; // mesma leitura do repositório: o conferido é o gravado
 }
 const MAX_AGENDAMENTOS_POR_COMANDA = 20;
 function extrairIdsVinculoBody(body) {
@@ -1242,6 +1255,7 @@ async function validarVinculoAgendamento(req, repo) {
   if (!ids.length) return null;
   const informouCliente = Object.hasOwn(req.body, 'clienteId') || Object.hasOwn(req.body, 'cliente_id');
   const clienteBody = clienteDoCheckout(req.body);
+  const hoje = agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data;
   const ags = [];
   for (const agendamentoId of ids) {
     const ag = await repo.getByIdScoped('agendamentos', agendamentoId);
@@ -1257,6 +1271,11 @@ async function validarVinculoAgendamento(req, repo) {
       throw createAppError('UNIT_NOT_AUTHORIZED', 'Unidade fora do acesso do usuário.', 403);
     }
     if (STATUS_JA_PAGOS.includes(ag.status) || await repo.temComandaDoAgendamento(agendamentoId)) throw conflitoComandaDoAgendamento();
+    // D-152: comanda só de hoje ou de dia passado. A retomada de comanda já gravada responde antes daqui.
+    const dia = String(ag.data).slice(0, 10);
+    if (dia > hoje) {
+      throw createAppError('AGENDAMENTO_FUTURO', `Este horário é de ${dia.slice(8)}/${dia.slice(5, 7)}. A comanda só fecha no dia do atendimento ou depois. Se o cliente veio antes, mude o horário para hoje na agenda.`, 409);
+    }
     try {
       assertTransicaoStatus(ag.status, 'concluido');
     } catch (err) {
@@ -1287,7 +1306,7 @@ function incluirSinalNoCheckout(req, vinculo, resolved, cobertura) {
   const paid = vinculo?.ags.filter(ag => ag.deposit_status === 'paid') ?? [];
   if (!paid.length) return null;
   const deposits = req.app.locals.bookingDepositReservation?.deposits;
-  if (!deposits || vinculo.ags.length !== 1 || resolved.descontoCentavos !== 0 || cobertura.usos.length) {
+  if (!deposits || vinculo.ags.length !== 1 || resolved.descontoCentavos !== 0 || cobertura.usos.length || resolved.itens.some(item => item.ajustePreco)) {
     throw createAppError('CHECKOUT_SINAL_REQUER_CONCILIACAO', 'O sinal exige fechamento individual pelo preço de tabela.', 409);
   }
   const row = paid[0];
@@ -1308,23 +1327,60 @@ function incluirSinalNoCheckout(req, vinculo, resolved, cobertura) {
   return { deposits, scope: { empresa_id: req.auth.empresa_id, unidade_id: row.unidade_id }, row, amount };
 }
 
+// Quem muda o preço da comanda (D-150): preço combinado, cortesia e desconto. A prévia e o fechamento usam a mesma regra.
+function conferirQuemMudaPreco(req, pedido) {
+  if (!mudaPreco(pedido) && !(Number(pedido.descontoCentavos ?? pedido.desconto_centavos ?? 0) > 0)) return;
+  if (!pode(req.auth, 'comanda:preco')) {
+    throw createAppError('INSUFFICIENT_ROLE', 'Você não tem permissão para mudar o preço, dar cortesia ou desconto. Peça ao proprietário em Conta › Equipe.', 403, { action: 'comanda:preco' });
+  }
+  if (!req.auth.actor_id) throw createAppError('ACTOR_REQUIRED', 'Mudar o preço ou dar desconto exige usuário autenticado.', 403);
+}
+
+// Carteira do cliente nesta comanda (D-146): quem pode lançar, em qual unidade e se há saldo e limite.
+// Só leitura; a prévia e o fechamento usam a mesma conferência.
+async function carteiraDoCheckout(req, pedido) {
+  const carteira = normalizarCarteira(pedido.carteira);
+  if (!carteira) return null;
+  if (!pode(req.auth, 'comanda:carteira')) {
+    throw createAppError('INSUFFICIENT_ROLE', 'Você não tem permissão para lançar fiado, crédito ou troco. Peça ao proprietário em Conta › Equipe.', 403, { action: 'comanda:carteira' });
+  }
+  if (!req.auth.actor_id) throw createAppError('ACTOR_REQUIRED', 'Fiado, crédito e troco exigem usuário autenticado.', 403);
+  const onda05 = req.app.locals.onda05;
+  if (!onda05) throw createAppError('ONDA05_UNAVAILABLE', 'Serviço de contas financeiras indisponível.', 503);
+  await conferirCarteira(onda05.clientAccount, escopoDoFechamento(req.auth), { clienteId: validateUUID(clienteDoCheckout(pedido), 'clienteId'), carteira });
+  return carteira;
+}
+
+// O app anterior à D-146 mandava crédito, fiado e troco numa segunda chamada, que não existe mais. Com cliente
+// na comanda, ele é avisado antes de gravar. O app atual sempre manda `carteira`, mesmo que seja null.
+function recusarAppAntigo(pedido) {
+  if (!clienteDoCheckout(pedido) || pedido.revisaoFinanceira === undefined || Object.hasOwn(pedido, 'carteira')) return;
+  throw createAppError('APP_DESATUALIZADO', 'O app mudou. Feche e abra o Hope OS de novo e refaça esta comanda. Nada foi cobrado nem gravado.', 409);
+}
+
 router.post('/checkout/preview', authorize('comanda:fechar'), async (req, res, next) => {
   try {
     assertOwnCheckout(req, req.body);
     const repo = new SupabaseRepository(req.auth.empresa_id);
     const vinculo = await validarVinculoAgendamento(req, repo);
     const payload = validateCheckoutPayload(req.body);
+    conferirQuemMudaPreco(req, payload);
+    const carteira = await carteiraDoCheckout(req, payload);
     const agora = agoraNoFuso(env.APP_TIMEZONE, clock.agora());
-    const resolved = await buildServerResolvedCheckout(repo, payload);
+    const resolved = await buildServerResolvedCheckout(repo, payload, vinculo);
     const cobertura = await coberturaDaComanda(req, repo, payload, resolved, vinculo, agora);
+    conferirAjusteComPlano(resolved.itens, cobertura.usos);
     const sinal = incluirSinalNoCheckout(req, vinculo, resolved, cobertura);
+    const formasDoComparativo = resolved.formasPagamento;
+    incluirCarteiraNoCheckout(resolved, carteira);
     const preview = previewCheckout(resolved);
+    if (carteira) preview.carteira = resumoDaCarteira(carteira, preview.totals);
     // Comparativo para o balcão: a taxa de cada forma sobre o total desta comanda.
     // Fica só na resposta do preview; o fechamento recalcula tudo e não lê este campo.
     const { custoPorForma } = require('../engines/PaymentEngine');
-    const comparativoFormas = custoPorForma({ totalCentavos: preview.totals.totalRecebidoCentavos, formasPagamento: resolved.formasPagamento });
+    const comparativoFormas = custoPorForma({ totalCentavos: preview.carteira?.recebidoCentavos ?? preview.totals.totalRecebidoCentavos, formasPagamento: formasDoComparativo });
     const sinalAplicado = sinal ? {
-      valorCentavos: sinal.amount, saldoCentavos: preview.totals.totalRecebidoCentavos - sinal.amount
+      valorCentavos: sinal.amount, saldoCentavos: (preview.carteira?.recebidoCentavos ?? preview.totals.totalRecebidoCentavos) - sinal.amount
     } : undefined;
     res.json({ ok: true, data: { ...preview, revisaoFinanceira: revisaoFinanceira(preview, cobertura),
       comparativoFormas, assinaturas: cobertura.itens, ...(sinalAplicado ? { sinal: sinalAplicado } : {}) } });
@@ -1437,10 +1493,15 @@ router.post('/checkout/close', authorize('comanda:fechar'), async (req, res, nex
     autoria = autoriaDe(req.auth);
     repo = new SupabaseRepository(req.auth.empresa_id);
     pedido = validateCheckoutPayload(req.body);
+    exigirChaveDoFechamento(pedido);
     if (await confirmarFechamentoAnterior()) return;
     verificouAusencia = true;
+    recusarAppAntigo(pedido);
+    conferirQuemMudaPreco(req, pedido);
+    const carteira = await carteiraDoCheckout(req, pedido);
     vinculo = await validarVinculoAgendamento(req, repo);
     const payload = { ...pedido };
+    if (carteira) payload.carteira = carteira; else delete payload.carteira;
     if (vinculo) {
       payload.agendamentoId = vinculo.ag.id;
       if (vinculo.ags.length > 1) {
@@ -1462,10 +1523,13 @@ router.post('/checkout/close', authorize('comanda:fechar'), async (req, res, nex
     const agora = agoraNoFuso(env.APP_TIMEZONE, clock.agora());
     const hora = `${String(Math.floor(agora.minuto / 60)).padStart(2, '0')}:${String(agora.minuto % 60).padStart(2, '0')}`;
     payload.data = agora.data; payload.hora = hora;
-    const resolved = await buildServerResolvedCheckout(repo, payload);
+    const resolved = await buildServerResolvedCheckout(repo, payload, vinculo);
     const cobertura = await coberturaDaComanda(req, repo, payload, resolved, vinculo, agora);
+    conferirAjusteComPlano(resolved.itens, cobertura.usos);
     const sinal = incluirSinalNoCheckout(req, vinculo, resolved, cobertura);
+    incluirCarteiraNoCheckout(resolved, carteira);
     const preview = previewCheckout(resolved);
+    if (carteira) preview.carteira = resumoDaCarteira(carteira, preview.totals);
     if (pedido.revisaoFinanceira !== undefined && pedido.revisaoFinanceira !== revisaoFinanceira(preview, cobertura)) {
       throw createAppError('CHECKOUT_REVISAO_ALTERADA', 'O cálculo da comanda mudou. Simule novamente para conferir antes de fechar.', 409);
     }
@@ -1491,11 +1555,19 @@ router.post('/checkout/close', authorize('comanda:fechar'), async (req, res, nex
         });
       }
       await lancarFechamentoNoLedger(onda05, escopoLedger, fechado.comandoId, { tx });
+      // D-146: crédito usado, fiado e troco na mesma transação. Outra comanda pode ter usado o saldo depois da
+      // conferência: quem decide é a trava daqui, e se recusar a comanda não existe.
+      if (carteira && !fechado.idempotent) {
+        await lancarCarteiraNoFechamento(onda05.clientAccount, escopoLedger, {
+          comandoId: fechado.comandoId, clienteId: clienteDoCheckout(pedido), totalCentavos: preview.totals.totalRecebidoCentavos,
+          carteira, actorId: autoria.actorId, data: payload.data
+        }, { tx });
+      }
     };
     // Com uso de plano: fechamento e usos na mesma transação (D-043). Sem: o fechamento de sempre.
-    enviouRpc = true;
     let saved;
     if (sinal) {
+      enviouRpc = true;
       const applied = await sinal.deposits.applyDepositAtCheckout(sinal.scope, {
         appointmentId: sinal.row.id, orderId: payload.id, totalCents: preview.totals.totalRecebidoCentavos,
         async fecharCheckout(tx) {
@@ -1505,11 +1577,17 @@ router.post('/checkout/close', authorize('comanda:fechar'), async (req, res, nex
       });
       if (applied.status === 'already_applied') saved = { idempotent: true, comandoId: applied.orderId };
     } else {
-      const persistir = transactionClient => (cobertura.usos.length
-        ? repo.saveCheckoutCloseAssinatura({ payload, resolved, preview, autoria, usos: cobertura.usos, transactionClient, unidadeOrigemId })
-        : repo.saveCheckoutClose({ payload, resolved, preview, autoria, transactionClient, unidadeOrigemId }));
+      const persistir = transactionClient => {
+        enviouRpc = true;
+        return cobertura.usos.length
+          ? repo.saveCheckoutCloseAssinatura({ payload, resolved, preview, autoria, usos: cobertura.usos, transactionClient, unidadeOrigemId })
+          : repo.saveCheckoutClose({ payload, resolved, preview, autoria, transactionClient, unidadeOrigemId });
+      };
       saved = escopoLedger
-        ? await fecharComLedger(onda05.store, { persistir: tx => persistir(tx.client), lancar: lancarNoLedger })
+        ? await fecharComLedger(onda05.store, {
+          persistir: tx => persistir(tx.client),
+          lancar: lancarNoLedger
+        })
         : await persistir(undefined);
     }
 
@@ -1556,6 +1634,14 @@ function validarDataQuery(valor, padrao) {
   return s;
 }
 
+// Preço de tabela do item que teve o preço mudado (D-150). O recibo guarda o item da prévia; serviço, profissional e
+// valor bastam para achá-lo: iguais nesses três têm a mesma tabela, e preço igual ao de tabela não é ajuste.
+function ajusteDoItem(comanda, item) {
+  const original = (comanda.snapshot?.preview?.itens || []).find(i => i.ajustePreco && i.servicoId === item.servico_id &&
+    i.profissionalId === item.profissional_id && i.precoUnitarioCentavos === Number(item.preco_unitario_centavos));
+  return original ? { ajustePreco: original.ajustePreco.tipo, precoTabelaCentavos: original.precoTabelaCentavos } : {};
+}
+
 function comandaComSaldo(c, ledger, hoje, nomes) {
   const doC = rows => rows.filter(r => r.comando_id === c.id);
   const estornos = doC(ledger.estornos);
@@ -1563,17 +1649,27 @@ function comandaComSaldo(c, ledger, hoje, nomes) {
   const pagamentos = doC(ledger.pagamentos);
   const saldo = saldoDaComanda({ itens, pagamentos, estornos, estornoItens: doC(ledger.estornoItens), estornoPagamentos: doC(ledger.estornoPagamentos) });
   const dias = diasEntre(String(c.data), hoje);
+  const carteira = partesDaCarteira(pagamentos);
+  const estornoPagamentos = doC(ledger.estornoPagamentos);
   return {
     id: c.id, data: c.data, hora: c.hora || null, clienteId: c.cliente_id || null, clienteNome: nomes.get(c.cliente_id) || null,
+    // totalRecebidoCentavos é o total da comanda (nome histórico); recebidoCentavos é só dinheiro (D-146).
     totalRecebidoCentavos: Number(c.total_recebido_centavos || 0),
+    recebidoCentavos: Number(c.total_recebido_centavos || 0) - carteira.totalCentavos,
+    creditoUsadoCentavos: carteira.creditoUsadoCentavos,
+    fiadoCentavos: carteira.fiadoCentavos,
+    // O troco guardado não é da venda (D-146): virou crédito do cliente e o estorno não o desfaz.
+    trocoGuardadoCentavos: Number(c.snapshot?.preview?.carteira?.trocoCentavos || 0),
     status: saldo.status,
     estornavel: saldo.status !== 'estornado' && dias >= 0 && dias <= PRAZO_DIAS,
     prazoAte: addDiasIso(String(c.data), PRAZO_DIAS),
-    itens: saldo.porItem.map(s => ({ id: s.item.id, tipo: s.item.tipo, descricao: s.item.descricao || null, quantidade: s.item.quantidade, restante: s.restante, valorLiquidoCentavos: s.item.valor_liquido_centavos, profissionalId: s.item.profissional_id || null })),
+    itens: saldo.porItem.map(s => ({ id: s.item.id, tipo: s.item.tipo, descricao: s.item.descricao || null, quantidade: s.item.quantidade, restante: s.restante, valorLiquidoCentavos: s.item.valor_liquido_centavos, profissionalId: s.item.profissional_id || null, ...ajusteDoItem(c, s.item) })),
     // Hotfix H: o que foi pago na venda (forma e valor), para o detalhe do Histórico.
     pagamentos: pagamentos.map(p => ({ formaCode: p.forma_code, valorCentavos: Number(p.valor_centavos || 0) })),
-    formas: saldo.porForma,
-    estornos: estornos.map(e => ({ id: e.id, tipo: e.tipo, data: e.data, motivoCodigo: e.motivo_codigo, reembolsoCentavos: e.reembolso_centavos, createdAt: e.created_at || null }))
+    // O estorno devolve a parte da carteira sozinho; aqui só as formas em que dinheiro pode voltar.
+    formas: saldo.porForma.filter(f => !ehFormaCarteira(f.formaCode)),
+    estornos: estornos.map(e => ({ id: e.id, tipo: e.tipo, data: e.data, motivoCodigo: e.motivo_codigo, reembolsoCentavos: e.reembolso_centavos,
+      reembolsoCarteiraCentavos: partesDaCarteira(estornoPagamentos.filter(p => p.estorno_id === e.id)).totalCentavos, createdAt: e.created_at || null }))
   };
 }
 const addDiasIso = (data, dias) => { const d = new Date(`${data}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + dias); return d.toISOString().slice(0, 10); };
@@ -1639,8 +1735,9 @@ router.get('/comandas', authorize('comanda:historico'), async (req, res, next) =
     // Resumo do período, do servidor: o recebido nas vendas e, à parte, o devolvido em estornos delas.
     const resumo = {
       comandas: lista.length,
-      recebidoCentavos: lista.reduce((s, c) => s + c.totalRecebidoCentavos, 0),
-      estornadoCentavos: lista.reduce((s, c) => s + c.estornos.reduce((t, e) => t + Number(e.reembolsoCentavos || 0), 0), 0)
+      vendidoCentavos: lista.reduce((s, c) => s + c.totalRecebidoCentavos, 0),
+      recebidoCentavos: lista.reduce((s, c) => s + c.recebidoCentavos, 0),
+      estornadoCentavos: lista.reduce((s, c) => s + c.estornos.reduce((t, e) => t + Number(e.reembolsoCentavos || 0) - e.reembolsoCarteiraCentavos, 0), 0)
     };
     res.json({ ok: true, data: { data: inicio, inicio, fim, hoje, prazoDias: PRAZO_DIAS, comandas: lista, resumo } });
   } catch (err) { next(err); }
@@ -1689,6 +1786,8 @@ router.post('/comandas/:id/estorno', authorize('comanda:estornar'), async (req, 
     const repoOnda05 = require('../repositories/Onda05Repository');
     const onda05 = req.app.locals.onda05 || null;
     let escopoLedger;
+    let ledgerDaComanda;
+    let preparado;
     const estornar = async tx => {
       const vinculadas = contexto.vinculos.get(id).map(ag => contexto.porId.get(ag)?.unidade_id);
       const recibo = comanda.snapshot?.request?.raw?.unidadeOrigemId;
@@ -1712,7 +1811,11 @@ router.post('/comandas/:id/estorno', authorize('comanda:estornar'), async (req, 
         throw createAppError('COMANDA_NOT_FOUND', 'Comanda não encontrada.', 404);
       }
       escopoLedger = { empresa_id: repo.empresaId, unidade_id: unidadeOrigem };
-      return repo.estornarComanda(id, { ...pedido, data }, autoria.actorId, { transactionClient: tx?.client });
+      // D-146: reparte dinheiro, crédito e fiado antes de estornar, sob a mesma trava da RPC.
+      if (tx) await repoOnda05.lockEstorno(tx, repo.empresaId, id);
+      ledgerDaComanda = await carregarLedgerDasComandas(repo, [id]);
+      preparado = await prepararEstornoCarteira({ tx, onda05, empresaId: repo.empresaId, comandoId: id, pedido, ledger: ledgerDaComanda, agora: clock.agora() });
+      return repo.estornarComanda(id, { ...preparado.pedido, data }, autoria.actorId, { transactionClient: tx?.client });
     };
     const resultado = !onda05 ? await estornar(null) : await fecharComLedger(onda05.store, {
       persistir: estornar,
@@ -1721,6 +1824,7 @@ router.post('/comandas/:id/estorno', authorize('comanda:estornar'), async (req, 
         if (tx.state) {
           const f = { empresa_id: repo.empresaId };
           espelharEstornoNaMemoria(tx, {
+            estornos: await repo.list('comanda_estornos', { ...f, id: r.estornoId }),
             itensComanda: await repo.list('comando_itens', { ...f, comando_id: id }),
             estornoItens: await repo.list('comanda_estorno_itens', { ...f, estorno_id: r.estornoId }),
             estornoGorjetas: await repo.list('comanda_estorno_gorjetas', { ...f, estorno_id: r.estornoId })
@@ -1728,6 +1832,9 @@ router.post('/comandas/:id/estorno', authorize('comanda:estornar'), async (req, 
         }
         const linhas = await repoOnda05.listEstornoLinhas(tx, repo.empresaId, r.estornoId);
         await onda05.professionalAccount.reverseOrderEstorno(escopoLedger, { comando_id: id, estorno_id: r.estornoId, ...linhas }, { tx });
+        const lancado = await lancarEstornoCarteira({ tx, onda05, scope: escopoLedger, comandoId: id, pedido, plano: preparado.plano,
+          ledger: ledgerDaComanda, estorno: r, actorId: autoria.actorId, agora: clock.agora() });
+        r.carteira = await resumoDoEstorno({ tx, empresaId: repo.empresaId, comandoId: id, estorno: r, lancado });
       }
     });
     res.status(resultado.idempotent ? 200 : 201).json({ ok: true, data: resultado });
@@ -1796,7 +1903,11 @@ router.get('/insights/cashflow', authorize('painel:financeiro'), async (req, res
     if (!/^\d{1,3}$/.test(bruto) || Number(bruto) < 1) throw createAppError('INVALID_DAYS', 'days deve ser inteiro entre 1 e 90.', 400);
     const days = Math.min(Number(bruto), 90);
     const service = new InsightsService(req.auth.empresa_id);
-    const data = await service.loadCashflowInsights(days, agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data);
+    const hoje = agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data;
+    // Recebimentos de carteira que ainda podem cair dentro da curva: prazo da forma de até um ano.
+    const { recebimentosCarteiraDoPeriodo } = require('./financeiroOps');
+    const recebimentos = await recebimentosCarteiraDoPeriodo(req, addDiasIso(hoje, -366), hoje, { daEmpresa: true });
+    const data = await service.loadCashflowInsights(days, hoje, { recebimentos });
     res.json({ ok: true, data });
   } catch (err) { next(err); }
 });
@@ -1919,7 +2030,7 @@ router.get('/lista-espera', authorize('espera:ver'), async (req, res, next) => {
 router.get('/lista-espera/compativeis', authorize('espera:ver'), async (req, res, next) => {
   try {
     const { data, horario } = req.query;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(data || '')) || Number.isNaN(Date.parse(`${data}T00:00:00Z`))) throw createAppError('INVALID_DATE', 'data deve estar no formato AAAA-MM-DD.', 422);
+    if (!dataExiste(String(data || ''))) throw createAppError('INVALID_DATE', 'data deve estar no formato AAAA-MM-DD.', 422);
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(horario || ''))) throw createAppError('INVALID_TIME', 'horario deve estar no formato HH:MM.', 422);
     const profissionalId = validateUUID(req.query.profissionalId, 'profissionalId');
     const repo = new SupabaseRepository(req.auth.empresa_id);

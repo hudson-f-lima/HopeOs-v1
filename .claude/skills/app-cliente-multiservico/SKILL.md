@@ -1,6 +1,6 @@
 ---
 name: app-cliente-multiservico
-description: Implementação, segurança e testes de ponta a ponta do App Cliente (apps/client/ + publicBooking.js + AtendimentoEngine) — carrinho de 1 a 4 serviços, oferta versionada da visita inteira, gestão atômica de grupo no meu-horario.html, preservação da identidade editorial D-114, CSP LGPD sem terceiros e compat:sync. Use ao evoluir apps/client/ ou implementar a Onda 031 do Grupo A.
+description: Regras, segurança e testes do App Cliente do HOPE OS (link público). Use ao mexer em apps/client/, publicBooking.js, agendar.html ou meu-horario.html, inclusive carrinho de serviços, remarcação e privacidade.
 ---
 
 # App Cliente & Múltiplos Serviços — HOPE OS / KortexOS
@@ -41,7 +41,7 @@ Referências canônicas: `docs/planning/APP_CLIENTE_MULTISERVICO_DRAFT.md` (deci
   - manter todos os IDs existentes (`#fluxo`, `#listaServicos`, `#listaProfissionais`, `#listaDias`, `#listaHorarios`, `#resumoEscolha`, `#secDados`, `#secConfirmacao`, `#secHorario`, `#secRemarcar`, `#btnConfirmar`, `#btnRemarcar`, `#btnCancelar`, `#btnPush`);
   - `#secHorario .acoes button:not([hidden])` deve ser `0` quando o agendamento estiver cancelado;
   - zero `innerHTML` com dados da API (somente `textContent` / `document.createElement`).
-- **Visual editorial (D-114):** usar apenas os tokens de `apps/client/css/agendar.css` (`--fundo`, `--cartao`, `--superficie`, `--primaria`, `--selecao`, `--texto`, `--texto-2`, `--borda`, dark mode automático), alvos de toque ≥ 44 px, foco visível e zero benefício/dado mockado (nada de cashback, pagamento aprovado ou check-in simulado).
+- **Visual editorial (D-114):** estados e acesso seguem `../intelligent-compact-ui-ux/references/spec.md` (referência, não outra skill); usar apenas os tokens de `apps/client/css/agendar.css` (`--fundo`, `--cartao`, `--superficie`, `--primaria`, `--selecao`, `--texto`, `--texto-2`, `--borda`, dark mode automático), alvos de toque ≥ 44 px, foco visível e zero benefício/dado mockado (nada de cashback, pagamento aprovado ou check-in simulado).
 
 ## 3. Checklist obrigatório de validação antes do PR
 1. **SQL (se RPC/schema/concorrência forem afetados):** `WITH_ROLLBACK=1 supabase/tests/run.sh` verde, incluindo `gate_031.sql` e `concurrency_publico_multiservico.sh` (corrida cruzada Prof1+Prof2 vs Prof2+Prof1 sem deadlock e sem órfão).

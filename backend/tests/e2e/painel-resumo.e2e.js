@@ -15,7 +15,9 @@ const SHOTS = process.env.E2E_SHOT_DIR;
 let falhas = 0;
 const confere = (nome, ok, extra = '') => { console.log(`${ok ? 'ok ' : 'FALHOU'} ${nome}${extra ? ' — ' + extra : ''}`); if (!ok) falhas++; };
 const db = async t => (await fetch(`${API}/__db/${t}`)).json();
-const hojeSP = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+const CLOCK_FIXO = process.env.DEV_CLOCK_ISO ? new Date(process.env.DEV_CLOCK_ISO) : null;
+if (CLOCK_FIXO && Number.isNaN(CLOCK_FIXO.getTime())) throw new Error(`DEV_CLOCK_ISO inválido: ${process.env.DEV_CLOCK_ISO}`);
+const hojeSP = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(CLOCK_FIXO || new Date());
 const dia = n => new Date(Date.parse(hojeSP + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const semear = async (tabela, linhas) => {
@@ -32,7 +34,9 @@ const CAMPOS_FINANCEIROS = ['segmentos', 'assinaturaCandidatos', 'somaEstimadaCe
 const camposFinanceiros = corpo => CAMPOS_FINANCEIROS.filter(c => JSON.stringify(corpo).includes(`"${c}"`));
 
 async function entrar(b, email) {
-  const p = await (await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 })).newPage();
+  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
+  if (CLOCK_FIXO) await ctx.clock.setFixedTime(CLOCK_FIXO);
+  const p = await ctx.newPage();
   p.errs = []; p.pedidos = []; p.pendentes = 0; p.resumos = [];
   p.on('pageerror', e => p.errs.push(e.message));
   p.on('console', m => { if (m.type() === 'error') p.errs.push(m.text()); });

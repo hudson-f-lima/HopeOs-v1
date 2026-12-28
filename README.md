@@ -2,7 +2,7 @@
 
 Sistema operacional para beauty tech com agenda, comandas e caixa, assinaturas, comissões, cockpit do gestor e cadastros. A API usa Node.js 22 e Express, o banco é Supabase/Postgres e as PWAs usam HTML, CSS e JavaScript ESM.
 
-O estado operacional e o handoff estão em [Estado do projeto](docs/PROJECT_STATE.md). Os guias de trabalho e as decisões estão no [Índice documental](docs/INDEX.md).
+**Em desenvolvimento e teste, sem uso real.** O estado operacional está em [Estado do projeto](docs/PROJECT_STATE.md#estado-atual). Os guias de trabalho e as decisões estão no [Índice documental](docs/INDEX.md).
 
 ## Estrutura do repositório
 
@@ -15,7 +15,7 @@ O estado operacional e o handoff estão em [Estado do projeto](docs/PROJECT_STAT
 | `supabase/` | Migrations versionadas (inventário e hashes em `supabase/migrations.lock`), rollbacks, gates SQL e testes de concorrência |
 | `docs/` e `frontend/` | Documentação vigente e histórico, incluindo protótipos na pasta `frontend/` |
 
-Os assets da PWA versionados na raiz formam uma projeção gerada para o Pages legado (`main:/`). Edite as fontes em `apps/` ou `packages/shared/` e execute `npm run compat:sync`. O CI usa `npm run compat:check` para conferir o conjunto de arquivos e seus bytes. [Arquitetura](ARCHITECTURE.md) · [D-112](docs/DECISIONS.md#d-112--m26-fundação-reproduzível-e-transição-modular-dos-apps-sem-migration)
+Os assets da PWA versionados na raiz formam uma projeção gerada. O Pages publica `dist/legacy` pelo workflow `Publicar PWA`. Edite as fontes em `apps/` ou `packages/shared/` e execute `npm run compat:sync`. O CI usa `npm run compat:check` para conferir o conjunto de arquivos e seus bytes. [Arquitetura](ARCHITECTURE.md) · [D-112](docs/DECISIONS.md#d-112--m26-fundação-reproduzível-e-transição-modular-dos-apps-sem-migration)
 
 ## Desenvolvimento local
 
