@@ -937,9 +937,9 @@ test('o histórico marca só a linha que teve o preço mudado, mesmo com serviç
 });
 
 test('preço combinado e cortesia com limite de fiado, crédito e estorno: tudo pelo valor combinado, e repetir não muda nada', async () => {
-  const url = `/api/contas/cliente/${cx.preco}/limite-fiado`;
-  const limitar = (limiteCentavos, versaoLimite) => req(url, { actor: 'admin', method: 'POST', body: { limiteCentavos, versaoLimite } });
-  assert.equal((await limitar(4500, 0)).status, 200);
+  // Limite direto no cadastro: a rota tem teto de pedidos por minuto, testado abaixo.
+  const limitar = centavos => { cli(cx.preco).credit_limit_cents = centavos; };
+  limitar('4500');
   assert.equal((await fechar('admin', cx.preco, { carteira: { fiadoCentavos: 6000 } })).json.error?.code, 'CREDIT_LIMIT_EXCEEDED');
   const pedido = { key: randomUUID(), itens: comAjuste(COMBINADO), carteira: { fiadoCentavos: 4500 } };
   const fiada = await vender(cx.preco, pedido);
@@ -947,7 +947,7 @@ test('preço combinado e cortesia com limite de fiado, crédito e estorno: tudo 
   assert.deepEqual(await conta(cx.preco), { credito: 0, divida: 4500 }, 'a cortesia fecha com o limite todo usado e não vira dívida');
 
   // O mesmo pedido, repetido depois de o limite cair e de a dívida ser paga, devolve a mesma comanda.
-  assert.equal((await limitar(0, 1)).status, 200);
+  limitar('0');
   await quitar(cx.preco, 4500);
   assert.equal((await fechar('admin', cx.preco, pedido)).json.data.saved.comandoId, fiada);
   assert.deepEqual(await conta(cx.preco), { credito: 0, divida: 0 });
