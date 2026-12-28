@@ -1296,8 +1296,8 @@ const comoServidor = b => {
   return { revisaoFinanceira: 'r1', totals: { totalRecebidoCentavos: recebidoCentavos + (b.carteira?.resgateCentavos || 0) + (b.carteira?.fiadoCentavos || 0) },
     ...(b.carteira ? { carteira: { ...b.carteira, recebidoCentavos } } : {}) };
 };
-async function abrirComCarteira({ credito = 0, limite = 0, tetoTroco, permissao = true, storage = armazenamentoEmMemoria(), enviar, preview } = {}) {
-  const nomes = ['carteiraDigitada', 'dividirComCarteira', 'carteiraDoFechamento', 'atualizarCarteiraCliente', 'atualizarPreviewDelta', 'resetarEcossistemaCheckout', 'exibirResultadoEcossistema'];
+async function abrirComCarteira({ contaNoServidor = null, credito = 0, limite = 0, tetoTroco, permissao = true, storage = armazenamentoEmMemoria(), enviar, preview } = {}) {
+  const nomes = ['carteiraDigitada', 'dividirComCarteira', 'carteiraDoFechamento', 'atualizarCarteiraCliente', 'atualizarPreviewDelta', 'resetarEcossistemaCheckout', 'exibirResultadoEcossistema', 'relerContaRecusada'];
   const previews = [];
   const extras = {
     sessionPode: codigo => codigo === 'comanda:carteira' && permissao,
@@ -1311,18 +1311,109 @@ async function abrirComCarteira({ credito = 0, limite = 0, tetoTroco, permissao 
   const { document, state, stateBus } = fixture;
   const campo = document.getElementById('coValorRecebido');
   const deps = { document, state, stateBus, sessionPode: extras.sessionPode, onAuthContextChanged() {}, navigator: { onLine: true }, window: { addEventListener() {} },
-    api: async rota => (rota.endsWith('/simular-resgate') ? {} : { total_available_cents: String(credito), remaining_credit_limit_cents: String(limite), ...(tetoTroco ? { troco_max_cents: String(tetoTroco) } : {}), entries: [] }),
+    api: async rota => (rota.endsWith('/simular-resgate') ? {} : { total_available_cents: String(contaNoServidor ? contaNoServidor.credito : credito), remaining_credit_limit_cents: String(limite), ...(tetoTroco ? { troco_max_cents: String(tetoTroco) } : {}), entries: [] }),
     readCents: e => (e.centavos === undefined ? null : e.centavos), setMasked: (e, v) => { e.centavos = v; }, resetMasked: e => { e.centavos = undefined; }, maskAttrs: () => '',
     escapeHtml: String, centsToBRL: String, genIdempotencyKey: () => 'k', showBanner() {}, todayStr: () => '2026-12-27', addDays: d => d };
-  conta = new Function(...Object.keys(deps), `'use strict';\n${carteiraSource}\nreturn { ${nomes.join()}, initContasOnda05 };`)(...Object.values(deps));
+  conta = new Function(...Object.keys(deps), `'use strict';\n${carteiraSource}\nreturn { ${nomes.join()}, initContasOnda05, creditoAntesDoFiado };`)(...Object.values(deps));
   conta.initContasOnda05();
   state.fuzzyCliente.setValue('cliente-1');
   await conta.atualizarCarteiraCliente('cliente-1');
   fixture.mod.renderComandaItens();
   const digitar = (id, centavos) => { const e = document.getElementById(id); e.centavos = centavos; e.input(); };
   return Object.assign(fixture, { pedidos, previews, campo, usar: v => digitar('coCarteiraUsar', v), receber: v => digitar('coValorRecebido', v),
+    carteira: conta, fixtureSimular: () => fixture.mod.simular(),
     fecharTudo: async () => { await fixture.mod.simular(); await fixture.mod.fechar(); return pedidos.at(-1); } });
 }
+
+test('a barra diz "Recebe agora" e o total quando o que entra não é o total da comanda', async () => {
+  const meta = async (preparar, conta) => {
+    const t = await abrirComCarteira(conta);
+    preparar(t);
+    const antes = t.document.getElementById('coTotalMeta').textContent;
+    await t.fixtureSimular();
+    return [t.document.getElementById('coTotalVivo').textContent, antes, t.document.getElementById('coTotalMeta').textContent];
+  };
+  assert.deepEqual(await meta(t => t.receber(400), { limite: 5000 }), ['400', 'Recebe agora · total 1000', 'Recebe agora · total 1000']);
+  assert.deepEqual(await meta(t => t.usar(300), { credito: 300 }), ['700', 'Recebe agora · total 1000', 'Recebe agora · total 1000']);
+  assert.deepEqual(await meta(t => t.receber(1500), {}), ['1500', 'Recebe agora · total 1000', 'Recebe agora · total 1000']);
+  assert.deepEqual(await meta(() => {}, { credito: 300 }), ['1000', 'Total · 1 item', 'Total conferido']);
+});
+
+test('com crédito sobrando a tela pede o crédito antes do fiado, e só envia depois de usar tudo', async () => {
+  const t = await abrirComCarteira({ credito: 300, limite: 5000 });
+  t.receber(400);
+  assert.equal(t.carteira.creditoAntesDoFiado(), 300);
+  assert.match(t.document.getElementById('coDeltaPreview').textContent, /Faltam 600: use antes 300 do crédito/);
+  assert.equal(t.document.getElementById('coDeltaErro').classList.contains('hidden'), true, 'não é recusa: há o que fazer');
+  await t.fixtureSimular();
+  assert.equal(t.previews.length, 0, 'nada vai ao servidor');
+  t.usar(300);
+  assert.equal(t.carteira.creditoAntesDoFiado(), 0);
+  assert.deepEqual(dinheiroECarteira(await t.fecharTudo()), [[{ formaCode: 'pix', valorCentavos: 400 }], parte(300, 300, 0)]);
+  // Sem limite de fiado, o crédito que cobre o que falta ainda resolve; o que passa dele é recusado.
+  const semLimite = await abrirComCarteira({ credito: 600, limite: 0 });
+  semLimite.receber(400);
+  assert.deepEqual([semLimite.carteira.creditoAntesDoFiado(), semLimite.document.getElementById('coDeltaErro').classList.contains('hidden')], [600, true]);
+  semLimite.receber(300);
+  assert.equal(semLimite.document.getElementById('coDeltaErro').classList.contains('hidden'), false);
+});
+
+test('troco em Pix numa comanda paga só com crédito: a tela de fechada diz Pix, com e sem a prévia', async () => {
+  const comFormas = b => ({ ...comoServidor(b), payments: [...b.payments.map(p => ({ ...p, label: 'Rótulo da prévia' })), { formaCode: 'carteira_credito', label: 'Crédito do cliente', valorCentavos: 1000 }] });
+  const t = await abrirComCarteira({ credito: 1000, preview: comFormas });
+  t.usar(1000); t.receber(150);
+  const pedido = await t.fecharTudo();
+  assert.deepEqual(pedido.payments, []);
+  assert.equal(t.document.getElementById('resForma').textContent, 'Entrou 150 · Pix · Joana');
+  // Retomada depois de recarregar: o pedido volta do registro, sem prévia, e o rótulo sai do cadastro.
+  const storage = armazenamentoEmMemoria();
+  const caiu = await abrirComCarteira({ credito: 1000, preview: comFormas, storage, enviar: () => { throw new Error('sem resposta'); } });
+  caiu.usar(1000); caiu.receber(150);
+  await caiu.fecharTudo();
+  const r = await montarCheckout(sessao, storage.transacao, () => ({ saved: { comandoId: 'fechada-01' } }), { vazia: true });
+  await r.mod.simular(); // mostra a pendência
+  await r.document.getElementById('btnRetomarFechamento').click();
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  assert.equal(r.document.getElementById('resForma').textContent, 'Entrou 150 · Pix · Joana');
+});
+
+// O saldo mudou depois de aberta a comanda: a recusa relê a conta, e a tela oferece o que vale agora.
+test('recusa por saldo relê a conta na conferência e no fechamento, e a pessoa consegue seguir', async () => {
+  const recusar = (code, extra = {}) => { throw Object.assign(new Error(code), { code, status: 422, details: { checkoutNotCommitted: true }, ...extra }); };
+  const espera = () => new Promise(r => setTimeout(r, 5));
+  const servidorDe = conta => b => {
+    if ((b.carteira?.resgateCentavos || 0) > conta.credito) recusar('INSUFFICIENT_WALLET_BALANCE');
+    if (b.carteira?.fiadoCentavos && conta.credito > b.carteira.resgateCentavos) recusar('CREDITO_DISPONIVEL');
+    return comoServidor(b);
+  };
+  // A: entrou crédito depois de abrir.
+  const entrou = { credito: 0 };
+  const a = await abrirComCarteira({ contaNoServidor: entrou, limite: 5000, preview: servidorDe(entrou) });
+  entrou.credito = 300;
+  a.receber(400);
+  await a.fixtureSimular(); await espera();
+  assert.equal(a.carteira.creditoAntesDoFiado(), 300, 'a tela passa a oferecer o crédito novo');
+  a.usar(300);
+  assert.deepEqual(dinheiroECarteira(await a.fecharTudo())[1], parte(300, 300, 0));
+  // B: o crédito que a tela via acabou; o fiado volta a ser possível.
+  const saiu = { credito: 300 };
+  const b = await abrirComCarteira({ contaNoServidor: saiu, limite: 5000, preview: servidorDe(saiu) });
+  saiu.credito = 0;
+  b.receber(400); b.usar(300);
+  await b.fixtureSimular(); await espera();
+  assert.equal(b.carteira.creditoAntesDoFiado(), 0);
+  b.receber(400);
+  assert.deepEqual(dinheiroECarteira(await b.fecharTudo())[1], parte(0, 600, 0));
+  // C: mudou entre a conferência e o fechamento.
+  const meio = { credito: 0 };
+  let recusou = false;
+  const c = await abrirComCarteira({ contaNoServidor: meio, limite: 5000,
+    enviar: () => { if (!recusou) { recusou = true; meio.credito = 300; recusar('CREDITO_DISPONIVEL'); } return { saved: { comandoId: 'fechada-01' } }; } });
+  c.receber(400);
+  await c.fecharTudo(); await espera();
+  assert.equal(c.carteira.creditoAntesDoFiado(), 300);
+});
+
 const dinheiroECarteira = p => [p.payments, p.carteira];
 const parte = (resgateCentavos, fiadoCentavos, trocoCentavos, trocoFormaCode = null) => ({ resgateCentavos, fiadoCentavos, trocoCentavos, trocoFormaCode });
 
@@ -1340,10 +1431,12 @@ test('crédito, fiado e troco vão no próprio fechamento; payments leva só o d
     ['dividido', t => { t.usar(200); t.receber(900); t.state.splitEnabled = true; t.state.splits = [{ method: 'dinheiro', amount: '3,00' }, { method: 'pix', amount: '' }]; },
       [[{ formaCode: 'dinheiro', valorCentavos: 300 }, { formaCode: 'pix', valorCentavos: 500 }], parte(200, 0, 100, 'dinheiro')], 900]
   ]) {
-    const tela = await abrirComCarteira({ credito: 1000, limite: 5000 });
+    const tela = await abrirComCarteira({ credito: /fiado/.test(nome) ? 0 : 1000, limite: 5000 });
     preparar(tela);
     assert.deepEqual(dinheiroECarteira(await tela.fecharTudo()), esperado, nome + ' ' + JSON.stringify(tela.avisos));
-    assert.equal(tela.document.getElementById('resValor').textContent, String(entrou), nome + ': a tela de fechada mostra o que o cliente entregou, com o troco');
+    const { resValor, resForma } = Object.fromEntries(['resValor', 'resForma'].map(id => [id, tela.document.getElementById(id).textContent]));
+    assert.equal(resValor, '1000', nome + ': o número grande é o total da comanda');
+    assert.match(resForma, entrou === 1000 ? /^(?!.*Entrou)/ : entrou ? new RegExp('^Entrou ' + entrou + ' · ') : /^Nada recebido agora/, nome + ': se entrou outro valor, a tela diz quanto');
     const eco = tela.chamadas.filter(c => c.rota === '/contas/checkout/ecossistema');
     assert.deepEqual(eco.map(c => Object.keys(c.opcoes.body)), [['comandoId', 'clienteId', 'cashbackOffPeak', 'idempotencyKey']], nome + ': a segunda chamada é só cashback');
   }
@@ -1361,7 +1454,7 @@ test('troco acima do teto do servidor avisa na tela e não segue; no teto, fecha
 });
 
 test('mudar o crédito ou o valor recebido depois de simular exige simular de novo', async () => {
-  const tela = await abrirComCarteira({ credito: 1000, limite: 5000 });
+  const tela = await abrirComCarteira({ limite: 5000 });
   await tela.mod.simular();
   assert.equal(tela.document.getElementById('btnFechar').disabled, false);
   tela.receber(400);

@@ -10,7 +10,7 @@ import {
   rotuloDePreco, simular, situacaoDaComanda, textosDoItem, trocarProfissional, trocarServico, validateSplitPayment
 } from './checkout.js';
 import {
-  anotarBaseDoRecebido, baseDoRecebido, carteiraDigitada, confirmarRecebido, consultarContaDeNovo, definirRecebido, desistirDoRecebido, editarRecebido, isOfflineCheckoutBlocked,
+  anotarBaseDoRecebido, baseDoRecebido, carteiraDigitada, confirmarRecebido, consultarContaDeNovo, creditoAntesDoFiado, definirRecebido, desistirDoRecebido, editarRecebido, isOfflineCheckoutBlocked,
   perguntarRecebido, podeLancarCarteira, resumoDaConta, sugerirRecebido, usarCredito, valorDeAntes, valorInformado
 } from './contasOnda05.js';
 
@@ -284,6 +284,13 @@ function conferirRecebido(s) {
   return true;
 }
 
+// O crédito cobre parte do que faltava. O que entrou em dinheiro é o mesmo, então não se pergunta de novo.
+function usarCreditoAntesDoFiado(s) {
+  const credito = creditoAntesDoFiado();
+  anotarBaseDoRecebido(aReceber(s) - credito);
+  usarCredito(s.resgate + credito);
+}
+
 // ---------- O que falta para fechar ----------
 function oQueFalta(s) {
   const escolha = escolhaDeServico();
@@ -295,6 +302,7 @@ function oQueFalta(s) {
   if (s.resgate > s.total) return ['Reveja o crédito usado', () => abrir('dlgConta')];
   if (s.recebidoAConfirmar) return ['Confirme o valor recebido', abrirRecebido];
   if (recusado()) return ['Reveja o valor recebido', abrirRecebido];
+  if (s.fiado && creditoAntesDoFiado()) return [`Usar ${centsToBRL(creditoAntesDoFiado())} do crédito`, () => usarCreditoAntesDoFiado(s)];
   if (!s.agora) return null; // com troco guardado, até a comanda coberta pelo plano tem forma
   // Nada a receber pela comanda: o que entrou vira crédito inteiro, e o caixa registra em uma forma só.
   if (state.splitEnabled && s.troco === s.agora) return ['Escolha uma forma só', () => abrir('dlgPagamento')];
@@ -360,7 +368,7 @@ function pintarBarra(s) {
   const semInternet = isOfflineCheckoutBlocked();
   const podeInformar = temItens && podeLancarCarteira() && !s.incerto;
   el('btnValorRecebido').disabled = !podeInformar;
-  const diferenca = s.troco ? `Sobram ${centsToBRL(s.troco)}: vira crédito` : s.fiado ? `Faltam ${centsToBRL(s.fiado)}${recusado() ? '' : ': vira fiado'}` : podeInformar ? 'Valor recebido' : '';
+  const diferenca = s.troco ? `Sobram ${centsToBRL(s.troco)}: vira crédito` : s.fiado ? `Faltam ${centsToBRL(s.fiado)}${recusado() || creditoAntesDoFiado() ? '' : ': vira fiado'}` : podeInformar ? 'Valor recebido' : '';
   texto('coTotalDif', diferenca);
   el('coTotalDif').classList.toggle('co-dif-fiado', s.fiado > 0);
   texto('coTelaAviso', !s.recebidoAConfirmar ? '' : temItens ? 'A comanda mudou. Diga quanto entrou.' : `Esta comanda tinha ${centsToBRL(valorDeAntes() || 0)} de valor recebido.`);

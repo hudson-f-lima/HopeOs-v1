@@ -2769,3 +2769,13 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 - **Dia da venda** — não muda: comanda de dia passado entra no caixa de hoje (D-012).
 - **Tela** — horário futuro não oferece fechar e diz o motivo. Quem veio antes tem o horário mudado para hoje na agenda, com as regras e o registro de sempre.
 - **Fora** — comanda sem horário vinculado e a trava de caixa aberto.
+
+## D-153 — Fiado só depois do crédito, e o que entrou em toda tela
+
+**Escolha do Platform Owner em 2026-12-28 ("Preparar os 4"), depois do teste dele no celular.** Sem migration. O merge tem autorização própria. Completa a D-146 e a D-151.
+
+- **Crédito antes do fiado** — enquanto o cliente tiver crédito na unidade da comanda, cashback no prazo incluído, a comanda não aceita fiado: 422 `CREDITO_DISPONIVEL`, na prévia e de novo no fechamento, sob a trava do cliente. Crédito vencido ou de outra unidade não conta. A tela não usa o crédito sozinha: oferece, e a pessoa toca. Se o servidor recusa pelo saldo ou pelo limite, a tela relê a conta.
+- **Limite** — vale para o que sobra depois do crédito. Cliente sem limite de fiado pode completar com o crédito que tem.
+- **Rótulo** — o número grande da barra é o que entra agora; se for diferente do total, o rótulo diz "Recebe agora" e o total. Na comanda fechada, o número grande é o total, e a linha de baixo diz quanto entrou.
+- **Taxa** — o recebimento de carteira não grava taxa. O caixa do dia calcula com a taxa atual do cadastro e diz isso; mudar a taxa muda o que aparece em dia passado. É informativa: não entra em Taxas de pagamento, no bruto nem na gaveta. O troco não paga de novo a taxa fixa da comanda; se só o troco passou no cartão (comanda coberta por plano ou crédito), a taxa fixa dele não aparece. O caixa por período ainda não mostra.
+- **Troco guardado** — aparece no recibo, fora do valor da venda, e no estorno, que não o desfaz: ele já é crédito do cliente (D-146).
