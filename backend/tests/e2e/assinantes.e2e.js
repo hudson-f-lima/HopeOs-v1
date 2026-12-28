@@ -90,6 +90,8 @@ const fuso = d => d.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' 
   const violR = await r.evaluate(() => window.__csp);
 
   // 3) Proprietário: pausar, retomar, cancelar no fim do ciclo.
+  const [pix] = await db('formas_pagamento');
+  await fetch(`${API}/__db/formas_pagamento`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify([{ ...pix, code: 'dinheiro', label: 'Dinheiro' }]) });
   const a = await nova();
   a.on('dialog', d => d.accept());
   await login(a, 'admin@dev.local');
@@ -110,6 +112,30 @@ const fuso = d => d.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' 
   const linha = (await db('assinaturas')).find(x => x.cliente_id === c1.id);
   console.log('PAUSADA:', /Pausada/.test(pausada), '| RETOMADA em dia:', /Em dia/.test(retomada), '| CANCELAMENTO:', cancelada.match(/Cancelamento agendado[^.]*\./)?.[0], '| banco:', linha.status, linha.cancelar_no_fim_do_ciclo);
   if (!/Pausada/.test(pausada) || !/Em dia/.test(retomada) || !/Cancelamento agendado/.test(cancelada) || linha.status !== 'cancelada' || !linha.cancelar_no_fim_do_ciclo) errs.push('pausar/retomar/cancelar falhou');
+
+  // Dinheiro: a forma escolhida no cartão é a gravada, mesmo que o resumo chegue ou a busca mude depois da escolha.
+  const c3 = (await (await fetch(`${API}/api/clientes`, { method: 'POST', headers: auth, body: JSON.stringify({ nome: 'Paula Forma', whatsapp: '11 97777-6666' }) })).json()).data;
+  const s3 = await (await fetch(`${API}/api/assinaturas`, { method: 'POST', headers: auth, body: JSON.stringify({ clienteId: c3.id, planoId: plano.data.id, inicio: fuso(new Date(Date.now() - 40 * 864e5)) }) })).json();
+  if (!s3.ok) errs.push('assinatura da forma não foi criada: ' + JSON.stringify(s3));
+  await a.keyboard.press('Escape'); await abrir(a);
+  let soltar; const segurar = new Promise(ok => { soltar = ok; });
+  await a.route('**/api/assinaturas/relatorio*', async rota => { await segurar; await rota.continue(); });
+  await a.keyboard.press('Escape'); await abrir(a).catch(() => {});
+  const doisCiclos = cardDe(a, 'Paula Forma').locator('[data-ass-forma]');
+  await doisCiclos.nth(1).waitFor();
+  const opcoes = await doisCiclos.nth(1).locator('option').evaluateAll(os => os.map(o => o.value));
+  const outra = opcoes[opcoes.length - 1];
+  await doisCiclos.nth(1).selectOption(outra);
+  soltar(); await a.waitForSelector('#assResumoTotais', { timeout: 8000 }); await a.unroute('**/api/assinaturas/relatorio*');
+  const depoisResumo = await doisCiclos.evaluateAll(xs => xs.map(x => x.value));
+  await a.fill('#assBusca', 'paula');
+  const depoisBusca = await doisCiclos.evaluateAll(xs => xs.map(x => x.value));
+  const ciclo = await cardDe(a, 'Paula Forma').locator('[data-ass-pagar]').nth(1).getAttribute('data-ass-pagar');
+  await cardDe(a, 'Paula Forma').locator('[data-ass-pagar]').nth(1).click(); await a.waitForTimeout(700);
+  const gravada = (await db('assinatura_cobrancas')).find(c => c.assinatura_id === s3.data.id && c.estado === 'paga');
+  console.log('FORMA ESCOLHIDA:', outra, '| depois do resumo:', depoisResumo.join(','), '| depois da busca:', depoisBusca.join(','), '| gravada:', gravada && gravada.forma, '| ciclo certo:', !!gravada && gravada.ciclo_inicio === ciclo);
+  const esperado = [opcoes[0], outra].join();
+  if (outra === opcoes[0] || depoisResumo.join() !== esperado || depoisBusca.join() !== esperado || !gravada || gravada.forma !== outra || gravada.ciclo_inicio !== ciclo) errs.push('a forma gravada não é a escolhida no cartão');
 
   // 4) Profissional sem a aba.
   const pr = await nova();

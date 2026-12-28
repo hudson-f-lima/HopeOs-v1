@@ -3,6 +3,7 @@
 ## Assinantes: a busca não perde letra no teclado do celular
 
 - O campo de busca não é mais recriado a cada letra; só a lista e o resumo mudam. Antes, o teclado do celular podia perder ou repetir letras no meio da palavra.
+- A forma de pagamento escolhida no cartão do assinante não volta mais para a primeira da lista quando o resumo do mês chega ou a busca muda. Antes, o pagamento podia ser gravado na forma errada, sem aviso.
 - Só tela. Sem mudança de conta, servidor ou migration.
 
 ## Assinantes: a busca não perde o cursor
