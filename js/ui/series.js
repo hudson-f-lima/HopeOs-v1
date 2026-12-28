@@ -6,6 +6,7 @@
 import { api, StaleContextError } from '../api.js';
 import { state, sessionPode, loadWeekAgenda } from '../state.js';
 import { escapeHtml, showBanner, formatDDMM, confirmAction } from '../utils.js';
+import { exigirMesmaAbertura } from './agenda.js';
 
 const el = id => document.getElementById(id);
 const ROTULO_DATA = { criada: 'criada', agendada: 'agendada', concluida: 'concluída', cancelada: 'cancelada', faltou: 'faltou', remarcada: 'remarcada', nao_criada: 'não criada', conflito: 'horário ocupado', fora_da_disponibilidade: 'fora da escala', passado: 'já passou' };
@@ -40,7 +41,7 @@ export async function criarSerieComPrevia({ clienteId, servicoId, profissionalId
   const corpo = { clienteId, servicoId, profissionalId, dataInicio: data, horario, frequencia: repeticao.frequencia, ocorrencias: repeticao.ocorrencias };
   const abertura = state.agAbertura;
   let previa;
-  try { previa = await api('/agenda/series/previa', { method: 'POST', body: corpo }); } catch (err) { showBanner(err.message, 'error'); return false; }
+  try { previa = await api('/agenda/series/previa', { method: 'POST', body: corpo }); exigirMesmaAbertura(abertura); } catch (err) { showBanner(err.message, 'error'); return false; }
   const foraEscala = previa.ocorrencias.filter(o => o.situacao === 'fora_da_disponibilidade');
   const fora = previa.ocorrencias.filter(o => o.situacao !== 'livre');
   if (!previa.livres && !foraEscala.length) { showBanner(`Nenhuma data livre nesse horário: ${lista(fora)}.`, 'error'); return false; }

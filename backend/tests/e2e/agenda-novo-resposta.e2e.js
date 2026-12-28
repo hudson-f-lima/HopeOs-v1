@@ -80,7 +80,8 @@ const confere = (rotulo, ok, detalhe = '') => { console.log(`${ok ? 'OK ' : 'FAL
   let soltarGravacao; const seguraGravacao = new Promise(ok => { soltarGravacao = ok; });
   await montar(15, '09:00', 'Corte');
   await naGravacao('**/api/agenda', async r => { await seguraGravacao; await r.continue(); });
-  await novo.agendar(p); await novo.sair(p);
+  const saiu = p.waitForRequest(r => r.url().endsWith('/api/agenda') && r.method() === 'POST');
+  await novo.agendar(p); await saiu; await novo.sair(p);
   await novo.abrirPeloMais(p); await novo.escolherCliente(p, 'Outro Cliente');
   const respondeu = p.waitForResponse(r => r.url().endsWith('/api/agenda') && r.request().method() === 'POST');
   soltarGravacao(); await respondeu; await p.waitForTimeout(600); await p.unroute('**/api/agenda');
@@ -100,6 +101,25 @@ const confere = (rotulo, ok, detalhe = '') => { console.log(`${ok ? 'OK ' : 'FAL
     confere('fechou antes do envio (' + quais.length + '): diz que não gravou, sem falar em troca de acesso', await mostra(p, 'body', /O horário anterior não foi gravado: a janela foi fechada/) && !(await noDia(dia(d), '09:00')).length && await mostra(p, '#anCliente', /Outro Cliente/));
     await p.unroute(rota); await novo.sair(p);
   }
+
+  // Fechou e ficou na agenda enquanto a tela ainda conferia: nada é enviado, com um serviço, vários ou série.
+  let enviados = 0; const contar = r => { if (r.method() === 'POST' && /\/api\/agenda(\/atendimentos|\/series)?$/.test(r.url())) enviados++; };
+  p.on('request', contar);
+  for (const [d, quais, repete] of [[21, ['Corte']], [22, ['Corte', 'Barba']], [23, ['Corte'], true]]) {
+    await montar(d, '09:00', ...quais);
+    if (repete) await novo.repetir(p, 'semanal', 3);
+    let soltar; const segura = new Promise(ok => { soltar = ok; });
+    const rota = repete ? '**/api/agenda/series/previa' : '**/api/agenda?data=' + dia(d);
+    let lendo; const leu = new Promise(ok => { lendo = ok; });
+    await p.route(rota, async r => { lendo(); await segura; await r.continue(); });
+    await novo.agendar(p); await leu; await novo.sair(p);
+    soltar();
+    const avisou = await mostra(p, 'body', /O horário não foi gravado: a janela foi fechada antes do envio/);
+    await p.waitForTimeout(500);
+    confere('fechou e não reabriu (' + (repete ? 'série' : quais.length) + '): nenhum envio, e a tela diz', avisou && !enviados && !(await noDia(dia(d), '09:00')).length, 'envios ' + enviados);
+    enviados = 0; await p.unroute(rota);
+  }
+  p.off('request', contar);
 
   // 3) Outra pessoa entrou neste navegador: o formulário aberto não grava em nome dela.
   const po = await entrar('recepcao@dev.local');

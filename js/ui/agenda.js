@@ -798,10 +798,11 @@ async function decidirEspera(clienteId, servicoId) {
   return pedido.decisao === 'baixar' ? { ok: true, listaEsperaId: pedido.id, baixarOutroServico: true } : { ok: true, listaEsperaId: undefined };
 }
 
-// Chamado antes do envio: outra pessoa entrou, ou a janela já é de outro agendamento. Diz qual dos dois foi.
+// Chamado antes do envio: só grava quem abriu e com a janela ainda aberta. Diz o motivo certo.
 export function exigirMesmaAbertura(abertura) {
   if (!abertura?.mesmoAcesso()) throw new StaleContextError();
   if (abertura !== state.agAbertura) throw new Error('O horário anterior não foi gravado: a janela foi fechada antes do envio.');
+  if (document.getElementById('modalNovoAgendamento').classList.contains('hidden')) throw new Error('O horário não foi gravado: a janela foi fechada antes do envio.');
 }
 
 async function criarAgendamento(clienteId, servicoId, profissionalId, data, horario, permitirConflito, foraDaDisponibilidade = false, aceitarAvisos = false, duracaoConfirmada) {

@@ -26,6 +26,7 @@ test('POST e reconciliação conservam a duração escolhida antes de consultar 
   const state = { agAbertura: { mesmoAcesso: () => true }, agDuracaoEscolhida:45 };
   let pedido, duvida;
   const chamar = runInNewContext(funcao.replace('export ', '') + '\ncriarAgendamento', {
+    document: { getElementById: () => ({ classList: { contains: () => false } }) },
     state, clearBanner: () => {}, decidirEspera: async () => ({ ok:true }),
     duracaoNovoAgendamento: () => state.agDuracaoEscolhida,
     idsAntesDoAgendamento: async () => { state.agDuracaoEscolhida = 60; return []; },
@@ -47,6 +48,7 @@ test('profissional escolhido na combinação mantém duração do servidor mesmo
   const state = { agAbertura: { mesmoAcesso: () => true }, agDuracaoEscolhida:null };
   let pedido, duvida;
   const chamar = runInNewContext(funcao.replace('export ', '') + '\ncriarAgendamento', {
+    document: { getElementById: () => ({ classList: { contains: () => false } }) },
     state, clearBanner: () => {}, decidirEspera: async () => ({ ok:true }),
     duracaoNovoAgendamento: () => 60, // catálogo, slots do profissional ainda não chegaram
     idsAntesDoAgendamento: async () => [],
