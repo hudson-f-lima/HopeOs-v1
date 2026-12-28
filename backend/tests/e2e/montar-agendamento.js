@@ -55,7 +55,9 @@ async function agendar(p) {
   await p.click('#btnConfirmarNovoAgendamento');
 }
 async function sair(p) {
-  if (await p.isVisible('#dlgAgCliente')) await fechar(p, '#dlgAgCliente');
+  // A janela do cliente abre sozinha logo depois: sem esperar por ela, cobriria o ✕ no meio do toque.
+  const abriu = await p.waitForSelector('#dlgAgCliente[open]', { timeout: 1500 }).then(() => true, () => false);
+  if (abriu) await fechar(p, '#dlgAgCliente');
   await p.click('#modalNovoAgendamento .modal-fechar');
   await p.waitForSelector('#modalNovoAgendamento', { state: 'hidden' });
 }
