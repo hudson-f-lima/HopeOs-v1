@@ -1618,6 +1618,12 @@ router.post('/checkout/close', authorize('comanda:fechar'), async (req, res, nex
     const agenda = await reconciliarAgendaCheckout(req, repo, autoria, idsParaReconciliar, vinculo?.identificacao?.clienteId ?? vinculo?.ag.cliente_id ?? null);
     res.status(201).json({ ok: true, data: { preview, saved, ...agenda } });
   } catch (err) {
+    // #324: a mesma chave pode ter vencido a trava da identificação enquanto esta esperava.
+    // A transação desta tentativa já voltou; quem responde é a venda gravada, não um erro falso.
+    if (verificouAusencia && err.details?.identificacaoRecusada) {
+      try { if (await confirmarFechamentoAnterior()) return; }
+      catch (erroConfirmacao) { return next(erroConfirmacao); }
+    }
     // Apenas uma recusa comprovada anterior à RPC pode liberar uma tentativa nova
     // no journal. Retomadas com resposta anterior desconhecida seguem ambíguas.
     if (verificouAusencia && !enviouRpc && err.statusCode >= 400 && err.statusCode < 500) {

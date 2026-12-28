@@ -598,7 +598,7 @@ class SupabaseRepository {
         returning a.id`,
       [this.empresaId, ag.id, clienteId, autoria.actorId, ag.status, ag.profissional_id ?? null, ag.unidade_id ?? null, ag.data, ag.horario, ag.servico_id ?? null]
     );
-    if (rows.length !== 1) throw createAppError('AGENDAMENTO_CLIENTE_ALTERADO', 'O horário mudou ou já foi fechado. Confira a agenda antes de cobrar.', 409);
+    if (rows.length !== 1) throw createAppError('AGENDAMENTO_CLIENTE_ALTERADO', 'O horário mudou ou já foi fechado. Confira a agenda antes de cobrar.', 409, { identificacaoRecusada: true });
     await tx.query('insert into public.agendamento_eventos (empresa_id, agendamento_id, tipo, payload) values ($1,$2,$3,$4::jsonb)',
       [this.empresaId, ag.id, 'cliente_identificado', JSON.stringify({ de: ag.status, para: ag.status, origem: 'checkout', actor_id: autoria.actorId, actor_type: 'user', cliente_de: null, cliente_para: clienteId })]);
   }
