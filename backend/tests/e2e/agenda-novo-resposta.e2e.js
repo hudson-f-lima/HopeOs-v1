@@ -101,6 +101,12 @@ const confere = (rotulo, ok, detalhe = '') => { console.log(`${ok ? 'OK ' : 'FAL
   confere('com outro acesso no navegador, nada é gravado', acesso.length > 0 && !gravacoes.length, JSON.stringify(gravacoes));
   await po.close();
 
+  // 4) A confirmação do app (encaixe, fora do horário) abre no meio da tela, e não presa no canto.
+  await p.evaluate(async () => { (await import('/js/utils.js')).confirmAction({ title: 'Fora do horário', message: 'A unidade não abre neste dia. Agendar mesmo assim?' }); });
+  const sobra = await p.evaluate(() => { const q = document.getElementById('conflict-dialog').getBoundingClientRect(); return { esquerda: q.left, direita: innerWidth - q.right, cima: q.top, baixo: innerHeight - q.bottom }; });
+  confere('confirmação centralizada', sobra.esquerda >= 8 && Math.abs(sobra.esquerda - sobra.direita) <= 1 && Math.abs(sobra.cima - sobra.baixo) <= 1, JSON.stringify(sobra));
+  await p.click('#confirm-action-cancel');
+
   confere('sem erro de página nem janela do navegador', !erros.length, JSON.stringify(erros));
   await b.close();
   console.log(falhas.length ? `FALHAS: ${falhas.join('; ')}` : 'TUDO OK');
