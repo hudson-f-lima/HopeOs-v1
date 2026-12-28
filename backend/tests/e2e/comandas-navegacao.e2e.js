@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { chromium } = require('playwright');
+const { escolherForma, esperarConferido } = require('./montar-comanda');
 const API = process.env.E2E_API || 'http://127.0.0.1:3399';
 const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
 const BASE = `${WEB}/index.html?apiBase=${API}/api`;
@@ -61,25 +62,27 @@ async function abrirDaFila(p, id) {
 }
 
 async function escolherPix(p) {
-  await p.fill('#coForma', 'Pix');
-  await p.locator('#coForma ~ div [data-value]').filter({ hasText: 'Pix' }).click();
+  await escolherForma(p, 'pix');
 }
 
 async function conferirSelecaoPorTeclado(p) {
   await p.click('#btnNovaComanda');
-  const cliente = p.locator('#coCliente');
+  await p.click('#coTileCliente');
+  const cliente = p.locator('#coBuscaCliente');
   await cliente.waitFor();
   await cliente.fill('Cliente Teste');
-  await p.waitForFunction(() => document.getElementById('coCliente').getAttribute('aria-expanded') === 'true');
+  await p.waitForFunction(() => document.getElementById('coBuscaCliente').getAttribute('aria-expanded') === 'true');
   await cliente.press('ArrowDown');
-  await p.waitForFunction(() => Boolean(document.getElementById('coCliente').getAttribute('aria-activedescendant')));
+  await p.waitForFunction(() => Boolean(document.getElementById('coBuscaCliente').getAttribute('aria-activedescendant')));
   await cliente.press('Escape');
-  assert.equal(await cliente.getAttribute('aria-expanded'), 'false');
+  assert.equal(await p.locator('#dlgCliente').getAttribute('open'), null, 'Esc fecha a janela sem escolher');
+  assert.equal(await p.textContent('#coTileClienteNome'), 'Escolher');
+  await p.click('#coTileCliente');
   await cliente.fill('Cliente');
   await cliente.press('ArrowDown');
   await cliente.press('Enter');
-  assert.equal(await cliente.inputValue(), 'Cliente Teste');
-  assert.equal(await cliente.getAttribute('aria-expanded'), 'false');
+  assert.equal(await p.textContent('#coTileClienteNome'), 'Cliente Teste');
+  assert.equal(await p.locator('#dlgCliente').getAttribute('open'), null);
   await p.click('#btnVoltarCheckoutComandas');
 }
 
@@ -166,14 +169,15 @@ async function conferirSelecaoPorTeclado(p) {
     assert.equal(await p.getAttribute('#coItensSubtotal', 'data-subtotal'), '10000');
 
     await escolherPix(p);
-    await p.click('#btnSimular');
-    await p.locator('#cardPreview').waitFor();
-    assert.match(await p.locator('#pvRecebido').innerText(), /100,00/);
-    assert.match(await p.locator('#pvCliente').innerText(), /Cliente Teste/);
-    assert.match(await p.locator('#pvFormas').innerText(), /Pix/);
-    await p.click('#tipPlusBtn');
-    assert.equal(await p.isVisible('#cardPreview'), false, 'alterar o valor exige uma nova simulação');
-    assert.equal(await p.isDisabled('#btnFechar'), true);
+    await esperarConferido(p);
+    assert.match(await p.locator('#pvRecebido').textContent(), /100,00/);
+    assert.match(await p.locator('#pvCliente').textContent(), /Cliente Teste/);
+    assert.match(await p.locator('#pvFormas').textContent(), /Pix/);
+    await p.click('#coTileGorjeta');
+    await p.click('[data-gorjeta="500"]');
+    assert.equal(await p.isDisabled('#btnFechar'), true, 'alterar o valor exige conferir de novo');
+    await esperarConferido(p);
+    assert.match(await p.textContent('#btnFechar'), /105,00/, 'o botão repete o valor conferido');
     assert.equal((await db('comandos')).length, 0);
 
     await p.click('#btnVoltarCheckoutComandas');
@@ -204,13 +208,12 @@ async function conferirSelecaoPorTeclado(p) {
     assert.equal(await p.isVisible('#coGrupoAgendamentos'), false, 'cliente com 1 horário não exibe caixa de agrupamento');
     assert.match(await p.locator('#coItensLista').innerText(), /Corte/);
     assert.equal(await p.inputValue('#coForma'), '', 'a forma do rascunho anterior foi limpa');
-    assert.equal(await p.isVisible('#cardPreview'), false);
-    assert.match(await p.locator('#tipValue').innerText(), /0,00/);
+    assert.equal(await p.isDisabled('#btnFechar'), true);
+    assert.match(await p.locator('#tipValue').textContent(), /0,00/);
 
     await escolherPix(p);
-    await p.click('#btnSimular');
-    await p.locator('#cardPreview').waitFor();
-    assert.match(await p.locator('#pvRecebido').innerText(), /60,00/);
+    await esperarConferido(p);
+    assert.match(await p.locator('#pvRecebido').textContent(), /60,00/);
     await p.click('#btnFechar');
     await p.locator('#cardResultado').waitFor();
     const id = (await p.locator('#resComandaId').textContent()).trim();
@@ -232,9 +235,8 @@ async function conferirSelecaoPorTeclado(p) {
     await abrirDaFila(p, agAna.id);
     await p.locator('#comandasCheckout').waitFor();
     await escolherPix(p);
-    await p.click('#btnSimular');
-    await p.locator('#cardPreview').waitFor();
-    assert.match(await p.locator('#pvRecebido').innerText(), /100,00/);
+    await esperarConferido(p);
+    assert.match(await p.locator('#pvRecebido').textContent(), /100,00/);
     await p.click('#btnFechar');
     await p.locator('#cardResultado').waitFor();
     const idGrupo = (await p.locator('#resComandaId').textContent()).trim();

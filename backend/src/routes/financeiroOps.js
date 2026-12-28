@@ -2,6 +2,7 @@
 // Tudo é lançamento imutável com autor humano (userOnly no RBAC): corrigir é estornar
 // (comissão) ou fechar o dia de novo (caixa). Tenant e autor vêm só do req.auth.
 const express = require('express');
+const { rateLimit } = require('express-rate-limit');
 const { createAppError } = require('../errors');
 const { authorize, assertOwn, assertNaoProprioDinheiro, pode } = require('../auth/rbac');
 const { TROCO_MAX_CENTAVOS } = require('../flow/CarteiraNoFechamento');
@@ -270,7 +271,7 @@ router.get('/contas/cliente/:clienteId', authorize('comanda:fechar'), async (req
     queryPermitida(req, []);
     const scope = resolverEscopoUnidade(req);
     const clienteId = validateUUID(req.params.clienteId, 'clienteId');
-    const data = await getOnda05(req).clientAccount.getAccountSummary(scope, clienteId);
+    const data = await getOnda05(req).clientAccount.getAccountSummary(scope, clienteId, { comVersaoDoLimite: true });
     res.set('Cache-Control', 'no-store').json({ ok: true, data: { ...data, troco_max_cents: String(TROCO_MAX_CENTAVOS) } });
   } catch (err) { next(err); }
 });
@@ -305,9 +306,33 @@ router.post('/contas/cliente/:clienteId/ajustes', authorize('comissoes:pagar'), 
       expires_at: b.validade === undefined ? null : b.validade, reference_ledger_id: loteId,
       reason: b.motivo, idempotency_key: chave(b.idempotencyKey), actor_id: req.auth.actor_id
     });
-    const conta = await svc.getAccountSummary(scope, clienteId);
+    const conta = await svc.getAccountSummary(scope, clienteId, { comVersaoDoLimite: true });
     res.set('Cache-Control', 'no-store').status(out.idempotent ? 200 : 201)
       .json({ ok: true, data: { idempotente: out.idempotent, valorCentavos: out.amount_cents, lancamentos: out.entries.length, conta } });
+  } catch (err) { next(err); }
+});
+
+// Limite de fiado do cliente (D-151): só a gestão (comissoes:pagar). Não mexe em dívida nem no caixa.
+// Contagem por pessoa e por processo, antes da autorização: segura laço de tela ou de script.
+const rateLimitLimiteFiado = rateLimit({
+  windowMs: 60000, limit: 30, standardHeaders: 'draft-8', legacyHeaders: false,
+  keyGenerator: req => `${req.auth?.empresa_id || '-'}|${req.auth?.actor_id || '-'}`,
+  handler: (req, res, next) => next(createAppError('API_RATE_LIMITED', 'Muitas mudanças de limite em sequência. Espere um minuto e tente de novo.', 429))
+});
+router.post('/contas/cliente/:clienteId/limite-fiado', rateLimitLimiteFiado, authorize('comissoes:pagar'), async (req, res, next) => {
+  try {
+    semAlcanceProprio(req);
+    const scope = resolverEscopoUnidade(req);
+    const clienteId = validateUUID(req.params.clienteId, 'clienteId');
+    const b = corpo(req, ['limiteCentavos', 'versaoLimite']);
+    if (!Number.isSafeInteger(b.versaoLimite) || b.versaoLimite < 0) throw invalido('versaoLimite', 'versaoLimite deve ser inteiro a partir de 0.');
+    const svc = getOnda05(req).clientAccount;
+    const out = await svc.setCreditLimit(scope, {
+      cliente_id: clienteId, limit_cents: centavos(b.limiteCentavos, 'limiteCentavos', { min: 0 }),
+      versao: b.versaoLimite, actor_id: req.auth.actor_id
+    });
+    const conta = await svc.getAccountSummary(scope, clienteId, { comVersaoDoLimite: true });
+    res.set('Cache-Control', 'no-store').json({ ok: true, data: { mudou: out.changed, conta } });
   } catch (err) { next(err); }
 });
 
@@ -326,7 +351,7 @@ function rotaRecebimento(operacao) {
         cliente_id: clienteId, operation_type: operacao, amount_cents: valor, forma_code: b.formaCode, data: hoje(),
         reason: b.motivo, idempotency_key: chave(b.idempotencyKey), actor_id: req.auth.actor_id
       });
-      const conta = await svc.getAccountSummary(scope, clienteId);
+      const conta = await svc.getAccountSummary(scope, clienteId, { comVersaoDoLimite: true });
       res.set('Cache-Control', 'no-store').status(out.idempotent ? 200 : 201)
         .json({ ok: true, data: { idempotente: out.idempotent, recebimento: publicoReceb(out.receipt), conta } });
     } catch (err) { next(err); }

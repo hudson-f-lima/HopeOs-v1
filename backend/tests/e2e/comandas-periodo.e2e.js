@@ -5,9 +5,11 @@
 // Roteiro (admin): 1) abre em hoje, com o atrasado no topo; 2) dia futuro na faixa, sem Cobrar;
 //   3) período com dois toques: 3 comandas, R$ 130,00, 2 dias; o primeiro toque sozinho não consulta;
 //   4) detalhe e voltar sem nova consulta; 5) filtro; 6) Voltar a hoje;
-//   7) a busca responde última e próxima vez; 8) Cliente faltou grava no_show e tira do topo.
+//   7) a busca responde última e próxima vez; 8) Cliente faltou grava no_show e tira do topo;
+//   9) comanda aberta pela lista sobrevive a sair e voltar; 10) comanda nova, voltar e estornar pelo recibo.
 const { chromium } = require('playwright');
 const { randomUUID } = require('crypto');
+const { escolherCliente, adicionarItem, escolherForma, esperarConferido, fecharComanda } = require('./montar-comanda');
 const API = 'http://127.0.0.1:3399';
 const APP = `http://127.0.0.1:5599/index.html?apiBase=${API}/api`;
 const db = async t => (await fetch(`${API}/__db/${t}`)).json();
@@ -100,6 +102,50 @@ const hoje = dia(0);
   await p.click('[data-comandas-faltou]'); await p.click('#confirm-action-ok');
   await p.locator(`[data-comandas-agenda="${atrasado.id}"]`).waitFor({ state: 'detached' });
   confere('Cliente faltou grava a falta e não cria comanda', (await db('agendamentos')).find(a => a.id === atrasado.id).status === 'no_show' && (await db('comandos')).length === 4);
+
+  // 9) Comanda aberta pela linha do tempo, num dia que passou; sai, vê outro dia e continua de onde parou.
+  const outro = { ...ag(dia(-1), '16:00:00', 'agendado'), id: randomUUID() };
+  await plantar('agendamentos', [outro]);
+  await p.click('#navCheckout');
+  await p.click(`[data-comandas-dia="${dia(-1)}"]`);
+  await p.click(`[data-comandas-checkout="${outro.id}"]`);
+  await p.locator('#comandasCheckout').waitFor();
+  const itens = () => p.locator('#coItensLista [data-item]').count();
+  const veioDaAgenda = await itens() === 1 && /16:00/.test(await texto('#coVinculo'));
+  await adicionarItem(p, 'Barba');
+  await escolherForma(p, 'pix');
+  await esperarConferido(p);
+  const total = await texto('#coTotalVivo');
+  await p.click('#btnVoltarCheckoutComandas');
+  const voltou = await p.isVisible(`[data-comandas-checkout="${outro.id}"]`) && await texto('#btnNovaComanda') === 'Continuar comanda';
+  await p.click(`[data-comandas-dia="${hoje}"]`);
+  await p.click('#btnNovaComanda');
+  await p.locator('#comandasCheckout').waitFor();
+  await esperarConferido(p);
+  confere('comanda aberta pela linha do tempo continua inteira depois de sair e voltar', veioDaAgenda && voltou && await itens() === 2 && await texto('#coTotalVivo') === total && (await db('comandos')).length === 4, `${veioDaAgenda} ${voltou} ${total}`);
+  await fecharComanda(p);
+  await p.click('#btnVoltarCheckoutComandas');
+  confere('fechar tira o atendimento do que falta cobrar e entra no recebido de hoje', await espera('#comandasRegistros', /Já recebidas/) && (await p.locator(`[data-comandas-agenda="${outro.id}"]`).count()) === 0 && await texto('#btnNovaComanda') === '+ Nova comanda', await texto('#comandasResumo'));
+
+  // 10) Lista, comanda nova, fechar, voltar e estornar pelo recibo.
+  await p.click('#btnNovaComanda');
+  await p.locator('#comandasCheckout').waitFor();
+  const vazia = await itens() === 0;
+  await escolherCliente(p, 'Período Teste');
+  await adicionarItem(p, 'Corte', prof.nome);
+  await escolherForma(p, 'pix');
+  await fecharComanda(p);
+  await p.click('#btnVoltarCheckoutComandas');
+  await p.waitForFunction(() => document.querySelectorAll('#comandasRegistros [data-comandas-historico]').length === 2);
+  const antesDoEstorno = await texto('#comandasResumo');
+  const nova = (await db('comandos')).find(c => c.data === hoje && c.cliente_id === cli.id && c.itens_liquidos_centavos === 6000);
+  confere('comanda nova entra em branco e aparece na lista ao voltar', vazia && Boolean(nova), antesDoEstorno);
+  await p.click(`[data-comandas-historico="${nova.id}"]`);
+  await p.click('[data-comandas-estornar]');
+  await p.fill('#estMotivo', 'teste da linha do tempo');
+  await p.check('#estConfirmo');
+  await p.click('#btnConfirmarEstorno');
+  confere('estorno pelo recibo sai do recebido na hora', await espera('#comandasResumo', /estornado R\$ 60,00/) && await espera('#comandasRegistros', /Estornad/) && await texto('#comandasResumo') !== antesDoEstorno, await texto('#comandasResumo'));
 
   await p.screenshot({ path: '/tmp/hopeos-comandas-periodo.png' });
   const csp = await p.evaluate(() => window.__csp);

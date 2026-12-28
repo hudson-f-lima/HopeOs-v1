@@ -180,7 +180,7 @@ export function buscar(digitado, itens, { texto, fone = () => '', max = MAX_PARE
 }
 
 export class FuzzyField {
-  constructor(inputId, items, { labelFn, valueFn, onSelect, busca = { texto: labelFn }, detalheFn = () => '' }) {
+  constructor(inputId, items, { labelFn, valueFn, onSelect, busca = { texto: labelFn }, detalheFn = () => '', fixa = false }) {
     this.input = document.getElementById(inputId);
     if (!this.input) return;
     this.items = items;
@@ -190,6 +190,7 @@ export class FuzzyField {
     this.busca = busca;
     this.detalheFn = detalheFn;
     this.dropdown = null;
+    this.fixa = fixa; // dentro de uma janela só de busca: a lista fica à vista até alguém escolher
     this.activeIndex = -1;
     this.listId = inputId + '-options';
     this.input.setAttribute('role', 'combobox');
@@ -203,7 +204,7 @@ export class FuzzyField {
     // lista recém-aberta sumia sozinha.
     this.closeTimer = null;
     const cancelarFechamento = () => { clearTimeout(this.closeTimer); this.closeTimer = null; };
-    this.input.addEventListener('blur', () => { cancelarFechamento(); this.closeTimer = setTimeout(() => this.closeDropdown(), 200); });
+    this.input.addEventListener('blur', () => { cancelarFechamento(); if (!this.fixa) this.closeTimer = setTimeout(() => this.closeDropdown(), 200); });
     this.input.addEventListener('focus', () => { cancelarFechamento(); this.onInput({ target: this.input }); });
     // Texto editado à mão deixa de ser a opção escolhida: o que vale é o que aparece.
     // Sem isso, apagar o campo mantinha a escolha anterior escondida. Só no evento de
@@ -250,7 +251,7 @@ export class FuzzyField {
   onKey(event) {
     if (event.isComposing) return;
     const open = this.dropdown && this.dropdown.style.display !== 'none';
-    if (event.key === 'Escape' && open) {
+    if (event.key === 'Escape' && open && !this.fixa) {
       event.preventDefault();
       event.stopPropagation();
       this.closeDropdown();
