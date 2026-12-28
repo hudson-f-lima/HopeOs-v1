@@ -62,6 +62,21 @@ const confere = (rotulo, ok, detalhe = '') => { console.log(`${ok ? 'OK ' : 'FAL
   confere('dois serviços sem resposta: confere os dois na agenda', duvidaDosDois && !(await p.isVisible('#modalNovoAgendamento')));
   if (await p.isVisible('#modalNovoAgendamento')) await novo.sair(p);
 
+  // Trocou a pessoa antes de conferir: o que foi gravado é outro pedido, e a tela diz com quem.
+  await montar(17, '09:00', 'Barba');
+  await naGravacao('**/api/agenda', async r => { await r.fetch(); await r.abort(); });
+  await novo.agendar(p); await situacao(p, /Não sei se/); await p.unroute('**/api/agenda');
+  await p.click('[data-item="0"]'); await p.click('#btnAnTirar'); await novo.escolherServico(p, 'Corte'); await novo.escolherProfissional(p, 'Bruno');
+  await p.click('#btnAnFalta');
+  confere('pedido trocado: diz com quem o primeiro foi gravado e continua aberto', await mostra(p, 'body', /09:00 de \d\d\/\d\d, com Ana, está na agenda\. Se quer outro/) && await p.isVisible('#modalNovoAgendamento'));
+  await novo.sair(p);
+  await montar(18, '09:00', 'Corte'); await novo.escolherProfissional(p, 'Ana'); await situacao(p, /^Livre/);
+  await naGravacao('**/api/agenda', async r => { await r.fetch(); await r.abort(); });
+  await novo.agendar(p); await situacao(p, /Não sei se/); await p.unroute('**/api/agenda');
+  await novo.escolherProfissional(p, 'Bruno'); await p.click('#btnAnFalta');
+  confere('só a pessoa mudou: também é outro pedido', await mostra(p, 'body', /com Ana, está na agenda\. Se quer outro/) && await p.isVisible('#modalNovoAgendamento'));
+  await novo.sair(p);
+
   let soltarGravacao; const seguraGravacao = new Promise(ok => { soltarGravacao = ok; });
   await montar(15, '09:00', 'Corte');
   await naGravacao('**/api/agenda', async r => { await seguraGravacao; await r.continue(); });

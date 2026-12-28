@@ -461,7 +461,7 @@ function desenhar() {
 
 const semResposta = err => !(err.status < 500) && !(err instanceof StaleContextError);
 const mesmoPedido = d => d.data === data() && d.clienteId === cliente() && d.etapas[0].inicio === hora()
-  && d.etapas.length === itens().length && itens().every(i => d.etapas.some(e => e.servicoId === i.servicoId));
+  && d.etapas.length === itens().length && itens().every(i => d.etapas.some(e => e.servicoId === i.servicoId && (!i.profissionalId || e.profissionalId === i.profissionalId)));
 
 // O envio que ficou sem resposta apareceu na agenda? Só lê.
 async function achouNaAgenda(d) {
@@ -472,7 +472,8 @@ function jaGravado(d) {
   duvida = null;
   semSinal = semSinal.filter(x => x !== d);
   stateBus.dispatchEvent(new Event('agenda:recarregar'));
-  const quando = 'O horário das ' + d.etapas[0].inicio + ' de ' + formatDDMM(d.data) + ' está na agenda.';
+  const comQuem = [...new Set(d.etapas.map(e => findProfissionalNome(e.profissionalId)))].join(' e ');
+  const quando = 'O horário das ' + d.etapas[0].inicio + ' de ' + formatDDMM(d.data) + ', com ' + comQuem + ', está na agenda.';
   if (mesmo) { state.agListaEspera = null; el('modalNovoAgendamento').classList.add('hidden'); showBanner(quando, 'ok'); }
   else showBanner(quando + ' Se quer outro além dele, toque em Agendar.', 'info');
 }
