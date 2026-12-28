@@ -170,8 +170,7 @@ const visivelSemRolar = async (p, quantos) => {
     await p.waitForFunction(() => document.querySelectorAll('#coItensLista [data-item]').length === 2);
     await visivelSemRolar(p, 2);
     await removerItem(p, 1);
-    assert.equal(await p.locator(`[data-co-ag="${AG3}"]`).isChecked(), false);
-    assert.equal(await p.locator(`[data-co-ag="${AG2}"]`).isChecked(), true);
+    assert.deepEqual(await p.locator('#coHorariosFora [data-incluir-horario]').evaluateAll(ns => ns.map(n => n.dataset.incluirHorario)), [AG3], 'só o removido fica de fora');
     await escolherForma(p, 'dinheiro');
     await fecharComanda(p);
     const corpo2 = posts.filter(x => x[0] === '/api/checkout/close')[1][1];

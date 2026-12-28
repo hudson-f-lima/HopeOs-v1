@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { chromium } = require('playwright');
-const { escolherForma, esperarConferido } = require('./montar-comanda');
+const { escolherForma, esperarConferido, itemN, removerItem } = require('./montar-comanda');
 const API = process.env.E2E_API || 'http://127.0.0.1:3399';
 const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
 const BASE = `${WEB}/index.html?apiBase=${API}/api`;
@@ -151,21 +151,21 @@ async function conferirSelecaoPorTeclado(p) {
     assert.deepEqual(chamadasDaFila(), [LISTA]);
     assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 
-    // Mesmo cliente (Cliente Teste) com 2 horários no dia: pré-seleciona ambos com desmarcação em 1 toque.
+    // Mesmo cliente (Cliente Teste) com 2 horários no dia: os dois entram nos itens e não se repetem embaixo.
     await abrirDaFila(p, agAna.id);
     await p.locator('#comandasCheckout').waitFor();
-    assert.equal(await p.isVisible('#coGrupoAgendamentos'), true);
-    assert.equal(await p.locator(`#coGrupoAgendamentos input[data-co-ag="${agAna.id}"]`).isChecked(), true);
-    assert.equal(await p.locator(`#coGrupoAgendamentos input[data-co-ag="${agBruno.id}"]`).isChecked(), true);
+    assert.equal(await p.isVisible('#coHorariosFora'), false);
     assert.match(await p.locator('#coItensLista').innerText(), /Barba/);
     assert.match(await p.locator('#coItensLista').innerText(), /Corte/);
     assert.equal(await p.getAttribute('#coItensSubtotal', 'data-subtotal'), '10000');
     assert.deepEqual(chamadasDaFila(), [LISTA], 'abrir o detalhe e o editor não repete a leitura');
 
-    // Desmarcar 1 horário remove só ele; remarcar volta ao grupo completo.
-    await p.uncheck(`#coGrupoAgendamentos input[data-co-ag="${agBruno.id}"]`);
+    // Remover um item deixa só o horário dele de fora; incluir volta ao grupo completo.
+    await removerItem(p, /Corte/.test(await itemN(p, 0).innerText()) ? 0 : 1);
+    assert.equal(await p.locator('#coHorariosFora [data-incluir-horario]').count(), 1);
     assert.equal(await p.getAttribute('#coItensSubtotal', 'data-subtotal'), '4000');
-    await p.check(`#coGrupoAgendamentos input[data-co-ag="${agBruno.id}"]`);
+    await p.click(`#coHorariosFora [data-incluir-horario="${agBruno.id}"]`);
+    assert.equal(await p.isVisible('#coHorariosFora'), false);
     assert.equal(await p.getAttribute('#coItensSubtotal', 'data-subtotal'), '10000');
 
     await escolherPix(p);
@@ -205,7 +205,7 @@ async function conferirSelecaoPorTeclado(p) {
     p.once('dialog', dialog => dialog.accept());
     await p.click('#btnComandaDoAtendimento');
     await p.locator('#comandasCheckout').waitFor();
-    assert.equal(await p.isVisible('#coGrupoAgendamentos'), false, 'cliente com 1 horário não exibe caixa de agrupamento');
+    assert.equal(await p.isVisible('#coHorariosFora'), false, 'o único horário já está no item');
     assert.match(await p.locator('#coItensLista').innerText(), /Corte/);
     assert.equal(await p.inputValue('#coForma'), '', 'a forma do rascunho anterior foi limpa');
     assert.equal(await p.isDisabled('#btnFechar'), true);
