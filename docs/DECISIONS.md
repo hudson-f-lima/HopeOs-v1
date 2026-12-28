@@ -2726,6 +2726,17 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 - **Uma vez só** — estorno repetido ou em partes não conta de novo o mesmo gasto, inclusive com o cashback vencido. Cashback que a gestão já tirou por ajuste, que venceu ou que voltou por outro estorno não conta como gasto. Somando cancelamento, ajuste e desconto, nunca sai do cliente mais do que a comanda gerou.
 - **Estornos anteriores** — não são reprocessados.
 
+## D-149 — Comandas em linha do tempo
+
+**Desenho aprovado pelo Platform Owner em 2026-12-27 ("Adotar", "Aprovado").** Só tela: sem migration e sem rota nova. O merge tem autorização própria. A tela Agenda não muda.
+
+- **Uma lista só** — as duas visões de Comandas (atendimentos da agenda e histórico) viram uma linha do tempo aberta em hoje: faixa de dias com o passado à esquerda e o futuro à direita, e período pelo calendário (D-127). Substitui, em Comandas, a troca de modo, o campo de data e o botão Atualizar da D-082. O período do histórico continua limitado a 92 dias.
+- **Sem cobrança no topo** — atendimento aberto cujo término já passou, de hoje e dos 6 dias antes. Quem está em atendimento hoje não conta. "Cliente faltou" pede confirmação e usa a rota de status da agenda.
+- **Dia futuro** — a lista não oferece Cobrar, porque a venda entra no caixa de hoje. "Cobrar adiantado" fica no detalhe, com esse aviso.
+- **Quem vê o quê** — a tela usa as permissões que já existem. Sem `comanda:historico`, nenhum valor e nenhuma comanda recebida. Estornar abre o mesmo formulário do Painel, para quem já podia.
+- **Busca** — responde última e próxima vez de um cliente com a ficha (`GET /clientes/:id/ficha`). Quem não voltou por serviço depende de consulta nova no servidor e fica fora.
+- **Leitura** — hoje e os 6 dias antes vêm num pedido só de `/agenda/semana`. Em período com mais de 35 dias, o cartão A cobrar e a lista vazia dizem o trecho conferido e não afirmam zero. Com a tela aberta, o que vence sobe pelo relógio do aparelho no fuso do salão, sem consulta; na virada do dia, lê uma vez.
+
 ## D-150 — Preço combinado e cortesia por serviço
 
 **Regras ditas pelo Platform Owner em 2026-12-27:** preço zero no serviço entra como cortesia; na cortesia o colaborador "Não recebe" comissão; a comissão segue o preço combinado; muda preço ou dá cortesia "Só quem eu liberar", com registro; pode liberar "Profissional também". Sem migration. O merge e a liberação para cada pessoa têm autorização própria.
@@ -2738,3 +2749,13 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 - **Não mistura** — o mesmo item não usa plano e ajuste; item ajustado igual a um uso do plano na mesma comanda é recusado; comanda com sinal pago não aceita ajuste.
 - **Risco aceito** — quem fecha a própria comanda pode receber em dinheiro e lançar cortesia. O recibo guarda quem deu cada cortesia (o nome no histórico entra com a tela), e o proprietário retira a permissão quando quiser.
 - **Fora** — produto (o custo mínimo continua valendo), a tela e motivo escrito.
+
+## D-151 — Limite de fiado definido na ficha do cliente
+
+**Pedido do Platform Owner em 2026-12-27 ("Preparar o limite").** Sem migration: usa `clientes.credit_limit_cents` (041, padrão zero). O merge tem autorização própria. Até aqui nenhuma tela ou rota gravava o limite, e todo fiado era recusado com `CREDIT_LIMIT_EXCEEDED`.
+
+- **Quem** — só a gestão (`comissoes:pagar`, a mesma do ajuste da D-131). Recepção e profissional recebem 403. O cadastro e a edição comum do cliente ignoram o campo.
+- **O que vale** — um limite por cliente, para a empresa inteira. Zero, o padrão, é "sem fiado". O fechamento continua conferindo sob trava (D-146).
+- **Baixar o limite** — não mexe na dívida nem impede de quitar; só impede fiado novo.
+- **Um pedido vale uma vez** — o pedido leva a versão do limite que a tela leu: quantas mudanças ele já teve. Se outra mudança entrou antes, 409 `LIMITE_JA_MUDOU` e a ficha recarrega. A versão só cresce, então um pedido antigo que chega de novo nunca reativa um limite revogado, nem quando o valor volta ao que ele viu. Confirmar o valor que já vale também conta como mudança e derruba pedido anterior ainda a caminho; só a repetição de um pedido já gravado não grava de novo.
+- **Registro** — evento `carteira.limite_fiado_alterado` na mesma transação, com autor, valor anterior e novo. É o mesmo lugar do evento do estorno (D-146). A versão é a contagem desses eventos: eles não podem ser apagados sem outra forma de versão. A trilha própria e a tela de histórico dependem de migration e ficam para depois.

@@ -27,12 +27,12 @@ class ClientAccountService {
     this.clock = clock;
   }
 
-  async getAccountSummary(scope, clienteId, { now, tx } = {}) {
+  async getAccountSummary(scope, clienteId, { now, tx, comVersaoDoLimite = false } = {}) {
     requireScope(scope);
     if (!clienteId) throw createAppError('CLIENT_REQUIRED', 'clienteId obrigatório.', 422);
     // Consulta: leitura pura (sem FOR UPDATE), em transação somente leitura quando o store oferece.
     if (!tx) {
-      const run = t => this.getAccountSummary(scope, clienteId, { now, tx: t });
+      const run = t => this.getAccountSummary(scope, clienteId, { now, tx: t, comVersaoDoLimite });
       return typeof this.store.readOnly === 'function' ? this.store.readOnly(run) : this.store.transaction(run);
     }
 
@@ -70,6 +70,7 @@ class ClientAccountService {
       debt_balance_cents: debt.toString(),
       credit_limit_cents: limit.toString(),
       remaining_credit_limit_cents: remainingLimit.toString(),
+      ...(comVersaoDoLimite ? { credit_limit_version: await repo.countCreditLimitChanges(tx, scope.empresa_id, client.id) } : {}),
       avg_return_cycle_days: client.avg_return_cycle_days ?? null,
       expiring_lots: expiringLots,
       entries
@@ -419,6 +420,35 @@ class ClientAccountService {
     }
     await repo.updateClientWalletState(tx, scope.empresa_id, cliente_id, { wallet_balance_cents: (carteira + amount).toString() });
     return { idempotent: false, kind: 'manual_adjust', amount_cents: amount.toString(), entries };
+  }
+
+  // Limite de fiado do cliente (D-151), um só para a empresa. Vale para fiado novo: a dívida não muda.
+  // `versao` é quantas mudanças o limite já teve quando a tela o leu. Ela só cresce, então um pedido antigo que
+  // chega de novo nunca volta a valer, nem quando o limite volta ao valor que ele viu.
+  // Confirmar o mesmo valor também conta: invalida um pedido anterior que ainda esteja a caminho.
+  async setCreditLimit(scope, { cliente_id, limit_cents, versao, actor_id }, { tx } = {}) {
+    requireScope(scope);
+    const novo = nonNeg(limit_cents, 'limiteCentavos');
+    const autor = exigirAutor(actor_id);
+    if (!tx) return this.store.transaction(t => this.setCreditLimit(scope, { cliente_id, limit_cents, versao, actor_id }, { tx: t }));
+
+    await repo.lockScope(tx, scope);
+    const client = await repo.getClientForUpdate(tx, scope.empresa_id, cliente_id);
+    if (!client) throw createAppError('CLIENT_NOT_FOUND', 'Cliente não encontrado.', 404);
+    const atual = nonNeg(client.credit_limit_cents ?? 0, 'credit_limit_cents');
+    const versaoAtual = await repo.countCreditLimitChanges(tx, scope.empresa_id, cliente_id);
+    if (versao !== versaoAtual) {
+      if (atual === novo) return { changed: false }; // repetição de um pedido já gravado: nada a fazer
+      throw createAppError('LIMITE_JA_MUDOU', 'O limite deste cliente mudou enquanto a tela estava aberta. Confira o valor atual e tente de novo.', 409,
+        { limiteAtualCentavos: atual.toString() });
+    }
+    await repo.updateClientWalletState(tx, scope.empresa_id, cliente_id, { credit_limit_cents: novo.toString() });
+    await tx.appendEvent({
+      empresa_id: scope.empresa_id, unidade_id: scope.unidade_id, event_type: repo.EVENTO_LIMITE_FIADO, aggregate_type: 'clientes', aggregate_id: cliente_id,
+      payload_json: { cliente_id, limite_anterior_cents: atual.toString(), limite_novo_cents: novo.toString(), actor_id: autor, versao: versaoAtual + 1 },
+      idempotency_key: `carteira-limite-fiado/${cliente_id}/${versaoAtual + 1}`
+    });
+    return { changed: true };
   }
 
   // Recebimento no caixa (D-131): crédito avulso (só crédito) ou quitação de fiado (abate o fiado primeiro;

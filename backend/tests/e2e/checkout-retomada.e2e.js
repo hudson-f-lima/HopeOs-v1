@@ -2,6 +2,7 @@
 const { autorizacaoAdmin } = require('./sessao-fixture');
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
+const { adicionarItem, escolherForma, esperarConferido } = require('./montar-comanda');
 
 const API = 'http://127.0.0.1:3399';
 const BASE = `http://127.0.0.1:5599/index.html?apiBase=${API}/api`;
@@ -35,18 +36,11 @@ async function sair(p) {
   await p.waitForSelector(LOGIN);
 }
 
-async function escolher(p, campo, texto) {
-  await p.fill(campo, texto);
-  await p.locator(`${campo} ~ div [data-value]`).filter({ hasText: texto }).click();
-}
-
 async function simularProduto(p) {
   await p.click('#navCheckout'); await p.click('#btnNovaComanda');
-  await escolher(p, '#coProduto', PRODUTO);
-  await escolher(p, '#coProfissional', 'Ana');
-  await escolher(p, '#coForma', 'Pix');
-  await p.click('#btnSimular');
-  await p.waitForSelector('#cardPreview:not(.hidden)');
+  await adicionarItem(p, PRODUTO, 'Ana');
+  await escolherForma(p, 'pix');
+  await esperarConferido(p);
 }
 
 async function adicionarProduto() {
@@ -129,7 +123,6 @@ async function conferirBanco(venda, produto, autor) {
 
       await login(p, ADMIN);
       await p.click('#navCheckout'); await p.click('#btnNovaComanda');
-      await p.click('#btnSimular');
       await p.waitForSelector('#checkoutPendente:not(.hidden)');
       const retomar = p.locator('#btnRetomarFechamento');
       await retomar.waitFor({ state: 'visible' });
