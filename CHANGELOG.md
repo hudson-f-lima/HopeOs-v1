@@ -12,6 +12,13 @@
 - Marcar, remarcar, criar série, atendimento com vários serviços e lista de espera recusam uma data como 30/02 ou fora dos anos 1900 a 2199, com aviso, e nada é gravado. Antes, uns davam "Erro interno" e a série empurrava o início para março.
 - Sem mudança de tela e sem migration.
 
+## Comanda: horários do cliente sem repetição
+
+- Sai o quadro que repetia, embaixo dos itens, os horários do cliente no dia. Cada horário entra e sai com o item dele.
+- Horário aberto do cliente que não está em nenhum item aparece sozinho, com "Incluir", também quando é um só. Remover um item deixa o horário aberto na agenda. O mesmo serviço já lançado à mão, com a mesma pessoa, vira o do horário, sem cobrar de novo.
+- Dois itens com o mesmo serviço e a mesma pessoa mostram a hora.
+- Só tela. Sem mudança de conta, servidor ou migration.
+
 ## Preço combinado e cortesia por serviço, no servidor
 
 - O fechamento aceita preço combinado ou cortesia em cada serviço. A comissão segue o combinado, e na cortesia o colaborador não recebe comissão.

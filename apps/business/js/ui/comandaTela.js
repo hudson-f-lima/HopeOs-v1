@@ -317,7 +317,7 @@ function pintarBlocos(s) {
   texto('coTileClienteNome', nomeDe(state.catalog.clientes, clienteId) || (clienteId ? 'Cliente selecionado' : 'Escolher'));
   el('coTileClienteNome').classList.toggle('co-vazio', !clienteId);
   mostrar('coTileClienteInfo', !vinculo);
-  texto('coTileClienteInfo', clienteId ? 'Sem agendamento' : 'Opcional');
+  texto('coTileClienteInfo', clienteId ? 'Sem horário na comanda' : 'Opcional');
 
   const itens = servicos();
   const quem = semRepetir(itens.map(x => x.item.profissionalId).filter(Boolean)).map(nomeDoColaborador).filter(Boolean);
