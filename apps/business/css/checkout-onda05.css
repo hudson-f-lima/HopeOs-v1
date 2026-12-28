@@ -942,6 +942,12 @@
   gap: 8px;
 }
 
+#btnSairDaComanda {
+  width: 100%;
+  min-height: 52px;
+  margin-top: 14px;
+}
+
 .co-horarios-fora {
   margin-top: 8px;
 }

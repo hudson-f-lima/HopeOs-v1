@@ -4,6 +4,7 @@
 //   carteira    = { resgateCentavos, fiadoCentavos, trocoCentavos, trocoFormaCode } ou null.
 // O troco guardado não é venda: entra no caixa do dia como recebimento de carteira, com autor.
 const { createAppError } = require('../errors');
+const { exigirCreditoUsado } = require('./ClientAccountService');
 const { FORMA_CREDITO, FORMA_FIADO, FORMAS_CARTEIRA, ehFormaCarteira, codigoReservado } = require('../engines/formasInternas');
 
 const CAMPOS = ['resgateCentavos', 'fiadoCentavos', 'trocoCentavos', 'trocoFormaCode'];
@@ -66,6 +67,7 @@ async function conferirCarteira(clientAccount, scope, { clienteId, carteira }) {
     throw createAppError('INSUFFICIENT_WALLET_BALANCE', 'Saldo insuficiente na carteira para usar este valor de crédito.', 422,
       { disponivelCentavos: conta.total_available_cents });
   }
+  if (carteira.fiadoCentavos) exigirCreditoUsado(BigInt(conta.total_available_cents) - BigInt(carteira.resgateCentavos));
   if (BigInt(conta.remaining_credit_limit_cents) < BigInt(carteira.fiadoCentavos)) {
     throw createAppError('CREDIT_LIMIT_EXCEEDED', 'O fiado passa do limite configurado para este cliente.', 422,
       { limiteRestanteCentavos: conta.remaining_credit_limit_cents });

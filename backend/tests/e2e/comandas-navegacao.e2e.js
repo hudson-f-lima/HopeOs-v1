@@ -135,10 +135,10 @@ async function conferirSelecaoPorTeclado(p) {
     assert.match(await equipe.locator('#coItensLista').innerText(), /Barba/);
     const consultasOcultas = daLista(leituras).length;
     await equipe.click('#btnVoltarCheckoutComandas');
-    await linha(equipe, agAna.id).waitFor();
-    const focoRestaurado = await linha(equipe, agAna.id).evaluate(el => el === document.activeElement);
+    await equipe.locator('#tab-agenda:not(.hidden)').waitFor();
+    const focoRestaurado = await equipe.locator(`.ag-card[data-ag-id="${agAna.id}"]`).evaluate(el => el === document.activeElement);
     const medido = { checkoutDeColega, consultasOcultas, focoRestaurado };
-    console.log('Agenda → checkout próprio → lista:', medido);
+    console.log('Agenda → checkout próprio → Agenda:', medido);
     assert.deepEqual(medido, { checkoutDeColega: false, consultasOcultas: 0, focoRestaurado: true });
 
     const chamadas = [];

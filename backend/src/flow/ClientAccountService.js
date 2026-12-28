@@ -20,6 +20,14 @@ function requireScope(scope) {
   }
 }
 
+// Fiado só depois que o crédito do cliente nesta unidade acaba (D-153). Crédito vencido não conta.
+function exigirCreditoUsado(sobraCentavos) {
+  if (sobraCentavos > 0n) {
+    throw createAppError('CREDITO_DISPONIVEL', 'O cliente ainda tem crédito nesta unidade. Use o crédito antes de deixar fiado.', 422,
+      { disponivelCentavos: sobraCentavos.toString() });
+  }
+}
+
 class ClientAccountService {
   constructor({ store, ledger, clock = Date.now }) {
     this.store = store;
@@ -285,6 +293,9 @@ class ClientAccountService {
     const creditLimit = nonNeg(client.credit_limit_cents ?? 0, 'credit_limit_cents');
 
     if (delta < 0n) {
+      // Sob a trava do cliente e depois do resgate desta comanda: é aqui que se decide se ainda há crédito.
+      const lotes = await tx.ledger.availableCredits(scope, cliente_id, new Date(this.clock()));
+      exigirCreditoUsado(lotes.reduce((t, l) => t + nonNeg(l.available, 'available'), 0n));
       const debtAdded = -delta;
       if (currentDebt + debtAdded > creditLimit) {
         throw createAppError(
@@ -540,4 +551,4 @@ function exigirAutor(actor) {
   return actor;
 }
 
-module.exports = { ClientAccountService };
+module.exports = { ClientAccountService, exigirCreditoUsado };
