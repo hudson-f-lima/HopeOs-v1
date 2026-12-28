@@ -69,3 +69,11 @@
 .cap-retry{min-height:44px;padding:8px 14px}
 @media (min-width:640px){.cap-resumo{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media (prefers-reduced-motion:no-preference){.cap-cell{transition:background-color .15s ease,border-color .15s ease}}
+/* M28.2: opt-in por pessoa, sem substituir o Bento legado ou carregar novos dados. */
+.raio.hibrido-ativo>.raio-card{display:none}
+.raio-hibrido{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;min-width:0}
+.raio-previa-nota{grid-column:1/-1;margin:0;color:var(--on-surface);font-size:12px}
+.raio-hibrido .bento-linha{color:var(--on-surface);overflow-wrap:anywhere}
+.raio-hibrido article.raio-card{cursor:default}
+.raio-previa-opcao label{min-height:44px;display:flex;align-items:center;gap:8px;color:var(--on-surface)}
+.raio-previa-opcao input{min-width:24px;min-height:24px}

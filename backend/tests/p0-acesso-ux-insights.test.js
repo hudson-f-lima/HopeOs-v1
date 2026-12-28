@@ -213,14 +213,16 @@ test('U08 preferência do Painel (D-109, opção A): fixar, esconder e voltar ao
   assert.ok(/return \[SEMPRE\]\.filter/.test(pref));
 });
 
-test('U09 [INCONSISTENTE] "última sincronização": só existe um selo com a hora do último carregamento da ocupação e da retenção; sem rótulo, sem estado offline, sem cobrir Cockpit, caixa e ritmo; o service worker nunca guarda /api', () => {
+test('U09 [INCONSISTENTE] "última sincronização": o selo legado não cobre todos os dados; prévia M28.2 trata offline separadamente; o service worker nunca guarda /api', () => {
   assert.ok(/<span class="badge" id="dashUpdatedAt"><\/span>/.test(INDEX), 'o selo não tem texto de rótulo (só a hora)');
   assert.ok(/state\.insights\.updatedAt = new Date\(\)\.toLocaleTimeString\('pt-BR'\);\s*setText\('dashUpdatedAt', state\.insights\.updatedAt\)/.test(DASHBOARD));
   // O carimbo é posto depois de ocupação + retenção, e só aí; nada a ver com Cockpit, composição, ritmo, caixa.
   const carimbos = ARQUIVOS_PAINEL.filter(a => /updatedAt|dashUpdatedAt/.test(ler(a)));
   assert.deepStrictEqual(carimbos, ['js/ui/dashboard.js']);
-  // Sem detecção offline no Painel (só o Desempenho do salão usa navigator.onLine, numa mensagem de erro).
-  for (const arq of ARQUIVOS_PAINEL) assert.ok(!/navigator\.onLine|addEventListener\('(offline|online)'/.test(ler(arq)), arq);
+  // A prévia opt-in agora invalida valores em offline, sem atribuir a última leitura a toda a empresa.
+  const offline = ARQUIVOS_PAINEL.filter(arq => /navigator\.onLine|addEventListener\('(offline|online)'/.test(ler(arq)));
+  assert.deepStrictEqual(offline, ['js/ui/painelBento.js']);
+  assert.ok(/raioAntesOffline/.test(ler('js/ui/painelBento.js')), 'prévia não restaura leitura anterior à reconexão');
   assert.ok(/navigator\.onLine/.test(ler('js/ui/desempenhoSalao.js')), 'controle: o detector acha o único uso existente');
   // O service worker guarda só o app shell: offline não há dado nenhum a mostrar, então "última sincronização" teria de ser do servidor.
   const sw = ler('service-worker.js');

@@ -7,7 +7,8 @@ import { centsToBRL, overlayDoTopo, todayStr } from '../utils.js';
 import { mesAtual, mesDoPainel, mesPorExtenso, periodoPainel } from './painelPeriodo.js';
 import { textoDaFace } from './painelRitmo.js';
 import { atualizandoOcupacao, ocupacaoPctTxt, resumoOcupacao, temOcupacaoRealizada } from './ocupacao.js';
-import { aplicarPreferencias } from './painelPreferencias.js';
+import { aplicarPreferencias, lerPreferencias, podePreviaRaioX } from './painelPreferencias.js';
+import { onAuthContextChanged } from '../api.js';
 
 const el = id => document.getElementById(id);
 
@@ -308,17 +309,92 @@ function facesDoMes() {
   escrever('raioAssinaturas', Number.isFinite(r.ativos) ? String(r.ativos) : '—', 'Ativas · posição atual · empresa' + mensal);
 }
 
+// M28.2: apresentação somente dos contratos já carregados; sem novos requests ou recálculo financeiro.
+// Posição atual e período histórico são diferentes. Lacuna vira —, jamais zero presumido.
+export function montarRaioHibrido({ periodo, hoje, metricas, cockpit, retention, retentionDia, online }) {
+  const escopo = ' · empresa';
+  const recorte = `${diaMes(periodo.inicio)} a ${diaMes(periodo.fim)}${escopo}`;
+  const r = metricas?.dados?.raio_x;
+  const valido = online && !metricas?.erro && metricas?.inicio === periodo.inicio && metricas?.fim === periodo.fim &&
+    r?.escopo === 'empresa' && r.periodo?.inicio === periodo.inicio && r.periodo?.fim === periodo.fim;
+  const card = (titulo, valor, linha, folha = null) => ({ titulo, valor: online ? valor : '—', linha: online ? linha : 'Sem conexão · dados não confirmados', folha });
+  const leitura = (campo, rotulo, formatar) => {
+    const i = valido ? r.indicadores?.[campo] : null;
+    const base = i && ['parcial','completo'].includes(i.qualidade?.status) && Number.isFinite(i.valor) &&
+      (campo.endsWith('_cents') ? Number.isSafeInteger(i.valor) : true);
+    const qualidade = i?.qualidade?.status === 'completo' ? 'Completo' : 'Parcial';
+    return base ? [formatar(i.valor), `${rotulo} · ${recorte} · M13 · ${qualidade}`]
+      : ['—', `${rotulo} · ${recorte} · sem base confirmada (M13)`];
+  };
+  const mes = periodo.fim.slice(0, 7);
+  const atual = mes === hoje.slice(0, 7) && cockpit?.mes === mes;
+  const clientes = retentionDia === hoje && Array.isArray(retention?.quemChamar) ? retention.quemChamar.length : null;
+  const pessoas = atual && Array.isArray(cockpit.equipe) ? cockpit.equipe.length : null;
+  const ativos = atual && !cockpit.mesEncerrado && Number.isSafeInteger(cockpit.recorrencia?.ativos) ? cockpit.recorrencia.ativos : null;
+  return [
+    card('Financeiro', ...leitura('faturamento_liquido_cents','Faturamento líquido',centsToBRL), 'folhaDinheiro'),
+    card('Clientes', clientes === null ? '—' : String(clientes), clientes === null ? 'Sugestões · sem leitura atual confirmada' : `Sugestões para chamar · posição ${diaMes(hoje)} · retenção${escopo}`, 'folhaClientes'),
+    card('Pessoas', pessoas === null ? '—' : String(pessoas), pessoas === null ? 'Equipe · sem posição atual confirmada; saldo não calculado' : `Profissionais · posição Cockpit ${mes}${escopo} · sem cálculo de saldo`, 'folhaEquipe'),
+    card('Capacidade', ...leitura('ocupacao_pct','Intensidade realizada',pct), 'folhaAgenda'),
+    card('Assinaturas', ativos === null ? '—' : String(ativos), ativos === null ? 'Ativas · sem posição atual confirmada' : `Ativas · posição ${diaMes(hoje)} · Cockpit${escopo}`, 'folhaDinheiro'),
+    card('Estoque', '—', 'Inventário/giro · fonte ainda não comprovada')
+  ];
+}
+
+let raioAntesOffline = null; // referências anteriores à queda; após reconectar exigimos uma leitura nova.
+
+function limparHibrido() {
+  const raiz = el('painelRaioX');
+  raiz?.classList.remove('hibrido-ativo');
+  el('painelRaioHibrido')?.remove();
+}
+function facesHibrido() {
+  const raiz = el('painelRaioX');
+  if (!raiz || !podePreviaRaioX() || !lerPreferencias().raioHibrido) { limparHibrido(); return; }
+  const hoje = todayStr();
+  const ret = state.insights?.retentionSessao === state.session ? state.insights.retention : null;
+  if (navigator.onLine === false) raioAntesOffline = { metricas, cockpit, ret };
+  const dados = montarRaioHibrido({ periodo: periodoPainel(), hoje,
+    metricas: raioAntesOffline?.metricas === metricas ? null : metricas,
+    cockpit: raioAntesOffline?.cockpit === cockpit ? null : cockpit,
+    retention: raioAntesOffline?.ret === ret ? null : ret,
+    retentionDia: state.insights?.retentionDia, online: navigator.onLine !== false });
+  let prev = el('painelRaioHibrido');
+  if (!prev) {
+    prev = document.createElement('div'); prev.id = 'painelRaioHibrido'; prev.className = 'raio-hibrido';
+    prev.setAttribute('role', 'group'); prev.setAttribute('aria-label','Prévia Raio-X por intenção');
+    const nota = document.createElement('p'); nota.className='raio-previa-nota';
+    nota.textContent = 'Prévia · cada indicador informa sua base e período. — = dado não confirmado.'; prev.appendChild(nota);
+    for (const c of dados) {
+      const n = document.createElement(c.folha ? 'button' : 'article'); n.className='raio-card'; n.dataset.raioIntento=c.titulo;
+      if (c.folha) { n.type='button'; n.dataset.folha=c.folha; n.setAttribute('aria-haspopup','dialog'); n.setAttribute('aria-controls',c.folha); }
+      for (const classe of ['bento-titulo','bento-valor','bento-linha']) { const span=document.createElement('span'); span.className=classe; n.appendChild(span); }
+      prev.appendChild(n);
+    }
+    raiz.appendChild(prev);
+  }
+  raiz.classList.add('hibrido-ativo');
+  const cards = [...prev.querySelectorAll('[data-raio-intento]')];
+  dados.forEach((c,i) => {
+    const n=cards[i]; n.querySelector('.bento-titulo').textContent=c.titulo;
+    n.querySelector('.bento-valor').textContent=c.valor;
+    n.querySelector('.bento-linha').textContent=c.linha;
+  });
+}
+
 let sessaoDosNumeros = null; // outra pessoa no mesmo aparelho não herda os números da anterior
 
 function facesRaioX() {
   faceFonte();
   if (!sessionPode('painel:financeiro')) {
+    limparHibrido();
     el('painelRaioX')?.querySelectorAll('.bento-valor, .bento-linha').forEach(n => { n.textContent = ''; });
     return;
   }
   faceMetrica('raioTicket', 'ticket_medio_limpo_cents', centsToBRL, 'Por comanda');
   faceMetrica('raioOcupacao', 'ocupacao_pct', pct, 'Realizada');
   facesDoMes();
+  facesHibrido();
 }
 
 export function renderFaces() {
@@ -381,6 +457,10 @@ export function initPainelBento() {
     observador.observe(folha, { attributes: true, attributeFilter: ['class'] });
   }
   document.addEventListener('keydown', prenderFoco);
+  onAuthContextChanged(() => { limparHibrido(); raioAntesOffline = null; cockpit = undefined; metricas = null; });
+  stateBus.addEventListener('painel:preferencias', facesRaioX);
+  window.addEventListener('offline', facesHibrido);
+  window.addEventListener('online', facesHibrido);
   stateBus.addEventListener('caixa:status', ev => { caixaHoje = ev.detail; renderFaces(); });
   stateBus.addEventListener('ritmo:dados', ev => { ritmo = ev.detail || null; renderFaces(); });
   stateBus.addEventListener('metricas:dados', ev => { metricas = ev.detail; renderFaces(); });

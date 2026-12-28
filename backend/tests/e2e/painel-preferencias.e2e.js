@@ -35,6 +35,29 @@ const linha = (p, id, pref) => p.locator(`#personalizarLista [data-cartao="${id}
   confere('"Precisa de você": sempre visível, sem como desligar', await linha(a, 'bentoPrecisa', 'mostrar').isChecked() && await linha(a, 'bentoPrecisa', 'mostrar').isDisabled() && await linha(a, 'bentoPrecisa', 'fixar').count() === 0);
   confere('a lista só traz cartões que o papel vê', (await a.$$eval('#personalizarLista [data-cartao]', ls => ls.map(l => l.dataset.cartao))).join() === padrao.join(), 'mesma lista da grade');
 
+  // M28.2: o Raio-X híbrido nasce OFF, sem nova rota e sem substituir os cartões padrão.
+  confere('prévia Raio-X OFF no primeiro acesso', await a.locator('#prefRaioHibrido').count() === 1 && !await a.locator('#prefRaioHibrido').isChecked() && await a.locator('#painelRaioHibrido').count() === 0);
+  await a.locator('#prefRaioHibrido').check();
+  await a.click('#lenteFinanceiro');
+  await a.waitForSelector('#painelRaioHibrido [data-raio-intento="Financeiro"]');
+  const intentos = await a.$$eval('#painelRaioHibrido [data-raio-intento]', ns => ns.map(n => n.dataset.raioIntento));
+  confere('seis intenções da prévia', intentos.join('|') === 'Financeiro|Clientes|Pessoas|Capacidade|Assinaturas|Estoque');
+  confere('fonte estoque não comprovada fica indisponível', await a.locator('[data-raio-intento="Estoque"] .bento-valor').textContent() === '—');
+  confere('prévia não cria overflow em 390px', await a.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  confere('prévia mantém alvos de toque', await a.$$eval('#painelRaioHibrido button', ns => ns.every(n => n.getBoundingClientRect().height >= 44 && n.getBoundingClientRect().width >= 44)));
+  await a.locator('[data-raio-intento="Capacidade"]').click(); await a.waitForSelector('#folhaAgenda:not(.hidden)');
+  await a.evaluate(async () => (await import('./js/ui/painelBento.js')).fecharFolhas());
+  await a.waitForFunction(() => document.activeElement?.dataset.raioIntento === 'Capacidade');
+  confere('detalhe reutiliza a folha Agenda e devolve foco', await a.evaluate(() => document.activeElement?.dataset.raioIntento === 'Capacidade'));
+  await ctx.setOffline(true);
+  await a.waitForFunction(() => [...document.querySelectorAll('#painelRaioHibrido .bento-valor')].every(n=>n.textContent==='—'));
+  confere('offline: não apresenta números anteriores como atuais', await a.$$eval('#painelRaioHibrido .bento-valor', ns=>ns.every(n=>n.textContent==='—')));
+  await ctx.setOffline(false);
+  await a.click('#lenteHoje');
+  await a.locator('#prefRaioHibrido').uncheck();
+  confere('desligar prévia remove a árvore nova', await a.locator('#painelRaioHibrido').count() === 0);
+
+
   await linha(a, 'bentoAgenda', 'mostrar').uncheck();
   await linha(a, 'bentoClientes', 'fixar').check();
   const depois = await ordem(a);
@@ -64,6 +87,8 @@ const linha = (p, id, pref) => p.locator(`#personalizarLista [data-cartao="${id}
   confere('a chave do admin está no aparelho', (await r.evaluate(() => Object.keys(localStorage).filter(k => k.startsWith('hopeos.painel.preferencias.v1:')).length)) >= 1);
   const daRecepcao = await ordem(r);
   confere('outra pessoa no mesmo aparelho não herda (recepção vê a Agenda)', daRecepcao.includes('bentoAgenda'), daRecepcao.join(' '));
+  await r.click('#btnPersonalizarPainel');
+  confere('recepção não recebe prévia financeira nem controle', await r.locator('#prefRaioHibrido').count() === 0 && await r.locator('#painelRaioHibrido').count() === 0);
   await r.close();
 
   // Voltar ao padrão (controle negativo do conferidor de ordem).

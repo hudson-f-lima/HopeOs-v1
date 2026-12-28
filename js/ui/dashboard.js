@@ -379,14 +379,18 @@ async function loadRetention(fonte = null) {
   const node = el('dbPeopleWidget');
   if (node) node.innerHTML = loadingState();
   const dia = hojeNoSalao(); // o dia do pedido, não o da resposta
+  const sessao = state.session;
   try {
-    state.insights.retention = await (fonte || getInsightsRetention());
-    state.insights.retentionErro = null; state.insights.retentionDia = dia;
+    const dados = await (fonte || getInsightsRetention());
+    if (state.session !== sessao) return;
+    state.insights.retention = dados;
+    state.insights.retentionErro = null; state.insights.retentionDia = dia; state.insights.retentionSessao = sessao;
     renderPeople();
     renderActionStrip();
   } catch(err) {
     // D-096: a face Clientes diz o motivo em vez de ficar em "Carregando…" ou com o número da abertura anterior.
-    state.insights.retention = null; state.insights.retentionErro = err.message;
+    if (state.session !== sessao) return;
+    state.insights.retention = null; state.insights.retentionSessao = null; state.insights.retentionErro = err.message;
     renderFaces(); renderActionStrip();
     setWidgetError('dbPeopleWidget', 'Erro Retention: ' + err.message);
   }
