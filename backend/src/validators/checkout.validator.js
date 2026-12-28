@@ -2,6 +2,7 @@ const { createAppError } = require('../errors');
 const { roundCents } = require('../engines/money');
 const { codigoReservado } = require('../engines/formasInternas');
 const { normalizarCarteira } = require('../flow/CarteiraNoFechamento');
+const { normalizarAjuste } = require('../engines/AjustePrecoEngine');
 
 const FORBIDDEN_ITEM_FIELDS = [
   'valor', 'valorCentavos', 'valor_centavos', 'valorBrutoCentavos', 'valor_bruto_centavos',
@@ -44,11 +45,13 @@ function validateCheckoutPayload(body) {
   // Comanda com serviço coberto por plano pode fechar sem pagamento (total R$ 0). O total é
   // calculado no servidor; se sobrar valor a pagar, o PaymentEngine recusa (PAYMENT_REQUIRED).
   const usaPlano = body.itens.some(i => i && i.assinaturaId);
+  // Só cortesia também fecha sem pagamento (D-150); se outro item tiver preço, vale a mesma recusa.
+  const temCortesia = body.itens.some(i => i?.ajustePreco?.tipo === 'cortesia');
   // Carteira (D-146): crédito usado e fiado também pagam a comanda, sem dinheiro em payments[].
   const carteira = normalizarCarteira(body.carteira);
   if (carteira && !(body.clienteId || body.cliente_id)) throw createAppError('CLIENT_REQUIRED', 'Escolha o cliente para usar crédito, deixar fiado ou guardar troco.', 422, { field: 'clienteId' });
   const pagaPelaCarteira = Boolean(carteira && (carteira.resgateCentavos || carteira.fiadoCentavos));
-  if (!Array.isArray(body.payments) || (body.payments.length === 0 && !usaPlano && !pagaPelaCarteira)) throw createAppError('PAYMENT_REQUIRED', 'Informe payments[].', 422);
+  if (!Array.isArray(body.payments) || (body.payments.length === 0 && !usaPlano && !temCortesia && !pagaPelaCarteira)) throw createAppError('PAYMENT_REQUIRED', 'Informe payments[].', 422);
 
   assertNoForbiddenFinancialInputs(body);
 
@@ -69,6 +72,7 @@ function validateCheckoutPayload(body) {
       const quantidade = Number(item.quantidade || 0);
       if (!Number.isInteger(quantidade) || quantidade <= 0) throw createAppError('PRODUCT_QUANTITY_REQUIRED', `Item ${i + 1}: quantidade obrigatória.`, 422, { itemIndex: i, quantidade });
     }
+    normalizarAjuste(item, i);
   }
 
   for (const [i, payment] of body.payments.entries()) {

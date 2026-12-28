@@ -2737,6 +2737,19 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 - **Busca** — responde última e próxima vez de um cliente com a ficha (`GET /clientes/:id/ficha`). Quem não voltou por serviço depende de consulta nova no servidor e fica fora.
 - **Leitura** — hoje e os 6 dias antes vêm num pedido só de `/agenda/semana`. Em período com mais de 35 dias, o cartão A cobrar e a lista vazia dizem o trecho conferido e não afirmam zero. Com a tela aberta, o que vence sobe pelo relógio do aparelho no fuso do salão, sem consulta; na virada do dia, lê uma vez.
 
+## D-150 — Preço combinado e cortesia por serviço
+
+**Regras ditas pelo Platform Owner em 2026-12-27:** preço zero no serviço entra como cortesia; na cortesia o colaborador "Não recebe" comissão; a comissão segue o preço combinado; muda preço ou dá cortesia "Só quem eu liberar", com registro; pode liberar "Profissional também". Sem migration. O merge e a liberação para cada pessoa têm autorização própria.
+
+- **Pedido** — `itens[].ajustePreco`: `{ tipo: 'combinado', valorCentavos }` ou `{ tipo: 'cortesia' }`; sem ele, vale a tabela. A tela transforma o zero digitado em cortesia escolhida; o servidor recusa combinado com zero. Preço solto no item continua proibido.
+- **Conta** — o servidor resolve o preço de tabela (ou o do profissional), troca pelo ajuste e segue a conta de sempre: comissão, taxa e rateio da gorjeta saem do valor efetivo. Comanda só de cortesia fecha com total zero, sem pagamento fictício.
+- **Permissão** — `comanda:preco`, sensível, só do proprietário por padrão; ele libera por pessoa: gerente, recepção ou profissional. Substitui, só para esta ação, a regra da D-032 de que o profissional não recebe permissão de preço; a tabela de preços continua fora do alcance dele. O profissional liberado muda só as próprias comandas; a do colega continua exigindo `comanda:fechar` por inteiro. O desconto no total pede a mesma permissão.
+- **Registro** — a comanda guarda o preço de tabela, o ajuste e o autor do fechamento no recibo imutável. Preço, cortesia e desconto exigem pessoa identificada; integração não muda preço. Ajuste igual à tabela não conta como mudança, e por isso o histórico sabe qual linha mudou. Corrigir depois é estornar e refazer (D-013).
+- **Estorno** — devolve o que entrou. Cortesia não devolve dinheiro.
+- **Não mistura** — o mesmo item não usa plano e ajuste; item ajustado igual a um uso do plano na mesma comanda é recusado; comanda com sinal pago não aceita ajuste.
+- **Risco aceito** — quem fecha a própria comanda pode receber em dinheiro e lançar cortesia. O recibo guarda quem deu cada cortesia (o nome no histórico entra com a tela), e o proprietário retira a permissão quando quiser.
+- **Fora** — produto (o custo mínimo continua valendo), a tela e motivo escrito.
+
 ## D-151 — Limite de fiado definido na ficha do cliente
 
 **Pedido do Platform Owner em 2026-12-27 ("Preparar o limite").** Sem migration: usa `clientes.credit_limit_cents` (041, padrão zero). O merge tem autorização própria. Até aqui nenhuma tela ou rota gravava o limite, e todo fiado era recusado com `CREDIT_LIMIT_EXCEEDED`.
