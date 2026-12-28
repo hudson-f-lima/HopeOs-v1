@@ -23,7 +23,8 @@ import {
   isOfflineCheckoutBlocked as _isOfflineCheckoutBlocked,
   syncOfflineBanner as _syncOfflineBanner,
   lerExtrasDoRascunho as _lerExtrasDoRascunho,
-  restaurarExtrasDoRascunho as _restaurarExtrasDoRascunho
+  restaurarExtrasDoRascunho as _restaurarExtrasDoRascunho,
+  relerContaRecusada as _relerContaRecusada
 } from './contasOnda05.js';
 
 const atualizarCarteiraCliente = (...a) => (typeof _atualizarCarteiraCliente === 'function' ? _atualizarCarteiraCliente(...a) : undefined);
@@ -36,6 +37,7 @@ const resetarEcossistemaCheckout = (...a) => (typeof _resetarEcossistemaCheckout
 const isOfflineCheckoutBlocked = () => (typeof _isOfflineCheckoutBlocked === 'function' ? _isOfflineCheckoutBlocked() : false);
 const lerExtrasDoRascunho = () => (typeof _lerExtrasDoRascunho === 'function' ? _lerExtrasDoRascunho() : {});
 const restaurarExtrasDoRascunho = (...a) => (typeof _restaurarExtrasDoRascunho === 'function' ? _restaurarExtrasDoRascunho(...a) : undefined);
+const relerContaRecusada = err => (typeof _relerContaRecusada === 'function' ? _relerContaRecusada(err) : undefined);
 const syncOfflineBanner = () => (typeof _syncOfflineBanner === 'function' ? _syncOfflineBanner() : undefined);
 
 export function getVisibleCartItems() {
@@ -237,12 +239,19 @@ function rotuloDoItem(item) {
   return [String(item.quantidade) + '× ' + (nomeDe(state.catalog.produtos, item.produtoId) || 'Produto'), prof || 'sem vendedor'].join(' · ');
 }
 
+const horaDe = ag => (ag?.horario ? String(ag.horario).slice(0, 5) : '');
+// Dois itens com o mesmo serviço e a mesma pessoa: a hora diz qual é qual.
+function horaParaDistinguir(item) {
+  const igual = item._agendamentoId && state.comandaItens.some(i => i !== item && i.tipo === 'servico' && i.servicoId === item.servicoId && i.profissionalId === item.profissionalId);
+  return igual ? horaDe(agendamentosGrupoDisponiveis.find(a => a.id === item._agendamentoId)) : '';
+}
+
 // As duas linhas do item na tela. Texto puro: quem monta o HTML escapa.
 export function textosDoItem(item) {
   const nomeDe = (lista, id) => (lista || []).find(x => x.id === id)?.nome;
   const quem = nomeDe(state.catalog.profissionais, item.profissionalId);
   if (item.tipo === 'servico') {
-    return { titulo: nomeDe(state.catalog.servicos, item.servicoId) || 'Serviço', falta: !quem, apoio: [quem || 'Falta quem fez', nomeDoAjuste(item), item.planoTexto].filter(Boolean).join(' · ') };
+    return { titulo: nomeDe(state.catalog.servicos, item.servicoId) || 'Serviço', falta: !quem, apoio: [quem || 'Falta quem fez', horaParaDistinguir(item), nomeDoAjuste(item), item.planoTexto].filter(Boolean).join(' · ') };
   }
   return { titulo: (nomeDe(state.catalog.produtos, item.produtoId) || 'Produto') + (item.quantidade > 1 ? ' × ' + item.quantidade : ''), falta: false, apoio: quem ? 'Vendido por ' + quem : 'Produto' };
 }
@@ -376,7 +385,11 @@ function renderBarraViva() {
   const todosItens = [...state.comandaItens, ...camposPendentes];
   const agora = emDinheiro(total) + dividirComCarteira(total).trocoCentavos;
   valorEl.textContent = state.comandaItens.some(precoIncerto) ? 'A confirmar' : centsToBRL(agora);
-  if (resumoAtual()) {
+  // O número grande é o que entra agora. Se não for o total da comanda, o rótulo diz qual é o total.
+  const parcial = agora !== total && !state.comandaItens.some(precoIncerto);
+  if (parcial && (resumoAtual() || (!escolha && !camposPendentes.length))) {
+    metaEl.textContent = 'Recebe agora · total ' + centsToBRL(total);
+  } else if (resumoAtual()) {
     const taxa = state.currentPreview?.totals?.taxaTotalCentavos;
     metaEl.textContent = taxa > 0 ? 'Conferido · taxa ' + centsToBRL(taxa) : 'Total conferido';
   } else if (semCobranca(total, todosItens) && !agora) {
@@ -676,12 +689,7 @@ function alinharProfissionalDaAgenda() {
 export function removerItem(indice) {
   servicoEmDuvida = escolhaEmAberto(); // tirar o item da agenda não responde se o outro entra
   const [removido] = state.comandaItens.splice(indice, 1);
-  if (removido && removido._agendamentoId && agendamentosGrupoDisponiveis.length > 1) {
-    state.agendamentoIdsParaCheckout = (state.agendamentoIdsParaCheckout || []).filter(id => id !== removido._agendamentoId);
-    state.agendamentoIdParaCheckout = state.agendamentoIdsParaCheckout[0] || null;
-    renderVinculo();
-    renderGrupoAgendamentos();
-  }
+  if (removido?._agendamentoId) acertarHorarios(); // o horário sai com o item e segue aberto na agenda
   alinharProfissionalDaAgenda();
   renderComandaItens();
   invalidatePreview();
@@ -1109,6 +1117,7 @@ export async function simular() {
         aviso.textContent = err.message;
         aviso.classList.remove('hidden');
       } else {
+        relerContaRecusada(err);
         showBanner(desvincularSeAgendaInvalida(err), 'error');
       }
       falhou = true;
@@ -1134,7 +1143,7 @@ function desvincularSeAgendaInvalida(err) {
   agendamentosGrupoDisponiveis = [];
   state.comandaItens.forEach(limparCobertura);
   renderVinculo();
-  renderGrupoAgendamentos();
+  renderHorariosFora();
   renderComandaItens();
   invalidatePreview();
   return `${err.message} O vínculo com a agenda foi removido: toque em "Conferir o total" para fechar sem ele.`;
@@ -1272,6 +1281,7 @@ async function enviarFechamento(retomando) {
       if (daTela) {
         invalidatePreview();
         const msg = desvincularSeAgendaInvalida(err);
+        relerContaRecusada(err); // antes de marcar a parada: zerar o crédito usado muda o rascunho
         conferenciaParada = versaoDoRascunho();
         showBanner(msg === err.message ? msg + ' Corrija a comanda e confira de novo.' : msg, 'error');
       } else {
@@ -1328,7 +1338,7 @@ async function repararVinculo() {
   }
 }
 
-// Depois de fechar, só o resultado fica na tela: o formulário volta em "Nova comanda" ou ao abrir outra.
+// Depois de fechar, só o resultado fica na tela: o formulário volta ao abrir outra comanda.
 function mostrarResultado(s, payload, { preview, horario }, reparo) {
   reparoDaAgenda = reparo;
   const btn = document.getElementById('btnRepararVinculo');
@@ -1340,8 +1350,11 @@ function mostrarResultado(s, payload, { preview, horario }, reparo) {
   document.getElementById('resComandaId').textContent = s.comandoId;
   document.getElementById('resStatus').textContent = s.idempotent ? 'Esta comanda já estava fechada. Nada foi cobrado de novo.' : '';
   const cliente = payload.clienteId && ((state.catalog.clientes || []).find(c => c.id === payload.clienteId)?.nome || 'Cliente selecionado');
-  document.getElementById('resValor').textContent = centsToBRL(oQueEntrou(payload).reduce((t, p) => t + p.valorCentavos, 0));
-  document.getElementById('resForma').textContent = [formasDoPagamento(payload, preview).join(' + ') || 'Nada recebido agora', cliente].filter(Boolean).join(' · ');
+  const somar = pagamentos => pagamentos.reduce((t, p) => t + p.valorCentavos, 0);
+  const total = somar(payload.payments) + (payload.carteira?.resgateCentavos || 0) + (payload.carteira?.fiadoCentavos || 0);
+  const entrou = somar(oQueEntrou(payload));
+  document.getElementById('resValor').textContent = centsToBRL(total);
+  document.getElementById('resForma').textContent = [entrou && entrou !== total ? 'Entrou ' + centsToBRL(entrou) : '', formasDoPagamento(payload, preview).join(' + ') || 'Nada recebido agora', cliente].filter(Boolean).join(' · ');
   document.getElementById('resItens').innerHTML = linhasDoRecibo(payload, preview);
   document.getElementById('resCaixa').textContent = s.caixaMovimentos ?? '—';
   document.getElementById('cardResultado').classList.remove('hidden');
@@ -1360,8 +1373,9 @@ function oQueEntrou({ payments, carteira }) {
   return payments.map((p, i) => (i === naForma ? { ...p, valorCentavos: p.valorCentavos + troco } : p));
 }
 
-const formasDoPagamento = (payload, preview, entrou = oQueEntrou(payload), comValor = entrou.length > 1) => entrou.map((p, i) => {
-  const label = preview?.payments?.[i]?.label || state.catalog.formas_pagamento?.find(f => f.code === p.formaCode)?.label || p.formaCode;
+const formasDoPagamento = (payload, preview, entrou = oQueEntrou(payload), comValor = entrou.length > 1) => entrou.map(p => {
+  // Pela forma, nunca pela posição: a prévia também traz crédito e fiado na lista.
+  const label = preview?.payments?.find(x => x.formaCode === p.formaCode)?.label || state.catalog.formas_pagamento?.find(f => f.code === p.formaCode)?.label || p.formaCode;
   return comValor ? label + ' ' + centsToBRL(p.valorCentavos) : label;
 });
 
@@ -1377,9 +1391,10 @@ function linhasDoRecibo(payload, preview) {
   return itens.join('');
 }
 
-function comecarOutra() {
+// Acabou: a tela de onde a pessoa veio volta sozinha (comandas.js), com o que aconteceu escrito na chegada.
+function sairDaComanda(aviso) {
   ocultarResultado();
-  document.getElementById('coTileCliente').focus?.();
+  stateBus.dispatchEvent(new CustomEvent('checkout:sair', { detail: aviso }));
 }
 
 function limparRascunho() {
@@ -1404,7 +1419,7 @@ function limparRascunho() {
   limparCamposDeItem();
   invalidatePreview();
   renderVinculo();
-  renderGrupoAgendamentos();
+  renderHorariosFora();
   renderComandaItens();
   hideAttachSuggestion();
   document.getElementById('coAtalhosMsg').textContent = '';
@@ -1594,8 +1609,9 @@ function restaurarRascunho({ id, rev, em, dados }) {
   if (tabelaMudou) {
     mudancas.push(`o total ${precoSemDono ? '' : 'de tabela '}mudou de ` + centsToBRL(dados.tabelaCentavos) + ' para ' + centsToBRL(totalDeTabela()));
   }
-  renderVinculo();
-  renderGrupoAgendamentos();
+  // Item que saiu do catálogo leva o horário dele: sem cobrança, ele segue aberto.
+  if (agendamentosGrupoDisponiveis.length) acertarHorarios();
+  else { renderVinculo(); renderHorariosFora(); }
   renderComandaItens();
   renderTipStepper();
   document.getElementById('coFormaField')?.classList.toggle('hidden', state.splitEnabled);
@@ -1660,63 +1676,47 @@ function renderVinculo() {
     : 'Horário da agenda';
 }
 
-function alternarAgendamentoNoGrupo(agendamentoId, marcado) {
-  const ag = agendamentosGrupoDisponiveis.find(a => a.id === agendamentoId);
-  if (!ag) return;
-  const ativos = new Set(state.agendamentoIdsParaCheckout || []);
-  if (marcado) ativos.add(agendamentoId);
-  else ativos.delete(agendamentoId);
-  state.agendamentoIdsParaCheckout = agendamentosGrupoDisponiveis.filter(a => ativos.has(a.id)).map(a => a.id);
-  state.agendamentoIdParaCheckout = state.agendamentoIdsParaCheckout[0] || null;
-  agendamentoDoRascunho = agendamentosGrupoDisponiveis.find(a => a.id === state.agendamentoIdParaCheckout) || null;
-  if (marcado) {
-    // Item que ficou de uma troca de cliente, com o mesmo serviço e a mesma pessoa, é este: não soma outro.
-    const semHorario = state.comandaItens.find(i => i._ficou && !i._agendamentoId && i.servicoId === ag.servico_id && i.profissionalId === ag.profissional_id);
-    const jaExiste = state.comandaItens.some(i => i._agendamentoId === ag.id) || Boolean(semHorario);
-    if (semHorario && !state.comandaItens.some(i => i._agendamentoId === ag.id)) semHorario._agendamentoId = ag.id;
-    if (!jaExiste && ag.servico_id && state.comandaItens.length < MAX_ITENS) {
-      state.comandaItens.push({ tipo: 'servico', servicoId: ag.servico_id, profissionalId: ag.profissional_id || null, _agendamentoId: ag.id });
-      if (!ag.profissional_id) showBanner(MSG_ITEM_SEM_PROFISSIONAL, 'error');
-    }
-  } else {
-    // Desmarcar desfaz só o que marcar fez: o item que já estava na comanda continua, sem horário.
-    state.comandaItens = state.comandaItens.filter(i => i._agendamentoId !== ag.id || i._ficou);
-    state.comandaItens.forEach(i => { if (i._agendamentoId === ag.id) delete i._agendamentoId; });
-  }
+// Horário do dia está na comanda quando um item é dele: entra e sai junto com o item.
+function acertarHorarios() {
+  const naComanda = new Set(state.comandaItens.map(i => i._agendamentoId).filter(Boolean));
+  const dentro = agendamentosGrupoDisponiveis.filter(a => naComanda.has(a.id));
+  agendamentoDoRascunho = dentro.find(a => a.id === state.agendamentoIdParaCheckout) || dentro[0] || null;
+  state.agendamentoIdsParaCheckout = dentro.map(a => a.id);
+  state.agendamentoIdParaCheckout = agendamentoDoRascunho?.id || null;
   renderVinculo();
-  renderGrupoAgendamentos();
+  renderHorariosFora();
+}
+
+function incluirHorario(agendamentoId) {
+  const ag = agendamentosGrupoDisponiveis.find(a => a.id === agendamentoId);
+  if (!ag || state.comandaItens.some(i => i._agendamentoId === ag.id)) return;
+  // O mesmo serviço, com a mesma pessoa, já lançado sem horário é este: não cobra duas vezes.
+  const semHorario = state.comandaItens.find(i => i.tipo === 'servico' && !i._agendamentoId && i.servicoId === ag.servico_id && i.profissionalId === ag.profissional_id);
+  if (!semHorario && state.comandaItens.length >= MAX_ITENS) return showBanner(`Uma comanda aceita até ${MAX_ITENS} itens.`, 'error');
+  if (semHorario) semHorario._agendamentoId = ag.id;
+  else state.comandaItens.push({ tipo: 'servico', servicoId: ag.servico_id, profissionalId: ag.profissional_id || null, _agendamentoId: ag.id });
+  acertarHorarios();
   renderComandaItens();
   invalidatePreview();
 }
 
-function renderGrupoAgendamentos() {
-  const box = document.getElementById('coGrupoAgendamentos');
+// Só o que falta: horário aberto deste cliente, no dia, que não está em nenhum item.
+function renderHorariosFora() {
+  const box = document.getElementById('coHorariosFora');
   if (!box) return;
-  if (agendamentosGrupoDisponiveis.length < 2) {
-    box.classList.add('hidden');
-    box.innerHTML = '';
-    return;
-  }
-  const ativos = new Set(state.agendamentoIdsParaCheckout || []);
-  const linhas = agendamentosGrupoDisponiveis.map(a => {
-    const hora = a.horario ? String(a.horario).slice(0, 5) : '--:--';
-    const serv = escapeHtml((state.catalog.servicos || []).find(s => s.id === a.servico_id)?.nome || 'Serviço');
-    const prof = escapeHtml((state.catalog.profissionais || []).find(p => p.id === a.profissional_id)?.nome || 'Profissional');
-    const checked = ativos.has(a.id) ? ' checked' : '';
-    return `<label class="co-grupo-item"><input type="checkbox" data-co-ag="${escapeHtml(a.id)}"${checked}/><span><b>${escapeHtml(hora)}</b> · ${serv} (${prof})</span></label>`;
-  });
-  const titulo = ativos.size
-    ? 'Horários deste cliente no dia (desmarque se não for cobrar agora):'
-    : 'Horários abertos deste cliente hoje (marque para incluir na comanda):';
-  box.innerHTML = `<p class="co-grupo-titulo">${escapeHtml(titulo)}</p>${linhas.join('')}`;
-  box.classList.remove('hidden');
+  const fora = agendamentosGrupoDisponiveis.filter(a => a.servico_id && !state.comandaItens.some(i => i._agendamentoId === a.id));
+  box.classList.toggle('hidden', !fora.length);
+  if (!fora.length) { box.innerHTML = ''; return; }
+  const nomeDe = (lista, id) => (lista || []).find(x => x.id === id)?.nome;
+  const dia = String(fora[0].data || '').slice(0, 10);
+  const quando = !dia || dia === new Date().toLocaleDateString('en-CA') ? 'hoje' : 'em ' + formatDDMM(dia);
+  box.innerHTML = `<p class="co-dlg-nota">Horário aberto ${escapeHtml(quando)}, fora desta comanda</p>` + fora.map(a =>
+    `<button type="button" class="co-opcao co-opcao-linha" data-incluir-horario="${escapeHtml(a.id)}"><span>${escapeHtml(horaDe(a))} · ${escapeHtml(nomeDe(state.catalog.servicos, a.servico_id) || 'Serviço')}<small>${escapeHtml(nomeDe(state.catalog.profissionais, a.profissional_id) || 'Sem profissional')}</small></span><b>Incluir</b></button>`).join('');
 }
 
 function aplicarGrupoDoDia(doDia, principal) {
   agendamentosGrupoDisponiveis = doDia;
-  state.agendamentoIdsParaCheckout = doDia.map(a => a.id);
-  state.agendamentoIdParaCheckout = (principal && principal.id) || doDia[0].id;
-  agendamentoDoRascunho = principal || doDia[0];
+  state.agendamentoIdParaCheckout = principal?.id || null;
   state.comandaItens = [];
   for (const a of doDia) {
     if (a.servico_id && state.comandaItens.length < MAX_ITENS) {
@@ -1726,8 +1726,7 @@ function aplicarGrupoDoDia(doDia, principal) {
   if (servicosSemProfissional()) showBanner(MSG_ITEM_SEM_PROFISSIONAL, 'error');
   state.fuzzyServico?.setValue(null);
   state.fuzzyProfissional?.setValue(principal?.profissional_id || doDia[0].profissional_id || null);
-  renderVinculo();
-  renderGrupoAgendamentos();
+  acertarHorarios();
   renderComandaItens();
 }
 
@@ -1789,7 +1788,7 @@ export function prefillCheckoutFromAgendamento(item) {
       showBanner('Agendamento sem profissional: escolha quem atendeu.', 'error');
     }
     renderVinculo();
-    renderGrupoAgendamentos();
+    renderHorariosFora();
   }
   renderFormaChips();
   renderBarraViva();
@@ -1820,9 +1819,9 @@ export function onCheckoutFieldChanged(campo) {
         agendamentosGrupoDisponiveis = [];
         itemDaAgenda = null;
         rascunhoInicial = null;
-        state.comandaItens.forEach(i => { if (i._agendamentoId) i._ficou = true; delete i._agendamentoId; });
+        state.comandaItens.forEach(i => { delete i._agendamentoId; });
         renderVinculo();
-        renderGrupoAgendamentos();
+        renderHorariosFora();
       }
       // Valor recebido e crédito eram da conta do cliente anterior: não passam para outra pessoa. Se havia
       // valor informado, a tela pergunta de novo.
@@ -1833,8 +1832,8 @@ export function onCheckoutFieldChanged(campo) {
       clienteDoRascunho = cliente;
       // Os horários oferecidos são sempre os do cliente de agora; só entram se alguém marcar.
       const doDia = agendamentosAbertosDoClienteNoDia(cliente, new Date().toLocaleDateString('en-CA'));
-      agendamentosGrupoDisponiveis = doDia.length > 1 ? doDia : [];
-      renderGrupoAgendamentos();
+      agendamentosGrupoDisponiveis = doDia;
+      renderHorariosFora();
       // "Não usar o plano" era escolha de quem saiu.
       state.comandaItens.forEach(i => { delete i.semPlano; limparCobertura(i); });
       renderComandaItens();
@@ -2208,12 +2207,17 @@ export function initCheckout() {
   const addSplitRowBtn = document.getElementById('addSplitRowBtn');
   if (addSplitRowBtn) addSplitRowBtn.addEventListener('click', addSplitRow);
 
-  document.getElementById('btnOutraComanda').addEventListener('click', comecarOutra);
+  document.getElementById('btnSairDaComanda').addEventListener('click', () => {
+    const { duvida } = document.getElementById('btnSairDaComanda').dataset || {};
+    sairDaComanda({ tipo: duvida ? 'warning' : 'success', titulo: 'Comanda fechada, ' + document.getElementById('resValor').textContent,
+      mensagem: duvida ? `Confira na Agenda se o retorno das ${duvida} foi marcado.` : '' });
+  });
+  // Retorno marcado também encerra, a não ser que a agenda desta comanda ainda peça conserto.
+  stateBus.addEventListener('retorno:marcado', ev => { if (!reparoDaAgenda) sairDaComanda(ev.detail); });
 
-  document.getElementById('coGrupoAgendamentos')?.addEventListener('change', (ev) => {
-    const chk = ev.target && ev.target.closest ? ev.target.closest('input[data-co-ag]') : null;
-    if (!chk) return;
-    alternarAgendamentoNoGrupo(chk.dataset.coAg, Boolean(chk.checked));
+  document.getElementById('coHorariosFora')?.addEventListener('click', ev => {
+    const btn = ev.target.closest('[data-incluir-horario]');
+    if (btn) incluirHorario(btn.dataset.incluirHorario);
   });
 
   document.getElementById('btnAttachSuggestionAdd')?.addEventListener('click', addAttachSuggestion);

@@ -24,7 +24,7 @@ import {
   showBanner
 } from './utils.js';
 import { FuzzyField, buscar, BUSCA_CLIENTE, AVISO_PARECIDOS } from './components/fuzzy-field.js';
-import { initAgenda, updateNovoAgendamentoPreview, refreshAgendaSlots, avisarReguaCliente } from './ui/agenda.js';
+import { initAgenda, openNovoAgendamentoModal, updateNovoAgendamentoPreview, refreshAgendaSlots, avisarReguaCliente } from './ui/agenda.js';
 import { initCheckout, onServicoSelected, onCheckoutFieldChanged, rotuloDeServico } from './ui/checkout.js';
 import { initContasOnda05 } from './ui/contasOnda05.js';
 import { initComandaTela } from './ui/comandaTela.js';
@@ -730,22 +730,7 @@ async function init() {
     const fab = document.getElementById('fab');
     if (fab) {
       fab.addEventListener('click', () => {
-        // Trigger new agendamento modal opening via stateBus or custom event
-        const date = state.selectedDay || new Date().toISOString().slice(0, 10);
-        state.agListaEspera = null;
-        state.fuzzyAgCliente.clear();
-        avisarReguaCliente(null);
-        state.fuzzyAgServico.setItems(state.catalog.servicos.filter(s => s.ativo !== false));
-        state.fuzzyAgServico.clear();
-        state.fuzzyAgProfissional.setItems(state.catalog.profissionais.filter(p => p.ativo !== false));
-        state.fuzzyAgProfissional.clear();
-      
-        document.getElementById('agData').value = date;
-        const defaultTime = String(new Date().getHours()).padStart(2, '0') + ':00';
-        document.getElementById('agHorario').value = defaultTime;
-        updateNovoAgendamentoPreview();
-        refreshAgendaSlots();
-        openModal('modalNovoAgendamento');
+        openNovoAgendamentoModal();
       });
     }
 

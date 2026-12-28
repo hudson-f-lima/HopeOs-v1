@@ -17,9 +17,10 @@ const { conferirAjusteComPlano, mudaPreco } = require('../engines/AjustePrecoEng
 const { nomesDosAutores } = require('../auth/nomesDosAutores');
 const { fecharComLedger, lancarFechamentoNoLedger, espelharComandaNaMemoria, espelharEstornoNaMemoria, escopoDoFechamento } = require('../flow/FechamentoLedger');
 const { checkoutAnterior, revisaoFinanceira, comandoIdDoAgendamento, agendamentoDoCheckout, agendamentosDoCheckout, conflitoComandaDoAgendamento, AGENDAMENTO_COMANDA_JA_FECHADA } = require('../services/CheckoutReplay');
-const { validateCreateAgendamentoPayload, validateStatusChangePayload, validateReagendamentoPayload, validateSlotsQuery, assertTransicaoStatus, TRANSICOES } = require('../validators/agenda.validator');
+const { exigirDataExistente, validateCreateAgendamentoPayload, validateStatusChangePayload, validateReagendamentoPayload, validateSlotsQuery, assertTransicaoStatus, TRANSICOES } = require('../validators/agenda.validator');
 const {
   validateUUID,
+  dataExiste,
   validateCreateClientePayload,
   validateUpdateClientePayload,
   validateCreateServicoPayload,
@@ -680,6 +681,7 @@ async function comMarcadores(req, repo, data) {
 router.get('/agenda', authorize('agenda:ver'), async (req, res, next) => {
   try {
     const repo = new SupabaseRepository(req.auth.empresa_id);
+    if (req.query.data) exigirDataExistente(req.query.data, 'data');
     let data = await agendaVisivel(req, repo, req.query.data ? { data: req.query.data } : {});
     // Ícones do card (D-077): só a pedido da tela e só com o dia informado, para não pesar
     // em quem lê a agenda inteira. Assinatura só para quem pode ver assinaturas.
@@ -694,7 +696,7 @@ router.get('/agenda', authorize('agenda:ver'), async (req, res, next) => {
 const DIA_MS = 86400000;
 function diaIso(v, campo) {
   const s = String(v ?? '');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(`${s}T00:00:00Z`)) || new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) !== s) {
+  if (!dataExiste(s)) {
     throw createAppError('INVALID_DATE', `${campo} deve estar no formato AAAA-MM-DD.`, 400, { field: campo });
   }
   return s;
@@ -729,7 +731,7 @@ router.get('/agenda/lembretes', authorize('agenda:ver'), async (req, res, next) 
       const [y, m, d] = hoje.split('-').map(Number);
       data = new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
     }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(data)) || Number.isNaN(Date.parse(`${data}T00:00:00Z`))) {
+    if (!dataExiste(String(data))) {
       throw createAppError('INVALID_DATE', 'data deve estar no formato AAAA-MM-DD.', 422);
     }
     const repo = new SupabaseRepository(req.auth.empresa_id);
@@ -1254,6 +1256,7 @@ async function validarVinculoAgendamento(req, repo) {
   if (!ids.length) return null;
   const informouCliente = Object.hasOwn(req.body, 'clienteId') || Object.hasOwn(req.body, 'cliente_id');
   const clienteBody = clienteDoCheckout(req.body);
+  const hoje = agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data;
   const ags = [];
   for (const agendamentoId of ids) {
     const ag = await repo.getByIdScoped('agendamentos', agendamentoId);
@@ -1269,6 +1272,11 @@ async function validarVinculoAgendamento(req, repo) {
       throw createAppError('UNIT_NOT_AUTHORIZED', 'Unidade fora do acesso do usuário.', 403);
     }
     if (STATUS_JA_PAGOS.includes(ag.status) || await repo.temComandaDoAgendamento(agendamentoId)) throw conflitoComandaDoAgendamento();
+    // D-152: comanda só de hoje ou de dia passado. A retomada de comanda já gravada responde antes daqui.
+    const dia = String(ag.data).slice(0, 10);
+    if (dia > hoje) {
+      throw createAppError('AGENDAMENTO_FUTURO', `Este horário é de ${dia.slice(8)}/${dia.slice(5, 7)}. A comanda só fecha no dia do atendimento ou depois. Se o cliente veio antes, mude o horário para hoje na agenda.`, 409);
+    }
     try {
       assertTransicaoStatus(ag.status, 'concluido');
     } catch (err) {
@@ -1651,6 +1659,8 @@ function comandaComSaldo(c, ledger, hoje, nomes) {
     recebidoCentavos: Number(c.total_recebido_centavos || 0) - carteira.totalCentavos,
     creditoUsadoCentavos: carteira.creditoUsadoCentavos,
     fiadoCentavos: carteira.fiadoCentavos,
+    // O troco guardado não é da venda (D-146): virou crédito do cliente e o estorno não o desfaz.
+    trocoGuardadoCentavos: Number(c.snapshot?.preview?.carteira?.trocoCentavos || 0),
     status: saldo.status,
     estornavel: saldo.status !== 'estornado' && dias >= 0 && dias <= PRAZO_DIAS,
     prazoAte: addDiasIso(String(c.data), PRAZO_DIAS),
@@ -1819,6 +1829,7 @@ router.post('/comandas/:id/estorno', authorize('comanda:estornar'), async (req, 
         if (tx.state) {
           const f = { empresa_id: repo.empresaId };
           espelharEstornoNaMemoria(tx, {
+            estornos: await repo.list('comanda_estornos', { ...f, id: r.estornoId }),
             itensComanda: await repo.list('comando_itens', { ...f, comando_id: id }),
             estornoItens: await repo.list('comanda_estorno_itens', { ...f, estorno_id: r.estornoId }),
             estornoGorjetas: await repo.list('comanda_estorno_gorjetas', { ...f, estorno_id: r.estornoId })
@@ -2024,7 +2035,7 @@ router.get('/lista-espera', authorize('espera:ver'), async (req, res, next) => {
 router.get('/lista-espera/compativeis', authorize('espera:ver'), async (req, res, next) => {
   try {
     const { data, horario } = req.query;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(data || '')) || Number.isNaN(Date.parse(`${data}T00:00:00Z`))) throw createAppError('INVALID_DATE', 'data deve estar no formato AAAA-MM-DD.', 422);
+    if (!dataExiste(String(data || ''))) throw createAppError('INVALID_DATE', 'data deve estar no formato AAAA-MM-DD.', 422);
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(horario || ''))) throw createAppError('INVALID_TIME', 'horario deve estar no formato HH:MM.', 422);
     const profissionalId = validateUUID(req.query.profissionalId, 'profissionalId');
     const repo = new SupabaseRepository(req.auth.empresa_id);

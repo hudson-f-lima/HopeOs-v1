@@ -154,6 +154,17 @@ async function lerCaixa(p) {
     assert.deepEqual(caixa1.vendasPorForma, base.vendasPorForma, 'vendas por forma iguais');
     assert.equal(caixa1.esperado, base.esperado, 'PIX não mexe na gaveta');
 
+    // Crédito avulso no cartão: a taxa aparece na linha da forma, pela taxa do cadastro, sem mudar total nenhum (D-153).
+    const cartao = await api('/formas-pagamento', { code: 'credito', label: 'Cartão', taxaPct: 1.9 });
+    assert.ok(cartao.ok || cartao.error?.code === 'PAYMENT_METHOD_ALREADY_EXISTS', JSON.stringify(cartao));
+    const noCartao = { id: randomUUID(), empresa_id: empresa.id, nome: 'Carteira Cartão E2E', ativo: true, wallet_balance_cents: '0', debt_balance_cents: '0', credit_limit_cents: '0' };
+    await plantar('clientes', [noCartao]);
+    assert.ok((await api(`/contas/cliente/${noCartao.id}/creditos`, { valorCentavos: 50000, formaCode: 'credito', motivo: 'Crédito no cartão', idempotencyKey: randomUUID() })).ok);
+    const caixaCartao = await lerCaixa(admin);
+    assert.match(texto(await admin.textContent('[data-receb-forma="credito"]')), /taxa R\$ 9,50.*R\$ 500,00/);
+    assert.match(texto(await admin.textContent('#caixaRecebTaxa')), /R\$ 9,50, pela taxa atual do cadastro/);
+    assert.deepEqual([caixaCartao.recebTotal - caixa1.recebTotal, caixaCartao.bruto, caixaCartao.esperado], [50000, caixa1.bruto, caixa1.esperado]);
+
     // ---- 2) Quitação com compensação cruzada (fiado 30, recebe 45 em dinheiro) ----
     await abrirContaDoCliente(recep, comFiado.id);
     assert.match(await saldos(recep), /Fiado da empresa R\$ 30,00/);
@@ -174,10 +185,10 @@ async function lerCaixa(p) {
 
     const caixa2 = await lerCaixa(admin);
     console.log('CAIXA 2:', JSON.stringify(caixa2));
-    assert.equal(caixa2.recebTotal - caixa1.recebTotal, 4500, 'Caixa: +R$ 45,00');
+    assert.equal(caixa2.recebTotal - caixaCartao.recebTotal, 4500, 'Caixa: +R$ 45,00');
     assert.match(caixa2.porForma.dinheiro || '', /45,00/, 'Caixa: Dinheiro R$ 45,00 na seção');
     assert.equal(caixa2.esperado - caixa1.esperado, 4500, 'gaveta: +R$ 45,00 em dinheiro');
-    assert.match(caixa2.recebLinha, /R\$\s?30,00 \/ R\$\s?65,00/, 'quitação 30 / crédito avulso 50 + 15');
+    assert.match(caixa2.recebLinha, /R\$\s?30,00 \/ R\$\s?565,00/, 'quitação 30 / crédito avulso 50 + 500 + 15');
     assert.equal(caixa2.bruto, base.bruto, 'vendas (bruto) iguais');
     assert.deepEqual(caixa2.vendasPorForma, base.vendasPorForma);
     assert.equal((await db('comando_itens')).length, itensAntes, 'nenhum item (nem comissão) criado');
@@ -239,7 +250,7 @@ async function lerCaixa(p) {
     assert.match(await recep.textContent('#fcontaErro'), /motivo/i);
     assert.equal(enviosSemMotivo.length, 0, 'sem motivo, nada é enviado');
     assert.equal(await recep.locator('#fichaClienteCorpo [data-conta-acao="ajuste"], #fcontaLimiteAtual').count(), 0, 'recepção não vê ajuste nem limite');
-    assert.equal((await db('caixa_recebimentos_carteira')).length, recebimentosAntes + 2, 'só os dois recebimentos esperados');
+    assert.equal((await db('caixa_recebimentos_carteira')).length, recebimentosAntes + 3, 'só os três recebimentos esperados');
 
     for (const [nome, p] of [['admin', admin], ['recepção', recep], ['profissional', prof]]) {
       assert.deepEqual(await p.evaluate(() => window.__csp), [], `${nome}: sem violação de CSP`);

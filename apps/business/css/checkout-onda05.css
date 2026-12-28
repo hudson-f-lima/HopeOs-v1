@@ -944,9 +944,30 @@
 }
 
 #coColaboradorOpcoes,
-#coItemCorpo {
+#coItemCorpo,
+.co-horarios-fora {
   display: grid;
   gap: 8px;
+}
+
+#btnSairDaComanda {
+  width: 100%;
+  min-height: 52px;
+  margin-top: 14px;
+}
+
+.co-horarios-fora {
+  margin-top: 8px;
+}
+
+.co-horarios-fora .co-opcao {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.co-horarios-fora b {
+  color: var(--primary);
 }
 
 #coColaboradorOpcoes:empty {

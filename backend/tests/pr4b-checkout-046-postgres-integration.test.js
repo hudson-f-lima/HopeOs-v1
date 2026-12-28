@@ -641,8 +641,11 @@ async function roteiroDaCarteira(f, store, linhas) {
     assert.equal((await estornar([...ids][0])).status, 409, 'não há mais o que estornar');
 
     // Fechar, estornar e receber o mesmo cliente ao mesmo tempo, em ordens diferentes: ninguém trava ninguém.
+    // Fiado só sem crédito (D-153): duas ficam fiadas antes do depósito e duas usam o crédito depois.
+    const fiadas = await Promise.all([1, 2].map(() => fechar(misto, { pago: 500, carteira: { fiadoCentavos: 500 } })));
     await depositar(misto, 5000);
-    const abertas = await Promise.all([1, 2, 3, 4].map(() => fechar(misto, { carteira: { resgateCentavos: 500, fiadoCentavos: 500 } })));
+    assert.equal((await fechar(misto, { pago: 500, carteira: { fiadoCentavos: 500 } })).code, 'CREDITO_DISPONIVEL');
+    const abertas = [...fiadas, ...await Promise.all([1, 2].map(() => fechar(misto, { pago: 500, carteira: { resgateCentavos: 500 } })))];
     assert.deepEqual(contar(abertas), { 201: 4 }, abertas.map(r => r.raw).join('\n'));
     const juntos = await Promise.all(abertas.flatMap(r => [estornar(r.data.saved.comandoId), fechar(misto, { pago: 1000, carteira: { trocoCentavos: 100, trocoFormaCode: 'pix' } })]));
     assert.deepEqual(contar(juntos), { 201: 8 }, juntos.map(r => r.raw).join('\n'));

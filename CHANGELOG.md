@@ -7,6 +7,62 @@
 - Quem não foi liberado pelo proprietário vê o preço, sem o campo.
 - Em Comandas, o detalhe da venda diz quem combinou o preço ou deu a cortesia. Sem migration.
 
+## Assinantes: a busca não perde o cursor
+
+- Quando a lista ou o resumo do mês chega depois, o campo em uso continua com o cursor e o texto. Antes, quem digitava rápido perdia as letras seguintes.
+- Só tela. Sem mudança de conta, servidor ou migration.
+
+## Carteira: quatro ajustes do teste no celular
+
+- Quando o que entra não é o total, a barra da comanda diz "Recebe agora" e mostra o total. A tela "Comanda fechada" mostra o total da comanda e, embaixo, quanto entrou.
+- Fiado só depois que o crédito do cliente na unidade acaba. A tela oferece usar o crédito com um toque, e o servidor recusa o fiado enquanto houver crédito.
+- O caixa do dia mostra a taxa do crédito avulso, da quitação e do troco recebidos no cartão, pela taxa atual do cadastro. Nenhum total muda.
+- O recibo em Comandas mostra o troco guardado, e o estorno avisa que ele não é desfeito. O extrato do cliente diz quando o crédito foi usado na comanda.
+- Sem migration.
+
+## Extrato do colaborador explica cada valor
+
+- O extrato abre no resumo: um total para comissões, gorjetas, estornos, vales e pagamentos, até o saldo. Um toque no grupo mostra os lançamentos dele. O total do grupo é sempre a soma das linhas.
+- Cada lançamento diz o serviço, a comanda e, no estorno, o motivo. O estorno aparece como "Corte estornado", e não mais como comissão negativa.
+- O período vem inteiro, sem parar em 25 linhas. O que está zerado ou repetido não aparece; regime, garantia e limite de vale ficam em "Detalhes da conta".
+- O dia segue São Paulo: lançamento depois das 21h não aparece mais no dia seguinte.
+- Sem mudança de cálculo, permissão ou migration.
+
+## Comanda: volta sozinha para a tela de origem
+
+- Depois de fechar, "Nova comanda" dá lugar a "Fechar sem reagendar": um toque volta para a Agenda, no mesmo dia e altura, ou para a lista de Comandas, na venda que acabou de fechar.
+- Marcar o retorno também volta sozinho, com "Retorno marcado" e Desfazer na chegada. Sem retorno a oferecer, o botão diz só "Fechar".
+- Se a resposta da agenda se perde, a tela não volta sozinha: primeiro a pessoa confere.
+- O Desfazer da chegada envia um pedido só, e apenas para quem marcou: se outra pessoa entrou neste navegador, nada é gravado e a tela avisa.
+- "Voltar", no alto da comanda, segue a mesma regra. Se a origem se perdeu, como ao recarregar, a volta é para Comandas.
+- Só tela. Sem mudança de conta, servidor ou migration.
+
+## Comanda de horário futuro não fecha
+
+- A comanda só fecha no dia do atendimento ou depois, pelo dia do salão. O servidor recusa a conferência e o fechamento de horário de amanhã em diante, e nada é gravado (D-152). Antes, a venda entrava hoje e o horário futuro virava concluído.
+- Na Agenda e em Comandas, o horário futuro não oferece fechar e diz o motivo. Sai o "Cobrar adiantado".
+- Repetir uma comanda já gravada responde igual. Sem migration.
+
+## Novo agendamento: três erros da janela
+
+- Nome de cliente digitado e não escolhido na lista, ou cliente novo não salvo, não grava mais o horário sem cliente: a janela avisa e continua aberta. Com o campo vazio, agendar sem cliente segue permitido.
+- Serviço extra, repetição e cadastro de cliente deixados pela metade não passam para o próximo agendamento.
+- Se o cadastro de cliente demora a responder, o cliente novo não entra no lugar de quem já foi escolhido em outro agendamento. A tela avisa.
+- O botão + sugere a próxima meia hora, e não a hora cheia que já passou. Depois das 22h30, o horário fica em branco para a pessoa escolher.
+- Só tela. Sem migration.
+
+## Agenda recusa data que não existe
+
+- Marcar, remarcar, criar série, atendimento com vários serviços e lista de espera recusam uma data como 30/02 ou fora dos anos 1900 a 2199, com aviso, e nada é gravado. Antes, uns davam "Erro interno" e a série empurrava o início para março.
+- Sem mudança de tela e sem migration.
+
+## Comanda: horários do cliente sem repetição
+
+- Sai o quadro que repetia, embaixo dos itens, os horários do cliente no dia. Cada horário entra e sai com o item dele.
+- Horário aberto do cliente que não está em nenhum item aparece sozinho, com "Incluir", também quando é um só. Remover um item deixa o horário aberto na agenda. O mesmo serviço já lançado à mão, com a mesma pessoa, vira o do horário, sem cobrar de novo.
+- Dois itens com o mesmo serviço e a mesma pessoa mostram a hora.
+- Só tela. Sem mudança de conta, servidor ou migration.
+
 ## Preço combinado e cortesia por serviço, no servidor
 
 - O fechamento aceita preço combinado ou cortesia em cada serviço. A comissão segue o combinado, e na cortesia o colaborador não recebe comissão.
