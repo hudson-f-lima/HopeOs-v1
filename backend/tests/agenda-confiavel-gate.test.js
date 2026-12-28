@@ -62,6 +62,8 @@ setAuthProvider({ async getUser(t) { if (!tokens[t]) throw createAppError('UNAUT
 
 const espera = (n, extra) => ({ id: W(n), empresa_id: A, cliente_id: CLI[n - 1], servico_id: CORTE, profissional_id: null, data_preferencia: null, status: 'aguardando', created_at: `2026-11-0${n}T10:00:00Z`, ...extra });
 const db = installMemoryBackend({
+  // A unidade autenticada na identidade também existe no cadastro do banco em memória.
+  unidades: [{ id: UNIT, empresa_id: A, nome: 'U', ativo: true }],
   empresas: [{ id: A, nome: 'Salão', horario_por_dia: semana, slot_padrao: 15, buffer_min: 0, online_slug: 'salao-p', online_ativo: true,
     online_antecedencia_min: 0, online_janela_dias: 30, online_cancelamento_prazo_min: 120, online_max_futuros: 5, razao_social: 'P Ltda', cnpj: '11222333000181', privacidade_contato: 'p@t' }],
   servicos: [
@@ -306,6 +308,7 @@ test('C15 vários serviços: escala muda no meio → 409, nenhuma etapa fica', a
   const ok = await comBloqueioNoMeio('criarAtendimento', '17:45', '18:00', () =>
     request('POST', '/api/agenda/atendimentos', { body: { data: DIA, clienteId: CLI[0], etapas: [{ servicoId: CORTE, profissionalId: ANA, horario: '11:30' }] } }));
   assert.strictEqual(ok.status, 201, ok.raw.slice(0, 200));
+  assert.strictEqual(ativoEm(CLI[0], '11:30')[0].unidade_id, UNIT, 'etapa gravada na unidade autenticada');
 });
 
 test('C16 lote de escalas: reserva entra no meio → afetadosDepois', async () => {
