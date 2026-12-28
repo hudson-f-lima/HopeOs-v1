@@ -12,6 +12,19 @@
 - A janela de confirmação do app, como "Fora do horário", abre no meio da tela. Antes ficava presa no canto.
 - Só tela. Sem mudança nas regras da agenda, no servidor ou migration.
 
+## Assinantes: a busca não perde o cursor
+
+- Quando a lista ou o resumo do mês chega depois, o campo em uso continua com o cursor e o texto. Antes, quem digitava rápido perdia as letras seguintes.
+- Só tela. Sem mudança de conta, servidor ou migration.
+
+## Carteira: quatro ajustes do teste no celular
+
+- Quando o que entra não é o total, a barra da comanda diz "Recebe agora" e mostra o total. A tela "Comanda fechada" mostra o total da comanda e, embaixo, quanto entrou.
+- Fiado só depois que o crédito do cliente na unidade acaba. A tela oferece usar o crédito com um toque, e o servidor recusa o fiado enquanto houver crédito.
+- O caixa do dia mostra a taxa do crédito avulso, da quitação e do troco recebidos no cartão, pela taxa atual do cadastro. Nenhum total muda.
+- O recibo em Comandas mostra o troco guardado, e o estorno avisa que ele não é desfeito. O extrato do cliente diz quando o crédito foi usado na comanda.
+- Sem migration.
+
 ## Extrato do colaborador explica cada valor
 
 - O extrato abre no resumo: um total para comissões, gorjetas, estornos, vales e pagamentos, até o saldo. Um toque no grupo mostra os lançamentos dele. O total do grupo é sempre a soma das linhas.

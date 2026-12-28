@@ -469,6 +469,16 @@ test('Estorno de comanda com fiado: o que voltou para a carteira não sai do din
   assert.doesNotMatch(f.el('comandasDetalheConteudo').innerHTML, /R\$ -/);
 });
 
+test('Recibo mostra o troco guardado: entrou, virou crédito do cliente e não é da venda', async () => {
+  const venda = { ...fechada, status: 'fechado', estornos: [], recebidoCentavos: 6500, trocoGuardadoCentavos: 500 };
+  const f = await montar({ 'comanda:historico': 'total' }, () => ({ comandas: [venda, { ...venda, id: 'sem', trocoGuardadoCentavos: 0 }], resumo: resumoDe([venda]) }));
+  await f.abrirComandas();
+  tocar(f, venda.id, 'historico');
+  assert.match(f.el('comandasDetalheConteudo').innerHTML, /Recebido[\s\S]*R\$ 65,00[\s\S]*Troco guardado[\s\S]*crédito do cliente[\s\S]*R\$ 5,00/);
+  tocar(f, 'sem', 'historico');
+  assert.doesNotMatch(f.el('comandasDetalheConteudo').innerHTML, /Troco guardado/);
+});
+
 test('Enquanto relê, ou se a leitura falhar, o que está sem cobrança continua no topo', async () => {
   let falha = false;
   const responder = servidor([{ ...agenda('agendado', '17:00:00'), data: utcDia(-2) }], []);

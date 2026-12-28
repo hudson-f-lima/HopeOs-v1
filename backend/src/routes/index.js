@@ -1658,6 +1658,8 @@ function comandaComSaldo(c, ledger, hoje, nomes) {
     recebidoCentavos: Number(c.total_recebido_centavos || 0) - carteira.totalCentavos,
     creditoUsadoCentavos: carteira.creditoUsadoCentavos,
     fiadoCentavos: carteira.fiadoCentavos,
+    // O troco guardado não é da venda (D-146): virou crédito do cliente e o estorno não o desfaz.
+    trocoGuardadoCentavos: Number(c.snapshot?.preview?.carteira?.trocoCentavos || 0),
     status: saldo.status,
     estornavel: saldo.status !== 'estornado' && dias >= 0 && dias <= PRAZO_DIAS,
     prazoAte: addDiasIso(String(c.data), PRAZO_DIAS),

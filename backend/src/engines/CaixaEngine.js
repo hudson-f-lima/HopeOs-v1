@@ -5,7 +5,10 @@
 // Nada é estimado: campo sem dado gravado é omitido.
 // Vendido × recebido (D-146): vendidoCentavos é o total das comandas; totalBrutoCentavos, porForma, estornos e
 // saldo só têm dinheiro que entrou ou saiu. Crédito usado e fiado aparecem à parte, em `carteira`.
+// Exceção: o recebimento de carteira não grava taxa, então `recebimentosCarteira.taxaCentavos` usa a taxa atual do
+// cadastro (D-153). Ela é só informativa e não altera nenhum total.
 const { roundCents, sumCents } = require('./money');
+const { feeForPayment } = require('./PaymentEngine');
 const { ehFormaCarteira, recebidos, partesDaCarteira } = require('./formasInternas');
 
 const FORMA_DINHEIRO = 'dinheiro';
@@ -115,13 +118,15 @@ function buildFechamentoCaixa({ data, comandos = [], pagamentos = [], movimentos
 // O que entra em dinheiro vai para a gaveta (esperado); as demais formas só se somam no total recebido.
 function resumoRecebimentosCarteira(recebimentos, data, formasPagamento = []) {
   const doDia = recebimentos.filter(r => String(r.data).slice(0, 10) === data);
-  const labels = new Map(formasPagamento.map(f => [f.code, f.label]));
+  const formas = new Map(formasPagamento.map(f => [f.code, f]));
   const porForma = new Map();
   let quitado = 0; let credito = 0;
   for (const r of doDia) {
     const valor = roundCents(Number(r.amount_cents));
-    const g = porForma.get(r.forma_code) || { formaCode: r.forma_code, label: labels.get(r.forma_code) || r.forma_code, quantidade: 0, valorCentavos: 0 };
+    const g = porForma.get(r.forma_code) || { formaCode: r.forma_code, label: formas.get(r.forma_code)?.label || r.forma_code, quantidade: 0, valorCentavos: 0, taxaCentavos: 0 };
     g.quantidade += 1; g.valorCentavos += valor;
+    // O troco veio no mesmo pagamento da comanda, que já pagou a taxa fixa.
+    g.taxaCentavos += feeForPayment({ valorCentavos: valor }, r.troco ? { taxa_pct: formas.get(r.forma_code)?.taxa_pct } : formas.get(r.forma_code));
     porForma.set(r.forma_code, g);
     quitado += roundCents(Number(r.debt_settled_cents || 0));
     credito += roundCents(Number(r.credit_added_cents || 0));
@@ -130,6 +135,7 @@ function resumoRecebimentosCarteira(recebimentos, data, formasPagamento = []) {
   return {
     quantidade: doDia.length,
     totalCentavos: lista.reduce((s, g) => s + g.valorCentavos, 0),
+    taxaCentavos: lista.reduce((s, g) => s + g.taxaCentavos, 0),
     quitacaoFiadoCentavos: quitado,
     creditoAvulsoCentavos: credito,
     dinheiroCentavos: (porForma.get(FORMA_DINHEIRO) || { valorCentavos: 0 }).valorCentavos,
