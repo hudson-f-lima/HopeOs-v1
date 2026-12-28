@@ -10,7 +10,7 @@ process.env.SUPABASE_URL = process.env.SUPABASE_URL || 'https://example.invalid'
 process.env.SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || 'fixture-local';
 
 const { app } = require('../src/app');
-const { createMemoryIdentityStore, setIdentityStore } = require('../src/auth/identityStore');
+const { createMemoryIdentityStore, getIdentityStore, setIdentityStore } = require('../src/auth/identityStore');
 const { setAuthProvider } = require('../src/auth/provider');
 const { installMemoryBackend } = require('../src/dev/memoryBackend');
 const { MemoryFlowStore } = require('../src/repositories/FlowStore');
@@ -879,6 +879,26 @@ test('preço combinado: total, comissão e recibo seguem o combinado, e o preço
   assert.equal(comando.actor_id, users.admin, 'quem mudou o preço é quem fechou');
   const lista = (await req(`/api/comandas?data=${HOJE}`, { actor: 'admin' })).json.data.comandas.find(c => c.id === id);
   assert.deepEqual([lista.itens[0].ajustePreco, lista.itens[0].precoTabelaCentavos, lista.precoPor], ['combinado', 6000, 'Conta admin']);
+  // Histórico não expõe o e-mail de quem fechou quando o nome declarado não está disponível.
+  const autor = await getIdentityStore().getAppUser(users.admin);
+  const nomeOriginal = autor.nome;
+  const emailOriginal = autor.email;
+  try {
+    autor.nome = null;
+    autor.email = 'autor-sem-nome@example.invalid';
+    const resultado = await req(`/api/comandas?data=${HOJE}`, { actor: 'admin' });
+    assert.equal(resultado.status, 200);
+    const semNome = resultado.json.data.comandas.find(c => c.id === id);
+    assert.equal(semNome.precoPor, 'alguém da equipe');
+    assert.ok(!JSON.stringify(resultado.json).includes(autor.email));
+    autor.nome = autor.email.toUpperCase();
+    const nomeEmail = await req(`/api/comandas?data=${HOJE}`, { actor: 'admin' });
+    assert.equal(nomeEmail.json.data.comandas.find(c => c.id === id).precoPor, 'alguém da equipe');
+    assert.equal(comando.actor_id, users.admin);
+  } finally {
+    autor.nome = nomeOriginal;
+    autor.email = emailOriginal;
+  }
   const acima = await vender(cx.antigo, { pago: 7000, carteira: null, itens: comAjuste({ tipo: 'combinado', valorCentavos: 7000 }) });
   assert.equal(itensDe(acima)[0].comissao_centavos, 2800);
 });

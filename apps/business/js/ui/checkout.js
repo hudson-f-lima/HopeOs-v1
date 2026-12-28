@@ -1477,7 +1477,7 @@ function dadosDoRascunho() {
   return {
     clienteId,
     itens: state.comandaItens.map(i => ({ tipo: i.tipo, servicoId: i.servicoId, produtoId: i.produtoId, quantidade: i.quantidade,
-      profissionalId: i.profissionalId, semPlano: i.semPlano, ajustePreco: i.ajustePreco, _agendamentoId: i._agendamentoId, _ficou: i._ficou })),
+      profissionalId: i.profissionalId, semPlano: i.semPlano, ajustePreco: i.ajustePreco, _agendamentoId: i._agendamentoId })),
     itemDaAgenda: state.comandaItens.indexOf(itemDaAgenda),
     campos: { servicoId, produtoId, profissionalId, quantidade },
     servicoEmDuvida: escolhaEmAberto(),
