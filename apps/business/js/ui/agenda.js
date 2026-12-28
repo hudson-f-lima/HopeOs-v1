@@ -6,7 +6,7 @@ import { bloqueiosDoDia, htmlBloqueios, abrirHorarioLivre, abrirBloqueio, initAg
 import { extrasEscolhidos, resetExtras, abrirOpcoes, acoesDoAtendimento, abrirEtapas } from './atendimento.js';
 import { repeticaoEscolhida, resetRepeticao, criarSerieComPrevia, acoesDaSerie, abrirSerie, verSerie } from './series.js';
 import { api, getClientReliability, getListaEspera, getAgendaSlots, getAgendaHistorico } from '../api.js';
-import { state, stateBus, sessionRoleIn, activeProfissionais, findClienteNome, findServicoNome, findProfissionalNome, findAgendaItemById, computeEndTime, loadWeekAgenda, PROF_COLORS, sessionPode, podeFecharAtendimento, semanaPronta } from '../state.js';
+import { state, stateBus, sessionRoleIn, activeProfissionais, findClienteNome, findServicoNome, findProfissionalNome, findAgendaItemById, computeEndTime, loadWeekAgenda, PROF_COLORS, sessionPode, podeFecharAtendimento, avisoDiaFuturo, semanaPronta } from '../state.js';
 import {
   todayStr,
   addDays,
@@ -821,6 +821,7 @@ function openActionSheet(item) {
   // A ação principal (checkout) vem primeiro e larga; as outras em grade de botões menores.
   const checkout = podeFecharAtendimento(state.session, item)
     ? '<button class="btn primary" data-sheet-action="checkout">Abrir checkout</button>' : '';
+  const futuro = avisoDiaFuturo(state.session, item);
   // Salão sem "Cliente chegou" (D-084): o passo seguinte é iniciar o atendimento direto.
   const chegada = usaChegada()
     ? '<button class="btn" data-sheet-action="chegou">Cliente chegou</button>'
@@ -860,6 +861,7 @@ function openActionSheet(item) {
       <span class="agc-conf" id="reliabilityRow">Confiabilidade: <b id="reliabilityValue" role="status">Consultando</b></span></div>
     ${avisosDaReserva(item).map(texto => '<span class="ficha-badge">' + escapeHtml(texto) + '</span>').join('')}
     ${htmlCampos(item)}
+    ${futuro ? `<p class="body-sm" id="sheetDiaFuturo">${futuro}</p>` : ''}
     <p class="body-sm hidden agc-plano" id="sheetPlano" role="status"></p>
     <div class="sheet-actions agc-acoes">${actionsHtml}${acoesDaSerie(item)}${acoesDoAtendimento(item)}</div>
     ${htmlLegendaIcones(item)}

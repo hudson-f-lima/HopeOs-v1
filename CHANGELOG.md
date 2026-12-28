@@ -1,5 +1,11 @@
 # Changelog
 
+## Comanda de horário futuro não fecha
+
+- A comanda só fecha no dia do atendimento ou depois, pelo dia do salão. O servidor recusa a conferência e o fechamento de horário de amanhã em diante, e nada é gravado (D-152). Antes, a venda entrava hoje e o horário futuro virava concluído.
+- Na Agenda e em Comandas, o horário futuro não oferece fechar e diz o motivo. Sai o "Cobrar adiantado".
+- Repetir uma comanda já gravada responde igual. Sem migration.
+
 ## Agenda recusa data que não existe
 
 - Marcar, remarcar, criar série, atendimento com vários serviços e lista de espera recusam uma data como 30/02 ou fora dos anos 1900 a 2199, com aviso, e nada é gravado. Antes, uns davam "Erro interno" e a série empurrava o início para março.

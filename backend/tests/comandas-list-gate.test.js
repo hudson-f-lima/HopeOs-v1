@@ -48,7 +48,7 @@ function elemento(aoFocar) {
 let montagem = 0;
 async function montar(permissoes, responder) {
   const utils = await import(pathToFileURL(resolve(raiz, 'js/utils.js')));
-  const { alcanceDaPermissao, podeFecharAtendimento } = await import(pathToFileURL(resolve(raiz, 'js/state.js')));
+  const { alcanceDaPermissao, podeFecharAtendimento, avisoDiaFuturo } = await import(pathToFileURL(resolve(raiz, 'js/state.js')));
   // D-082/D-127: o período do histórico é o HopeDateCalendar (componente + motor puro).
   const { buscar, BUSCA_CLIENTE, AVISO_PARECIDOS } = await import(pathToFileURL(resolve(raiz, 'js/components/fuzzy-field.js')));
   const periodoMod = { ...(await import(pathToFileURL(resolve(raiz, 'js/ui/components/dateCalendar.js')))), ...(await import(pathToFileURL(resolve(raiz, 'js/calendar-grid.js')))) };
@@ -77,7 +77,7 @@ async function montar(permissoes, responder) {
   const chamadas = [];
   const estornos = [];
   const fixture = {
-    document, window, alcanceDaPermissao, podeFecharAtendimento,
+    document, window, alcanceDaPermissao, podeFecharAtendimento, avisoDiaFuturo,
     state: { catalog: { formas_pagamento: [], clientes: [{ id: 'cli-a', nome: 'Ana Souza' }, { id: 'cli-b', nome: 'Beto Lima' }], servicos: [] }, session: { principal: 'user', role: 'profissional', profissional_id: 'prof-a', permissoes }, activeTab: 'checkout' },
     stateBus: new EventTarget(),
     findClienteNome: () => '<Nome>',
@@ -183,7 +183,7 @@ test('Estornar aparece só com permissão e dentro do prazo, e abre o formulári
   assert.equal(f.chamadas.some(c => /estorno/.test(c)), false);
 });
 
-test('Dia futuro não oferece Cobrar na lista; no detalhe é "adiantado" e avisa que entra no caixa de hoje', async () => {
+test('D-152: dia futuro não oferece Cobrar na lista nem no detalhe, e o detalhe diz por quê', async () => {
   const amanha = { ...agenda('confirmado', '10:00:00'), data: utcDia(1), valor_centavos: 7000 };
   const f = await montar(TUDO, rota => (rota.includes(`de=${utcDia(1)}`) ? { [utcDia(1)]: [amanha] } : servidor([])(rota)));
   await f.abrirComandas();
@@ -193,8 +193,28 @@ test('Dia futuro não oferece Cobrar na lista; no detalhe é "adiantado" e avisa
   assert.doesNotMatch(htmlDe(f), /data-comandas-checkout/);
   assert.doesNotMatch(resumoDaTela(f), /Recebido/);
   tocar(f, amanha.id, 'agenda');
-  assert.match(f.el('comandasDetalheConteudo').innerHTML, /caixa de hoje[\s\S]*Cobrar adiantado/);
+  const detalhe = () => f.el('comandasDetalheConteudo').innerHTML;
+  assert.match(detalhe(), /só fecha no dia do atendimento ou depois/);
+  assert.doesNotMatch(detalhe(), /btnComandaDoAtendimento|Cobrar/);
+  // Nem um botão que tenha sobrado na tela abre a comanda.
+  let abriu = 0;
+  f.stateBus.addEventListener('checkout:prefill', () => { abriu++; });
+  f.el('comandasDetalhe').click({}, '#btnComandaDoAtendimento');
+  assert.equal(abriu, 0);
   assert.doesNotMatch(f.el('comandasDetalheConteudo').innerHTML, /Cliente faltou/);
+});
+
+test('D-152: o dia que libera a comanda é o do salão, e o aviso só aparece para quem pode fechar', async () => {
+  const { podeFecharAtendimento, avisoDiaFuturo } = await import(pathToFileURL(resolve(raiz, 'js/state.js')));
+  const todos = { principal: 'user', permissoes: { 'comanda:fechar': 'total' } };
+  const casos = [[utcDia(-1), true], [DATA, true], [utcDia(1), false]];
+  for (const [data, pode] of casos) {
+    const item = { data, horario: '23:59:00', profissional_id: 'prof-a' };
+    assert.equal(podeFecharAtendimento(todos, item, DATA), pode, data);
+    assert.equal(Boolean(avisoDiaFuturo(todos, item, DATA)), !pode, data);
+    assert.equal(avisoDiaFuturo({ principal: 'user', permissoes: {} }, item, DATA), '', 'sem permissão não há o que explicar');
+    assert.equal(avisoDiaFuturo(todos, { ...item, status: 'concluido' }, DATA), '', 'já cobrado não pede explicação');
+  }
 });
 
 test('Cliente faltou: só depois da hora, só para quem não chegou, e grava falta sem cobrar', async () => {

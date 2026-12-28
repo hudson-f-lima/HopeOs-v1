@@ -334,24 +334,29 @@ test('C05 estornar a comanda devolve o uso ao ciclo; a cobertura volta a valer',
   } finally { em(HOJE.toISOString()); }
 });
 
-test('C06 caso do dono: agendamento de QUARTA fechado na SEGUNDA vale pela data do agendamento (coberto); avulso na segunda, fora da regra', async () => {
+test('C06 agendamento de QUARTA não fecha na SEGUNDA (D-152); fechado no SÁBADO, dia fora do plano, vale pela data do agendamento (coberto); avulso no sábado, fora da regra', async () => {
   const agId = '90000000-0000-4000-8000-0000000c0006';
   db.agendamentos = db.agendamentos || [];
   db.agendamentos.push({ id: agId, empresa_id: A, cliente_id: CLI5, servico_id: CORTE, profissional_id: BRUNO, data: '2026-11-18', horario: '10:00:00', duracao_min: 30, status: 'agendado' });
   const usosAntes = usosDe(cli5).filter(x => x.consome_uso).length;
+  const cedo = await request('POST', '/api/checkout/preview', { token: 'h.admin.a', body: { clienteId: CLI5, agendamentoId: agId, itens: [corte(BRUNO, { assinaturaId: cli5 })], payments: [] } });
+  assert.deepStrictEqual([cedo.status, code(cedo)], [409, 'AGENDAMENTO_FUTURO'], cedo.raw);
+  em('2026-11-21T15:00:00Z');
+  try {
   const prev = await request('POST', '/api/checkout/preview', { token: 'h.admin.a', body: { clienteId: CLI5, agendamentoId: agId, itens: [corte(BRUNO, { assinaturaId: cli5 })], payments: [] } });
   assert.strictEqual(prev.status, 200, prev.raw);
   assert.deepStrictEqual([prev.data.data.assinaturas[0].situacao, prev.data.data.assinaturas[0].cobrarCentavos], ['coberto', 0], 'pela data do agendamento (quarta)');
   const avulso = await request('POST', '/api/checkout/preview', { token: 'h.admin.a', body: { clienteId: CLI5, itens: [corte(BRUNO, { assinaturaId: cli5 })], payments: [{ formaCode: 'pix', valorCentavos: 3000 }] } });
-  assert.deepStrictEqual([avulso.data.data.assinaturas[0].situacao, avulso.data.data.assinaturas[0].cobrarCentavos], ['fora_da_regra', 3000], 'sem vínculo, vale hoje (segunda)');
+  assert.deepStrictEqual([avulso.data.data.assinaturas[0].situacao, avulso.data.data.assinaturas[0].cobrarCentavos], ['fora_da_regra', 3000], 'sem vínculo, vale hoje (sábado)');
   const fechou = await request('POST', '/api/checkout/close', { token: 'h.admin.a', body: { idempotencyKey: randomUUID(), clienteId: CLI5, agendamentoId: agId, itens: [corte(BRUNO, { assinaturaId: cli5 })], payments: [] } });
   assert.strictEqual(fechou.status, 201, fechou.raw);
   assert.strictEqual(usosDe(cli5).filter(x => x.consome_uso).length, usosAntes + 1);
   const ultimoUso = usosDe(cli5).pop();
   assert.strictEqual(ultimoUso.tipo, 'coberto');
   assert.strictEqual(ultimoUso.data, '2026-11-18', 'uso no dia civil da agenda');
-  assert.strictEqual(db.comandos.find(c => c.id === ultimoUso.comando_id).data, '2026-11-16', 'caixa no dia do fechamento');
+  assert.strictEqual(db.comandos.find(c => c.id === ultimoUso.comando_id).data, '2026-11-21', 'caixa no dia do fechamento');
   assert.strictEqual(db.agendamentos.find(x => x.id === agId).status, 'concluido', 'o agendamento é concluído pelo checkout, como sempre');
+  } finally { em(HOJE.toISOString()); }
 });
 
 test('046 venda avulsa conserva o dia da venda ao avaliar a cobertura na virada de São Paulo', async () => {
