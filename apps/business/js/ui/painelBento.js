@@ -323,8 +323,9 @@ export function montarRaioHibrido({ periodo, hoje, metricas, cockpit, retention,
     const base = i && ['parcial','completo'].includes(i.qualidade?.status) && Number.isFinite(i.valor) &&
       (campo.endsWith('_cents') ? Number.isSafeInteger(i.valor) : true);
     const qualidade = i?.qualidade?.status === 'completo' ? 'Completo' : 'Parcial';
-    return base ? [formatar(i.valor), `${rotulo} · ${recorte} · M13 · ${qualidade}`]
-      : ['—', `${rotulo} · ${recorte} · sem base confirmada (M13)`];
+    // Texto puro, renderizado exclusivamente por textContent (sem interpolação de HTML).
+    return base ? [formatar(i.valor), [rotulo, recorte, 'M13', qualidade].join(' · ')]
+      : ['—', [rotulo, recorte, 'sem base confirmada (M13)'].join(' · ')];
   };
   const mes = periodo.fim.slice(0, 7);
   const atual = mes === hoje.slice(0, 7) && cockpit?.mes === mes;
