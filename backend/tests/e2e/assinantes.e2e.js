@@ -130,12 +130,35 @@ const fuso = d => d.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' 
   const depoisResumo = await doisCiclos.evaluateAll(xs => xs.map(x => x.value));
   await a.fill('#assBusca', 'paula');
   const depoisBusca = await doisCiclos.evaluateAll(xs => xs.map(x => x.value));
+  // A busca esconde o cartão e ele volta: a escolha continua.
+  await a.fill('#assBusca', 'zzzz'); const escondido = await doisCiclos.count();
+  await a.fill('#assBusca', '');
+  // A lista falha ao carregar e volta: a escolha continua.
+  await a.route('**/api/assinaturas', rota => rota.fulfill({ status: 503, contentType: 'application/json', body: '{"ok":false,"error":{"message":"fora do ar"}}' }));
+  await a.keyboard.press('Escape'); await irParaGestao(a); await a.click('#subtabBtnAssinantes');
+  await a.waitForFunction(() => !document.getElementById('assBusca')); await a.unroute('**/api/assinaturas');
+  await a.keyboard.press('Escape'); await abrir(a); await doisCiclos.nth(1).waitFor();
+  const depoisSumir = await doisCiclos.evaluateAll(xs => xs.map(x => x.value));
   const ciclo = await cardDe(a, 'Paula Forma').locator('[data-ass-pagar]').nth(1).getAttribute('data-ass-pagar');
   await cardDe(a, 'Paula Forma').locator('[data-ass-pagar]').nth(1).click(); await a.waitForTimeout(700);
   const gravada = (await db('assinatura_cobrancas')).find(c => c.assinatura_id === s3.data.id && c.estado === 'paga');
-  console.log('FORMA ESCOLHIDA:', outra, '| depois do resumo:', depoisResumo.join(','), '| depois da busca:', depoisBusca.join(','), '| gravada:', gravada && gravada.forma, '| ciclo certo:', !!gravada && gravada.ciclo_inicio === ciclo);
+  console.log('FORMA ESCOLHIDA:', outra, '| depois do resumo:', depoisResumo.join(','), '| depois da busca:', depoisBusca.join(','), '| escondido e de volta:', escondido, depoisSumir.join(','), '| gravada:', gravada && gravada.forma, '| ciclo certo:', !!gravada && gravada.ciclo_inicio === ciclo);
   const esperado = [opcoes[0], outra].join();
-  if (outra === opcoes[0] || depoisResumo.join() !== esperado || depoisBusca.join() !== esperado || !gravada || gravada.forma !== outra || gravada.ciclo_inicio !== ciclo) errs.push('a forma gravada não é a escolhida no cartão');
+  if (outra === opcoes[0] || depoisResumo.join() !== esperado || depoisBusca.join() !== esperado || escondido || depoisSumir.join() !== esperado || !gravada || gravada.forma !== outra || gravada.ciclo_inicio !== ciclo) errs.push('a forma gravada não é a escolhida no cartão');
+  // A forma escolhida deixa de existir: o campo fica vazio e nada é gravado.
+  await doisCiclos.nth(0).selectOption(outra);
+  await a.evaluate(async code => {
+    const url = performance.getEntriesByType('resource').map(x => x.name).find(n => /\/js\/state\.js(\?|$)/.test(n));
+    const { state } = await import(url);
+    state.catalog.formas_pagamento = state.catalog.formas_pagamento.filter(f => f.code !== code);
+  }, outra);
+  await a.fill('#assBusca', 'paula');
+  const semForma = await doisCiclos.nth(0).inputValue();
+  const pagasAntes = (await db('assinatura_cobrancas')).filter(c => c.estado === 'paga').length;
+  await cardDe(a, 'Paula Forma').locator('[data-ass-pagar]').first().click(); await a.waitForTimeout(500);
+  const pagasDepois = (await db('assinatura_cobrancas')).filter(c => c.estado === 'paga').length;
+  console.log('FORMA QUE DEIXOU DE EXISTIR:', JSON.stringify(semForma), '| pagamentos gravados:', pagasDepois - pagasAntes);
+  if (semForma !== '' || pagasDepois !== pagasAntes) errs.push('forma que deixou de existir foi trocada por outra');
 
   // 4) Profissional sem a aba.
   const pr = await nova();

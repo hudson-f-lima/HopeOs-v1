@@ -109,13 +109,16 @@ function restaurarFormNova(v) {
   if (typeof v.assPagoAgora === 'boolean') { el('assPagoAgora').checked = v.assPagoAgora; el('assFormaBox').classList.toggle('hidden', !v.assPagoAgora); }
 }
 
-// A forma escolhida em cada ciclo em aberto continua a mesma quando a lista é refeita; se ela deixou de existir,
-// o campo fica vazio e o pagamento é recusado, nunca trocado por outra.
-const formasNaLista = () => [...el('assLista').querySelectorAll('[data-ass-forma]')].map(s =>
+// A forma mostrada em cada ciclo em aberto continua a mesma quando a lista é refeita, também se a busca esconde o
+// cartão e ele volta. Se ela deixou de existir, o campo fica vazio e o pagamento é recusado, nunca trocado por outra.
+const formaDoCiclo = new Map();
+const formasNaLista = () => [...el('assinantesConteudo').querySelectorAll('[data-ass-forma]')].map(s =>
   [s.closest('[data-assinatura]').dataset.assinatura + '|' + s.parentElement.querySelector('[data-ass-pagar]').dataset.assPagar, s]);
 
+const guardarFormas = () => { for (const [ciclo, s] of formasNaLista()) formaDoCiclo.set(ciclo, s.value); };
+
 function renderLista() {
-  const escolhidas = new Map(formasNaLista().map(([ciclo, s]) => [ciclo, s.value]));
+  guardarFormas();
   // O cadastro completa a busca com apelido e telefone; quem não vê o contato segue buscando pelo nome.
   const clientes = new Map((state.catalog?.clientes || []).map(c => [c.id, c]));
   const cadastro = a => ({ ...clientes.get(a.clienteId), nome: a.clienteNome });
@@ -125,7 +128,7 @@ function renderLista() {
   el('assLista').innerHTML =
     (certos.length || parecidos.length ? certos.map(card).join('') : '<p class="body-sm text-tertiary">Nenhum assinante.</p>') +
     (parecidos.length ? '<p class="list-count-hint" data-parecidos>' + AVISO_PARECIDOS + '</p>' + parecidos.map(card).join('') : '');
-  for (const [ciclo, s] of formasNaLista()) if (escolhidas.has(ciclo)) s.value = escolhidas.get(ciclo);
+  for (const [ciclo, s] of formasNaLista()) if (formaDoCiclo.has(ciclo)) s.value = formaDoCiclo.get(ciclo);
 }
 
 function render() {
@@ -206,13 +209,14 @@ export async function carregarAssinantes() {
   if (!sessionPode('assinatura:ver')) return;
   if (desatualizada) {
     desatualizada = false;
+    guardarFormas();
     el('assinantesConteudo').textContent = 'Atualizando…';
   }
   try {
     [lista, planos] = await Promise.all([api('/assinaturas'), api('/assinaturas/planos')]);
     render();
     carregarRelatorio();
-  } catch (err) { el('assinantesConteudo').textContent = err.message; }
+  } catch (err) { guardarFormas(); el('assinantesConteudo').textContent = err.message; }
 }
 
 export function initAssinantes() {
