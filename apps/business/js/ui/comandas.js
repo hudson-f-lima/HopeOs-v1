@@ -1,5 +1,5 @@
 import { api, onAuthContextChanged } from '../api.js';
-import { state, stateBus, alcanceDaPermissao, podeFecharAtendimento, findClienteNome, findProfissionalNome, findServicoNome } from '../state.js';
+import { state, stateBus, alcanceDaPermissao, podeFecharAtendimento, avisoDiaFuturo, findClienteNome, findProfissionalNome, findServicoNome } from '../state.js';
 import { addDays, agoraNoSalao, centsToBRL, closeModal, confirmAction, escapeHtml, formatDDMM, openModal, showBanner, WEEKDAY_LABELS } from '../utils.js';
 import { temRascunhoCheckout } from './checkout.js';
 import { abrirEstornoDaComanda, podeEstornar } from './estorno.js';
@@ -578,15 +578,15 @@ function detalheAgenda(item) {
   const passou = venceu(item);
   const preco = pode('comanda:historico') ? precoDe(item) : null;
   const estado = passou ? 'sem cobrança' : { em_atendimento: 'na cadeira', aguardando: 'chegou', confirmado: 'confirmado' }[item.status] || 'agendado';
-  const aviso = dia > h ? 'Se cobrar agora, a venda entra no caixa de hoje.' : dia < h ? 'A venda entra no caixa de hoje, não no dia do atendimento.' : '';
-  const cobra = podeFecharAtendimento(state.session, item);
+  const cobra = podeFecharAtendimento(state.session, item, h);
+  const aviso = cobra && dia < h ? 'A venda entra no caixa de hoje, não no dia do atendimento.' : avisoDiaFuturo(state.session, item, h);
   const servico = linhaDetalhe(findServicoNome(item.servico_id), findProfissionalNome(item.profissional_id), preco === null ? '' : centsToBRL(preco));
   const irAoCliente = botaoCliente(item.cliente_id, nome);
   return `<h3 id="comandasDetalheTitulo" tabindex="-1">${escapeHtml(nome)}</h3>
     <p>${escapeHtml(quando(dia))} às ${escapeHtml(hhmm(item.horario))} · <b${passou ? ' class="comandas-aviso"' : ''}>${estado}</b></p>
     <ul class="comandas-detalhe-itens" role="list">${servico}</ul>
-    ${cobra && aviso ? `<p class="body-sm">${aviso}</p>` : ''}
-    ${cobra ? `<button type="button" id="btnComandaDoAtendimento" class="btn ${dia > h ? 'btn-secondary' : 'btn-primary'}">${dia > h ? 'Cobrar adiantado' : 'Cobrar'}${preco === null ? '' : ` · ${centsToBRL(preco)}`}</button>` : ''}
+    ${aviso ? `<p class="body-sm">${aviso}</p>` : ''}
+    ${cobra ? `<button type="button" id="btnComandaDoAtendimento" class="btn btn-primary">Cobrar${preco === null ? '' : ` · ${centsToBRL(preco)}`}</button>` : ''}
     ${podeMarcarFalta(item) ? '<button type="button" class="btn btn-secondary" data-comandas-faltou>Cliente faltou</button>' : ''}
     ${irAoCliente}`;
 }
@@ -722,7 +722,7 @@ function invalidarLista(dinheiro) {
 const acharAgenda = id => [...agenda, ...itensDaBase()].find(i => i.id === id);
 
 function cobrar(item) {
-  if (item && podeFecharAtendimento(state.session, item)) stateBus.dispatchEvent(new CustomEvent('checkout:prefill', { detail: item }));
+  if (item && podeFecharAtendimento(state.session, item, hoje())) stateBus.dispatchEvent(new CustomEvent('checkout:prefill', { detail: item }));
 }
 
 function tocarNaLista(ev) {
