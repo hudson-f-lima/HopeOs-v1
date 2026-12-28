@@ -3,11 +3,17 @@
 // O profissional não vê o contato de clientes já cadastrados: só o nome volta do servidor.
 import { api } from '../api.js';
 import { state, sessionPode, notifyCatalogUpdated } from '../state.js';
-import { clientesComNomeParecido, escolherOpcao } from '../utils.js';
+import { clientesComNomeParecido, escolherOpcao, showBanner } from '../utils.js';
 
 const el = id => document.getElementById(id);
 
+// Muda a cada vez que o cadastro fecha (cancelado, salvo ou formulário reaberto). Uma resposta que chega
+// depois disso é de um cadastro anterior e não mexe no agendamento que está na tela.
+let vez = 0;
+
 function fechar() {
+  vez += 1;
+  el('btnAgNovoClienteSalvar').disabled = false;
   el('agNovoCliente').classList.add('hidden');
   el('btnAgNovoCliente').classList.remove('hidden');
   el('agNovoClienteErro').classList.add('hidden');
@@ -39,6 +45,8 @@ async function salvar() {
   const nome = el('agNovoClienteNome').value.trim();
   const whatsapp = el('agNovoClienteZap').value.trim();
   const erro = el('agNovoClienteErro');
+  const [minha, escolhidoAntes] = [vez, state.fuzzyAgCliente.getValue()];
+  const aindaVale = () => vez === minha && state.fuzzyAgCliente.getValue() === escolhidoAntes;
   if (!nome) { erro.textContent = 'Informe o nome do cliente.'; erro.classList.remove('hidden'); el('agNovoClienteNome').focus(); return; }
   // Nome parecido com cliente já cadastrado (D-062): oferece usar o cadastro existente.
   const parecidos = clientesComNomeParecido(nome, state.catalog.clientes);
@@ -51,7 +59,7 @@ async function salvar() {
         { valor: 'novo', rotulo: 'Cadastrar novo mesmo assim' }
       ]
     });
-    if (!escolha) return;
+    if (!escolha || !aindaVale()) return;
     if (escolha.startsWith('usar:')) {
       state.fuzzyAgCliente.setValue(escolha.slice(5));
       fechar();
@@ -63,15 +71,18 @@ async function salvar() {
   try {
     const criado = await api('/clientes', { method: 'POST', body: whatsapp ? { nome, whatsapp } : { nome } });
     state.catalog.clientes.push({ id: criado.id, nome: criado.nome, ativo: true });
+    const vale = aindaVale();
     state.fuzzyAgCliente.setItems(state.catalog.clientes);
     notifyCatalogUpdated(); // Hotfix H: a comanda também passa a achar o cliente novo.
-    state.fuzzyAgCliente.setValue(criado.id);
-    fechar();
+    if (vale) state.fuzzyAgCliente.setValue(criado.id);
+    else showBanner(criado.nome + ' foi cadastrado, mas não entrou neste agendamento.', 'info');
+    if (vez === minha) fechar();
   } catch (err) {
+    if (vez !== minha) return;
     erro.textContent = err.message;
     erro.classList.remove('hidden');
   } finally {
-    botao.disabled = false;
+    if (vez === minha) botao.disabled = false;
   }
 }
 

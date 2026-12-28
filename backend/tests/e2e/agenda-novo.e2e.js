@@ -55,6 +55,30 @@ const confere = (rotulo, ok, detalhe = '') => { console.log(`${ok ? 'OK ' : 'FAL
   const sem = await gravados('11:30');
   confere('campo de cliente vazio continua gravando sem cliente', sem.length === 1 && !sem[0].cliente_id, JSON.stringify(sem.map(a => a.cliente_id)));
 
+  // 1d) Resposta atrasada do cadastro rápido: o cliente entra no cadastro, mas não no agendamento de outra pessoa.
+  const atrasado = async (nome, depois) => {
+    let soltar; const espera = new Promise(ok => { soltar = ok; });
+    await p.route('**/api/clientes', async r => { if (r.request().method() === 'POST') await espera; await r.continue(); });
+    await abrir(); await p.click('#btnAgNovoCliente'); await p.fill('#agNovoClienteNome', nome); await p.click('#btnAgNovoClienteSalvar');
+    await depois();
+    const chegou = p.waitForResponse(r => r.url().endsWith('/api/clientes') && r.request().method() === 'POST');
+    soltar(); await chegou; await p.waitForTimeout(400); await p.unroute('**/api/clientes');
+    confere(`${nome}: o cliente ficou cadastrado`, (await db('clientes')).some(c => c.nome === nome));
+  };
+  await atrasado('Zulmira Atrasada', async () => { await p.click('#btnAgNovoClienteCancelar'); await cancelar(); await abrir(); await escolher('#agCliente', 'Cliente Tes'); });
+  confere('resposta atrasada não troca o cliente do agendamento seguinte', /Cliente Teste/.test(await p.inputValue('#agCliente')), await p.inputValue('#agCliente'));
+  confere('e avisa que o cadastro não entrou nele', /Zulmira Atrasada foi cadastrado, mas não entrou/.test(await aviso()));
+  await cancelar();
+  await atrasado('Quirino Demorado', async () => { await cancelar(); await abrir(); await p.click('#btnAgNovoCliente'); await p.fill('#agNovoClienteNome', 'Pessoa Seguinte'); });
+  confere('resposta atrasada não fecha nem trava o cadastro seguinte', await p.isVisible('#agNovoCliente') && await p.inputValue('#agNovoClienteNome') === 'Pessoa Seguinte' && await p.inputValue('#agCliente') === '' && await p.isEnabled('#btnAgNovoClienteSalvar'));
+  await cancelar();
+  await atrasado('Olavo Trocado', async () => { await escolher('#agCliente', 'Cliente Tes'); });
+  confere('quem foi escolhido na lista durante a espera continua escolhido', /Cliente Teste/.test(await p.inputValue('#agCliente')), await p.inputValue('#agCliente'));
+  await cancelar();
+  await atrasado('Nair Normal', async () => {});
+  confere('sem mexer em nada, a resposta que demora entra no agendamento', await p.inputValue('#agCliente') === 'Nair Normal' && !(await p.isVisible('#agNovoCliente')));
+  await cancelar();
+
   // 2) Nada sobra do formulário cancelado.
   const sobra = () => p.evaluate(() => ({ extras: document.querySelectorAll('.ag-extra').length, repetir: document.getElementById('agRepetir').value, vezes: document.getElementById('agOcorrencias').value, novo: !document.getElementById('agNovoCliente').classList.contains('hidden') }));
   const sujar = async () => { await abrir(); await p.click('#btnAgAddServico'); await p.selectOption('#agRepetir', 'semanal'); await p.fill('#agOcorrencias', '3'); if (await p.isVisible('#btnAgNovoCliente')) await p.click('#btnAgNovoCliente'); await cancelar(); };

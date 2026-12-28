@@ -4,6 +4,7 @@
 
 - Nome de cliente digitado e não escolhido na lista, ou cliente novo não salvo, não grava mais o horário sem cliente: a janela avisa e continua aberta. Com o campo vazio, agendar sem cliente segue permitido.
 - Serviço extra, repetição e cadastro de cliente deixados pela metade não passam para o próximo agendamento.
+- Se o cadastro de cliente demora a responder, o cliente novo não entra no lugar de quem já foi escolhido em outro agendamento. A tela avisa.
 - O botão + sugere a próxima meia hora, e não a hora cheia que já passou. Depois das 22h30, o horário fica em branco para a pessoa escolher.
 - Só tela. Sem migration.
 
