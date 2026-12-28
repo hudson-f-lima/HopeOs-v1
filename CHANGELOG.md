@@ -7,6 +7,11 @@
 - O botão + sugere a próxima meia hora, e não a hora cheia que já passou. Depois das 22h30, o horário fica em branco para a pessoa escolher.
 - Só tela. Sem migration.
 
+## Agenda recusa data que não existe
+
+- Marcar, remarcar, criar série, atendimento com vários serviços e lista de espera recusam uma data como 30/02 ou fora dos anos 1900 a 2199, com aviso, e nada é gravado. Antes, uns davam "Erro interno" e a série empurrava o início para março.
+- Sem mudança de tela e sem migration.
+
 ## Preço combinado e cortesia por serviço, no servidor
 
 - O fechamento aceita preço combinado ou cortesia em cada serviço. A comissão segue o combinado, e na cortesia o colaborador não recebe comissão.

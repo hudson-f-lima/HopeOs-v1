@@ -17,7 +17,7 @@ const { createAppError } = require('../errors');
 const { autoriaDe } = require('../middleware/auth');
 const { env } = require('../config/env');
 const clock = require('../config/clock');
-const { validateUUID } = require('../validators/cadastros.validator');
+const { validateUUID, dataExiste } = require('../validators/cadastros.validator');
 const { datasDaSerie, FREQUENCIAS, MIN_OCORRENCIAS, MAX_OCORRENCIAS } = require('../engines/RecorrenciaEngine');
 const { resolveDuracaoMin, agoraNoFuso } = require('../engines/SlotEngine');
 const { findScheduleConflicts, timeToMinutes } = require('../engines/ScheduleEngine');
@@ -30,7 +30,6 @@ const { sincronizarVinculoAposRemarcacao } = require('./publicBooking');
 
 const router = express.Router();
 const HORA_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
-const DATA_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ESCOPOS = ['este', 'proximos', 'todos'];
 const ATIVOS = ['agendado', 'confirmado'];
 
@@ -41,7 +40,7 @@ function validarSerie(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw createAppError('INVALID_PAYLOAD', 'Payload inválido.', 422);
   const { clienteId, servicoId, profissionalId, dataInicio, horario, frequencia, ocorrencias, duracaoMin, foraDaDisponibilidade } = body;
   for (const [campo, v] of [['clienteId', clienteId], ['servicoId', servicoId], ['profissionalId', profissionalId]]) validateUUID(v, campo);
-  if (typeof dataInicio !== 'string' || !DATA_RE.test(dataInicio) || Number.isNaN(Date.parse(`${dataInicio}T00:00:00Z`))) throw invalido('dataInicio', 'dataInicio deve ser AAAA-MM-DD.');
+  if (!dataExiste(dataInicio)) throw invalido('dataInicio', 'dataInicio deve ser AAAA-MM-DD.');
   if (typeof horario !== 'string' || !HORA_RE.test(horario)) throw invalido('horario', 'horario deve ser HH:MM.');
   if (!FREQUENCIAS.includes(frequencia)) throw invalido('frequencia', `frequencia deve ser ${FREQUENCIAS.join(', ')}.`);
   const n = Number(ocorrencias);
