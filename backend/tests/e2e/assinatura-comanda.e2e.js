@@ -9,7 +9,7 @@
 // preço em silêncio (invalida com aviso); comanda paga de assinante mantém o valor cheio no resumo.
 const AVISO_MUDOU = /Valores do plano atualizados\. Confira a comanda antes de fechar\./;
 const { chromium } = require('playwright');
-const { escolherCliente, adicionarItem, removerItem, escolherForma, esperarConferido, itemN, buscarEm } = require('./montar-comanda');
+const { outraComanda, escolherCliente, adicionarItem, removerItem, escolherForma, esperarConferido, itemN, buscarEm } = require('./montar-comanda');
 const API = 'http://127.0.0.1:3399';
 const APP = `http://127.0.0.1:5599/index.html?apiBase=${API}/api`;
 const db = async t => (await fetch(`${API}/__db/${t}`)).json();
@@ -97,7 +97,7 @@ async function novaComanda(pg) {
 
   // 2b) Segundo uso no ciclo: conta depois do primeiro e fecha direto no resumo, sem mudar preço.
   //     (Serviço "deixado nos campos", achado do dono em 16/11, não existe mais: escolher já põe na lista.)
-  await p.click('#btnOutraComanda');
+  await outraComanda(p);
   await escolherCliente(p, cliente.nome);
   await adicionarItem(p, 'Corte', bruno.nome);
   await p.waitForFunction(() => /coberto \(2 de 4\)/.test(document.getElementById('coItensLista').textContent), null, { timeout: 8000 });
