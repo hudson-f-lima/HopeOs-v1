@@ -605,7 +605,7 @@ function detalheHistorico(c) {
   return `<h3 id="comandasDetalheTitulo" tabindex="-1">${escapeHtml(nome)}</h3>
     <p>${escapeHtml(quando(diaDe(c)))}${c.hora ? ` às ${escapeHtml(hhmm(c.hora))}` : ''} · <b${c.status === 'fechado' ? '' : ' class="comandas-erro"'}>${escapeHtml(ESTADOS_HISTORICO[c.status] || c.status)}</b></p>
     ${secao('Itens', itens)}${secao('Pagamento', pagos)}${secao('Estornos', estornos)}
-    <ul class="comandas-detalhe-itens comandas-total" role="list">${linhaDetalhe(estornos.length ? 'Ficou recebido' : 'Recebido', '', centsToBRL(liquidoDe(c)))}</ul>
+    <ul class="comandas-detalhe-itens comandas-total" role="list">${linhaDetalhe(estornos.length ? 'Ficou recebido' : 'Recebido', '', centsToBRL(liquidoDe(c)))}${c.trocoGuardadoCentavos ? linhaDetalhe('Troco guardado', 'virou crédito do cliente, fora da venda', centsToBRL(c.trocoGuardadoCentavos)) : ''}</ul>
     ${c.estornavel && podeEstornar() ? '<button type="button" class="btn btn-secondary comandas-erro" data-comandas-estornar>Estornar</button>' : ''}
     ${irAoCliente}`;
 }

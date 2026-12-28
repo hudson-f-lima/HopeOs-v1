@@ -373,7 +373,11 @@ function renderBarraViva() {
   const todosItens = [...state.comandaItens, ...camposPendentes];
   const agora = emDinheiro(total) + dividirComCarteira(total).trocoCentavos;
   valorEl.textContent = state.comandaItens.some(precoIncerto) ? 'A confirmar' : centsToBRL(agora);
-  if (resumoAtual()) {
+  // O número grande é o que entra agora. Se não for o total da comanda, o rótulo diz qual é o total.
+  const parcial = agora !== total && !state.comandaItens.some(precoIncerto);
+  if (parcial && (resumoAtual() || (!escolha && !camposPendentes.length))) {
+    metaEl.textContent = 'Recebe agora · total ' + centsToBRL(total);
+  } else if (resumoAtual()) {
     const taxa = state.currentPreview?.totals?.taxaTotalCentavos;
     metaEl.textContent = taxa > 0 ? 'Conferido · taxa ' + centsToBRL(taxa) : 'Total conferido';
   } else if (semCobranca(total, todosItens) && !agora) {
@@ -1318,8 +1322,11 @@ function mostrarResultado(s, payload, { preview, horario }, reparo) {
   document.getElementById('resComandaId').textContent = s.comandoId;
   document.getElementById('resStatus').textContent = s.idempotent ? 'Esta comanda já estava fechada. Nada foi cobrado de novo.' : '';
   const cliente = payload.clienteId && ((state.catalog.clientes || []).find(c => c.id === payload.clienteId)?.nome || 'Cliente selecionado');
-  document.getElementById('resValor').textContent = centsToBRL(oQueEntrou(payload).reduce((t, p) => t + p.valorCentavos, 0));
-  document.getElementById('resForma').textContent = [formasDoPagamento(payload, preview).join(' + ') || 'Nada recebido agora', cliente].filter(Boolean).join(' · ');
+  const somar = pagamentos => pagamentos.reduce((t, p) => t + p.valorCentavos, 0);
+  const total = somar(payload.payments) + (payload.carteira?.resgateCentavos || 0) + (payload.carteira?.fiadoCentavos || 0);
+  const entrou = somar(oQueEntrou(payload));
+  document.getElementById('resValor').textContent = centsToBRL(total);
+  document.getElementById('resForma').textContent = [entrou && entrou !== total ? 'Entrou ' + centsToBRL(entrou) : '', formasDoPagamento(payload, preview).join(' + ') || 'Nada recebido agora', cliente].filter(Boolean).join(' · ');
   document.getElementById('resItens').innerHTML = linhasDoRecibo(payload, preview);
   document.getElementById('resCaixa').textContent = s.caixaMovimentos ?? '—';
   document.getElementById('cardResultado').classList.remove('hidden');

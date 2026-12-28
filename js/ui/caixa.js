@@ -51,10 +51,11 @@ function linhasRecebimentosCarteira(f) {
   const r = f.recebimentosCarteira;
   if (!r || !r.quantidade) return '';
   const formas = r.porForma.map(p => '<div class="row" data-receb-forma="' + escapeHtml(p.formaCode) + '"><span>' + escapeHtml(p.label || p.formaCode)
-    + ' (' + Number(p.quantidade) + 'x)</span><b>' + escapeHtml(centsToBRL(p.valorCentavos)) + '</b></div>').join('');
+    + ' (' + Number(p.quantidade) + 'x)' + (p.taxaCentavos ? ' · taxa ' + escapeHtml(centsToBRL(p.taxaCentavos)) : '') + '</span><b>' + escapeHtml(centsToBRL(p.valorCentavos)) + '</b></div>').join('');
   return '<h3 class="body-sm text-tertiary caixa-receb-titulo">Recebimentos de carteira (fora das vendas)</h3>' + formas
     + '<div class="row" id="caixaRecebCarteira" data-total="' + Number(r.totalCentavos) + '"><span>Quitação de fiado / crédito e troco guardado</span><b>'
-    + escapeHtml(centsToBRL(r.quitacaoFiadoCentavos)) + ' / ' + escapeHtml(centsToBRL(r.creditoAvulsoCentavos)) + '</b></div>';
+    + escapeHtml(centsToBRL(r.quitacaoFiadoCentavos)) + ' / ' + escapeHtml(centsToBRL(r.creditoAvulsoCentavos)) + '</b></div>'
+    + (r.taxaCentavos ? '<p class="body-sm text-tertiary" id="caixaRecebTaxa">Taxa destes recebimentos: ' + escapeHtml(centsToBRL(r.taxaCentavos)) + ', pela taxa atual do cadastro. Não entra em Taxas de pagamento.</p>' : '');
 }
 
 // Vendido × recebido (D-146): só aparece quando parte da venda foi paga com crédito ou ficou fiada.

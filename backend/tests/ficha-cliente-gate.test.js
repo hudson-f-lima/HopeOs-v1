@@ -281,6 +281,16 @@ test('Conta da ficha distingue créditos da unidade de fiado e limite compartilh
   assert.match(primeira, /&lt;script&gt;ataque&lt;\/script&gt;/);
 });
 
+test('extrato diz que o crédito foi usado na comanda; lançamento com motivo próprio mantém o dele', async () => {
+  const { htmlContaClienteLeitura } = await import('../../apps/business/js/ui/contasOnda05.js');
+  const linha = extra => ({ amount_cents: '-2000', bucket_type: 'free_credit_non_expiring', created_at: '2030-06-01T12:00:00Z', ...extra });
+  const html = entries => htmlContaClienteLeitura({ entries });
+  assert.match(html([linha({ tx_type: 'debit', order_id: 'c1' })]), /Uso do saldo[\s\S]*Usado na comanda/);
+  assert.match(html([linha({ tx_type: 'checkout_fiado', order_id: 'c1' })]), /Ficou fiado na comanda/);
+  assert.doesNotMatch(html([linha({ tx_type: 'debit' })]), /na comanda</);
+  assert.match(html([linha({ tx_type: 'manual_credit_deposit', order_id: 'c1', reason: 'Troco guardado na comanda' })]), /Troco guardado na comanda/);
+});
+
 test('retorno médio usa dias distintos concluídos; compra e fechamento posterior não criam retorno', () => {
   const base = fixtureBase();
   const medir = dados => buildFichaCliente({ ...dados, verFinanceiro: true, verContato: true }).resumo.cicloMedioDias;

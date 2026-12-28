@@ -505,16 +505,19 @@ async function insertCashReceipt(tx, scope, receipt) {
 }
 
 // Leitura pura para o caixa: por empresa, dias [inicio, fim] e, se houver, a unidade em uso.
+// Chave que lancarCarteiraNoFechamento dá ao troco guardado na comanda.
+const RECIBO_DO_TROCO = 'carteira-receb/comanda-troco:';
 async function listCashReceiptsReadOnly(tx, { empresa_id, unidade_id = null }, { inicio, fim }) {
   if (tx.state) {
     return (tx.state.caixa_recebimentos_carteira || [])
       .filter(r => r.empresa_id === empresa_id && (!unidade_id || r.unidade_id === unidade_id) && String(r.data) >= inicio && String(r.data) <= fim)
-      .map(r => ({ ...r, data: String(r.data).slice(0, 10) }))
+      .map(r => ({ ...r, data: String(r.data).slice(0, 10), troco: String(r.idempotency_key).startsWith(RECIBO_DO_TROCO) }))
       .sort((a, b) => a.data.localeCompare(b.data) || Date.parse(a.created_at) - Date.parse(b.created_at) || a.id.localeCompare(b.id));
   }
   const { rows } = await tx.client.query(
     `select id, unidade_id, cliente_id, to_char(data, 'YYYY-MM-DD') as data, operation_type, forma_code,
-            amount_cents::text as amount_cents, debt_settled_cents::text as debt_settled_cents, credit_added_cents::text as credit_added_cents
+            amount_cents::text as amount_cents, debt_settled_cents::text as debt_settled_cents, credit_added_cents::text as credit_added_cents,
+            starts_with(idempotency_key, '${RECIBO_DO_TROCO}') as troco
        from public.caixa_recebimentos_carteira
       where empresa_id = $1 and ($2::uuid is null or unidade_id = $2) and data between $3 and $4
       order by data, created_at, id`,

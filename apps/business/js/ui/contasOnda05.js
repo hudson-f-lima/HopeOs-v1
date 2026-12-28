@@ -87,6 +87,7 @@ const TIPO_LANCAMENTO = { topup: 'Crédito', debit: 'Uso do saldo', off_peak_cas
   manual_credit_deposit: 'Crédito avulso', debt_settled_manual: 'Quitação de fiado',
   estorno_resgate: 'Crédito devolvido', estorno_fiado: 'Fiado cancelado', estorno_fiado_pago: 'Fiado pago virou crédito',
   estorno_cashback: 'Cashback cancelado', estorno_cashback_gasto: 'Cashback usado, descontado' };
+const NA_COMANDA = { debit: 'Usado na comanda', checkout_fiado: 'Ficou fiado na comanda' }; // lançados sem motivo escrito
 const BALDE_LANCAMENTO = { cashback_expiring: 'com validade', free_credit_non_expiring: 'sem validade' };
 
 // Conta do cliente em modo leitura (Ficha do Cliente): 3 saldos, lotes a expirar e extrato. Sem ação.
@@ -154,7 +155,8 @@ export function htmlContaClienteLeitura(summary) {
     const tipo = TIPO_LANCAMENTO[e.tx_type] || e.tx_type || 'Lançamento';
     const balde = BALDE_LANCAMENTO[e.bucket_type] || e.bucket_type || '';
     // D-131: o motivo do lançamento manual aparece embaixo (texto livre: sempre escapado).
-    const motivo = e.reason ? '<small class="fconta-motivo">' + escapeHtml(e.reason) + '</small>' : '';
+    const porQue = e.reason || (e.order_id && NA_COMANDA[e.tx_type]);
+    const motivo = porQue ? '<small class="fconta-motivo">' + escapeHtml(porQue) + '</small>' : '';
     return `<li><span><span class="fconta-data">${escapeHtml(formatBrDate(e.created_at))}</span> · ${escapeHtml(tipo)}${balde ? ` <small>(${escapeHtml(balde)})</small>` : ''}`
       + motivo + `</span><b class="${valor < 0 ? 'fconta-neg' : ''}">${escapeHtml(centsToBRL(valor))}</b></li>`;
   }).join('');
@@ -229,6 +231,9 @@ export function textoPreviaQuitacao(debtCentavos, valorCentavos) {
     + ' — entra no caixa do dia.';
 }
 
+// Crédito que ainda dá para usar no lugar do fiado digitado (D-153). O servidor confere de novo.
+let creditoNoLugarDoFiado = 0;
+export const creditoAntesDoFiado = () => creditoNoLugarDoFiado;
 export const podeLancarCarteira = () => sessionPode('comanda:carteira');
 
 // Crédito usado ou valor recebido mudou: o resumo simulado não vale mais (checkout.js escuta).
@@ -477,6 +482,7 @@ export function atualizarPreviewDelta(orderTotalCentavos = lastOrderTotalCents) 
   const receivedRaw = recebidoEl ? readCents(recebidoEl) : null;
   const resgate = Math.max(0, Number(resgateCents) || 0);
   detailsEl?.classList.toggle('hidden', !podeLancarCarteira());
+  creditoNoLugarDoFiado = 0;
 
   if (!residualEl || !previewEl || !errEl) return;
 
@@ -514,23 +520,26 @@ export function atualizarPreviewDelta(orderTotalCentavos = lastOrderTotalCents) 
     errEl.textContent = '';
     creditLimitViolation = false;
   } else {
-    const fiado = -delta;
+    const sobra = accountSummary ? Math.max(0, valoresCarteira(accountSummary).totalAvail - resgate) : 0;
+    const doCredito = Math.min(-delta, sobra);
+    const fiado = -delta - doCredito;
     const remLimit = accountSummary ? Number(accountSummary.remaining_credit_limit_cents || 0) : 0;
     previewEl.className = 'co5-pill co5-pill-warn';
-    previewEl.textContent = `Faltam ${centsToBRL(fiado)}: vira fiado do cliente`;
+    previewEl.textContent = doCredito ? `Faltam ${centsToBRL(-delta)}: use antes ${centsToBRL(doCredito)} do crédito do cliente` : `Faltam ${centsToBRL(fiado)}: vira fiado do cliente`;
     if (!activeClienteId) {
       creditLimitViolation = true;
       errEl.textContent = 'Selecione um cliente antes de lançar saldo devedor.';
       errEl.classList.remove('hidden');
     } else if (!accountSummary || fiado > remLimit) {
       creditLimitViolation = true;
-      previewEl.textContent = `Faltam ${centsToBRL(fiado)}`;
+      previewEl.textContent = `Faltam ${centsToBRL(-delta)}`;
       errEl.textContent = !accountSummary ? 'Ainda não deu para ver o limite de fiado deste cliente.'
         : !Number(accountSummary.credit_limit_cents) ? 'Este cliente não tem limite de fiado. Informe o valor completo.'
         : remLimit <= 0 ? 'O limite de fiado deste cliente já foi usado. Informe o valor completo.'
         : `Fiado de ${centsToBRL(fiado)} excede o limite disponível (${centsToBRL(remLimit)}).`;
       errEl.classList.remove('hidden');
     } else {
+      creditoNoLugarDoFiado = doCredito;
       creditLimitViolation = false;
       errEl.classList.add('hidden');
       errEl.textContent = '';
@@ -546,6 +555,7 @@ export function carteiraDoFechamento(totalCentavos, trocoFormaCode) {
   if (!activeClienteId) throw new Error('Selecione um cliente para usar carteira ou registrar crédito/fiado.');
   if (resgateCentavos > totalCentavos) throw new Error('O crédito usado passa do valor da comanda.');
   if (creditLimitViolation) throw new Error('Saldo devedor excede o limite de crédito configurado para este cliente.');
+  if (creditoNoLugarDoFiado) throw new Error(`Use antes ${centsToBRL(creditoNoLugarDoFiado)} do crédito do cliente. Só o que faltar pode ficar fiado.`);
   if (trocoAcimaDoTeto(trocoCentavos)) throw new Error(`O troco guardado passa de ${centsToBRL(accountSummary.troco_max_cents)}. Confira o valor recebido.`);
   if (trocoCentavos && !trocoFormaCode) throw new Error('Selecione a forma de pagamento em que o troco entrou.');
   return { resgateCentavos, fiadoCentavos, trocoCentavos, trocoFormaCode: trocoCentavos ? trocoFormaCode : null };
