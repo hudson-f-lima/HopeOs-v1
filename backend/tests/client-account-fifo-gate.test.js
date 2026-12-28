@@ -12,6 +12,7 @@ const { setAuthProvider } = require('../src/auth/provider');
 const { installMemoryBackend } = require('../src/dev/memoryBackend');
 const { MemoryFlowStore } = require('../src/repositories/FlowStore');
 const { configurarFluxoFinanceiro } = require('../src/services/configurarFluxoFinanceiro');
+const { lancarCarteiraNoFechamento } = require('../src/flow/CarteiraNoFechamento');
 const clock = require('../src/config/clock');
 
 const NOW = Date.parse('2026-07-10T15:00:00Z');
@@ -55,6 +56,13 @@ async function req(path, { actor, method = 'GET', body, headers } = {}) {
   });
   return { status: r.status, json: await r.json() };
 }
+
+// D-146: resgate, fiado e troco só existem dentro da transação do fechamento. Aqui a mesma função é exercida
+// sobre comandas prontas; o fechamento por HTTP está no onda07a-pr4b.
+const lancar = (comandoId, totalCentavos, carteira) => flowStore.transaction(tx => lancarCarteiraNoFechamento(app.locals.onda05.clientAccount,
+  { empresa_id: E1, unidade_id: U1 }, { comandoId, clienteId: CLI1, totalCentavos, actorId: users.recepcao, data: '2026-07-10',
+    carteira: { resgateCentavos: 0, fiadoCentavos: 0, trocoCentavos: 0, trocoFormaCode: null, ...carteira } }, { tx }));
+const doCliente = () => flowStore.state.clientes.find(c => c.id === CLI1);
 
 before(async () => {
   clock.definirRelogio(() => new Date(NOW));
@@ -115,6 +123,7 @@ before(async () => {
       { id: ITEM1, empresa_id: E1, comando_id: ORD_PAID, tipo: 'servico', profissional_id: PROF1, valor_liquido_centavos: 10000, comissao_centavos: 5000, taxa_item_centavos: 0, total_custo_centavos: 0 },
       { id: ITEM2, empresa_id: E1, comando_id: ORD_OTHER, tipo: 'servico', profissional_id: PROF2, valor_liquido_centavos: 5000, comissao_centavos: 2500, taxa_item_centavos: 0, total_custo_centavos: 0 }
     ],
+    formas_pagamento: [{ id: randomUUID(), empresa_id: E1, code: 'dinheiro', label: 'Dinheiro', ativo: true }],
     dynamic_pricing_rules: [{
       id: randomUUID(), empresa_id: E1, unidade_id: U1, rule_type: 'off_peak_cashback',
       eligible_scope: 'off_peak_service', cashback_type: 'pct', cashback_value_cents_or_bps: '1000',
@@ -183,61 +192,47 @@ test('simulação e resgate FIFO consome lote com vencimento mais próximo prime
   assert.equal(sim.json.data.allocations[0].amount_cents, '2000');
   assert.equal(sim.json.data.allocations[1].amount_cents, '1000');
 
+  const antes = flowStore.state.client_wallet_ledger.length;
+  await lancar(ORD_PAID, 10000, { resgateCentavos: 3000 });
+  const debitos = flowStore.state.client_wallet_ledger.slice(antes).filter(l => l.tx_type === 'debit');
+  assert.deepEqual(debitos.map(l => [l.bucket_type, String(l.amount_cents), l.created_by_user_id]),
+    [['cashback_expiring', '-2000', users.recepcao], ['cashback_expiring', '-1000', users.recepcao]]);
+
   const closeEco = await req('/api/contas/checkout/ecossistema', {
     actor: 'recepcao',
     method: 'POST',
-    body: {
-      comandoId: ORD_PAID,
-      clienteId: CLI1,
-      resgateCarteiraCentavos: 3000,
-      valorRecebidoCentavos: 7000,
-      cashbackOffPeak: true,
-      idempotencyKey: 'eco-fifo-1'
-    }
+    body: { comandoId: ORD_PAID, clienteId: CLI1, cashbackOffPeak: true, idempotencyKey: 'eco-fifo-1' }
   });
   assert.equal(closeEco.status, 201);
-  assert.equal(closeEco.json.data.resgate.expiring_used_cents, '3000');
-  assert.equal(closeEco.json.data.delta.kind, 'exact');
   assert.equal(closeEco.json.data.cashback.cashback_cents, '1000'); // 10% sobre R$ 100 cheios
   assert.equal(closeEco.json.data.comissoesCredited, 1);
 
-  // Replay idempotente devolve mesmo resultado sem duplicar débito/crédito; chave com valor diferente -> 409
-  const replay = await req('/api/contas/checkout/ecossistema', {
-    actor: 'recepcao',
-    method: 'POST',
-    body: { comandoId: ORD_PAID, clienteId: CLI1, resgateCarteiraCentavos: 3000, valorRecebidoCentavos: 7000, cashbackOffPeak: true, idempotencyKey: 'eco-fifo-1' }
-  });
-  assert.equal(replay.status, 201);
-  assert.equal(replay.json.data.resgate.idempotent, true);
-
-  const conflict = await req('/api/contas/checkout/ecossistema', {
-    actor: 'recepcao',
-    method: 'POST',
-    body: { comandoId: ORD_PAID, clienteId: CLI1, resgateCarteiraCentavos: 2500, valorRecebidoCentavos: 7500, cashbackOffPeak: true, idempotencyKey: 'eco-fifo-1' }
-  });
-  assert.equal(conflict.status, 409);
+  // Repetir não debita de novo; a mesma comanda com outro valor é recusada.
+  const depois = flowStore.state.client_wallet_ledger.length;
+  await lancar(ORD_PAID, 10000, { resgateCentavos: 3000 });
+  assert.equal(flowStore.state.client_wallet_ledger.length, depois);
+  await assert.rejects(lancar(ORD_PAID, 10000, { resgateCentavos: 2500 }), e => e.statusCode === 409 || e.status === 409);
 });
 
-test('delta > 0 gera crédito livre não expirável e delta < 0 dentro do limite grava debt_ledger preservando 100% comissão', async () => {
-  const over = await req('/api/contas/checkout/ecossistema', {
-    actor: 'recepcao',
-    method: 'POST',
-    body: { comandoId: ORD_OVER, clienteId: CLI1, resgateCarteiraCentavos: 0, valorRecebidoCentavos: 6500, cashbackOffPeak: false, idempotencyKey: 'eco-over' }
-  });
-  assert.equal(over.status, 201);
-  assert.equal(over.json.data.delta.kind, 'free_credit');
-  assert.equal(over.json.data.delta.balance_delta_cents, '1500');
+test('troco gera crédito livre não expirável e fiado dentro do limite grava debt_ledger preservando 100% comissão', async () => {
+  const credito = BigInt(doCliente().wallet_balance_cents);
+  await lancar(ORD_OVER, 5000, { trocoCentavos: 1500, trocoFormaCode: 'dinheiro' });
+  assert.equal(BigInt(doCliente().wallet_balance_cents) - credito, 1500n);
+  const troco = flowStore.state.client_wallet_ledger.at(-1);
+  assert.deepEqual([troco.bucket_type, String(troco.amount_cents), troco.expires_at ?? null], ['free_credit_non_expiring', '1500', null]);
 
-  const fiado = await req('/api/contas/checkout/ecossistema', {
-    actor: 'recepcao',
-    method: 'POST',
-    body: { comandoId: ORD_FIADO, clienteId: CLI1, resgateCarteiraCentavos: 0, valorRecebidoCentavos: 3000, cashbackOffPeak: false, idempotencyKey: 'eco-fiado' }
-  });
-  assert.equal(fiado.status, 201);
-  assert.equal(fiado.json.data.delta.kind, 'fiado_debt');
-  assert.equal(fiado.json.data.delta.balance_delta_cents, '-4000');
-  assert.equal(fiado.json.data.delta.assumed_by_unidade_id, U1);
-  assert.equal(fiado.json.data.delta.professional_commission_preserved_pct, 100);
+  const comissoes = JSON.stringify(flowStore.state.professional_wallet_ledger || []);
+  // Enquanto há crédito, o fiado é recusado (D-153); usado o crédito inteiro, o resto fica fiado.
+  await assert.rejects(lancar(ORD_FIADO, 7000, { fiadoCentavos: 4000 }), e => e.code === 'CREDITO_DISPONIVEL');
+  const escopo = { empresa_id: E1, unidade_id: U1 };
+  const { clientAccount } = app.locals.onda05;
+  const { total_available_cents } = await clientAccount.getAccountSummary(escopo, CLI1);
+  await clientAccount.redeemFifo(escopo, { cliente_id: CLI1, amount_cents: Number(total_available_cents) - 1000, idempotency_key: 'usa-antes' });
+  await lancar(ORD_FIADO, 7000, { resgateCentavos: 1000, fiadoCentavos: 4000 });
+  const fiado = flowStore.state.client_wallet_ledger.at(-1);
+  assert.deepEqual([fiado.tx_type, fiado.bucket_type, String(fiado.amount_cents), fiado.unidade_id], ['checkout_fiado', 'debt_ledger', '-4000', U1]);
+  assert.equal(String(doCliente().debt_balance_cents), '4000');
+  assert.equal(JSON.stringify(flowStore.state.professional_wallet_ledger || []), comissoes);
 });
 
 test('controles negativos: fiado acima do limite bloqueia transação, campo unidade_id é proibido e escopo own bloqueia colega', async () => {
@@ -245,13 +240,7 @@ test('controles negativos: fiado acima do limite bloqueia transação, campo uni
   const beforeDebt = flowStore.state.clientes.find(c => c.id === CLI1).debt_balance_cents;
 
   // Fiado restante de limite = 1000 (já deve 4000 de limite 5000). Pedir fiado de 20000 excede.
-  const limitErr = await req('/api/contas/checkout/ecossistema', {
-    actor: 'recepcao',
-    method: 'POST',
-    body: { comandoId: ORD_LIMIT, clienteId: CLI1, resgateCarteiraCentavos: 0, valorRecebidoCentavos: 0, cashbackOffPeak: false, idempotencyKey: 'eco-limit-fail' }
-  });
-  assert.equal(limitErr.status, 422);
-  assert.equal(limitErr.json.error.code, 'CREDIT_LIMIT_EXCEEDED');
+  await assert.rejects(lancar(ORD_LIMIT, 20000, { fiadoCentavos: 20000 }), e => e.code === 'CREDIT_LIMIT_EXCEEDED');
   assert.equal(flowStore.state.client_wallet_ledger.length, beforeLedgerLen);
   assert.equal(flowStore.state.clientes.find(c => c.id === CLI1).debt_balance_cents, beforeDebt);
 
@@ -274,12 +263,14 @@ test('controles negativos: fiado acima do limite bloqueia transação, campo uni
 
 test('regressão RT-O5-01/02: bloqueia segundo ajuste na mesma comanda com chave nova e comanda de outra unidade', async () => {
   const walletBefore = flowStore.state.clientes.find(c => c.id === CLI1).wallet_balance_cents;
+  await assert.rejects(lancar(ORD_FIADO, 7000, { fiadoCentavos: 1000 }), e => e.code === 'IDEMPOTENCY_CONFLICT' || e.status === 409 || e.statusCode === 409);
   const dup = await req('/api/contas/checkout/ecossistema', {
     actor: 'recepcao',
     method: 'POST',
     body: { comandoId: ORD_OVER, clienteId: CLI1, resgateCarteiraCentavos: 0, valorRecebidoCentavos: 6500, cashbackOffPeak: false, idempotencyKey: 'eco-over-other-key' }
   });
   assert.equal(dup.status, 409);
+  assert.equal(dup.json.error.code, 'CARTEIRA_NO_FECHAMENTO');
   assert.equal(flowStore.state.clientes.find(c => c.id === CLI1).wallet_balance_cents, walletBefore);
 
   const ordUnitOther = randomUUID();

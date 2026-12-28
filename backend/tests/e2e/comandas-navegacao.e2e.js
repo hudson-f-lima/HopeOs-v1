@@ -2,10 +2,15 @@
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { chromium } = require('playwright');
+const { escolherForma, esperarConferido, itemN, removerItem } = require('./montar-comanda');
 const API = process.env.E2E_API || 'http://127.0.0.1:3399';
 const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
 const BASE = `${WEB}/index.html?apiBase=${API}/api`;
 const HOJE = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+const SEIS_ANTES = new Date(Date.now() - 6 * 864e5).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+// A lista de Comandas lê hoje e os 6 dias antes num pedido só. A Agenda usa a mesma rota com marcadores=1.
+const LISTA = `GET /api/agenda/semana?de=${SEIS_ANTES}&ate=${HOJE}`;
+const daLista = chamadas => chamadas.filter(x => /^GET \/api\/(agenda\/semana|comandas)\?/.test(x) && !/marcadores=1/.test(x));
 const db = async tabela => {
   const r = await fetch(`${API}/__db/${tabela}`);
   assert.equal(r.status, 200);
@@ -57,25 +62,27 @@ async function abrirDaFila(p, id) {
 }
 
 async function escolherPix(p) {
-  await p.fill('#coForma', 'Pix');
-  await p.locator('#coForma ~ div [data-value]').filter({ hasText: 'Pix' }).click();
+  await escolherForma(p, 'pix');
 }
 
 async function conferirSelecaoPorTeclado(p) {
   await p.click('#btnNovaComanda');
-  const cliente = p.locator('#coCliente');
+  await p.click('#coTileCliente');
+  const cliente = p.locator('#coBuscaCliente');
   await cliente.waitFor();
   await cliente.fill('Cliente Teste');
-  await p.waitForFunction(() => document.getElementById('coCliente').getAttribute('aria-expanded') === 'true');
+  await p.waitForFunction(() => document.getElementById('coBuscaCliente').getAttribute('aria-expanded') === 'true');
   await cliente.press('ArrowDown');
-  await p.waitForFunction(() => Boolean(document.getElementById('coCliente').getAttribute('aria-activedescendant')));
+  await p.waitForFunction(() => Boolean(document.getElementById('coBuscaCliente').getAttribute('aria-activedescendant')));
   await cliente.press('Escape');
-  assert.equal(await cliente.getAttribute('aria-expanded'), 'false');
+  assert.equal(await p.locator('#dlgCliente').getAttribute('open'), null, 'Esc fecha a janela sem escolher');
+  assert.equal(await p.textContent('#coTileClienteNome'), 'Escolher');
+  await p.click('#coTileCliente');
   await cliente.fill('Cliente');
   await cliente.press('ArrowDown');
   await cliente.press('Enter');
-  assert.equal(await cliente.inputValue(), 'Cliente Teste');
-  assert.equal(await cliente.getAttribute('aria-expanded'), 'false');
+  assert.equal(await p.textContent('#coTileClienteNome'), 'Cliente Teste');
+  assert.equal(await p.locator('#dlgCliente').getAttribute('open'), null);
   await p.click('#btnVoltarCheckoutComandas');
 }
 
@@ -105,7 +112,7 @@ async function conferirSelecaoPorTeclado(p) {
     const profissional = await entrar(browser, 'profissional', erros);
     await linha(profissional, agAna.id).waitFor();
     assert.equal(await linha(profissional, agBruno.id).isVisible(), false);
-    assert.equal(await profissional.isVisible('#btnComandasHistorico'), false);
+    assert.doesNotMatch(await profissional.locator('#comandasHome').innerText(), /R\$|Recebid/, 'sem histórico, sem valores');
     await conferirSelecaoPorTeclado(profissional);
 
     const admin = await entrar(browser, 'admin', erros);
@@ -125,51 +132,52 @@ async function conferirSelecaoPorTeclado(p) {
     leituras.length = 0;
     await equipe.click('[data-sheet-action="checkout"]');
     await equipe.locator('#comandasCheckout').waitFor();
-    assert.match(await equipe.inputValue('#coServico'), /^Barba/);
-    const consultasOcultas = leituras.filter(x => /^GET \/api\/(agenda|comandas)\?/.test(x)).length;
+    assert.match(await equipe.locator('#coItensLista').innerText(), /Barba/);
+    const consultasOcultas = daLista(leituras).length;
     await equipe.click('#btnVoltarCheckoutComandas');
-    await linha(equipe, agAna.id).waitFor();
-    const focoRestaurado = await linha(equipe, agAna.id).evaluate(el => el === document.activeElement);
+    await equipe.locator('#tab-agenda:not(.hidden)').waitFor();
+    const focoRestaurado = await equipe.locator(`.ag-card[data-ag-id="${agAna.id}"]`).evaluate(el => el === document.activeElement);
     const medido = { checkoutDeColega, consultasOcultas, focoRestaurado };
-    console.log('Agenda → checkout próprio → lista:', medido);
+    console.log('Agenda → checkout próprio → Agenda:', medido);
     assert.deepEqual(medido, { checkoutDeColega: false, consultasOcultas: 0, focoRestaurado: true });
 
     const chamadas = [];
     const p = await entrar(browser, 'recepcao', erros, chamadas);
-    const chamadasDaFila = () => chamadas.filter(x => /^GET \/api\/(agenda|comandas)\?/.test(x));
+    const chamadasDaFila = () => daLista(chamadas);
     await linha(p, agAna.id).waitFor();
     await linha(p, agBruno.id).waitFor();
     await linha(p, agOutro.id).waitFor();
-    assert.equal(await p.isVisible('#btnComandasHistorico'), false);
-    assert.deepEqual(chamadasDaFila(), [`GET /api/agenda?data=${HOJE}`]);
+    assert.doesNotMatch(await p.locator('#comandasHome').innerText(), /R\$|Recebid/, 'sem histórico, sem valores');
+    assert.deepEqual(chamadasDaFila(), [LISTA]);
     assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 
-    // Mesmo cliente (Cliente Teste) com 2 horários no dia: pré-seleciona ambos com desmarcação em 1 toque.
+    // Mesmo cliente (Cliente Teste) com 2 horários no dia: os dois entram nos itens e não se repetem embaixo.
     await abrirDaFila(p, agAna.id);
     await p.locator('#comandasCheckout').waitFor();
-    assert.equal(await p.isVisible('#coGrupoAgendamentos'), true);
-    assert.equal(await p.locator(`#coGrupoAgendamentos input[data-co-ag="${agAna.id}"]`).isChecked(), true);
-    assert.equal(await p.locator(`#coGrupoAgendamentos input[data-co-ag="${agBruno.id}"]`).isChecked(), true);
+    assert.equal(await p.isVisible('#coHorariosFora'), false);
     assert.match(await p.locator('#coItensLista').innerText(), /Barba/);
     assert.match(await p.locator('#coItensLista').innerText(), /Corte/);
     assert.equal(await p.getAttribute('#coItensSubtotal', 'data-subtotal'), '10000');
-    assert.deepEqual(chamadasDaFila(), [`GET /api/agenda?data=${HOJE}`], 'abrir o detalhe e o editor não repete a leitura');
+    assert.deepEqual(chamadasDaFila(), [LISTA], 'abrir o detalhe e o editor não repete a leitura');
 
-    // Desmarcar 1 horário remove só ele; remarcar volta ao grupo completo.
-    await p.uncheck(`#coGrupoAgendamentos input[data-co-ag="${agBruno.id}"]`);
+    // Remover um item deixa só o horário dele de fora; incluir volta ao grupo completo.
+    await removerItem(p, /Corte/.test(await itemN(p, 0).innerText()) ? 0 : 1);
+    assert.equal(await p.locator('#coHorariosFora [data-incluir-horario]').count(), 1);
     assert.equal(await p.getAttribute('#coItensSubtotal', 'data-subtotal'), '4000');
-    await p.check(`#coGrupoAgendamentos input[data-co-ag="${agBruno.id}"]`);
+    await p.click(`#coHorariosFora [data-incluir-horario="${agBruno.id}"]`);
+    assert.equal(await p.isVisible('#coHorariosFora'), false);
     assert.equal(await p.getAttribute('#coItensSubtotal', 'data-subtotal'), '10000');
 
     await escolherPix(p);
-    await p.click('#btnSimular');
-    await p.locator('#cardPreview').waitFor();
-    assert.match(await p.locator('#pvRecebido').innerText(), /100,00/);
-    assert.match(await p.locator('#pvCliente').innerText(), /Cliente Teste/);
-    assert.match(await p.locator('#pvFormas').innerText(), /Pix/);
-    await p.click('#tipPlusBtn');
-    assert.equal(await p.isVisible('#cardPreview'), false, 'alterar o valor exige uma nova simulação');
-    assert.equal(await p.isDisabled('#btnFechar'), true);
+    await esperarConferido(p);
+    assert.match(await p.locator('#pvRecebido').textContent(), /100,00/);
+    assert.match(await p.locator('#pvCliente').textContent(), /Cliente Teste/);
+    assert.match(await p.locator('#pvFormas').textContent(), /Pix/);
+    await p.click('#coTileGorjeta');
+    await p.click('[data-gorjeta="500"]');
+    assert.equal(await p.isDisabled('#btnFechar'), true, 'alterar o valor exige conferir de novo');
+    await esperarConferido(p);
+    assert.match(await p.textContent('#btnFechar'), /105,00/, 'o botão repete o valor conferido');
     assert.equal((await db('comandos')).length, 0);
 
     await p.click('#btnVoltarCheckoutComandas');
@@ -197,19 +205,18 @@ async function conferirSelecaoPorTeclado(p) {
     p.once('dialog', dialog => dialog.accept());
     await p.click('#btnComandaDoAtendimento');
     await p.locator('#comandasCheckout').waitFor();
-    assert.equal(await p.isVisible('#coGrupoAgendamentos'), false, 'cliente com 1 horário não exibe caixa de agrupamento');
-    assert.match(await p.inputValue('#coServico'), /^Corte/);
+    assert.equal(await p.isVisible('#coHorariosFora'), false, 'o único horário já está no item');
+    assert.match(await p.locator('#coItensLista').innerText(), /Corte/);
     assert.equal(await p.inputValue('#coForma'), '', 'a forma do rascunho anterior foi limpa');
-    assert.equal(await p.isVisible('#cardPreview'), false);
-    assert.match(await p.locator('#tipValue').innerText(), /0,00/);
+    assert.equal(await p.isDisabled('#btnFechar'), true);
+    assert.match(await p.locator('#tipValue').textContent(), /0,00/);
 
     await escolherPix(p);
-    await p.click('#btnSimular');
-    await p.locator('#cardPreview').waitFor();
-    assert.match(await p.locator('#pvRecebido').innerText(), /60,00/);
+    await esperarConferido(p);
+    assert.match(await p.locator('#pvRecebido').textContent(), /60,00/);
     await p.click('#btnFechar');
     await p.locator('#cardResultado').waitFor();
-    const id = (await p.locator('#resComandaId').innerText()).trim();
+    const id = (await p.locator('#resComandaId').textContent()).trim();
     assert.ok(id);
     const [comandas, pagamentos, agendaDepois] = await Promise.all([db('comandos'), db('comando_pagamentos'), db('agendamentos')]);
     assert.deepEqual(comandas.map(c => [c.id, c.total_recebido_centavos]), [[id, 6000]]);
@@ -228,12 +235,11 @@ async function conferirSelecaoPorTeclado(p) {
     await abrirDaFila(p, agAna.id);
     await p.locator('#comandasCheckout').waitFor();
     await escolherPix(p);
-    await p.click('#btnSimular');
-    await p.locator('#cardPreview').waitFor();
-    assert.match(await p.locator('#pvRecebido').innerText(), /100,00/);
+    await esperarConferido(p);
+    assert.match(await p.locator('#pvRecebido').textContent(), /100,00/);
     await p.click('#btnFechar');
     await p.locator('#cardResultado').waitFor();
-    const idGrupo = (await p.locator('#resComandaId').innerText()).trim();
+    const idGrupo = (await p.locator('#resComandaId').textContent()).trim();
     assert.ok(idGrupo && idGrupo !== id);
     const [comandas2, agendaGrupo] = await Promise.all([db('comandos'), db('agendamentos')]);
     assert.deepEqual(comandas2.map(c => [c.id, c.total_recebido_centavos]), [[id, 6000], [idGrupo, 10000]]);
@@ -244,11 +250,12 @@ async function conferirSelecaoPorTeclado(p) {
     assert.equal(await linha(p, agAna.id).isVisible(), false);
     assert.equal(await linha(p, agBruno.id).isVisible(), false);
 
-    await admin.click('#btnComandasHistorico');
-    // D-082: no histórico o período vem dos atalhos (o campo de data fica para a fila da agenda).
-    await admin.click('#comandasPeriodo [data-atalho="yesterday"]');
-    await admin.waitForFunction(() => /Nenhuma comanda fechada/.test(document.getElementById('comandasStatus').textContent));
-    await admin.click('#comandasPeriodo [data-atalho="today"]');
+    // D-149: a mesma lista mostra o recebido; ontem fica à esquerda na faixa.
+    const ontem = new Date(Date.now() - 864e5).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+    await admin.click('#navCheckout'); // tocar na aba lê de novo
+    await admin.click(`[data-comandas-dia="${ontem}"]`);
+    await admin.waitForFunction(() => /Nenhuma comanda fechada/.test(document.getElementById('comandasRegistros').textContent));
+    await admin.click(`[data-comandas-dia="${HOJE}"]`);
     await admin.locator(`[data-comandas-historico="${idGrupo}"]`).click();
     const detalhe = admin.locator('#comandasDetalhe');
     await detalhe.waitFor();

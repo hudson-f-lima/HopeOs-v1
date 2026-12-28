@@ -1,5 +1,8 @@
 const { createAppError } = require('../errors');
 const { roundCents } = require('../engines/money');
+const { codigoReservado } = require('../engines/formasInternas');
+const { normalizarCarteira } = require('../flow/CarteiraNoFechamento');
+const { normalizarAjuste } = require('../engines/AjustePrecoEngine');
 
 const FORBIDDEN_ITEM_FIELDS = [
   'valor', 'valorCentavos', 'valor_centavos', 'valorBrutoCentavos', 'valor_bruto_centavos',
@@ -42,7 +45,13 @@ function validateCheckoutPayload(body) {
   // Comanda com serviço coberto por plano pode fechar sem pagamento (total R$ 0). O total é
   // calculado no servidor; se sobrar valor a pagar, o PaymentEngine recusa (PAYMENT_REQUIRED).
   const usaPlano = body.itens.some(i => i && i.assinaturaId);
-  if (!Array.isArray(body.payments) || (body.payments.length === 0 && !usaPlano)) throw createAppError('PAYMENT_REQUIRED', 'Informe payments[].', 422);
+  // Só cortesia também fecha sem pagamento (D-150); se outro item tiver preço, vale a mesma recusa.
+  const temCortesia = body.itens.some(i => i?.ajustePreco?.tipo === 'cortesia');
+  // Carteira (D-146): crédito usado e fiado também pagam a comanda, sem dinheiro em payments[].
+  const carteira = normalizarCarteira(body.carteira);
+  if (carteira && !(body.clienteId || body.cliente_id)) throw createAppError('CLIENT_REQUIRED', 'Escolha o cliente para usar crédito, deixar fiado ou guardar troco.', 422, { field: 'clienteId' });
+  const pagaPelaCarteira = Boolean(carteira && (carteira.resgateCentavos || carteira.fiadoCentavos));
+  if (!Array.isArray(body.payments) || (body.payments.length === 0 && !usaPlano && !temCortesia && !pagaPelaCarteira)) throw createAppError('PAYMENT_REQUIRED', 'Informe payments[].', 422);
 
   assertNoForbiddenFinancialInputs(body);
 
@@ -63,10 +72,12 @@ function validateCheckoutPayload(body) {
       const quantidade = Number(item.quantidade || 0);
       if (!Number.isInteger(quantidade) || quantidade <= 0) throw createAppError('PRODUCT_QUANTITY_REQUIRED', `Item ${i + 1}: quantidade obrigatória.`, 422, { itemIndex: i, quantidade });
     }
+    normalizarAjuste(item, i);
   }
 
   for (const [i, payment] of body.payments.entries()) {
     if (!payment.formaCode && !payment.formaId && !payment.code && !payment.id) throw createAppError('PAYMENT_METHOD_REQUIRED', `Pagamento ${i + 1}: formaCode obrigatório.`, 422, { paymentIndex: i });
+    if ([payment.formaCode, payment.formaId, payment.code, payment.id].some(codigoReservado)) throw createAppError('PAYMENT_METHOD_RESERVED', `Pagamento ${i + 1}: esta forma é lançada só pelo sistema.`, 422, { paymentIndex: i });
     const valor = roundCents(payment.valorCentavos ?? payment.valor_centavos ?? payment.valor ?? 0);
     if (valor <= 0) throw createAppError('PAYMENT_VALUE_REQUIRED', `Pagamento ${i + 1}: valor deve ser maior que zero.`, 422, { paymentIndex: i });
   }
@@ -74,4 +85,12 @@ function validateCheckoutPayload(body) {
   return body;
 }
 
-module.exports = { validateCheckoutPayload, assertNoForbiddenFinancialInputs };
+// Sem a chave, o mesmo pedido enviado duas vezes viraria duas comandas. A prévia não grava e não precisa dela.
+function exigirChaveDoFechamento(payload) {
+  const chave = payload.idempotencyKey || payload.idempotency_key;
+  if (typeof chave !== 'string' || !chave.trim() || chave.length > 200) {
+    throw createAppError('IDEMPOTENCY_KEY_REQUIRED', 'idempotencyKey é obrigatória (1 a 200 caracteres).', 422, { field: 'idempotencyKey' });
+  }
+}
+
+module.exports = { validateCheckoutPayload, exigirChaveDoFechamento, assertNoForbiddenFinancialInputs };

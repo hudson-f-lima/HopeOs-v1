@@ -214,7 +214,7 @@ async function entrar(browser, email, { semConta = false } = {}) {
     assert.equal(conta.lotes, 1, 'um lote com validade');
     assert.equal(conta.extrato, 2, 'dois lançamentos no extrato');
     assert.equal(conta.acoes, 0, 'fora as ações da carteira, sem campo nem botão');
-    assert.deepEqual(conta.botoesCarteira, ['credito', 'quitacao', 'ajuste'], 'admin: crédito avulso, quitar fiado (há fiado) e ajuste');
+    assert.deepEqual(conta.botoesCarteira, ['limite', 'credito', 'quitacao', 'ajuste'], 'admin: limite de fiado (D-151), crédito avulso, quitar fiado (há fiado) e ajuste');
     assert.match(conta.tabular, /tabular-nums/);
     assert.ok(conta.alturaLinha >= 44, `linhas do extrato >= 44px (${conta.alturaLinha})`);
     await admin.click('#fichaClienteTabs [data-ficha-cl-tab="resumo"]');

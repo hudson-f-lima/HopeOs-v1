@@ -84,6 +84,13 @@ async function entrar(b, email) {
   await minha.locator('button').focus();await prof.keyboard.press('Enter');await prof.waitForSelector('#mgDrawer[open] #o5ProfDisponivel');
   confere('profissional: extrato só leitura',!(await prof.isVisible('#mgVale'))&&!(await prof.isVisible('#mgLote'))&&await prof.locator('#o5ValeForm').count()===0);
   confere('profissional: saldo do drawer é ledger',(await prof.innerText('#o5ProfDisponivel')).replace(/\s/g,'')===brl(saldo(ana.id)));
+  const extratoAna=prof.locator('#mgDrawer .mg-extrato');
+  confere('profissional: extrato abre no resumo',await extratoAna.locator('details[open]').count()===0&&/Gorjetas/.test(await extratoAna.innerText())&&!/Salão-Parceiro/.test(await extratoAna.innerText()));
+  await extratoAna.locator('details[data-grupo="gorjetas"] summary').click();
+  const gorjetasAna=(await extratoAna.locator('details[data-grupo="gorjetas"]').innerText()).replace(/\s+/g,' ');
+  confere('profissional: um toque mostra dia e comanda',/Gorjeta \d\d\/\d\d · comanda das \d\d:\d\d R\$ 10,00/.test(gorjetasAna),gorjetasAna);
+  await prof.locator('#mgDrawer .mg-extrato').scrollIntoViewIfNeeded();
+  await prof.screenshot({path:'/tmp/hopeos-extrato-profissional-mobile.png'});
   await prof.keyboard.press('Escape');
   confere('profissional: foco volta à linha',await minha.locator('button').evaluate(n=>n===document.activeElement));
   confere('profissional: sem overflow móvel',await prof.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
@@ -145,21 +152,44 @@ async function entrar(b, email) {
   assert.equal(extrato.reduce((n,l) => n + l.valorCentavos, 0), 0);
   const [apos] = await Promise.all([admin.waitForEvent('download', { timeout: 10000 }), admin.click('#btnExportarContador')]);
   const linhasApos = fs.readFileSync(await apos.path(), 'utf8').trim().split('\r\n').slice(1).map(l => l.split(';')).filter(l => l[2] === id);
-  // toCsv neutraliza TODO texto iniciado por '-' com apóstrofo; preserve o
-  // escape no arquivo (proteção contra fórmulas), não trate como crédito.
-  assert.deepEqual(linhasApos.map(l => [l[1],l[7]]).sort(), [['estorno', "'-60,00"],['venda','60,00']]);
+  // Valores monetários validados em centavos (csvMoeda) saem como número pt-BR sem apóstrofo;
+  // texto livre iniciado por =/+/-/@/\t/\r segue neutralizado contra formula injection.
+  assert.deepEqual(linhasApos.map(l => [l[1], l[7]]).sort(), [['estorno', '-60,00'], ['venda', '60,00']]);
   const relatorio = await preparar(`/relatorios/servicos-prestados?mes=${hojeSP.slice(0,7)}`);
   assert.ok(relatorio.ok, JSON.stringify(relatorio.error));
   const valoresApi = relatorio.data.linhas.filter(l => l.comandaId === id).map(l => [l.lancamento, l.valorCentavos]).sort();
   assert.deepEqual(valoresApi, [['estorno', -6000], ['venda', 6000]]);
   const valoresCsv = linhasApos.map(l => {
-    const decimal = /^('|)(-?)([0-9]+),([0-9]{2})$/.exec(l[7]);
-    assert.ok(decimal, 'decimal da fixture CSV');
-    return [l[1], (decimal[2] === '-' ? -1 : 1) * (Number(decimal[3]) * 100 + Number(decimal[4]))];
+    const decimal = /^(-?)([0-9]+),([0-9]{2})$/.exec(l[7]);
+    assert.ok(decimal, 'decimal numérico pt-BR sem apóstrofo na fixture CSV');
+    return [l[1], (decimal[1] === '-' ? -1 : 1) * (Number(decimal[2]) * 100 + Number(decimal[3]))];
   }).sort();
   assert.deepEqual(valoresCsv, valoresApi);
   assert.equal(valoresCsv.reduce((n,l) => n + l[1], 0), 0);
   console.log('P1.6 memória: estorno, extrato, caixa e CSV da mesma comanda reconciliados');
+  // Estorno com comissão: a linha negativa diz serviço, comanda e motivo.
+  const comissao = await fetch(`${API}/api/servicos/${corte.id}`, { method: 'PATCH', headers: { authorization: await autorizacaoAdmin(API), 'content-type': 'application/json' }, body: JSON.stringify({ comissaoPct: 40 }) });
+  assert.equal(comissao.status, 200);
+  const c3 = await preparar('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-gn-3', itens: [{ tipo: 'servico', servicoId: corte.id, profissionalId: outro.id }], payments: [{ formaCode: 'pix', valorCentavos: 6000 }] });
+  assert.ok(c3.ok, JSON.stringify(c3.error));
+  const estorno3 = await preparar(`/comandas/${c3.data.saved.comandoId}/estorno`, { tipo: 'total', idempotencyKey: 'e2e-gn-3-est', motivoCodigo: 'erro_lancamento', motivo: 'Estorno da jornada sintética' });
+  assert.ok(estorno3.ok, JSON.stringify(estorno3.error));
+  const contaOutro = await preparar(`/contas/colaborador/${outro.id}?inicio=${hojeSP.slice(0,7)}-01&fim=${hojeSP}`);
+  assert.ok(contaOutro.ok, JSON.stringify(contaOutro.error));
+  await admin.reload(); await admin.waitForSelector('#appRoot:not(.hidden)');
+  await admin.click('#navGestao'); await admin.click('#navMetas');
+  await admin.locator(`#metasEquipe [data-equipe-prof="${outro.id}"]`).click();
+  const extratoTela = admin.locator('#mgDrawer .mg-extrato');
+  confere('extrato: toque com 44px ou mais', await extratoTela.locator('summary').evaluateAll(ns => ns.every(n => n.getBoundingClientRect().height >= 44)));
+  await extratoTela.scrollIntoViewIfNeeded();
+  await admin.screenshot({ path: '/tmp/hopeos-extrato-resumo-mobile.png' });
+  await extratoTela.locator('details[data-grupo="estornos"] summary').click();
+  const linhaEstorno = (await extratoTela.locator('li').filter({ hasText: 'Corte estornado' }).innerText()).replace(/\s+/g, ' ');
+  confere('extrato: estorno com serviço, comanda e motivo', /^Corte estornado \d\d\/\d\d · comanda das \d\d:\d\d · Erro de lançamento -R\$ 24,00$/.test(linhaEstorno), linhaEstorno);
+  confere('extrato: saldo do fim do período é o saldo disponível', contaOutro.data.saldo_final_cents === contaOutro.data.account.available_balance_cents);
+  confere('extrato: sem overflow móvel', await admin.locator('#mgDrawer').evaluate(n => n.scrollWidth <= n.clientWidth + 1));
+  await extratoTela.scrollIntoViewIfNeeded();
+  await admin.screenshot({ path: '/tmp/hopeos-extrato-estorno-mobile.png' });
   console.log('ADMIN erros:', JSON.stringify(admin.erros));
 
   await b.close();

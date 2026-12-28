@@ -2,8 +2,10 @@
 // Tudo é lançamento imutável com autor humano (userOnly no RBAC): corrigir é estornar
 // (comissão) ou fechar o dia de novo (caixa). Tenant e autor vêm só do req.auth.
 const express = require('express');
+const { rateLimit } = require('express-rate-limit');
 const { createAppError } = require('../errors');
 const { authorize, assertOwn, assertNaoProprioDinheiro, pode } = require('../auth/rbac');
+const { TROCO_MAX_CENTAVOS } = require('../flow/CarteiraNoFechamento');
 const { env, pagamentosEquipeLiberados } = require('../config/env');
 const clock = require('../config/clock');
 const { agoraNoFuso } = require('../engines/SlotEngine');
@@ -131,13 +133,13 @@ router.post('/comissoes/pagamentos/:id/estorno', authorize('comissoes:pagar'), a
 // Recebimentos de carteira (D-131) do caixa, pelo FlowStore em leitura pura. Unidade em uso, se houver
 // (decisão 4 da D-131); sem unidade em uso, as da empresa, como o resto do caixa. Sem fluxo financeiro
 // configurado não há como gravar recebimento, então a lista é vazia.
-async function recebimentosCarteiraDoPeriodo(req, inicio, fim) {
+async function recebimentosCarteiraDoPeriodo(req, inicio, fim, { daEmpresa = false } = {}) {
   const svc = req.app && req.app.locals && req.app.locals.onda05;
   if (!svc || !svc.store) return [];
   const empresaId = req.auth && req.auth.empresa_id;
   const permitidas = Array.isArray(req.auth && req.auth.unit_ids) ? req.auth.unit_ids : [];
   const unidadeEmUso = (req.auth && req.auth.unit_id) || (permitidas.length === 1 ? permitidas[0] : null);
-  const filtro = { empresa_id: empresaId, unidade_id: unidadeEmUso && permitidas.includes(unidadeEmUso) ? unidadeEmUso : null };
+  const filtro = { empresa_id: empresaId, unidade_id: !daEmpresa && unidadeEmUso && permitidas.includes(unidadeEmUso) ? unidadeEmUso : null };
   const run = tx => onda05Repo.listCashReceiptsReadOnly(tx, filtro, { inicio, fim });
   return typeof svc.store.readOnly === 'function' ? svc.store.readOnly(run) : svc.store.transaction(run);
 }
@@ -269,8 +271,8 @@ router.get('/contas/cliente/:clienteId', authorize('comanda:fechar'), async (req
     queryPermitida(req, []);
     const scope = resolverEscopoUnidade(req);
     const clienteId = validateUUID(req.params.clienteId, 'clienteId');
-    const data = await getOnda05(req).clientAccount.getAccountSummary(scope, clienteId);
-    res.set('Cache-Control', 'no-store').json({ ok: true, data });
+    const data = await getOnda05(req).clientAccount.getAccountSummary(scope, clienteId, { comVersaoDoLimite: true });
+    res.set('Cache-Control', 'no-store').json({ ok: true, data: { ...data, troco_max_cents: String(TROCO_MAX_CENTAVOS) } });
   } catch (err) { next(err); }
 });
 
@@ -304,9 +306,33 @@ router.post('/contas/cliente/:clienteId/ajustes', authorize('comissoes:pagar'), 
       expires_at: b.validade === undefined ? null : b.validade, reference_ledger_id: loteId,
       reason: b.motivo, idempotency_key: chave(b.idempotencyKey), actor_id: req.auth.actor_id
     });
-    const conta = await svc.getAccountSummary(scope, clienteId);
+    const conta = await svc.getAccountSummary(scope, clienteId, { comVersaoDoLimite: true });
     res.set('Cache-Control', 'no-store').status(out.idempotent ? 200 : 201)
       .json({ ok: true, data: { idempotente: out.idempotent, valorCentavos: out.amount_cents, lancamentos: out.entries.length, conta } });
+  } catch (err) { next(err); }
+});
+
+// Limite de fiado do cliente (D-151): só a gestão (comissoes:pagar). Não mexe em dívida nem no caixa.
+// Contagem por pessoa e por processo, antes da autorização: segura laço de tela ou de script.
+const rateLimitLimiteFiado = rateLimit({
+  windowMs: 60000, limit: 30, standardHeaders: 'draft-8', legacyHeaders: false,
+  keyGenerator: req => `${req.auth?.empresa_id || '-'}|${req.auth?.actor_id || '-'}`,
+  handler: (req, res, next) => next(createAppError('API_RATE_LIMITED', 'Muitas mudanças de limite em sequência. Espere um minuto e tente de novo.', 429))
+});
+router.post('/contas/cliente/:clienteId/limite-fiado', rateLimitLimiteFiado, authorize('comissoes:pagar'), async (req, res, next) => {
+  try {
+    semAlcanceProprio(req);
+    const scope = resolverEscopoUnidade(req);
+    const clienteId = validateUUID(req.params.clienteId, 'clienteId');
+    const b = corpo(req, ['limiteCentavos', 'versaoLimite']);
+    if (!Number.isSafeInteger(b.versaoLimite) || b.versaoLimite < 0) throw invalido('versaoLimite', 'versaoLimite deve ser inteiro a partir de 0.');
+    const svc = getOnda05(req).clientAccount;
+    const out = await svc.setCreditLimit(scope, {
+      cliente_id: clienteId, limit_cents: centavos(b.limiteCentavos, 'limiteCentavos', { min: 0 }),
+      versao: b.versaoLimite, actor_id: req.auth.actor_id
+    });
+    const conta = await svc.getAccountSummary(scope, clienteId, { comVersaoDoLimite: true });
+    res.set('Cache-Control', 'no-store').json({ ok: true, data: { mudou: out.changed, conta } });
   } catch (err) { next(err); }
 });
 
@@ -325,7 +351,7 @@ function rotaRecebimento(operacao) {
         cliente_id: clienteId, operation_type: operacao, amount_cents: valor, forma_code: b.formaCode, data: hoje(),
         reason: b.motivo, idempotency_key: chave(b.idempotencyKey), actor_id: req.auth.actor_id
       });
-      const conta = await svc.getAccountSummary(scope, clienteId);
+      const conta = await svc.getAccountSummary(scope, clienteId, { comVersaoDoLimite: true });
       res.set('Cache-Control', 'no-store').status(out.idempotent ? 200 : 201)
         .json({ ok: true, data: { idempotente: out.idempotent, recebimento: publicoReceb(out.receipt), conta } });
     } catch (err) { next(err); }
@@ -400,29 +426,30 @@ router.post('/contas/checkout/ecossistema', authorize('comanda:fechar'), async (
       const effectiveClientId = order.cliente_id || clienteId || null;
       const orderTotal = BigInt(order.total_recebido_centavos ?? 0);
 
-      let resgateRes = null;
-      if (resgate > 0) {
-        if (!effectiveClientId) throw createAppError('CLIENT_REQUIRED', 'Informe o cliente para resgatar carteira.', 422);
-        if (BigInt(resgate) > orderTotal) {
-          throw createAppError('REDEEM_EXCEEDS_ORDER_TOTAL', 'Resgate excede o valor da comanda.', 422);
-        }
-        resgateRes = await onda05.clientAccount.redeemFifo(scope, {
-          cliente_id: effectiveClientId,
-          amount_cents: resgate,
-          order_id: comandoId,
-          idempotency_key: `eco-redeem:${key}`
-        }, { tx });
+      // D-146: crédito, fiado e troco só saem dentro do fechamento, na mesma transação da comanda. Aqui ela já
+      // está gravada com o valor total.
+      if (resgate > 0 || (recebido !== null && BigInt(recebido) !== orderTotal)) {
+        throw createAppError('CARTEIRA_NO_FECHAMENTO', 'A comanda já foi fechada com o valor total. Crédito, fiado e troco agora são lançados junto com o fechamento: atualize o app e, se precisar corrigir, estorne e refaça a comanda.', 409);
       }
 
       let tipsRes = null;
-      // Hotfix H: o fechamento já espelhou a gorjeta da RPC (chave close-tip:). A gorjeta enviada
-      // pelo navegador não reparte de novo; replays de comandas antigas seguem como antes.
+      // Hotfix H: o fechamento já lançou a gorjeta paga (chave close-tip:). A mesma divisão é só repetição;
+      // outra divisão é recusada em vez de ignorada (D-146).
       const tipsDoFechamento = gorjetas.length > 0
         ? (await onda05Repo.listOrderTips(tx, scope, { order_id: comandoId })).filter(t => String(t.idempotency_key).startsWith('close-tip:'))
         : [];
       if (tipsDoFechamento.length) {
+        const porProfissional = (lista, id, valor) => JSON.stringify(Object.entries(lista.reduce((o, g) => ({ ...o, [g[id]]: (o[g[id]] || 0) + Number(g[valor]) }), {})).sort());
+        if (porProfissional(gorjetas, 'profissionalId', 'valorCentavos') !== porProfissional(tipsDoFechamento, 'professional_id', 'amount_cents')) {
+          throw createAppError('GORJETA_JA_DIVIDIDA', 'A gorjeta desta comanda já foi lançada no fechamento, com outra divisão. Nada mudou.', 409);
+        }
         tipsRes = { order_id: comandoId, tips: tipsDoFechamento, salon_revenue_cents: '0', tax_classification: 'tip_exempt', jaLancadas: true };
       } else if (gorjetas.length > 0) {
+        // D-146: a gorjeta lançada é a que entrou no pagamento da comanda.
+        const pedida = gorjetas.reduce((soma, g) => soma + BigInt(g.valorCentavos), 0n);
+        if (pedida > BigInt(order.gorjeta_bruta_centavos ?? 0)) {
+          throw createAppError('GORJETA_NAO_PAGA', 'Esta gorjeta não entrou no pagamento da comanda, por isso não foi lançada para o profissional.', 409);
+        }
         tipsRes = await onda05.professionalAccount.recordOrderTips(scope, {
           order_id: comandoId,
           tips: gorjetas.map((g, i) => ({
@@ -433,22 +460,11 @@ router.post('/contas/checkout/ecossistema', authorize('comanda:fechar'), async (
         }, { tx });
       }
 
-      let deltaRes = null;
-      if (effectiveClientId && (recebido !== null || resgate > 0)) {
-        const defaultReceived = orderTotal > BigInt(resgate) ? orderTotal - BigInt(resgate) : 0n;
-        const receivedCents = recebido !== null ? BigInt(recebido) : defaultReceived;
-        deltaRes = await onda05.clientAccount.applyCheckoutBalanceDelta(scope, {
-          cliente_id: effectiveClientId,
-          order_id: comandoId,
-          order_total_cents: orderTotal.toString(),
-          received_amount_cents: receivedCents.toString(),
-          wallet_redeemed_cents: String(resgate),
-          idempotency_key: `eco-delta:${key}`
-        }, { tx });
-      }
-
       let cashbackRes = null;
-      if (effectiveClientId && cashbackEnabled && items.length > 0) {
+      // Sob a trava do estorno: comanda já estornada não gera cashback atrasado.
+      await onda05Repo.lockEstorno(tx, scope.empresa_id, comandoId);
+      const estornada = await onda05Repo.comandaTemEstorno(tx, scope.empresa_id, comandoId);
+      if (effectiveClientId && cashbackEnabled && items.length > 0 && !estornada) {
         const cashbackItems = items.map(it => ({
           fullPriceCents: it.valor_liquido_centavos ?? it.valor_bruto_centavos ?? it.total_venda_centavos ?? 0,
           commissionCents: it.comissao_centavos ?? 0,
@@ -471,9 +487,7 @@ router.post('/contas/checkout/ecossistema', authorize('comanda:fechar'), async (
         comandoId,
         unidadeId: scope.unidade_id,
         orderTotalCents: orderTotal.toString(),
-        resgate: resgateRes,
         gorjetas: tipsRes,
-        delta: deltaRes,
         cashback: cashbackRes,
         comissoesCredited
       };

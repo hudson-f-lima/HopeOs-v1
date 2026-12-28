@@ -57,7 +57,7 @@ const ORIGENS_PERMITIDAS = new Set(['http://127.0.0.1:5599', 'http://127.0.0.1:3
   await p.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 }); await p.waitForTimeout(1200);
   await p.click('#fab'); await p.waitForTimeout(500); await p.click('#btnCancelarNovoAgendamento'); await p.waitForTimeout(300);
   await p.click('#navCheckout'); await p.waitForSelector('#comandasHome');
-  await p.click('#btnNovaComanda'); await p.waitForSelector('#coCliente');
+  await p.click('#btnNovaComanda'); await p.click('#coTileCliente'); await p.waitForSelector('#coBuscaCliente'); await p.keyboard.press('Escape');
   await p.click('#navDashboard'); await p.waitForTimeout(1200);
   await irParaGestao(p);
   for (const entrada of await p.locator('#tab-gestao .subtab-btn:visible').all()) {
@@ -71,10 +71,10 @@ const ORIGENS_PERMITIDAS = new Set(['http://127.0.0.1:5599', 'http://127.0.0.1:3
     await p.click('#btnFecharLembretes');
   }
   const sw = await p.evaluate(() => navigator.serviceWorker ? navigator.serviceWorker.getRegistrations().then(r => r.length) : -1);
-  await p.waitForFunction(() => /^v1-/.test((document.getElementById('appVersao') || {}).textContent || ''), null, { timeout: 8000 }).catch(() => {});
+  await p.waitForFunction(() => /^[a-f0-9]{16}$/.test((document.getElementById('appVersao') || {}).textContent || ''), null, { timeout: 8000 }).catch(() => {});
   const versaoNaTela = await p.evaluate(() => (document.getElementById('appVersao') || {}).textContent || '');
   console.log('VERSÃO NA TELA:', versaoNaTela);
-  if (!/^v1-/.test(versaoNaTela)) { console.log('ERROS: ["versão do app não aparece na tela"]'); process.exitCode = 1; }
+  if (!/^[a-f0-9]{16}$/.test(versaoNaTela)) { console.log('ERROS: ["versão do app não aparece na tela"]'); process.exitCode = 1; }
   console.log('AVISO DE ATUALIZAÇÃO oculto no início:', await p.evaluate(() => document.getElementById('bannerAtualizacao').classList.contains('hidden')));
   console.log('SERVICE WORKER registrado:', sw, '| fonte local Inter carregada:', fonteLocalOk && fonteCarregada, '| origens externas:', origensExternas.length);
   if (!(fonteLocalOk && fonteCarregada) || origensExternas.length) process.exitCode = 1;

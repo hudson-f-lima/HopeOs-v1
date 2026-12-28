@@ -1,4 +1,5 @@
 const { createAppError } = require('../errors');
+const { codigoReservado } = require('../engines/formasInternas');
 
 const MODELOS_COMISSAO = new Set(['bruto_salao', 'dividido', 'bruto_staff']);
 const ESTOQUE_TIPOS = new Set(['entrada', 'ajuste', 'perda']);
@@ -92,6 +93,7 @@ function codeForma(value) {
   if (!/^[a-z0-9_]+$/.test(code)) {
     throw createAppError('INVALID_PAYMENT_CODE', 'code deve ser minusculo, sem espacos, usando letras, numeros ou _.', 422, { code });
   }
+  if (codigoReservado(code)) throw createAppError('PAYMENT_METHOD_RESERVED', 'Este código é usado pelo sistema para a carteira do cliente. Escolha outro.', 422, { code });
   return code;
 }
 
@@ -525,10 +527,18 @@ function validateCategoriaPayload(payload = {}, { parcial = false } = {}) {
 // F4.4 — lista_espera (001_init.sql): sem coluna updated_at, nao usar withUpdatedAt aqui.
 const LISTA_ESPERA_STATUS = new Set(['aguardando', 'contatado', 'agendado', 'cancelado']);
 
+// Só o dia, AAAA-MM-DD, e que exista: Date.parse aceita 30/02 e empurra para março.
+// De 1900 a 2199: o banco não tem o ano 0000, e somar dias perto de 9999 passa de 4 dígitos.
+function dataExiste(v) {
+  if (typeof v !== 'string' || !/^(19|2[01])\d{2}-\d{2}-\d{2}$/.test(v)) return false;
+  const t = Date.parse(`${v}T00:00:00Z`);
+  return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === v;
+}
+
 function dateOnlyField(value, field) {
   if (value === undefined || value === null || value === '') return undefined;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value))) {
-    throw createAppError('INVALID_FIELD', `${field} deve estar no formato YYYY-MM-DD.`, 422, { field, value });
+  if (!dataExiste(String(value))) {
+    throw createAppError('INVALID_FIELD', `${field} deve ser uma data que existe, no formato YYYY-MM-DD.`, 422, { field, value });
   }
   return String(value);
 }
@@ -584,6 +594,7 @@ function validateUpdateListaEsperaPayload(payload = {}) {
 }
 
 module.exports = {
+  dataExiste,
   validateUUID,
   validateCreateClientePayload,
   validateUpdateClientePayload,

@@ -8,6 +8,7 @@
 import { api, getAgendaSlots, getListaEspera } from '../api.js';
 import { state, stateBus, sessionPode, loadWeekAgenda, lerEmpresa, findServicoNome, findProfissionalNome, findAgendaItemById, findClienteNome } from '../state.js';
 import { escapeHtml, showBanner, closeModal, confirmAction } from '../utils.js';
+import { buscar, BUSCA_CLIENTE, AVISO_PARECIDOS } from '../components/fuzzy-field.js';
 
 const el = id => document.getElementById(id);
 const hhmm = t => String(t || '').slice(0, 5);
@@ -133,7 +134,7 @@ export function abrirEditor(item, campoNome) {
       + '<label><input type="radio" name="agcMotivo" value="correcao" checked/> Corrigir o cliente</label>'
       + '<label><input type="radio" name="agcMotivo" value="vaga_repassada"/> Passar a vaga</label></fieldset>'
       + '<p class="agc-dica" id="agcMotivoDica"></p>'
-      + '<label for="agcClienteBusca">Novo cliente</label><input id="agcClienteBusca" type="search" autocomplete="off" placeholder="Buscar pelo nome"/>'
+      + '<label for="agcClienteBusca">Novo cliente</label><input id="agcClienteBusca" type="search" autocomplete="off" placeholder="Nome, apelido ou WhatsApp"/>'
       + '<div class="agc-clientes" id="agcClientes" role="listbox" aria-label="Clientes sugeridos"></div>'
       + '<p class="agc-dica">Quem entra nasce "Agendado" (confirma depois). O link do cliente anterior deixa de valer para este horário.</p>';
   } else if (campoNome === 'duracao') {
@@ -202,9 +203,11 @@ async function sugerirClientes(busca) {
   const todos = (state.catalog.clientes || []).filter(c => c.ativo !== false && c.id !== item.cliente_id);
   const atual = (state.catalog.clientes || []).find(c => c.id === item.cliente_id) || {};
   const grupos = [];
-  const termo = semAcento(busca).trim();
-  if (termo.length >= 2) grupos.push(['Busca', todos.filter(c => semAcento(c.nome).includes(termo)).slice(0, 8)]);
-  else {
+  const termo = String(busca || '').trim();
+  if (termo.length >= 2) {
+    const { certos, parecidos } = buscar(termo, todos, BUSCA_CLIENTE);
+    grupos.push(['Busca', certos], [AVISO_PARECIDOS, parecidos]);
+  } else {
     if (sessionPode('espera:ver')) {
       if (!esperaCache || esperaCache.servico !== item.servico_id) {
         box.innerHTML = '<p class="agc-dica">Buscando sugestões…</p>';
@@ -221,8 +224,8 @@ async function sugerirClientes(busca) {
     grupos.push(['Recentes com ' + findProfissionalNome(item.profissional_id), todos.filter(c => daSemana.has(c.id)).slice(0, 5)]);
   }
   const html = grupos.filter(([, l]) => l.length).map(([t, l]) => '<p class="agc-grupo-tit">' + escapeHtml(t) + '</p>'
-    + l.map(c => '<button type="button" class="chip' + (clienteEscolhido === c.id ? ' selected' : '') + '" role="option" aria-selected="' + (clienteEscolhido === c.id) + '" data-agc-cliente="' + escapeHtml(c.id) + '">' + escapeHtml(c.nome) + '</button>').join('')).join('');
-  box.innerHTML = html || '<p class="agc-dica">' + (termo.length >= 2 ? 'Nenhum cliente com esse nome. Cadastre em Clientes e volte aqui.' : 'Digite o nome para buscar.') + '</p>';
+    + l.map(c => '<button type="button" class="chip' + (clienteEscolhido === c.id ? ' selected' : '') + '" role="option" aria-selected="' + (clienteEscolhido === c.id) + '" data-agc-cliente="' + escapeHtml(c.id) + '">' + escapeHtml(c.nome) + (c.apelido ? ' · ' + escapeHtml(c.apelido) : '') + '</button>').join('')).join('');
+  box.innerHTML = html || '<p class="agc-dica">' + (termo.length >= 2 ? 'Nenhum cliente encontrado. Cadastre em Clientes e volte aqui.' : 'Digite o nome para buscar.') + '</p>';
 }
 
 // `troca` ({ clienteId, motivo }) é fixada no toque em salvar: o reenvio após o aviso não relê a tela.

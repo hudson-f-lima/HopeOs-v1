@@ -128,7 +128,7 @@ async function api(path, body) {
     const profissionais = await api('/profissionais');
     const servicos = await api('/servicos');
     const amanha = new Date(Date.now() + 864e5).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
-    await api('/agenda', { clienteId: cliente.id, servicoId: servicos.find(s => s.nome === 'Barba').id, profissionalId: profissionais.find(p => p.nome === 'Bruno').id, data: amanha, horario: '12:00', permitirConflito: true });
+    await api('/agenda', { clienteId: cliente.id, servicoId: servicos.find(s => s.nome === 'Corte').id, profissionalId: profissionais.find(p => p.nome === 'Bruno').id, data: amanha, horario: '12:00', permitirConflito: true });
     await p.goto(BUSINESS + 'index.html?apiBase=' + API + '/api');
     await p.waitForSelector('#appRoot:not(.hidden)'); // sessão sobrevive ao reload
     await p.click('#btnAgendaLembretes');

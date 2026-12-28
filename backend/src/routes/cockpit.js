@@ -22,6 +22,7 @@ const { computeSaudeFinanceira } = require('../engines/insights/saudeFinanceira'
 const { CAMPOS_AGENDA_PRODUCAO, CAMPOS_COMANDA_PRODUCAO, CAMPOS_ITEM_PRODUCAO } = require('../engines/insights/eventosProducao');
 const { carregarVinculosDeProducao } = require('../repositories/producaoPeriodo');
 const { SupabaseRepository } = require('../repositories/SupabaseRepository');
+const { anexarCarteira } = require('../repositories/carteiraDasComandas');
 const { getIdentityStore } = require('../auth/identityStore');
 
 const router = express.Router();
@@ -110,7 +111,7 @@ router.get('/cockpit', authorize('painel:financeiro'), cachePainel.leitura, asyn
     const caixaFechamentos = await repo.list('caixa_fechamentos', f, { inicio: addDays(hoje, -6), fim: hoje });
     const autores = await nomesDosAutores(caixaFechamentos.filter(x => Number(x.diferenca_centavos) !== 0).map(x => x.actor_id));
     res.json({ ok: true, data: computeCockpit({
-      hoje, minutoAtual, comandos, estornos, metas, agendamentos, profissionais, empresa: empresa || {}, assinaturas, planos, cobrancas,
+      hoje, minutoAtual, ...await anexarCarteira(repo, { comandos, estornos }), metas, agendamentos, profissionais, empresa: empresa || {}, assinaturas, planos, cobrancas,
       clientes, listaEspera, comandoItens, estornoItens, caixaFechamentos, autores
     }) });
   } catch (err) { next(err); }
@@ -258,7 +259,7 @@ router.get('/cockpit/saude', authorize('painel:financeiro'), cachePainel.leitura
       repo.listDasComandas('comando_itens', [...new Set(usos.map(u => u.comando_id).filter(Boolean))], 'id,comando_id,comissao_pct')
     ]);
     res.json({ ok: true, data: { mes: hoje.slice(0, 7), ...computeSaudeFinanceira({
-      de: inicio, ate: hoje, comandos, estornos, estornoItens,
+      de: inicio, ate: hoje, ...await anexarCarteira(repo, { comandos, estornos }), estornoItens,
       assinatura: { planos, assinaturas, cobrancas, usos, usosEstornos, formasPagamento, comandoItens: itensDosUsos, hoje }
     }) } });
   } catch (err) { next(err); }

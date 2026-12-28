@@ -1,6 +1,7 @@
 # [PRD] M28.2 — Raio-x Mensal: substituição progressiva do Painel (DRAFT)
 
 - **Status:** `BLOQUEADO` pela P1 (congelamento aprovado pelo Platform Owner em 2026-12-15). Iniciar somente após: (1) quadro de corte conferido pelo Owner, (2) `opening_balance` lançado, (3) PR #207 (D-137) mergeado e (4) P1.6 registrada com dados reais.
+- **Condições em 2026-12-26:** (2) e (3) cumpridas em 17/12; (1) o corte registrou `diferenca = 0`, mas não há registro da conferência do quadro pelo Owner; (4) aberta. Segue `BLOQUEADO`. O PR #245 já entregou uma primeira fatia de Raio-X na lente Financeiro: recortar o escopo antes de iniciar.
 - **Base:** `origin/main@ed92cb4`. Zero migration. Execução em 3 PRs `--draft`.
 - **Origem:** PRD do Platform Owner (2026-12-16), corrigido pela auditoria de planejamento da mesma data (erros E1–E16, resumo no fim). Documento de planejamento: não autoriza código, migration nem ativação.
 - **Verificações do Passo 0 já resolvidas nesta revisão** (`origin/main@ed92cb4`):

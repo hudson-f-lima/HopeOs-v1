@@ -12,14 +12,14 @@ const { SupabaseRepository } = require('../src/repositories/SupabaseRepository')
 const { installMemoryBackend } = require('../src/dev/memoryBackend');
 const { createMemoryIdentityStore, setIdentityStore } = require('../src/auth/identityStore');
 const { comandoIdDoAgendamento } = require('../src/services/CheckoutReplay');
+const { setAuthProvider } = require('../src/auth/provider');
+const { getSupabase } = require('../src/db/supabaseClient');
+const { PostgresFlowStore, MemoryFlowStore } = require('../src/repositories/FlowStore');
+const { configurarFluxoFinanceiro } = require('../src/services/configurarFluxoFinanceiro');
 
-const OriginalProto = {
-  list: SupabaseRepository.prototype.list,
-  temComandaDoAgendamento: SupabaseRepository.prototype.temComandaDoAgendamento,
-  saveCheckoutClose: SupabaseRepository.prototype.saveCheckoutClose,
-  saveCheckoutCloseAssinatura: SupabaseRepository.prototype.saveCheckoutCloseAssinatura,
-  estornarComanda: SupabaseRepository.prototype.estornarComanda
-};
+// Todos os métodos: o memoryBackend troca mais do que os cinco usados aqui.
+const OriginalProto = Object.fromEntries(Object.getOwnPropertyNames(SupabaseRepository.prototype)
+  .filter(nome => nome !== 'constructor').map(nome => [nome, SupabaseRepository.prototype[nome]]));
 
 let pool;
 
@@ -62,7 +62,7 @@ function criarStubSupabaseSobrePg(pgPool) {
       }
     },
     from(table) {
-      const state = { eq: {}, in: {}, limitVal: null };
+      const state = { eq: {}, in: {}, nulo: [], limitVal: null, patch: null, apagar: false };
       const runQuery = async () => {
         const clauses = [];
         const vals = [];
@@ -72,17 +72,32 @@ function criarStubSupabaseSobrePg(pgPool) {
         }
         for (const [k, arr] of Object.entries(state.in)) {
           vals.push(arr);
-          clauses.push(`${k} = any($${vals.length}::uuid[])`);
+          clauses.push(`${k}::text = any($${vals.length}::text[])`);
         }
+        for (const k of state.nulo) clauses.push(`${k} is null`);
         const where = clauses.length ? `where ${clauses.join(' and ')}` : '';
+        if (state.patch || state.apagar) {
+          const colunas = Object.entries(state.patch || {}).map(([k, v]) => { vals.push(v); return `${k} = $${vals.length}`; });
+          const comando = state.apagar ? `delete from public.${table} t` : `update public.${table} t set ${colunas.join(', ')}`;
+          const { rows } = await pgPool.query(`${comando} ${where} returning to_jsonb(t) as linha`, vals);
+          return { data: rows.map(r => r.linha), error: null };
+        }
         const lim = state.limitVal ? `limit ${Number(state.limitVal)}` : '';
-        const { rows } = await pgPool.query(`select * from public.${table} ${where} order by 1 ${lim}`, vals);
-        return { data: rows, error: null };
+        // to_jsonb devolve datas como texto, igual ao PostgREST.
+        const { rows } = await pgPool.query(`select to_jsonb(t) as linha from public.${table} t ${where} order by 1 ${lim}`, vals);
+        return { data: rows.map(r => r.linha), error: null };
       };
       const b = {
         select() { return b; },
         eq(k, v) { state.eq[k] = v; return b; },
         in(k, v) { state.in[k] = v; return b; },
+        is(k) { state.nulo.push(k); return b; },
+        update(patch) { state.patch = patch; return b; },
+        delete() { state.apagar = true; return b; },
+        async single() {
+          const { data } = await runQuery();
+          return data.length === 1 ? { data: data[0], error: null } : { data: null, error: { code: 'PGRST116', message: `${data.length} linhas` } };
+        },
         order() { return b; },
         limit(n) { state.limitVal = n; return runQuery(); },
         range(from, to) { state.limitVal = to - from + 1; return runQuery(); },
@@ -538,4 +553,283 @@ test('D-141 PG17 × memoryBackend: 10 casos idênticos de paridade + via transac
   assert.equal(resPg17.length, 10);
   assert.deepEqual(resMem, resPg17);
   restaurarPrototipoReal();
+});
+
+// D-146: crédito, fiado e troco no fechamento, por HTTP, com as RPCs e travas do PostgreSQL. O mesmo roteiro
+// roda em memória e os resultados têm de ser iguais.
+async function comApi(store, f, roteiro) {
+  const { app } = require('../src/app');
+  setIdentityStore(createMemoryIdentityStore({
+    app_users: [{ id: f.ator, ativo: true }], empresas: [{ id: f.empresa, nome: 'Carteira', ativo: true }],
+    unidades: [f.u1, f.u2].map(id => ({ id, empresa_id: f.empresa, nome: id, ativo: true })),
+    empresa_memberships: [{ id: f.membership, empresa_id: f.empresa, user_id: f.ator, role: 'admin', status: 'ativo' }]
+  }));
+  setAuthProvider({ async getUser() { return { id: f.ator }; } });
+  configurarFluxoFinanceiro(app, { store });
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  const base = `http://127.0.0.1:${server.address().port}/api`;
+  const post = async (rota, body, unidade = f.u1) => {
+    const r = await fetch(base + rota, { method: 'POST', body: JSON.stringify(body),
+      headers: { authorization: 'Bearer h.ator.s', 'content-type': 'application/json', 'x-unidade-id': unidade } });
+    const json = await r.json();
+    return { status: r.status, code: json.error?.code, data: json.data, raw: JSON.stringify(json) };
+  };
+  try { return await roteiro(post); }
+  finally {
+    await new Promise(resolve => server.close(resolve));
+    delete app.locals.onda05;
+    delete app.locals.saasBusiness;
+    setIdentityStore(null);
+    setAuthProvider(null);
+  }
+}
+
+const contar = respostas => respostas.reduce((o, r) => {
+  const k = [r.status, r.code].filter(Boolean).join(' ');
+  return { ...o, [k]: (o[k] || 0) + 1 };
+}, {});
+
+async function roteiroDaCarteira(f, store, linhas) {
+  const saida = {};
+  const estado = async cliente => {
+    const conta = (await linhas('clientes', { id: cliente }))[0];
+    const comandas = await linhas('comandos', { cliente_id: cliente });
+    const ids = comandas.map(c => c.id);
+    const deles = async (tabela, campo) => (await linhas(tabela)).filter(l => ids.includes(l[campo]));
+    const soma = (lista, campo) => lista.reduce((t, l) => t + Number(l[campo]), 0);
+    return { credito: Number(conta.wallet_balance_cents), divida: Number(conta.debt_balance_cents), comandas: comandas.length,
+      ledger: soma(await linhas('client_wallet_ledger', { cliente_id: cliente }), 'amount_cents'),
+      vendido: soma(comandas, 'total_recebido_centavos'), pagamentos: soma(await deles('comando_pagamentos', 'comando_id'), 'valor_centavos'),
+      estornos: (await deles('comanda_estornos', 'comando_id')).length };
+  };
+  await comApi(store, f, async post => {
+    const fechar = (cliente, { pago = 0, carteira = null, key = randomUUID(), unidade, ajustePreco } = {}) => post('/checkout/close', { idempotencyKey: key, clienteId: cliente,
+      itens: [{ tipo: 'servico', servicoId: f.servico, profissionalId: f.prof, ...(ajustePreco ? { ajustePreco } : {}) }], payments: pago ? [{ formaCode: 'pix', valorCentavos: pago }] : [], carteira }, unidade);
+    const depositar = async (cliente, valorCentavos) => {
+      const r = await post(`/contas/cliente/${cliente}/creditos`, { valorCentavos, formaCode: 'pix', motivo: 'Crédito de teste', idempotencyKey: randomUUID() });
+      assert.equal(r.status, 201, r.raw);
+    };
+    const estornar = (id, extra = {}) => post(`/comandas/${id}/estorno`, { tipo: 'total', motivoCodigo: 'erro_lancamento', motivo: 'Estorno de teste', idempotencyKey: randomUUID(), ...extra });
+    const oito = fn => Promise.all(Array.from({ length: 8 }, (_, i) => fn(i)));
+    const [disputa, limite, volta, misto, gasto, preco] = f.clientes;
+
+    // Oito comandas disputam o mesmo crédito.
+    await depositar(disputa, 1000);
+    saida.credito = [contar(await oito(() => fechar(disputa, { carteira: { resgateCentavos: 1000 } }))), await estado(disputa)];
+
+    // Oito comandas fiadas em duas unidades: o limite de R$ 25 é da empresa inteira.
+    saida.fiado = [contar(await oito(i => fechar(limite, { carteira: { fiadoCentavos: 1000 }, unidade: i % 2 ? f.u2 : f.u1 }))), await estado(limite)];
+
+    // Oito pessoas mudam o limite do mesmo cliente (D-151): uma grava, as outras são avisadas, e a dívida fica igual.
+    saida.limite = [contar(await oito(i => post(`/contas/cliente/${limite}/limite-fiado`, { limiteCentavos: 100 * (i + 1), versaoLimite: 0 }, i % 2 ? f.u2 : f.u1))),
+      (await estado(limite)).divida, (await linhas('domain_events', { event_type: 'carteira.limite_fiado_alterado' })).length];
+
+    // Partes iguais em dinheiro, crédito e fiado: fechar repetido e estornar repetido, ao mesmo tempo, têm um efeito.
+    await depositar(volta, 400);
+    const key = randomUUID();
+    const pedido = { pago: 300, carteira: { resgateCentavos: 400, fiadoCentavos: 300 }, key };
+    const fechadas = await oito(() => fechar(volta, pedido));
+    const ids = new Set(fechadas.filter(r => r.status === 201).map(r => r.data.saved.comandoId));
+    assert.equal(ids.size, 1, fechadas.map(r => r.raw).join('\n'));
+    const antes = await estado(volta);
+    const chave = randomUUID();
+    const estornos = await oito(() => estornar([...ids][0], { idempotencyKey: chave }));
+    assert.deepEqual(estornos.map(r => r.status).sort(), [200, 200, 200, 200, 200, 200, 200, 201], estornos.map(r => r.raw).join('\n'));
+    const { cashbackJaUsadoCentavos, ...carteira } = estornos.find(r => r.status === 201).data.carteira;
+    saida.estorno = [antes, carteira, await estado(volta)];
+    assert.equal((await estornar([...ids][0])).status, 409, 'não há mais o que estornar');
+
+    // Fechar, estornar e receber o mesmo cliente ao mesmo tempo, em ordens diferentes: ninguém trava ninguém.
+    // Fiado só sem crédito (D-153): duas ficam fiadas antes do depósito e duas usam o crédito depois.
+    const fiadas = await Promise.all([1, 2].map(() => fechar(misto, { pago: 500, carteira: { fiadoCentavos: 500 } })));
+    await depositar(misto, 5000);
+    assert.equal((await fechar(misto, { pago: 500, carteira: { fiadoCentavos: 500 } })).code, 'CREDITO_DISPONIVEL');
+    const abertas = [...fiadas, ...await Promise.all([1, 2].map(() => fechar(misto, { pago: 500, carteira: { resgateCentavos: 500 } })))];
+    assert.deepEqual(contar(abertas), { 201: 4 }, abertas.map(r => r.raw).join('\n'));
+    const juntos = await Promise.all(abertas.flatMap(r => [estornar(r.data.saved.comandoId), fechar(misto, { pago: 1000, carteira: { trocoCentavos: 100, trocoFormaCode: 'pix' } })]));
+    assert.deepEqual(contar(juntos), { 201: 8 }, juntos.map(r => r.raw).join('\n'));
+    saida.misto = await estado(misto);
+
+    // Cashback já gasto (D-148): oito pedidos do mesmo estorno descontam uma vez do crédito que restou.
+    await store.transaction(tx => require('../src/repositories/Onda05Repository').savePricingRule(tx, { empresa_id: f.empresa, unidade_id: f.u1 },
+      { eligible_scope: 'off_peak_service', cashback_type: 'fixed', cashback_value_cents_or_bps: 100, min_margin_floor_bps: 0 }));
+    const gerou = (await fechar(gasto, { pago: 1000 })).data.saved.comandoId;
+    const cb = await post('/contas/checkout/ecossistema', { comandoId: gerou, clienteId: gasto, idempotencyKey: randomUUID() });
+    assert.equal(cb.data?.cashback?.cashback_cents, '100', cb.raw);
+    assert.equal((await fechar(gasto, { pago: 900, carteira: { resgateCentavos: 100 } })).status, 201);
+    await depositar(gasto, 1000);
+    const chaveGasto = randomUUID();
+    const descontos = await oito(() => estornar(gerou, { idempotencyKey: chaveGasto }));
+    assert.deepEqual(descontos.map(r => r.status).sort(), [200, 200, 200, 200, 200, 200, 200, 201], descontos.map(r => r.raw).join('\n'));
+    assert.deepEqual([...new Set(descontos.map(r => r.data.carteira.cashbackDescontadoCentavos))], [100]);
+    saida.gasto = await estado(gasto);
+
+    // Preço combinado e cortesia (D-150): gravam o valor efetivo, guardam o de tabela e estornam só o que entrou.
+    saida.preco = [];
+    for (const [ajustePreco, pago] of [[{ tipo: 'combinado', valorCentavos: 700 }, 700], [{ tipo: 'cortesia' }, 0]]) {
+      const r = await fechar(preco, { ajustePreco, pago });
+      assert.equal(r.status, 201, r.raw);
+      const id = r.data.saved.comandoId;
+      const [item] = await linhas('comando_itens', { comando_id: id });
+      const [comando] = await linhas('comandos', { id });
+      const e = await estornar(id);
+      assert.equal(e.status, 201, e.raw);
+      saida.preco.push([item.preco_unitario_centavos, comando.snapshot.preview.itens[0].precoTabelaCentavos, comando.snapshot.preview.itens[0].ajustePreco.tipo,
+        comando.actor_id === f.ator, (await linhas('comando_pagamentos', { comando_id: id })).length]);
+    }
+    saida.preco.push(await estado(preco));
+  });
+  return saida;
+}
+
+// O limite cai (D-151) enquanto uma comanda fiada espera a trava: vale o limite novo, não o que a prévia leu.
+async function limiteBaixaDuranteAComanda(f, q) {
+  const cliente = f.clientes[5];
+  await comApi(new PostgresFlowStore(pool), f, async post => {
+    const fiar = () => post('/checkout/close', { idempotencyKey: randomUUID(), clienteId: cliente, payments: [],
+      itens: [{ tipo: 'servico', servicoId: f.servico, profissionalId: f.prof }], carteira: { fiadoCentavos: 1000 } });
+    const divida = async () => Number((await q('select debt_balance_cents from public.clientes where id=$1', [cliente])).rows[0].debt_balance_cents);
+    const gestao = await pool.connect();
+    try {
+      await gestao.query('begin');
+      await gestao.query('update public.clientes set credit_limit_cents=500 where id=$1', [cliente]);
+      const comanda = fiar();
+      const pid = gestao.processID;
+      for (let i = 0; ; i++) {
+        const { rows } = await q('select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))', [pid]);
+        if (rows.length) break;
+        assert.ok(i < 500, 'a comanda precisa esperar a trava do limite');
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      await gestao.query('commit');
+      const r = await comanda;
+      assert.equal(r.code, 'CREDIT_LIMIT_EXCEEDED', r.raw);
+      assert.equal(await divida(), 0);
+    } finally { await gestao.query('rollback'); gestao.release(); }
+
+    // Pela API, na ordem que calhar: ou a comanda entra antes, ou é recusada. Depois da redução, mais nenhuma.
+    assert.equal((await post(`/contas/cliente/${cliente}/limite-fiado`, { limiteCentavos: 1000, versaoLimite: 0 })).status, 200);
+    const [venda, reducao] = await Promise.all([fiar(), post(`/contas/cliente/${cliente}/limite-fiado`, { limiteCentavos: 500, versaoLimite: 1 })]);
+    assert.equal(reducao.status, 200, reducao.raw);
+    assert.ok(venda.status === 201 || venda.code === 'CREDIT_LIMIT_EXCEEDED', venda.raw);
+    assert.equal(await divida(), venda.status === 201 ? 1000 : 0);
+    assert.equal((await fiar()).code, 'CREDIT_LIMIT_EXCEEDED');
+  });
+}
+
+const cenarioDaCarteira = () => ({ empresa: randomUUID(), u1: randomUUID(), u2: randomUUID(), ator: randomUUID(), membership: randomUUID(),
+  servico: randomUUID(), prof: randomUUID(), clientes: Array.from({ length: 6 }, () => randomUUID()) });
+
+test('D-146 PG17 × memória: carteira no fechamento e no estorno, com oito pedidos ao mesmo tempo', async () => {
+  restaurarPrototipoReal();
+  const f = cenarioDaCarteira();
+  const q = (sql, vals) => pool.query(sql, vals);
+  await q('insert into public.empresas(id,nome) values($1,$2)', [f.empresa, 'Carteira PG']);
+  for (const u of [f.u1, f.u2]) await q('insert into public.unidades(id,empresa_id,nome) values($1,$2,$3)', [u, f.empresa, u]);
+  await q('insert into public.app_users(id,email,nome) values($1,$2,$3)', [f.ator, `carteira-${f.ator}@example.invalid`, 'Ator']);
+  await q("insert into public.empresa_memberships(id,empresa_id,user_id,role) values($1,$2,$3,'admin')", [f.membership, f.empresa, f.ator]);
+  await q('insert into public.servicos(id,empresa_id,nome,valor_centavos) values($1,$2,$3,1000)', [f.servico, f.empresa, 'Corte']);
+  await q('insert into public.profissionais(id,empresa_id,nome) values($1,$2,$3)', [f.prof, f.empresa, 'Prof']);
+  await q("insert into public.formas_pagamento(empresa_id,code,label) values($1,'pix','Pix')", [f.empresa]);
+  for (const c of f.clientes) await q('insert into public.clientes(id,empresa_id,nome,credit_limit_cents) values($1,$2,$3,2500)', [c, f.empresa, 'Cliente']);
+
+  const real = getSupabase();
+  const originais = { from: real.from, rpc: real.rpc };
+  Object.assign(real, criarStubSupabaseSobrePg(pool));
+  let noBanco;
+  try {
+    noBanco = await roteiroDaCarteira(f, new PostgresFlowStore(pool), async (tabela, filtro = {}) => {
+      const extra = Object.keys(filtro).map((k, i) => ` and ${k} = $${i + 2}`).join('');
+      return (await q(`select * from public.${tabela} where empresa_id = $1${extra}`, [f.empresa, ...Object.values(filtro)])).rows;
+    });
+    await limiteBaixaDuranteAComanda(f, q);
+  } finally { Object.assign(real, originais); }
+
+  const m = cenarioDaCarteira();
+  const base = {
+    empresas: [{ id: m.empresa, nome: 'Carteira memória', ativo: true }],
+    unidades: [m.u1, m.u2].map(id => ({ id, empresa_id: m.empresa, nome: id, ativo: true })),
+    clientes: m.clientes.map(id => ({ id, empresa_id: m.empresa, nome: 'Cliente', wallet_balance_cents: '0', debt_balance_cents: '0', credit_limit_cents: '2500' })),
+    servicos: [{ id: m.servico, empresa_id: m.empresa, nome: 'Corte', valor_centavos: 1000, ativo: true }],
+    profissionais: [{ id: m.prof, empresa_id: m.empresa, nome: 'Prof', ativo: true }],
+    formas_pagamento: [{ empresa_id: m.empresa, code: 'pix', label: 'Pix', ativo: true }]
+  };
+  const db = installMemoryBackend(structuredClone(base));
+  const store = new MemoryFlowStore(structuredClone(base));
+  const emMemoria = await roteiroDaCarteira(m, store, async (tabela, filtro = {}) =>
+    ((['clientes', 'client_wallet_ledger', 'domain_events'].includes(tabela) ? store.state : db)[tabela] || [])
+      .filter(l => l.empresa_id === m.empresa && Object.entries(filtro).every(([k, v]) => l[k] === v)));
+  restaurarPrototipoReal();
+
+  assert.deepEqual(noBanco.credito, [{ 201: 1, '422 INSUFFICIENT_WALLET_BALANCE': 7 },
+    { credito: 0, divida: 0, comandas: 1, ledger: 0, vendido: 1000, pagamentos: 1000, estornos: 0 }]);
+  assert.deepEqual(noBanco.fiado, [{ 201: 2, '422 CREDIT_LIMIT_EXCEEDED': 6 },
+    { credito: 0, divida: 2000, comandas: 2, ledger: -2000, vendido: 2000, pagamentos: 2000, estornos: 0 }]);
+  assert.deepEqual(noBanco.limite, [{ 200: 1, '409 LIMITE_JA_MUDOU': 7 }, 2000, 1]);
+  assert.deepEqual(noBanco.estorno[1], { dinheiroDevolvidoCentavos: 300, creditoDevolvidoCentavos: 400, fiadoCanceladoCentavos: 300,
+    fiadoPagoViraCreditoCentavos: 0, cashbackCanceladoCentavos: 0, cashbackDescontadoCentavos: 0 });
+  assert.deepEqual([noBanco.estorno[2].credito, noBanco.estorno[2].divida, noBanco.estorno[2].estornos], [400, 0, 1]);
+  assert.deepEqual([noBanco.misto.credito, noBanco.misto.divida, noBanco.misto.comandas, noBanco.misto.estornos], [5400, 0, 8, 4]);
+  assert.deepEqual([noBanco.gasto.credito, noBanco.gasto.divida, noBanco.gasto.ledger, noBanco.gasto.estornos], [900, 0, 900, 1]);
+  assert.deepEqual(noBanco.preco, [[700, 1000, 'combinado', true, 1], [0, 1000, 'cortesia', true, 0],
+    { credito: 0, divida: 0, comandas: 2, ledger: 0, vendido: 700, pagamentos: 700, estornos: 2 }]);
+  assert.deepEqual(emMemoria, noBanco);
+});
+
+test('repositório no PG17: leitura e gravação por id ficam na empresa do repositório', async () => {
+  restaurarPrototipoReal();
+  const q = (sql, vals) => pool.query(sql, vals);
+  const criar = async nome => {
+    const e = Object.fromEntries(['empresa', 'cliente', 'prof', 'servico', 'agenda', 'comanda', 'pagamento'].map(k => [k, randomUUID()]));
+    await q('insert into public.empresas(id,nome) values($1,$2)', [e.empresa, nome]);
+    await q('insert into public.clientes(id,empresa_id,nome) values($1,$2,$3)', [e.cliente, e.empresa, 'Cliente']);
+    await q('insert into public.profissionais(id,empresa_id,nome) values($1,$2,$3)', [e.prof, e.empresa, 'Prof']);
+    await q('insert into public.servicos(id,empresa_id,nome,valor_centavos) values($1,$2,$3,1000)', [e.servico, e.empresa, 'Corte']);
+    await q("insert into public.formas_pagamento(empresa_id,code,label) values($1,'pix','Pix')", [e.empresa]);
+    await q(`insert into public.agendamentos(id,empresa_id,cliente_id,profissional_id,servico_id,data,horario,duracao_min,status)
+      values($1,$2,$3,$4,$5,'2026-12-28','10:00',30,'agendado')`, [e.agenda, e.empresa, e.cliente, e.prof, e.servico]);
+    await q("insert into public.comandos(id,empresa_id,data,status) values($1,$2,'2026-12-28','fechado')", [e.comanda, e.empresa]);
+    await q("insert into public.comando_pagamentos(id,empresa_id,comando_id,forma_code,valor_centavos) values($1,$2,$3,'pix',1000)", [e.pagamento, e.empresa, e.comanda]);
+    const repo = new SupabaseRepository(e.empresa);
+    repo.supabase = criarStubSupabaseSobrePg(pool);
+    return { ...e, repo };
+  };
+  const a = await criar('Empresa A');
+  const b = await criar('Empresa B');
+  const fotografia = async e => (await q(`select
+    (select to_jsonb(t) from public.clientes t where id=$2) cliente, (select to_jsonb(t) from public.profissionais t where id=$3) prof,
+    (select to_jsonb(t) from public.agendamentos t where id=$4) agenda, (select to_jsonb(t) from public.formas_pagamento t where empresa_id=$1) forma`,
+  [e.empresa, e.cliente, e.prof, e.agenda])).rows[0];
+  const semLinha = { code: 'PGRST116' };
+  const patchAgenda = { status: 'confirmado' };
+  const atendimento = { cliente_id: a.cliente, profissional_id: a.prof };
+
+  // B conhece os ids de A, mas não lê nem grava nada dela.
+  const antes = await fotografia(a);
+  for (const [tabela, id] of [['clientes', a.cliente], ['profissionais', a.prof], ['agendamentos', a.agenda], ['comandos', a.comanda]]) {
+    assert.equal(await b.repo.getByIdScoped(tabela, id), null, tabela);
+  }
+  assert.deepEqual(await b.repo.listPagamentosDasComandas([a.comanda]), []);
+  assert.deepEqual(await b.repo.listDasComandas('comando_pagamentos', [a.comanda]), []);
+  await assert.rejects(b.repo.updateScoped('clientes', a.cliente, { nome: 'Trocado' }), semLinha);
+  await assert.rejects(b.repo.updateScoped('profissionais', a.prof, { nome: 'Trocado' }), semLinha);
+  assert.equal(await b.repo.atualizarStatusSe('agendamentos', a.agenda, ['agendado'], patchAgenda), null);
+  assert.equal(await b.repo.atualizarStatusAgendamentoSe(a.agenda, ['agendado'], patchAgenda, atendimento), null);
+  await b.repo.deleteScoped('clientes', a.cliente);
+  await b.repo.updateFormaPagamento('pix', { label: 'Pix da B' });
+  assert.deepEqual(await fotografia(a), antes);
+
+  // Os mesmos métodos funcionam na própria empresa.
+  assert.equal((await a.repo.getByIdScoped('clientes', a.cliente)).id, a.cliente);
+  assert.deepEqual((await a.repo.listPagamentosDasComandas([a.comanda])).map(p => p.id), [a.pagamento]);
+  assert.deepEqual((await a.repo.listDasComandas('comando_pagamentos', [a.comanda])).map(p => p.id), [a.pagamento]);
+  assert.equal((await a.repo.updateScoped('clientes', a.cliente, { nome: 'Novo nome' })).nome, 'Novo nome');
+  assert.equal((await a.repo.atualizarStatusSe('agendamentos', a.agenda, ['agendado'], patchAgenda)).status, 'confirmado');
+  assert.equal((await a.repo.atualizarStatusAgendamentoSe(a.agenda, ['confirmado'], { status: 'agendado' }, atendimento)).status, 'agendado');
+  assert.equal((await fotografia(b)).forma.label, 'Pix da B');
+  const avulso = randomUUID();
+  await q("insert into public.clientes(id,empresa_id,nome) values($1,$2,'Avulso')", [avulso, a.empresa]);
+  await a.repo.deleteScoped('clientes', avulso);
+  assert.equal(await a.repo.getByIdScoped('clientes', avulso), null);
 });

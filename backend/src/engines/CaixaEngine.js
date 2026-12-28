@@ -3,7 +3,13 @@
 // totais em centavos inteiros. Fonte: o que o RPC checkout_close gravou
 // (migrations 002/003/007) — comandos, comando_pagamentos e caixa_movimentos.
 // Nada é estimado: campo sem dado gravado é omitido.
+// Vendido × recebido (D-146): vendidoCentavos é o total das comandas; totalBrutoCentavos, porForma, estornos e
+// saldo só têm dinheiro que entrou ou saiu. Crédito usado e fiado aparecem à parte, em `carteira`.
+// Exceção: o recebimento de carteira não grava taxa, então `recebimentosCarteira.taxaCentavos` usa a taxa atual do
+// cadastro (D-153). Ela é só informativa e não altera nenhum total.
 const { roundCents, sumCents } = require('./money');
+const { feeForPayment } = require('./PaymentEngine');
+const { ehFormaCarteira, recebidos, partesDaCarteira } = require('./formasInternas');
 
 const FORMA_DINHEIRO = 'dinheiro';
 const TIPO_ENTRADA = 'entrada_pagamento';
@@ -30,7 +36,7 @@ function buildFechamentoCaixa({ data, comandos = [], pagamentos = [], movimentos
     g.taxaCentavos += roundCents(p.taxa_total_centavos);
     grupos.set(p.forma_code, g);
   }
-  const porForma = [...grupos.values()]
+  const porForma = [...grupos.values()].filter(g => !ehFormaCarteira(g.formaCode))
     .sort((a, b) => b.valorCentavos - a.valorCentavos || String(a.formaCode).localeCompare(String(b.formaCode)))
     .map(g => {
       const forma = formas.get(g.formaCode);
@@ -55,10 +61,14 @@ function buildFechamentoCaixa({ data, comandos = [], pagamentos = [], movimentos
     .map(code => ({ formaCode: code, pagamentosCentavos: (grupos.get(code) || {}).valorCentavos || 0, caixaMovimentosCentavos: ledgerPorForma.get(code) || 0 }))
     .filter(d => d.pagamentosCentavos !== d.caixaMovimentosCentavos);
 
-  const totalBrutoCentavos = sumCents(pagsDoDia, 'valor_centavos');
+  const vendidoCentavos = sumCents(pagsDoDia, 'valor_centavos');
+  const totalBrutoCentavos = sumCents(recebidos(pagsDoDia), 'valor_centavos');
   const taxaTotalCentavos = sumCents(pagsDoDia, 'taxa_total_centavos');
   // Estornos lançados neste dia (de comandas deste dia ou de dias anteriores).
-  const saidas = movimentos.filter(m => String(m.data) === data && m.tipo === TIPO_ESTORNO);
+  const estornosDoDia = movimentos.filter(m => String(m.data) === data && m.tipo === TIPO_ESTORNO);
+  const saidas = recebidos(estornosDoDia);
+  const usadoDaCarteira = partesDaCarteira(pagsDoDia);
+  const devolvidoNaCarteira = partesDaCarteira(estornosDoDia);
   const estornoPorForma = new Map();
   for (const m of saidas) estornoPorForma.set(m.forma_code, (estornoPorForma.get(m.forma_code) || 0) + roundCents(m.valor_centavos));
   const estornosValor = sumCents(saidas, 'valor_centavos');
@@ -73,6 +83,12 @@ function buildFechamentoCaixa({ data, comandos = [], pagamentos = [], movimentos
   return {
     data,
     quantidadeComandas: doDia.length,
+    vendidoCentavos,
+    carteira: {
+      creditoUsadoCentavos: usadoDaCarteira.creditoUsadoCentavos,
+      fiadoCentavos: usadoDaCarteira.fiadoCentavos,
+      estornadoCentavos: devolvidoNaCarteira.totalCentavos
+    },
     totalBrutoCentavos,
     taxaTotalCentavos,
     liquidoEsperadoCentavos: totalBrutoCentavos - taxaTotalCentavos,
@@ -102,13 +118,15 @@ function buildFechamentoCaixa({ data, comandos = [], pagamentos = [], movimentos
 // O que entra em dinheiro vai para a gaveta (esperado); as demais formas só se somam no total recebido.
 function resumoRecebimentosCarteira(recebimentos, data, formasPagamento = []) {
   const doDia = recebimentos.filter(r => String(r.data).slice(0, 10) === data);
-  const labels = new Map(formasPagamento.map(f => [f.code, f.label]));
+  const formas = new Map(formasPagamento.map(f => [f.code, f]));
   const porForma = new Map();
   let quitado = 0; let credito = 0;
   for (const r of doDia) {
     const valor = roundCents(Number(r.amount_cents));
-    const g = porForma.get(r.forma_code) || { formaCode: r.forma_code, label: labels.get(r.forma_code) || r.forma_code, quantidade: 0, valorCentavos: 0 };
+    const g = porForma.get(r.forma_code) || { formaCode: r.forma_code, label: formas.get(r.forma_code)?.label || r.forma_code, quantidade: 0, valorCentavos: 0, taxaCentavos: 0 };
     g.quantidade += 1; g.valorCentavos += valor;
+    // O troco veio no mesmo pagamento da comanda, que já pagou a taxa fixa.
+    g.taxaCentavos += feeForPayment({ valorCentavos: valor }, r.troco ? { taxa_pct: formas.get(r.forma_code)?.taxa_pct } : formas.get(r.forma_code));
     porForma.set(r.forma_code, g);
     quitado += roundCents(Number(r.debt_settled_cents || 0));
     credito += roundCents(Number(r.credit_added_cents || 0));
@@ -117,6 +135,7 @@ function resumoRecebimentosCarteira(recebimentos, data, formasPagamento = []) {
   return {
     quantidade: doDia.length,
     totalCentavos: lista.reduce((s, g) => s + g.valorCentavos, 0),
+    taxaCentavos: lista.reduce((s, g) => s + g.taxaCentavos, 0),
     quitacaoFiadoCentavos: quitado,
     creditoAvulsoCentavos: credito,
     dinheiroCentavos: (porForma.get(FORMA_DINHEIRO) || { valorCentavos: 0 }).valorCentavos,
@@ -180,6 +199,10 @@ function resumoCaixaPeriodo({ inicio, fim, comandos = [], pagamentos = [], movim
     return {
       data,
       quantidadeComandas: base.quantidadeComandas,
+      vendidoCentavos: base.vendidoCentavos,
+      creditoUsadoCentavos: base.carteira.creditoUsadoCentavos,
+      fiadoCentavos: base.carteira.fiadoCentavos,
+      estornadoCarteiraCentavos: base.carteira.estornadoCentavos,
       totalBrutoCentavos: base.totalBrutoCentavos,
       liquidoEsperadoCentavos: base.liquidoEsperadoCentavos,
       estornosCentavos: base.estornos.valorCentavos,
@@ -206,6 +229,10 @@ function resumoCaixaPeriodo({ inicio, fim, comandos = [], pagamentos = [], movim
     inicio, fim,
     totais: {
       quantidadeComandas: soma('quantidadeComandas'),
+      vendidoCentavos: soma('vendidoCentavos'),
+      creditoUsadoCentavos: soma('creditoUsadoCentavos'),
+      fiadoCentavos: soma('fiadoCentavos'),
+      estornadoCarteiraCentavos: soma('estornadoCarteiraCentavos'),
       totalBrutoCentavos: soma('totalBrutoCentavos'),
       taxaTotalCentavos: soma('taxaTotalCentavos'),
       liquidoEsperadoCentavos: soma('liquidoEsperadoCentavos'),
