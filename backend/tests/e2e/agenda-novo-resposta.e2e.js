@@ -87,6 +87,20 @@ const confere = (rotulo, ok, detalhe = '') => { console.log(`${ok ? 'OK ' : 'FAL
   confere('resposta atrasada não fecha nem muda o agendamento seguinte', await p.isVisible('#modalNovoAgendamento') && await mostra(p, '#anCliente', /Outro Cliente/));
   await novo.sair(p);
 
+  // Fechou e abriu outro enquanto a tela ainda conferia a agenda: nada foi enviado, e a tela diz isso.
+  for (const [d, quais] of [[19, ['Corte']], [20, ['Corte', 'Barba']]]) {
+    await montar(d, '09:00', ...quais);
+    let soltarLeitura; const seguraLeitura = new Promise(ok => { soltarLeitura = ok; });
+    const rota = '**/api/agenda?data=' + dia(d);
+    let lendo; const leu = new Promise(ok => { lendo = ok; });
+    await p.route(rota, async r => { lendo(); await seguraLeitura; await r.continue(); });
+    await novo.agendar(p); await leu; await novo.sair(p);
+    await novo.abrirPeloMais(p); await novo.escolherCliente(p, 'Outro Cliente');
+    soltarLeitura();
+    confere('fechou antes do envio (' + quais.length + '): diz que não gravou, sem falar em troca de acesso', await mostra(p, 'body', /O horário anterior não foi gravado: a janela foi fechada/) && !(await noDia(dia(d), '09:00')).length && await mostra(p, '#anCliente', /Outro Cliente/));
+    await p.unroute(rota); await novo.sair(p);
+  }
+
   // 3) Outra pessoa entrou neste navegador: o formulário aberto não grava em nome dela.
   const po = await entrar('recepcao@dev.local');
   await novo.abrirPeloMais(po); await novo.semCliente(po); await novo.escolherServico(po, 'Corte'); await novo.escolherProfissional(po, 'Bruno'); await novo.definirQuando(po, dia(16), '09:00');

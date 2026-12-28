@@ -22,10 +22,10 @@ test('POST e reconciliação conservam a duração escolhida antes de consultar 
   const { readFileSync } = await import('node:fs');
   const { runInNewContext } = await import('node:vm');
   const fonte = readFileSync(new URL('../apps/business/js/ui/agenda.js', import.meta.url), 'utf8');
-  const funcao = fonte.slice(fonte.indexOf('async function criarAgendamento('), fonte.indexOf('function openActionSheet('));
+  const funcao = fonte.slice(fonte.indexOf('export function exigirMesmaAbertura('), fonte.indexOf('function openActionSheet('));
   const state = { agAbertura: { mesmoAcesso: () => true }, agDuracaoEscolhida:45 };
   let pedido, duvida;
-  const chamar = runInNewContext(funcao + '\ncriarAgendamento', {
+  const chamar = runInNewContext(funcao.replace('export ', '') + '\ncriarAgendamento', {
     state, clearBanner: () => {}, decidirEspera: async () => ({ ok:true }),
     duracaoNovoAgendamento: () => state.agDuracaoEscolhida,
     idsAntesDoAgendamento: async () => { state.agDuracaoEscolhida = 60; return []; },
@@ -43,10 +43,10 @@ test('profissional escolhido na combinação mantém duração do servidor mesmo
   const { readFileSync } = await import('node:fs');
   const { runInNewContext } = await import('node:vm');
   const fonte = readFileSync(new URL('../apps/business/js/ui/agenda.js', import.meta.url), 'utf8');
-  const funcao = fonte.slice(fonte.indexOf('async function criarAgendamento('), fonte.indexOf('function openActionSheet('));
+  const funcao = fonte.slice(fonte.indexOf('export function exigirMesmaAbertura('), fonte.indexOf('function openActionSheet('));
   const state = { agAbertura: { mesmoAcesso: () => true }, agDuracaoEscolhida:null };
   let pedido, duvida;
-  const chamar = runInNewContext(funcao + '\ncriarAgendamento', {
+  const chamar = runInNewContext(funcao.replace('export ', '') + '\ncriarAgendamento', {
     state, clearBanner: () => {}, decidirEspera: async () => ({ ok:true }),
     duracaoNovoAgendamento: () => 60, // catálogo, slots do profissional ainda não chegaram
     idsAntesDoAgendamento: async () => [],

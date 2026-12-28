@@ -798,6 +798,12 @@ async function decidirEspera(clienteId, servicoId) {
   return pedido.decisao === 'baixar' ? { ok: true, listaEsperaId: pedido.id, baixarOutroServico: true } : { ok: true, listaEsperaId: undefined };
 }
 
+// Chamado antes do envio: outra pessoa entrou, ou a janela já é de outro agendamento. Diz qual dos dois foi.
+export function exigirMesmaAbertura(abertura) {
+  if (!abertura?.mesmoAcesso()) throw new StaleContextError();
+  if (abertura !== state.agAbertura) throw new Error('O horário anterior não foi gravado: a janela foi fechada antes do envio.');
+}
+
 async function criarAgendamento(clienteId, servicoId, profissionalId, data, horario, permitirConflito, foraDaDisponibilidade = false, aceitarAvisos = false, duracaoConfirmada) {
   clearBanner();
   const abertura = state.agAbertura;
@@ -811,9 +817,9 @@ async function criarAgendamento(clienteId, servicoId, profissionalId, data, hora
   try {
     const espera = await decidirEspera(clienteId, servicoId);
     if (!espera.ok) return; // voltou: nada é gravado e o formulário continua aberto
-    if (abertura !== state.agAbertura || !abertura?.mesmoAcesso()) throw new StaleContextError();
+    exigirMesmaAbertura(abertura);
     idsAntes = await idsAntesDoAgendamento(data);
-    if (abertura !== state.agAbertura || !abertura?.mesmoAcesso()) throw new StaleContextError();
+    exigirMesmaAbertura(abertura);
     enviado = true;
     await api('/agenda', { method: 'POST', body: { clienteId, servicoId, profissionalId, data, horario, duracaoMin: duracaoEscolhida, permitirConflito: !!permitirConflito, foraDaDisponibilidade, aceitarAvisos, listaEsperaId: espera.listaEsperaId, baixarEsperaOutroServico: espera.baixarOutroServico ? true : undefined } });
     enviado = false;

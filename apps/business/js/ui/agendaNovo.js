@@ -10,7 +10,7 @@ import { abrirOpcoes, adicionarExtra, consultarCombinacoes, extrasEscolhidos, gr
 import { resetClienteRapido } from './clienteRapido.js';
 import { idsAntesDoAgendamento, lerNovosAgendamentos } from './retornoCliente.js';
 import { previaDaSerie, repeticaoEscolhida, resetRepeticao } from './series.js';
-import { avisarReguaCliente, confirmarNovoAgendamento, detectConflict, duracaoNovoAgendamento, refreshAgendaSlots, updateNovoAgendamentoPreview } from './agenda.js';
+import { avisarReguaCliente, confirmarNovoAgendamento, detectConflict, duracaoNovoAgendamento, exigirMesmaAbertura, refreshAgendaSlots, updateNovoAgendamentoPreview } from './agenda.js';
 
 const el = id => document.getElementById(id);
 const mostrar = (id, sim) => el(id).classList.toggle('hidden', !sim);
@@ -522,7 +522,7 @@ async function gravar(encaixar = false) {
       if (!abertura?.mesmoAcesso()) throw new StaleContextError();
       const pedido = { abertura, data: data(), clienteId: cliente(), etapas: s.opcao.etapas };
       const idsAntes = await idsAntesDoAgendamento(pedido.data);
-      if (abertura !== state.agAbertura || !abertura?.mesmoAcesso()) throw new StaleContextError();
+      exigirMesmaAbertura(abertura);
       envio = { ...pedido, idsAntes };
       await gravarCombinacao({ data: envio.data, clienteId: envio.clienteId }, s.opcao);
       if (abertura === state.agAbertura) el('modalNovoAgendamento').classList.add('hidden');
