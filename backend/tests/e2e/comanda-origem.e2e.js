@@ -1,0 +1,139 @@
+// E2E: a comanda volta para a tela de onde a pessoa veio (Agenda ou Comandas), no mesmo dia e na
+// mesma altura, com um toque: "Fechar sem reagendar", um horário de retorno ou "Voltar".
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const { chromium } = require('playwright');
+const { fecharComanda, escolherForma, adicionarItem } = require('./montar-comanda');
+const API = process.env.E2E_API || 'http://127.0.0.1:3399';
+const BASE = `${process.env.E2E_WEB || 'http://127.0.0.1:5599'}/index.html?apiBase=${API}/api`;
+const HOJE = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+const db = async t => (await fetch(`${API}/__db/${t}`)).json();
+const plantar = async (t, linhas) => assert.equal((await fetch(`${API}/__db/${t}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(linhas) })).status, 200);
+
+(async () => {
+  const empresa = (await db('empresas'))[0].id;
+  const corte = (await db('servicos')).find(s => s.nome === 'Corte');
+  const [ana, bruno] = ['Ana', 'Bruno'];
+  const equipe = await db('profissionais');
+  const quem = nome => equipe.find(x => x.nome === nome).id;
+  const clientes = Array.from({ length: 14 }, (_, i) => ({ id: randomUUID(), empresa_id: empresa, nome: `Origem ${String(i).padStart(2, '0')}`, ativo: true }));
+  await plantar('clientes', clientes);
+  const horario = (c, prof, hora) => ({ id: randomUUID(), empresa_id: empresa, profissional_id: quem(prof), servico_id: corte.id, cliente_id: c.id, data: HOJE, horario: hora + ':00', duracao_min: 15, status: 'agendado', valor_centavos: 6000 });
+  // Bruno tem o dia cheio: a lista e a grade precisam rolar.
+  const ags = clientes.slice(0, 12).map((c, i) => horario(c, bruno, `${String(10 + Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`));
+  const daAna = horario(clientes[12], ana, '07:00');
+  await plantar('agendamentos', [...ags, daAna]);
+
+  const b = await chromium.launch();
+  const erros = [];
+  const entrar = async papel => {
+    const p = await (await b.newContext({ viewport: { width: 360, height: 640 }, serviceWorkers: 'block' })).newPage();
+    p.setDefaultTimeout(8000);
+    p.on('pageerror', e => erros.push(e.message));
+    p.on('dialog', d => d.accept());
+    await p.goto(BASE);
+    await p.fill('#loginEmail', `${papel}@dev.local`); await p.fill('#loginSenha', 'dev12345'); await p.click('#btnLogin');
+    await p.waitForSelector('#appRoot:not(.hidden)');
+    return p;
+  };
+  try {
+    const p = await entrar('recepcao');
+    const aba = () => p.locator('.nav-btn.active').getAttribute('data-tab');
+    const altura = () => p.evaluate(() => [Math.round(window.scrollY), Math.round(document.getElementById('timelineContainer').scrollTop)]);
+    const aviso = texto => p.locator('.toast').filter({ hasText: texto }).last();
+    const situacao = async id => (await db('agendamentos')).find(a => a.id === id).status;
+    const cobrarNaAgenda = async ag => {
+      const card = p.locator(`.ag-card[data-ag-id="${ag.id}"]`);
+      await card.scrollIntoViewIfNeeded();
+      await card.click();
+      const antes = await altura();
+      await p.click('[data-sheet-action="checkout"]');
+      await p.waitForSelector('#comandasCheckout:not(.hidden)');
+      return antes;
+    };
+
+    // ---- Agenda: "Fechar sem reagendar" é um toque, e a grade volta na mesma altura ----
+    await p.locator(`.ag-card[data-ag-id="${ags[9].id}"]`).waitFor();
+    let antes = await cobrarNaAgenda(ags[9]);
+    assert.ok(antes[0] + antes[1] > 0, 'o teste precisa de uma Agenda rolada');
+    await escolherForma(p, 'pix'); await fecharComanda(p);
+    assert.equal(await p.textContent('#btnSairDaComanda'), 'Fechar sem reagendar');
+    assert.equal(await p.getByText('Nova comanda', { exact: true }).isVisible().catch(() => false), false);
+    await p.click('#btnSairDaComanda');
+    assert.equal(await aba(), 'agenda');
+    await aviso('Comanda fechada, R$').waitFor();
+    assert.match(await aviso('Comanda fechada').innerText(), /60,00/);
+    await p.waitForTimeout(500); // a grade relê a agenda depois do fechamento
+    assert.deepEqual(await altura(), antes, 'mesma altura');
+    assert.equal(await situacao(ags[9].id), 'concluido');
+
+    // ---- Agenda: "Voltar" antes de fechar guarda a comanda e volta para a Agenda ----
+    antes = await cobrarNaAgenda(ags[8]);
+    await p.click('#btnVoltarCheckoutComandas');
+    assert.equal(await aba(), 'agenda');
+    assert.deepEqual(await altura(), antes);
+    assert.equal(await situacao(ags[8].id), 'agendado');
+    // A comanda guardada abre por Comandas e, dali, "Voltar" fica em Comandas.
+    await p.click('#navCheckout');
+    assert.match(await p.textContent('#btnNovaComanda'), /Continuar/);
+    await p.click('#btnNovaComanda'); await p.click('#btnVoltarCheckoutComandas');
+    assert.equal(await aba(), 'checkout');
+    assert.equal(await p.isVisible('#comandasHome'), true);
+
+    // ---- Agenda: marcar o retorno também volta sozinho, com Desfazer na chegada ----
+    await p.click('#navAgenda');
+    await cobrarNaAgenda(ags[7]);
+    await escolherForma(p, 'pix'); await fecharComanda(p);
+    const total = (await db('agendamentos')).length;
+    await p.locator('.co-retorno-vaga:not([disabled])').first().click();
+    await aviso('Retorno marcado').waitFor();
+    assert.equal(await aba(), 'agenda');
+    assert.equal((await db('agendamentos')).length, total + 1);
+    await aviso('Retorno marcado').locator('.toast-action-btn').click();
+    await aviso('Retorno desfeito').waitFor();
+    assert.equal((await db('agendamentos')).at(-1).status, 'cancelado');
+    assert.equal(await aba(), 'agenda');
+
+    // ---- Comandas: volta para a lista, com foco na venda que acabou de fechar ----
+    const adm = await entrar('admin');
+    await adm.click('#navCheckout');
+    await adm.locator(`[data-comandas-checkout="${ags[4].id}"]`).first().click();
+    await escolherForma(adm, 'pix'); await fecharComanda(adm);
+    const venda = (await adm.textContent('#resComandaId')).trim();
+    await adm.click('#btnSairDaComanda');
+    await adm.waitForFunction(id => document.activeElement?.dataset.comandasHistorico === id, venda);
+    assert.equal(await adm.locator('.nav-btn.active').getAttribute('data-tab'), 'checkout');
+    assert.equal(await situacao(ags[4].id), 'concluido');
+    await adm.close();
+    await p.click('#navCheckout');
+
+    // ---- Venda sem cliente: não há retorno, e o botão diz só "Fechar" ----
+    await p.click('#btnNovaComanda');
+    await adicionarItem(p, 'Corte', 'Bruno'); await escolherForma(p, 'pix'); await fecharComanda(p);
+    assert.equal(await p.textContent('#btnSairDaComanda'), 'Fechar');
+    await p.click('#btnSairDaComanda');
+    assert.equal(await p.isVisible('#comandasHome'), true);
+
+    // ---- Recarregar perde a origem: cai em Comandas, sem travar ----
+    await p.click('#navAgenda');
+    await cobrarNaAgenda(ags[2]);
+    await p.waitForFunction(() => /^Salvo/.test(document.getElementById('coRascunhoStatus').textContent));
+    await p.reload(); await p.waitForSelector('#appRoot:not(.hidden)');
+    await p.click('#navCheckout'); await p.click('#btnNovaComanda'); await p.click('#btnVoltarCheckoutComandas');
+    assert.equal(await aba(), 'checkout');
+
+    // ---- Quem atende cobra pelo cartão de agora, no alto da Agenda, e volta já vendo o próximo ----
+    const pro = await entrar('profissional');
+    const cartao = pro.locator('#btnAgoraAcao');
+    await cartao.waitFor();
+    const primeiro = await cartao.getAttribute('data-agora-id');
+    for (let i = 0; i < 5 && !(await pro.isVisible('#comandasCheckout')); i++) { await cartao.click(); await pro.waitForTimeout(400); }
+    await pro.waitForSelector('#comandasCheckout');
+    await escolherForma(pro, 'pix'); await fecharComanda(pro);
+    await pro.click('#btnSairDaComanda');
+    assert.equal(await pro.locator('.nav-btn.active').getAttribute('data-tab'), 'agenda');
+    await pro.waitForFunction(id => document.getElementById('btnAgoraAcao')?.dataset.agoraId !== id, primeiro);
+    assert.deepEqual(erros, []);
+    console.log('E2E comanda-origem OK');
+  } finally { await b.close(); }
+})().catch(e => { console.error('E2E FALHOU', e); process.exit(1); });

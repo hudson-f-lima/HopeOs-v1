@@ -4,6 +4,7 @@
 // mais perto da data e da hora de costume. Nada é reservado antes do toque, e o servidor confere de novo.
 import { api, onAuthContextChanged } from '../api.js';
 import { state, stateBus, sessionPode } from '../state.js';
+import { showToast } from './toast.js';
 import { addDays, confirmAction, escapeHtml, formatDDMM, nowHHMM, showBanner, todayStr, WEEKDAY_LABELS } from '../utils.js';
 
 const INTERVALOS = [15, 21, 30];
@@ -68,7 +69,20 @@ const juntar = nomes => [...new Set(nomes)].join(', ').replace(/, ([^,]*)$/, ' e
 const quando = lista => juntar(lista.map(o => o.inicio + ' de ' + formatDDMM(o.data)));
 const comQuem = o => juntar(o.etapas.map(e => e.profissionalNome));
 
+// O botão de sair diz o que acontece: sem retorno a oferecer, é só "Fechar".
+function desenharSaida() {
+  const b = document.getElementById('btnSairDaComanda');
+  if (!b) return;
+  const oferece = Boolean(atual && !atual.marcado);
+  b.textContent = !oferece ? 'Fechar' : atual.fase === 'incerto' ? 'Fechar sem conferir' : 'Fechar sem reagendar';
+  b.classList.toggle('btn-primary', !oferece);
+  b.classList.toggle('btn-secondary', oferece);
+  b.disabled = Boolean(atual?.ocupado);
+  b.dataset.duvida = atual?.incertos.length ? quando(atual.incertos) : '';
+}
+
 function desenhar() {
+  desenharSaida();
   const box = caixa();
   if (!box) return;
   box.classList.toggle('hidden', !atual);
@@ -135,6 +149,12 @@ function mostrarMarcado(a, o, { id, grupoId } = {}) {
   Object.assign(a, { ocupado: false, fase: 'pronto', msg: '', incertos: a.incertos.filter(x => !mesmoHorario(x, o)), marcado: { ...o, id, grupoId } });
   desenhar();
   document.getElementById('coRetornoTitulo')?.focus?.({ preventScroll: true });
+  if (a.incertos.length) return; // outro pedido ainda em dúvida: a pessoa lê antes de sair
+  const { marcado } = a;
+  stateBus.dispatchEvent(new CustomEvent('retorno:marcado', { detail: {
+    tipo: 'success', titulo: 'Retorno marcado', mensagem: `${dia(o.data)} às ${o.inicio}, com ${comQuem(o)}${id || grupoId ? '' : '. Já está na agenda.'}`,
+    desfazer: (id || grupoId) && sessionPode('agenda:cancelar') ? () => desfazerNaChegada(marcado) : null
+  } }));
 }
 
 // Lê a agenda antes de oferecer ou enviar outro horário. Devolve true quando nenhum dos pedidos aparece nela.
@@ -203,15 +223,29 @@ async function marcar(o) {
   }
 }
 
+async function cancelarRetorno({ id, grupoId }) {
+  if (grupoId) await api('/agenda/atendimentos/' + encodeURIComponent(grupoId) + '/cancelar', { method: 'POST', body: { escopo: 'todas' } });
+  else await api('/agenda/' + encodeURIComponent(id) + '/status', { method: 'PATCH', body: { novoStatus: 'cancelado' } });
+  stateBus.dispatchEvent(new Event('agenda:recarregar'));
+}
+
+// O aviso da chegada já saiu da comanda: desfazer só cancela o horário, a comanda continua fechada.
+async function desfazerNaChegada(marcado) {
+  try {
+    await cancelarRetorno(marcado);
+    showToast({ type: 'success', message: 'Retorno desfeito. A comanda continua fechada.' });
+  } catch (err) {
+    showToast({ type: 'error', message: err.message || 'Não consegui desfazer. Cancele pela Agenda.' });
+  }
+}
+
 async function desfazer() {
   const a = atual;
   if (!a.marcado || a.ocupado) return;
   Object.assign(a, { ocupado: true, msg: '' });
   desenhar();
   try {
-    if (a.marcado.grupoId) await api('/agenda/atendimentos/' + encodeURIComponent(a.marcado.grupoId) + '/cancelar', { method: 'POST', body: { escopo: 'todas' } });
-    else await api('/agenda/' + encodeURIComponent(a.marcado.id) + '/status', { method: 'PATCH', body: { novoStatus: 'cancelado' } });
-    stateBus.dispatchEvent(new Event('agenda:recarregar'));
+    await cancelarRetorno(a.marcado);
     if (a !== atual) return;
     a.marcado = null;
     await procurar(a.dias);

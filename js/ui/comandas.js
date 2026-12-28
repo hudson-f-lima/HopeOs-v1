@@ -2,6 +2,7 @@ import { api, onAuthContextChanged } from '../api.js';
 import { state, stateBus, alcanceDaPermissao, podeFecharAtendimento, avisoDiaFuturo, findClienteNome, findProfissionalNome, findServicoNome } from '../state.js';
 import { addDays, agoraNoSalao, centsToBRL, closeModal, confirmAction, escapeHtml, formatDDMM, openModal, showBanner, WEEKDAY_LABELS } from '../utils.js';
 import { temRascunhoCheckout } from './checkout.js';
+import { showToast } from './toast.js';
 import { abrirEstornoDaComanda, podeEstornar } from './estorno.js';
 import { createHopeDateCalendar } from './components/dateCalendar.js';
 import { daysBetween, MAX_RANGE_DAYS } from '../calendar-grid.js';
@@ -23,6 +24,7 @@ const BLOCOS_DE_DIA = 6;
 let tela = 'lista';
 let selecao = null; // { tipo: 'agenda' | 'historico', item }
 let origemLista = null;
+let abaDeOrigem = null; // { aba, id }: a comanda foi aberta pela Agenda ou por outra aba
 let listaDesatualizada = true;
 let limparAntes = false; // cobrou ou estornou: a lista antiga não pode continuar à vista
 let busca = 0;
@@ -649,6 +651,7 @@ function exibir(novaTela) {
 function exibirLista() {
   selecao = null;
   origemLista = null;
+  abaDeOrigem = null;
   el('comandasDetalheConteudo').replaceChildren();
   exibir('lista');
 }
@@ -672,6 +675,17 @@ function abrirDetalhe(tipo, item) {
   el('comandasDetalheConteudo').innerHTML = tipo === 'agenda' ? detalheAgenda(item) : detalheHistorico(item);
   exibir('detalhe');
   el('comandasDetalheTitulo').focus();
+}
+
+// Da comanda, volta para a tela de onde a pessoa veio. A aba guarda o dia e a rolagem dela.
+function sairDoCheckout() {
+  const origem = abaDeOrigem;
+  const botao = origem && document.querySelector(`.nav-btn[data-tab="${origem.aba}"]`);
+  if (!botao || botao.classList.contains('hidden') || sessao !== state.session) return voltar();
+  exibirLista();
+  stateBus.dispatchEvent(new CustomEvent('tab:change', { detail: origem.aba }));
+  const card = document.querySelector(`.ag-card[data-ag-id="${CSS.escape(origem.id)}"]`);
+  (origem.aba === 'agenda' && card ? card : botao).focus({ preventScroll: true });
 }
 
 async function voltar() {
@@ -702,13 +716,15 @@ async function voltar() {
   const linha = [...el('comandasRegistros').querySelectorAll(`button[${atributo}]`)]
     .find(botao => botao.getAttribute(atributo) === origem.id);
   if (!linha) {
-    titulo.focus();
+    titulo.focus({ preventScroll: true });
+    window.scrollTo(origem.x || 0, origem.y || 0);
     return;
   }
   if (origem.y === undefined) linha.focus();
   else {
     linha.focus({ preventScroll: true });
     window.scrollTo(origem.x, origem.y);
+    if (origem.cobrada) linha.scrollIntoView?.({ block: 'center' }); // cobrada, a linha muda de grupo
   }
 }
 
@@ -781,7 +797,12 @@ export function initComandas(mostrarAbaCheckout) {
   });
   el('btnComandasLimpar').addEventListener('click', () => { limparBusca(); desenhar(); el('comandasBusca').focus(); });
   el('btnVoltarComandas').addEventListener('click', voltar);
-  el('btnVoltarCheckoutComandas').addEventListener('click', voltar);
+  el('btnVoltarCheckoutComandas').addEventListener('click', sairDoCheckout);
+  stateBus.addEventListener('checkout:sair', ({ detail: aviso }) => {
+    if (state.activeTab === 'checkout' && tela === 'checkout') sairDoCheckout();
+    if (aviso) showToast({ type: aviso.tipo, title: aviso.titulo, message: aviso.mensagem, duration: aviso.desfazer ? 8000 : 4000,
+      action: aviso.desfazer ? { label: 'Desfazer', onClick: aviso.desfazer } : undefined });
+  });
   el('comandasRegistros').addEventListener('click', tocarNaLista);
   el('comandasDetalhe').addEventListener('click', tocarNoDetalhe);
   // Na captura: o Esc geral só esconde a folha, e a lista precisa saber que ela fechou.
@@ -795,13 +816,8 @@ export function initComandas(mostrarAbaCheckout) {
     if (!pode('comanda:fechar')) return;
     if (state.activeTab !== 'checkout' && item) {
       sessao = state.session;
-      const dia = diaDe(item) || hoje();
-      ini = dia === hoje() ? '' : dia;
-      fim = ini;
-      filtro = null;
-      limparBusca();
-      origemLista = { id: item.id, tipo: 'agenda', chave: chave() };
-      listaDesatualizada = true;
+      origemLista = null;
+      abaDeOrigem = { aba: state.activeTab, id: item.id };
     } else if (tela === 'lista') {
       origemLista = { id: item?.id, tipo: 'agenda', chave: chave(), x: window.scrollX, y: window.scrollY };
     }
@@ -812,7 +828,12 @@ export function initComandas(mostrarAbaCheckout) {
   stateBus.addEventListener('catalog:updated', () => { if (sessao && sessao === state.session) desenhar(); });
   stateBus.addEventListener('agenda:updated', () => invalidarLista(false));
   stateBus.addEventListener('estorno:feito', () => invalidarLista(true));
-  stateBus.addEventListener('checkout:closed', () => { limparBusca(); invalidarLista(true); });
+  stateBus.addEventListener('checkout:closed', ({ detail }) => {
+    // O atendimento cobrado vira venda: na volta, a linha dele é a da comanda.
+    if (tela === 'checkout' && origemLista && detail?.comandoId) origemLista = { ...origemLista, id: detail.comandoId, tipo: 'historico', cobrada: true };
+    limparBusca();
+    invalidarLista(true);
+  });
   // Sem botão Atualizar: voltar ao app depois de um minuto lê de novo.
   document.addEventListener?.('visibilitychange', () => {
     if (document.visibilityState !== 'visible' || !carregadaEm) return;

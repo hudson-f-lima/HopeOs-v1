@@ -4,7 +4,7 @@
 // atendeu sem vaga; consulta que falha; comanda sem cliente; Simular parado e abertura do app sem internet.
 const { autorizacaoAdmin } = require('./sessao-fixture');
 const { chromium } = require('playwright');
-const { escolherCliente, adicionarItem, escolherForma, fecharComanda } = require('./montar-comanda');
+const { escolherCliente, adicionarItem, escolherForma, fecharComanda, outraComanda } = require('./montar-comanda');
 
 const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
 const API = process.env.E2E_API || 'http://127.0.0.1:3399';
@@ -27,12 +27,23 @@ const vagas = async p => {
 };
 const dias = lista => lista.map(v => v.dia.slice(-5));
 async function montarEFechar(p, itens, cliente) {
-  if (await p.isVisible('#btnOutraComanda')) await p.click('#btnOutraComanda');
+  if (await p.isVisible('#btnSairDaComanda')) await outraComanda(p);
+  else if (await p.isVisible('#btnNovaComanda')) await p.click('#btnNovaComanda');
   if (cliente) await escolherCliente(p, cliente);
   for (const [servico, prof] of itens) await adicionarItem(p, servico, prof);
   await escolherForma(p, 'pix');
   await fecharComanda(p);
 }
+
+// Marcado, a tela volta sozinha para a lista de onde a comanda saiu, com o aviso na chegada.
+async function chegada(p, titulo = 'Retorno marcado') {
+  const aviso = p.locator('.toast').filter({ hasText: titulo }).last();
+  await aviso.waitFor();
+  return { texto: await aviso.innerText(), naLista: await p.isVisible('#comandasHome') && !(await p.isVisible('#comandasCheckout')), aviso };
+}
+const marcou = p => p.locator('.toast').filter({ hasText: 'Retorno marcado' }).count();
+const limparAvisos = p => p.waitForFunction(() => { document.querySelectorAll('.toast-close').forEach(b => b.click()); return !document.querySelector('.toast'); });
+async function desfazer(p, c) { await c.aviso.locator('.toast-action-btn').click(); await chegada(p, 'Retorno desfeito'); await limparAvisos(p); }
 
 (async () => {
   const profs = await db('profissionais');
@@ -80,15 +91,15 @@ async function montarEFechar(p, itens, cliente) {
   v = await vagas(p);
   confere('21 dias: o próprio dia e os vizinhos', JSON.stringify(dias(v)) === JSON.stringify([20, 21, 22].map(n => ddmm(dia(n)))), JSON.stringify(v));
   let antes = (await db('agendamentos')).length;
+  confere('pular o retorno é um botão só, sem destaque', (await p.textContent('#btnSairDaComanda')) === 'Fechar sem reagendar' && await p.locator('#btnSairDaComanda.btn-secondary').count() === 1);
   await p.click('.co-retorno-vaga >> nth=1');
-  await p.waitForSelector('.co-retorno-feito');
+  let c = await chegada(p);
   let novos = (await db('agendamentos')).slice(antes);
   confere('um toque marca os dois serviços em sequência, no dia escolhido', novos.length === 2 && new Set(novos.map(a => a.grupo_id)).size === 1 && novos.every(a => a.data === dia(21) && a.profissional_id === ana.id && a.status === 'agendado'), JSON.stringify(novos.map(a => [a.data, a.horario, a.status])));
-  confere('a tela confirma dia, hora e pessoa', (await p.textContent('.co-retorno-feito')).includes(`${ddmm(dia(21))} às ${v[1].hora}, com Ana`), await p.textContent('.co-retorno-feito'));
-  await p.click('[data-retorno="desfazer"]');
-  await p.waitForSelector('.co-retorno-vaga');
+  confere('volta sozinha para a lista e confirma dia, hora e pessoa', c.naLista && c.texto.includes(`${ddmm(dia(21))} às ${v[1].hora}, com Ana`), c.texto);
+  await desfazer(p, c);
   novos = (await db('agendamentos')).slice(antes);
-  confere('desfazer cancela as duas etapas e volta às opções', novos.length === 2 && novos.every(a => a.status === 'cancelado'));
+  confere('desfazer na chegada cancela as duas etapas', novos.length === 2 && novos.every(a => a.status === 'cancelado'));
 
   // ---- Um serviço: dia cheio não aparece, horário ocupado na hora, marcar e desfazer ----
   await montarEFechar(p, [['Corte', 'Bruno']], 'Cliente Teste');
@@ -102,14 +113,14 @@ async function montarEFechar(p, itens, cliente) {
   await p.click('.co-retorno-vaga >> nth=1');
   await p.waitForFunction(h => { const n = document.querySelectorAll('.co-retorno-vaga')[1]; return n && !n.disabled && n.querySelector('b').textContent !== h; }, v[1].hora);
   esperado = null;
-  confere('horário ocupado na hora: nada é marcado e a lista se renova', (await db('agendamentos')).length === antes && !(await p.isVisible('.co-retorno-feito')));
+  confere('horário ocupado na hora: nada é marcado e a lista se renova', (await db('agendamentos')).length === antes && await p.isVisible('#cardResultado') && !(await marcou(p)));
   await p.click('.co-retorno-vaga >> nth=0');
-  await p.waitForSelector('.co-retorno-feito');
+  c = await chegada(p);
   novos = (await db('agendamentos')).slice(antes);
   confere('um serviço vira um agendamento simples', novos.length === 1 && !novos[0].grupo_id && novos[0].data === dia(29) && novos[0].profissional_id === bruno.id, JSON.stringify(novos));
-  await p.click('[data-retorno="desfazer"]');
-  await p.waitForSelector('.co-retorno-vaga');
+  await desfazer(p, c);
   confere('desfazer cancela o agendamento simples', (await db('agendamentos')).slice(antes)[0].status === 'cancelado');
+  await montarEFechar(p, [['Corte', 'Bruno']], 'Cliente Teste');
 
   // ---- Quem atendeu sem vaga: diz isso e só mostra outra pessoa se pedirem ----
   await p.click('[data-retorno="dias"][data-valor="21"]');
@@ -142,9 +153,9 @@ async function montarEFechar(p, itens, cliente) {
   };
   // Insiste como uma pessoa faria: enquanto a tela não confirmar, toca no primeiro horário que ela oferecer.
   const insistir = async () => {
-    for (let i = 0; i < 3 && !(await p.isVisible('.co-retorno-feito')); i++) {
+    for (let i = 0; i < 3 && !(await marcou(p)); i++) {
       if (await p.isVisible('.co-retorno-vaga:not([disabled])')) await p.click('.co-retorno-vaga:not([disabled]) >> nth=0');
-      await p.waitForFunction(() => document.querySelector('.co-retorno-feito') || !/Marcando|Procurando|Conferindo/.test(document.getElementById('coRetornoMsg')?.textContent || ''));
+      await p.waitForFunction(() => /Retorno marcado/.test(document.getElementById('toast-container').textContent) || !/Marcando|Procurando|Conferindo/.test(document.getElementById('coRetornoMsg')?.textContent || ''));
     }
   };
   esperado = 409;
@@ -160,8 +171,10 @@ async function montarEFechar(p, itens, cliente) {
     await p.unroute(rota);
     novos = await conta(antes);
     confere(`resposta perdida, ${nome}: uma reserva só`, novos.length === linhas, JSON.stringify(novos.map(a => [a.data, a.horario])));
-    confere(`resposta perdida, ${nome}: a tela mostra a reserva gravada`, (await p.textContent('.co-retorno-feito')).includes(`${v[0].dia} às ${v[0].hora}, com Ana`), await p.textContent('.co-retorno-feito'));
-    confere(`resposta perdida, ${nome}: sem certeza de quem marcou, não oferece desfazer`, !(await p.isVisible('[data-retorno="desfazer"]')) && /cancele pela Agenda/.test(await p.textContent('#coRetorno')));
+    c = await chegada(p);
+    confere(`resposta perdida, ${nome}: a tela mostra a reserva gravada`, c.texto.includes(`${v[0].dia} às ${v[0].hora}, com Ana`), c.texto);
+    confere(`resposta perdida, ${nome}: sem certeza de quem marcou, não oferece desfazer`, await c.aviso.locator('.toast-action-btn').count() === 0 && /Já está na agenda/.test(c.texto));
+    await limparAvisos(p);
   }
 
   const soODia = /\/api\/agenda\?data=[\d-]+$/;
@@ -173,10 +186,11 @@ async function montarEFechar(p, itens, cliente) {
   await p.click('.co-retorno-vaga >> nth=0');
   await p.waitForSelector('[data-retorno="conferir"]:not([disabled])');
   confere('sem resposta e sem agenda: diz que não sabe e não oferece outro horário', /Não sei se o retorno/.test(await p.textContent('#coRetornoMsg')) && (await p.$$('.co-retorno-vaga')).length === 0 && await p.isDisabled('[data-retorno="dias"][data-valor="21"]'), await p.textContent('#coRetornoMsg'));
+  confere('na dúvida, não volta sozinha, e sair avisa que falta conferir', await p.isVisible('#cardResultado') && (await p.textContent('#btnSairDaComanda')) === 'Fechar sem conferir');
   await p.unroute(soODia); await p.unroute('**/api/agenda');
   await p.click('[data-retorno="conferir"]');
-  await p.waitForSelector('.co-retorno-feito');
-  confere('"Conferir agora" acha a reserva gravada, sem criar outra', (await conta(antes)).length === 1 && (await p.textContent('.co-retorno-feito')).includes(`${v[0].dia} às ${v[0].hora}`));
+  c = await chegada(p); await limparAvisos(p);
+  confere('"Conferir agora" acha a reserva gravada, sem criar outra', (await conta(antes)).length === 1 && c.texto.includes(`${v[0].dia} às ${v[0].hora}`), c.texto);
 
   // Outra pessoa marca o mesmo horário para o mesmo cliente enquanto a lista está na tela.
   const dataDe = vaga => dia([...Array(40).keys()].find(n => ddmm(dia(n)) === vaga.dia.slice(-5)));
@@ -186,8 +200,9 @@ async function montarEFechar(p, itens, cliente) {
   antes = (await db('agendamentos')).length;
   await marcarPorFora(v[0]);
   await p.click('.co-retorno-vaga >> nth=0');
-  await p.waitForSelector('.co-retorno-feito');
-  confere('reserva que já existia: mostra, não cria outra e não oferece desfazer', (await conta(antes)).length === 1 && !(await p.isVisible('[data-retorno="desfazer"]')), await p.textContent('#coRetorno'));
+  c = await chegada(p);
+  confere('reserva que já existia: mostra, não cria outra e não oferece desfazer', (await conta(antes)).length === 1 && await c.aviso.locator('.toast-action-btn').count() === 0, c.texto);
+  await limparAvisos(p);
 
   // Pedido sem resposta que ainda não aparece na agenda: a tela não afirma que falhou, e o aviso não some.
   await montarEFechar(p, [['Corte', 'Ana']], 'Cliente Teste');
@@ -201,21 +216,22 @@ async function montarEFechar(p, itens, cliente) {
   await p.click('[data-retorno="dias"][data-valor="30"]'); await p.waitForSelector('.co-retorno-vaga');
   confere('trocar o intervalo não apaga a dúvida', await semResposta());
   await p.click('.co-retorno-vaga >> nth=0'); await p.waitForSelector('.co-retorno-feito');
-  confere('marcar outro horário mantém o aviso do pedido sem resposta', (await conta(antes)).length === 1 && await semResposta() && await p.isVisible('[data-retorno="desfazer"]'), await p.textContent('#coRetorno'));
+  confere('marcar outro horário mantém o aviso do pedido sem resposta', (await conta(antes)).length === 1 && await semResposta() && await p.isVisible('[data-retorno="desfazer"]') && !(await marcou(p)), await p.textContent('#coRetorno'));
   await p.click('[data-retorno="desfazer"]'); await p.waitForSelector('.co-retorno-vaga');
   await marcarPorFora(v[0]); // o envio perdido chega atrasado
   await p.click('.co-retorno-vaga >> nth=1');
-  await p.waitForFunction(h => document.querySelector('.co-retorno-feito')?.textContent.includes(h), v[0].dia);
-  confere('envio que chega atrasado: outro toque não cria a segunda reserva', (await conta(antes)).length === 1 && (await p.textContent('.co-retorno-feito')).includes(`${v[0].dia} às ${v[0].hora}`), await p.textContent('.co-retorno-feito'));
+  c = await chegada(p);
+  confere('envio que chega atrasado: outro toque não cria a segunda reserva', (await conta(antes)).length === 1 && c.naLista && c.texto.includes(`${v[0].dia} às ${v[0].hora}`), c.texto);
+  await limparAvisos(p);
   await p.unroute('**/api/agenda');
   esperado = null;
 
   // ---- Sem cliente não há retorno ----
   await montarEFechar(p, [['Corte', 'Ana']]);
-  confere('sem cliente: resultado sem retorno', !(await p.isVisible('#coRetorno')) && (await p.textContent('#resForma')) === 'Pix');
+  confere('sem cliente: resultado sem retorno, e o botão diz só Fechar', !(await p.isVisible('#coRetorno')) && (await p.textContent('#btnSairDaComanda')) === 'Fechar' && (await p.textContent('#resForma')) === 'Pix');
 
   // ---- Sem internet ----
-  await p.click('#btnOutraComanda');
+  await outraComanda(p);
   await ctx.setOffline(true);
   await p.waitForSelector('#coOfflineAviso:not(.hidden)');
   confere('sem internet: conferir espera em vez de falhar', await p.isDisabled('#btnSimular') && /quando a internet voltar/.test(await p.textContent('#btnSimular')));

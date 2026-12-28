@@ -1417,7 +1417,7 @@ test('total corrigido pelo servidor refaz a divisão; resposta perdida retoma o 
 });
 
 // ---- Depois de fechar: só o resultado, e o retorno do cliente em dia aberto ----
-test('fechar esconde o formulário e avisa o retorno; "Nova comanda" e qualquer edição desfazem os dois', async () => {
+test('fechar esconde o formulário e avisa o retorno; sair e qualquer edição desfazem os dois', async () => {
   const f = await montarCheckout(sessao, armazenamentoEmMemoria().transacao, () => ({ saved: { comandoId: 'fechada-02' } }));
   const avisos = [];
   f.stateBus.addEventListener('checkout:resultado', e => avisos.push(e.detail));
@@ -1430,7 +1430,10 @@ test('fechar esconde o formulário e avisa o retorno; "Nova comanda" e qualquer 
   assert.equal(visivel(f, 'cardResultado'), true);
   assert.match(f.document.getElementById('resForma').textContent, /Pix · Joana/);
   assert.deepEqual([avisos.at(-1).clienteId, avisos.at(-1).itens.map(i => i.servicoId)], ['cliente-1', ['serv-1']]);
-  f.document.getElementById('btnOutraComanda').click();
+  const saidas = [];
+  f.stateBus.addEventListener('checkout:sair', e => saidas.push(e.detail.titulo));
+  f.document.getElementById('btnSairDaComanda').click();
+  assert.match(saidas.join(), /^Comanda fechada, \d/);
   assert.equal(fechada(), false);
   assert.equal(visivel(f, 'cardResultado'), false);
   assert.equal(avisos.at(-1), null);
