@@ -1,6 +1,6 @@
 # PROJECT STATE — HOPE OS (HopeOs-v1)
 
-**Fonte única do status.** Conferido em 2026-12-27 (Brasília) sobre `origin/main@06ecb81`, no GitHub, no Render e na lista de migrations do Supabase. Para saber se ainda vale, use [Como conferir](#como-conferir). Decisões: [DECISIONS.md](DECISIONS.md). Regras de trabalho: [AGENTS.md](../AGENTS.md).
+**Fonte única do status.** App/API conferidos em 2026-12-28 às 00h01 (Brasília), sobre `origin/main@e1440fe`, no GitHub e Render. Última conferência registrada das migrations do Supabase: 27/12. Para saber se ainda vale, use [Como conferir](#como-conferir). Decisões: [DECISIONS.md](DECISIONS.md). Regras de trabalho: [AGENTS.md](../AGENTS.md).
 
 <a id="estado-atual"></a>
 ## Estado atual e retomada
@@ -21,11 +21,11 @@ O HOPE OS está em **desenvolvimento e teste**. Está publicado, mas **ninguém 
 ### O que publica o quê
 Todo PR já precisa dos 5 checks verdes para entrar na `main`. A coluna do meio trata do CI que roda **de novo na `main`, depois do merge**.
 
-| Parte | Quando vai ao ar | Espera o CI da `main`? | No ar em 27/12, antes deste documento entrar |
+| Parte | Quando vai ao ar | Espera o CI da `main`? | Última conferência |
 |---|---|---|---|
-| App (PWA), GitHub Pages | Workflow `Publicar PWA`, depois do CI verde da `main` | **Sim** (#280) | `06ecb81`, cache `hope-os-shell-32e68f5843010d0b` |
-| API, Render `hopeos-v1` | Commit na `main` que muda `backend/`, depois de todas as checagens dele | **Sim**, desde 27/12, às 14h36 (`After CI Checks Pass`, conferido no Render). Uma checagem que falhe segura a API, inclusive a prévia do Supabase; aí a publicação é manual | `e4c3df0` |
-| Banco, Supabase `hopeos-v1` | O merge na `main` aplica a migration nova (D-010) | **Não** | `001`–`047` (a `036` não existe) |
+| App (PWA), GitHub Pages | Workflow `Publicar PWA`, depois do CI verde da `main` | **Sim** (#280) | `e1440fe`, cache `hope-os-shell-8f6c6ada651b1aa2` |
+| API, Render `hopeos-v1` | Commit na `main` que muda `backend/`, depois de todas as checagens dele | **Sim**, desde 27/12, às 14h36 (`After CI Checks Pass`, conferido no Render). Uma checagem que falhe segura a API, inclusive a prévia do Supabase; aí a publicação é manual | `e1440fe` |
+| Banco, Supabase `hopeos-v1` | O merge na `main` aplica a migration nova (D-010) | **Não** | `001`–`047` (27/12; a `036` não existe) |
 
 Também existe uma cópia estática no Render (`hopeos-v1-frontend`), que publica por commit e não é o endereço oficial. A API no Cloud Run (D-139) é só homologação.
 
@@ -37,9 +37,7 @@ Também existe uma cópia estática no Render (`hopeos-v1-frontend`), que public
 
 ### Prioridade
 1. **Corrigir carteira, fiado, troco e estorno.** No ar desde 27/12 (#286, D-146, `c98a8c7`), sem migration; a API publicou só depois do CI, como combinado. A D-147 fecha os limites de estorno com vários fiados e do troco sem teto. Faltam dois passos do Owner: conceder `comanda:carteira` à equipe e testar no celular.
-2. Nada mais tem ordem aprovada. As outras frentes esperam a escolha do Owner.
-
-Em desenho, **sem código autorizado:** montagem nova da comanda e gorjeta para vários colaboradores; o código delas só começa depois da prioridade 1 e com o sim do Owner. A primeira parte, só a tela depois de fechar e os avisos sem internet, teve o rascunho autorizado em 27/12 e não mexe em cálculo.
+2. Evoluir as frentes de comanda e agenda autorizadas pelo Owner, preservando a fila de PRs e as dependências reais. Já há entregas parciais publicadas; o detalhe de cada alteração e o próximo SHA estão nos PRs, não nesta seção. Funcionalidade em rascunho ou CI verde não é liberação de uso. A prova integrada do dinheiro e a decisão de liberar pagamentos à equipe continuam distintas.
 
 ### PRs e merge
 - **Nenhum merge na `main` sem o sim do Owner para aquele PR.** Vale também para documentação. CI verde, revisão aprovada, comentário em PR e o sim dado a outro PR não substituem esse sim. O classificador de risco está em sombra e não libera nada.
@@ -47,7 +45,7 @@ Em desenho, **sem código autorizado:** montagem nova da comanda e gorjeta para 
 - Qualquer outro PR aberto também espera o sim. Não estar na lista de retidos não o libera.
 - O que está aberto e o que entrou por último **não** se lista aqui, porque envelhece a cada merge: veja os [PRs abertos](https://github.com/hudson-f-lima/HopeOs-v1/pulls) e o `git log` da `main`.
 
-Fluxo adotado pelo Owner em 27/12: teste de segurança local existente → revisão independente → CI → integração → validação publicada, sem criar novos controles.
+Fluxo: teste de segurança local existente → revisão final por outra família de IA → CI no SHA final contra a main atual → integração autorizada → validação publicada → próxima tarefa elegível. Registrar no PR a autoria, o modelo revisor e as provas. A revisão cruzada é política de trabalho, não novo gate automático; o classificador segue em sombra.
 
 ### Pendências que dependem de pessoa
 - Celular de verdade: a comanda em andamento (#281) voltou depois de recarregar e foi editada sem internet. Falta provar com o app totalmente encerrado. Falta homologar o redesenho de Escalas.
@@ -60,7 +58,7 @@ Se um item abaixo divergir do texto, vale o que a conferência mostrar, e esta s
 
 | Pergunta | Onde a resposta está |
 |---|---|
-| A `main` andou? | `git fetch origin main && git log --oneline 06ecb81..origin/main`. O commit que trouxe este texto aparece e não conta |
+| A `main` andou? | `git fetch origin main && git log --oneline e1440fe..origin/main`. O commit que trouxe este texto aparece e não conta |
 | Quais PRs estão abertos? | `gh api "repos/hudson-f-lima/HopeOs-v1/pulls?state=open"` |
 | Qual versão da API está no ar? | `commit_sha` em `https://hopeos-v1.onrender.com/api/health`; compare com `git log -1 --format=%H origin/main -- backend/` |
 | Qual versão do app está no ar? | Linha "No ar" na última execução de `Publicar PWA` em que o job de publicação rodou |
