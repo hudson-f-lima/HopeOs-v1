@@ -781,6 +781,42 @@ test('A7: fechar o app e reabrir devolve a comanda, e ela fecha uma vez só', as
   assert.deepEqual(resumoDaTela(await abrirApp(storage)), VAZIA, 'comanda fechada não volta');
 });
 
+test('preço combinado volta com o cliente dele; se o cliente saiu do cadastro, volta à tabela e a tela diz', async () => {
+  const ajustes = f => f.state.comandaItens.map(i => i.ajustePreco);
+  for (const [centavos, ajuste] of [[0, { tipo: 'cortesia' }], [700, { tipo: 'combinado', valorCentavos: 700 }]]) {
+    const storage = armazenamentoEmMemoria();
+    const antes = await abrirApp(storage);
+    await montarComanda(antes);
+    antes.mod.mudarPreco(0, centavos);
+    await assentar();
+    assert.deepEqual(ajustes(await abrirApp(storage)), [ajuste], 'mesmo cliente: nada se perde');
+
+    // O campo de verdade só aceita quem está no cadastro.
+    const depois = await montarCheckout(sessao, storage.transacao, () => assert.fail('nenhum fechamento esperado'), { vazia: true, rascunhos: storage.transacao });
+    const campo = depois.state.fuzzyCliente;
+    const gravar = campo.setValue;
+    campo.setValue = id => gravar(id === 'cliente-1' ? null : id);
+    depois.stateBus.dispatchEvent(new Event('catalog:updated'));
+    await assentar();
+    assert.equal(depois.state.comandaItens.length, 1);
+    const aviso = texto(depois, 'coRascunhoAviso');
+    campo.setValue('cliente-2');
+    depois.mod.onCheckoutFieldChanged('cliente');
+    assert.deepEqual(ajustes(depois), [undefined], 'não passa para outra pessoa');
+    assert.match(aviso, /o cliente não está mais disponível; o preço combinado ou a cortesia desse cliente voltou à tabela; o total mudou de/);
+  }
+
+  // Comanda que nunca teve cliente mantém o que foi combinado.
+  const storage = armazenamentoEmMemoria();
+  const semCliente = await abrirApp(storage);
+  await montarComanda(semCliente);
+  semCliente.state.fuzzyCliente.setValue(null);
+  semCliente.mod.onCheckoutFieldChanged('cliente');
+  semCliente.mod.mudarPreco(0, 0);
+  await assentar();
+  assert.deepEqual(ajustes(await abrirApp(storage)), [{ tipo: 'cortesia' }]);
+});
+
 test('rascunho não aparece para outra pessoa nem outra empresa, e sobrevive ao logout de quem criou', async () => {
   const storage = armazenamentoEmMemoria();
   const antes = await abrirApp(storage);

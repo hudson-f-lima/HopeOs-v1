@@ -1546,6 +1546,12 @@ function restaurarRascunho({ id, rev, em, dados }) {
   const guardados = dados.itens.map(i => ({ ...i }));
   state.comandaItens = guardados.filter(i => (i.tipo === 'servico' ? ativo(servicos, i.servicoId) : ativo(produtos, i.produtoId)));
   if (state.comandaItens.length < guardados.length) mudancas.push('saiu item que não está mais no catálogo');
+  // Quem combinou o preço saiu do cadastro: o próximo cliente escolhido não herda.
+  const precoSemDono = Boolean(dados.clienteId && !clienteDoRascunho) && state.comandaItens.some(i => i.ajustePreco);
+  if (precoSemDono) {
+    state.comandaItens.forEach(i => delete i.ajustePreco);
+    mudancas.push('o preço combinado ou a cortesia desse cliente voltou à tabela');
+  }
   let semProfissional = false;
   for (const item of state.comandaItens) {
     if (!item.profissionalId || ativo(profissionais, item.profissionalId)) continue;
@@ -1586,7 +1592,7 @@ function restaurarRascunho({ id, rev, em, dados }) {
     recebidoAConfirmar: aConfirmar, recebidoAntesCentavos: aConfirmar && informado ? valorRecebidoCentavos : recebidoAntesCentavos
   });
   if (tabelaMudou) {
-    mudancas.push('o total de tabela mudou de ' + centsToBRL(dados.tabelaCentavos) + ' para ' + centsToBRL(totalDeTabela()));
+    mudancas.push(`o total ${precoSemDono ? '' : 'de tabela '}mudou de ` + centsToBRL(dados.tabelaCentavos) + ' para ' + centsToBRL(totalDeTabela()));
   }
   renderVinculo();
   renderGrupoAgendamentos();
