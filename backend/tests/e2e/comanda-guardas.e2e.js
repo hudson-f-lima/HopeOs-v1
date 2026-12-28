@@ -324,17 +324,32 @@ const pedir = async (method, rota, body) => {
     assert.equal(await t.itens(), 1);
     assert.match(await p.innerText(fora), /22:00/); assert.doesNotMatch(await p.innerText(fora), /22:15/);
   });
-  await caso('3 item posto à mão não é do horário', async (p, t) => {
+  await caso('3 serviço lançado à mão antes do cliente não é cobrado duas vezes ao incluir o horário', async (p, t) => {
     await t.abrir();
-    await escolherCliente(p, 'Volta Um'); await adicionarItem(p, 'Corte', 'Bruno');
+    await adicionarItem(p, 'Corte', 'Bruno'); await escolherCliente(p, 'Hora Só');
+    await p.click(incluir);
+    assert.equal(await t.itens(), 1, 'o item que já estava é o do horário');
+    assert.match(await t.texto('#coVinculo'), /18:50/);
+    await esperarConferido(p);
+    assert.deepEqual([t.conferencias.at(-1).payments[0].valorCentavos, Boolean(t.conferencias.at(-1).agendamentoId)], [6000, true]);
+    // Quem fez mesmo dois lança o outro, que não tem horário.
+    await adicionarItem(p, 'Corte', 'Bruno');
+    assert.equal(await t.itens(), 2);
+    assert.match(await itemN(p, 0).innerText(), /18:50/); assert.doesNotMatch(await itemN(p, 1).innerText(), /18:/);
+    await removerItem(p, 1);
+    assert.equal(await p.isVisible(fora), false, 'tirar o que não tem horário não solta o horário');
+    await removerItem(p, 0);
+    assert.match(await p.innerText(fora), /18:50/);
+  });
+  await caso('3 serviço ou pessoa diferente soma, e dois horários iguais não dividem o mesmo item', async (p, t) => {
+    await t.abrir();
+    await adicionarItem(p, 'Corte', 'Ana'); await escolherCliente(p, 'Volta Um');
     await p.locator(incluir).first().click();
-    assert.equal(await t.itens(), 2, 'o horário soma o dele');
-    assert.doesNotMatch(await itemN(p, 0).innerText(), /22:/, 'o posto à mão não tem hora');
-    assert.match(await itemN(p, 1).innerText(), /22:00/, 'a hora diz qual dos dois é o da agenda');
-    await removerItem(p, 0);
-    assert.doesNotMatch(await p.innerText(fora), /22:00/, 'remover o posto à mão não solta o horário');
-    await removerItem(p, 0);
-    assert.match(await p.innerText(fora), /22:00[\s\S]*22:15/);
+    assert.equal(await t.itens(), 2, 'a Ana não é o Bruno');
+    await p.locator(incluir).first().click();
+    assert.equal(await t.itens(), 3);
+    await esperarConferido(p);
+    assert.equal(t.conferencias.at(-1).agendamentoIds.length, 2);
   });
   await caso('3 horário que já está nos itens não se repete', async (p, t) => {
     await cobrar(p, duplaUm[0]);

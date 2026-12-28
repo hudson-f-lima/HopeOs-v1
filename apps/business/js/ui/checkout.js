@@ -1440,7 +1440,7 @@ function dadosDoRascunho() {
   return {
     clienteId,
     itens: state.comandaItens.map(i => ({ tipo: i.tipo, servicoId: i.servicoId, produtoId: i.produtoId, quantidade: i.quantidade,
-      profissionalId: i.profissionalId, semPlano: i.semPlano, _agendamentoId: i._agendamentoId, _ficou: i._ficou })),
+      profissionalId: i.profissionalId, semPlano: i.semPlano, _agendamentoId: i._agendamentoId })),
     itemDaAgenda: state.comandaItens.indexOf(itemDaAgenda),
     campos: { servicoId, produtoId, profissionalId, quantidade },
     servicoEmDuvida: escolhaEmAberto(),
@@ -1647,8 +1647,8 @@ function acertarHorarios() {
 function incluirHorario(agendamentoId) {
   const ag = agendamentosGrupoDisponiveis.find(a => a.id === agendamentoId);
   if (!ag || state.comandaItens.some(i => i._agendamentoId === ag.id)) return;
-  // Item que ficou de uma troca de cliente, com o mesmo serviço e a mesma pessoa, é este: não soma outro.
-  const semHorario = state.comandaItens.find(i => i._ficou && !i._agendamentoId && i.servicoId === ag.servico_id && i.profissionalId === ag.profissional_id);
+  // O mesmo serviço, com a mesma pessoa, já lançado sem horário é este: não cobra duas vezes.
+  const semHorario = state.comandaItens.find(i => i.tipo === 'servico' && !i._agendamentoId && i.servicoId === ag.servico_id && i.profissionalId === ag.profissional_id);
   if (!semHorario && state.comandaItens.length >= MAX_ITENS) return showBanner(`Uma comanda aceita até ${MAX_ITENS} itens.`, 'error');
   if (semHorario) semHorario._agendamentoId = ag.id;
   else state.comandaItens.push({ tipo: 'servico', servicoId: ag.servico_id, profissionalId: ag.profissional_id || null, _agendamentoId: ag.id });
@@ -1776,7 +1776,7 @@ export function onCheckoutFieldChanged(campo) {
         agendamentosGrupoDisponiveis = [];
         itemDaAgenda = null;
         rascunhoInicial = null;
-        state.comandaItens.forEach(i => { if (i._agendamentoId) i._ficou = true; delete i._agendamentoId; });
+        state.comandaItens.forEach(i => { delete i._agendamentoId; });
         renderVinculo();
         renderHorariosFora();
       }
