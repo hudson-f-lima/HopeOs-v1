@@ -255,3 +255,27 @@ test('N2-HTTP-04 lote de profissional inativo preserva o bloqueio de saldo', asy
     flowStore.state.professional_settlement_batches.pop();
   }
 });
+
+
+test('N2-HTTP-05 centavos inválidos no ledger não permitem saldo parcial nem lote elegível', async () => {
+  const corrompida = mkLedger({
+    empresa_id: E_A, unidade_id: U_A1, professional_id: ANA,
+    source_type: 'professional_advance', tax_classification: 'advance_offset',
+    net_cents: '-1200.5', created_at: '2026-09-05T15:00:00Z', key: 'centavos-invalidos-ana-a1'
+  });
+  flowStore.state.professional_wallet_ledger.push(corrompida);
+  flowStore.state.professional_settlement_batches.push({
+    id: randomUUID(), empresa_id: E_A, unidade_id: U_A1, professional_id: ANA, status: 'draft',
+    period_start: '2026-08-30', period_end: '2026-09-05', net_payout_cents: '6500'
+  });
+  try {
+    const antes = JSON.stringify(flowStore.state);
+    const res = await req('/api/contas/equipe/lotes?inicio=2026-08-30&fim=2026-09-05', { actor: 'adminA1' });
+    assert.equal(res.status, 422, JSON.stringify(res.json));
+    assert.notEqual(res.json.ok, true);
+    assert.equal(JSON.stringify(flowStore.state), antes);
+  } finally {
+    flowStore.state.professional_wallet_ledger.pop();
+    flowStore.state.professional_settlement_batches.pop();
+  }
+});

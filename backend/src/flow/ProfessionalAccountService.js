@@ -948,6 +948,10 @@ class ProfessionalAccountService {
     }
     // A prévia usa a equipe ativa, como o saldo elegível. Lotes históricos permanecem
     // nas linhas de conferência, mas não são integrantes da prévia.
+    // O saldo autoritativo não pode ser calculado omitindo centavos inválidos.
+    // A projeção tolera anomalias para explicar a prévia, mas o plano de pagamento
+    // deve falhar fechado antes de apresentar saldo/lote elegível incompleto.
+    for (const entrada of lancamentos) cents(entrada.net_cents, 'net_cents');
     const previa = agruparPreviaPeriodoLedger(lancamentos, {
       ids: [...nomes.keys()],
       start,
