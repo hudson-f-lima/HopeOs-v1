@@ -5,7 +5,8 @@
 //   4) o conflito aparece antes de gravar, com saídas, e o encaixe só para quem tem a permissão;
 //   5) serviço e pessoa de costume, próximo horário do cliente; vários serviços sem confirmação do navegador;
 //   6) "Livre" só depois de o servidor conferir aquele dia, aquela hora e a duração inteira;
-//   7) sem rolagem lateral e com alvos de 44 px em 360 e 320 px.
+//   7) quem foi escolhido não pode: outra pessoa livre na mesma hora, trocando só quem não pode, ou o aviso de que ninguém pode;
+//   8) sem rolagem lateral e com alvos de 44 px em 360 e 320 px.
 const { chromium } = require('playwright');
 const { randomUUID } = require('crypto');
 const novo = require('./montar-agendamento');
@@ -20,15 +21,18 @@ const confere = (rotulo, ok, detalhe = '') => { console.log(`${ok ? 'OK ' : 'FAL
 (async () => {
   const empresa = (await db('empresas'))[0];
   const profs = await db('profissionais'); const servicos = await db('servicos');
-  const ana = profs.find(x => x.nome === 'Ana'); const barba = servicos.find(s => s.nome === 'Barba');
+  const [ana, bruno] = ['Ana', 'Bruno'].map(n => profs.find(x => x.nome === n)); const barba = servicos.find(s => s.nome === 'Barba');
   const [fiel, ocupa] = ['Fiel da Barba', 'Quem Ocupa'].map(nome => ({ id: randomUUID(), empresa_id: empresa.id, nome, ativo: true }));
   await plantar('clientes', [fiel, ocupa]);
   const ag = (c, d, h, status) => ({ id: randomUUID(), empresa_id: empresa.id, profissional_id: ana.id, servico_id: barba.id, cliente_id: c.id, data: d, horario: h + ':00', duracao_min: 30, status, valor_centavos: 4000 });
   await plantar('agendamentos', [ag(fiel, dia(-40), '10:00', 'concluido'), ag(fiel, dia(-20), '10:00', 'concluido'), ag(fiel, dia(9), '10:00', 'agendado'), ag(ocupa, dia(1), '10:00', 'agendado'), ag(ocupa, dia(8), '10:00', 'agendado')]);
   // Fora da semana carregada: um horário ocupado e um bloqueio no meio do expediente.
   const s = await (await fetch(`${API}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'admin@dev.local', password: 'dev12345' }) })).json();
-  const bloqueio = await fetch(`${API}/api/disponibilidade/excecoes`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${s.data.access_token || s.data.session.access_token}` }, body: JSON.stringify({ profissionalId: ana.id, tipo: 'bloqueio', dataInicio: dia(8), dataFim: dia(8), periodos: [{ inicio: '11:00', fim: '11:30' }], motivo: 'teste' }) });
-  if (!bloqueio.ok) throw new Error('não criou o bloqueio: ' + bloqueio.status);
+  const bloquear = async (quem, d, inicio, fim) => {
+    const r = await fetch(`${API}/api/disponibilidade/excecoes`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${s.data.access_token || s.data.session.access_token}` }, body: JSON.stringify({ profissionalId: quem.id, tipo: 'bloqueio', dataInicio: d, dataFim: d, periodos: [{ inicio, fim }], motivo: 'teste' }) });
+    if (!r.ok) throw new Error('não criou o bloqueio: ' + r.status);
+  };
+  await bloquear(ana, dia(8), '11:00', '11:30'); await bloquear(bruno, dia(8), '11:00', '11:30'); await bloquear(ana, dia(12), '00:00', '23:59');
 
   const b = await chromium.launch();
   const erros = [];
@@ -112,6 +116,30 @@ const confere = (rotulo, ok, detalhe = '') => { console.log(`${ok ? 'OK ' : 'FAL
   confere('sem cliente fica à vista', await mostra(p, '#anCliente', /Sem cliente/));
   await novo.agendar(p); await p.waitForSelector('#modalNovoAgendamento', { state: 'hidden' });
   confere('sem cliente, por escolha, grava sem cliente', (await gravados('12:30')).some(a => !a.cliente_id));
+
+  // 7) Quem foi escolhido não pode: outra pessoa na mesma hora.
+  const saidas = () => p.locator('#anLivres [data-hora]').allInnerTexts();
+  await novo.abrirPeloMais(p); await novo.escolherCliente(p, 'Cliente Teste'); await novo.escolherServico(p, 'Corte'); await novo.escolherProfissional(p, 'Ana'); await novo.definirQuando(p, dia(8), '10:00');
+  confere('um serviço: oferece outra pessoa na mesma hora', await mostra(p, '#anLivres', /10:00\s+com Bruno/), JSON.stringify(await saidas()));
+  await novo.definirQuando(p, dia(8), '11:00');
+  confere('ninguém pode nessa hora: a tela diz', await situacao(p, /Ninguém mais está livre às 11:00/), await ver(p, '#anSituacao'));
+  await novo.escolherServico(p, 'Barba'); await novo.definirQuando(p, dia(8), '09:30');
+  confere('dois serviços: troca só quem não pode', await mostra(p, '#anLivres', /09:30\s+Corte com Bruno/), JSON.stringify(await saidas()));
+  await medir(p, 'conflito com dois serviços');
+  await p.locator('#anLivres [data-hora]').filter({ hasText: 'Corte com Bruno' }).first().click();
+  confere('um toque troca e fica livre', await situacao(p, /^Livre/) && await mostra(p, '#anItens [data-item="0"]', /Corte[^]*Bruno/) && await mostra(p, '#anItens [data-item="1"]', /Barba[^]*Ana/), await ver(p, '#anItens'));
+  const naTela = (await p.locator('#anItens [data-item]').allInnerTexts()).map(x => x.replace(/^(\S+)\s+(\d\d:\d\d) às \S+ · (\S+)[^]*$/, '$1 $3 $2')).sort();
+  await novo.agendar(p); await p.waitForSelector('#modalNovoAgendamento', { state: 'hidden' });
+  const trocados = (await db('agendamentos')).filter(a => a.data === dia(8) && a.status === 'agendado' && a.cliente_id !== ocupa.id).map(a => [a.servico_id === barba.id ? 'Barba' : 'Corte', a.profissional_id === ana.id ? 'Ana' : 'Bruno', String(a.horario).slice(0, 5)].join(' ')).sort();
+  confere('grava cada serviço com quem a tela mostrou', trocados.length === 2 && JSON.stringify(trocados) === JSON.stringify(naTela), JSON.stringify([trocados, naTela]));
+  await novo.abrirPeloMais(p); await novo.escolherCliente(p, 'Cliente Teste'); await novo.escolherServico(p, 'Corte'); await novo.escolherProfissional(p, 'Ana'); await novo.definirQuando(p, dia(12));
+  confere('sem hora: diz quem atende antes', await mostra(p, '#anLivres', /com Bruno/), JSON.stringify(await saidas()));
+  await p.click('#anQuando');
+  confere('dia sem vaga: a janela Quando mostra quem atende', await mostra(p, '#anOutros', /Bruno/));
+  await medir(p, 'janela Quando sem vaga');
+  await p.locator('#anOutros [data-hora]').first().click();
+  confere('um toque escolhe a pessoa e a hora', await situacao(p, /^Livre/) && await mostra(p, '#anQuem', /Bruno/));
+  await novo.sair(p);
 
   // 6) "Livre" só com a resposta do servidor. 3b) Desfazer cliente e pessoa já escolhidos.
   await novo.abrirPeloMais(p); await novo.escolherCliente(p, 'Cliente Teste'); await novo.escolherServico(p, 'Barba'); await novo.escolherProfissional(p, 'Ana');
@@ -205,6 +233,21 @@ const confere = (rotulo, ok, detalhe = '') => { console.log(`${ok ? 'OK ' : 'FAL
   await novo.escolherServico(pp, 'Corte');
   confere('profissional: sem repetir', !(await pp.isVisible('#agRepetirBox')));
   await medir(pp, 'profissional em 320 px');
+
+  // 7b) Muita gente livre na mesma hora: duas na tela, o resto num toque, em 320 px.
+  const corte = servicos.find(x => x.nome === 'Corte');
+  const mais = ['Caio', 'Davi', 'Lia'].map(nome => ({ ...bruno, id: randomUUID(), nome }));
+  await plantar('profissionais', mais); await plantar('profissional_servicos', mais.map(x => ({ empresa_id: empresa.id, profissional_id: x.id, servico_id: corte.id })));
+  const escala = (await db('disponibilidade_semanal')).filter(x => x.profissional_id === bruno.id);
+  await plantar('disponibilidade_semanal', mais.flatMap(x => escala.map(l => ({ ...l, id: randomUUID(), profissional_id: x.id }))));
+  const pc = await entrar('recepcao@dev.local', 320);
+  await novo.abrirPeloMais(pc); await novo.semCliente(pc); await novo.escolherServico(pc, 'Corte'); await novo.escolherProfissional(pc, 'Ana'); await novo.definirQuando(pc, dia(1), '10:00');
+  const comOutros = () => pc.locator('#anLivres [data-prof]').count();
+  confere('mostra duas pessoas e quantas mais há', await mostra(pc, '#btnAnMais', /Mais \d+ livres? às 10:00/) && await comOutros() === 2, await ver(pc, '.an-barra'));
+  await medir(pc, 'conflito em 320 px');
+  await pc.click('#btnAnMais');
+  confere('um toque mostra todas', await comOutros() > 2 && !(await pc.isVisible('#btnAnMais')), String(await comOutros()));
+  await medir(pc, 'conflito em 320 px, com todas');
 
   const csp = [...await p.evaluate(() => window.__csp), ...await pp.evaluate(() => window.__csp)];
   confere('sem violação de CSP', !csp.length, JSON.stringify(csp));

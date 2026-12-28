@@ -6,6 +6,8 @@
 - Cliente escolhido traz o que costuma fazer, o próximo horário e as faltas seguidas. Agendar sem cliente continua possível, por escolha.
 - Sem horário escolhido, a tela oferece os três primeiros livres. O botão + deixa de sugerir a próxima meia hora.
 - Vários serviços mostram a hora de cada um antes de gravar. Ocupado ou fora da escala aparece antes do toque, e o encaixe fica num botão separado.
+- Quando a pessoa escolhida não pode, a tela oferece outra livre na mesma hora e troca só quem não pode, também com vários serviços. Se ninguém pode, ela diz.
+- Sem hora escolhida, mostra quem atende antes. No dia sem vaga, a janela Quando mostra quem mais atende.
 - Só tela. Sem mudança nas regras da agenda, no servidor ou migration.
 
 ## Novo agendamento: três erros da janela

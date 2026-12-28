@@ -23,6 +23,8 @@ const FREQ = { semanal: 'Toda semana', quinzenal: 'A cada 15 dias', mensal: 'Tod
 let semCliente = false;
 let ficha = null; // { clienteId, dados }
 let livres = null; // { chave, opcoes }: primeiros horários, quando ainda não há hora
+let outrosDoDia = null; // { chave, opcoes }: quem mais atende, na janela Quando, se o escolhido não tem vaga no dia
+let todasDe = null; // chave do horário em que a pessoa pediu para ver todas as trocas
 let combo = null; // { chave, opcao, motivo, outras }: o que o servidor respondeu sobre o horário escolhido
 let busca = {}; // busca aberta: { antes } volta ao campo se ela fechar sem escolha
 let escolhida = null; // combinação escolhida em "Ver outras combinações"
@@ -95,6 +97,7 @@ function porServico(id) {
 function abrirQuando() {
   desenharDias();
   abrir('dlgAgQuando');
+  lerOutrosDoDia();
   el('anDias').querySelector('[aria-pressed="true"]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
 }
 function desenharDias() {
@@ -105,7 +108,8 @@ function desenharDias() {
 function mudarQuando(d, h, profissionalId = null) {
   el('agData').value = d;
   el('agHorario').value = h;
-  if (profissionalId) state.fuzzyAgProfissional.setValue(profissionalId);
+  // Uma pessoa por serviço, na ordem dos serviços; vazio mantém quem já estava.
+  String(profissionalId || '').split(',').forEach((id, n) => { if (id && n) mudarExtra(n - 1, id); else if (id) state.fuzzyAgProfissional.setValue(id); });
   escolhida = null;
   fechar();
   refreshAgendaSlots();
@@ -210,6 +214,24 @@ function sugestoes() {
 // "Livre" só sai da resposta do servidor: a semana na tela não tem os outros dias, nem os bloqueios.
 const chaveCombo = () => JSON.stringify([data(), hora(), itens(), state.agDuracaoEscolhida]);
 const duracaoDoServico = id => (state.agSlotsInfo && state.agSlotsInfo.duracaoMin) || (ativos().find(s => s.id === id) || {}).duracao_min || 30;
+// Uma opção com outra pessoa: quem muda em cada serviço, e só onde a escolha não pode ser mantida.
+function trocaDe(o) {
+  const lista = itens();
+  const muda = lista.map(i => { const e = o.etapas.find(x => x.servicoId === i.servicoId); return i.profissionalId && e && e.profissionalId !== i.profissionalId ? e : null; });
+  const novos = muda.filter(Boolean);
+  const nomes = [...new Set(novos.map(e => e.profissionalNome))];
+  const nota = lista.length > 1 && !(nomes.length === 1 && novos.length === lista.length)
+    ? novos.map(e => e.servicoNome + ' com ' + e.profissionalNome).join(', ') : (lista.length > 1 ? 'tudo com ' : 'com ') + nomes[0];
+  return { hora: o.inicio, prof: muda.map(e => (e ? e.profissionalId : '')).join(','), quantos: novos.length, nota };
+}
+// Sem repetir: primeiro o que troca menos gente, depois a pessoa de costume do cliente.
+function trocasDe(opcoes) {
+  const costume = (costumeDoCliente() || {}).profissionalId;
+  const vistas = new Map();
+  for (const t of opcoes.map(trocaDe)) if (t.quantos && !vistas.has(t.hora + t.prof)) vistas.set(t.hora + t.prof, t);
+  const peso = t => t.quantos * 2 - (costume && t.prof.split(',').includes(costume) ? 1 : 0);
+  return [...vistas.values()].sort((a, b) => peso(a) - peso(b));
+}
 async function lerCombinacao() {
   if (!servico() || !hora() || !data()) { combo = null; return; }
   const chave = chaveCombo();
@@ -219,7 +241,7 @@ async function lerCombinacao() {
   const [comPessoa, inicio, escolhidos] = [!porCombinacao(), min(hora()), itens().length === 1 ? state.agDuracaoEscolhida : null];
   const cabe = async (horario, quais = corpo.itens) => {
     const r = await consultarCombinacoes({ ...corpo, itens: quais, horario });
-    return { opcao: (!r.semOpcaoComEscolhido && r.opcoes[0]) || null, motivo: r.motivo || '' };
+    return { opcao: (!r.semOpcaoComEscolhido && r.opcoes[0]) || null, motivo: r.motivo || '', comOutros: r.semOpcaoComEscolhido ? r.opcoes : [], todos: Boolean(r.semOpcaoComEscolhido) && !(r.busca && r.busca.truncada), cortada: r.totalEncontradas > r.opcoes.length };
   };
   try {
     const r = await cabe(hora());
@@ -229,15 +251,21 @@ async function lerCombinacao() {
       const mesmo = [{ servicoId: corpo.itens[0].servicoId, profissionalId: r.opcao.etapas[0].profissionalId }];
       for (let m = inicio + passo; r.opcao && m < fim; m += passo) if (!(await cabe(hhmm(Math.min(m, fim - passo)), mesmo)).opcao) r.opcao = null;
     } else if (!r.opcao && escolhidos && escolhidos < duracaoDoServico(corpo.itens[0].servicoId)) r.menor = true; // o serviço inteiro não cabe; o trecho menor, não dá para afirmar
-    const outras = r.opcao || comPessoa ? [] : (await consultarCombinacoes(corpo)).opcoes;
+    // O trecho maior que o serviço não foi conferido na agenda dos outros: aí a tela não oferece nem nega.
+    const trecho = Boolean(escolhidos) && escolhidos > duracaoDoServico(corpo.itens[0].servicoId);
+    const trocas = r.opcao || trecho ? [] : trocasDe(r.comOutros);
+    const dia = r.opcao || trecho || (comPessoa && trocas.length) ? null : await consultarCombinacoes(corpo);
     if (!combo || combo.chave !== chave) return;
-    combo = { chave, ...r, outras };
+    // No resto do dia, "livre" é com quem foi escolhido; se essa pessoa não tem vaga nenhuma, vale outra.
+    combo = { chave, ...r, outras: dia && !dia.semOpcaoComEscolhido ? dia.opcoes : [], trocas, noDia: dia && dia.semOpcaoComEscolhido ? trocasDe(dia.opcoes) : [], ninguem: r.todos && !trecho && !trocas.length && !proprio() };
   } catch (err) {
     if (!combo || combo.chave !== chave) return;
     combo = { chave, erro: err.message };
   }
   desenhar();
 }
+// Até três horas mais perto da pedida, cada uma com quem pode atender.
+const outrosPerto = (lista, h) => pertoDe([...new Set(lista.map(t => t.hora))], h).map(x => lista.find(t => t.hora === x));
 const pertoDe = (lista, h) => [...lista].sort((a, b) => Math.abs(min(a) - min(h)) - Math.abs(min(b) - min(h))).slice(0, 3).sort();
 
 function situacao() {
@@ -245,11 +273,19 @@ function situacao() {
   const c = escolhida && escolhida.chave === chaveCombo() ? escolhida : combo;
   if (!c || c.chave !== chaveCombo() || (!c.opcao && !c.outras && !c.erro)) return { tipo: 'lendo' };
   if (c.opcao) return { tipo: 'livre', opcao: c.opcao };
+  const s = porQueNao(c);
+  if (!['ocupado', 'fora'].includes(s.tipo)) return s;
+  // Sem resposta do servidor não há o que oferecer dos outros.
+  const perto = s.perto.map(h => ({ hora: h, nota: 'livre' }));
+  return { ...s, cortada: c.cortada, trocas: c.trocas || [], perto: perto.length ? perto : outrosPerto(c.noDia || [], hora()), texto: s.texto + (c.ninguem ? ' Ninguém mais está livre às ' + hora() + '.' : '') };
+}
+// Por que o horário não serve para quem foi escolhido.
+function porQueNao(c) {
   const agora = agoraNoSalao();
   if (data() + hora() <= agora.dia + hhmm(Math.floor(agora.segundos / 60))) return { tipo: 'passado' };
   if (porCombinacao()) {
     if (c.erro) return { tipo: 'erro', texto: c.erro };
-    return { tipo: 'ocupado', texto: c.motivo || `Não cabe às ${hora()}.`, perto: pertoDe([...new Set(c.outras.map(o => o.inicio))], hora()) };
+    return { tipo: 'ocupado', texto: c.todos && !proprio() && itens().some(i => i.profissionalId) ? 'Quem você escolheu não consegue fazer tudo a partir das ' + hora() + '.' : c.motivo || `Não cabe às ${hora()}.`, perto: pertoDe([...new Set(c.outras.map(o => o.inicio))], hora()) };
   }
   // Texto montado sem interpolar nome (RT-13); quem põe na tela passa por escapeHtml ou textContent.
   const pessoa = findProfissionalNome(quem());
@@ -281,22 +317,50 @@ async function lerLivres() {
   if (livres && livres.chave === chave) return;
   livres = { chave, opcoes: null };
   const achadas = [];
+  const comEscolha = !proprio() && itens().some(i => i.profissionalId);
+  let antes = null; // vaga mais cedo com outra pessoa
+  let olhou = false;
   try {
     for (let i = 0; i < DIAS_PROCURADOS && achadas.length < 3; i++) {
       const dia = addDays(inicio, i);
       const r = await consultarCombinacoes({ data: dia, itens: itens(), ordem: 'inicio' });
       if (livres.chave !== chave) return;
-      if (r.semOpcaoComEscolhido) continue;
+      const maisCedo = opcoes => { const t = opcoes.length && trocasDe(opcoes.filter(o => o.inicio === opcoes[0].inicio))[0]; return t ? { ...t, dia } : null; };
+      if (r.semOpcaoComEscolhido) { if (comEscolha && !antes) antes = maisCedo(r.opcoes); continue; }
+      if (comEscolha && !antes && !achadas.length && r.opcoes.length) {
+        const q = await consultarCombinacoes({ data: dia, itens: itens().map(i => ({ servicoId: i.servicoId })), ordem: 'inicio' });
+        if (livres.chave !== chave) return;
+        if (q.opcoes.length && min(q.opcoes[0].inicio) < min(r.opcoes[0].inicio)) antes = maisCedo(q.opcoes);
+      }
       const doDia = [];
       for (const o of [...r.opcoes].sort((a, b) => min(a.inicio) - min(b.inicio))) {
         if (doDia.length < 2 && doDia.every(x => Math.abs(min(x.inicio) - min(o.inicio)) >= 120)) doDia.push({ ...o, dia });
       }
       achadas.push(...doDia);
     }
+    olhou = true;
   } catch { /* sem sugestão: "Escolha o horário" continua levando à janela */ }
   if (!livres || livres.chave !== chave) return;
-  livres.opcoes = achadas.slice(0, 3);
+  Object.assign(livres, { opcoes: achadas.slice(0, 3), antes, olhou });
   desenhar();
+}
+
+// Na janela Quando, o escolhido sem vaga no dia: até três outras pessoas, com a primeira hora de cada uma.
+async function lerOutrosDoDia() {
+  const info = state.agSlotsInfo && state.agSlotsInfo.result;
+  const chave = JSON.stringify([data(), itens()]);
+  const cabe = el('dlgAgQuando').open && !proprio() && itens().length === 1 && quem() && info && !(info.slots || []).length && data() >= todayStr();
+  if (!cabe) outrosDoDia = null;
+  else if (!outrosDoDia || outrosDoDia.chave !== chave) {
+    const esta = outrosDoDia = { chave, opcoes: [] };
+    try {
+      const r = await consultarCombinacoes({ data: data(), itens: itens(), ordem: 'inicio' });
+      if (outrosDoDia !== esta) return;
+      const lista = r.semOpcaoComEscolhido ? r.opcoes.map(trocaDe) : [];
+      esta.opcoes = lista.filter((t, n) => lista.findIndex(x => x.prof === t.prof) === n).slice(0, 3);
+    } catch { /* sem sugestão: o dia continua mostrando que não há vaga */ }
+  }
+  el('anOutros').innerHTML = ((outrosDoDia && outrosDoDia.opcoes) || []).map(t => botaoHora({ ...t, dia: data() })).join('');
 }
 
 const falta = () => (!cliente() && !semCliente ? ['Escolha o cliente', abrirCliente] : !servico() ? ['Escolha o serviço', abrirServico]
@@ -310,6 +374,7 @@ function desenhar() {
   if (!aberto()) return;
   lerCombinacao();
   lerLivres();
+  lerOutrosDoDia();
   const s = situacao();
   const etapas = s && s.opcao ? s.opcao.etapas : [];
   const lista = itens();
@@ -351,11 +416,28 @@ function desenhar() {
   const total = s && s.opcao ? centsToBRL(s.opcao.precoCentavos) : lista.length === 1 ? rotuloDePreco(servico(), quem()) : '';
   const html = ruim ? `<strong>${s.tipo === 'ocupado' ? 'Não cabe nesse horário' : s.tipo === 'fora' ? 'Fora do horário' : 'Não consegui conferir'}</strong>${escapeHtml(s.texto)}`
     : s ? `<strong>${s.tipo === 'livre' ? (rep ? '1ª data livre' : 'Livre') : s.tipo === 'passado' ? 'Já passou' : s.tipo === 'lendo' ? 'Conferindo…' : 'Sem conferir'}</strong><span>${escapeHtml(hora())} às ${escapeHtml(fim)}</span><b>${escapeHtml(total)}</b>`
+      : livres && livres.opcoes && !livres.opcoes.length && livres.olhou && livres.antes ? 'Sem vaga com quem você escolheu em ' + DIAS_PROCURADOS + ' dias'
       : livres && livres.opcoes && livres.opcoes.length ? `Primeiros livres${quem() ? ' de ' + escapeHtml(findProfissionalNome(quem())) : ''}` : '';
   if (p.innerHTML !== html) p.innerHTML = html;
 
-  const chips = ruim ? (s.perto || []).map(h => ({ dia: data(), hora: h, nota: 'livre' }))
-    : !hora() && livres && livres.opcoes ? livres.opcoes.map(o => ({ dia: o.dia, hora: o.inicio, prof: lista.length === 1 ? o.etapas[0].profissionalId : '', nota: o.dia === addDays(todayStr(), 1) ? 'amanhã' : o.dia === todayStr() ? 'hoje' : weekdayLabel(o.dia).slice(0, 3) + ' ' + formatDDMM(o.dia) })) : [];
+  const diaCurto = d => (d === addDays(todayStr(), 1) ? 'amanhã' : d === todayStr() ? 'hoje' : weekdayLabel(d).slice(0, 3) + ' ' + formatDDMM(d));
+  let chips = [];
+  let mais = 0;
+  if (ruim && s.trocas) {
+    // A hora pedida com outra pessoa vem antes; se o cliente é de costume de quem foi escolhido, as horas dele vêm antes.
+    const todas = todasDe === chaveCombo();
+    const trocas = todas ? s.trocas : s.trocas.slice(0, 2);
+    const perto = trocas.length ? s.perto.slice(0, 2) : s.perto;
+    mais = s.trocas.length - trocas.length;
+    chips = (lista.length === 1 && (costumeDoCliente() || {}).profissionalId === quem() ? [...perto, ...trocas] : [...trocas, ...perto]).map(t => ({ ...t, dia: data() }));
+  } else if (!hora() && livres && livres.opcoes) {
+    chips = livres.opcoes.map(o => ({ dia: o.dia, hora: o.inicio, prof: lista.length === 1 ? o.etapas[0].profissionalId : '', nota: diaCurto(o.dia) }));
+    if (livres.antes) chips.push({ ...livres.antes, nota: diaCurto(livres.antes.dia) + ', ' + livres.antes.nota });
+  }
+  el('anLivres').classList.toggle('an-pares', chips.length % 2 === 0);
+  mostrar('btnAnMais', mais > 0);
+  // A lista do servidor tem limite: cortada, a tela não dá número.
+  texto('btnAnMais', mais > 0 ? (s.cortada ? 'Ver mais livres às ' : 'Mais ' + mais + (mais > 1 ? ' livres às ' : ' livre às ')) + hora() : '');
   el('anLivres').innerHTML = chips.map(botaoHora).join('');
 
   const podeEncaixar = ruim && s.tipo !== 'erro' && lista.length === 1 && quem() && !f && !rep && sessionPode('agenda:encaixar');
@@ -417,6 +499,8 @@ export function initAgendaNovo() {
     if (b) b.dataset.servico ? porServico(b.dataset.servico) : abrirServico();
   });
   el('anLivres').addEventListener('click', ev => { const b = ev.target.closest('[data-hora]'); if (b) mudarQuando(b.dataset.dia, b.dataset.hora, b.dataset.prof); });
+  el('anOutros').addEventListener('click', ev => { const b = ev.target.closest('[data-hora]'); if (b) mudarQuando(b.dataset.dia, b.dataset.hora, b.dataset.prof); });
+  el('btnAnMais').addEventListener('click', () => { todasDe = chaveCombo(); desenhar(); });
   el('anDias').addEventListener('click', ev => {
     const b = ev.target.closest('[data-dia]');
     if (!b) return;
@@ -462,7 +546,7 @@ export function initAgendaNovo() {
   for (const id of ['dlgAgQuando', 'dlgAgRepetir', 'dlgAgItem']) el(id).addEventListener('close', desenhar);
 
   stateBus.addEventListener('agenda:novo-aberto', () => {
-    semCliente = false; ficha = null; combo = null; livres = null; escolhida = null; gravando = false;
+    semCliente = false; ficha = null; combo = null; livres = null; outrosDoDia = null; todasDe = null; escolhida = null; gravando = false;
     if (proprio()) state.fuzzyAgProfissional.setValue(proprio());
     desenhar();
     // A lista de espera e Comandas põem o cliente logo depois de abrir.
