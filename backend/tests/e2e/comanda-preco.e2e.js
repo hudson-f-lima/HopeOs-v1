@@ -16,6 +16,7 @@ const pedir = async (rota, body) => {
 
 (async () => {
   await pedir('/formas-pagamento', { code: 'credito', label: 'Cartão de crédito', taxaPct: 5 });
+  await pedir('/formas-pagamento', { code: 'dinheiro', label: 'Dinheiro' });
   await conceder(API, 'recepcao', ['comanda:historico']);
   const empresa = (await db('empresas'))[0].id;
   const corte = (await db('servicos')).find(s => s.nome === 'Corte');

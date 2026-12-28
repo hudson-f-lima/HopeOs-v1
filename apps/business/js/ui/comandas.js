@@ -592,7 +592,8 @@ function detalheAgenda(item) {
 }
 
 // Preço mudado (D-150): quem fechou a comanda é quem mudou o preço.
-const ajusteLegivel = (i, quem) => (!i.ajustePreco ? '' : `${i.ajustePreco === 'cortesia' ? 'cortesia' : 'preço combinado'}${quem ? ' por ' + quem : ''}, tabela ${centsToBRL(i.precoTabelaCentavos)}`);
+const ajusteLegivel = (i, autor) => (i.ajustePreco
+  ? [i.ajustePreco === 'cortesia' ? 'cortesia' : 'preço combinado', autor ? ' por ' + autor : '', ', tabela ', centsToBRL(i.precoTabelaCentavos)].join('') : '');
 
 function detalheHistorico(c) {
   const nome = c.clienteNome || 'Sem cliente';
