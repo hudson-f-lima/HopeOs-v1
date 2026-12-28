@@ -54,7 +54,7 @@ async function provar(origem, nome, up) {
     const erro = r => (r.estado === '00000' ? 'OK' : r.erro.split(' ')[0]);
     const json = async (s, q) => { const r = await s.sql(q); return r.estado === '00000' ? JSON.parse(r.linhas[0]) : { erro: erro(r), estado: r.estado }; };
     const abrir = (s, v, { m = null, k = uuid(), a = B, u = U, e = E } = {}) => json(s, `select caixa_abrir('${e}', '${u}', ${v}, ${L(m)}, '${k}', '${a}')`);
-    const fechar = (s, p, v, { f = 0, d = v > f ? 'cofre' : null, m = null, k = uuid(), a = B, e = E } = {}) => json(s, `select caixa_fechar('${e}', '${p}', ${v}, ${f}, ${L(d)}, ${L(m)}, current_date, '${k}', '${a}')`);
+    const fechar = (s, p, v, { f = 0, d = v > f ? 'cofre' : null, m = null, k = uuid(), a = B, e = E, data = 'current_date' } = {}) => json(s, `select caixa_fechar('${e}', '${p}', ${v}, ${f}, ${L(d)}, ${L(m)}, ${data}, '${k}', '${a}')`);
     const conferir = (s, p, v, { k = uuid(), a = B } = {}) => json(s, `select caixa_conferir('${E}', '${p}', ${v}, '${k}', '${a}')`);
     const reabrir = (s, p, m = 'Contei errado', { k = uuid(), a = B } = {}) => json(s, `select caixa_reabrir('${E}', '${p}', ${L(m)}, '${k}', '${a}')`);
     // A mesma RPC que o backend chama hoje.
@@ -97,6 +97,10 @@ async function provar(origem, nome, up) {
     const kn = uuid(); const n1 = await fechar(x, p1, 20000, { k: kn, m: 'chute' });
     T('primeira contagem errada não fecha nem com motivo', n1.resultado === 'nao_bateu', n1);
     T('reenvio da contagem devolve o mesmo', (await fechar(x, p1, 20000, { k: kn, m: 'chute' })).resultado === 'nao_bateu');
+    T('contagem recusada: mesma chave, outro fica recusa', (await fechar(x, p1, 20000, { k: kn, m: 'chute', f: 100 })).erro === 'IDEMPOTENCY_MISMATCH');
+    T('contagem recusada: mesma chave, outro destino recusa', (await fechar(x, p1, 20000, { k: kn, m: 'chute', d: 'banco' })).erro === 'IDEMPOTENCY_MISMATCH');
+    T('contagem recusada: mesma chave, outro motivo recusa', (await fechar(x, p1, 20000, { k: kn, m: 'outro' })).erro === 'IDEMPOTENCY_MISMATCH');
+    T('contagem recusada: mesma chave, outra data recusa', (await fechar(x, p1, 20000, { k: kn, m: 'chute', data: 'current_date - 1' })).erro === 'IDEMPOTENCY_MISMATCH');
     T('sem motivo não fecha', (await fechar(x, p1, 23500)).resultado === 'precisa_motivo');
     T('fica maior que o contado recusa', (await fechar(x, p1, 100, { f: 200, d: null })).erro === 'CAIXA_PEDIDO_INVALIDO');
     T('saída sem destino recusa', (await fechar(x, p1, 23500, { f: 0, d: null })).erro === 'CAIXA_PEDIDO_INVALIDO');
@@ -104,6 +108,8 @@ async function provar(origem, nome, up) {
     T('fecha com diferença e motivo', f1.resultado === 'fechado' && f1.diferencaCentavos === -500, f1);
     T('guarda a primeira contagem e o destino', await um(x, `select primeira_contagem_centavos || '|' || fica_centavos || '|' || destino || '|' || fundo_troco_centavos from caixa_fechamentos where id='${f1.fechamentoId}'`) === '20000|15000|cofre|15000');
     T('reenvio do fechamento devolve o mesmo', (await fechar(y, p1, 23500, { f: 15000, m: 'Troco errado', k: kf })).fechamentoId === f1.fechamentoId);
+    T('fechamento efetivado: mesma chave, outra data recusa', (await fechar(y, p1, 23500, { f: 15000, m: 'Troco errado', k: kf, data: 'current_date - 1' })).erro === 'IDEMPOTENCY_MISMATCH');
+    T('contagem recusada continua idempotente após fechamento do período', (await fechar(y, p1, 20000, { k: kn, m: 'chute' })).resultado === 'nao_bateu');
     T('outro pedido recebe já fechado', (await fechar(y, p1, 23500, { f: 15000, m: 'Troco errado' })).erro === 'CAIXA_JA_FECHADO');
 
     // 4. Caixa fechado: nada entra; o que já entrou continua respondendo.
@@ -154,7 +160,30 @@ async function provar(origem, nome, up) {
     T('outra empresa não é afetada', erro(await x.sql(`insert into caixa_ajustes (empresa_id, data, tipo, valor_centavos, motivo, idempotency_key, actor_id) values ('${E2}', current_date, 'sangria', 1, 'teste', '${uuid()}', '${A}')`)) === 'OK');
     T('outra empresa não fecha este caixa', (await fechar(x, pu, 0, { e: E2, a: A })).erro === 'CAIXA_NAO_ENCONTRADO');
 
-    // 9. Permissões e histórico.
+    // 9. Primeira abertura x fechamento legado, nas duas ordens.
+    const legado = (s, e, a) => s.sql(`insert into caixa_fechamentos (empresa_id, data, esperado_dinheiro_centavos, contado_dinheiro_centavos, diferenca_centavos, idempotency_key, actor_id) values ('${e}', current_date, 0, 0, 0, '${uuid()}', '${a}')`);
+    await um(x, 'begin'); T('fechamento legado em curso', erro(await legado(x, E2, A)) === 'OK');
+    const inicioE2 = abrir(y, 0, { e: E2, u: UX, a: A });
+    T('primeira abertura espera fechamento legado em curso', await bloqueada(y)); await um(x, 'commit');
+    const pe2 = (await inicioE2).periodoId; T('primeira abertura após legado', pe2);
+    const [E3, U3] = Array.from({ length: 2 }, uuid);
+    await um(adm, `insert into empresas (id, nome) values ('${E3}', 'Fixture 3'); insert into unidades (id, empresa_id, nome) values ('${U3}', '${E3}', 'U3'); insert into empresa_memberships (empresa_id, user_id, role) values ('${E3}', '${A}', 'admin')`);
+    await um(x, 'begin'); T('primeira abertura em curso', (await abrir(x, 0, { e: E3, u: U3, a: A })).periodoId);
+    const legadoTarde = legado(y, E3, A);
+    T('fechamento legado espera primeira abertura em curso', await bloqueada(y)); await um(x, 'commit');
+    T('legado atrasado recusado', erro(await legadoTarde) === 'CAIXA_FECHAR_POR_PERIODO');
+
+    // Fixture de desfechos históricos: sem relógio real avançado, representa respostas perdidas há 3 dias.
+    const ka = uuid(); const krAntiga = uuid();
+    await um(adm, `insert into caixa_fechamentos (empresa_id, data, fundo_troco_centavos, esperado_dinheiro_centavos, contado_dinheiro_centavos, diferenca_centavos, idempotency_key, actor_id, caixa_periodo_id, primeira_contagem_centavos, fica_centavos, destino) values ('${E2}', current_date-3, 0, 0, 0, 0, '${ka}', '${A}', '${pe2}', 0, 0, null)`);
+    await um(adm, `insert into caixa_contagens (empresa_id, periodo_id, tipo, contado_centavos, esperado_centavos, chave, actor_id, pedido_fechamento, resultado_fechamento) values ('${E2}', '${pe2}', 'fechamento', 1, 0, '${krAntiga}', '${A}', jsonb_build_object('data', current_date-3, 'fica', 1, 'destino', null, 'motivo', null), 'nao_bateu')`);
+    const atraso = await fechar(x, pe2, 0, { e: E2, a: A, k: ka, data: 'current_date-3' });
+    T('replay efetivado há 3 dias', atraso.resultado === 'fechado' && atraso.idempotent === true);
+    const atrasoRecusado = await fechar(x, pe2, 1, { e: E2, a: A, k: krAntiga, f: 1, data: 'current_date-3' });
+    T('replay contagem recusada há 3 dias', atrasoRecusado.resultado === 'nao_bateu' && atrasoRecusado.idempotent === true);
+    T('novo pedido há 3 dias continua recusado', (await fechar(x, pe2, 0, { e: E2, a: A, data: 'current_date-3' })).erro === 'CAIXA_PEDIDO_INVALIDO');
+
+    // 10. Permissões e histórico.
     for (const papel of ['anon', 'authenticated']) { const s = S(papel); T(`${papel} sem acesso`, (await s.sql('select * from caixa_periodos')).estado === '42501' && (await abrir(s, 1)).estado === '42501'); }
     T('service_role não grava direto', (await x.sql(`update caixa_periodos set fechado_em = now()`)).estado === '42501');
     T('histórico imutável', (await adm.sql(`update caixa_periodos set fundo_centavos = 1`)).estado === '55000' && (await adm.sql('delete from caixa_contagens')).estado === 'P0001');
@@ -174,6 +203,9 @@ const [normal, ...controles] = await Promise.all([
   provar(origem, 'normal', UP),
   // Cada controle tira uma proteção; a prova tem de falhar no ponto certo.
   ...[
+    ['sem_legado_share', "perform pg_advisory_xact_lock_shared(hashtextextended('caixa-inicio:' || new.empresa_id, 0));", 'null;', 'primeira abertura espera fechamento legado em curso'],
+    ['sem_replay_antigo', 'if p_actor is null or p_contado is null or p_contado < 0 or p_fica is null or p_fica not between 0 and p_contado', 'if abs(p_data - current_date) > 1 or p_actor is null or p_contado is null or p_contado < 0 or p_fica is null or p_fica not between 0 and p_contado', 'replay efetivado há 3 dias'],
+    ['sem_payload_recusado', 'or c.pedido_fechamento is distinct from v_pedido then', 'then', 'contagem recusada: mesma chave, outro fica recusa'],
     ['sem_share', 'order by p.id for share) abertos', 'order by p.id) abertos', 'venda atrasada é recusada'],
     ['sem_inicio', "perform pg_advisory_xact_lock(hashtextextended('caixa-inicio:' || p_empresa, 0));", 'null;', 'primeira abertura espera a venda em andamento'],
     ['sem_saida', "- coalesce((select sum(f.contado_dinheiro_centavos - f.fica_centavos)", '- 0 * coalesce((select sum(f.contado_dinheiro_centavos - f.fica_centavos)', 'o que saiu continua fora'],
