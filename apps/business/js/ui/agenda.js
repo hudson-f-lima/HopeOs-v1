@@ -798,14 +798,16 @@ async function decidirEspera(clienteId, servicoId) {
   return pedido.decisao === 'baixar' ? { ok: true, listaEsperaId: pedido.id, baixarOutroServico: true } : { ok: true, listaEsperaId: undefined };
 }
 
-async function criarAgendamento(clienteId, servicoId, profissionalId, data, horario, permitirConflito, foraDaDisponibilidade = false, aceitarAvisos = false) {
+async function criarAgendamento(clienteId, servicoId, profissionalId, data, horario, permitirConflito, foraDaDisponibilidade = false, aceitarAvisos = false, duracaoConfirmada) {
   clearBanner();
   const abertura = state.agAbertura;
   let enviado = false;
   let idsAntes;
   // O pedido e sua conferência usam a mesma duração, mesmo se a tela mudar enquanto consulta.
   const duracaoEscolhida = state.agDuracaoEscolhida || undefined;
-  const duracaoMin = duracaoNovoAgendamento(servicoId, profissionalId);
+  // A combinação pode ter acabado de escolher um profissional com override, antes dos slots dele chegarem.
+  // O valor confirmado pelo servidor serve só para reconhecer a gravação; não é uma duração imposta no POST.
+  const duracaoMin = duracaoEscolhida || duracaoConfirmada || duracaoNovoAgendamento(servicoId, profissionalId);
   try {
     const espera = await decidirEspera(clienteId, servicoId);
     if (!espera.ok) return; // voltou: nada é gravado e o formulário continua aberto
@@ -821,13 +823,13 @@ async function criarAgendamento(clienteId, servicoId, profissionalId, data, hora
   } catch (err) {
     // Sem resposta, o horário pode ter sido gravado: não diz que falhou nem deixa enviar de novo sem conferir.
     if (enviado && !(err.status < 500) && !(err instanceof StaleContextError)) {
-      stateBus.dispatchEvent(new CustomEvent('agenda:novo-incerto', { detail: { abertura, data, clienteId, idsAntes, etapas: [{ servicoId, profissionalId, inicio: horario, duracaoMin }] } }));
+      stateBus.dispatchEvent(new CustomEvent('agenda:novo-incerto', { detail: { abertura, data, clienteId, idsAntes, duracaoEscolhida: duracaoEscolhida ?? null, etapas: [{ servicoId, profissionalId, inicio: horario, duracaoMin }] } }));
       return;
     }
     if (abertura !== state.agAbertura) { showBanner(err.message, 'error'); return; } // o formulário já é outro
-    if (!foraDaDisponibilidade && await confirmarForaDaDisponibilidade(err)) return criarAgendamento(clienteId, servicoId, profissionalId, data, horario, permitirConflito, true, aceitarAvisos);
-    if (!aceitarAvisos && await confirmarRegras(err)) return criarAgendamento(clienteId, servicoId, profissionalId, data, horario, permitirConflito, foraDaDisponibilidade, true);
-    if (!permitirConflito && await confirmarEncaixe(err)) return criarAgendamento(clienteId, servicoId, profissionalId, data, horario, true, foraDaDisponibilidade, aceitarAvisos);
+    if (!foraDaDisponibilidade && await confirmarForaDaDisponibilidade(err)) return criarAgendamento(clienteId, servicoId, profissionalId, data, horario, permitirConflito, true, aceitarAvisos, duracaoConfirmada);
+    if (!aceitarAvisos && await confirmarRegras(err)) return criarAgendamento(clienteId, servicoId, profissionalId, data, horario, permitirConflito, foraDaDisponibilidade, true, duracaoConfirmada);
+    if (!permitirConflito && await confirmarEncaixe(err)) return criarAgendamento(clienteId, servicoId, profissionalId, data, horario, true, foraDaDisponibilidade, aceitarAvisos, duracaoConfirmada);
     showBanner(err.message, 'error');
   }
 }
@@ -1688,7 +1690,7 @@ function onTimelineClick(ev) {
 }
 
 // Um serviço, ou a série dele. Vários serviços: gravarCombinacao (atendimento.js).
-export async function confirmarNovoAgendamento({ encaixar = null } = {}) {
+export async function confirmarNovoAgendamento({ encaixar = null, duracaoConfirmada } = {}) {
   const clienteId = state.fuzzyAgCliente.getValue() || null;
   const servicoId = state.fuzzyAgServico.getValue();
   const profissionalId = state.fuzzyAgProfissional.getValue();
@@ -1712,20 +1714,20 @@ export async function confirmarNovoAgendamento({ encaixar = null } = {}) {
   }
 
   // A tela já mostrou o problema e a pessoa escolheu encaixar (só com a permissão; o servidor confere de novo).
-  if (encaixar) return criarAgendamento(clienteId, servicoId, profissionalId, data, horario, encaixar === 'ocupado', encaixar === 'fora');
+  if (encaixar) return criarAgendamento(clienteId, servicoId, profissionalId, data, horario, encaixar === 'ocupado', encaixar === 'fora', false, duracaoConfirmada);
 
-  const duracaoMin = duracaoNovoAgendamento(servicoId, profissionalId);
+  const duracaoMin = state.agDuracaoEscolhida || duracaoConfirmada || duracaoNovoAgendamento(servicoId, profissionalId);
   const [h, m] = horario.split(':').map(Number);
   const conflitos = detectConflict(profissionalId, data, h, m, duracaoMin, null);
 
   if (conflitos.length > 0) {
     showConflictDialog(profissionalId, data, h, m, duracaoMin, (horarioEscolhido, forced) => {
-      criarAgendamento(clienteId, servicoId, profissionalId, data, horarioEscolhido, forced);
+      criarAgendamento(clienteId, servicoId, profissionalId, data, horarioEscolhido, forced, false, false, duracaoConfirmada);
     });
     return;
   }
 
-  await criarAgendamento(clienteId, servicoId, profissionalId, data, horario);
+  await criarAgendamento(clienteId, servicoId, profissionalId, data, horario, false, false, false, duracaoConfirmada);
 }
 
 export function initAgenda() {

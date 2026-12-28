@@ -38,3 +38,48 @@ test('POST e reconciliação conservam a duração escolhida antes de consultar 
   assert.equal(pedido.duracaoMin,45);
   assert.equal(duvida.etapas[0].duracaoMin,45);
 });
+
+test('profissional escolhido na combinação mantém duração do servidor mesmo antes dos slots', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { runInNewContext } = await import('node:vm');
+  const fonte = readFileSync(new URL('../apps/business/js/ui/agenda.js', import.meta.url), 'utf8');
+  const funcao = fonte.slice(fonte.indexOf('async function criarAgendamento('), fonte.indexOf('function openActionSheet('));
+  const state = { agAbertura: { mesmoAcesso: () => true }, agDuracaoEscolhida:null };
+  let pedido, duvida;
+  const chamar = runInNewContext(funcao + '\ncriarAgendamento', {
+    state, clearBanner: () => {}, decidirEspera: async () => ({ ok:true }),
+    duracaoNovoAgendamento: () => 60, // catálogo, slots do profissional ainda não chegaram
+    idsAntesDoAgendamento: async () => [],
+    api: async (_, opcoes) => { pedido = opcoes.body; throw new Error('resposta perdida'); },
+    StaleContextError: class extends Error {},
+    CustomEvent: class { constructor(tipo, opcoes) { this.detail = opcoes.detail; } },
+    stateBus: { dispatchEvent: ev => { duvida = ev.detail; } },
+  });
+  await chamar(null, 'corte', 'ana', '2026-12-30', '09:00', false, false, false, 45);
+  assert.equal(pedido.duracaoMin,undefined); // servidor continua autoridade
+  assert.equal(duvida.etapas[0].duracaoMin,45);
+  assert.equal(lerNovosAgendamentos([linha],null,duvida.etapas,duvida.idsAntes),true);
+  // Se durante a seleção o usuário escolheu faixa, não trocar a duração explícita pela sugestão.
+  state.agDuracaoEscolhida = 50;
+  await chamar(null, 'corte', 'ana', '2026-12-30', '09:00', false, false, false, 45);
+  assert.equal(pedido.duracaoMin,50);
+  assert.equal(duvida.etapas[0].duracaoMin,50);
+});
+
+test('reconciliação usa a escolha explícita, sem recalcular a duração enquanto os slots carregam', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { runInNewContext } = await import('node:vm');
+  const fonte = readFileSync(new URL('../apps/business/js/ui/agendaNovo.js', import.meta.url), 'utf8');
+  const trecho = fonte.slice(fonte.indexOf('const mesmoPedido ='), fonte.indexOf('// O envio que ficou sem resposta'));
+  const state = { agDuracaoEscolhida: null };
+  const conferir = runInNewContext(trecho + '\nmesmoPedido', {
+    data: () => '2026-12-30', cliente: () => null, hora: () => '09:00',
+    itens: () => [{ servicoId:'corte', profissionalId:'ana' }],
+    state, duracaoNovoAgendamento: () => 60, servico: () => 'corte', quem: () => 'ana',
+  });
+  const d = { data:'2026-12-30', clienteId:null, duracaoEscolhida:null, etapas:[etapa] };
+  assert.equal(conferir(d),true);
+  state.agDuracaoEscolhida = 60;
+  assert.equal(conferir(d),false);
+  assert.equal(conferir({...d,duracaoEscolhida:60}),true);
+});

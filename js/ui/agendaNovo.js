@@ -400,7 +400,7 @@ function desenhar() {
     const e = etapas.find(x => x.servicoId === i.servicoId);
     const nota = lista.length > 1
       ? (e ? e.inicio + ' às ' + e.fim + ' · ' + e.profissionalNome : i.profissionalId ? findProfissionalNome(i.profissionalId) : 'Quem estiver livre')
-      : duracaoNovoAgendamento(i.servicoId, quem()) + ' min' + (state.agDuracaoEscolhida ? ', escolhidos na agenda' : '');
+      : (state.agDuracaoEscolhida || e?.duracaoMin || duracaoNovoAgendamento(i.servicoId, quem())) + ' min' + (state.agDuracaoEscolhida ? ', escolhidos na agenda' : '');
     return `<button type="button" class="co-item" data-item="${n}"><span class="co-item-desc"><b>${escapeHtml(findServicoNome(i.servicoId))}</b><small>${escapeHtml(nota)}</small></span><strong class="co-item-valor">${escapeHtml(e ? centsToBRL(e.precoCentavos) : rotuloDePreco(i.servicoId, i.profissionalId))}</strong>${LAPIS}</button>`;
   }).join('');
   el('anSugestoes').innerHTML = lista.length >= 6 ? '' : sugestoes().map(({ id, costume }) =>
@@ -461,7 +461,7 @@ function desenhar() {
 
 const semResposta = err => !(err.status < 500) && !(err instanceof StaleContextError);
 const mesmoPedido = d => d.data === data() && d.clienteId === cliente() && d.etapas[0].inicio === hora()
-  && d.etapas.length === itens().length && (d.etapas.length !== 1 || Number(d.etapas[0].duracaoMin) === duracaoNovoAgendamento(servico(), quem())) && itens().every(i => d.etapas.some(e => e.servicoId === i.servicoId && (!i.profissionalId || e.profissionalId === i.profissionalId)));
+  && d.etapas.length === itens().length && (d.etapas.length !== 1 || d.duracaoEscolhida === (state.agDuracaoEscolhida || null)) && itens().every(i => d.etapas.some(e => e.servicoId === i.servicoId && (!i.profissionalId || e.profissionalId === i.profissionalId)));
 
 // O envio que ficou sem resposta apareceu na agenda? Só lê.
 async function achouNaAgenda(d) {
@@ -527,8 +527,10 @@ async function gravar(encaixar = false) {
       await gravarCombinacao({ data: envio.data, clienteId: envio.clienteId }, s.opcao);
       if (abertura === state.agAbertura) el('modalNovoAgendamento').classList.add('hidden');
     } else {
-      if (!quem() && s && s.opcao) state.fuzzyAgProfissional.setValue(s.opcao.etapas[0].profissionalId);
-      await confirmarNovoAgendamento({ encaixar: encaixar ? s && s.tipo : null });
+      const etapa = s?.opcao?.etapas[0];
+      if (!quem() && etapa) state.fuzzyAgProfissional.setValue(etapa.profissionalId);
+      const duracaoConfirmada = etapa?.profissionalId === quem() && etapa?.servicoId === servico() ? etapa.duracaoMin : undefined;
+      await confirmarNovoAgendamento({ encaixar: encaixar ? s && s.tipo : null, duracaoConfirmada });
     }
   } catch (err) {
     if (envio && semResposta(err)) return ficouSemResposta(envio);
