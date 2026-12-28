@@ -708,7 +708,8 @@ export function linhaExtratoM16(e) {
     settlement_batch_reversal: 'Pagamento desfeito', subscription_cycle: 'Comissão de plano',
     opening_balance: 'Saldo inicial', agendamento_no_show: 'Falta do cliente'
   };
-  const detalhe = [diaCurto(e.dia)];
+  // Sem o dia do servidor (API anterior a esta tela), o dia ainda é o de São Paulo.
+  const detalhe = [diaCurto(e.dia || (e.created_at ? new Date(e.created_at).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }) : ''))];
   if (o.comanda_data && o.comanda_data !== e.dia) detalhe.push('comanda de ' + diaCurto(o.comanda_data, e.dia) + (o.comanda_hora ? ', ' + o.comanda_hora : ''));
   else if (o.comanda_hora) detalhe.push('comanda das ' + o.comanda_hora);
   if (o.motivo_codigo) detalhe.push(MOTIVOS_ESTORNO[o.motivo_codigo] || 'Outro');
@@ -717,9 +718,12 @@ export function linhaExtratoM16(e) {
 
 // Sintético: um total por grupo, fechando no saldo. Tocar no grupo abre o analítico. Zerado ou repetido não aparece.
 export function extratoM16Html(data) {
-  const saldoAgora = data.account?.available_balance_cents ?? '0';
+  const saldoAgora = data.account?.available_balance_cents ?? null;
   const saldo = (rotulo, valor, id = '') => `<p class="mg-extrato-saldo"><span>${escapeHtml(rotulo)}</span><b${id ? ` id="${escapeHtml(id)}"` : ''}>${escapeHtml(moedaM16(valor))}</b></p>`;
-  const grupos = (data.resumo || []).map(g => `<details data-grupo="${escapeHtml(g.grupo)}"><summary><span>${escapeHtml(GRUPOS_EXTRATO[g.grupo] || 'Outros')} <small>${escapeHtml(String(g.quantidade))}</small></span><b>${escapeHtml(moedaM16(g.total_cents))}</b></summary><ul>${
+  // App e API publicam em horários diferentes: sem resumo, mostra as linhas e avisa. Não soma aqui nem diz que está vazio.
+  const semResumo = () => '<p class="mg-nota">Resumo indisponível agora. Estes são os lançamentos mais recentes.</p>'
+    + `<ul>${(data.entries || []).map(linhaExtratoM16).join('')}</ul>`;
+  const grupos = !Array.isArray(data.resumo) ? semResumo() : data.resumo.map(g => `<details data-grupo="${escapeHtml(g.grupo)}"><summary><span>${escapeHtml(GRUPOS_EXTRATO[g.grupo] || 'Outros')} <small>${escapeHtml(String(g.quantidade))}</small></span><b>${escapeHtml(moedaM16(g.total_cents))}</b></summary><ul>${
     (data.entries || []).filter(e => e.grupo === g.grupo).map(linhaExtratoM16).join('')}</ul></details>`).join('');
   return `<div class="mg-extrato">${String(data.saldo_anterior_cents ?? '0') === '0' ? '' : saldo('Antes do período', data.saldo_anterior_cents)}${
     grupos || '<p class="mg-nota">Nenhum lançamento neste período.</p>'}${
@@ -756,7 +760,7 @@ function renderGanhosOnda05(data, ctx) {
         ['Garantia mínima por mês', acc.min_guarantee_monthly_cents], ['Comissão no período (Lei Salão-Parceiro)', totals.partner_quota],
         ['Bônus e complemento da garantia', totals.bonus], ['Gorjetas isentas (fora da receita do salão)', totals.tip_exempt],
         ['Indenização por falta', totals.indemnity_no_show], ['Vales e descontos no período', totals.advance_offset]
-      ].filter(([, valor]) => String(valor ?? '0') !== '0').map(([item, valor]) => `<li><span>${escapeHtml(item)}</span><b>${escapeHtml(moedaM16(valor))}</b></li>`).join('')}
+      ].filter(([, valor]) => String(valor) !== '0').map(([item, valor]) => `<li><span>${escapeHtml(item)}</span><b>${escapeHtml(moedaM16(valor))}</b></li>`).join('')}
         <li><span>Regime</span><b>${escapeHtml(acc.tax_regime === 'salao_parceiro_cnpj' ? 'Salão-Parceiro · CNPJ' : (acc.tax_regime || 'Não informado'))}</b></li>
       </ul>
     </details>

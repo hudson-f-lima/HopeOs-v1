@@ -127,6 +127,11 @@ test('extrato M16 na tela: resumo por grupo fechado, lançamentos ao tocar, nada
   assert.ok(!t.includes('Fim do período'),'saldo repetido some');assert.ok(!html(data).includes('<b>x'));
   assert.equal((html(data).match(/<details/g)||[]).length,5);assert.ok(!/<details[^>]* open/.test(html(data)),'abre no resumo');
   assert.match(html(data),/id="o5ProfDisponivel"/);
+  // App e API publicam em horários diferentes: a API anterior responde sem resumo, grupo, dia nem origem.
+  const antiga=texto({account:{available_balance_cents:'2400'},entries:[{id:'l1',source_type:'comando_item',net_cents:'2400',created_at:'2026-12-16T01:00:00Z'}]});
+  assert.ok(!antiga.includes('Nenhum lançamento'),antiga);
+  for(const x of ['|Resumo indisponível agora. Estes são os lançamentos mais recentes.|','|Comissão|15/12|R$ 24,00|','|Saldo agora|R$ 24,00|'])assert.ok(antiga.includes(x),`${x} em ${antiga}`);
+  assert.ok(texto({}).includes('|Saldo agora|Sem base|')&&!texto({}).includes('Nenhum lançamento'),'sem dado não vira zero');
   const vazio=texto({account:{available_balance_cents:'700'},entries:[],resumo:[],saldo_anterior_cents:'0',saldo_final_cents:'0'});
   assert.ok(!vazio.includes('Antes do período')&&vazio.includes('Nenhum lançamento neste período')&&vazio.includes('|Fim do período|R$ 0,00|')&&vazio.includes('|Saldo agora|R$ 7,00|'),vazio);
 });
