@@ -67,7 +67,7 @@ const pedir = async (rota, body) => {
   await entrar();
   assert.match(await itemN(p, 0).innerText(), /R\$ 45,00/);
   await fecharComanda(p);
-  assert.match(await p.innerText('#resItens'), /preço combinado/);
+  assert.match(await p.textContent('#resItens'), /preço combinado/);
   const combinada = await vendaDe('Preco Um');
   const [item] = (await db('comando_itens')).filter(i => i.comando_id === combinada.id);
   assert.equal(item.valor_liquido_centavos, 4500);
