@@ -393,6 +393,19 @@ test('Linha recebida mostra serviço, profissional e forma de pagamento, com tex
   assert.match(antiga, /R\$ 45,00<small[^>]*>Estorno parcial/);
 });
 
+test('Detalhe da venda diz quem deu a cortesia ou combinou o preço, com a tabela ao lado', async () => {
+  const item = (valorLiquidoCentavos, extra) => ({ tipo: 'servico', descricao: 'Corte', quantidade: 1, valorLiquidoCentavos, profissionalId: 'prof-a', ...extra });
+  const venda = { ...fechada, status: 'fechado', estornos: [], precoPor: '<Rita>',
+    itens: [item(0, { ajustePreco: 'cortesia', precoTabelaCentavos: 6000 }), item(4500, { ajustePreco: 'combinado', precoTabelaCentavos: 6000 }), item(6000)] };
+  const f = await montar(TUDO, servidor([], [venda]));
+  await f.abrirComandas();
+  tocar(f, venda.id, 'historico');
+  const linhas = f.el('comandasDetalheConteudo').innerHTML.split('<li').filter(l => /Corte/.test(l));
+  assert.match(linhas[0], /cortesia por &lt;Rita&gt;, tabela R\$ 60,00[\s\S]*R\$ 0,00/);
+  assert.match(linhas[1], /preço combinado por &lt;Rita&gt;, tabela R\$ 60,00[\s\S]*R\$ 45,00/);
+  assert.doesNotMatch(linhas[2], /Rita|tabela/);
+});
+
 test('Busca: uma pessoa certa responde última e próxima vez; horário de hoje que passou é cobrança, não próxima', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const vencido = { ...agenda('agendado', '09:00:00'), duracao_min: 30, valor_centavos: 7000 };

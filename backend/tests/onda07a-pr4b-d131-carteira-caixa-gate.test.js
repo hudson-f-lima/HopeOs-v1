@@ -67,7 +67,7 @@ before(async () => {
   setAuthProvider({ async getUser(token) { const id = users[token.split('.')[1]]; assert.ok(id); return { id }; } });
   const mAdmin = randomUUID(); const mRec = M_REC; const mProf = M_PROF;
   setIdentityStore(createMemoryIdentityStore({
-    app_users: Object.values(users).map(id => ({ id, ativo: true })),
+    app_users: Object.entries(users).map(([nome, id]) => ({ id, nome: 'Conta ' + nome, ativo: true })),
     empresas: [{ id: E1, nome: 'Salao Gate' }],
     unidades: [{ id: U1, empresa_id: E1, nome: 'Matriz', ativo: true }, { id: U2, empresa_id: E1, nome: 'Filial', ativo: true }],
     empresa_memberships: [
@@ -823,7 +823,7 @@ test('preço combinado: total, comissão e recibo seguem o combinado, e o preço
   assert.deepEqual(comando.snapshot.preview.itens[0].ajustePreco, COMBINADO);
   assert.equal(comando.actor_id, users.admin, 'quem mudou o preço é quem fechou');
   const lista = (await req(`/api/comandas?data=${HOJE}`, { actor: 'admin' })).json.data.comandas.find(c => c.id === id);
-  assert.deepEqual([lista.itens[0].ajustePreco, lista.itens[0].precoTabelaCentavos], ['combinado', 6000]);
+  assert.deepEqual([lista.itens[0].ajustePreco, lista.itens[0].precoTabelaCentavos, lista.precoPor], ['combinado', 6000, 'Conta admin']);
   const acima = await vender(cx.antigo, { pago: 7000, carteira: null, itens: comAjuste({ tipo: 'combinado', valorCentavos: 7000 }) });
   assert.equal(itensDe(acima)[0].comissao_centavos, 2800);
 });
@@ -934,6 +934,9 @@ test('o histórico marca só a linha que teve o preço mudado, mesmo com serviç
   assert.deepEqual(await marcas(9000, COMBINADO, COMBINADO), [[4500, 'combinado'], [4500, 'combinado']]);
   // Combinar o próprio preço de tabela não muda nada: não há ajuste para marcar em nenhuma das linhas iguais.
   assert.deepEqual(await marcas(12000, { tipo: 'combinado', valorCentavos: 6000 }, null), [[6000, null], [6000, null]]);
+  const semAjuste = await vender(cx.antigo, { pago: 6000, carteira: null });
+  const lista = (await req(`/api/comandas?data=${HOJE}`, { actor: 'admin' })).json.data.comandas;
+  assert.ok(!('precoPor' in lista.find(c => c.id === semAjuste)), 'sem preço mudado, ninguém é citado');
 });
 
 test('preço combinado e cortesia com limite de fiado, crédito e estorno: tudo pelo valor combinado, e repetir não muda nada', async () => {

@@ -1,13 +1,13 @@
 // Tela de montar e fechar a comanda: blocos de um toque e janelas de escolha (protótipo aprovado em 27/12/2026).
 // Só apresentação. As contas, o rascunho, a conferência e o fechamento continuam em checkout.js e contasOnda05.js.
-import { state, stateBus } from '../state.js';
+import { state, stateBus, sessionPode } from '../state.js';
 import { onAuthContextChanged } from '../api.js';
 import { centsToBRL, escapeHtml, todayStr } from '../utils.js';
 import { FuzzyField, BUSCA_CLIENTE } from '../components/fuzzy-field.js';
-import { readCents, setMasked, unmaskToCents } from '../components/number-mask.js';
+import { maskAttrs, readCents, setMasked, unmaskToCents } from '../components/number-mask.js';
 import {
-  adicionarNaComanda, definirGorjeta, dispensarPlano, encerrarEscolha, escolhaDeServico, formaPadrao, mudarQuantidade, onCheckoutFieldChanged, quemFaria, quemFaz, removerItem,
-  rotuloDePreco, simular, situacaoDaComanda, textosDoItem, trocarProfissional, trocarServico, validateSplitPayment
+  adicionarNaComanda, definirGorjeta, dispensarPlano, encerrarEscolha, escolhaDeServico, formaPadrao, mudarPreco, mudarQuantidade, onCheckoutFieldChanged, precoAtual, quemFaria, quemFaz, removerItem,
+  rotuloDePreco, simular, situacaoDaComanda, tabelaDoItem, textosDoItem, trocarProfissional, trocarServico, validateSplitPayment
 } from './checkout.js';
 import {
   anotarBaseDoRecebido, baseDoRecebido, carteiraDigitada, confirmarRecebido, consultarContaDeNovo, definirRecebido, desistirDoRecebido, editarRecebido, isOfflineCheckoutBlocked,
@@ -186,7 +186,39 @@ function escolherColaborador(id) {
 }
 
 // ---------- Item ----------
-function abrirItem(indice) {
+// O campo é o preço combinado, e não o que o cliente pagou. O proprietário libera quem muda (D-150).
+function blocoDePreco(item, digitado) {
+  const tabela = tabelaDoItem(item);
+  if (tabela === null) return '';
+  const voltar = item.ajustePreco ? `<button type="button" class="co-link" id="btnPrecoDeTabela">Voltar para ${escapeHtml(centsToBRL(tabela))}</button>` : '';
+  if (!sessionPode('comanda:preco')) return `<p class="co-dlg-nota">Preço: ${escapeHtml(centsToBRL(precoAtual(item)))}. Só quem o proprietário liberar muda o preço ou dá cortesia.</p>${voltar}`;
+  return `<label class="co-dlg-nota" for="coItemPreco">Preço combinado. Tabela: ${escapeHtml(centsToBRL(tabela))}</label>
+    <input id="coItemPreco" class="input-light co-valor-grande" enterkeyhint="done" aria-describedby="coItemPrecoNota" ${maskAttrs('currency', digitado ?? precoAtual(item))}/>
+    <p class="co-dlg-nota" id="coItemPrecoNota" role="status"></p>${voltar}`;
+}
+
+// Valor digitado que muda o preço do item. null: campo ausente ou sem mudança.
+function precoDigitado() {
+  const campo = el('coItemPreco');
+  const item = state.comandaItens[editando];
+  if (!campo || !item) return null;
+  const valor = unmaskToCents(campo.value);
+  return valor === precoAtual(item) ? null : valor;
+}
+
+function pintarPreco() {
+  if (!el('coItemPreco')) return;
+  const novo = precoDigitado();
+  texto('coItemPrecoNota', unmaskToCents(el('coItemPreco').value) ? 'A comissão segue este preço. Zero entra como cortesia. Se o cliente só pagou diferente, mude no total.' : 'Entra como cortesia, sem comissão.');
+  texto('btnItemPronto', novo === null ? 'Pronto' : novo ? 'Usar ' + centsToBRL(novo) : 'Dar cortesia');
+}
+
+function usarPreco() {
+  const novo = precoDigitado();
+  if (novo !== null) mudarPreco(editando, novo);
+}
+
+function abrirItem(indice, digitado = null) {
   const item = state.comandaItens[indice];
   if (!item) return fecharJanelas();
   editando = indice;
@@ -201,9 +233,10 @@ function abrirItem(indice) {
     <button type="button" class="stepper-btn" data-quantidade="-1" aria-label="Diminuir"${item.quantidade < 2 ? ' disabled' : ''}>−</button><b id="coItemQuantidade">${Number(item.quantidade)}</b>
     <button type="button" class="stepper-btn" data-quantidade="1" aria-label="Aumentar">+</button></div>`;
   const plano = item.assinaturaId ? `<p class="co-dlg-nota">${escapeHtml(item.planoTexto || '')}</p><button type="button" class="co-opcao" data-sem-plano="${indice}">Não usar o plano</button>` : '';
-  el('coItemCorpo').innerHTML = `${escolha}${quantidade}${plano}
+  el('coItemCorpo').innerHTML = `${blocoDePreco(item, digitado)}${escolha}${quantidade}${plano}
     ${produto ? '' : '<button type="button" class="co-opcao" id="btnTrocarServico">Trocar o serviço</button>'}
-    <div class="co-dlg-acoes"><button type="button" class="co-opcao co-opcao-perigo" data-remover-item="${indice}">Remover</button><button type="button" class="co-cta" data-co-fechar>Pronto</button></div>`;
+    <div class="co-dlg-acoes"><button type="button" class="co-opcao co-opcao-perigo" data-remover-item="${indice}">Remover</button><button type="button" class="co-cta" id="btnItemPronto" data-co-fechar>Pronto</button></div>`;
+  pintarPreco();
   abrir('dlgItem');
 }
 
@@ -303,7 +336,7 @@ function oQueFalta(s) {
 }
 
 function textoDeFechar(s) {
-  if (s.semCobranca && !s.troco) return 'Fechar pelo plano';
+  if (s.semCobranca && !s.troco) return s.cortesia ? 'Fechar como cortesia' : 'Fechar pelo plano';
   if (!s.agora) return s.fiado ? 'Fechar tudo no fiado' : 'Fechar com o crédito do cliente';
   const forma = state.fuzzyForma.getValue();
   const como = state.splitEnabled ? `em ${state.splits.length} formas` : COMO_PAGA[forma] || '· ' + rotuloDaForma(forma);
@@ -329,7 +362,7 @@ function pintarBlocos(s) {
   const temItens = state.comandaItens.length > 0;
   const nadaAgora = temItens && !s.agora;
   el('coTilePagamento').disabled = !temItens || nadaAgora;
-  texto('coTilePagamentoNome', s.semCobranca && temItens && !s.troco ? 'Coberto pelo plano' : nadaAgora && s.fiado ? 'Tudo fiado' : nadaAgora && s.resgate ? 'Crédito do cliente'
+  texto('coTilePagamentoNome', s.semCobranca && temItens && !s.troco ? (s.cortesia ? 'Cortesia' : 'Coberto pelo plano') : nadaAgora && s.fiado ? 'Tudo fiado' : nadaAgora && s.resgate ? 'Crédito do cliente'
     : state.splitEnabled ? 'Dividido' : rotuloDaForma(state.fuzzyForma.getValue() || formaPadrao()) || 'Escolher');
   texto('coTilePagamentoInfo', nadaAgora ? 'Nada a receber' : state.splitEnabled ? state.splits.map(x => rotuloDaForma(x.method) || '?').join(' + ') : '');
   mostrar('coTilePagamentoTaxa', s.taxa > 0);
@@ -387,6 +420,8 @@ function pintar() {
   pintarConta(s);
   const falta = pintarBarra(s);
   if (aberta('dlgRecebido')) pintarRecebido();
+  // A resposta do plano chegou com o item aberto: o campo de preço sai, em vez de ignorar o que se digitar.
+  if (aberta('dlgItem') && el('coItemPreco') && state.comandaItens[editando]?.assinaturaId) abrirItem(editando);
   // Comanda completa: o total é conferido no servidor sem ninguém pedir. Fechar continua sendo um toque.
   clearTimeout(espera);
   if (falta || s.conferido || s.ocupada || s.pendente || s.parada || isOfflineCheckoutBlocked() || !telaAberta() || document.querySelector('#comandasCheckout dialog[open]')) return;
@@ -456,12 +491,20 @@ export function initComandaTela() {
   toque('coItemCorpo', ev => {
     const alvo = seletor => ev.target.closest(seletor);
     const item = state.comandaItens[editando];
-    if (alvo('[data-remover-item]')) { fecharJanelas(); removerItem(editando); }
+    if (alvo('#btnItemPronto')) usarPreco();
+    else if (alvo('#btnPrecoDeTabela')) { mudarPreco(editando, null); abrirItem(editando); }
+    else if (alvo('[data-remover-item]')) { fecharJanelas(); removerItem(editando); }
     else if (alvo('[data-quantidade]')) { mudarQuantidade(editando, item.quantidade + Number(alvo('[data-quantidade]').dataset.quantidade)); abrirItem(editando); }
     else if (alvo('[data-sem-plano]')) { fecharJanelas(); dispensarPlano(editando); }
     else if (alvo('#btnTrocarServico')) abrirBuscaDeItem(editando);
-    else if (alvo('[data-colaborador]')) { trocarProfissional([editando], alvo('[data-colaborador]').dataset.colaborador); abrirItem(editando); }
+    else if (alvo('[data-colaborador]')) { const digitado = precoDigitado(); trocarProfissional([editando], alvo('[data-colaborador]').dataset.colaborador); abrirItem(editando, digitado); }
     else if (alvo('[data-colaborador-de]')) abrirColaborador([editando]);
+  });
+  el('coItemCorpo').addEventListener('input', pintarPreco);
+  el('coItemCorpo').addEventListener('keydown', ev => {
+    if (ev.key !== 'Enter' || ev.target.id !== 'coItemPreco') return;
+    ev.preventDefault();
+    if (unmaskToCents(ev.target.value)) { usarPreco(); fecharJanelas(); } // cortesia, só pelo botão
   });
   toque('coColaboradorOpcoes', ev => {
     const pessoa = ev.target.closest('[data-colaborador]');

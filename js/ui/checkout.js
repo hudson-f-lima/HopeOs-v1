@@ -140,7 +140,7 @@ function chaveDoTotal() {
     state.agendamentoIdParaCheckout || null,
     (state.agendamentoIdsParaCheckout || []).length > 1 ? state.agendamentoIdsParaCheckout : null,
     state.fuzzyCliente?.getValue(),
-    state.comandaItens.map(i => [i.tipo, i.servicoId, i.produtoId, i.quantidade, i.profissionalId, i.semPlano, i.assinaturaId]),
+    state.comandaItens.map(i => [i.tipo, i.servicoId, i.produtoId, i.quantidade, i.profissionalId, i.semPlano, i.assinaturaId, ...(i.ajustePreco ? [precoAjustado(i)] : [])]),
     selecaoDeItem(), state.tip || 0
   ]);
 }
@@ -212,12 +212,20 @@ function sincronizarPrecos() {
   renderAtalhos();
 }
 
+// Preço combinado ou cortesia (D-150). A tela guarda a escolha; quem calcula e confere a permissão é o servidor.
+const precoAjustado = ({ ajustePreco }) => (ajustePreco.tipo === 'cortesia' ? 0 : ajustePreco.valorCentavos);
+const nomeDoAjuste = item => (!item.ajustePreco ? '' : item.ajustePreco.tipo === 'cortesia' ? 'cortesia' : 'preço combinado');
+// null: produto, item no plano ou preço que ainda depende de quem fez.
+export const tabelaDoItem = item => (item.tipo !== 'servico' || item.assinaturaId ? null : precoDoServico(item.servicoId, item.profissionalId));
+export const precoAtual = item => (item.ajustePreco ? precoAjustado(item) : tabelaDoItem(item));
+
 // Serviço sem quem fez, quando o preço depende da pessoa: não há valor a mostrar.
-const precoIncerto = item => item.tipo === 'servico' && !item.profissionalId && !item.assinaturaId && precoDoServico(item.servicoId, null) === null;
+const precoIncerto = item => item.tipo === 'servico' && !item.profissionalId && !item.assinaturaId && !item.ajustePreco && precoDoServico(item.servicoId, null) === null;
 
 function precoDoItem(item) {
   // Plano de assinatura: valor estimado pela consulta de cobertura; o servidor confirma no resumo.
   if (item.assinaturaId && Number.isFinite(item.precoPlanoCentavos)) return item.precoPlanoCentavos;
+  if (item.ajustePreco) return precoAjustado(item);
   if (item.tipo === 'servico') return Math.round(Number(valorDeTabela(item.servicoId, item.profissionalId) ?? 0)) || 0;
   return ((state.catalog.produtos || []).find(p => p.id === item.produtoId) || {}).preco_venda_centavos * item.quantidade || 0;
 }
@@ -225,7 +233,7 @@ function rotuloDoItem(item) {
   // Texto puro: quem monta o HTML passa por escapeHtml (renderComandaItens).
   const nomeDe = (lista, id) => ((lista || []).find(x => x.id === id) || {}).nome;
   const prof = nomeDe(state.catalog.profissionais, item.profissionalId);
-  if (item.tipo === 'servico') return [nomeDe(state.catalog.servicos, item.servicoId) || 'Serviço', prof || '⚠ sem profissional'].concat(item.planoTexto ? [item.planoTexto] : []).join(' · ');
+  if (item.tipo === 'servico') return [nomeDe(state.catalog.servicos, item.servicoId) || 'Serviço', prof || '⚠ sem profissional', nomeDoAjuste(item), item.planoTexto].filter(Boolean).join(' · ');
   return [String(item.quantidade) + '× ' + (nomeDe(state.catalog.produtos, item.produtoId) || 'Produto'), prof || 'sem vendedor'].join(' · ');
 }
 
@@ -234,7 +242,7 @@ export function textosDoItem(item) {
   const nomeDe = (lista, id) => (lista || []).find(x => x.id === id)?.nome;
   const quem = nomeDe(state.catalog.profissionais, item.profissionalId);
   if (item.tipo === 'servico') {
-    return { titulo: nomeDe(state.catalog.servicos, item.servicoId) || 'Serviço', falta: !quem, apoio: [quem || 'Falta quem fez', item.planoTexto].filter(Boolean).join(' · ') };
+    return { titulo: nomeDe(state.catalog.servicos, item.servicoId) || 'Serviço', falta: !quem, apoio: [quem || 'Falta quem fez', nomeDoAjuste(item), item.planoTexto].filter(Boolean).join(' · ') };
   }
   return { titulo: (nomeDe(state.catalog.produtos, item.produtoId) || 'Produto') + (item.quantidade > 1 ? ' × ' + item.quantidade : ''), falta: false, apoio: quem ? 'Vendido por ' + quem : 'Produto' };
 }
@@ -329,10 +337,12 @@ export function renderComandaItens() {
   bloco.classList.toggle('hidden', !itens.length);
   document.getElementById('coItensLista').innerHTML = itens.map((item, i) => {
     const { titulo, apoio, falta } = textosDoItem(item);
+    const tabela = item.ajustePreco ? tabelaDoItem(item) : null;
+    const antes = tabela === null ? '' : `<s>${centsToBRL(tabela)}</s> `;
     return `
       <button type="button" class="co-item" data-item="${i}" data-tipo="${escapeHtml(item.tipo)}" aria-haspopup="dialog">
         <span class="co-item-desc"><b>${escapeHtml(titulo)}</b><small${falta ? ' class="co-item-falta"' : ''}>${escapeHtml(apoio)}</small></span>
-        <strong class="co-item-valor">${precoIncerto(item) ? 'A confirmar' : centsToBRL(precoDoItem(item))}</strong>
+        <strong class="co-item-valor">${precoIncerto(item) ? 'A confirmar' : antes + (item.ajustePreco?.tipo === 'cortesia' ? 'Cortesia' : centsToBRL(precoDoItem(item)))}</strong>
         <svg class="co-lapis" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4.5L16.5 4a2.1 2.1 0 013 3L8 18.5z"/><path d="M14 6.5l3 3"/></svg>
       </button>`;
   }).join('');
@@ -370,7 +380,7 @@ function renderBarraViva() {
     const taxa = state.currentPreview?.totals?.taxaTotalCentavos;
     metaEl.textContent = taxa > 0 ? 'Conferido · taxa ' + centsToBRL(taxa) : 'Total conferido';
   } else if (semCobranca(total, todosItens) && !agora) {
-    metaEl.textContent = 'Coberto pelo plano';
+    metaEl.textContent = soCortesia(total, todosItens) ? 'Cortesia' : 'Coberto pelo plano';
   } else if (escolha) {
     metaEl.textContent = 'Escolha: substituir ou adicionar';
   } else if (state.comandaItens.length && camposPendentes.length) {
@@ -408,7 +418,7 @@ export function situacaoDaComanda() {
   const planoAviso = document.getElementById('coPlanoAviso');
   return {
     total, resgate: resgateCentavos, fiado: fiadoCentavos, troco: trocoCentavos, agora: dinheiroCentavos + trocoCentavos,
-    semCobranca: semCobranca(total, state.comandaItens),
+    semCobranca: semCobranca(total, state.comandaItens), cortesia: soCortesia(total, state.comandaItens),
     incerto: state.comandaItens.some(precoIncerto), recebidoAConfirmar: faltaConfirmarRecebido(),
     conferido, taxa: conferido ? state.currentPreview?.totals?.taxaTotalCentavos || 0 : 0,
     ocupada: conferindo || coberturaPendente || fechamentoEmCurso, fechando: fechamentoEmCurso, pendente: Boolean(pendenciaExibida),
@@ -475,6 +485,7 @@ function substituirServico() {
   if (!alvo) return;
   alvo.servicoId = state.fuzzyServico.getValue();
   delete alvo.semPlano; // a recusa do plano era do serviço que saiu
+  delete alvo.ajustePreco; // e o preço combinado também
   limparCobertura(alvo);
   state.fuzzyServico.setValue(null);
   hideAttachSuggestion();
@@ -583,6 +594,7 @@ export function trocarProfissional(indices, profissionalId) {
     // Mesma pessoa: nada mudou, e a cobertura do plano já consultada continua valendo.
     if (!item || (item.tipo === 'servico' && !profissionalId) || (item.profissionalId || '') === (profissionalId || '')) continue;
     item.profissionalId = profissionalId || undefined;
+    if (item.ajustePreco && precoAjustado(item) === tabelaDoItem(item)) delete item.ajustePreco; // é a tabela desta pessoa
     limparCobertura(item);
   }
   if (profissionalId) state.fuzzyProfissional.setValue(profissionalId);
@@ -597,7 +609,18 @@ export function trocarServico(indice, servicoId) {
   item.servicoId = servicoId;
   if (!quemFaz([servicoId]).some(p => p.id === item.profissionalId)) item.profissionalId = null;
   delete item.semPlano; // a recusa do plano era do serviço que saiu
+  delete item.ajustePreco; // e o preço combinado também
   limparCobertura(item);
+  mudouItens();
+}
+
+// O preço combinado é o que o serviço custa, e não o que o cliente entregou. Zero é cortesia; null volta à tabela.
+export function mudarPreco(indice, centavos) {
+  const item = state.comandaItens[indice];
+  if (item?.tipo !== 'servico' || item.assinaturaId || (centavos !== null && (!Number.isSafeInteger(centavos) || centavos < 0))) return;
+  if (centavos === null || centavos === tabelaDoItem(item)) delete item.ajustePreco;
+  else item.ajustePreco = centavos ? { tipo: 'combinado', valorCentavos: centavos } : { tipo: 'cortesia' };
+  limparCobertura(item); // o serviço usa o plano ou um preço combinado, nunca os dois
   mudouItens();
 }
 
@@ -683,7 +706,7 @@ async function atualizarCobertura(itens, clienteId, agendamentoId, continua) {
   for (const item of itens) {
     if (item.tipo !== 'servico') continue;
     limparCobertura(item);
-    if (!clienteId || item.semPlano || !item.profissionalId || !sessionPode('assinatura:ver')) continue;
+    if (!clienteId || item.semPlano || item.ajustePreco || !item.profissionalId || !sessionPode('assinatura:ver')) continue;
     // Comanda vinda de um agendamento: estima pelo dia e hora dele (o servidor faz o mesmo).
     const q = new URLSearchParams({ clienteId, servicoId: item.servicoId, profissionalId: item.profissionalId,
       data: ag && ag.data ? String(ag.data).slice(0, 10) : agora.toLocaleDateString('en-CA'),
@@ -731,7 +754,7 @@ function chaveDaCobertura() {
   return JSON.stringify([
     state.fuzzyCliente?.getValue() || null, state.agendamentoIdParaCheckout || null,
     [...(state.comandaItens || []), ...camposSemErro()]
-      .map(i => i.tipo === 'servico' ? [i.servicoId, i.profissionalId || null, Boolean(i.semPlano)] : i.tipo)
+      .map(i => i.tipo === 'servico' ? [i.servicoId, i.profissionalId || null, Boolean(i.semPlano || i.ajustePreco)] : i.tipo)
   ]);
 }
 
@@ -779,7 +802,7 @@ function sincronizarCobertura() {
   const continua = () => pedido === pedidoDeCobertura && chaveDaCobertura() === chave && mesmoContexto(sessao, identidade);
   const itens = [...state.comandaItens, ...camposSemErro()].map(item => ({ ...item }));
   const clienteId = state.fuzzyCliente?.getValue() || null;
-  const consulta = clienteId && sessionPode('assinatura:ver') && itens.some(i => i.tipo === 'servico' && i.profissionalId && !i.semPlano);
+  const consulta = clienteId && sessionPode('assinatura:ver') && itens.some(i => i.tipo === 'servico' && i.profissionalId && !i.semPlano && !i.ajustePreco);
   coberturaDosCampos = null;
   if (!consulta) {
     // Nada a consultar: resolve na hora, sem "calculando…".
@@ -829,7 +852,7 @@ const emDinheiro = totalCentavos => dividirComCarteira(totalCentavos).dinheiroCe
 
 // `payments` leva só dinheiro de verdade; crédito, fiado e troco vão em `carteira`, no mesmo pedido.
 function pagamentosDoRascunho(totalCentavos, itens) {
-  // Tudo coberto pelo plano (total R$ 0): fecha sem forma de pagamento.
+  // Tudo no plano ou em cortesia (total R$ 0): fecha sem forma de pagamento.
   if (semCobranca(totalCentavos, itens)) return { payments: [], carteira: carteiraDoFechamento(totalCentavos, formaDoTroco()) };
   const carteira = carteiraDoFechamento(totalCentavos, formaDoTroco());
   const dinheiro = emDinheiro(totalCentavos);
@@ -848,8 +871,9 @@ function formaDoTroco() {
 }
 
 function semCobranca(totalCentavos, itens) {
-  return totalCentavos === 0 && itens.some(i => i.assinaturaId);
+  return totalCentavos === 0 && itens.some(i => i.assinaturaId || i.ajustePreco?.tipo === 'cortesia');
 }
+const soCortesia = (totalCentavos, itens) => semCobranca(totalCentavos, itens) && !itens.some(i => i.assinaturaId);
 
 function buildPayload() {
   const itens = state.comandaItens;
@@ -1438,7 +1462,7 @@ function dadosDoRascunho() {
   return {
     clienteId,
     itens: state.comandaItens.map(i => ({ tipo: i.tipo, servicoId: i.servicoId, produtoId: i.produtoId, quantidade: i.quantidade,
-      profissionalId: i.profissionalId, semPlano: i.semPlano, _agendamentoId: i._agendamentoId, _ficou: i._ficou })),
+      profissionalId: i.profissionalId, semPlano: i.semPlano, ajustePreco: i.ajustePreco, _agendamentoId: i._agendamentoId, _ficou: i._ficou })),
     itemDaAgenda: state.comandaItens.indexOf(itemDaAgenda),
     campos: { servicoId, produtoId, profissionalId, quantidade },
     servicoEmDuvida: escolhaEmAberto(),
@@ -1796,7 +1820,10 @@ export function onCheckoutFieldChanged(campo) {
       }
       // Valor recebido e crédito eram da conta do cliente anterior: não passam para outra pessoa. Se havia
       // valor informado, a tela pergunta de novo.
-      if (clienteDoRascunho) resetarEcossistemaCheckout({ perguntarRecebido: true });
+      if (clienteDoRascunho) {
+        resetarEcossistemaCheckout({ perguntarRecebido: true });
+        state.comandaItens.forEach(i => delete i.ajustePreco); // o preço foi combinado com quem saiu
+      }
       clienteDoRascunho = cliente;
       // Os horários oferecidos são sempre os do cliente de agora; só entram se alguém marcar.
       const doDia = agendamentosAbertosDoClienteNoDia(cliente, new Date().toLocaleDateString('en-CA'));
@@ -1924,7 +1951,7 @@ function updateLastSplitRowDisplay() {
   const restante = lastSplitRemainderCentavos();
   if (el) el.textContent = semPagar ? 'sem cobrança' : restante > 0 ? centsToBRL(restante) : 'sem restante';
   if (dica) dica.textContent = semPagar && dividirComCarteira(total).trocoCentavos ? 'O valor vira crédito do cliente e entra em uma forma só. Desligue a divisão e escolha a forma.'
-    : coberta ? 'Esta comanda está coberta pelo plano.'
+    : coberta ? (soCortesia(total, state.comandaItens) ? 'Esta comanda é cortesia.' : 'Esta comanda está coberta pelo plano.')
     : semPagar ? 'Nada a receber agora: a comanda fica no crédito ou fiado do cliente.'
     : restante > 0 ? 'A última forma recebe o restante.'
     : 'Os valores já cobrem o total. Diminua um valor ou remova uma forma.';

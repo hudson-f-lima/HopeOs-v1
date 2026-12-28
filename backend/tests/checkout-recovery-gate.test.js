@@ -1436,6 +1436,67 @@ test('fechar esconde o formulário e avisa o retorno; "Nova comanda" e qualquer 
   assert.equal(avisos.at(-1), null);
 });
 
+test('preço combinado e cortesia: a escolha chega à conferência, ao fechamento e à recuperação; trocar o serviço volta à tabela', async () => {
+  // O servidor de teste recalcula como o de verdade: a tela manda a escolha, nunca o preço solto.
+  const preco = i => (i.ajustePreco ? i.ajustePreco.valorCentavos ?? 0 : 1000);
+  const preview = p => ({ revisaoFinanceira: 'r', totals: { totalRecebidoCentavos: p.itens.reduce((t, i) => t + preco(i), 0) } });
+  const rascunhos = armazenamentoEmMemoria();
+  const f = await montarCheckout(sessao, armazenamentoEmMemoria().transacao, () => ({}), { preview, rascunhos: rascunhos.transacao,
+    catalogo: c => c.servicos.push({ id: 'serv-2', nome: 'Barba', valor_centavos: 700 }) });
+  const conferir = async () => { await f.mod.simular(); return f.chamadas.filter(c => c.rota === '/checkout/preview').at(-1).opcoes.body; };
+  assert.ok(!('ajustePreco' in (await conferir()).itens[0]), 'sem ajuste, o pedido é o de antes');
+
+  f.mod.mudarPreco(0, 1500);
+  assert.equal(visivel(f, 'cardPreview'), false, 'mudar o preço derruba a conferência anterior');
+  let pedido = await conferir();
+  assert.deepEqual([pedido.itens[0].ajustePreco, pedido.payments[0].valorCentavos], [{ tipo: 'combinado', valorCentavos: 1500 }, 1500]);
+
+  f.mod.mudarPreco(0, 0);
+  pedido = await conferir();
+  assert.deepEqual([pedido.itens[0].ajustePreco, pedido.payments], [{ tipo: 'cortesia' }, []], 'zero vira cortesia, sem pagamento');
+  assert.deepEqual([f.mod.situacaoDaComanda().semCobranca, f.mod.situacaoDaComanda().cortesia], [true, true]);
+  await f.mod.fechar();
+  assert.deepEqual(f.chamadas.find(c => c.rota === '/checkout/close').opcoes.body.itens[0].ajustePreco, { tipo: 'cortesia' });
+
+  const g = await montarCheckout(sessao, armazenamentoEmMemoria().transacao, () => ({}), { preview, catalogo: c => c.servicos.push({ id: 'serv-2', nome: 'Barba', valor_centavos: 700 }) });
+  const item = () => g.state.comandaItens[0];
+  g.mod.mudarPreco(0, 1500);
+  g.mod.mudarPreco(0, 1000);
+  assert.equal(item().ajustePreco, undefined, 'o preço de tabela não é ajuste');
+  for (const invalido of [-1, 10.5, '900', undefined]) g.mod.mudarPreco(0, invalido);
+  assert.equal(item().ajustePreco, undefined);
+  g.mod.mudarPreco(0, 0);
+  g.mod.mudarPreco(0, null);
+  assert.equal(item().ajustePreco, undefined, 'dá para voltar à tabela');
+  g.mod.mudarPreco(0, 1500);
+  g.mod.trocarServico(0, 'serv-2');
+  assert.equal(item().ajustePreco, undefined, 'o preço era do serviço que saiu');
+  g.mod.mudarPreco(0, 0);
+  g.state.fuzzyCliente.setValue('cliente-1');
+  g.mod.onCheckoutFieldChanged('cliente');
+  assert.deepEqual(item().ajustePreco, { tipo: 'cortesia' }, 'escolher o cliente depois não desfaz a cortesia');
+  g.state.fuzzyCliente.setValue('cliente-2');
+  g.mod.onCheckoutFieldChanged('cliente');
+  assert.equal(item().ajustePreco, undefined, 'a cortesia de uma pessoa não passa para outra');
+});
+
+test('item com preço combinado não consulta nem usa o plano; voltar à tabela consulta de novo', async () => {
+  const consultas = [];
+  const cobertura = rota => { consultas.push(rota); return { melhor: { assinaturaId: 'ass-1', planoNome: 'Clube', situacaoUso: 'coberto', coberto: true, cobrarCentavos: 0, precoTabelaCentavos: 1000, consomeUso: true, usoDoCiclo: { usados: 0, limite: 4 } } }; };
+  const f = await montarCheckout(sessao, armazenamentoEmMemoria().transacao, () => ({}), { cobertura });
+  f.state.fuzzyCliente.setValue('cliente-1');
+  f.mod.mudarPreco(0, 800);
+  f.mod.renderComandaItens();
+  await new Promise(setImmediate);
+  assert.equal(consultas.length, 0);
+  assert.equal(f.state.comandaItens[0].assinaturaId, undefined);
+  f.mod.mudarPreco(0, null);
+  await new Promise(setImmediate);
+  assert.equal(f.state.comandaItens[0].assinaturaId, 'ass-1');
+  f.mod.mudarPreco(0, 800);
+  assert.equal(f.state.comandaItens[0].ajustePreco, undefined, 'com o plano no item, primeiro se dispensa o plano');
+});
+
 test('sem internet, o botão fica parado e diz por quê; volta com a conexão', async () => {
   let offline = true;
   const f = await montarCheckout(sessao, armazenamentoEmMemoria().transacao, () => ({}), { extras: { _isOfflineCheckoutBlocked: () => offline } });
