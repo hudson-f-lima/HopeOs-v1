@@ -892,3 +892,53 @@ test('P0 #324 PG17: identificar on checkout, rollback e corrida por um mesmo hor
     });
   } finally { Object.assign(real, originais); }
 });
+
+test('P0 #324 PG17: mesma chave em dois envios ao mesmo tempo devolve a mesma venda, sem erro falso', async () => {
+  restaurarPrototipoReal();
+  const f = cenarioDaCarteira();
+  const q = (sql, vals) => pool.query(sql, vals);
+  await q('insert into public.empresas(id,nome) values($1,$2)', [f.empresa, 'Mesma chave PG']);
+  for (const u of [f.u1, f.u2]) await q('insert into public.unidades(id,empresa_id,nome) values($1,$2,$3)', [u, f.empresa, u]);
+  await q('insert into public.app_users(id,email,nome) values($1,$2,$3)', [f.ator, `mesma-chave-${f.ator}@example.invalid`, 'Ator']);
+  await q("insert into public.empresa_memberships(id,empresa_id,user_id,role) values($1,$2,$3,'admin')", [f.membership, f.empresa, f.ator]);
+  await q('insert into public.servicos(id,empresa_id,nome,valor_centavos) values($1,$2,$3,1000)', [f.servico, f.empresa, 'Corte']);
+  await q('insert into public.profissionais(id,empresa_id,nome) values($1,$2,$3)', [f.prof, f.empresa, 'Prof']);
+  await q("insert into public.formas_pagamento(empresa_id,code,label) values($1,'pix','Pix')", [f.empresa]);
+  const clienteId = f.clientes[0];
+  await q('insert into public.clientes(id,empresa_id,nome,credit_limit_cents) values($1,$2,$3,2500)', [clienteId, f.empresa, 'Cliente']);
+  const agId = randomUUID();
+  await q("insert into public.agendamentos(id,empresa_id,unidade_id,profissional_id,servico_id,data,horario,status) values($1,$2,$3,$4,$5,'2026-07-15','09:00:00','confirmado')",
+    [agId, f.empresa, f.u1, f.prof, f.servico]);
+  const store = new PostgresFlowStore(pool);
+  const real = getSupabase();
+  const originais = { from: real.from, rpc: real.rpc };
+  Object.assign(real, criarStubSupabaseSobrePg(pool));
+  try {
+    await comApi(store, f, async post => {
+      const r = await post(`/contas/cliente/${clienteId}/creditos`, { valorCentavos: 1000, formaCode: 'pix', motivo: 'Crédito teste', idempotencyKey: randomUUID() });
+      assert.equal(r.status, 201, r.raw);
+      const pedido = { clienteId, agendamentoId: agId, idempotencyKey: randomUUID(),
+        itens: [{ tipo: 'servico', servicoId: f.servico, profissionalId: f.prof }], payments: [], carteira: { resgateCentavos: 1000 } };
+      // Resposta perdida + retomada: os dois envios passam da conferência inicial antes de o primeiro gravar.
+      const trava = await pool.connect();
+      let respostas;
+      try {
+        await trava.query('begin');
+        await trava.query('select id from public.agendamentos where id=$1 for update', [agId]);
+        const envios = [post('/checkout/close', pedido), post('/checkout/close', pedido)];
+        for (let i = 0; i < 200; i++) {
+          const { rows } = await q("select count(*)::int n from pg_stat_activity where wait_event_type='Lock' and query ilike '%agendamentos%for update%'");
+          if (rows[0].n >= 2) break;
+          await new Promise(res => setTimeout(res, 25));
+        }
+        await trava.query('rollback');
+        respostas = await Promise.all(envios);
+      } finally { trava.release(); }
+      assert.deepEqual(respostas.map(x => x.status), [201, 201], respostas.map(x => x.raw).join('\n'));
+      assert.equal(respostas[0].data.saved.comandoId, respostas[1].data.saved.comandoId);
+      assert.equal((await q('select id from public.comandos where empresa_id=$1', [f.empresa])).rows.length, 1);
+      const saldo = await q('select wallet_balance_cents from public.clientes where id=$1', [clienteId]);
+      assert.equal(Number(saldo.rows[0].wallet_balance_cents), 0);
+    });
+  } finally { Object.assign(real, originais); }
+});
