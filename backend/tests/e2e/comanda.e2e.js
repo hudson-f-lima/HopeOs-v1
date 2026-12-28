@@ -4,7 +4,7 @@
 // produto avulso; remoção de item; fechamento; conferência no banco.
 const { autorizacaoAdmin, conceder } = require('./sessao-fixture');
 const { chromium } = require('playwright');
-const { adicionarItem, escolherPessoa, buscarEm, removerItem, escolherForma, definirGorjeta, informarRecebido, esperarConferido, fecharComanda, itemN } = require('./montar-comanda');
+const { outraComanda, adicionarItem, escolherPessoa, buscarEm, removerItem, escolherForma, definirGorjeta, informarRecebido, esperarConferido, fecharComanda, itemN } = require('./montar-comanda');
 const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
 const API = process.env.E2E_API || 'http://127.0.0.1:3399';
 const BASE = `${WEB}/index.html?apiBase=${API}/api`;
@@ -95,12 +95,12 @@ async function venderKit(p, n, vendedor, quantos) {
   confere('lista zerada depois de fechar', await p.locator('#coItensLista [data-item]').count() === 0 && !(await p.isVisible('#coItens')));
 
   // Fluxo simples: um serviço, uma forma e fechar.
-  await p.click('#btnOutraComanda');
+  await outraComanda(p);
   await adicionarItem(p, 'Barba', ana.nome); await escolherForma(p, 'pix'); await fecharComanda(p);
   confere('fluxo simples de um serviço continua funcionando', (await db('comandos')).length === 2 && (await db('comando_itens')).length === 5);
 
   // ---- Atalhos "Mais vendidos" (aparecem depois das vendas acima) ----
-  await p.click('#btnOutraComanda');
+  await outraComanda(p);
   await p.waitForSelector('#coAtalhos:not(.hidden)');
   const atalhos = await p.$$eval('#coAtalhosLista [data-atalho]', ns => ns.map(n => [n.dataset.atalho, n.querySelector('span').textContent]));
   // Barba 2 vendas, Corte 1; Pomada 2 unidades, Shampoo 1.
@@ -126,7 +126,7 @@ async function venderKit(p, n, vendedor, quantos) {
   confere('comanda montada por atalho fecha com os itens certos', (await db('comandos')).length === 3 && ultimos.filter(i => i.tipo === 'servico').length === 2 && ultimos.some(i => i.tipo === 'produto' && i.descricao === 'Pomada' && i.profissional_id === ana.id && i.quantidade === 1));
 
   // ---- Total vivo, gorjeta, alvos de toque e largura ----
-  await p.click('#btnOutraComanda');
+  await outraComanda(p);
   await adicionarItem(p, 'Barba', ana.nome);
   await p.click('[data-atalho="servico"] >> text=Corte');
   confere('com quem atende já na comanda e fazendo o serviço, um toque basta', !(await p.isVisible('#dlgColaborador')) && (await itemN(p, 1).innerText()).includes(ana.nome));

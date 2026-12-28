@@ -2759,3 +2759,23 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 - **Baixar o limite** — não mexe na dívida nem impede de quitar; só impede fiado novo.
 - **Um pedido vale uma vez** — o pedido leva a versão do limite que a tela leu: quantas mudanças ele já teve. Se outra mudança entrou antes, 409 `LIMITE_JA_MUDOU` e a ficha recarrega. A versão só cresce, então um pedido antigo que chega de novo nunca reativa um limite revogado, nem quando o valor volta ao que ele viu. Confirmar o valor que já vale também conta como mudança e derruba pedido anterior ainda a caminho; só a repetição de um pedido já gravado não grava de novo.
 - **Registro** — evento `carteira.limite_fiado_alterado` na mesma transação, com autor, valor anterior e novo. É o mesmo lugar do evento do estorno (D-146). A versão é a contagem desses eventos: eles não podem ser apagados sem outra forma de versão. A trilha própria e a tela de histórico dependem de migration e ficam para depois.
+
+## D-152 — Comanda só fecha horário de hoje ou de dia passado
+
+**Pedido do Platform Owner em 2026-12-28 ("Impossível fechar comanda futura. Apenas do dia ou passada.").** Sem migration. O merge tem autorização própria. Substitui o "Cobrar adiantado" do item Dia futuro da D-149.
+
+- **Regra** — comanda ligada a um horário só é conferida ou fechada se o dia dele, no fuso da empresa, for hoje ou já passou. Hoje mais tarde fecha; amanhã não. Vale para todos os horários da comanda. Recusa: 409 `AGENDAMENTO_FUTURO`, sem gravar nada.
+- **Repetição** — reenviar uma comanda já gravada devolve o mesmo comprovante, mesmo que o horário dela seja futuro. A reconciliação da agenda de comanda já gravada também continua.
+- **Dia da venda** — não muda: comanda de dia passado entra no caixa de hoje (D-012).
+- **Tela** — horário futuro não oferece fechar e diz o motivo. Quem veio antes tem o horário mudado para hoje na agenda, com as regras e o registro de sempre.
+- **Fora** — comanda sem horário vinculado e a trava de caixa aberto.
+
+## D-153 — Fiado só depois do crédito, e o que entrou em toda tela
+
+**Escolha do Platform Owner em 2026-12-28 ("Preparar os 4"), depois do teste dele no celular.** Sem migration. O merge tem autorização própria. Completa a D-146 e a D-151.
+
+- **Crédito antes do fiado** — enquanto o cliente tiver crédito na unidade da comanda, cashback no prazo incluído, a comanda não aceita fiado: 422 `CREDITO_DISPONIVEL`, na prévia e de novo no fechamento, sob a trava do cliente. Crédito vencido ou de outra unidade não conta. A tela não usa o crédito sozinha: oferece, e a pessoa toca. Se o servidor recusa pelo saldo ou pelo limite, a tela relê a conta.
+- **Limite** — vale para o que sobra depois do crédito. Cliente sem limite de fiado pode completar com o crédito que tem.
+- **Rótulo** — o número grande da barra é o que entra agora; se for diferente do total, o rótulo diz "Recebe agora" e o total. Na comanda fechada, o número grande é o total, e a linha de baixo diz quanto entrou.
+- **Taxa** — o recebimento de carteira não grava taxa. O caixa do dia calcula com a taxa atual do cadastro e diz isso; mudar a taxa muda o que aparece em dia passado. É informativa: não entra em Taxas de pagamento, no bruto nem na gaveta. O troco não paga de novo a taxa fixa da comanda; se só o troco passou no cartão (comanda coberta por plano ou crédito), a taxa fixa dele não aparece. O caixa por período ainda não mostra.
+- **Troco guardado** — aparece no recibo, fora do valor da venda, e no estorno, que não o desfaz: ele já é crédito do cliente (D-146).

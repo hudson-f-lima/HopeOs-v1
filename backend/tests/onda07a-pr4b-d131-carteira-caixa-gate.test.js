@@ -32,7 +32,7 @@ const M_REC = randomUUID();
 const M_PROF = randomUUID();
 // Um cliente por caso do fechamento único: saldo, dívida e lotes não se misturam.
 const cx = Object.fromEntries(['fiado', 'quita', 'credito', 'troco', 'semSaldo', 'disputa', 'replay', 'perm', 'antigo', 'gorjeta', 'parcial', 'volta', 'pago',
-  'ambiguo', 'cashback', 'relatorio', 'entrada', 'vencido', 'teto', 'profReceb', 'varios', 'divergente', 'cbGasto', 'cbParte', 'cbVolta', 'cbOrdem', 'cbPartes', 'cbVence', 'cbAjuste', 'cbDevAjuste', 'cbDevVence', 'cbDevFica', 'cbDeNovo', 'cbTetoA', 'cbTetoB', 'limite', 'revogado', 'preco'].map(k => [k, randomUUID()]));
+  'ambiguo', 'cashback', 'relatorio', 'entrada', 'vencido', 'teto', 'profReceb', 'varios', 'divergente', 'cbGasto', 'cbParte', 'cbVolta', 'cbOrdem', 'cbPartes', 'cbVence', 'cbAjuste', 'cbDevAjuste', 'cbDevVence', 'cbDevFica', 'cbDeNovo', 'cbTetoA', 'cbTetoB', 'limite', 'revogado', 'preco', 'sobra', 'corrida', 'recibo'].map(k => [k, randomUUID()]));
 const SEM_LIMITE = randomUUID();
 const users = { admin: randomUUID(), recepcao: randomUUID(), prof1: randomUUID() };
 
@@ -355,9 +355,64 @@ test('crédito ou limite insuficiente recusa a comanda inteira, sem nada gravado
   const antes = { comandas: memDb.comandos.length, caixa: await gaveta(), ledger: doCliente(cx.semSaldo).length };
   const semCredito = await fechar('admin', cx.semSaldo, { carteira: { resgateCentavos: 6000 } });
   assert.deepEqual([semCredito.status, semCredito.json.error?.code, semCredito.json.error?.details?.checkoutNotCommitted], [422, 'INSUFFICIENT_WALLET_BALANCE', true]);
-  const semLimite = await fechar('admin', cx.semSaldo, { n: 3, carteira: { fiadoCentavos: 18000 } });
+  const semLimite = await fechar('admin', cx.semSaldo, { n: 3, carteira: { resgateCentavos: 100, fiadoCentavos: 17900 } });
   assert.deepEqual([semLimite.status, semLimite.json.error?.code, semLimite.json.error?.details?.checkoutNotCommitted], [422, 'CREDIT_LIMIT_EXCEEDED', true]);
   assert.deepEqual({ comandas: memDb.comandos.length, caixa: await gaveta(), ledger: doCliente(cx.semSaldo).length }, antes);
+});
+
+// D-153: fiado só depois que o crédito do cliente acaba.
+test('com crédito sobrando, a prévia e o fechamento recusam o fiado e nada é gravado', async () => {
+  await depositar(cx.sobra, 2000);
+  const antes = { comandas: memDb.comandos.length, caixa: await gaveta(), ledger: doCliente(cx.sobra).length };
+  for (const [pago, carteira, sobra] of [[4000, { fiadoCentavos: 2000 }, '2000'], [3000, { resgateCentavos: 1500, fiadoCentavos: 1500 }, '500']]) {
+    const previa = await req('/api/checkout/preview', { actor: 'admin', method: 'POST', body: { clienteId: cx.sobra, itens: corte(), payments: dinheiro(pago), carteira } });
+    const r = await fechar('admin', cx.sobra, { pago, carteira });
+    assert.deepEqual([previa.status, previa.json.error?.code], [422, 'CREDITO_DISPONIVEL'], JSON.stringify(previa.json));
+    assert.deepEqual([r.status, r.json.error?.code, r.json.error?.details], [422, 'CREDITO_DISPONIVEL', { disponivelCentavos: sobra, checkoutNotCommitted: true }]);
+  }
+  assert.deepEqual({ comandas: memDb.comandos.length, caixa: await gaveta(), ledger: doCliente(cx.sobra).length }, antes);
+  // Usado o crédito inteiro, o resto pode ficar fiado; repetir o mesmo pedido não muda nada.
+  const pedido = { key: randomUUID(), pago: 3000, carteira: { resgateCentavos: 2000, fiadoCentavos: 1000 } };
+  for (let i = 0; i < 2; i += 1) assert.ok([200, 201].includes((await fechar('admin', cx.sobra, pedido)).status));
+  assert.deepEqual(await conta(cx.sobra), { credito: 0, divida: 1000 });
+});
+
+test('crédito que entra depois da conferência também barra o fiado, sob a trava, e a comanda não existe', async () => {
+  const { clientAccount } = app.locals.onda05;
+  const original = clientAccount.getAccountSummary;
+  await depositar(cx.corrida, 700);
+  // A conferência ainda não vê o crédito que outra pessoa acabou de lançar.
+  clientAccount.getAccountSummary = async (...a) => ({ ...(await original.apply(clientAccount, a)), total_available_cents: '0' });
+  try {
+    const comandas = (flowStore.state.comandos || []).length;
+    const r = await fechar('admin', cx.corrida, { pago: 4000, carteira: { fiadoCentavos: 2000 } });
+    assert.deepEqual([r.status, r.json.error?.code], [422, 'CREDITO_DISPONIVEL']);
+    assert.equal((flowStore.state.comandos || []).length, comandas);
+  } finally { clientAccount.getAccountSummary = original; }
+  assert.deepEqual(await conta(cx.corrida), { credito: 700, divida: 0 });
+});
+
+test('o caixa mostra a taxa do crédito avulso no cartão; o troco não paga de novo a taxa fixa da venda', async () => {
+  const { resumoRecebimentosCarteira } = require('../src/engines/CaixaEngine');
+  const formasCx = [{ code: 'credito', label: 'Cartão', taxa_pct: 1.9, taxa_fixa_centavos: 0 }, { code: 'loja', label: 'Loja', taxa_pct: 3.35, taxa_fixa_centavos: 100 }, { code: 'dinheiro', label: 'Dinheiro', taxa_pct: 0 }];
+  const receb = (forma_code, amount_cents, extra) => ({ data: HOJE, forma_code, amount_cents, debt_settled_cents: '0', credit_added_cents: amount_cents, ...extra });
+  const r = resumoRecebimentosCarteira([receb('credito', '50000'), receb('loja', '10000'), receb('loja', '1000', { troco: true }), receb('dinheiro', '700')], HOJE, formasCx);
+  assert.deepEqual(r.porForma.map(p => [p.formaCode, p.valorCentavos, p.taxaCentavos]), [['credito', 50000, 950], ['loja', 11000, 469], ['dinheiro', 700, 0]]);
+  assert.equal(r.taxaCentavos, 1419);
+  assert.equal(r.totalCentavos, 61700, 'a taxa não muda o que entrou');
+});
+
+test('o recibo traz o troco guardado, antes e depois do estorno; a tela do estorno diz que ele fica', async () => {
+  const id = await vender(cx.recibo, { pago: 6000, carteira: { trocoCentavos: 500, trocoFormaCode: 'dinheiro' } });
+  const recibo = async () => (await req(`/api/comandas?data=${HOJE}`, { actor: 'admin' })).json.data.comandas.find(c => c.id === id);
+  assert.deepEqual([(await recibo()).recebidoCentavos, (await recibo()).trocoGuardadoCentavos], [6000, 500]);
+  assert.equal((await estornar(id)).status, 201);
+  assert.equal((await recibo()).trocoGuardadoCentavos, 500);
+  assert.deepEqual(await conta(cx.recibo), { credito: 500, divida: 0 }, 'o troco continua com o cliente');
+  const fonte = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../js/ui/estorno.js'), 'utf8').match(/function textoDoEstorno\(r[^)]*\) \{[\s\S]*?\n\}/)[0];
+  const texto = new Function('centsToBRL', `${fonte}; return textoDoEstorno;`)(String);
+  assert.match(texto({ carteira: { dinheiroDevolvidoCentavos: 6000 } }, 500), /troco guardado de 500 não é desfeito/);
+  assert.doesNotMatch(texto({ carteira: { dinheiroDevolvidoCentavos: 6000 } }), /troco/);
 });
 
 test('oito comandas ao mesmo tempo no mesmo crédito: só uma fecha', async () => {
@@ -533,9 +588,9 @@ test('vários fiados: em qualquer ordem de estorno, o cliente fica com o que pag
   const de_novo = await estornar(ordens[1], { tipo: 'total', idempotencyKey: chave });
   assert.equal(de_novo.json.data.carteira.fiadoCanceladoCentavos, 5000, 'repetir mostra o mesmo resultado');
   assert.deepEqual(await conta(id), { credito: 1000, divida: 0 }, 'repetir não lança de novo');
-  await vender(id, { pago: 5000, carteira: { fiadoCentavos: 1000 } });
+  await vender(id, { pago: 4000, carteira: { resgateCentavos: 1000, fiadoCentavos: 1000 } });
   assert.equal((await estornar(ordens[0])).status, 201);
-  assert.equal(await saldo(), 6000, '7000 pagos menos o fiado de 1000 que segue valendo');
+  assert.equal(await saldo(), 5000, '7000 pagos menos 1000 de crédito usado e 1000 de fiado que seguem valendo');
 });
 
 test('dívida que não bate com os lançamentos recusa o estorno, sem gravar nada', async () => {
@@ -720,7 +775,7 @@ test('estorno em partes não desconta duas vezes o mesmo cashback, nem depois de
 }));
 
 test('a tela do estorno diz quanto do cashback gasto foi descontado e quanto ficou sem cobrir', () => {
-  const fonte = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../js/ui/estorno.js'), 'utf8').match(/function textoDoEstorno\(r\) \{[\s\S]*?\n\}/)[0];
+  const fonte = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../js/ui/estorno.js'), 'utf8').match(/function textoDoEstorno\(r[^)]*\) \{[\s\S]*?\n\}/)[0];
   const texto = new Function('centsToBRL', `${fonte}; return textoDoEstorno;`)(String);
   const com = (cashbackJaUsadoCentavos, cashbackDescontadoCentavos) => texto({ carteira: { dinheiroDevolvidoCentavos: 6000, cashbackJaUsadoCentavos, cashbackDescontadoCentavos } });
   assert.match(com(600, 250), /250 de cashback já usado foi descontado.*Atenção: 350 de cashback/);

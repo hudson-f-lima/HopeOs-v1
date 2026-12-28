@@ -76,9 +76,9 @@ function espelharComandaNaMemoria(tx, { comando, itens = [], gorjetas = [] }) {
 }
 
 // PR 5: o mesmo espelho para as linhas do estorno (memória), antes de lançar a compensação.
-function espelharEstornoNaMemoria(tx, { itensComanda = [], estornoItens = [], estornoGorjetas = [] }) {
+function espelharEstornoNaMemoria(tx, { estornos = [], itensComanda = [], estornoItens = [], estornoGorjetas = [] }) {
   if (!tx.state) return;
-  for (const [tabela, linhas] of [['comando_itens', itensComanda], ['comanda_estorno_itens', estornoItens], ['comanda_estorno_gorjetas', estornoGorjetas]]) {
+  for (const [tabela, linhas] of [['comanda_estornos', estornos], ['comando_itens', itensComanda], ['comanda_estorno_itens', estornoItens], ['comanda_estorno_gorjetas', estornoGorjetas]]) {
     tx.state[tabela] ??= [];
     const ids = new Set(tx.state[tabela].map(r => r.id));
     for (const l of linhas) if (!ids.has(l.id)) tx.state[tabela].push({ ...l });
