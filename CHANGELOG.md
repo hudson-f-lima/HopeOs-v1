@@ -1,5 +1,10 @@
 # Changelog
 
+## Assinantes: a busca não perde o cursor
+
+- Quando a lista ou o resumo do mês chega depois, o campo em uso continua com o cursor e o texto. Antes, quem digitava rápido perdia as letras seguintes.
+- Só tela. Sem mudança de conta, servidor ou migration.
+
 ## Carteira: quatro ajustes do teste no celular
 
 - Quando o que entra não é o total, a barra da comanda diz "Recebe agora" e mostra o total. A tela "Comanda fechada" mostra o total da comanda e, embaixo, quanto entrou.

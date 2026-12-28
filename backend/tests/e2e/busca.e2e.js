@@ -97,6 +97,19 @@ const hoje = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Pau
   await a.click('#assBusca'); await a.keyboard.type('rocha tiago', { delay: 30 });
   const assinantes = () => a.evaluate(() => [...document.querySelectorAll('.assinante-card')].map(x => x.textContent));
   confere('assinantes: aceita nome e sobrenome com espaço', await a.inputValue('#assBusca') === 'rocha tiago' && (await assinantes()).length === 1 && /Tiago Rocha/.test((await assinantes())[0]), await a.inputValue('#assBusca'));
+  // O resumo do mês chega depois da lista e redesenha a tela: quem está digitando continua no campo.
+  let soltar;
+  const segurar = new Promise(r => { soltar = r; });
+  await a.route('**/api/assinaturas/relatorio*', async r => { await segurar; await r.continue(); });
+  await a.keyboard.press('Escape'); await irParaGestao(a);
+  await a.click('#subtabBtnAssinantes'); await a.waitForSelector('.assinante-card');
+  await a.fill('#assBusca', ''); await a.click('#assBusca'); await a.keyboard.type('rcha');
+  await a.keyboard.press('Home'); await a.keyboard.press('ArrowRight');
+  const resumo = a.waitForResponse('**/api/assinaturas/relatorio*');
+  soltar(); await resumo; await a.waitForTimeout(200);
+  await a.keyboard.type('o');
+  confere('assinantes: o resumo que chega depois não tira o cursor de quem digita', await a.inputValue('#assBusca') === 'rocha' && await a.evaluate(() => document.activeElement.id) === 'assBusca', await a.inputValue('#assBusca'));
+  await a.unroute('**/api/assinaturas/relatorio*');
   await a.fill('#assBusca', 'jesica');
   confere('assinantes: letra faltando, com aviso', (await assinantes()).length === 1 && await a.locator('#assinantesConteudo [data-parecidos]').count() === 1);
   await a.keyboard.press('Escape');
