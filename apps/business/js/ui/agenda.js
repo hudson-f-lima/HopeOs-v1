@@ -802,16 +802,18 @@ async function criarAgendamento(clienteId, servicoId, profissionalId, data, hora
   clearBanner();
   const abertura = state.agAbertura;
   let enviado = false;
-  let idsAntes, duracaoMin;
+  let idsAntes;
+  // O pedido e sua conferência usam a mesma duração, mesmo se a tela mudar enquanto consulta.
+  const duracaoEscolhida = state.agDuracaoEscolhida || undefined;
+  const duracaoMin = duracaoNovoAgendamento(servicoId, profissionalId);
   try {
     const espera = await decidirEspera(clienteId, servicoId);
     if (!espera.ok) return; // voltou: nada é gravado e o formulário continua aberto
     if (abertura !== state.agAbertura || !abertura?.mesmoAcesso()) throw new StaleContextError();
-    duracaoMin = duracaoNovoAgendamento(servicoId, profissionalId);
     idsAntes = await idsAntesDoAgendamento(data);
     if (abertura !== state.agAbertura || !abertura?.mesmoAcesso()) throw new StaleContextError();
     enviado = true;
-    await api('/agenda', { method: 'POST', body: { clienteId, servicoId, profissionalId, data, horario, duracaoMin: state.agDuracaoEscolhida || undefined, permitirConflito: !!permitirConflito, foraDaDisponibilidade, aceitarAvisos, listaEsperaId: espera.listaEsperaId, baixarEsperaOutroServico: espera.baixarOutroServico ? true : undefined } });
+    await api('/agenda', { method: 'POST', body: { clienteId, servicoId, profissionalId, data, horario, duracaoMin: duracaoEscolhida, permitirConflito: !!permitirConflito, foraDaDisponibilidade, aceitarAvisos, listaEsperaId: espera.listaEsperaId, baixarEsperaOutroServico: espera.baixarOutroServico ? true : undefined } });
     enviado = false;
     if (abertura === state.agAbertura) { state.agListaEspera = null; closeNovoAgendamentoModal(); }
     showBanner('Agendamento criado.', 'ok');
