@@ -491,6 +491,13 @@ function renderAcoesDeServico(nosCampos) {
     '. Adicionar: soma com ' + (quem(profissional) || 'o profissional que você escolher') + '.';
 }
 
+// O preço combinado não acompanha outro serviço nem outro cliente. O total muda, então a tela diz.
+function voltarATabela(itens, motivo) {
+  const ajustados = itens.filter(i => i.ajustePreco);
+  ajustados.forEach(i => delete i.ajustePreco);
+  if (ajustados.length) showBanner(`O preço combinado ou a cortesia voltou à tabela, porque ${motivo}. Confira o total.`, 'error');
+}
+
 // O item continua o mesmo (agendamento e profissional); só o serviço muda.
 function substituirServico() {
   clearBanner();
@@ -498,7 +505,7 @@ function substituirServico() {
   if (!alvo) return;
   alvo.servicoId = state.fuzzyServico.getValue();
   delete alvo.semPlano; // a recusa do plano era do serviço que saiu
-  delete alvo.ajustePreco; // e o preço combinado também
+  voltarATabela([alvo], 'o serviço mudou'); // e o preço combinado também
   limparCobertura(alvo);
   state.fuzzyServico.setValue(null);
   hideAttachSuggestion();
@@ -622,7 +629,7 @@ export function trocarServico(indice, servicoId) {
   item.servicoId = servicoId;
   if (!quemFaz([servicoId]).some(p => p.id === item.profissionalId)) item.profissionalId = null;
   delete item.semPlano; // a recusa do plano era do serviço que saiu
-  delete item.ajustePreco; // e o preço combinado também
+  voltarATabela([item], 'o serviço mudou'); // e o preço combinado também
   limparCobertura(item);
   mudouItens();
 }
@@ -1827,7 +1834,7 @@ export function onCheckoutFieldChanged(campo) {
       // valor informado, a tela pergunta de novo.
       if (clienteDoRascunho) {
         resetarEcossistemaCheckout({ perguntarRecebido: true });
-        state.comandaItens.forEach(i => delete i.ajustePreco); // o preço foi combinado com quem saiu
+        voltarATabela(state.comandaItens, 'o cliente mudou'); // o preço foi combinado com quem saiu
       }
       clienteDoRascunho = cliente;
       // Os horários oferecidos são sempre os do cliente de agora; só entram se alguém marcar.

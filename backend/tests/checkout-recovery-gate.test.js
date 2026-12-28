@@ -1603,6 +1603,10 @@ test('preço combinado e cortesia: a escolha chega à conferência, ao fechament
   g.mod.mudarPreco(0, 1500);
   g.mod.trocarServico(0, 'serv-2');
   assert.equal(item().ajustePreco, undefined, 'o preço era do serviço que saiu');
+  const voltou = () => g.avisos.filter(([texto]) => /voltou à tabela/.test(texto)).length;
+  assert.equal(voltou(), 1, 'a tela avisa que o preço combinado saiu com o serviço');
+  g.mod.trocarServico(0, 'serv-1');
+  assert.equal(voltou(), 1, 'sem preço combinado, não há o que avisar');
   g.mod.mudarPreco(0, 0);
   g.state.fuzzyCliente.setValue('cliente-1');
   g.mod.onCheckoutFieldChanged('cliente');
@@ -1610,6 +1614,7 @@ test('preço combinado e cortesia: a escolha chega à conferência, ao fechament
   g.state.fuzzyCliente.setValue('cliente-2');
   g.mod.onCheckoutFieldChanged('cliente');
   assert.equal(item().ajustePreco, undefined, 'a cortesia de uma pessoa não passa para outra');
+  assert.equal(voltou(), 2, 'a tela avisa que a cortesia saiu com o cliente');
 });
 
 test('item com preço combinado não consulta nem usa o plano; voltar à tabela consulta de novo', async () => {

@@ -3,7 +3,7 @@
 ## Preço combinado e cortesia na tela da comanda
 
 - Tocar no serviço permite combinar outro preço, para mais ou para menos. Zero entra como cortesia, sem comissão, e o botão diz isso antes de confirmar.
-- O item mostra o preço de tabela riscado ao lado do que vale. Um toque volta à tabela. Trocar o serviço, ou o cliente por outro, também volta.
+- O item mostra o preço de tabela riscado ao lado do que vale. Um toque volta à tabela. Trocar o serviço, ou o cliente por outro, também volta, e a tela avisa.
 - Quem não foi liberado pelo proprietário vê o preço, sem o campo.
 - Em Comandas, o detalhe da venda diz quem combinou o preço ou deu a cortesia. Sem migration.
 
