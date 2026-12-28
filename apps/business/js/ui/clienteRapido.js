@@ -22,6 +22,19 @@ export function resetClienteRapido() {
   el('btnAgNovoCliente').classList.toggle('hidden', !sessionPode('clientes:criar'));
 }
 
+// Nome escrito que ficou sem efeito (cadastro não salvo, ou ninguém escolhido na lista): leva ao campo e diz
+// o que falta. Campo vazio = sem cliente mesmo.
+export function clientePendente(escolhidoId) {
+  if (!el('agNovoCliente').classList.contains('hidden') && el('agNovoClienteNome').value.trim()) {
+    el('btnAgNovoClienteSalvar').focus();
+    return 'Salve o cliente novo antes de agendar, ou toque em Cancelar no cadastro.';
+  }
+  const digitado = el('agCliente').value.trim();
+  if (escolhidoId || !digitado) return '';
+  el('agCliente').focus();
+  return 'O cliente "' + digitado + '" não foi escolhido. Toque no nome na lista, cadastre, ou apague o campo para agendar sem cliente.';
+}
+
 async function salvar() {
   const nome = el('agNovoClienteNome').value.trim();
   const whatsapp = el('agNovoClienteZap').value.trim();
