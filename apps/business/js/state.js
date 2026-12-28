@@ -38,7 +38,21 @@ export function sessionPode(codigo, precisaTotal = false) {
   return precisaTotal ? alcance === 'total' : Boolean(alcance);
 }
 
-export function podeFecharAtendimento(sessao, item) {
+// D-152: comanda só de hoje ou de dia passado, pelo dia do salão. O servidor é quem recusa.
+export function podeFecharAtendimento(sessao, item, hoje = hojeNoSalao()) {
+  return temPermissaoDeFechar(sessao, item) && !diaFuturo(item, hoje);
+}
+
+// Por que o horário em aberto não oferece fechar. Vazio quando pode, quando já encerrou ou quando falta permissão.
+export function avisoDiaFuturo(sessao, item, hoje = hojeNoSalao()) {
+  const encerrado = ['concluido', 'fechado', 'no_show', 'cancelado', 'reagendado'].includes(item?.status);
+  return !encerrado && temPermissaoDeFechar(sessao, item) && diaFuturo(item, hoje)
+    ? 'A comanda só fecha no dia do atendimento ou depois. Se o cliente veio antes, mude o horário para hoje na Agenda.' : '';
+}
+
+const diaFuturo = (item, hoje) => String(item?.data || '').slice(0, 10) > hoje;
+
+function temPermissaoDeFechar(sessao, item) {
   const alcance = alcanceDaPermissao(sessao, 'comanda:fechar');
   return alcance === 'total' || (alcance === 'proprio' && Boolean(item?.profissional_id) &&
     item.profissional_id === sessao.profissional_id);

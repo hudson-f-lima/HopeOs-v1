@@ -8,6 +8,12 @@
 - O dia segue São Paulo: lançamento depois das 21h não aparece mais no dia seguinte.
 - Sem mudança de cálculo, permissão ou migration.
 
+## Comanda de horário futuro não fecha
+
+- A comanda só fecha no dia do atendimento ou depois, pelo dia do salão. O servidor recusa a conferência e o fechamento de horário de amanhã em diante, e nada é gravado (D-152). Antes, a venda entrava hoje e o horário futuro virava concluído.
+- Na Agenda e em Comandas, o horário futuro não oferece fechar e diz o motivo. Sai o "Cobrar adiantado".
+- Repetir uma comanda já gravada responde igual. Sem migration.
+
 ## Novo agendamento: três erros da janela
 
 - Nome de cliente digitado e não escolhido na lista, ou cliente novo não salvo, não grava mais o horário sem cliente: a janela avisa e continua aberta. Com o campo vazio, agendar sem cliente segue permitido.
