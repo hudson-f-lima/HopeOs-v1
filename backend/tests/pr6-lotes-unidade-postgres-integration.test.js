@@ -389,6 +389,10 @@ test('N2-PG-02: controle negativo no PostgreSQL 17 real — movimento de profiss
   assert.equal(linha.situacao, 'ACIMA_DO_SALDO');
   assert.equal(linha.saldo_centavos, '0');
   assert.equal(comLote.lote.quantidade, 0);
+  assert.equal(comLote.previa_periodo.total_saldo_atual_centavos, '5000');
+  assert.equal(linha.previa_periodo, null);
+  assert.equal(comLote.previa_periodo.disponivel, false);
+  assert.ok(comLote.previa_periodo.ambiguidades.some(a => a.codigo === 'PROFISSIONAL_FORA_DA_EQUIPE_ATIVA' && a.bloqueante));
 });
 
 provasFinanceiras(test, () => store);

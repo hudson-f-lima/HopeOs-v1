@@ -242,6 +242,14 @@ test('N2-HTTP-04 lote de profissional inativo preserva o bloqueio de saldo', asy
     assert.equal(linha.situacao, 'ACIMA_DO_SALDO');
     assert.equal(linha.saldo_centavos, '0');
     assert.equal(res.json.data.lote.quantidade, 0);
+    assert.equal(res.json.data.previa_periodo.total_saldo_atual_centavos, '2000');
+    assert.equal(res.json.data.previa_periodo.total_saldo_atual_centavos,
+      res.json.data.linhas.reduce((s, l) => s + BigInt(l.saldo_centavos), 0n).toString());
+    assert.equal(linha.previa_periodo, null, 'lote de inativo não pertence à prévia da equipe ativa');
+    assert.equal(res.json.data.previa_periodo.disponivel, false);
+    assert.equal(res.json.data.previa_periodo.total_movimento_periodo_centavos, null);
+    assert.ok(res.json.data.previa_periodo.ambiguidades.some(a =>
+      a.codigo === 'PROFISSIONAL_FORA_DA_EQUIPE_ATIVA' && a.bloqueante));
   } finally {
     profissional.ativo = true;
     flowStore.state.professional_settlement_batches.pop();

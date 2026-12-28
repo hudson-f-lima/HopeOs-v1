@@ -946,8 +946,10 @@ class ProfessionalAccountService {
       if (batch.status === 'reversed') estornados.set(pid, (estornados.get(pid) ?? 0) + 1);
       else if (!ativos.has(pid)) ativos.set(pid, batch);
     }
+    // A prévia usa a equipe ativa, como o saldo elegível. Lotes históricos permanecem
+    // nas linhas de conferência, mas não são integrantes da prévia.
     const previa = agruparPreviaPeriodoLedger(lancamentos, {
-      ids: [...ids],
+      ids: [...nomes.keys()],
       start,
       end,
       timeZone: env.APP_TIMEZONE
@@ -973,7 +975,7 @@ class ProfessionalAccountService {
         saldo_centavos: saldo.toString(),
         situacao,
         estornados_no_periodo: estornados.get(pid) ?? 0,
-        previa_periodo: previa.porProfissional.get(pid),
+        previa_periodo: previa.porProfissional.get(pid) ?? null,
         lote: lote ? {
           id: lote.id, status: lote.status,
           comissao_centavos: String(lote.pure_commission_cents ?? 0),

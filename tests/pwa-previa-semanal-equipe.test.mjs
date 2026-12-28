@@ -201,6 +201,15 @@ test('N2-05 UI pagarEquipe.js: renderização somente leitura separa movimento/s
     assert.doesNotMatch(html, /\bstyle=/i, 'prévia não pode usar style inline (CSP)');
     assert.doesNotMatch(html, /<img\b/i, 'nome do profissional precisa ser escapado');
 
+    // Lotes históricos não devem aparecer na prévia como saldo atual zero.
+    const htmlComHistorico = mod.htmlPreviaPeriodo({
+      ...dados,
+      linhas: [...dados.linhas, { profissional_id: 'historico', nome: 'Inativo', saldo_centavos: '0',
+        situacao: 'ACIMA_DO_SALDO', previa_periodo: null }]
+    });
+    assert.doesNotMatch(htmlComHistorico, /data-pe-previa-prof="historico"/);
+    assert.match(htmlComHistorico, /data-pe-previa-prof="p1"/);
+
     // Controle negativo de indisponibilidade na UI: nunca inventa R$ 0,00.
     const htmlIndisp = mod.htmlPreviaPeriodo({
       ...dados,

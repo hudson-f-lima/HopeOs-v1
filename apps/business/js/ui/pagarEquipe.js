@@ -157,7 +157,8 @@ function textoForaOperacional(fora) {
 export function htmlPreviaPeriodo(dados) {
   const previa = dados && dados.previa_periodo;
   if (!previa) return '';
-  const linhas = (dados && dados.linhas) || [];
+  // Lotes de profissionais inativos existem na conferência, não na prévia da equipe ativa.
+  const linhas = ((dados && dados.linhas) || []).filter(l => l.previa_periodo != null);
   const disponivel = previa.disponivel === true && previa.total_movimento_periodo_centavos !== null;
   const totalPeriodo = disponivel ? brl(previa.total_movimento_periodo_centavos) : 'Indisponível';
   const totalSaldo = brl(previa.total_saldo_atual_centavos ?? '0');
