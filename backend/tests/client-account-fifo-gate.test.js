@@ -222,7 +222,13 @@ test('troco gera crédito livre não expirável e fiado dentro do limite grava d
   assert.deepEqual([troco.bucket_type, String(troco.amount_cents), troco.expires_at ?? null], ['free_credit_non_expiring', '1500', null]);
 
   const comissoes = JSON.stringify(flowStore.state.professional_wallet_ledger || []);
-  await lancar(ORD_FIADO, 7000, { fiadoCentavos: 4000 });
+  // Enquanto há crédito, o fiado é recusado (D-153); usado o crédito inteiro, o resto fica fiado.
+  await assert.rejects(lancar(ORD_FIADO, 7000, { fiadoCentavos: 4000 }), e => e.code === 'CREDITO_DISPONIVEL');
+  const escopo = { empresa_id: E1, unidade_id: U1 };
+  const { clientAccount } = app.locals.onda05;
+  const { total_available_cents } = await clientAccount.getAccountSummary(escopo, CLI1);
+  await clientAccount.redeemFifo(escopo, { cliente_id: CLI1, amount_cents: Number(total_available_cents) - 1000, idempotency_key: 'usa-antes' });
+  await lancar(ORD_FIADO, 7000, { resgateCentavos: 1000, fiadoCentavos: 4000 });
   const fiado = flowStore.state.client_wallet_ledger.at(-1);
   assert.deepEqual([fiado.tx_type, fiado.bucket_type, String(fiado.amount_cents), fiado.unidade_id], ['checkout_fiado', 'debt_ledger', '-4000', U1]);
   assert.equal(String(doCliente().debt_balance_cents), '4000');

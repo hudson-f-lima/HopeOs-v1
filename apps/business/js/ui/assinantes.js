@@ -112,6 +112,9 @@ function restaurarFormNova(v) {
 function render() {
   const c = el('assinantesConteudo');
   const rascunhoNova = lerFormNova();
+  // Quem está digitando não perde o campo nem a posição quando a lista ou o resumo chega depois.
+  const foco = c.contains(document.activeElement) ? document.activeElement : null;
+  const cursor = foco && { id: foco.id, de: foco.selectionStart, ate: foco.selectionEnd };
   // O cadastro completa a busca com apelido e telefone; quem não vê o contato segue buscando pelo nome.
   const clientes = new Map((state.catalog?.clientes || []).map(c => [c.id, c]));
   const cadastro = a => ({ ...clientes.get(a.clienteId), nome: a.clienteNome });
@@ -137,6 +140,10 @@ function render() {
     if (mesRelatorio) cal.setSelection({ month: mesRelatorio });
   }
   restaurarFormNova(rascunhoNova);
+  const campo = cursor?.id && el(cursor.id);
+  if (!campo) return;
+  campo.focus({ preventScroll: true });
+  if (Number.isInteger(cursor.de)) campo.setSelectionRange(cursor.de, cursor.ate); // data e lista não têm posição
 }
 
 async function acao(a, tipo) {
@@ -213,9 +220,7 @@ export function initAssinantes() {
   c.addEventListener('input', ev => {
     if (ev.target.id !== 'assBusca') return;
     filtro = ev.target.value; // sem aparar: a tela é redesenhada a cada letra, e o espaço entre nome e sobrenome sumia
-    const pos = ev.target.selectionStart;
     render();
-    const busca = el('assBusca'); busca.focus(); busca.setSelectionRange(pos, pos);
   });
   c.addEventListener('submit', ev => { if (ev.target.id === 'formAssinatura') salvarNova(ev); });
   // Hotfix H: comanda com uso de plano muda o contador; com a lista à vista, busca de novo.

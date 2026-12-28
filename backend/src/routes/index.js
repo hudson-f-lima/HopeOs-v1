@@ -1255,6 +1255,7 @@ async function validarVinculoAgendamento(req, repo) {
   if (!ids.length) return null;
   const informouCliente = Object.hasOwn(req.body, 'clienteId') || Object.hasOwn(req.body, 'cliente_id');
   const clienteBody = clienteDoCheckout(req.body);
+  const hoje = agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data;
   const ags = [];
   for (const agendamentoId of ids) {
     const ag = await repo.getByIdScoped('agendamentos', agendamentoId);
@@ -1270,6 +1271,11 @@ async function validarVinculoAgendamento(req, repo) {
       throw createAppError('UNIT_NOT_AUTHORIZED', 'Unidade fora do acesso do usuário.', 403);
     }
     if (STATUS_JA_PAGOS.includes(ag.status) || await repo.temComandaDoAgendamento(agendamentoId)) throw conflitoComandaDoAgendamento();
+    // D-152: comanda só de hoje ou de dia passado. A retomada de comanda já gravada responde antes daqui.
+    const dia = String(ag.data).slice(0, 10);
+    if (dia > hoje) {
+      throw createAppError('AGENDAMENTO_FUTURO', `Este horário é de ${dia.slice(8)}/${dia.slice(5, 7)}. A comanda só fecha no dia do atendimento ou depois. Se o cliente veio antes, mude o horário para hoje na agenda.`, 409);
+    }
     try {
       assertTransicaoStatus(ag.status, 'concluido');
     } catch (err) {
@@ -1652,6 +1658,8 @@ function comandaComSaldo(c, ledger, hoje, nomes) {
     recebidoCentavos: Number(c.total_recebido_centavos || 0) - carteira.totalCentavos,
     creditoUsadoCentavos: carteira.creditoUsadoCentavos,
     fiadoCentavos: carteira.fiadoCentavos,
+    // O troco guardado não é da venda (D-146): virou crédito do cliente e o estorno não o desfaz.
+    trocoGuardadoCentavos: Number(c.snapshot?.preview?.carteira?.trocoCentavos || 0),
     status: saldo.status,
     estornavel: saldo.status !== 'estornado' && dias >= 0 && dias <= PRAZO_DIAS,
     prazoAte: addDiasIso(String(c.data), PRAZO_DIAS),
@@ -1816,6 +1824,7 @@ router.post('/comandas/:id/estorno', authorize('comanda:estornar'), async (req, 
         if (tx.state) {
           const f = { empresa_id: repo.empresaId };
           espelharEstornoNaMemoria(tx, {
+            estornos: await repo.list('comanda_estornos', { ...f, id: r.estornoId }),
             itensComanda: await repo.list('comando_itens', { ...f, comando_id: id }),
             estornoItens: await repo.list('comanda_estorno_itens', { ...f, estorno_id: r.estornoId }),
             estornoGorjetas: await repo.list('comanda_estorno_gorjetas', { ...f, estorno_id: r.estornoId })

@@ -170,10 +170,15 @@ test('H04 PATCH duração grava evento duracao (de 30 → 45)', async () => {
 test('H05 checkout com agendamentoId grava status → concluido com origem checkout', async () => {
   const id = (await criar('13:00')).data.data.id;
   await patchStatus(id, 'em_atendimento');
-  const r = await request('POST', '/api/checkout/close', { token: 'h.recep.s', body: {
-    idempotencyKey: 'h05', agendamentoId: id, itens: [{ tipo: 'servico', servicoId: SERV, profissionalId: ROBSON }],
-    payments: [{ formaCode: 'dinheiro', valorCentavos: 3000 }]
-  } });
+  const relogio = require('../src/config/clock');
+  relogio.definirRelogio(() => new Date(`${FUT}T16:30:00Z`)); // D-152: a comanda só fecha no dia do atendimento ou depois
+  let r;
+  try {
+    r = await request('POST', '/api/checkout/close', { token: 'h.recep.s', body: {
+      idempotencyKey: 'h05', agendamentoId: id, itens: [{ tipo: 'servico', servicoId: SERV, profissionalId: ROBSON }],
+      payments: [{ formaCode: 'dinheiro', valorCentavos: 3000 }]
+    } });
+  } finally { relogio.definirRelogio(null); }
   assert.strictEqual(r.status, 201, JSON.stringify(r.data));
   assert.strictEqual(r.data.data.agendamentoConcluido.status, 'concluido');
   const ev = eventosDe(id).at(-1);

@@ -23,7 +23,8 @@ import {
   isOfflineCheckoutBlocked as _isOfflineCheckoutBlocked,
   syncOfflineBanner as _syncOfflineBanner,
   lerExtrasDoRascunho as _lerExtrasDoRascunho,
-  restaurarExtrasDoRascunho as _restaurarExtrasDoRascunho
+  restaurarExtrasDoRascunho as _restaurarExtrasDoRascunho,
+  relerContaRecusada as _relerContaRecusada
 } from './contasOnda05.js';
 
 const atualizarCarteiraCliente = (...a) => (typeof _atualizarCarteiraCliente === 'function' ? _atualizarCarteiraCliente(...a) : undefined);
@@ -36,6 +37,7 @@ const resetarEcossistemaCheckout = (...a) => (typeof _resetarEcossistemaCheckout
 const isOfflineCheckoutBlocked = () => (typeof _isOfflineCheckoutBlocked === 'function' ? _isOfflineCheckoutBlocked() : false);
 const lerExtrasDoRascunho = () => (typeof _lerExtrasDoRascunho === 'function' ? _lerExtrasDoRascunho() : {});
 const restaurarExtrasDoRascunho = (...a) => (typeof _restaurarExtrasDoRascunho === 'function' ? _restaurarExtrasDoRascunho(...a) : undefined);
+const relerContaRecusada = err => (typeof _relerContaRecusada === 'function' ? _relerContaRecusada(err) : undefined);
 const syncOfflineBanner = () => (typeof _syncOfflineBanner === 'function' ? _syncOfflineBanner() : undefined);
 
 export function getVisibleCartItems() {
@@ -373,7 +375,11 @@ function renderBarraViva() {
   const todosItens = [...state.comandaItens, ...camposPendentes];
   const agora = emDinheiro(total) + dividirComCarteira(total).trocoCentavos;
   valorEl.textContent = state.comandaItens.some(precoIncerto) ? 'A confirmar' : centsToBRL(agora);
-  if (resumoAtual()) {
+  // O número grande é o que entra agora. Se não for o total da comanda, o rótulo diz qual é o total.
+  const parcial = agora !== total && !state.comandaItens.some(precoIncerto);
+  if (parcial && (resumoAtual() || (!escolha && !camposPendentes.length))) {
+    metaEl.textContent = 'Recebe agora · total ' + centsToBRL(total);
+  } else if (resumoAtual()) {
     const taxa = state.currentPreview?.totals?.taxaTotalCentavos;
     metaEl.textContent = taxa > 0 ? 'Conferido · taxa ' + centsToBRL(taxa) : 'Total conferido';
   } else if (semCobranca(total, todosItens) && !agora) {
@@ -1087,6 +1093,7 @@ export async function simular() {
         aviso.textContent = err.message;
         aviso.classList.remove('hidden');
       } else {
+        relerContaRecusada(err);
         showBanner(desvincularSeAgendaInvalida(err), 'error');
       }
       falhou = true;
@@ -1250,6 +1257,7 @@ async function enviarFechamento(retomando) {
       if (daTela) {
         invalidatePreview();
         const msg = desvincularSeAgendaInvalida(err);
+        relerContaRecusada(err); // antes de marcar a parada: zerar o crédito usado muda o rascunho
         conferenciaParada = versaoDoRascunho();
         showBanner(msg === err.message ? msg + ' Corrija a comanda e confira de novo.' : msg, 'error');
       } else {
@@ -1306,7 +1314,7 @@ async function repararVinculo() {
   }
 }
 
-// Depois de fechar, só o resultado fica na tela: o formulário volta em "Nova comanda" ou ao abrir outra.
+// Depois de fechar, só o resultado fica na tela: o formulário volta ao abrir outra comanda.
 function mostrarResultado(s, payload, { preview, horario }, reparo) {
   reparoDaAgenda = reparo;
   const btn = document.getElementById('btnRepararVinculo');
@@ -1318,8 +1326,11 @@ function mostrarResultado(s, payload, { preview, horario }, reparo) {
   document.getElementById('resComandaId').textContent = s.comandoId;
   document.getElementById('resStatus').textContent = s.idempotent ? 'Esta comanda já estava fechada. Nada foi cobrado de novo.' : '';
   const cliente = payload.clienteId && ((state.catalog.clientes || []).find(c => c.id === payload.clienteId)?.nome || 'Cliente selecionado');
-  document.getElementById('resValor').textContent = centsToBRL(oQueEntrou(payload).reduce((t, p) => t + p.valorCentavos, 0));
-  document.getElementById('resForma').textContent = [formasDoPagamento(payload, preview).join(' + ') || 'Nada recebido agora', cliente].filter(Boolean).join(' · ');
+  const somar = pagamentos => pagamentos.reduce((t, p) => t + p.valorCentavos, 0);
+  const total = somar(payload.payments) + (payload.carteira?.resgateCentavos || 0) + (payload.carteira?.fiadoCentavos || 0);
+  const entrou = somar(oQueEntrou(payload));
+  document.getElementById('resValor').textContent = centsToBRL(total);
+  document.getElementById('resForma').textContent = [entrou && entrou !== total ? 'Entrou ' + centsToBRL(entrou) : '', formasDoPagamento(payload, preview).join(' + ') || 'Nada recebido agora', cliente].filter(Boolean).join(' · ');
   document.getElementById('resItens').innerHTML = linhasDoRecibo(payload, preview);
   document.getElementById('resCaixa').textContent = s.caixaMovimentos ?? '—';
   document.getElementById('cardResultado').classList.remove('hidden');
@@ -1338,8 +1349,9 @@ function oQueEntrou({ payments, carteira }) {
   return payments.map((p, i) => (i === naForma ? { ...p, valorCentavos: p.valorCentavos + troco } : p));
 }
 
-const formasDoPagamento = (payload, preview, entrou = oQueEntrou(payload), comValor = entrou.length > 1) => entrou.map((p, i) => {
-  const label = preview?.payments?.[i]?.label || state.catalog.formas_pagamento?.find(f => f.code === p.formaCode)?.label || p.formaCode;
+const formasDoPagamento = (payload, preview, entrou = oQueEntrou(payload), comValor = entrou.length > 1) => entrou.map(p => {
+  // Pela forma, nunca pela posição: a prévia também traz crédito e fiado na lista.
+  const label = preview?.payments?.find(x => x.formaCode === p.formaCode)?.label || state.catalog.formas_pagamento?.find(f => f.code === p.formaCode)?.label || p.formaCode;
   return comValor ? label + ' ' + centsToBRL(p.valorCentavos) : label;
 });
 
@@ -1355,9 +1367,10 @@ function linhasDoRecibo(payload, preview) {
   return itens.join('');
 }
 
-function comecarOutra() {
+// Acabou: a tela de onde a pessoa veio volta sozinha (comandas.js), com o que aconteceu escrito na chegada.
+function sairDaComanda(aviso) {
   ocultarResultado();
-  document.getElementById('coTileCliente').focus?.();
+  stateBus.dispatchEvent(new CustomEvent('checkout:sair', { detail: aviso }));
 }
 
 function limparRascunho() {
@@ -2161,7 +2174,13 @@ export function initCheckout() {
   const addSplitRowBtn = document.getElementById('addSplitRowBtn');
   if (addSplitRowBtn) addSplitRowBtn.addEventListener('click', addSplitRow);
 
-  document.getElementById('btnOutraComanda').addEventListener('click', comecarOutra);
+  document.getElementById('btnSairDaComanda').addEventListener('click', () => {
+    const { duvida } = document.getElementById('btnSairDaComanda').dataset || {};
+    sairDaComanda({ tipo: duvida ? 'warning' : 'success', titulo: 'Comanda fechada, ' + document.getElementById('resValor').textContent,
+      mensagem: duvida ? `Confira na Agenda se o retorno das ${duvida} foi marcado.` : '' });
+  });
+  // Retorno marcado também encerra, a não ser que a agenda desta comanda ainda peça conserto.
+  stateBus.addEventListener('retorno:marcado', ev => { if (!reparoDaAgenda) sairDaComanda(ev.detail); });
 
   document.getElementById('coHorariosFora')?.addEventListener('click', ev => {
     const btn = ev.target.closest('[data-incluir-horario]');
