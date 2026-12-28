@@ -166,6 +166,12 @@ test('boot real por DATABASE_URL atende as quatro rotas financeiras e persiste s
   assert.equal(professional.totals_cents.partner_quota, '200');
   assert.equal(professional.totals_cents.tip_exempt, '50');
   assert.equal(professional.account.available_balance_cents, '250');
+  // Extrato: a consulta de origem roda no PG real e liga cada linha à comanda.
+  const hora = (await fixturePool.query("select to_char(hora, 'HH24:MI') as h from public.comandos where id=$1", [fixture.order.id])).rows[0].h;
+  const comanda = { comanda_id: fixture.order.id, comanda_data: fixture.order.data, comanda_hora: hora, motivo_codigo: null };
+  assert.deepEqual(Object.fromEntries(professional.entries.map(e => [e.source_type, e.origem])), {
+    comando_item: { descricao: 'Serviço sintético', ...comanda }, order_tip: { descricao: null, ...comanda }
+  });
   const before = await runtimeStore.transaction(tx => tx.ledger.rows(fixture.scope,
     'client_wallet_ledger', { cliente_id: fixture.cliente.id }));
   const replay = await request('/contas/checkout/ecossistema', checkoutBody);

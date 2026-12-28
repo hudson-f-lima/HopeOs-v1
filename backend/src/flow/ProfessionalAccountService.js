@@ -40,6 +40,14 @@ function validateIsoDate(value, field) {
 }
 
 // Datas civis já pertencem ao período informado. Instantes precisam do fuso da instalação.
+// Extrato: em que grupo do resumo cada lançamento entra. Origem nova cai em "outros", nunca some.
+const GRUPOS_EXTRATO = ['comissoes', 'gorjetas', 'estornos', 'vales', 'pagamentos', 'outros'];
+const GRUPO_POR_ORIGEM = {
+  comando_item: 'comissoes', subscription_cycle: 'comissoes', order_tip: 'gorjetas', comanda_estorno_item: 'estornos',
+  comanda_estorno_gorjeta: 'estornos', professional_advance: 'vales', settlement_batch: 'pagamentos', settlement_batch_reversal: 'pagamentos'
+};
+const grupoDoLancamento = e => GRUPO_POR_ORIGEM[e.source_type] || 'outros';
+
 function diaLocal(value) {
   if (typeof value === 'string' && ISO_DATE.test(value)) return isCalendarDate(value) ? value : '';
   if (typeof value !== 'string' && typeof value !== 'number' && !(value instanceof Date)) return '';
@@ -993,12 +1001,16 @@ class ProfessionalAccountService {
       || repo.emptyProfessionalAccount(scope, professionalId);
     const entries = await tx.ledger.rows(scope, 'professional_wallet_ledger', { professional_id: professionalId });
     const acc = { ...armazenada, available_balance_cents: entries.reduce((total, e) => total + cents(e.net_cents), 0n).toString() };
-    const filtered = (period_start && period_end)
+    const comPeriodo = Boolean(period_start && period_end);
+    const filtered = comPeriodo
       ? entries.filter(e => {
           const day = diaLocal(e.created_at);
           return day >= period_start && day <= period_end;
         })
       : entries;
+    // Com período, o extrato fecha a conta: saldo antes + todas as linhas do período = saldo no fim.
+    const somar = linhas => linhas.reduce((total, e) => total + cents(e.net_cents), 0n);
+    const anterior = comPeriodo ? somar(entries.filter(e => diaLocal(e.created_at) < period_start)) : null;
 
     const totals = { partner_quota: 0n, bonus: 0n, tip_exempt: 0n, indemnity_no_show: 0n, advance_offset: 0n };
     for (const e of filtered) {
@@ -1019,6 +1031,9 @@ class ProfessionalAccountService {
       repo.listAdvances(tx, scope, professionalId),
       repo.listSettlementBatches(tx, scope, professionalId)
     ]);
+    const recentes = filtered.slice().sort((a,b) => new Date(b.created_at).getTime()-new Date(a.created_at).getTime() || String(b.id).localeCompare(String(a.id)));
+    const extrato = comPeriodo ? recentes : recentes.slice(0, 25);
+    const origens = await repo.listOrigemLancamentos(tx, scope.empresa_id, extrato);
 
     return {
       account: acc,
@@ -1027,7 +1042,12 @@ class ProfessionalAccountService {
       totals_cents: Object.fromEntries(Object.entries(totals).map(([k, v]) => [k, v.toString()])),
       advances,
       batches,
-      entries: filtered.slice().sort((a,b) => new Date(b.created_at).getTime()-new Date(a.created_at).getTime() || String(b.id).localeCompare(String(a.id))).slice(0,25)
+      saldo_anterior_cents: comPeriodo ? anterior.toString() : null,
+      saldo_final_cents: comPeriodo ? (anterior + somar(filtered)).toString() : null,
+      resumo: GRUPOS_EXTRATO.map(grupo => ({ grupo, linhas: extrato.filter(e => grupoDoLancamento(e) === grupo) }))
+        .filter(g => g.linhas.length)
+        .map(({ grupo, linhas }) => ({ grupo, total_cents: somar(linhas).toString(), quantidade: linhas.length })),
+      entries: extrato.map(e => ({ ...e, grupo: grupoDoLancamento(e), dia: diaLocal(e.created_at), origem: origens.get(String(e.id)) || null }))
     };
   }
 }
