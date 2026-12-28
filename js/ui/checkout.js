@@ -1349,8 +1349,9 @@ function oQueEntrou({ payments, carteira }) {
   return payments.map((p, i) => (i === naForma ? { ...p, valorCentavos: p.valorCentavos + troco } : p));
 }
 
-const formasDoPagamento = (payload, preview, entrou = oQueEntrou(payload), comValor = entrou.length > 1) => entrou.map((p, i) => {
-  const label = preview?.payments?.[i]?.label || state.catalog.formas_pagamento?.find(f => f.code === p.formaCode)?.label || p.formaCode;
+const formasDoPagamento = (payload, preview, entrou = oQueEntrou(payload), comValor = entrou.length > 1) => entrou.map(p => {
+  // Pela forma, nunca pela posição: a prévia também traz crédito e fiado na lista.
+  const label = preview?.payments?.find(x => x.formaCode === p.formaCode)?.label || state.catalog.formas_pagamento?.find(f => f.code === p.formaCode)?.label || p.formaCode;
   return comValor ? label + ' ' + centsToBRL(p.valorCentavos) : label;
 });
 

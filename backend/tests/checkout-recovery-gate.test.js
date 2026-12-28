@@ -1358,6 +1358,25 @@ test('com crédito sobrando a tela pede o crédito antes do fiado, e só envia d
   assert.equal(semLimite.document.getElementById('coDeltaErro').classList.contains('hidden'), false);
 });
 
+test('troco em Pix numa comanda paga só com crédito: a tela de fechada diz Pix, com e sem a prévia', async () => {
+  const comFormas = b => ({ ...comoServidor(b), payments: [...b.payments.map(p => ({ ...p, label: 'Rótulo da prévia' })), { formaCode: 'carteira_credito', label: 'Crédito do cliente', valorCentavos: 1000 }] });
+  const t = await abrirComCarteira({ credito: 1000, preview: comFormas });
+  t.usar(1000); t.receber(150);
+  const pedido = await t.fecharTudo();
+  assert.deepEqual(pedido.payments, []);
+  assert.equal(t.document.getElementById('resForma').textContent, 'Entrou 150 · Pix · Joana');
+  // Retomada depois de recarregar: o pedido volta do registro, sem prévia, e o rótulo sai do cadastro.
+  const storage = armazenamentoEmMemoria();
+  const caiu = await abrirComCarteira({ credito: 1000, preview: comFormas, storage, enviar: () => { throw new Error('sem resposta'); } });
+  caiu.usar(1000); caiu.receber(150);
+  await caiu.fecharTudo();
+  const r = await montarCheckout(sessao, storage.transacao, () => ({ saved: { comandoId: 'fechada-01' } }), { vazia: true });
+  await r.mod.simular(); // mostra a pendência
+  await r.document.getElementById('btnRetomarFechamento').click();
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  assert.equal(r.document.getElementById('resForma').textContent, 'Entrou 150 · Pix · Joana');
+});
+
 // O saldo mudou depois de aberta a comanda: a recusa relê a conta, e a tela oferece o que vale agora.
 test('recusa por saldo relê a conta na conferência e no fechamento, e a pessoa consegue seguir', async () => {
   const recusar = (code, extra = {}) => { throw Object.assign(new Error(code), { code, status: 422, details: { checkoutNotCommitted: true }, ...extra }); };
