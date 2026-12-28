@@ -1,13 +1,37 @@
-# [PRD] M28.2 — Raio-x Mensal: substituição progressiva do Painel (DRAFT)
+# [PRD] M28.2 — Raio-X Híbrido 2.0/3.0 (v2.6)
 
-- **Status:** `BLOQUEADO` pela P1 (congelamento aprovado pelo Platform Owner em 2026-12-15). Iniciar somente após: (1) quadro de corte conferido pelo Owner, (2) `opening_balance` lançado, (3) PR #207 (D-137) mergeado e (4) P1.6 registrada com dados reais.
-- **Condições em 2026-12-26:** (2) e (3) cumpridas em 17/12; (1) o corte registrou `diferenca = 0`, mas não há registro da conferência do quadro pelo Owner; (4) aberta. Segue `BLOQUEADO`. O PR #245 já entregou uma primeira fatia de Raio-X na lente Financeiro: recortar o escopo antes de iniciar.
-- **Base:** `origin/main@ed92cb4`. Zero migration. Execução em 3 PRs `--draft`.
-- **Origem:** PRD do Platform Owner (2026-12-16), corrigido pela auditoria de planejamento da mesma data (erros E1–E16, resumo no fim). Documento de planejamento: não autoriza código, migration nem ativação.
-- **Verificações do Passo 0 já resolvidas nesta revisão** (`origin/main@ed92cb4`):
-  - Tabelas canônicas: `comandos`, `comando_itens`, `comando_pagamentos` (001) — não `comandas`/`orders`/`order_items`/`order_payments`.
-  - Assinatura fora do faturamento bruto: D-044 (comissão de assinatura) e D-089 (frase da Folha Dinheiro: "não soma com a receita do Cockpit").
-  - `transaction_margin_snapshots`: nenhuma migration cria a tabela (`DESCONHECIDO`); não usar como fonte.
+- **Status:** `PREPARACAO_AUTORIZADA` em 28/12/2026, 13h40 BRT (Owner: “Pode adiantar, não precisa esperar, pós P 1.6, pode fazer agora.”). Desenvolvimento/testes isolados e PRs em rascunho autorizados antes da P1.6. **Ativação, publicação e merge não liberados por esta autorização.**
+- **Base de análise:** `origin/main@bc531a07c14de4ecdf47832cf7c9a81875ea45d1`. Revalidar main/head final antes de integração. Zero migration, zero motor redundante, zero custo novo. Vinculado ao #316 e à fatia #245.
+- **Corte para ativação:** `opening_balance` e #207 registrados em 17/12; conferência do quadro pelo Owner não comprovada; P1.6 pendente. Evidência isolada não equivale ao cutover. Não alterar regras financeiras/fiscais, permissões, SQL nem dados reais.
+
+## Especificação vigente (substitui o desenho histórico abaixo)
+
+### Contrato e métricas
+- Reusar `InsightsService.loadMetricasPeriodo`, que já compõe M13 + M24 nas rotas `/painel/metricas`, `/cockpit/metricas`, `/desempenho/metricas`. Não criar endpoint mensal paralelo. Preservar campos legados e cache de leitura existente.
+- Projeção aditiva `raio_x`: `periodo` (início/fim civil inclusivos, fuso, parcial se termina hoje ou no futuro), `escopo` (empresa), `observado_em` (momento da leitura, inclusive se servido do cache), `atualizado_em` (null sem evidência da fonte), `indicadores[campo]` com `valor`, `unidade_medida`, `fonte`, `qualidade`. Cobertura histórica sem prova = parcial, `cobertura_dias: null`; zero sem cobertura comprovada = null com motivo, preservando o campo legado. Centavos inteiros seguros, minutos inteiros, percentuais sem arredondamento adicional. Não declarar completo apenas por mês encerrado.
+- M13: faturamento líquido = itens das vendas fechadas menos estornos da janela; ticket limpo = coorte de comandas; rendimento/h = parte do salão dos serviços por hora disponível; ocupação realizada = intensidade (pode superar 100%). `comandos`, `comando_itens`, `comanda_estornos*` são fontes; não pressupor `transaction_margin_snapshots` ou `order_items`.
+- M24: card existente explica variação de rendimento/h (Shapley agregada, não causal). Não fabricar lista top 3 ou ranking. `auto_executavel: false`. Capacidade é outro motor: `capacityHistory.decomposicao` (#268), ocupado/bloqueado/livre somam 100% da jornada; overbooking separado; fora da escala é diagnóstico.
+- Pessoas: separar comissão gravada, gorjeta, vale, pagamentos, estornos e saldo (`SUM(net_cents)`), sem recomputar percentuais. Leitor autorizado Ganhos/Metas mantém D-137; `/desempenho/profissional` cobre métricas próprias, não prova saldo do ledger. Reusar fichas/folhas e preservar contexto de alcance/RBAC.
+- Assinaturas fora do faturamento operacional; contribuição consolidada usa a regra canônica de `cockpit/saude`, sem dupla soma. MRR é posição, não caixa. Estoque: catálogo/movimento/custo registrado, lacuna explícita; não projetar pacotes, ficha técnica, novo Kardex, lucro contábil ou saldo bancário sem fonte autorizada. Clientes: coorte/ausente conforme `ANALITICO_PENDENCIAS_SPEC_DRAFT.md`; #269 distingue remarcações/cancelamentos por eventos, retorno associado não perda comprovada.
+- Empresa apenas; sem inferir unidade ou habilitar rede V1.5. Usuário com alcance apenas unitário ou próprio não recebe agregado empresarial novo. Financeiro exige `painel:financeiro`; recepção preserva leitura operacional, profissional só próprio pelo leitor autorizado. Modo Compartilhar é máscara visual, nunca permissão; não vazar PII por DOM/clipboard/exportação/cache.
+
+### Interface (PWA-first)
+- Seis cards por intenção (Financeiro, Clientes, Pessoas, Capacidade, Assinaturas, Estoque), M24 no topo quando útil; Eixo Z: decisão → decomposição → evidência. Reaproveitar folhas e fichas existentes; `painelBento.js`, `painelPeriodo.js`, `HopeDateCalendar`, `painelCapacidadeHistorica*`. Desktop slide-over, mobile 390×844 bottom sheet. Filtro único com período efetivo por indicador; 90 dias não vira mês final; posição atual não recebe rótulo histórico. Ação primária contextual, retorno/foco preservados.
+- Paleta 80–15–5, tokens existentes, contraste verificado em ambos os temas (verde/âmbar sobre bege e rubi sobre escuro precisam variante), 44px, tabular-nums, CSP sem inline, sem blur financeiro. Preferência de homologação desligada por padrão; nenhum rearranjo global paralelo ao #317/#313.
+- Prototipagem já disponível no laboratório privado com dados fictícios; não confundir com leituras autorizadas do produto.
+
+### Entregas incrementais
+1. **Contrato:** primeira fatia aditiva de procedência M13/M24 no serviço existente; testes RED/GREEN de paridade, 90 dias, parcial, sem base, RBAC. Depois mapear, por fonte, capacidade, pessoas, clientes, assinaturas e estoque; sem novas rotas até provar necessidade. Não marcar as fontes pendentes como implementadas.
+2. **UI:** seis intenções com preferência desligada; usar apenas fontes comprovadas (lacunas null/motivo). Testar 390×844 e desktop, acessibilidade, seleção 90d, troca de sessão/contexto, offline, Modo Compartilhar e retorno ao detalhe. Provar não aumentar requests sem necessidade e preservar todos os fluxos. E2E registrado em CASOS, `compat:sync`/`compat:check`; não editar CACHE_NAME (gerado na publicação).
+3. **Promoção:** após corte, P1.6, revisão independente por família, CI obrigatório no SHA final contra main atual e prova de recuperação, homologação em celular real. Ativar e descontinuar legado só com autorização conforme PROJECT_STATE; sem exclusão de destinos ainda referenciados; revert e nova versão do shell testados.
+
+Gates: `npm run test:gate`, `test:architecture`, integração PG17 isolada quando aplicável, E2E por impacto, CodeQL, auditoria cruzada no SHA final. Sem alterar gates ou regra monetária. Registre paridade centavo a centavo e lacunas em PR. Merge pelo Owner.
+
+---
+
+## Histórico v2.0 (desenho de 16/12, não é instrução vigente)
+
+O texto preservado a seguir documenta decisões e correções de origem. O desenho de motor/rota novos, congelamento da preparação, cache e nomes de arquivos propostos abaixo foram substituídos pela v2.6 acima. **Não executar o PROMPT_DEV histórico.**
 
 ## Escopo de dados
 - Exclusivamente `empresa_id` (D-071). Rede/seletor de unidade `BLOQUEADO` para V1.5 (D-073).
