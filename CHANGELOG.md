@@ -1,5 +1,13 @@
 # Changelog
 
+## Novo agendamento em cartões
+
+- A janela troca seis campos abertos por cartões de Quando, Colaborador, Cliente e Serviço, com o mesmo desenho da comanda. Um botão só: ele diz o que falta ou agenda.
+- Cliente escolhido traz o que costuma fazer, o próximo horário e as faltas seguidas. Agendar sem cliente continua possível, por escolha.
+- Sem horário escolhido, a tela oferece os três primeiros livres. O botão + deixa de sugerir a próxima meia hora.
+- Vários serviços mostram a hora de cada um antes de gravar. Ocupado ou fora da escala aparece antes do toque, e o encaixe fica num botão separado.
+- Só tela. Sem mudança nas regras da agenda, no servidor ou migration.
+
 ## Novo agendamento: três erros da janela
 
 - Nome de cliente digitado e não escolhido na lista, ou cliente novo não salvo, não grava mais o horário sem cliente: a janela avisa e continua aberta. Com o campo vazio, agendar sem cliente segue permitido.

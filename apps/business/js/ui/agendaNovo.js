@@ -1,0 +1,449 @@
+// Novo agendamento em cartões: cada campo abre numa janela, e o rodapé diz se o horário serve antes de gravar.
+// Só apresentação e consulta. Quem grava é agenda.js (um serviço e série) e atendimento.js (vários serviços);
+// quem decide disponibilidade é sempre o servidor.
+import { api } from '../api.js';
+import { state, stateBus, sessionPode, findProfissionalNome, findClienteNome, findServicoNome } from '../state.js';
+import { addDays, centsToBRL, escapeHtml, formatDDMM, showBanner, todayStr } from '../utils.js';
+import { FuzzyField } from '../components/fuzzy-field.js';
+import { quemFaz, rotuloDePreco } from './checkout.js';
+import { abrirOpcoes, adicionarExtra, consultarCombinacoes, extrasEscolhidos, gravarCombinacao, mudarExtra, promoverExtra, tirarExtra } from './atendimento.js';
+import { resetClienteRapido } from './clienteRapido.js';
+import { previaDaSerie, repeticaoEscolhida, resetRepeticao } from './series.js';
+import { avisarReguaCliente, confirmarNovoAgendamento, detectConflict, duracaoNovoAgendamento, refreshAgendaSlots, updateNovoAgendamentoPreview } from './agenda.js';
+
+const el = id => document.getElementById(id);
+const mostrar = (id, sim) => el(id).classList.toggle('hidden', !sim);
+const texto = (id, t) => { if (el(id).textContent !== t) el(id).textContent = t; };
+const min = h => { const [a, b] = String(h).split(':').map(Number); return a * 60 + b; };
+const hhmm = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+const DIAS_PROCURADOS = 5; // quantos dias olhar para sugerir os primeiros livres
+const DIAS = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
+const FREQ = { semanal: 'Toda semana', quinzenal: 'A cada 15 dias', mensal: 'Todo mês' };
+
+let semCliente = false;
+let ficha = null; // { clienteId, dados }
+let livres = null; // { chave, opcoes }: primeiros horários, quando ainda não há hora
+let combo = null; // { chave, opcao, motivo, outras }: serviços em sequência, ou um serviço sem pessoa escolhida
+let escolhida = null; // combinação escolhida em "Ver outras combinações"
+let item = 0; // serviço aberto na janela: 0 é o primeiro, 1 em diante são os extras
+let gravando = false;
+let buscaMais, buscaQuem;
+
+const cliente = () => state.fuzzyAgCliente.getValue() || null;
+const servico = () => state.fuzzyAgServico.getValue() || null;
+const quem = () => state.fuzzyAgProfissional.getValue() || null;
+const data = () => el('agData').value;
+const hora = () => el('agHorario').value;
+const aberto = () => !el('modalNovoAgendamento').classList.contains('hidden');
+const itens = () => (servico() ? [{ servicoId: servico(), profissionalId: quem() }, ...extrasEscolhidos().map(e => ({ servicoId: e.servicoId, profissionalId: e.profissionalId || null }))] : []);
+const porCombinacao = () => itens().length > 1 || (itens().length === 1 && !quem()); // o servidor escolhe quem e a ordem
+const nomeDoDia = d => (d === todayStr() ? 'hoje' : d === addDays(todayStr(), 1) ? 'amanhã, ' + formatDDMM(d) : weekdayLabel(d) + ', ' + formatDDMM(d));
+const weekdayLabel = d => DIAS[new Date(d + 'T12:00:00').getDay()];
+const proprio = () => (state.session?.role === 'profissional' ? state.session.profissional_id : null);
+
+// ---------- Janelas ----------
+const fechar = () => { for (const d of document.querySelectorAll('dialog[id^="dlgAg"][open]')) d.close(); };
+function abrir(id) { fechar(); if (!el(id).open) el(id).showModal(); }
+
+// Abre a busca vazia. Fechar sem escolher devolve o que estava escolhido.
+function abrirBusca(id, campo) {
+  const antes = campo.getValue();
+  campo.selectedValue = null;
+  campo.input.value = '';
+  abrir(id);
+  el(id).addEventListener('close', () => { if (!campo.getValue()) campo.setValue(antes); desenhar(); }, { once: true });
+  campo.input.focus();
+  campo.onInput({ target: campo.input });
+}
+
+function abrirCliente() {
+  // Quem está na agenda da semana vem primeiro; digitando, vale a busca em todos.
+  const daSemana = new Set(Object.values(state.weekAgenda).flat().map(a => a.cliente_id));
+  const todos = state.catalog.clientes || [];
+  state.fuzzyAgCliente.setItems([...todos.filter(c => daSemana.has(c.id)), ...todos.filter(c => !daSemana.has(c.id))]);
+  abrirBusca('dlgAgCliente', state.fuzzyAgCliente);
+}
+const ativos = () => (state.catalog.servicos || []).filter(s => s.ativo !== false);
+const usados = () => itens().map(i => i.servicoId);
+const faz = (profissionalId, servicoId) => quemFaz([servicoId]).some(p => p.id === profissionalId);
+
+function abrirServico() {
+  if (!servico()) return abrirBusca('dlgAgServico', state.fuzzyAgServico);
+  if (itens().length >= 6) return showBanner('No máximo 6 serviços por atendimento.', 'error');
+  buscaMais.setItems(ativos().filter(s => !usados().includes(s.id) && (!proprio() || faz(proprio(), s.id))));
+  buscaMais.clear();
+  abrirBusca('dlgAgServicoMais', buscaMais);
+}
+
+function porServico(id) {
+  if (!servico()) {
+    const costume = costumeDoCliente();
+    // O serviço de costume traz junto a pessoa de costume, se a hora e a pessoa ainda não foram escolhidas.
+    if (!quem() && !hora() && costume && costume.servicoId === id && costume.profissionalId && faz(costume.profissionalId, id)) state.fuzzyAgProfissional.setValue(costume.profissionalId);
+    state.fuzzyAgServico.setValue(id);
+    state.fuzzyAgServico.onSelect(id);
+  } else {
+    adicionarExtra(id, quem() && faz(quem(), id) ? quem() : null);
+    resetRepeticao(); // série aceita um serviço por vez
+  }
+  escolhida = null;
+  fechar();
+  desenhar();
+}
+
+function abrirQuando() {
+  desenharDias();
+  abrir('dlgAgQuando');
+  el('anDias').querySelector('[aria-pressed="true"]')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+}
+function desenharDias() {
+  const hoje = todayStr();
+  el('anDias').innerHTML = Array.from({ length: 14 }, (_, i) => addDays(hoje, i)).map(d =>
+    `<button type="button" class="co-opcao" data-dia="${d}" aria-pressed="${d === data()}"><small>${d === hoje ? 'hoje' : escapeHtml(weekdayLabel(d).slice(0, 3))}</small>${d.slice(8)}</button>`).join('');
+}
+function mudarQuando(d, h, profissionalId = null) {
+  el('agData').value = d;
+  el('agHorario').value = h;
+  if (profissionalId) state.fuzzyAgProfissional.setValue(profissionalId);
+  escolhida = null;
+  fechar();
+  refreshAgendaSlots();
+  updateNovoAgendamentoPreview();
+}
+
+function abrirItem(i) {
+  item = i;
+  const it = itens()[i];
+  if (!it) return;
+  texto('dlgAgItemTitulo', findServicoNome(it.servicoId));
+  const doServico = (state.catalog.servicos.find(s => s.id === it.servicoId) || {}).duracao_min || 30;
+  texto('anItemNota', itens().length > 1 ? 'Os serviços vão um depois do outro. Quem faz este?' : '');
+  const daAgenda = itens().length === 1 && state.agDuracaoEscolhida;
+  mostrar('btnAnDuracaoServico', daAgenda && daAgenda !== doServico);
+  texto('btnAnDuracaoServico', 'Usar a duração do serviço, no lugar dos ' + daAgenda + ' min escolhidos na agenda');
+  mostrar('anItemQuem', itens().length > 1 && !proprio());
+  abrir('dlgAgItem');
+  if (itens().length > 1 && !proprio()) {
+    buscaQuem.setItems(quemFaz([it.servicoId]));
+    buscaQuem.setValue(it.profissionalId);
+    buscaQuem.input.placeholder = it.profissionalId ? findProfissionalNome(it.profissionalId) : 'Quem estiver livre';
+    buscaQuem.input.value = '';
+    buscaQuem.onInput({ target: buscaQuem.input });
+  }
+}
+function trocarQuemFaz(id) {
+  if (item === 0) state.fuzzyAgProfissional.setValue(id); else mudarExtra(item - 1, id);
+  escolhida = null;
+  fechar();
+  desenhar();
+}
+function tirarItem() {
+  if (item > 0) tirarExtra(item - 1);
+  else {
+    const proximo = promoverExtra();
+    state.agDuracaoEscolhida = null;
+    if (proximo) {
+      state.fuzzyAgProfissional.setItems(quemFaz([proximo.servicoId]));
+      state.fuzzyAgServico.setItems(ativos());
+      state.fuzzyAgServico.setValue(proximo.servicoId);
+      state.fuzzyAgProfissional.setValue(proximo.profissionalId || quem());
+    } else {
+      state.fuzzyAgServico.clear();
+      state.fuzzyAgProfissional.setItems(state.catalog.profissionais.filter(p => p.ativo !== false));
+      resetRepeticao();
+    }
+  }
+  escolhida = null;
+  fechar();
+  refreshAgendaSlots();
+  updateNovoAgendamentoPreview();
+}
+
+// ---------- O que ajuda a decidir ----------
+// Costume, próximo horário e plano vêm da ficha do cliente. São apoio: sem a ficha, a tela segue igual.
+async function lerFicha() {
+  const id = cliente();
+  if (!id) { ficha = null; return; }
+  if (ficha && ficha.clienteId === id) return;
+  ficha = { clienteId: id, dados: null };
+  if (!sessionPode('clientes:ver')) return;
+  try {
+    const dados = await api(`/clientes/${encodeURIComponent(id)}/ficha`);
+    if (ficha && ficha.clienteId === id) { ficha.dados = dados; desenhar(); }
+  } catch { /* só sugestão */ }
+}
+function costumeDoCliente() {
+  const r = ficha && ficha.dados && ficha.dados.resumo;
+  const s = r && (r.servicosFavoritos || []).find(x => ativos().some(a => a.id === x.servicoId));
+  return s ? { servicoId: s.servicoId, profissionalId: ((r.profissionaisFavoritos || [])[0] || {}).profissionalId || null } : null;
+}
+function dadoDoCliente() {
+  const d = ficha && ficha.dados;
+  if (state.agListaEspera) {
+    const esperado = state.agListaEspera.servicoId;
+    return !servico() || usados().includes(esperado) ? 'Sai da lista de espera ao agendar.' : `Esperava ${findServicoNome(esperado)}. Ao agendar, a tela pergunta se sai da espera.`;
+  }
+  if (!d) return '';
+  for (const a of d.assinaturas || []) {
+    const uso = a.podeUsar && (a.usosDoCiclo || []).find(u => !servico() || u.servicoId === servico());
+    if (uso) return `Plano ${a.planoNome}: ${uso.usados}${uso.limite ? ' de ' + uso.limite : ''} ${uso.usados === 1 && !uso.limite ? 'uso' : 'usos'} de ${uso.servicoNome} neste ciclo.`;
+  }
+  const p = d.proximoAgendamento;
+  return p ? `Já tem horário: ${nomeDoDia(p.data)}, às ${p.horario}, ${p.servicoNome}.` : '';
+}
+// Os mais marcados da semana, sem repetir o que já está no agendamento.
+function sugestoes() {
+  const conta = new Map();
+  for (const a of Object.values(state.weekAgenda).flat()) conta.set(a.servico_id, (conta.get(a.servico_id) || 0) + 1);
+  const pode = id => !usados().includes(id) && (!quem() || faz(quem(), id));
+  const costume = costumeDoCliente();
+  const lista = ativos().map(s => s.id).filter(pode).sort((a, b) => (conta.get(b) || 0) - (conta.get(a) || 0));
+  const primeiro = costume && pode(costume.servicoId) ? [costume.servicoId] : [];
+  return [...new Set([...primeiro, ...lista])].slice(0, servico() ? 1 : 3).map(id => ({ id, costume: primeiro[0] === id }));
+}
+
+// ---------- Horário: serve ou não serve, e o que está livre ----------
+const chaveCombo = () => JSON.stringify([data(), hora(), itens()]);
+async function lerCombinacao() {
+  if (!porCombinacao() || !hora() || !data()) { combo = null; return; }
+  const chave = chaveCombo();
+  if (combo && combo.chave === chave) return;
+  combo = { chave };
+  const corpo = { data: data(), itens: itens() };
+  try {
+    const r = await consultarCombinacoes({ ...corpo, horario: hora() });
+    const certas = r.semOpcaoComEscolhido ? [] : r.opcoes;
+    const outras = certas.length ? [] : (await consultarCombinacoes(corpo)).opcoes;
+    if (combo.chave !== chave) return;
+    combo = { chave, opcao: certas[0] || null, motivo: r.motivo || '', outras };
+  } catch (err) {
+    if (combo.chave !== chave) return;
+    combo = { chave, erro: err.message };
+  }
+  desenhar();
+}
+const pertoDe = (lista, h) => [...lista].sort((a, b) => Math.abs(min(a) - min(h)) - Math.abs(min(b) - min(h))).slice(0, 3).sort();
+
+function situacao() {
+  if (!servico() || !hora() || !data()) return null;
+  if (porCombinacao()) {
+    const c = escolhida && escolhida.chave === chaveCombo() ? escolhida : combo;
+    if (!c || c.chave !== chaveCombo() || (!c.opcao && !c.outras && !c.erro)) return { tipo: 'lendo' };
+    if (c.erro) return { tipo: 'erro', texto: c.erro };
+    if (c.opcao) return { tipo: 'livre', opcao: c.opcao };
+    return { tipo: 'ocupado', texto: c.motivo || `Não cabe às ${hora()}.`, perto: pertoDe([...new Set(c.outras.map(o => o.inicio))], hora()) };
+  }
+  const dur = duracaoNovoAgendamento(servico(), quem());
+  const [h, m] = hora().split(':').map(Number);
+  const info = state.agSlotsInfo && state.agSlotsInfo.result;
+  const perto = pertoDe(((info && info.slots) || []).map(s => s.horario).filter(x => x !== hora()), hora());
+  const batem = detectConflict(quem(), data(), h, m, dur, null);
+  if (batem.length) {
+    const b = batem[0];
+    const de = String(b.horario).slice(0, 5);
+    const nome = b.cliente_id ? findClienteNome(b.cliente_id) : 'outro atendimento';
+    return { tipo: 'ocupado', perto, texto: min(de) > min(hora()) ? `Iria até ${hhmm(min(hora()) + dur)}, e ${findProfissionalNome(quem())} já tem ${nome} às ${de}.` : `${findProfissionalNome(quem())} já atende ${nome} das ${de} às ${hhmm(min(de) + (b.duracao_min || 30))}.` };
+  }
+  if (info && !info.janela) return { tipo: 'fora', perto, texto: (info.disponibilidade && info.disponibilidade.origem) || 'Sem expediente nesse dia.' };
+  if (info && (min(hora()) < min(info.janela.inicio) || min(hora()) + dur > min(info.janela.fim))) {
+    return { tipo: 'fora', perto, texto: `${findProfissionalNome(quem())} atende das ${info.janela.inicio} às ${info.janela.fim}, e este iria até ${hhmm(min(hora()) + dur)}.` };
+  }
+  return { tipo: info ? 'livre' : state.agSlotsFalhou ? 'sem-conferir' : 'lendo' };
+}
+
+// Sem hora escolhida: os primeiros livres a partir do dia, no máximo dois por dia e afastados.
+async function lerLivres() {
+  if (hora() || !servico() || !data()) { livres = null; return; }
+  const inicio = data() < todayStr() ? todayStr() : data();
+  const chave = JSON.stringify([inicio, itens()]);
+  if (livres && livres.chave === chave) return;
+  livres = { chave, opcoes: null };
+  const achadas = [];
+  try {
+    for (let i = 0; i < DIAS_PROCURADOS && achadas.length < 3; i++) {
+      const dia = addDays(inicio, i);
+      const r = await consultarCombinacoes({ data: dia, itens: itens(), ordem: 'inicio' });
+      if (livres.chave !== chave) return;
+      if (r.semOpcaoComEscolhido) continue;
+      const doDia = [];
+      for (const o of [...r.opcoes].sort((a, b) => min(a.inicio) - min(b.inicio))) {
+        if (doDia.length < 2 && doDia.every(x => Math.abs(min(x.inicio) - min(o.inicio)) >= 120)) doDia.push({ ...o, dia });
+      }
+      achadas.push(...doDia);
+    }
+  } catch { /* sem sugestão: "Escolha o horário" continua levando à janela */ }
+  if (!livres || livres.chave !== chave) return;
+  livres.opcoes = achadas.slice(0, 3);
+  desenhar();
+}
+
+const falta = () => (!cliente() && !semCliente ? ['Escolha o cliente', abrirCliente] : !servico() ? ['Escolha o serviço', abrirServico]
+  : !hora() || !data() ? ['Escolha o horário', abrirQuando] : repeticaoEscolhida() && !cliente() ? ['Para repetir, escolha o cliente', abrirCliente] : null);
+
+// ---------- Desenho ----------
+const LAPIS = '<svg class="co-lapis" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4.5L16.5 4a2.1 2.1 0 013 3L8 18.5z"/><path d="M14 6.5l3 3"/></svg>';
+const botaoHora = o => `<button type="button" class="co-opcao" data-dia="${escapeHtml(o.dia)}" data-hora="${escapeHtml(o.hora)}"${o.prof ? ` data-prof="${escapeHtml(o.prof)}"` : ''}><b>${escapeHtml(o.hora)}</b><small>${escapeHtml(o.nota)}</small></button>`;
+
+function desenhar() {
+  if (!aberto()) return;
+  lerCombinacao();
+  lerLivres();
+  const s = situacao();
+  const etapas = s && s.opcao ? s.opcao.etapas : [];
+  const lista = itens();
+
+  texto('anHora', hora() || 'Escolher');
+  el('anHora').className = hora() ? 'an-hora' : 'co-vazio';
+  texto('anDia', hora() && data() ? nomeDoDia(data()) : 'Dia e horário');
+  const nomes = etapas.length ? [...new Set(etapas.map(e => e.profissionalNome))].join(' e ') : quem() ? findProfissionalNome(quem()) : '';
+  texto('anQuemNome', nomes || 'Quem estiver livre');
+  texto('anQuemInfo', proprio() ? 'Sua agenda' : quem() ? '' : nomes ? 'Livre nessa hora' : '');
+  el('anQuem').disabled = Boolean(proprio());
+
+  texto('anClienteNome', cliente() ? findClienteNome(cliente()) : semCliente ? 'Sem cliente' : 'Escolher');
+  el('anClienteNome').className = cliente() || semCliente ? '' : 'co-vazio';
+  texto('anClienteDado', dadoDoCliente());
+  mostrar('anClienteDado', el('anClienteDado').textContent);
+
+  el('anItens').innerHTML = lista.map((i, n) => {
+    // A ordem das etapas pode mudar: a etapa é achada pelo serviço, que não se repete.
+    const e = etapas.find(x => x.servicoId === i.servicoId);
+    const nota = lista.length > 1
+      ? (e ? `${e.inicio} às ${e.fim} · ${e.profissionalNome}` : i.profissionalId ? findProfissionalNome(i.profissionalId) : 'Quem estiver livre')
+      : duracaoNovoAgendamento(i.servicoId, quem()) + ' min' + (state.agDuracaoEscolhida ? ', escolhidos na agenda' : '');
+    return `<button type="button" class="co-item" data-item="${n}"><span class="co-item-desc"><b>${escapeHtml(findServicoNome(i.servicoId))}</b><small>${escapeHtml(nota)}</small></span><strong class="co-item-valor">${escapeHtml(e ? centsToBRL(e.precoCentavos) : rotuloDePreco(i.servicoId, i.profissionalId))}</strong>${LAPIS}</button>`;
+  }).join('');
+  el('anSugestoes').innerHTML = lista.length >= 6 ? '' : sugestoes().map(({ id, costume }) =>
+    `<button type="button" class="co-opcao${costume ? ' an-costume' : ''}" data-servico="${escapeHtml(id)}">${lista.length ? '+ ' : ''}${escapeHtml(findServicoNome(id))}<small>${costume ? 'De costume · ' : ''}${ativos().find(s => s.id === id).duracao_min || 30} min</small></button>`).join('')
+    + '<button type="button" class="co-opcao" id="btnAnOutroServico">Outro serviço<small>Buscar na lista</small></button>';
+
+  const rep = repeticaoEscolhida();
+  el('agRepetirBox').hidden = lista.length !== 1;
+  texto('anRepetir', rep ? `${FREQ[rep.frequencia]}, ${rep.ocorrencias} vezes` : 'Repetir este horário');
+
+  const f = falta();
+  const ruim = s && ['ocupado', 'fora', 'erro'].includes(s.tipo);
+  const p = el('anSituacao');
+  p.classList.toggle('an-aviso', Boolean(ruim));
+  const fim = s && !ruim ? (s.opcao ? s.opcao.fim : hhmm(min(hora()) + duracaoNovoAgendamento(servico(), quem()))) : '';
+  const total = s && s.opcao ? centsToBRL(s.opcao.precoCentavos) : lista.length === 1 ? rotuloDePreco(servico(), quem()) : '';
+  const html = ruim ? `<strong>${s.tipo === 'ocupado' ? 'Não cabe nesse horário' : s.tipo === 'fora' ? 'Fora do horário' : 'Não consegui conferir'}</strong>${escapeHtml(s.texto)}`
+    : s ? `<strong>${s.tipo === 'livre' ? 'Livre' : s.tipo === 'lendo' ? 'Conferindo…' : 'Sem conferir'}</strong><span>${escapeHtml(hora())} às ${escapeHtml(fim)}</span><b>${escapeHtml(total)}</b>`
+      : livres && livres.opcoes && livres.opcoes.length ? `Primeiros livres${quem() ? ' de ' + escapeHtml(findProfissionalNome(quem())) : ''}` : '';
+  if (p.innerHTML !== html) p.innerHTML = html;
+
+  const chips = ruim ? (s.perto || []).map(h => ({ dia: data(), hora: h, nota: 'livre' }))
+    : !hora() && livres && livres.opcoes ? livres.opcoes.map(o => ({ dia: o.dia, hora: o.inicio, prof: lista.length === 1 ? o.etapas[0].profissionalId : '', nota: o.dia === addDays(todayStr(), 1) ? 'amanhã' : o.dia === todayStr() ? 'hoje' : weekdayLabel(o.dia).slice(0, 3) + ' ' + formatDDMM(o.dia) })) : [];
+  el('anLivres').innerHTML = chips.map(botaoHora).join('');
+
+  const podeEncaixar = ruim && s.tipo !== 'erro' && lista.length === 1 && quem() && !f && !rep && sessionPode('agenda:encaixar');
+  mostrar('btnAnCombinacoes', lista.length > 1 && hora() && !f);
+  mostrar('btnAnFalta', f);
+  texto('btnAnFalta', f ? (f[1] === abrirQuando && chips.length ? 'Outro dia ou horário' : f[0]) : '');
+  mostrar('btnAnEncaixar', podeEncaixar);
+  texto('btnAnEncaixar', podeEncaixar ? `Encaixar às ${hora()} mesmo assim` : '');
+  const cta = el('btnConfirmarNovoAgendamento');
+  // Na série, quem confere data por data é a prévia do servidor: a tela não barra pela primeira.
+  mostrar('btnConfirmarNovoAgendamento', !f && (!ruim || rep));
+  cta.disabled = gravando || (porCombinacao() && !(s && s.opcao));
+  texto('btnConfirmarNovoAgendamento', gravando ? 'Agendando…' : rep ? 'Conferir as datas e agendar' : hora() ? `Agendar ${data() === todayStr() ? 'hoje' : data() === addDays(todayStr(), 1) ? 'amanhã' : formatDDMM(data())} às ${hora()}` : 'Agendar');
+}
+
+async function gravar(encaixar = false) {
+  if (gravando || falta()) return;
+  const s = situacao();
+  gravando = true;
+  desenhar();
+  try {
+    if (itens().length > 1) {
+      if (!s || !s.opcao) return;
+      await gravarCombinacao({ data: data(), clienteId: cliente() }, s.opcao);
+      el('modalNovoAgendamento').classList.add('hidden');
+    } else {
+      if (!quem() && s && s.opcao) state.fuzzyAgProfissional.setValue(s.opcao.etapas[0].profissionalId);
+      await confirmarNovoAgendamento({ encaixar: encaixar ? s && s.tipo : null });
+    }
+  } catch (err) {
+    showBanner(err.message, 'error');
+    combo = null; escolhida = null; // algo mudou: confere de novo
+  } finally {
+    gravando = false;
+    desenhar();
+  }
+}
+
+async function mostrarPreviaDaSerie() {
+  const rep = repeticaoEscolhida();
+  texto('anRepetirPrevia', '');
+  if (!rep || !cliente() || !servico() || !quem() || !hora()) { if (rep) texto('anRepetirPrevia', 'Com cliente, colaborador e horário escolhidos, aparecem aqui as datas livres.'); return; }
+  try {
+    const t = await previaDaSerie({ clienteId: cliente(), servicoId: servico(), profissionalId: quem(), data: data(), horario: hora() }, rep);
+    if (JSON.stringify(rep) === JSON.stringify(repeticaoEscolhida())) texto('anRepetirPrevia', t);
+  } catch (err) { texto('anRepetirPrevia', err.message); }
+}
+
+export function initAgendaNovo() {
+  buscaMais = new FuzzyField('agServicoMais', [], { labelFn: s => s.nome, valueFn: s => s.id, fixa: true, onSelect: porServico });
+  buscaQuem = new FuzzyField('agItemProfissional', [], { labelFn: p => p.nome, valueFn: p => p.id, fixa: true, onSelect: trocarQuemFaz });
+
+  el('anQuando').addEventListener('click', abrirQuando);
+  el('anQuem').addEventListener('click', () => abrirBusca('dlgAgProfissional', state.fuzzyAgProfissional));
+  el('anCliente').addEventListener('click', abrirCliente);
+  el('anItens').addEventListener('click', ev => { const b = ev.target.closest('[data-item]'); if (b) abrirItem(Number(b.dataset.item)); });
+  el('anSugestoes').addEventListener('click', ev => {
+    const b = ev.target.closest('button');
+    if (b) b.dataset.servico ? porServico(b.dataset.servico) : abrirServico();
+  });
+  el('anLivres').addEventListener('click', ev => { const b = ev.target.closest('[data-hora]'); if (b) mudarQuando(b.dataset.dia, b.dataset.hora, b.dataset.prof); });
+  el('anDias').addEventListener('click', ev => {
+    const b = ev.target.closest('[data-dia]');
+    if (!b) return;
+    el('agData').value = b.dataset.dia;
+    refreshAgendaSlots();
+    updateNovoAgendamentoPreview();
+    desenharDias();
+  });
+  el('agSlots').addEventListener('click', ev => { if (ev.target.closest('[data-horario]')) fechar(); });
+  el('agRepetirBox').addEventListener('click', () => { mostrarPreviaDaSerie(); abrir('dlgAgRepetir'); });
+  for (const id of ['agRepetir', 'agOcorrencias']) el(id).addEventListener('change', mostrarPreviaDaSerie);
+  el('btnAnSemCliente').addEventListener('click', () => {
+    fechar();
+    state.fuzzyAgCliente.clear();
+    semCliente = true; ficha = null;
+    avisarReguaCliente(null);
+    desenhar();
+  });
+  el('btnAnQualquer').addEventListener('click', () => {
+    fechar();
+    state.fuzzyAgProfissional.clear();
+    state.fuzzyAgServico.setItems(ativos());
+    state.agSlotsInfo = null; escolhida = null;
+    desenhar();
+  });
+  el('btnAnDuracaoServico').addEventListener('click', () => { state.agDuracaoEscolhida = null; fechar(); updateNovoAgendamentoPreview(); });
+  el('btnAnTirar').addEventListener('click', tirarItem);
+  el('btnAnFalta').addEventListener('click', () => { const f = falta(); if (f) f[1](); });
+  el('btnAnEncaixar').addEventListener('click', () => gravar(true));
+  el('btnConfirmarNovoAgendamento').addEventListener('click', () => gravar());
+  el('btnAnCombinacoes').addEventListener('click', () => abrirOpcoes({ data: data(), itens: itens() }, opcao => {
+    el('agHorario').value = opcao.inicio;
+    escolhida = { chave: chaveCombo(), opcao };
+    updateNovoAgendamentoPreview();
+  }));
+  document.addEventListener('click', ev => { if (ev.target.closest('[data-an-fechar]')) fechar(); });
+  // O nome já digitado aparece no botão de cadastrar.
+  const rotuloCadastrar = () => { const n = el('agCliente').value.trim(); texto('btnAgNovoCliente', n ? `Cadastrar “${n}”` : 'Cadastrar cliente novo'); };
+  el('agCliente').addEventListener('input', rotuloCadastrar);
+  el('dlgAgCliente').addEventListener('close', () => { resetClienteRapido(); texto('btnAgNovoCliente', 'Cadastrar cliente novo'); });
+  for (const id of ['dlgAgQuando', 'dlgAgRepetir', 'dlgAgItem']) el(id).addEventListener('close', desenhar);
+
+  stateBus.addEventListener('agenda:novo-aberto', () => {
+    semCliente = false; ficha = null; combo = null; livres = null; escolhida = null; gravando = false;
+    if (proprio()) state.fuzzyAgProfissional.setValue(proprio());
+    desenhar();
+    // A lista de espera e Comandas põem o cliente logo depois de abrir.
+    setTimeout(() => { if (!aberto()) return; desenhar(); if (cliente()) lerFicha(); else abrirCliente(); }, 0);
+  });
+  stateBus.addEventListener('agenda:novo-mudou', desenhar);
+  stateBus.addEventListener('agenda:novo-escolha', () => { if (cliente()) semCliente = false; escolhida = null; fechar(); lerFicha(); desenhar(); });
+}

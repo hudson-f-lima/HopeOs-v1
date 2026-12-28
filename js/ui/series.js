@@ -27,6 +27,13 @@ export function resetRepeticao() {
 
 const lista = ocorrencias => ocorrencias.map(o => `${formatDDMM(o.data)} (${SITUACAO[o.situacao] || o.situacao})`).join(', ');
 
+// O mesmo resumo da confirmação, ainda sem gravar: aparece na janela "Repetir".
+export async function previaDaSerie({ clienteId, servicoId, profissionalId, data, horario }, repeticao) {
+  const p = await api('/agenda/series/previa', { method: 'POST', body: { clienteId, servicoId, profissionalId, dataInicio: data, horario, frequencia: repeticao.frequencia, ocorrencias: repeticao.ocorrencias } });
+  const fora = p.ocorrencias.filter(o => o.situacao !== 'livre');
+  return `${p.livres} de ${p.total} datas livres às ${horario}.` + (fora.length ? ` Ficam de fora: ${lista(fora)}.` : '');
+}
+
 // Prévia → confirmação → gravação. Devolve true quando a série foi criada.
 export async function criarSerieComPrevia({ clienteId, servicoId, profissionalId, data, horario }, repeticao) {
   if (!clienteId) { showBanner('Série recorrente precisa de um cliente.', 'error'); return false; }

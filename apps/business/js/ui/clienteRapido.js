@@ -2,7 +2,7 @@
 // clientes:criar (todos os papéis) cadastra nome e WhatsApp sem sair do agendamento.
 // O profissional não vê o contato de clientes já cadastrados: só o nome volta do servidor.
 import { api } from '../api.js';
-import { state, sessionPode, notifyCatalogUpdated } from '../state.js';
+import { state, stateBus, sessionPode, notifyCatalogUpdated } from '../state.js';
 import { clientesComNomeParecido, escolherOpcao } from '../utils.js';
 
 const el = id => document.getElementById(id);
@@ -54,6 +54,7 @@ async function salvar() {
     if (!escolha) return;
     if (escolha.startsWith('usar:')) {
       state.fuzzyAgCliente.setValue(escolha.slice(5));
+      stateBus.dispatchEvent(new CustomEvent('agenda:novo-escolha'));
       fechar();
       return;
     }
@@ -66,6 +67,7 @@ async function salvar() {
     state.fuzzyAgCliente.setItems(state.catalog.clientes);
     notifyCatalogUpdated(); // Hotfix H: a comanda também passa a achar o cliente novo.
     state.fuzzyAgCliente.setValue(criado.id);
+    stateBus.dispatchEvent(new CustomEvent('agenda:novo-escolha'));
     fechar();
   } catch (err) {
     erro.textContent = err.message;
@@ -82,7 +84,8 @@ export function initClienteRapido() {
     if (!state.fuzzyAgCliente.getValue()) el('agNovoClienteNome').value = el('agCliente').value.trim();
     el('btnAgNovoCliente').classList.add('hidden');
     el('agNovoCliente').classList.remove('hidden');
-    el('agNovoClienteNome').focus();
+    state.fuzzyAgCliente.closeDropdown();
+    el(el('agNovoClienteNome').value ? 'agNovoClienteZap' : 'agNovoClienteNome').focus();
   });
   el('btnAgNovoClienteCancelar').addEventListener('click', fechar);
   el('btnAgNovoClienteSalvar').addEventListener('click', salvar);

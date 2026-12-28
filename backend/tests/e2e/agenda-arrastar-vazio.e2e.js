@@ -10,6 +10,7 @@
 //      ("10:00–10:50 (50 min)"); soltar → Bloquear já marca o trecho → bloqueio 10:00–10:50;
 //   4) o toque curto no vazio continua abrindo a escolha sem trecho.
 const { chromium } = require('playwright');
+const formulario = require('./montar-agendamento');
 const { randomUUID } = require('crypto');
 const API = 'http://127.0.0.1:3399';
 const APP = `http://127.0.0.1:5599/index.html?apiBase=${API}/api`;
@@ -76,13 +77,11 @@ const amanha = new Date(Date.now() + 864e5).toLocaleDateString('en-CA', { timeZo
   confere('a escolha mostra o trecho no título', /09:20–10:00 \(40 min\)/.test(titulo), titulo);
   await p.click('#btnSlotAgendar'); await p.waitForSelector('#modalNovoAgendamento:not(.hidden)');
   confere('o formulário vem com 09:20', (await p.inputValue('#agHorario')) === '09:20');
-  await p.click('#agCliente'); await p.fill('#agCliente', 'Cliente'); await p.waitForTimeout(300);
-  await p.locator('#agCliente ~ div [data-value]').first().click();
-  await p.click('#agServico'); await p.fill('#agServico', 'Corte'); await p.waitForTimeout(300);
-  await p.locator('#agServico ~ div [data-value]').first().click(); await p.waitForTimeout(900);
+  await formulario.escolherCliente(p, 'Cliente');
+  await formulario.escolherServico(p, 'Corte'); await p.waitForTimeout(900);
   const prev = (await p.textContent('#agDuracaoPreview')).replace(/\s+/g, ' ');
   confere('mostra a duração escolhida e o botão da duração do serviço', /Duração: 40 min, escolhida na agenda \(até 10:00\)/.test(prev) && /Usar a do serviço \(\d+ min\)/.test(prev), prev);
-  await p.click('#btnConfirmarNovoAgendamento'); await p.waitForTimeout(1500);
+  await formulario.agendar(p); await p.waitForTimeout(1500);
   const novo = (await db('agendamentos')).find(a => a.profissional_id === ana.id && a.data === amanha && String(a.horario).startsWith('09:20') && a.status === 'agendado');
   confere('gravado 09:20 com 40 min', Boolean(novo && novo.duracao_min === 40), JSON.stringify(novo && [novo.horario, novo.duracao_min]));
 

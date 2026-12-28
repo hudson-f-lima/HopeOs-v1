@@ -11,36 +11,23 @@ const el = id => document.getElementById(id);
 const TIPO = { mesmo_profissional: 'Mesmo profissional', sequencia: 'Em sequência', fracionado: 'Com espera' };
 const STATUS = { agendado: 'Agendado', confirmado: 'Confirmado', cancelado: 'Cancelado', reagendado: 'Remarcado', concluido: 'Concluído', fechado: 'Concluído', no_show: 'Faltou', aguardando: 'Chegou', em_atendimento: 'Em atendimento' };
 let extras = [];   // [{ servicoId, profissionalId }]
-let pedido = null; // { clienteId, data, itens }
+let pedido = null; // { data, itens }
 let opcoes = [];
-let onGravado = null;
+let onEscolhida = null;
 
-const servicosAtivos = () => (state.catalog.servicos || []).filter(s => s.ativo !== false);
-const profsAtivos = () => (state.catalog.profissionais || []).filter(p => p.ativo !== false);
 
 export function extrasEscolhidos() { return extras.filter(e => e.servicoId); }
-export function resetExtras() { extras = []; renderExtras(); }
-
-function renderExtras() {
-  const box = el('agExtras');
-  if (!box) return;
-  box.innerHTML = extras.map((e, i) => `
-    <div class="ag-extra" data-extra="${i}">
-      <select data-extra-servico="${i}" aria-label="Serviço adicional">
-        <option value="">Escolha o serviço…</option>
-        ${servicosAtivos().map(s => `<option value="${escapeHtml(s.id)}"${s.id === e.servicoId ? ' selected' : ''}>${escapeHtml(s.nome)}</option>`).join('')}
-      </select>
-      <select data-extra-prof="${i}" aria-label="Profissional do serviço adicional">
-        <option value="">Qualquer profissional</option>
-        ${profsAtivos().map(p => `<option value="${escapeHtml(p.id)}"${p.id === e.profissionalId ? ' selected' : ''}>${escapeHtml(p.nome)}</option>`).join('')}
-      </select>
-      <button type="button" class="btn btn-secondary" data-extra-remover="${i}" aria-label="Remover serviço">✕</button>
-    </div>`).join('');
-}
+export function resetExtras() { extras = []; }
+export function adicionarExtra(servicoId, profissionalId = null) { extras.push({ servicoId, profissionalId }); }
+export function mudarExtra(i, profissionalId) { extras[i].profissionalId = profissionalId; }
+export function tirarExtra(i) { extras.splice(i, 1); }
+// O primeiro serviço saiu: o seguinte ocupa o lugar dele.
+export function promoverExtra() { return extras.shift() || null; }
 
 const etapaLinha = e => `<li>${escapeHtml(e.inicio)}–${escapeHtml(e.fim)} · ${escapeHtml(e.servicoNome)} com ${escapeHtml(e.profissionalNome)} · ${escapeHtml(centsToBRL(e.precoCentavos))}${e.esperaAntesMin ? ` <span class="at-espera">(espera de ${e.esperaAntesMin} min antes)</span>` : ''}</li>`;
 
 const ordemEscolhida = () => (el('atendimentoOrdem') && el('atendimentoOrdem').value) || 'padrao';
+export const consultarCombinacoes = body => api('/agenda/combinacoes', { method: 'POST', body });
 const consultar = body => api('/agenda/combinacoes', { method: 'POST', body: { ...body, ordem: ordemEscolhida() } });
 
 function renderOpcoes(r) {
@@ -63,45 +50,36 @@ function renderOpcoes(r) {
     : `<p class="body-sm text-tertiary">${escapeHtml(r.motivo || 'Nenhuma combinação nesse dia.')} Tente outra data ou mude os profissionais.</p>`;
 }
 
-// Chamado pelo "Agendar" quando há mais de um serviço.
-export async function abrirOpcoes({ clienteId, data, itens, horario }, aoGravar) {
-  pedido = { clienteId, data, itens };
-  onGravado = aoGravar || null;
+// "Ver outras combinações": quem escolhe volta para o formulário, e só o Agendar grava.
+export async function abrirOpcoes({ data, itens }, aoEscolher) {
+  pedido = { data, itens };
+  onEscolhida = aoEscolher;
   el('atendimentoMsg').textContent = '';
   el('atendimentoOpcoes').innerHTML = '<p class="body-sm text-tertiary">Buscando combinações…</p>';
   el('atendimentoDialog').showModal();
   try {
-    // Com horário escolhido, tenta primeiro as opções que começam nele; sem nenhuma, mostra o dia.
-    let r = horario ? await consultar({ data, itens, horario }) : null;
-    if (!r || !r.opcoes.length) r = await consultar({ data, itens });
-    renderOpcoes(r);
+    renderOpcoes(await consultar({ data, itens }));
   } catch (err) {
     el('atendimentoOpcoes').innerHTML = '';
     el('atendimentoMsg').textContent = err.message;
   }
 }
 
-async function escolher(i) {
+function escolher(i) {
   const o = opcoes[i];
   if (!o) return;
-  // Texto da confirmação do navegador (não é HTML): montado sem interpolação.
-  const texto = [o.inicio + '–' + o.fim, ...o.etapas.map(e => [e.inicio, e.servicoNome, 'com', e.profissionalNome].join(' ')), 'Total ' + centsToBRL(o.precoCentavos), '', 'Agendar?'].join('\n');
-  if (!window.confirm(texto)) return;
-  el('atendimentoMsg').textContent = '';
-  try {
-    const r = await api('/agenda/atendimentos', {
-      method: 'POST',
-      body: { data: pedido.data, clienteId: pedido.clienteId || null, etapas: o.etapas.map(e => ({ servicoId: e.servicoId, profissionalId: e.profissionalId, horario: e.inicio })) }
-    });
-    el('atendimentoDialog').close();
-    showBanner(`Atendimento agendado: ${r.etapas.length} etapas, ${r.inicio}–${r.fim}.`, 'ok');
-    if (onGravado) onGravado();
-    await loadWeekAgenda();
-  } catch (err) {
-    // Algo mudou (conflito ou etapa que não cabe mais): nada foi reservado; recalcula.
-    el('atendimentoMsg').textContent = err.message;
-    try { renderOpcoes(await consultar({ data: pedido.data, itens: pedido.itens })); } catch { /* mantém a mensagem */ }
-  }
+  el('atendimentoDialog').close();
+  if (onEscolhida) onEscolhida(o);
+}
+
+// Tudo ou nada: se uma etapa não couber mais, o servidor recusa e nada fica reservado (o erro sobe para a tela).
+export async function gravarCombinacao({ data, clienteId }, o) {
+  const r = await api('/agenda/atendimentos', {
+    method: 'POST',
+    body: { data, clienteId: clienteId || null, etapas: o.etapas.map(e => ({ servicoId: e.servicoId, profissionalId: e.profissionalId, horario: e.inicio })) }
+  });
+  showBanner(`Atendimento agendado: ${r.etapas.length} etapas, ${r.inicio}–${r.fim}.`, 'ok');
+  await loadWeekAgenda();
 }
 
 // --- Card de uma etapa --------------------------------------------------------
@@ -167,22 +145,6 @@ export function initAtendimento() {
     if (!pedido) return;
     el('atendimentoOpcoes').innerHTML = '<p class="body-sm text-tertiary">Reordenando…</p>';
     try { renderOpcoes(await consultar({ data: pedido.data, itens: pedido.itens })); } catch (err) { el('atendimentoMsg').textContent = err.message; }
-  });
-  el('btnAgAddServico')?.addEventListener('click', () => {
-    if (extras.length >= 5) return showBanner('No máximo 6 serviços por atendimento.', 'error');
-    extras.push({ servicoId: '', profissionalId: '' });
-    renderExtras();
-  });
-  el('agExtras')?.addEventListener('change', ev => {
-    const s = ev.target.dataset.extraServico; const p = ev.target.dataset.extraProf;
-    if (s !== undefined) extras[Number(s)].servicoId = ev.target.value;
-    if (p !== undefined) extras[Number(p)].profissionalId = ev.target.value;
-  });
-  el('agExtras')?.addEventListener('click', ev => {
-    const b = ev.target.closest('[data-extra-remover]');
-    if (!b) return;
-    extras.splice(Number(b.dataset.extraRemover), 1);
-    renderExtras();
   });
   el('atendimentoOpcoes')?.addEventListener('click', ev => { const b = ev.target.closest('[data-opcao]'); if (b) escolher(Number(b.dataset.opcao)); });
   el('btnAtendimentoFechar')?.addEventListener('click', () => el('atendimentoDialog').close());
