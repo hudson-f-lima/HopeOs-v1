@@ -833,3 +833,62 @@ test('repositório no PG17: leitura e gravação por id ficam na empresa do repo
   await a.repo.deleteScoped('clientes', avulso);
   assert.equal(await a.repo.getByIdScoped('clientes', avulso), null);
 });
+
+test('P0 #324 PG17: identificar on checkout, rollback e corrida por um mesmo horário', async () => {
+  restaurarPrototipoReal();
+  const f = cenarioDaCarteira();
+  const q = (sql, vals) => pool.query(sql, vals);
+  await q('insert into public.empresas(id,nome) values($1,$2)', [f.empresa, 'Identificação PG']);
+  for (const u of [f.u1, f.u2]) await q('insert into public.unidades(id,empresa_id,nome) values($1,$2,$3)', [u, f.empresa, u]);
+  await q('insert into public.app_users(id,email,nome) values($1,$2,$3)', [f.ator, `identificacao-${f.ator}@example.invalid`, 'Ator']);
+  await q("insert into public.empresa_memberships(id,empresa_id,user_id,role) values($1,$2,$3,'admin')", [f.membership, f.empresa, f.ator]);
+  await q('insert into public.servicos(id,empresa_id,nome,valor_centavos) values($1,$2,$3,1000)', [f.servico, f.empresa, 'Corte']);
+  await q('insert into public.profissionais(id,empresa_id,nome) values($1,$2,$3)', [f.prof, f.empresa, 'Prof']);
+  await q("insert into public.formas_pagamento(empresa_id,code,label) values($1,'pix','Pix')", [f.empresa]);
+  for (const c of f.clientes.slice(0, 2)) await q('insert into public.clientes(id,empresa_id,nome,credit_limit_cents) values($1,$2,$3,2500)', [c, f.empresa, 'Cliente']);
+  const ag = { id: randomUUID(), status: 'confirmado', profissional_id: f.prof, unidade_id: f.u1, servico_id: f.servico, data: '2026-07-15', horario: '09:00:00' };
+  await q("insert into public.agendamentos(id,empresa_id,unidade_id,profissional_id,servico_id,data,horario,status) values($1,$2,$3,$4,$5,$6,$7,$8)",
+    [ag.id, f.empresa, ag.unidade_id, ag.profissional_id, ag.servico_id, ag.data, ag.horario, ag.status]);
+  const consultar = async () => (await q('select cliente_id,status from public.agendamentos where id=$1', [ag.id])).rows[0];
+  const store = new PostgresFlowStore(pool);
+  const repo = new SupabaseRepository(f.empresa);
+  // Falha na transação deve reverter a identificação e seu evento.
+  await assert.rejects(store.transaction(async tx => {
+    await repo.identificarClienteNoCheckout({ clienteId: f.clientes[0], ag }, { actorId: f.ator }, tx.client);
+    throw new Error('rollback 324');
+  }), /rollback 324/);
+  assert.deepEqual(await consultar(), { cliente_id: null, status: ag.status });
+  assert.equal((await q('select id from public.agendamento_eventos where agendamento_id=$1', [ag.id])).rows.length, 0);
+
+  const real = getSupabase();
+  const originais = { from: real.from, rpc: real.rpc };
+  Object.assign(real, criarStubSupabaseSobrePg(pool));
+  try {
+    await comApi(store, f, async post => {
+      for (const c of f.clientes.slice(0,2)) {
+        const r = await post(`/contas/cliente/${c}/creditos`, { valorCentavos: 1000, formaCode: 'pix', motivo: 'Crédito teste', idempotencyKey: randomUUID() });
+        assert.equal(r.status, 201, r.raw);
+      }
+      const pedidos = f.clientes.slice(0,2).map(clienteId => ({ clienteId, agendamentoId: ag.id, idempotencyKey: randomUUID(),
+        itens: [{ tipo: 'servico', servicoId: f.servico, profissionalId: f.prof }], payments: [], carteira: { resgateCentavos: 1000 } }));
+      const previa = await post('/checkout/preview', pedidos[0]);
+      assert.equal(previa.status, 200, previa.raw);
+      assert.equal((await consultar()).cliente_id, null);
+      const respostas = await Promise.all(pedidos.map(p => post('/checkout/close', p)));
+      assert.equal(respostas.filter(r => r.status === 201).length, 1, respostas.map(r => r.raw).join('\n'));
+      const i = respostas.findIndex(r => r.status === 201);
+      assert.equal(respostas[i].data.vinculoAgenda.aplicado, true);
+      assert.deepEqual(await consultar(), { cliente_id: pedidos[i].clienteId, status: 'concluido' });
+      const repetiu = await post('/checkout/close', pedidos[i]);
+      assert.equal(repetiu.status, 201, repetiu.raw);
+      assert.equal(repetiu.data.saved.comandoId, respostas[i].data.saved.comandoId);
+      const vinculadas = await q('select comando_id from public.checkout_agendamentos_046 where empresa_id=$1 and agendamento_id=$2', [f.empresa, ag.id]);
+      assert.deepEqual(vinculadas.rows.map(x => x.comando_id), [respostas[i].data.saved.comandoId]);
+      assert.equal((await q('select id from public.comandos where empresa_id=$1', [f.empresa])).rows.length, 1);
+      assert.equal((await q("select id from public.agendamento_eventos where agendamento_id=$1 and tipo='cliente_identificado'", [ag.id])).rows.length, 1);
+      const saldos = await q('select id, wallet_balance_cents from public.clientes where empresa_id=$1', [f.empresa]);
+      assert.equal(Number(saldos.rows.find(c => c.id === pedidos[i].clienteId).wallet_balance_cents), 0);
+      assert.equal(Number(saldos.rows.find(c => c.id === pedidos[1-i].clienteId).wallet_balance_cents), 1000);
+    });
+  } finally { Object.assign(real, originais); }
+});
