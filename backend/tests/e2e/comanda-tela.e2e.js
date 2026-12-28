@@ -81,15 +81,20 @@ const recusa = (status, message, details = {}) => ({ status, contentType: 'appli
     await p.waitForFunction(() => /60,00/.test(document.getElementById('coTotalVivo').textContent)); // cancelar não deixa fiado
     assert.equal(await texto('#coTotalDif'), 'Valor recebido');
     await informarRecebido(p, 5000);
-    assert.match(await texto('#coTotalDif'), /Faltam R\$\s10,00: vira fiado/);
-    await esperarConferido(p);
-    assert.equal(conferencias.at(-1).carteira.fiadoCentavos, 1000);
+    // O cliente tem R$ 45,00 de crédito: antes do fiado, a tela pede o crédito, e um toque resolve (D-153).
+    assert.match(await texto('#coTotalDif'), /Faltam R\$\s10,00$/);
+    assert.match(await texto('#coTotalMeta'), /Recebe agora · total R\$\s60,00/);
+    assert.match(await texto('#btnFalta'), /Usar R\$\s10,00 do crédito/);
+    await p.click('#btnFalta');
+    await esperarConferido(p); // o dinheiro que entrou é o mesmo: não pergunta de novo
+    assert.deepEqual([conferencias.at(-1).payments[0].valorCentavos, conferencias.at(-1).carteira.resgateCentavos, conferencias.at(-1).carteira.fiadoCentavos], [5000, 1000, 0]);
+    await p.click('#btnLinhaContaUsar'); // desfaz: o crédito volta inteiro
     await adicionarItem(p, 'Pomada');
     await p.waitForFunction(() => /90,00/.test(document.getElementById('coTotalVivo').textContent));
     assert.equal(await texto('#coTelaAviso'), 'A comanda mudou. Diga quanto entrou.');
     await p.click('#btnFalta'); await p.click('#btnUsarRecebido'); // entrou o total: um toque confirma
     await esperarConferido(p);
-    assert.equal(conferencias.at(-1).carteira ?? null, null, 'o fiado antigo não segue para o total novo');
+    assert.equal(conferencias.at(-1).carteira ?? null, null, 'nem o crédito nem o fiado de antes seguem para o total novo');
     assert.equal(conferencias.at(-1).payments[0].valorCentavos, 9000);
 
     // ---- Trocar o cliente mantém os itens; saldo usado e valor recebido eram da outra conta ----

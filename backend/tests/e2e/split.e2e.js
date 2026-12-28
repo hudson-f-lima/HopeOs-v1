@@ -2,7 +2,7 @@
 // O caminho natural — ligar "Dividir pagamento" antes de simular — precisa funcionar.
 const { autorizacaoAdmin } = require('./sessao-fixture');
 const { chromium } = require('playwright');
-const { adicionarItem, escolherForma, esperarConferido, fecharComanda } = require('./montar-comanda');
+const { outraComanda, adicionarItem, escolherForma, esperarConferido, fecharComanda } = require('./montar-comanda');
 const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
 const API = process.env.E2E_API || 'http://127.0.0.1:3399';
 const BASE = `${WEB}/index.html?apiBase=${API}/api`;
@@ -66,7 +66,7 @@ const pronto = p => p.click('#splitRowsContainer [data-co-fechar]');
   const pag = (await db('comando_pagamentos')).map(x => [x.forma_code, x.valor_centavos, x.taxa_total_centavos]);
   confere('três pagamentos gravados: Pix 30,50, Débito 20,00, Dinheiro 49,50', JSON.stringify(pag) === JSON.stringify([['pix', 3050, 0], ['debito', 2000, 30], ['dinheiro', 4950, 0]]), JSON.stringify(pag));
   confere('uma comanda de 100,00', (await db('comandos')).length === 1 && (await db('comandos'))[0].total_recebido_centavos === 10000);
-  await p.click('#btnOutraComanda');
+  await outraComanda(p);
   confere('depois de fechar: divisão desligada e forma única de volta', await p.getAttribute('#splitToggle', 'aria-checked') === 'false' && await p.$eval('#splitRowsContainer', e => e.classList.contains('hidden')));
 
   // 5) Forma única já escolhida vira a primeira linha; mudar um item atualiza o restante.

@@ -87,6 +87,7 @@ const TIPO_LANCAMENTO = { topup: 'Crédito', debit: 'Uso do saldo', off_peak_cas
   manual_credit_deposit: 'Crédito avulso', debt_settled_manual: 'Quitação de fiado',
   estorno_resgate: 'Crédito devolvido', estorno_fiado: 'Fiado cancelado', estorno_fiado_pago: 'Fiado pago virou crédito',
   estorno_cashback: 'Cashback cancelado', estorno_cashback_gasto: 'Cashback usado, descontado' };
+const NA_COMANDA = { debit: 'Usado na comanda', checkout_fiado: 'Ficou fiado na comanda' }; // lançados sem motivo escrito
 const BALDE_LANCAMENTO = { cashback_expiring: 'com validade', free_credit_non_expiring: 'sem validade' };
 
 // Conta do cliente em modo leitura (Ficha do Cliente): 3 saldos, lotes a expirar e extrato. Sem ação.
@@ -154,7 +155,8 @@ export function htmlContaClienteLeitura(summary) {
     const tipo = TIPO_LANCAMENTO[e.tx_type] || e.tx_type || 'Lançamento';
     const balde = BALDE_LANCAMENTO[e.bucket_type] || e.bucket_type || '';
     // D-131: o motivo do lançamento manual aparece embaixo (texto livre: sempre escapado).
-    const motivo = e.reason ? '<small class="fconta-motivo">' + escapeHtml(e.reason) + '</small>' : '';
+    const porQue = e.reason || (e.order_id && NA_COMANDA[e.tx_type]);
+    const motivo = porQue ? '<small class="fconta-motivo">' + escapeHtml(porQue) + '</small>' : '';
     return `<li><span><span class="fconta-data">${escapeHtml(formatBrDate(e.created_at))}</span> · ${escapeHtml(tipo)}${balde ? ` <small>(${escapeHtml(balde)})</small>` : ''}`
       + motivo + `</span><b class="${valor < 0 ? 'fconta-neg' : ''}">${escapeHtml(centsToBRL(valor))}</b></li>`;
   }).join('');
@@ -229,6 +231,9 @@ export function textoPreviaQuitacao(debtCentavos, valorCentavos) {
     + ' — entra no caixa do dia.';
 }
 
+// Crédito que ainda dá para usar no lugar do fiado digitado (D-153). O servidor confere de novo.
+let creditoNoLugarDoFiado = 0;
+export const creditoAntesDoFiado = () => creditoNoLugarDoFiado;
 export const podeLancarCarteira = () => sessionPode('comanda:carteira');
 
 // Crédito usado ou valor recebido mudou: o resumo simulado não vale mais (checkout.js escuta).
@@ -265,6 +270,12 @@ export function consultarContaDeNovo() {
   const id = activeClienteId;
   activeClienteId = null;
   return atualizarCarteiraCliente(id);
+}
+
+// O servidor recusou pelo saldo ou pelo limite: o que a tela sabia da conta já não vale. Relê, sem crédito usado.
+const RECUSAS_DA_CONTA = ['CREDITO_DISPONIVEL', 'INSUFFICIENT_WALLET_BALANCE', 'CREDIT_LIMIT_EXCEEDED'];
+export function relerContaRecusada(err) {
+  if (RECUSAS_DA_CONTA.includes(err?.code) && activeClienteId) consultarContaDeNovo();
 }
 
 // Valor recebido: null volta a valer o total da comanda.
@@ -477,6 +488,7 @@ export function atualizarPreviewDelta(orderTotalCentavos = lastOrderTotalCents) 
   const receivedRaw = recebidoEl ? readCents(recebidoEl) : null;
   const resgate = Math.max(0, Number(resgateCents) || 0);
   detailsEl?.classList.toggle('hidden', !podeLancarCarteira());
+  creditoNoLugarDoFiado = 0;
 
   if (!residualEl || !previewEl || !errEl) return;
 
@@ -514,23 +526,26 @@ export function atualizarPreviewDelta(orderTotalCentavos = lastOrderTotalCents) 
     errEl.textContent = '';
     creditLimitViolation = false;
   } else {
-    const fiado = -delta;
+    const sobra = accountSummary ? Math.max(0, valoresCarteira(accountSummary).totalAvail - resgate) : 0;
+    const doCredito = Math.min(-delta, sobra);
+    const fiado = -delta - doCredito;
     const remLimit = accountSummary ? Number(accountSummary.remaining_credit_limit_cents || 0) : 0;
     previewEl.className = 'co5-pill co5-pill-warn';
-    previewEl.textContent = `Faltam ${centsToBRL(fiado)}: vira fiado do cliente`;
+    previewEl.textContent = doCredito ? `Faltam ${centsToBRL(-delta)}: use antes ${centsToBRL(doCredito)} do crédito do cliente` : `Faltam ${centsToBRL(fiado)}: vira fiado do cliente`;
     if (!activeClienteId) {
       creditLimitViolation = true;
       errEl.textContent = 'Selecione um cliente antes de lançar saldo devedor.';
       errEl.classList.remove('hidden');
     } else if (!accountSummary || fiado > remLimit) {
       creditLimitViolation = true;
-      previewEl.textContent = `Faltam ${centsToBRL(fiado)}`;
+      previewEl.textContent = `Faltam ${centsToBRL(-delta)}`;
       errEl.textContent = !accountSummary ? 'Ainda não deu para ver o limite de fiado deste cliente.'
         : !Number(accountSummary.credit_limit_cents) ? 'Este cliente não tem limite de fiado. Informe o valor completo.'
         : remLimit <= 0 ? 'O limite de fiado deste cliente já foi usado. Informe o valor completo.'
         : `Fiado de ${centsToBRL(fiado)} excede o limite disponível (${centsToBRL(remLimit)}).`;
       errEl.classList.remove('hidden');
     } else {
+      creditoNoLugarDoFiado = doCredito;
       creditLimitViolation = false;
       errEl.classList.add('hidden');
       errEl.textContent = '';
@@ -546,6 +561,7 @@ export function carteiraDoFechamento(totalCentavos, trocoFormaCode) {
   if (!activeClienteId) throw new Error('Selecione um cliente para usar carteira ou registrar crédito/fiado.');
   if (resgateCentavos > totalCentavos) throw new Error('O crédito usado passa do valor da comanda.');
   if (creditLimitViolation) throw new Error('Saldo devedor excede o limite de crédito configurado para este cliente.');
+  if (creditoNoLugarDoFiado) throw new Error(`Use antes ${centsToBRL(creditoNoLugarDoFiado)} do crédito do cliente. Só o que faltar pode ficar fiado.`);
   if (trocoAcimaDoTeto(trocoCentavos)) throw new Error(`O troco guardado passa de ${centsToBRL(accountSummary.troco_max_cents)}. Confira o valor recebido.`);
   if (trocoCentavos && !trocoFormaCode) throw new Error('Selecione a forma de pagamento em que o troco entrou.');
   return { resgateCentavos, fiadoCentavos, trocoCentavos, trocoFormaCode: trocoCentavos ? trocoFormaCode : null };
@@ -682,6 +698,55 @@ async function enviarNoDrawer(ctx, { form, tipo, path, body, enviando, sucesso, 
   }
 }
 
+const MOTIVOS_ESTORNO = {
+  erro_lancamento: 'Erro de lançamento', duplicidade: 'Cobrança em duplicidade', desistencia_cliente: 'Desistência do cliente',
+  insatisfacao: 'Insatisfação com o atendimento', outro: 'Outro'
+};
+
+const GRUPOS_EXTRATO = {
+  comissoes: 'Comissões', gorjetas: 'Gorjetas', estornos: 'Estornos', vales: 'Vales', pagamentos: 'Pagamentos', outros: 'Outros'
+};
+
+// Dia sem ano; o ano só aparece quando não é o mesmo da data de referência.
+function diaCurto(iso, base) {
+  const [ano, mes, dia] = String(iso || '').split('-');
+  return dia ? dia + '/' + mes + (base && String(base).slice(0, 4) !== ano ? '/' + ano : '') : '—';
+}
+
+// Analítico: o que foi, quando, de qual comanda e por que saiu. O valor vem pronto do servidor.
+export function linhaExtratoM16(e) {
+  const o = e.origem || {};
+  const servico = o.descricao;
+  const nomes = {
+    comando_item: servico || 'Comissão', comanda_estorno_item: servico ? servico + ' estornado' : 'Comissão estornada',
+    order_tip: 'Gorjeta', comanda_estorno_gorjeta: 'Gorjeta estornada', professional_advance: 'Vale',
+    min_guarantee_topup: 'Complemento da garantia mínima', settlement_batch: 'Pagamento recebido',
+    settlement_batch_reversal: 'Pagamento desfeito', subscription_cycle: 'Comissão de plano',
+    opening_balance: 'Saldo inicial', agendamento_no_show: 'Falta do cliente'
+  };
+  // Sem o dia do servidor (API anterior a esta tela), o dia ainda é o de São Paulo.
+  const detalhe = [diaCurto(e.dia || (e.created_at ? new Date(e.created_at).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }) : ''))];
+  if (o.comanda_data && o.comanda_data !== e.dia) detalhe.push('comanda de ' + diaCurto(o.comanda_data, e.dia) + (o.comanda_hora ? ', ' + o.comanda_hora : ''));
+  else if (o.comanda_hora) detalhe.push('comanda das ' + o.comanda_hora);
+  if (o.motivo_codigo) detalhe.push(MOTIVOS_ESTORNO[o.motivo_codigo] || 'Outro');
+  return `<li data-m16-lancamento="${escapeHtml(String(e.id))}"><span>${escapeHtml(nomes[e.source_type] || 'Outro lançamento')}<small>${escapeHtml(detalhe.join(' · '))}</small></span><b>${escapeHtml(moedaM16(e.net_cents))}</b></li>`;
+}
+
+// Sintético: um total por grupo, fechando no saldo. Tocar no grupo abre o analítico. Zerado ou repetido não aparece.
+export function extratoM16Html(data) {
+  const saldoAgora = data.account?.available_balance_cents ?? null;
+  const saldo = (rotulo, valor, id = '') => `<p class="mg-extrato-saldo"><span>${escapeHtml(rotulo)}</span><b${id ? ` id="${escapeHtml(id)}"` : ''}>${escapeHtml(moedaM16(valor))}</b></p>`;
+  // App e API publicam em horários diferentes: sem resumo, mostra as linhas e avisa. Não soma aqui nem diz que está vazio.
+  const semResumo = () => '<p class="mg-nota">Resumo indisponível agora. Estes são os lançamentos mais recentes.</p>'
+    + `<ul>${(data.entries || []).map(linhaExtratoM16).join('')}</ul>`;
+  const grupos = !Array.isArray(data.resumo) ? semResumo() : data.resumo.map(g => `<details data-grupo="${escapeHtml(g.grupo)}"><summary><span>${escapeHtml(GRUPOS_EXTRATO[g.grupo] || 'Outros')} <small>${escapeHtml(String(g.quantidade))}</small></span><b>${escapeHtml(moedaM16(g.total_cents))}</b></summary><ul>${
+    (data.entries || []).filter(e => e.grupo === g.grupo).map(linhaExtratoM16).join('')}</ul></details>`).join('');
+  return `<div class="mg-extrato">${String(data.saldo_anterior_cents ?? '0') === '0' ? '' : saldo('Antes do período', data.saldo_anterior_cents)}${
+    grupos || '<p class="mg-nota">Nenhum lançamento neste período.</p>'}${
+    data.saldo_final_cents != null && String(data.saldo_final_cents) !== String(saldoAgora) ? saldo('Fim do período', data.saldo_final_cents) : ''}${
+    saldo('Saldo agora', saldoAgora, 'o5ProfDisponivel')}</div>`;
+}
+
 function renderGanhosOnda05(data, ctx) {
   const { mes } = ctx;
   const box = el('ganhosContaOnda05');
@@ -702,40 +767,19 @@ function renderGanhosOnda05(data, ctx) {
     `<li><span>${escapeHtml(formatBrDate(b.period_start))}–${escapeHtml(formatBrDate(b.period_end))} · ${escapeHtml(b.nfse_reference || b.status || 'rascunho')}</span><b>Líq. ${escapeHtml(moedaM16(b.net_payout_cents || 0))}</b></li>`
   ).join('');
 
-  const tipos = {partner_quota:'Comissão (Salão-Parceiro)',tip_exempt:'Gorjeta isenta',advance_offset:'Vale / desconto',bonus:'Bônus',indemnity_no_show:'Indenização no-show'};
-  const extratoHtml = (data.entries || []).map(e => `<li data-m16-lancamento="${escapeHtml(String(e.id))}"><span>${escapeHtml(formatBrDate(e.created_at))} · ${escapeHtml(tipos[e.tax_classification] || 'Ajuste / repasse')}</span><b>${escapeHtml(moedaM16(e.net_cents))}</b></li>`).join('');
   box.classList.remove('hidden');
   box.innerHTML = `
-    <div class="co5-wallet-top">
-      <h3>Conta corrente do colaborador</h3>
-      <span class="co5-pill co5-pill-neutral">${escapeHtml(acc.tax_regime === 'salao_parceiro_cnpj' ? 'Salão-Parceiro · CNPJ' : (acc.tax_regime || 'Regime não informado'))}</span>
-    </div>
-    <div class="co5-kpi-grid">
-      <div class="co5-kpi-card">
-        <span class="co5-kpi-label">Saldo disponível</span>
-        <strong class="co5-kpi-val" id="o5ProfDisponivel">${escapeHtml(moedaM16(acc.available_balance_cents || 0))}</strong>
-      </div>
-      <div class="co5-kpi-card">
-        <span class="co5-kpi-label">Vales em aberto</span>
-        <strong class="co5-kpi-val" id="o5ProfValesAbertos">${escapeHtml(moedaM16(acc.open_vales_balance_cents || 0))}</strong>
-      </div>
-      <div class="co5-kpi-card">
-        <span class="co5-kpi-label">Limite vale (${escapeHtml(String(maxPct))}%)</span>
-        <strong class="co5-kpi-val" id="o5ProfLimiteVale">${escapeHtml(moedaM16(data.remaining_advance_allowance_cents || 0))}</strong>
-      </div>
-      <div class="co5-kpi-card">
-        <span class="co5-kpi-label">Garantia mínima/mês</span>
-        <strong class="co5-kpi-val">${escapeHtml(moedaM16(acc.min_guarantee_monthly_cents || 0))}</strong>
-      </div>
-    </div>
-    <ul class="co5-list" aria-label="Composição tributária no período">
-      <li><span>Comissão pura (Lei Salão-Parceiro)</span><b>${escapeHtml(moedaM16(totals.partner_quota || 0))}</b></li>
-      <li><span>Bônus e complemento garantia</span><b>${escapeHtml(moedaM16(totals.bonus || 0))}</b></li>
-      <li><span>Gorjetas isentas (fora da receita do salão)</span><b>${escapeHtml(moedaM16(totals.tip_exempt || 0))}</b></li>
-      <li><span>Indenização no-show</span><b>${escapeHtml(moedaM16(totals.indemnity_no_show || 0))}</b></li>
-    </ul>
-    <p class="co5-note">Vales / descontos no período: <b>${escapeHtml(moedaM16(totals.advance_offset || 0))}</b></p>
-    <details class="co5-disclosure"><summary>Extrato do período · até 25 lançamentos mais recentes</summary><ul class="co5-list">${extratoHtml || '<li>Nenhum lançamento neste período.</li>'}</ul></details>
+    ${extratoM16Html(data)}
+    <details class="co5-disclosure"><summary>Detalhes da conta</summary>
+      <ul class="co5-list">${[
+        ['Vales em aberto', acc.open_vales_balance_cents], [`Pode adiantar (até ${maxPct}%)`, data.remaining_advance_allowance_cents],
+        ['Garantia mínima por mês', acc.min_guarantee_monthly_cents], ['Comissão no período (Lei Salão-Parceiro)', totals.partner_quota],
+        ['Bônus e complemento da garantia', totals.bonus], ['Gorjetas isentas (fora da receita do salão)', totals.tip_exempt],
+        ['Indenização por falta', totals.indemnity_no_show], ['Vales e descontos no período', totals.advance_offset]
+      ].filter(([, valor]) => String(valor) !== '0').map(([item, valor]) => `<li><span>${escapeHtml(item)}</span><b>${escapeHtml(moedaM16(valor))}</b></li>`).join('')}
+        <li><span>Regime</span><b>${escapeHtml(acc.tax_regime === 'salao_parceiro_cnpj' ? 'Salão-Parceiro · CNPJ' : (acc.tax_regime || 'Não informado'))}</b></li>
+      </ul>
+    </details>
     ${canManage ? `
       <details class="co5-disclosure" id="o5ValeDisclosure">
         <summary>Solicitar vale (limite ${escapeHtml(String(maxPct))}%)</summary>
