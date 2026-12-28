@@ -50,6 +50,7 @@ const CASOS = [
   { nome: 'consultas-brasil-onboarding', env: { DEV_EMPRESA_VAZIA: '1' } },
   { nome: 'consultas-brasil-escala' },
   { nome: 'onda-b' },
+  { nome: 'agenda-novo' },
   { nome: 'slots', env: { E2E_DATE: amanha } },
   { nome: 'lembretes' },
   { nome: 'presenca', env: { DEV_CLOCK_ISO: '2026-12-01T02:59:59Z' } },
