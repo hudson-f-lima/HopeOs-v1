@@ -66,7 +66,7 @@ Classificação: **LIVRE** = só código, sem migration. **DECISÃO** = depende 
 - Gate do servidor com controle negativo para cada mudança de regra (ex.: `novaDuracaoMin` fora de 10–480 dá 422; o fim fica fixo ao redimensionar pelo topo).
 - E2E 390×844 sob a CSP de produção, claro e escuro, sem resposta ≥ 400 nova por papel.
 - Contraste AA medido em cada ícone novo.
-- `CACHE_NAME` trocado em cada PR que muda JS ou CSS.
+- `CACHE_NAME` sem alteração: a publicação gera a versão pelo conteúdo.
 
 ## 7. Comandas: filtro por período (pedido de 26/11) — feito (D-082)
 - **Hoje:** `GET /comandas?data=` aceita um dia só; a tela tem um campo de data único.

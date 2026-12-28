@@ -1,6 +1,6 @@
 ---
 name: agendamento-inteligente
-description: Regras e pontos de extensão do atendimento com vários serviços do HOPE OS (combinações de horários e profissionais, fracionamento, reserva tudo ou nada). Use ao mexer em AtendimentoEngine, /agenda/combinacoes, /agenda/atendimentos, na grade de horários ou ao estender para o link do cliente, combos e recursos.
+description: Regras do atendimento com vários serviços do HOPE OS (combinações, disponibilidade e reserva tudo ou nada). Use ao mexer em AtendimentoEngine, /agenda/combinacoes, /agenda/atendimentos, no cálculo de horários livres, ou ao estender combinações para link, combos e recursos.
 ---
 
 # Agendamento inteligente — HOPE OS

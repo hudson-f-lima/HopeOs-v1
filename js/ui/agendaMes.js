@@ -11,6 +11,7 @@
 import { state, loadWeekAgenda, activeProfissionais, sessionPode, findClienteNome, findServicoNome, findProfissionalNome, capturarContextoAgenda } from '../state.js';
 import { escapeHtml, startOfWeek, showBanner, weekDates, formatDDMM, WEEKDAY_LABELS, todayStr } from '../utils.js';
 import { api } from '../api.js';
+import { buscar, BUSCA_CLIENTE, AVISO_PARECIDOS } from '../components/fuzzy-field.js';
 import { createHopeDateCalendar, DOT_SHORT_LABELS } from './components/dateCalendar.js';
 import { pickDot, DOT_PRIORITY } from '../calendar-grid.js';
 
@@ -151,36 +152,32 @@ export function desenharFiltro() {
 export function recarregarMesSeAberto() { if (cal && el('agMes') && !el('agMes').classList.contains('hidden')) carregarMes(cal.month()); }
 
 // --- Busca na semana carregada --------------------------------------------------------------
-const normal = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
-
 function desenharBusca() {
   const dias = weekDates(state.currentWeekStart);
   const escopo = el('agBuscaEscopo');
   if (escopo) escopo.textContent = 'Busca nos agendamentos da semana ' + formatDDMM(dias[0]) + '–' + formatDDMM(dias[6]) + ' que você pode ver. Para outra semana, mude a data.';
   const out = el('agBuscaResultado');
-  const termo = normal(el('agBuscaTermo').value).trim();
+  const termo = el('agBuscaTermo').value.trim();
   if (!out) return;
   if (termo.length < 2) { out.innerHTML = '<p class="agx-escopo">Digite ao menos 2 letras.</p>'; return; }
-  const digitos = termo.replace(/\D/g, '');
   const clientes = new Map((state.catalog.clientes || []).map(c => [c.id, c]));
-  const achados = [];
-  for (const d of dias) {
-    for (const a of state.weekAgenda[d] || []) {
-      if (a.status === 'cancelado' || a.status === 'reagendado') continue;
-      const c = clientes.get(a.cliente_id) || {};
-      const alvo = normal(findClienteNome(a.cliente_id) + ' ' + findServicoNome(a.servico_id));
-      const tel = String(c.whatsapp || c.telefone || '').replace(/\D/g, '');
-      if (alvo.includes(termo) || (digitos.length >= 4 && tel.includes(digitos))) achados.push(a);
-    }
-  }
-  achados.sort((x, y) => (x.data + x.horario).localeCompare(y.data + y.horario));
-  if (!achados.length) { out.innerHTML = '<p class="agx-escopo">Nada encontrado nesta semana.</p>'; return; }
-  out.innerHTML = '<ul class="agx-lista">' + achados.slice(0, 20).map(a => {
+  const ativos = dias.flatMap(d => state.weekAgenda[d] || []).filter(a => a.status !== 'cancelado' && a.status !== 'reagendado');
+  const { certos, parecidos } = buscar(termo, ativos, {
+    texto: a => [findClienteNome(a.cliente_id), clientes.get(a.cliente_id)?.apelido, findServicoNome(a.servico_id)].filter(Boolean).join(' '),
+    fone: a => BUSCA_CLIENTE.fone(clientes.get(a.cliente_id) || {}),
+    max: ativos.length
+  });
+  if (!certos.length && !parecidos.length) { out.innerHTML = '<p class="agx-escopo">Nada encontrado nesta semana.</p>'; return; }
+  // Dentro de cada grupo, a ordem é a do relógio.
+  const lista = achados => '<ul class="agx-lista">' + achados.sort((x, y) => (x.data + x.horario).localeCompare(y.data + y.horario)).slice(0, 20).map(a => {
     const dt = new Date(a.data + 'T12:00:00');
     return '<li><button type="button" class="agx-achado" data-agb-id="' + escapeHtml(a.id) + '" data-agb-dia="' + escapeHtml(a.data) + '">'
       + '<b>' + WEEKDAY_LABELS[dt.getDay()] + ' ' + formatDDMM(a.data) + ' · ' + escapeHtml(String(a.horario).slice(0, 5)) + '</b> '
       + escapeHtml(findClienteNome(a.cliente_id)) + '<span>' + escapeHtml(findServicoNome(a.servico_id)) + ' · ' + escapeHtml(findProfissionalNome(a.profissional_id)) + '</span></button></li>';
-  }).join('') + '</ul>' + (achados.length > 20 ? '<p class="agx-escopo">Mostrando 20 de ' + achados.length + '. Refine a busca.</p>' : '');
+  }).join('') + '</ul>';
+  out.innerHTML = (certos.length ? lista(certos) : '')
+    + (certos.length > 20 ? '<p class="agx-escopo">Mostrando 20 de ' + certos.length + '. Refine a busca.</p>' : '')
+    + (parecidos.length ? '<p class="agx-escopo" data-parecidos>' + AVISO_PARECIDOS + '</p>' + lista(parecidos) : '');
 }
 
 export function initAgendaMes({ aoFiltrar, aoAbrirAgendamento }) {

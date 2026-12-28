@@ -22,6 +22,7 @@ const db = installMemoryBackend({
   profissionais: [{ id: PROF, empresa_id: E, nome: 'Profissional', ativo: true, comissao_padrao_pct: 50 }],
   agendamentos: [{ id: G, empresa_id: E, profissional_id: PROF, servico_id: S, data: '2026-11-17', horario: '10:00:00', status: 'confirmado' }],
   agendamento_eventos: [],
+  clientes: [],
   formas_pagamento: [{ empresa_id: E, code: 'pix', label: 'Pix', taxa_pct: 0, taxa_fixa_centavos: 0, dias_recebimento: 0, ativo: true }]
 });
 before(async () => {
@@ -469,3 +470,87 @@ test('comanda agrupada do dia: fecha e conclui todos os agendamentos do mesmo cl
   assert.equal(db.comandos.length, antes + 1);
 });
 
+
+test('fechamento exige chave, forma ativa e cliente da empresa; recusa não grava nada', async () => {
+  const cliente = randomUUID(), deOutraEmpresa = randomUUID();
+  db.clientes.push({ id: cliente, empresa_id: E, nome: 'Cliente A' }, { id: deOutraEmpresa, empresa_id: B, nome: 'Cliente B' });
+  const velha = { empresa_id: E, code: 'velha', label: 'Velha', taxa_pct: 0, taxa_fixa_centavos: 0, dias_recebimento: 0, ativo: true };
+  db.formas_pagamento.push(velha);
+  const venda = extra => ({ idempotencyKey: randomUUID(), clienteId: cliente, itens: [{ tipo: 'servico', servicoId: S, profissionalId: PROF }],
+    payments: [{ formaCode: 'pix', valorCentavos: 1000 }], ...extra });
+  const comVelha = venda({ payments: [{ formaCode: 'velha', valorCentavos: 1000 }] });
+  const fechada = await post(comVelha);
+  assert.equal(fechada.status, 201, JSON.stringify(fechada.body));
+
+  velha.ativo = false;
+  const quantos = () => ['comandos', 'comando_itens', 'comando_pagamentos', 'caixa_movimentos'].map(t => db[t].length);
+  const antes = quantos();
+  const recusa = async (extra, action) => { const r = await post(venda(extra), 'h.a.s', action); return [r.status, r.body.error?.code]; };
+  for (const chave of [undefined, null, '', '   ', 7, 'x'.repeat(201)]) {
+    assert.deepEqual(await recusa({ idempotencyKey: chave }), [422, 'IDEMPOTENCY_KEY_REQUIRED'], String(chave));
+  }
+  for (const action of ['preview', 'close']) {
+    assert.deepEqual(await recusa({ payments: [{ formaCode: 'velha', valorCentavos: 1000 }] }, action), [422, 'PAYMENT_METHOD_INACTIVE'], action);
+    assert.deepEqual(await recusa({ clienteId: randomUUID() }, action), [404, 'CLIENT_NOT_FOUND'], action);
+    assert.deepEqual(await recusa({ clienteId: deOutraEmpresa }, action), [404, 'CLIENT_NOT_FOUND'], action);
+    assert.deepEqual(await recusa({ clienteId: '', cliente_id: deOutraEmpresa }, action), [404, 'CLIENT_NOT_FOUND'], action);
+    assert.deepEqual(await recusa({ clienteId: 'nao-e-uuid' }, action), [422, 'INVALID_UUID'], action);
+  }
+  assert.deepEqual(quantos(), antes);
+
+  assert.equal((await post(venda({ idempotencyKey: undefined }), 'h.a.s', 'preview')).status, 200, 'a prévia não grava: dispensa a chave');
+  db.clientes.splice(db.clientes.findIndex(c => c.id === cliente), 1);
+  const repetida = await post(comVelha);
+  assert.deepEqual([repetida.status, repetida.body.data?.saved.comandoId], [201, fechada.body.data.saved.comandoId], 'forma desativada e cliente removido não derrubam a retomada');
+  assert.equal((await post(venda({ clienteId: undefined }))).status, 201, 'venda sem cliente continua valendo');
+});
+
+test('D-152: comanda não fecha horário de dia futuro; hoje mais tarde e dia passado fecham; repetição responde igual', async t => {
+  const relogio = require('../src/config/clock');
+  t.after(() => relogio.definirRelogio(null));
+  // 1/12 às 22h30 no salão, quando em UTC já é dia 2: o dia que vale é o do salão.
+  relogio.definirRelogio(() => new Date('2026-12-02T01:30:00Z'));
+  const cli = randomUUID();
+  db.clientes.push({ id: cli, empresa_id: E, nome: 'Cliente D-152', ativo: true });
+  const horario = (data, hora = '10:00:00') => {
+    const ag = { id: randomUUID(), empresa_id: E, cliente_id: cli, profissional_id: PROF, servico_id: S, data, horario: hora, status: 'confirmado' };
+    db.agendamentos.push(ag);
+    return ag;
+  };
+  const pedir = (ags, action) => post({
+    idempotencyKey: randomUUID(), clienteId: cli, agendamentoId: ags[0].id, ...(ags.length > 1 ? { agendamentoIds: ags.map(a => a.id) } : {}),
+    itens: ags.map(() => ({ tipo: 'servico', servicoId: S, profissionalId: PROF })), payments: [{ formaCode: 'pix', valorCentavos: 1000 * ags.length }]
+  }, 'h.a.s', action);
+  const gravado = () => ['comandos', 'comando_itens', 'comando_pagamentos', 'caixa_movimentos', 'agendamento_eventos'].map(tab => db[tab].length);
+
+  const amanha = horario('2026-12-02'), amanhaDepois = horario('2026-12-02', '11:00:00');
+  const antes = gravado();
+  for (const action of ['preview', 'close']) {
+    for (const ags of [[amanha], [amanha, amanhaDepois]]) {
+      const r = await pedir(ags, action);
+      assert.deepEqual([r.status, r.body.error?.code], [409, 'AGENDAMENTO_FUTURO'], `${action} com ${ags.length}`);
+      assert.match(r.body.error.message, /02\/12/);
+      if (action === 'close') assert.equal(r.body.error.details.checkoutNotCommitted, true, 'recusa certa libera nova tentativa');
+    }
+  }
+  assert.deepEqual(gravado(), antes, 'nada foi gravado');
+  assert.deepEqual([amanha.status, amanhaDepois.status], ['confirmado', 'confirmado']);
+
+  const maisTarde = horario('2026-12-01', '23:30:00'), ontem = horario('2026-11-30');
+  for (const ag of [maisTarde, ontem]) {
+    const r = await pedir([ag]);
+    assert.equal(r.status, 201, JSON.stringify(r.body));
+    assert.equal(ag.status, 'concluido');
+  }
+
+  // Comanda gravada antes da regra: a repetição devolve o mesmo comprovante, sem gravar de novo.
+  const antiga = { idempotencyKey: randomUUID(), clienteId: cli, agendamentoId: amanha.id, itens: [{ tipo: 'servico', servicoId: S, profissionalId: PROF }], payments: [{ formaCode: 'pix', valorCentavos: 1000 }] };
+  relogio.definirRelogio(() => new Date('2026-12-02T12:00:00Z'));
+  const fechada = await post(antiga);
+  assert.equal(fechada.status, 201, JSON.stringify(fechada.body));
+  relogio.definirRelogio(() => new Date('2026-12-02T01:30:00Z'));
+  const depois = gravado();
+  const repetida = await post(antiga);
+  assert.deepEqual([repetida.status, repetida.body.data?.saved.comandoId, repetida.body.data?.saved.idempotent], [201, fechada.body.data.saved.comandoId, true]);
+  assert.deepEqual(gravado(), depois);
+});

@@ -220,7 +220,8 @@ class SupabaseRepository {
       .eq('empresa_id', this.empresaId)
       .select('*')
       .single();
-    if (error) throw error;
+    // O gatilho da agenda (042) recusa horário ocupado também no update: é 409, não erro interno.
+    if (error) throw table === 'agendamentos' ? erroDaAgenda(error) : error;
     return data;
   }
 
@@ -614,6 +615,7 @@ class SupabaseRepository {
         agendamentoId: payload.agendamentoId || null,
         ...(agendamentoIds ? { agendamentoIds } : {}),
         ...(unidadeOrigemId ? { unidadeOrigemId } : {}),
+        ...(payload.carteira ? { carteira: payload.carteira } : {}),
         revisaoFinanceira: payload.revisaoFinanceira ?? null,
         itens: payload.itens,
         payments: payload.payments,
@@ -654,6 +656,7 @@ class SupabaseRepository {
       raw: { clienteId: payload.clienteId || payload.cliente_id || null, agendamentoId: payload.agendamentoId || null,
         ...(agendamentoIds ? { agendamentoIds } : {}),
         ...(unidadeOrigemId ? { unidadeOrigemId } : {}),
+        ...(payload.carteira ? { carteira: payload.carteira } : {}),
         revisaoFinanceira: payload.revisaoFinanceira ?? null, itens: payload.itens, payments: payload.payments,
         descontoCentavos: payload.descontoCentavos ?? payload.desconto_centavos ?? 0, gorjetaCentavos: payload.gorjetaCentavos ?? payload.gorjeta_centavos ?? 0 }
     };

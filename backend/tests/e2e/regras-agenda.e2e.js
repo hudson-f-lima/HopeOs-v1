@@ -124,7 +124,7 @@ async function abrirCard(p, id) {
   const [hh, mm] = sp.split(':').map(Number); const m = hh * 60 + mm - 20;
   if (m >= 8 * 60 + 5 && m < 20 * 60 - 30) { // dentro da grade visível (08:00–20:00)
     const h = String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
-    const at = await (await fetch(`${API}/api/agenda`, { method: 'POST', headers: adm, body: JSON.stringify({ clienteId: cat.clientes[0].id, servicoId: BARBA, profissionalId: BRUNO, data: hoje, horario: h, foraDaDisponibilidade: true, permitirConflito: true, aceitarAvisos: true }) })).json();
+    const at = await (await fetch(`${API}/api/agenda`, { method: 'POST', headers: adm, body: JSON.stringify({ clienteId: cat.clientes[0].id, servicoId: CORTE, profissionalId: BRUNO, data: hoje, horario: h, foraDaDisponibilidade: true, permitirConflito: true, aceitarAvisos: true }) })).json();
     if (at.ok) {
       await r.goto(APP); await r.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 }); await r.waitForTimeout(800);
       await irPara(r, hoje);

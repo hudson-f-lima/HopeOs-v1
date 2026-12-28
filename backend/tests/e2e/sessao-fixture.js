@@ -23,4 +23,13 @@ async function autorizacaoAdmin(api) {
   return 'Bearer ' + sessao.access_token;
 }
 
-module.exports = { autorizacaoAdmin };
+// Proprietário acrescenta permissões individuais à pessoa daquele papel (a mesma rota da tela Equipe).
+async function conceder(api, papel, permissoes) {
+  const headers = { authorization: await autorizacaoAdmin(api), 'content-type': 'application/json' };
+  const { data } = await (await fetch(api + '/api/equipe/permissoes', { headers })).json();
+  const { membershipId } = data.pessoas.find(p => p.role === papel);
+  const resposta = await fetch(`${api}/api/equipe/permissoes/${membershipId}`, { method: 'PUT', headers, body: JSON.stringify({ permissoes }) });
+  if (!resposta.ok) throw new Error('Falha ao conceder permissão na fixture E2E: HTTP ' + resposta.status);
+}
+
+module.exports = { autorizacaoAdmin, conceder };

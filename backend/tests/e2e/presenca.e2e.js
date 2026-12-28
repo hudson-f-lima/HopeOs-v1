@@ -6,10 +6,17 @@ const { chromium } = require('playwright');
 const BASE = 'http://127.0.0.1:5599/index.html?apiBase=http://127.0.0.1:3399/api';
 const API = 'http://127.0.0.1:3399';
 const db = async t => (await fetch(`${API}/__db/${t}`)).json();
+// DEV_CLOCK_ISO (run-all) fixa o mesmo instante na API, no navegador e aqui: a virada do dia em São Paulo
+// no meio do roteiro não muda "hoje". Sem a variável, vale o relógio real.
+const CLOCK_FIXO = process.env.DEV_CLOCK_ISO ? new Date(process.env.DEV_CLOCK_ISO) : null;
+if (CLOCK_FIXO && Number.isNaN(CLOCK_FIXO.getTime())) throw new Error(`DEV_CLOCK_ISO inválido: ${process.env.DEV_CLOCK_ISO}`);
+const agora = () => CLOCK_FIXO || new Date();
 
 (async () => {
   const b = await chromium.launch();
-  const p = await (await b.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+  const ctx = await b.newContext({ viewport: { width: 390, height: 844 } });
+  if (CLOCK_FIXO) await ctx.clock.setFixedTime(CLOCK_FIXO);
+  const p = await ctx.newPage();
   const errs = [];
   p.on('pageerror', e => errs.push(e.message));
   p.on('console', m => { if (m.type() === 'error' && !/40[0-9]|Failed to load/.test(m.text())) errs.push(m.text()); });
@@ -19,7 +26,11 @@ const db = async t => (await fetch(`${API}/__db/${t}`)).json();
   await p.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 }); await p.waitForTimeout(1200);
   await p.click('#btnAgendaToday'); await p.waitForTimeout(800);
 
-  const alvo = (await db('agendamentos')).find(a => a.horario.startsWith('10:00') && a.status === 'agendado' && a.data === new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }));
+  const hoje = agora().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+  const noNavegador = await p.evaluate(() => new Date().toLocaleDateString('en-CA'));
+  if (noNavegador !== hoje) errs.push(`datas divergem: navegador ${noNavegador}, roteiro ${hoje}`);
+  const alvo = (await db('agendamentos')).find(a => a.horario.startsWith('10:00') && a.status === 'agendado' && a.data === hoje);
+  if (!alvo) throw new Error(`seed sem agendamento das 10:00 em ${hoje}`);
   const abrir = async () => { await p.locator(`[data-agenda-id="${alvo.id}"], [data-id="${alvo.id}"]`).first().click(); await p.waitForTimeout(600); };
   await abrir();
   const acoes = async () => (await p.locator('#actionSheetContent [data-sheet-action]').allTextContents()).map(t => t.trim());

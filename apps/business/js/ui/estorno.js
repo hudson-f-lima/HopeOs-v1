@@ -66,12 +66,13 @@ function validarConfirmacao() {
   el('btnConfirmarEstorno').disabled = !el('estConfirmo').checked;
 }
 
-function abrir(id) {
-  atual = lista.find(c => c.id === id);
-  if (!atual) return;
+// Também aberto pelo recibo em Comandas (D-149): mesmo formulário, mesma rota.
+export function abrirEstornoDaComanda(comanda) {
+  if (!comanda || !podeEstornar()) return;
+  atual = comanda;
   chave = (crypto.randomUUID && crypto.randomUUID()) || `est-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   el('estErro').classList.add('hidden'); el('estErro').textContent = '';
-  el('estResumo').textContent = `Comanda de ${String(atual.data).split('-').reverse().join('/')} · recebido ${centsToBRL(atual.totalRecebidoCentavos)} · estorno até ${String(atual.prazoAte).split('-').reverse().join('/')}`;
+  el('estResumo').textContent = `Comanda de ${String(atual.data).split('-').reverse().join('/')} · recebido ${centsToBRL(atual.recebidoCentavos ?? atual.totalRecebidoCentavos)}${atual.creditoUsadoCentavos ? ` · crédito usado ${centsToBRL(atual.creditoUsadoCentavos)}` : ''}${atual.fiadoCentavos ? ` · fiado ${centsToBRL(atual.fiadoCentavos)}` : ''}${atual.trocoGuardadoCentavos ? ` · troco guardado ${centsToBRL(atual.trocoGuardadoCentavos)} (não é desfeito: virou crédito do cliente)` : ''} · estorno até ${String(atual.prazoAte).split('-').reverse().join('/')}`;
   el('estTipoTotal').checked = true; el('estTipoParcial').checked = false;
   el('estItens').innerHTML = atual.itens.filter(i => i.restante > 0).map(i => `
     <div class="row"><label for="estQtd-${escapeHtml(i.id)}">${escapeHtml(i.descricao || (i.tipo === 'produto' ? 'Produto' : 'Serviço'))} (restam ${i.restante})</label>
@@ -97,6 +98,22 @@ function montarPedido() {
   return pedido;
 }
 
+// Dinheiro sai do caixa; crédito e fiado voltam para a conta do cliente (D-146).
+function textoDoEstorno(r, trocoGuardadoCentavos = 0) {
+  const c = r.carteira;
+  const dinheiro = c ? c.dinheiroDevolvidoCentavos : r.reembolsoCentavos;
+  const partes = dinheiro || !c ? [`${centsToBRL(dinheiro)} devolvido ao cliente. Lançado no caixa de hoje.`] : ['Nada sai do caixa.'];
+  const credito = (c?.creditoDevolvidoCentavos || 0) + (c?.fiadoPagoViraCreditoCentavos || 0);
+  if (credito) partes.push(`${centsToBRL(credito)} voltou como crédito do cliente.`);
+  if (c?.fiadoCanceladoCentavos) partes.push(`${centsToBRL(c.fiadoCanceladoCentavos)} de fiado cancelado.`);
+  const descontado = c?.cashbackDescontadoCentavos || 0;
+  if (descontado) partes.push(`${centsToBRL(descontado)} de cashback já usado foi descontado do crédito do cliente.`);
+  const semCredito = (c?.cashbackJaUsadoCentavos || 0) - descontado;
+  if (semCredito > 0) partes.push(`Atenção: ${centsToBRL(semCredito)} de cashback desta comanda já tinha sido usado e não havia crédito nesta unidade para descontar.`);
+  if (trocoGuardadoCentavos) partes.push(`O troco guardado de ${centsToBRL(trocoGuardadoCentavos)} não é desfeito: virou crédito do cliente.`);
+  return partes.join(' ');
+}
+
 async function confirmar() {
   const erro = el('estErro');
   const pedido = montarPedido();
@@ -107,7 +124,7 @@ async function confirmar() {
   try {
     const r = await api(`/comandas/${atual.id}/estorno`, { method: 'POST', body: pedido });
     closeModal('modalEstorno');
-    showToast({ type: 'success', title: 'Estorno registrado', message: `${centsToBRL(r.reembolsoCentavos)} devolvido ao cliente. Lançado no caixa de hoje.` });
+    showToast({ type: 'success', title: 'Estorno registrado', message: textoDoEstorno(r, atual.trocoGuardadoCentavos) });
     stateBus.dispatchEvent(new CustomEvent('estorno:feito', { detail: r }));
     await atualizarComandasEstorno();
   } catch (err) {
@@ -125,7 +142,7 @@ export function initEstorno() {
   });
   el('estornoLista').addEventListener('click', ev => {
     const b = ev.target.closest('[data-estornar]');
-    if (b) abrir(b.dataset.estornar);
+    if (b) abrirEstornoDaComanda(lista.find(c => c.id === b.dataset.estornar));
   });
   el('estTipoTotal').addEventListener('change', atualizarModo);
   el('estTipoParcial').addEventListener('change', atualizarModo);

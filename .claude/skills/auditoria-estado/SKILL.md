@@ -1,6 +1,6 @@
 ---
 name: auditoria-estado
-description: Auditoria de estado do HOPE OS / KortexOS (código, banco de produção, segurança, dependências, CI, lacunas de produto) e benchmark de mercado global e cross-indústria. Use quando o usuário pedir "auditoria", "estado do software", "o que falta", "benchmark", "comparar com concorrentes" ou "completar o software".
+description: Auditoria de estado do HOPE OS e benchmark de mercado. Use para "auditoria", "estado do software", "o que falta no software", "benchmark", "comparar com concorrentes" ou "completar o software". Tarefas e PRs em aberto são da fechar-pendencias.
 ---
 
 # Auditoria de estado + benchmark — HOPE OS / KortexOS

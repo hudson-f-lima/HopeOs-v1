@@ -1,4 +1,5 @@
 const { sumCents } = require('../engines/money');
+const { recebidos, partesDaCarteira } = require('../engines/formasInternas');
 const { itensNegativos, gorjetasNegativas, comandasEstornadasTotal } = require('../engines/EstornoEngine');
 const { parteSalaoEstornadaDosItens } = require('../engines/insights/metricasPeriodo');
 
@@ -17,7 +18,11 @@ function buildFinanceReadModel(snapshot) {
   const produtosItens = itens.filter(i => (i.tipo || 'servico') === 'produto');
   const servicosItens = itens.filter(i => (i.tipo || 'servico') === 'servico');
 
-  const porForma = Object.values(pagamentos.reduce((acc, p) => {
+  // Vendido × recebido (D-146): crédito do cliente e fiado pagam a comanda, mas não são dinheiro que entrou.
+  const daCarteira = partesDaCarteira(pagamentos);
+  const devolvidoNaCarteira = partesDaCarteira(estornoPagamentos).totalCentavos;
+  const vendido = sumCents(comandos, 'total_recebido_centavos') - sumCents(estornos, 'reembolso_centavos');
+  const porForma = Object.values(recebidos(pagamentos).reduce((acc, p) => {
     const key = p.forma_code;
     if (!acc[key]) acc[key] = { formaCode: key, valorCentavos: 0, taxaCentavos: 0, taxaServicoCentavos: 0, taxaGorjetaCentavos: 0, count: 0 };
     acc[key].valorCentavos += p.valor_centavos || 0;
@@ -28,7 +33,7 @@ function buildFinanceReadModel(snapshot) {
     return acc;
   }, {}));
   // Reembolso sai da forma em que foi devolvido; a taxa original não volta (D-013).
-  for (const r of estornoPagamentos) {
+  for (const r of recebidos(estornoPagamentos)) {
     let row = porForma.find(f => f.formaCode === r.forma_code);
     if (!row) { row = { formaCode: r.forma_code, valorCentavos: 0, taxaCentavos: 0, taxaServicoCentavos: 0, taxaGorjetaCentavos: 0, count: 0 }; porForma.push(row); }
     row.valorCentavos -= r.valor_centavos || 0;
@@ -72,7 +77,10 @@ function buildFinanceReadModel(snapshot) {
       produtosVendaCentavos: sumCents(produtosItens, row => row.total_venda_centavos || row.valor_liquido_centavos || 0),
       produtosCustoCentavos: sumCents(produtosItens, 'total_custo_centavos'),
       produtosLucroBrutoCentavos: sumCents(produtosItens, 'lucro_bruto_centavos'),
-      totalRecebidoCentavos: sumCents(comandos, 'total_recebido_centavos') - sumCents(estornos, 'reembolso_centavos'),
+      totalVendidoCentavos: vendido,
+      totalRecebidoCentavos: vendido - daCarteira.totalCentavos + devolvidoNaCarteira,
+      creditoUsadoCentavos: daCarteira.creditoUsadoCentavos,
+      fiadoCentavos: daCarteira.fiadoCentavos,
       taxaTotalCentavos: sumCents(comandos, 'taxa_total_centavos'),
       totalComissaoCentavos: sumCents(comandos, 'total_comissao_centavos') - sumCents(estornos, 'comissao_centavos'),
       gorjetaBrutaCentavos: sumCents(comandos, 'gorjeta_bruta_centavos') - sumCents(estornos, 'gorjeta_bruta_centavos'),
@@ -84,7 +92,8 @@ function buildFinanceReadModel(snapshot) {
       quantidade: estornos.length,
       comandasEstornadasTotal: totalmenteEstornadas.size,
       itensCentavos: sumCents(estornos, 'itens_centavos'),
-      reembolsoCentavos: sumCents(estornos, 'reembolso_centavos'),
+      reembolsoCentavos: sumCents(estornos, 'reembolso_centavos') - devolvidoNaCarteira,
+      devolvidoNaCarteiraCentavos: devolvidoNaCarteira,
       comissaoCentavos: sumCents(estornos, 'comissao_centavos'),
       gorjetaLiquidaCentavos: sumCents(estornos, 'gorjeta_liquida_centavos'),
       receitaEmpresaCentavos: sumCents(estornos, 'receita_empresa_centavos')

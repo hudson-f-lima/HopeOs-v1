@@ -3,7 +3,9 @@
 **Situação em 2026-12-24, base `783c806` (HOPE-CD-002):** proposta e classificador local, com três classes candidatas para homologação (seção 9). Nada ativo: sem workflow, sem merge automático, sem mudança de configuração, AGENTS.md intacto.
 `PASS_CANDIDATE` quer dizer "nada encontrado contra". **Não autoriza merge nem release** (`autoriza_release` e `automacao_permitida` são sempre `false`).
 
-## 1. O que o merge na `main` faz hoje
+## 1. O que o merge na `main` fazia em 24/12
+
+> Desde 27/12 (#280) a PWA só é publicada depois do CI verde, e só `dist/legacy`. O quadro vigente está em [Estado atual](../PROJECT_STATE.md#estado-atual).
 
 | Superfície | Efeito do merge | Como se sabe o que está no ar |
 |---|---|---|

@@ -7,15 +7,20 @@
 //   3) "Não usar o plano" volta ao valor cheio (precisa de forma de pagamento).
 // Teste de 13/12/2026 (cobertura tardia): a cobertura aparece ANTES do Simular; Simular nunca muda
 // preço em silêncio (invalida com aviso); comanda paga de assinante mantém o valor cheio no resumo.
-const AVISO_MUDOU = /Valores do plano atualizados\. Confira a comanda e simule novamente\./;
+const AVISO_MUDOU = /Valores do plano atualizados\. Confira a comanda antes de fechar\./;
 const { chromium } = require('playwright');
+const { outraComanda, escolherCliente, adicionarItem, removerItem, escolherForma, esperarConferido, itemN, buscarEm } = require('./montar-comanda');
 const API = 'http://127.0.0.1:3399';
 const APP = `http://127.0.0.1:5599/index.html?apiBase=${API}/api`;
 const db = async t => (await fetch(`${API}/__db/${t}`)).json();
 
-async function escolher(p, campo, texto) {
-  await p.click(campo); await p.fill(campo, texto); await p.waitForTimeout(250);
-  await p.locator(`${campo} ~ div [data-value]`).first().click();
+// A comanda em andamento sobrevive à recarga: cada caso começa descartando a anterior.
+async function novaComanda(pg) {
+  await pg.click('#navCheckout'); await pg.click('#btnNovaComanda'); await pg.waitForTimeout(500);
+  await pg.click('#btnMaisComanda');
+  if (!await pg.isVisible('#btnDescartarComanda')) return pg.keyboard.press('Escape');
+  pg.once('dialog', d => d.accept());
+  await pg.click('#btnDescartarComanda');
 }
 
 (async () => {
@@ -58,22 +63,22 @@ async function escolher(p, campo, texto) {
   await p.goto(APP); await p.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 }); await p.waitForTimeout(800);
 
   // 2) Comanda: cliente + corte com o Bruno → plano cobre, R$ 0,00, fecha sem forma de pagamento.
-  await p.click('#navCheckout'); await p.click('#btnNovaComanda'); await p.waitForTimeout(500);
+  await novaComanda(p);
   const bruno = cat.profissionais.find(x => x.nome === 'Bruno');
-  await escolher(p, '#coCliente', cliente.nome);
-  await escolher(p, '#coServico', 'Corte'); await escolher(p, '#coProfissional', bruno.nome); await p.click('#btnAddItem');
+  await escolherCliente(p, cliente.nome);
+  await adicionarItem(p, 'Corte', bruno.nome);
   // 2a) Cobertura antes do Simular: item já marcado e total vivo R$ 0,00, sem passar por R$ 60.
   await p.waitForFunction(() => /coberto \(1 de 4\)/.test(document.getElementById('coItensLista').textContent), null, { timeout: 8000 });
   const vivo = (await p.textContent('#coTotalVivo')).trim();
   const meta = (await p.textContent('#coTotalMeta')).trim();
-  const profCampo = await p.inputValue('#coProfissional');
-  console.log('ANTES DO SIMULAR:', vivo, '|', meta, '| profissional no campo:', profCampo);
+  const profTela = await p.textContent('#coTileColaboradorNome');
+  console.log('ANTES DE CONFERIR:', vivo, '|', meta, '| colaborador:', profTela);
   if (!/R\$\s*0,00/.test(vivo) || !/Coberto pelo plano/.test(meta)) errs.push('cobertura não aplicada antes do Simular');
-  if (!profCampo.includes(bruno.nome)) errs.push('campo Profissional limpou ao adicionar item');
-  await p.click('#btnSimular');
-  await p.waitForSelector('#cardPreview:not(.hidden)', { timeout: 8000 });
+  if (profTela !== bruno.nome) errs.push('bloco Colaborador sem quem fez');
+  await esperarConferido(p);
+  if (!/Fechar pelo plano/.test(await p.textContent('#btnFechar'))) errs.push('botão não diz que fecha pelo plano');
   if (AVISO_MUDOU.test(await p.textContent('#coPlanoAviso'))) errs.push('Simular acusou mudança com a cobertura já na tela');
-  const linha = (await p.locator('#coItensLista .row').first().innerText()).replace(/\s+/g, ' ');
+  const linha = (await p.locator('#coItensLista [data-item]').first().innerText()).replace(/\s+/g, ' ');
   const aviso = (await p.textContent('#coPlanoAviso')).trim();
   const recebido = (await p.textContent('#pvRecebido')).trim();
   console.log('ITEM:', linha, '| RESUMO:', aviso, '| RECEBIDO:', recebido);
@@ -90,58 +95,52 @@ async function escolher(p, campo, texto) {
   console.log('BANCO: usos', usos.length, '| tipo', usos[0] && usos[0].tipo, '| item a', item && item.preco_unitario_centavos, '| pagamentos da comanda', (await db('comando_pagamentos')).filter(x => item && x.comando_id === item.comando_id).length);
   if (usos.length !== 1 || usos[0].tipo !== 'coberto' || !item || item.preco_unitario_centavos !== 0) errs.push('uso não gravado preso ao item a R$ 0');
 
-  // 2b) Caso do dono (16/11): serviço deixado nos campos, sem "Adicionar à comanda", e Simular.
-  //     Antes ia para o fechamento sem passar pelo plano (valor cheio, sem aviso).
-  await escolher(p, '#coCliente', cliente.nome);
-  await escolher(p, '#coServico', 'Corte'); await escolher(p, '#coProfissional', bruno.nome);
-  // Serviço ainda nos campos: a cobertura já aparece (aviso do campo e total R$ 0,00) antes do Simular,
-  // e o Simular vai direto ao resumo, sem mudar preço.
-  await p.waitForFunction(() => /coberto \(2 de 4\)/.test(document.getElementById('coCampoPendenteAviso').textContent), null, { timeout: 8000 });
-  const vivoCampos = (await p.textContent('#coTotalVivo')).trim();
-  if (!/R\$\s*0,00/.test(vivoCampos)) errs.push('serviço nos campos sem cobertura antes do Simular: ' + vivoCampos);
-  await p.click('#btnSimular'); await p.waitForSelector('#cardPreview:not(.hidden)', { timeout: 8000 });
-  if (AVISO_MUDOU.test(await p.textContent('#coPlanoAviso'))) errs.push('Simular acusou mudança com a cobertura dos campos já na tela');
-  const linhaCampos = (await p.locator('#coItensLista .row').first().innerText()).replace(/\s+/g, ' ');
-  const recebidoCampos = (await p.textContent('#pvRecebido')).trim();
-  console.log('SEM "ADICIONAR":', linhaCampos, '| RECEBIDO:', recebidoCampos);
-  if (!/Plano Clube Corte: coberto \(2 de 4\)/.test(linhaCampos) || !/R\$\s*0,00/.test(recebidoCampos)) errs.push('serviço deixado nos campos não passou pelo plano');
-  await p.click('[data-remover-item="0"]'); await p.waitForTimeout(300);
+  // 2b) Segundo uso no ciclo: conta depois do primeiro e fecha direto no resumo, sem mudar preço.
+  //     (Serviço "deixado nos campos", achado do dono em 16/11, não existe mais: escolher já põe na lista.)
+  await outraComanda(p);
+  await escolherCliente(p, cliente.nome);
+  await adicionarItem(p, 'Corte', bruno.nome);
+  await p.waitForFunction(() => /coberto \(2 de 4\)/.test(document.getElementById('coItensLista').textContent), null, { timeout: 8000 });
+  await esperarConferido(p);
+  if (AVISO_MUDOU.test(await p.textContent('#coPlanoAviso'))) errs.push('conferir acusou mudança com a cobertura já na tela');
+  const recebidoSegundo = (await p.textContent('#pvRecebido')).trim();
+  console.log('SEGUNDO USO:', recebidoSegundo);
+  if (!/R\$\s*0,00/.test(recebidoSegundo)) errs.push('segundo uso não passou pelo plano');
+  await removerItem(p, 0);
 
   // 2c) Fora do dia do plano: a tela diz o PORQUÊ (achado do dono, 16/11: parecia erro).
   await p.goto(APP); await p.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 }); await p.waitForTimeout(800);
-  await p.click('#navCheckout'); await p.click('#btnNovaComanda'); await p.waitForTimeout(500);
-  await escolher(p, '#coCliente', 'Cliente Fora do Dia');
-  await escolher(p, '#coServico', 'Corte'); await escolher(p, '#coProfissional', bruno.nome); await p.click('#btnAddItem');
-  await escolher(p, '#coForma', 'Pix'); // fora do dia sobra valor a pagar
+  await novaComanda(p);
+  await escolherCliente(p, 'Cliente Fora do Dia');
+  await adicionarItem(p, 'Corte', bruno.nome);
+  await escolherForma(p, 'pix'); // fora do dia sobra valor a pagar
   await p.waitForFunction(() => /fora da regra/.test(document.getElementById('coItensLista').textContent), null, { timeout: 8000 });
-  await p.click('#btnSimular'); await p.waitForSelector('#cardPreview:not(.hidden)', { timeout: 8000 });
-  const linhaFora = (await p.locator('#coItensLista .row').first().innerText()).replace(/\s+/g, ' ');
+  await esperarConferido(p);
+  const linhaFora = (await p.locator('#coItensLista [data-item]').first().innerText()).replace(/\s+/g, ' ');
   const avisoFora = (await p.textContent('#coPlanoAviso')).trim();
   console.log('FORA DO DIA:', linhaFora, '| RESUMO:', avisoFora);
   if (!/fora da regra, R\$\s*36,00, gasta 1 uso — O plano não cobre/.test(linhaFora) || !/\(O plano não cobre/.test(avisoFora)) errs.push('fora do dia sem o motivo na tela');
-  await p.click('[data-remover-item="0"]'); await p.waitForTimeout(300);
+  await removerItem(p, 0);
   await p.goto(APP); await p.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 }); await p.waitForTimeout(800);
-  await p.click('#navCheckout'); await p.click('#btnNovaComanda'); await p.waitForTimeout(500);
+  await novaComanda(p);
 
   // 3) Comanda paga de assinante: "Não usar o plano" logo na abertura; o valor cheio vale do início
   //    ao resumo (no teste de 13/12 o Simular derrubava o total para a cobertura).
-  await escolher(p, '#coCliente', cliente.nome);
-  await escolher(p, '#coServico', 'Corte'); await escolher(p, '#coProfissional', bruno.nome); await p.click('#btnAddItem');
-  await p.waitForSelector('[data-sem-plano="0"]', { timeout: 8000 });
-  await p.click('[data-sem-plano="0"]');
-  await escolher(p, '#coForma', 'Pix');
-  await p.waitForFunction(() => !document.getElementById('btnSimular').disabled, null, { timeout: 8000 });
+  await escolherCliente(p, cliente.nome);
+  await adicionarItem(p, 'Corte', bruno.nome);
+  await p.waitForFunction(() => /Plano Clube Corte/.test(document.getElementById('coItensLista').textContent), null, { timeout: 8000 });
+  await itemN(p, 0).click(); await p.click('[data-sem-plano="0"]');
+  await escolherForma(p, 'pix');
   const vivoPago = (await p.textContent('#coTotalVivo')).trim();
-  await p.click('#btnSimular'); await p.waitForSelector('#cardPreview:not(.hidden)', { timeout: 8000 });
-  const linha2 = (await p.locator('#coItensLista .row').first().innerText()).replace(/\s+/g, ' ');
+  await esperarConferido(p);
+  const linha2 = (await p.locator('#coItensLista [data-item]').first().innerText()).replace(/\s+/g, ' ');
   const recebido2 = (await p.textContent('#pvRecebido')).trim();
   const vivoDepois = (await p.textContent('#coTotalVivo')).trim();
   console.log('SEM O PLANO:', linha2, '| VIVO ANTES:', vivoPago, '| RECEBIDO:', recebido2, '| VIVO DEPOIS:', vivoDepois);
   if (!/sem o plano/.test(linha2) || !/60,00/.test(linha2)) errs.push('"Não usar o plano" não voltou ao valor cheio');
   if (!/60,00/.test(vivoPago) || !/60,00/.test(recebido2) || !/60,00/.test(vivoDepois)) errs.push('comanda paga de assinante mudou de valor no Simular');
 
-  // 4) Corrida da cobertura: a consulta parte com o serviço nos campos e só responde depois do
-  //    "Adicionar à comanda". O service worker fica fora: com ele o page.route pode não ver o pedido.
+  // 4) Corrida da cobertura: a consulta parte quando o item entra e a resposta demora. O service worker fica fora: com ele o page.route pode não ver o pedido.
   const ctx4 = await b.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const p4 = await ctx4.newPage();
   p4.on('pageerror', e => errs.push(e.message));
@@ -160,9 +159,9 @@ async function escolher(p, campo, texto) {
   const total4 = async () => (await p4.textContent('#coTotalVivo')).trim();
   const abrir4 = async nome => {
     await p4.goto(APP); await p4.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 }); await p4.waitForTimeout(800);
-    await p4.click('#navCheckout'); await p4.click('#btnNovaComanda'); await p4.waitForTimeout(500);
+    await novaComanda(p4);
     consultas.length = 0;
-    await escolher(p4, '#coCliente', nome); await escolher(p4, '#coServico', 'Corte'); await escolher(p4, '#coProfissional', bruno.nome);
+    await escolherCliente(p4, nome); await adicionarItem(p4, 'Corte', bruno.nome);
   };
   const conferir4 = async (rotulo, itemRe, totalRe) => {
     await p4.waitForFunction(() => document.getElementById('coTotalVivo').textContent !== 'calculando…', null, { timeout: 8000 });
@@ -177,47 +176,33 @@ async function escolher(p, campo, texto) {
     await p4.fill('#loginEmail', 'recepcao@dev.local'); await p4.fill('#loginSenha', 'dev12345'); await p4.click('#btnLogin');
     await p4.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 });
 
-    // 4a) Coberto (R$ 0,00): adiciona com a resposta retida; pendente não mostra valor nem libera o Simular.
+    // 4a) Coberto (R$ 0,00), com a resposta retida: pendente não mostra valor nem libera o fechamento.
     await abrir4(cliente.nome);
-    await aguardar(() => doCliente(cliente.id).length > 0, 'cobertura não consultada com o serviço nos campos');
-    const antesDoAdd = consultas.length;
-    await p4.click('#btnAddItem');
-    if (await total4() !== 'calculando…' || !await p4.isDisabled('#btnSimular')) errs.push('cobertura pendente liberou valor ou Simular');
+    await aguardar(() => doCliente(cliente.id).length > 0, 'cobertura não consultada ao pôr o item');
+    if (consultas.length !== 1) errs.push('pôr o item consultou a cobertura mais de uma vez');
+    if (await total4() !== 'calculando…' || !await p4.isDisabled('#btnSimular') || !await p4.isDisabled('#btnFechar')) errs.push('cobertura pendente liberou valor ou Simular');
     await soltar([...consultas]);
     await conferir4('coberto', /Plano Clube Corte: coberto \(2 de 4\)/, /R\$\s*0,00/);
-    if (consultas.length !== antesDoAdd) errs.push('adicionar o item refez a consulta de cobertura');
 
     // 4b) Cliente trocado: a resposta do cliente antigo chega por último e não altera a comanda.
     await abrir4(cliente.nome);
     await aguardar(() => doCliente(cliente.id).length > 0, 'cobertura do primeiro cliente não consultada');
-    await p4.click('#btnAddItem');
-    p4.once('dialog', d => d.accept()); // trocar o cliente descarta a comanda, com confirmação
-    await escolher(p4, '#coCliente', 'Cliente Fora do Dia');
-    await escolher(p4, '#coServico', 'Corte'); await escolher(p4, '#coProfissional', bruno.nome);
+    await p4.click('#coTileCliente'); await buscarEm(p4, '#coBuscaCliente', 'Cliente Fora do Dia'); // o item fica
     await aguardar(() => doCliente(cli2.id).length > 0, 'cobertura do segundo cliente não consultada');
-    await p4.click('#btnAddItem'); await soltar(doCliente(cli2.id));
+    await soltar(doCliente(cli2.id));
     await conferir4('cliente novo', FORA, /R\$\s*36,00/);
     await soltar(doCliente(cliente.id)); await p4.waitForTimeout(200);
     await conferir4('resposta antiga', FORA, /R\$\s*36,00/);
 
-    // 4c) Resposta antes do Adicionar: a cobertura dos campos segue para o item, sem nova consulta.
-    reter = false;
-    await abrir4('Cliente Fora do Dia');
-    await p4.waitForFunction(() => /fora da regra/.test(document.getElementById('coCampoPendenteAviso').textContent), null, { timeout: 8000 });
-    const respondidas = consultas.length;
-    await p4.click('#btnAddItem');
-    await conferir4('adicionar depois', FORA, /R\$\s*36,00/);
-    if (consultas.length !== respondidas) errs.push('adicionar depois da resposta refez a consulta');
-
-    // 4d) Fora do dia até o fechamento: Simular reconsulta, não muda o valor e grava R$ 36,00 com 1 uso.
+    // 4c) Fora do dia até o fechamento: conferir reconsulta, não muda o valor e grava R$ 36,00 com 1 uso.
     reter = true;
     await abrir4('Cliente Fora do Dia');
     await aguardar(() => doCliente(cli2.id).length > 0, 'cobertura fora do dia não consultada');
-    await p4.click('#btnAddItem'); await soltar([...consultas]);
+    await soltar([...consultas]);
     await conferir4('fora do dia', FORA, /R\$\s*36,00/);
-    await escolher(p4, '#coForma', 'Pix');
     reter = false; const antesDoSimular = consultas.length;
-    await p4.click('#btnSimular'); await p4.waitForSelector('#cardPreview:not(.hidden)', { timeout: 8000 });
+    await escolherForma(p4, 'pix');
+    await esperarConferido(p4);
     if (consultas.length <= antesDoSimular) errs.push('Simular não reconsultou a cobertura');
     if (AVISO_MUDOU.test(await p4.textContent('#coPlanoAviso'))) errs.push('Simular acusou mudança depois da corrida');
     if (!/36,00/.test(await p4.textContent('#pvRecebido'))) errs.push('resumo da corrida diferente de R$ 36,00');

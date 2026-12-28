@@ -1,5 +1,163 @@
 # Changelog
 
+## Assinantes: a busca não perde o cursor
+
+- Quando a lista ou o resumo do mês chega depois, o campo em uso continua com o cursor e o texto. Antes, quem digitava rápido perdia as letras seguintes.
+- Só tela. Sem mudança de conta, servidor ou migration.
+
+## Carteira: quatro ajustes do teste no celular
+
+- Quando o que entra não é o total, a barra da comanda diz "Recebe agora" e mostra o total. A tela "Comanda fechada" mostra o total da comanda e, embaixo, quanto entrou.
+- Fiado só depois que o crédito do cliente na unidade acaba. A tela oferece usar o crédito com um toque, e o servidor recusa o fiado enquanto houver crédito.
+- O caixa do dia mostra a taxa do crédito avulso, da quitação e do troco recebidos no cartão, pela taxa atual do cadastro. Nenhum total muda.
+- O recibo em Comandas mostra o troco guardado, e o estorno avisa que ele não é desfeito. O extrato do cliente diz quando o crédito foi usado na comanda.
+- Sem migration.
+
+## Extrato do colaborador explica cada valor
+
+- O extrato abre no resumo: um total para comissões, gorjetas, estornos, vales e pagamentos, até o saldo. Um toque no grupo mostra os lançamentos dele. O total do grupo é sempre a soma das linhas.
+- Cada lançamento diz o serviço, a comanda e, no estorno, o motivo. O estorno aparece como "Corte estornado", e não mais como comissão negativa.
+- O período vem inteiro, sem parar em 25 linhas. O que está zerado ou repetido não aparece; regime, garantia e limite de vale ficam em "Detalhes da conta".
+- O dia segue São Paulo: lançamento depois das 21h não aparece mais no dia seguinte.
+- Sem mudança de cálculo, permissão ou migration.
+
+## Comanda: volta sozinha para a tela de origem
+
+- Depois de fechar, "Nova comanda" dá lugar a "Fechar sem reagendar": um toque volta para a Agenda, no mesmo dia e altura, ou para a lista de Comandas, na venda que acabou de fechar.
+- Marcar o retorno também volta sozinho, com "Retorno marcado" e Desfazer na chegada. Sem retorno a oferecer, o botão diz só "Fechar".
+- Se a resposta da agenda se perde, a tela não volta sozinha: primeiro a pessoa confere.
+- O Desfazer da chegada envia um pedido só, e apenas para quem marcou: se outra pessoa entrou neste navegador, nada é gravado e a tela avisa.
+- "Voltar", no alto da comanda, segue a mesma regra. Se a origem se perdeu, como ao recarregar, a volta é para Comandas.
+- Só tela. Sem mudança de conta, servidor ou migration.
+
+## Comanda de horário futuro não fecha
+
+- A comanda só fecha no dia do atendimento ou depois, pelo dia do salão. O servidor recusa a conferência e o fechamento de horário de amanhã em diante, e nada é gravado (D-152). Antes, a venda entrava hoje e o horário futuro virava concluído.
+- Na Agenda e em Comandas, o horário futuro não oferece fechar e diz o motivo. Sai o "Cobrar adiantado".
+- Repetir uma comanda já gravada responde igual. Sem migration.
+
+## Novo agendamento: três erros da janela
+
+- Nome de cliente digitado e não escolhido na lista, ou cliente novo não salvo, não grava mais o horário sem cliente: a janela avisa e continua aberta. Com o campo vazio, agendar sem cliente segue permitido.
+- Serviço extra, repetição e cadastro de cliente deixados pela metade não passam para o próximo agendamento.
+- Se o cadastro de cliente demora a responder, o cliente novo não entra no lugar de quem já foi escolhido em outro agendamento. A tela avisa.
+- O botão + sugere a próxima meia hora, e não a hora cheia que já passou. Depois das 22h30, o horário fica em branco para a pessoa escolher.
+- Só tela. Sem migration.
+
+## Agenda recusa data que não existe
+
+- Marcar, remarcar, criar série, atendimento com vários serviços e lista de espera recusam uma data como 30/02 ou fora dos anos 1900 a 2199, com aviso, e nada é gravado. Antes, uns davam "Erro interno" e a série empurrava o início para março.
+- Sem mudança de tela e sem migration.
+
+## Comanda: horários do cliente sem repetição
+
+- Sai o quadro que repetia, embaixo dos itens, os horários do cliente no dia. Cada horário entra e sai com o item dele.
+- Horário aberto do cliente que não está em nenhum item aparece sozinho, com "Incluir", também quando é um só. Remover um item deixa o horário aberto na agenda. O mesmo serviço já lançado à mão, com a mesma pessoa, vira o do horário, sem cobrar de novo.
+- Dois itens com o mesmo serviço e a mesma pessoa mostram a hora.
+- Só tela. Sem mudança de conta, servidor ou migration.
+
+## Preço combinado e cortesia por serviço, no servidor
+
+- O fechamento aceita preço combinado ou cortesia em cada serviço. A comissão segue o combinado, e na cortesia o colaborador não recebe comissão.
+- O recibo guarda o preço de tabela, o preço cobrado e quem fechou.
+- Preço combinado, cortesia e desconto pedem uma permissão nova. Só o proprietário começa com ela e libera por pessoa, inclusive profissional, que muda só as próprias comandas.
+- A tela ainda não mostra a opção. Sem migration.
+
+## Comandas em linha do tempo
+
+- As duas listas de dentro de Comandas viram uma: a faixa de dias leva ao que foi recebido, à esquerda, e ao que falta cobrar, à direita. A tela Agenda não muda.
+- O que passou da hora sem cobrança nos últimos 7 dias fica no topo, com Cobrar. "Cliente faltou" e "Estornar" saem do detalhe, para quem já tinha a permissão.
+- O resumo mostra Recebido líquido e A cobrar, e filtra ao toque.
+- Buscar um cliente responde a última vez, a próxima vez e de quantos em quantos dias costuma voltar.
+- Sem migration e sem rota nova.
+
+## Comanda: montar e fechar em blocos
+
+- A tela de montar segue o protótipo aprovado: cliente e colaborador lado a lado, itens, pagamento e gorjeta em um botão cada, e o total com o valor recebido. O lápis marca o que muda com um toque, e cada escolha abre uma janela.
+- O pagamento já vem em cartão de crédito, com a taxa à vista, e o botão repete o valor e a forma: "Fechar R$ 60,00 no crédito".
+- O total é conferido no servidor assim que a comanda fica completa. "Simular" sai da tela; fechar continua sendo um toque, e só do total conferido. Depois de erro, recusa ou preço do plano que mudou, a conferência espera a pessoa.
+- Uma busca só acha serviço e produto. Quem fez aparece só entre quem faz o serviço: até 6 pessoas em botões, acima disso por busca. Sem ninguém na comanda, a tela pergunta.
+- Trocar o cliente mantém os itens. Se havia horário da agenda, a tela pergunta, a comanda segue sem ele e o horário continua aberto. Saldo usado e valor recebido não passam para o outro cliente.
+- Se o total muda depois de informado o valor recebido, a tela pede o valor de novo, para não criar fiado ou crédito por engano.
+- O valor recebido vale só para o total em que foi informado, também depois de recarregar. Se a comanda muda, a tela pede a confirmação, mesmo quando o plano ou o crédito zera a conta: a pessoa diz se não entrou nada ou se o dinheiro vira crédito do cliente. Quem nunca informou valor não vê pergunta.
+- Comanda guardada com "trocar ou somar" em aberto volta com a pergunta. Trocar o cliente refaz os horários do dia e a cobertura do plano.
+- O preço mostrado é o de quem fez; quando depende da pessoa e ela falta, aparece "A confirmar".
+- Só tela. As contas, o pedido enviado e o servidor não mudam. Sem migration. Preço combinado, cortesia e gorjeta em percentual ficam para depois.
+
+## Limite de fiado na ficha do cliente
+
+- A gestão define, na aba Conta da ficha, até quanto o cliente pode ficar devendo. Antes, todo cliente nascia com limite zero e nenhuma tela mudava isso: o fiado era sempre recusado.
+- Vale para fiado novo, em todas as unidades. Baixar o limite não muda a dívida. Quem mudou, e de quanto para quanto, fica registrado.
+- Sem migration.
+
+## Agenda avisa quando a duração bate com outro atendimento
+
+- Esticar a duração por cima do próximo cliente responde "Horário ocupado", e nada muda. Antes, o banco já impedia, mas a tela mostrava "Erro interno".
+- Sem mudança de tela e sem migration.
+
+## Estorno: cashback que o cliente já gastou
+
+- Ao estornar uma comanda que gerou cashback, a parte que o cliente já gastou sai do crédito que ele ainda tiver: primeiro cashback a vencer, depois crédito livre.
+- Nunca vira fiado e não mexe na gaveta. Sem crédito suficiente, a tela avisa quanto ficou sem cobrir.
+- Sem migration.
+
+## Agenda confere se o profissional faz o serviço
+
+- Marcar, trocar o profissional ou o serviço e criar série seguem a mesma regra do fechamento: o servidor recusa serviço que o profissional não faz, e nada é gravado. Antes, o horário entrava e a comanda não fechava.
+- Um horário antigo continua podendo mudar de dia ou hora, mesmo que o vínculo tenha saído do cadastro.
+- Sem mudança de tela e sem migration.
+
+## Retorno do cliente: resposta perdida não vira segunda reserva
+
+- Se a internet cai depois de o servidor gravar o retorno, a tela confere a agenda do dia e mostra a reserva que ficou. Antes, oferecia outro horário, e o segundo toque reservava de novo para o mesmo cliente.
+- "Desfazer" só aparece quando o servidor confirmou a reserva a esta tela. A que foi achada na agenda pode ser de outra pessoa: cancela-se pela Agenda.
+- Pedido sem resposta fica avisado na tela e é conferido de novo antes de outro envio, porque pode chegar atrasado. Se a agenda não responde, só resta "Conferir agora".
+- Limite: recarregar ou fechar a tela esquece o pedido sem resposta, e dois envios ao mesmo tempo ainda podem reservar dois horários. A garantia completa pede uma chave de repetição na agenda, no servidor.
+- Só o app muda. Sem migration e sem mudança no servidor.
+
+## Fiado, troco e estorno: o que faltava
+
+- O estorno de fiado funciona também quando o cliente tem vários fiados e pagou uma parte: abate primeiro o que ele ainda deve e só o que passar disso volta como crédito.
+- O troco guardado numa comanda vai até R$ 200. Acima disso, a comanda avisa e não fecha.
+- Sem migration.
+
+## Fechamento confere forma, cliente e chave
+
+- O servidor recusa forma de pagamento desativada e cliente que não está no cadastro da empresa, na prévia e no fechamento. Nada é gravado.
+- Todo fechamento precisa da chave que impede a mesma comanda de ser gravada duas vezes. O app já envia.
+- Sem mudança de tela e sem migration.
+
+## Comandas: recebido líquido e linha completa no histórico
+
+- O resumo do histórico mostra o recebido já sem os estornos ("Recebido líquido"), com o estornado ao lado. O caixa não muda: nele, o estorno continua saindo no dia em que é feito.
+- Cada lista guarda a sua data: escolher um dia futuro na agenda não muda mais o histórico.
+- A linha do histórico mostra serviço, profissional e forma de pagamento, sem abrir a comanda.
+- Só tela. Sem mudança no servidor e sem migration.
+
+## Uma busca só em todo o app
+
+- Cliente, serviço, produto, profissional, assinante, agenda da semana e atalhos da Gestão usam a mesma busca.
+- Acha com letra trocada, faltando, sobrando ou invertida, escrito como se fala, em qualquer ordem, por apelido e por pedaço do WhatsApp.
+- O que só parece com o digitado vem depois, no grupo "Parecidos, confira".
+- Em Assinantes, a busca passa a aceitar o espaço entre nome e sobrenome.
+- Tudo roda no aparelho, sobre o que a tela já carregou. Sem migration e sem mudança de permissão.
+
+## Depois de fechar a comanda: resultado simples e retorno em dia aberto
+
+- Fechou, o formulário sai da tela. Fica o valor, a forma, o cliente e o recibo num toque; "Nova comanda" traz o formulário de volta.
+- Um bloco só para marcar o retorno, no lugar dos dois de antes: 15, 21 ou 30 dias, com até três horários livres em dias abertos, de quem atendeu, somando os serviços da comanda. Marcar é um toque e dá para desfazer.
+- Antes, a data era hoje mais 15 ou 21 dias, sem olhar se o salão abria, e só o primeiro serviço entrava.
+- Sem internet, "Simular" espera a conexão, e abrir o app diz que falta internet em vez de "Acesso indisponível".
+- Sem migration, sem mudança em cálculo, caixa ou servidor.
+
+## Crédito, fiado e troco no próprio fechamento (D-146)
+
+- A comanda fecha num pedido só, com o dinheiro que entrou separado do crédito usado, do fiado e do troco guardado. Se o saldo ou o limite não dá, nada é gravado.
+- Caixa, Comandas e relatórios mostram o vendido e o recebido. Fiado entra no caixa quando é pago.
+- O estorno devolve cada parte para onde ela veio: dinheiro, crédito ou dívida.
+- Nova permissão "Lançar fiado, crédito e troco", que começa só com a gestão.
+- Sem migration.
+
 ## Fundação reproduzível e apps modulares (D-112)
 
 - As fontes da PWA do salão e do app Cliente passam para `apps/business/` e `apps/client/`. Os módulos públicos compartilhados ficam em `packages/shared/`.
@@ -221,7 +379,6 @@
 ## Análise de desempenho do salão (D-070)
 - O gestor abre **Painel → Análises → Desempenho do salão** para consultar o faturamento, as visitas identificadas, os produtos vendidos, o ticket por comanda, a ocupação e a fidelização no mesmo período.
 - O destaque mostra quanto fica para o salão em serviços por hora-profissional disponível. A composição financeira detalha o valor das vendas.
-
 
 ## Agendamento pelo link: horários em sequência (D-069)
 - No link, os horários oferecidos começam logo depois de cada atendimento e seguem a duração do serviço (ex.: 09:35, 10:20, 11:05 para um serviço de 45 min), sem buracos entre um cliente e outro.

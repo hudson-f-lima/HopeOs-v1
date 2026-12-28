@@ -73,4 +73,4 @@ function custoPorForma({ totalCentavos, formasPagamento = [] }) {
   }).sort((a, b) => a.taxaCentavos - b.taxaCentavos || String(a.label).localeCompare(String(b.label)));
 }
 
-module.exports = { calculatePayments, custoPorForma };
+module.exports = { calculatePayments, custoPorForma, feeForPayment };

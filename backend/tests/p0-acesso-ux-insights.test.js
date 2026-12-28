@@ -135,7 +135,8 @@ test('U04 período compartilhado: o seletor único (passado, até 92 dias) escop
   const escopo = Object.fromEntries([...PERIODO_PAINEL.matchAll(/^\s+(bento\w+): '(hoje|mensal)'/gm)].map(m => [m[1], m[2]]));
   assert.deepStrictEqual(escopo, { bentoPrecisa: 'hoje', bentoDinheiro: 'mensal', bentoClientes: 'hoje', bentoEquipe: 'mensal', bentoComandas: 'hoje' });
   assert.ok(!('bentoCaixa' in escopo) && !('bentoAgenda' in escopo) && !('bentoSimulador' in escopo));
-  assert.ok(/presets: PAST_PRESETS, initialPreset: 'month_to_date'/.test(PERIODO_PAINEL) && /maxRangeDays: MAX_RANGE_DAYS/.test(PERIODO_PAINEL));
+  assert.ok(/presets: PAINEL_PRESETS, initialPreset: 'month_to_date'/.test(PERIODO_PAINEL) && /maxRangeDays: MAX_RANGE_DAYS/.test(PERIODO_PAINEL));
+  assert.ok(/export const PAINEL_PRESETS = \['today', 'yesterday', 'week_to_date', 'month_to_date', 'last_month', 'last_90_days', 'custom'\]/.test(ler('js/ui/components/dateCalendar.js')));
   assert.ok(/export const MAX_RANGE_DAYS = 92/.test(ler('js/calendar-grid.js')));
   // Evento único que os dependentes ouvem.
   assert.ok(/new CustomEvent\('painel:periodo'/.test(PERIODO_PAINEL));

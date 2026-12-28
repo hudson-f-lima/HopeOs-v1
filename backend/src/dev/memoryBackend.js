@@ -192,6 +192,22 @@ function installMemoryBackend(seed = {}) {
     }
   }
 
+  // Espelho do gatilho 042 no update: mudar horário, duração ou profissional não passa por cima de
+  // outro atendimento; etapas da mesma visita não contam o intervalo entre atendimentos.
+  function validarProfissionalLivre(repo, atual, novo) {
+    const inativo = a => ['cancelado', 'no_show', 'reagendado'].includes(a.status);
+    if (inativo(novo) || !novo.profissional_id) return;
+    if (!inativo(atual) && ['profissional_id', 'data', 'horario', 'duracao_min'].every(c => atual[c] === novo[c])) return;
+    const mesmaVisita = a => Boolean(novo.grupo_id) && a.grupo_id === novo.grupo_id;
+    const outros = rows('agendamentos').filter(a => a.empresa_id === repo.empresaId);
+    const buffer = Number((rows('empresas').find(e => e.id === repo.empresaId) || {}).buffer_min) || 0;
+    const agendamento = { id: novo.id, profissionalId: novo.profissional_id, data: novo.data, horario: novo.horario, duracaoMin: novo.duracao_min };
+    if (findScheduleConflicts({ agendamento, existing: outros.filter(mesmaVisita), bufferMin: 0 }).length
+      || findScheduleConflicts({ agendamento, existing: outros.filter(a => !mesmaVisita(a)), bufferMin: buffer }).length) {
+      throw createAppError('SCHEDULE_CONFLICT', 'Conflito de agenda para o profissional neste horário.', 409, { conflitos: [] });
+    }
+  }
+
   P.updateScoped = async function (t, id, p) {
     const row = rows(t).find(r => r.id === id && r.empresa_id === this.empresaId);
     if (!row) { const err = new Error('0 rows'); err.code = 'PGRST116'; throw err; }
@@ -201,6 +217,7 @@ function installMemoryBackend(seed = {}) {
       const mudouCapacidade = ['empresa_id', 'unidade_id', 'resource_id', 'data', 'horario', 'duracao_min', 'status']
         .some(campo => candidato[campo] !== row[campo]);
       if (mudouCapacidade) validarRecursoReservado(this, candidato, row.id);
+      validarProfissionalLivre(this, row, candidato);
     }
     return Object.assign(row, p);
   };
@@ -815,6 +832,7 @@ function installMemoryBackend(seed = {}) {
         agendamentoId: payload.agendamentoId || null,
         ...(Array.isArray(payload.agendamentoIds) && payload.agendamentoIds.length ? { agendamentoIds: payload.agendamentoIds } : {}),
         ...(unidadeOrigemId ? { unidadeOrigemId } : {}),
+        ...(payload.carteira ? { carteira: payload.carteira } : {}),
         revisaoFinanceira: payload.revisaoFinanceira ?? null,
         itens: payload.itens, payments: payload.payments,
         descontoCentavos: payload.descontoCentavos ?? payload.desconto_centavos ?? 0,

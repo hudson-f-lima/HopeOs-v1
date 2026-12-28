@@ -1,5 +1,5 @@
 // Onda 05 (M11 · M14 · M15 · M16) — Controlador modular de UI para Contas Correntes,
-// Resgate FIFO, Delta Crédito/Fiado, Gorjeta Multi-Profissional, Reagendamento 15d/21d e Ganhos M16.
+// crédito, fiado e troco da comanda (D-146), e Ganhos M16.
 import { api, onAuthContextChanged } from '../api.js';
 import { state, stateBus, sessionPode } from '../state.js';
 import { readCents, setMasked, resetMasked, maskAttrs } from '../components/number-mask.js';
@@ -20,11 +20,13 @@ let gainsSeq = 0;
 let activeClienteId = null;
 let accountSummary = null;
 let resgateCents = 0;
+let recebidoBase = null; // total para o qual o valor recebido foi informado
+let recebidoConfirmado = null; // com a janela aberta, o que valia antes: digitar não é confirmar
+let recebidoAConfirmar = false; // havia valor recebido e a comanda mudou: ninguém disse ainda quanto entrou
+let recebidoAntes = null; // o valor que estava informado, para a pessoa dizer o que houve com ele
+let carteiraErro = '';
 let lastOrderTotalCents = 0;
 let creditLimitViolation = false;
-let quickRebookCtx = null;
-let lastTipProfSignature = '';
-const tipPerProf = new Map();
 let gainsDrawer = null;
 
 function el(id) {
@@ -82,7 +84,10 @@ export function itensLotesCarteira(lots) {
 
 const TIPO_LANCAMENTO = { topup: 'Crédito', debit: 'Uso do saldo', off_peak_cashback: 'Cashback',
   overpayment_credit: 'Troco em crédito', checkout_fiado: 'Fiado', manual_adjust: 'Ajuste',
-  manual_credit_deposit: 'Crédito avulso', debt_settled_manual: 'Quitação de fiado' };
+  manual_credit_deposit: 'Crédito avulso', debt_settled_manual: 'Quitação de fiado',
+  estorno_resgate: 'Crédito devolvido', estorno_fiado: 'Fiado cancelado', estorno_fiado_pago: 'Fiado pago virou crédito',
+  estorno_cashback: 'Cashback cancelado', estorno_cashback_gasto: 'Cashback usado, descontado' };
+const NA_COMANDA = { debit: 'Usado na comanda', checkout_fiado: 'Ficou fiado na comanda' }; // lançados sem motivo escrito
 const BALDE_LANCAMENTO = { cashback_expiring: 'com validade', free_credit_non_expiring: 'sem validade' };
 
 // Conta do cliente em modo leitura (Ficha do Cliente): 3 saldos, lotes a expirar e extrato. Sem ação.
@@ -150,7 +155,8 @@ export function htmlContaClienteLeitura(summary) {
     const tipo = TIPO_LANCAMENTO[e.tx_type] || e.tx_type || 'Lançamento';
     const balde = BALDE_LANCAMENTO[e.bucket_type] || e.bucket_type || '';
     // D-131: o motivo do lançamento manual aparece embaixo (texto livre: sempre escapado).
-    const motivo = e.reason ? '<small class="fconta-motivo">' + escapeHtml(e.reason) + '</small>' : '';
+    const porQue = e.reason || (e.order_id && NA_COMANDA[e.tx_type]);
+    const motivo = porQue ? '<small class="fconta-motivo">' + escapeHtml(porQue) + '</small>' : '';
     return `<li><span><span class="fconta-data">${escapeHtml(formatBrDate(e.created_at))}</span> · ${escapeHtml(tipo)}${balde ? ` <small>(${escapeHtml(balde)})</small>` : ''}`
       + motivo + `</span><b class="${valor < 0 ? 'fconta-neg' : ''}">${escapeHtml(centsToBRL(valor))}</b></li>`;
   }).join('');
@@ -169,7 +175,7 @@ export function htmlContaClienteLeitura(summary) {
       ${lotes ? `<ul class="fconta-lista">${lotes}</ul>` : '<p class="fconta-vazio">Sem cashback com validade ativa.</p>'}
       <h3 class="fconta-titulo">Extrato desta unidade (mais recentes primeiro)</h3>
       ${extrato ? `<ul class="fconta-lista">${extrato}</ul>` : '<p class="fconta-vazio">Sem lançamentos.</p>'}`}
-      <p class="fconta-nota">Resgate, troco em crédito e fiado de atendimento são feitos na Comanda.</p>
+      <p class="fconta-nota">Usar crédito, guardar troco e deixar fiado são feitos na Comanda.</p>
     </section>`;
 }
 
@@ -225,9 +231,118 @@ export function textoPreviaQuitacao(debtCentavos, valorCentavos) {
     + ' — entra no caixa do dia.';
 }
 
+// Crédito que ainda dá para usar no lugar do fiado digitado (D-153). O servidor confere de novo.
+let creditoNoLugarDoFiado = 0;
+export const creditoAntesDoFiado = () => creditoNoLugarDoFiado;
+export const podeLancarCarteira = () => sessionPode('comanda:carteira');
+
+// Crédito usado ou valor recebido mudou: o resumo simulado não vale mais (checkout.js escuta).
+function mudouCarteira() {
+  atualizarPreviewDelta(lastOrderTotalCents);
+  stateBus.dispatchEvent(new Event('comanda:carteira'));
+}
+
+// O que está na tela, em centavos (null no recebido = valor exato). Entra na chave do rascunho.
+export function carteiraDigitada() {
+  const campo = podeLancarCarteira() ? el('coValorRecebido') : null;
+  return { resgate: podeLancarCarteira() ? resgateCents : 0, recebido: campo ? readCents(campo) : null, aConfirmar: recebidoAConfirmar };
+}
+
+// A conta do cliente em uma linha, para a barra da comanda. null: nada a mostrar ainda.
+export function resumoDaConta() {
+  if (!activeClienteId) return null;
+  if (carteiraErro) return { erro: true };
+  if (!accountSummary) return null;
+  const { totalAvail, debt } = valoresCarteira(accountSummary);
+  return { saldo: totalAvail, divida: debt, usado: resgateCents, podeUsar: podeLancarCarteira() };
+}
+
+// Crédito usado, de fora da janela da conta: null usa o máximo.
+export function usarCredito(centavos) {
+  if (centavos === null) { el('btnCoUsarSaldo')?.click(); return; }
+  const campo = el('coCarteiraUsar');
+  if (!campo) return;
+  setMasked(campo, centavos, 'cents');
+  campo.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+export function consultarContaDeNovo() {
+  const id = activeClienteId;
+  activeClienteId = null;
+  return atualizarCarteiraCliente(id);
+}
+
+// O servidor recusou pelo saldo ou pelo limite: o que a tela sabia da conta já não vale. Relê, sem crédito usado.
+const RECUSAS_DA_CONTA = ['CREDITO_DISPONIVEL', 'INSUFFICIENT_WALLET_BALANCE', 'CREDIT_LIMIT_EXCEEDED'];
+export function relerContaRecusada(err) {
+  if (RECUSAS_DA_CONTA.includes(err?.code) && activeClienteId) consultarContaDeNovo();
+}
+
+// Valor recebido: null volta a valer o total da comanda.
+export function definirRecebido(centavos) {
+  setMasked(el('coValorRecebido'), centavos, 'cents');
+  mudouCarteira();
+}
+
+export const baseDoRecebido = () => recebidoBase;
+export const valorDeAntes = () => recebidoAntes;
+// O que alguém disse que entrou. Sem a permissão, só o total daquele momento.
+export const valorInformado = () => carteiraDigitada().recebido ?? (podeLancarCarteira() ? null : recebidoBase);
+export const anotarBaseDoRecebido = centavos => { recebidoBase = centavos; };
+
+// Janela aberta: o rascunho guarda o que já estava confirmado até alguém confirmar de novo.
+export function editarRecebido() {
+  recebidoConfirmado = { recebido: carteiraDigitada().recebido, base: recebidoBase };
+  return recebidoConfirmado;
+}
+export function desistirDoRecebido() {
+  if (!recebidoConfirmado) return;
+  const { recebido, base } = recebidoConfirmado;
+  recebidoConfirmado = null;
+  recebidoBase = base;
+  if (carteiraDigitada().recebido !== recebido) definirRecebido(recebido);
+}
+
+// Alguém disse quanto entrou para este total. null: entrou o total.
+export function confirmarRecebido(centavos, base) {
+  recebidoAConfirmar = false;
+  recebidoAntes = null;
+  recebidoConfirmado = null;
+  // Sem a permissão não há diferença a lançar, mas o total que entrou também vale só para este total.
+  recebidoBase = centavos === null && podeLancarCarteira() ? null : base;
+  definirRecebido(centavos);
+}
+
+// O valor era para outro total: sai, e a comanda não fecha até alguém informar de novo.
+export function perguntarRecebido() {
+  recebidoAntes = valorInformado() ?? recebidoAntes;
+  recebidoAConfirmar = true;
+  recebidoBase = null;
+  definirRecebido(null);
+}
+
+// Mostra o total no campo sem informar valor nenhum: só vira valor recebido se alguém digitar.
+export function sugerirRecebido(centavos) {
+  const campo = el('coValorRecebido');
+  setMasked(campo, centavos, 'cents');
+  delete campo.dataset.maskTouched;
+}
+
+// Como o total se divide: dinheiro que paga a comanda, crédito usado, fiado e troco guardado (D-146).
+export function dividirComCarteira(totalCentavos) {
+  const total = Math.max(0, Number(totalCentavos) || 0);
+  const { resgate, recebido } = carteiraDigitada();
+  const residual = Math.max(0, total - resgate);
+  const entrou = recebido === null ? residual : recebido;
+  const pago = Math.min(entrou, residual);
+  return { resgateCentavos: resgate, fiadoCentavos: residual - pago, trocoCentavos: entrou - pago, dinheiroCentavos: pago };
+}
+
 function renderWalletBox(summary, erroMsg = '') {
   const box = el('coCarteiraBox');
   if (!box) return;
+  carteiraErro = erroMsg;
+  queueMicrotask(() => stateBus.dispatchEvent(new Event('comanda:tela')));
   if (!activeClienteId) {
     box.classList.add('hidden');
     box.innerHTML = '';
@@ -251,22 +366,22 @@ function renderWalletBox(summary, erroMsg = '') {
 
   box.innerHTML = `
     <div class="co5-wallet-top">
-      <strong>Carteira do cliente</strong>
+      <strong>Saldo e fiado</strong>
       <div class="co5-wallet-nums">
         <span class="co5-pill ${totalAvail > 0 ? 'co5-pill-ok' : 'co5-pill-neutral'}">Disponível: ${escapeHtml(centsToBRL(totalAvail))}</span>
-        ${expiring > 0 ? `<span class="co5-pill co5-pill-warn">Expira (FIFO): ${escapeHtml(centsToBRL(expiring))}</span>` : ''}
-        ${freeCredit > 0 ? `<span class="co5-pill co5-pill-neutral">Livre: ${escapeHtml(centsToBRL(freeCredit))}</span>` : ''}
+        ${expiring > 0 ? `<span class="co5-pill co5-pill-warn">Com validade: ${escapeHtml(centsToBRL(expiring))}</span>` : ''}
+        ${freeCredit > 0 ? `<span class="co5-pill co5-pill-neutral">Sem validade: ${escapeHtml(centsToBRL(freeCredit))}</span>` : ''}
         <span class="co5-pill ${debt > 0 ? 'co5-pill-warn' : 'co5-pill-neutral'}">Fiado: ${escapeHtml(centsToBRL(debt))} · Limite rest.: ${escapeHtml(centsToBRL(remLimit))}</span>
       </div>
     </div>
-    <div class="co5-wallet-redeem">
-      <label for="coCarteiraUsar">Abater com carteira (FIFO)</label>
+    ${podeLancarCarteira() ? `<div class="co5-wallet-redeem">
+      <label for="coCarteiraUsar">Usar do saldo</label>
       <input id="coCarteiraUsar" class="input-light" ${maskAttrs('currency', resgateCents)} />
       <button type="button" id="btnCoUsarSaldo" class="co5-btn-sm">Usar máximo</button>
-    </div>
+    </div>` : ''}
     <p id="coFifoSimulacaoMsg" class="co5-status-msg hidden" role="status"></p>
     <details class="co5-disclosure">
-      <summary>Extrato e lotes FIFO (${escapeHtml(String(entries.length))})</summary>
+      <summary>Extrato (${escapeHtml(String(entries.length))})</summary>
       ${lotsText ? `<ul class="co5-list">${lotsText}</ul>` : '<p class="body-sm text-tertiary">Sem cashback com validade ativa.</p>'}
       ${stmtText ? `<ul class="co5-list">${stmtText}</ul>` : '<p class="body-sm text-tertiary">Sem lançamentos recentes.</p>'}
     </details>
@@ -278,13 +393,13 @@ function renderWalletBox(summary, erroMsg = '') {
     const inp = el('coCarteiraUsar');
     if (inp) setMasked(inp, cap, 'cents');
     simularResgateFifo();
-    atualizarPreviewDelta(lastOrderTotalCents);
+    mudouCarteira();
   });
 
   el('coCarteiraUsar')?.addEventListener('input', () => {
     resgateCents = Math.max(0, readCents(el('coCarteiraUsar')) || 0);
     simularResgateFifo();
-    atualizarPreviewDelta(lastOrderTotalCents);
+    mudouCarteira();
   });
 }
 
@@ -360,6 +475,9 @@ export async function atualizarCarteiraCliente(clienteId) {
   }
 }
 
+// O teto vem do servidor, que decide de novo no fechamento (D-147).
+const trocoAcimaDoTeto = troco => Boolean(accountSummary?.troco_max_cents) && troco > Number(accountSummary.troco_max_cents);
+
 export function atualizarPreviewDelta(orderTotalCentavos = lastOrderTotalCents) {
   lastOrderTotalCents = Math.max(0, Number(orderTotalCentavos) || 0);
   const residualEl = el('coSaldoResidual');
@@ -369,6 +487,8 @@ export function atualizarPreviewDelta(orderTotalCentavos = lastOrderTotalCents) 
   const recebidoEl = el('coValorRecebido');
   const receivedRaw = recebidoEl ? readCents(recebidoEl) : null;
   const resgate = Math.max(0, Number(resgateCents) || 0);
+  detailsEl?.classList.toggle('hidden', !podeLancarCarteira());
+  creditoNoLugarDoFiado = 0;
 
   if (!residualEl || !previewEl || !errEl) return;
 
@@ -377,7 +497,7 @@ export function atualizarPreviewDelta(orderTotalCentavos = lastOrderTotalCents) 
 
   if (resgate === 0 && receivedRaw === null) {
     previewEl.className = 'co5-pill co5-pill-neutral';
-    previewEl.textContent = 'Pagamento exato (sem ajuste)';
+    previewEl.textContent = 'Igual ao total: sem fiado nem crédito.';
     errEl.classList.add('hidden');
     errEl.textContent = '';
     creditLimitViolation = false;
@@ -389,32 +509,43 @@ export function atualizarPreviewDelta(orderTotalCentavos = lastOrderTotalCents) 
 
   if (delta === 0) {
     previewEl.className = 'co5-pill co5-pill-ok';
-    previewEl.textContent = `Quitado · carteira ${centsToBRL(resgate)} + caixa ${centsToBRL(received)}`;
+    previewEl.textContent = resgate ? `Igual ao total: crédito ${centsToBRL(resgate)} e recebido ${centsToBRL(received)}` : 'Igual ao total: sem fiado nem crédito.';
     errEl.classList.add('hidden');
     errEl.textContent = '';
     creditLimitViolation = false;
+  } else if (delta > 0 && trocoAcimaDoTeto(delta)) {
+    previewEl.className = 'co5-pill co5-pill-warn';
+    previewEl.textContent = `Sobram ${centsToBRL(delta)}`;
+    errEl.textContent = `Dá para guardar até ${centsToBRL(accountSummary.troco_max_cents)} de troco por comanda. Confira o valor recebido.`;
+    errEl.classList.remove('hidden');
+    creditLimitViolation = false;
   } else if (delta > 0) {
     previewEl.className = 'co5-pill co5-pill-ok';
-    previewEl.textContent = `+${centsToBRL(delta)} vira crédito livre (não expira)`;
+    previewEl.textContent = `Sobram ${centsToBRL(delta)}: vira crédito do cliente`;
     errEl.classList.add('hidden');
     errEl.textContent = '';
     creditLimitViolation = false;
   } else {
-    const fiado = -delta;
+    const sobra = accountSummary ? Math.max(0, valoresCarteira(accountSummary).totalAvail - resgate) : 0;
+    const doCredito = Math.min(-delta, sobra);
+    const fiado = -delta - doCredito;
     const remLimit = accountSummary ? Number(accountSummary.remaining_credit_limit_cents || 0) : 0;
     previewEl.className = 'co5-pill co5-pill-warn';
-    previewEl.textContent = `-${centsToBRL(fiado)} saldo devedor (100% unidade · comissão garantida)`;
+    previewEl.textContent = doCredito ? `Faltam ${centsToBRL(-delta)}: use antes ${centsToBRL(doCredito)} do crédito do cliente` : `Faltam ${centsToBRL(fiado)}: vira fiado do cliente`;
     if (!activeClienteId) {
       creditLimitViolation = true;
       errEl.textContent = 'Selecione um cliente antes de lançar saldo devedor.';
       errEl.classList.remove('hidden');
-      if (detailsEl) detailsEl.open = true;
     } else if (!accountSummary || fiado > remLimit) {
       creditLimitViolation = true;
-      errEl.textContent = `Fiado de ${centsToBRL(fiado)} excede o limite disponível (${centsToBRL(remLimit)}).`;
+      previewEl.textContent = `Faltam ${centsToBRL(-delta)}`;
+      errEl.textContent = !accountSummary ? 'Ainda não deu para ver o limite de fiado deste cliente.'
+        : !Number(accountSummary.credit_limit_cents) ? 'Este cliente não tem limite de fiado. Informe o valor completo.'
+        : remLimit <= 0 ? 'O limite de fiado deste cliente já foi usado. Informe o valor completo.'
+        : `Fiado de ${centsToBRL(fiado)} excede o limite disponível (${centsToBRL(remLimit)}).`;
       errEl.classList.remove('hidden');
-      if (detailsEl) detailsEl.open = true;
     } else {
+      creditoNoLugarDoFiado = doCredito;
       creditLimitViolation = false;
       errEl.classList.add('hidden');
       errEl.textContent = '';
@@ -422,179 +553,76 @@ export function atualizarPreviewDelta(orderTotalCentavos = lastOrderTotalCents) 
   }
 }
 
-export function sincronizarGorjetasProfissionais() {
-  const box = el('coGorjetaProfBox');
-  if (!box) return;
-  const ids = [];
-  const seen = new Set();
-  for (const item of state.comandaItens || []) {
-    if (item?.profissionalId && !seen.has(item.profissionalId)) {
-      seen.add(item.profissionalId);
-      ids.push(item.profissionalId);
-    }
-  }
-  const campoProf = state.fuzzyProfissional?.getValue();
-  if (campoProf && !seen.has(campoProf)) {
-    seen.add(campoProf);
-    ids.push(campoProf);
-  }
-  if (ids.length < 2) {
-    lastTipProfSignature = '';
-    box.classList.add('hidden');
-    box.innerHTML = '';
-    return;
-  }
-
-  box.classList.remove('hidden');
-  const signature = ids.join('|');
-  if (signature === lastTipProfSignature) return;
-  lastTipProfSignature = signature;
-
-  const profs = state.catalog?.profissionais || [];
-  const rowsHtml = ids.map((id, idx) => {
-    const person = profs.find(p => p.id === id);
-    const display = escapeHtml(person?.nome || `Profissional ${idx + 1}`);
-    const inputId = `coGorjetaProf_${idx}`;
-    const val = tipPerProf.get(id) || 0;
-    return `
-      <div class="co5-tip-prof-row">
-        <label for="${inputId}">${display}</label>
-        <input id="${inputId}" class="input-light co5-tip-prof-input" data-tip-prof="${escapeHtml(id)}" ${maskAttrs('currency', val)} />
-      </div>
-    `;
-  }).join('');
-
-  box.innerHTML = `
-    <div class="co5-tip-prof-head">
-      <strong>Gorjeta separada por profissional</strong>
-      <span class="co5-pill co5-pill-ok">Isenta de taxa do salão</span>
-    </div>
-    ${rowsHtml}
-  `;
-
-  box.querySelectorAll('.co5-tip-prof-input').forEach((inp) => {
-    inp.addEventListener('input', () => {
-      const pid = inp.dataset.tipProf;
-      if (pid) tipPerProf.set(pid, Math.max(0, readCents(inp) || 0));
-    });
-  });
-}
-
-export function coletarDadosEcossistema(orderTotalCentavos = lastOrderTotalCents) {
-  atualizarPreviewDelta(orderTotalCentavos);
-  const resgate = Math.max(0, Number(resgateCents) || 0);
-  const recebidoEl = el('coValorRecebido');
-  const valorRecebidoCentavos = recebidoEl ? readCents(recebidoEl) : null;
-  const gorjetas = [];
-  for (const [profissionalId, valorCentavos] of tipPerProf.entries()) {
-    if (profissionalId && valorCentavos > 0) gorjetas.push({ profissionalId, valorCentavos });
-  }
-  const active = Boolean(resgate > 0 || valorRecebidoCentavos !== null || gorjetas.length > 0 || activeClienteId);
-  return {
-    active,
-    resgateCarteiraCentavos: resgate,
-    valorRecebidoCentavos,
-    gorjetas,
-    creditLimitExceeded: creditLimitViolation,
-    offline: isOfflineCheckoutBlocked()
-  };
+// Pedido de carteira para o fechamento: null quando a comanda não usa crédito, fiado nem troco.
+export function carteiraDoFechamento(totalCentavos, trocoFormaCode) {
+  atualizarPreviewDelta(totalCentavos);
+  const { resgateCentavos, fiadoCentavos, trocoCentavos } = dividirComCarteira(totalCentavos);
+  if (!resgateCentavos && !fiadoCentavos && !trocoCentavos) return null;
+  if (!activeClienteId) throw new Error('Selecione um cliente para usar carteira ou registrar crédito/fiado.');
+  if (resgateCentavos > totalCentavos) throw new Error('O crédito usado passa do valor da comanda.');
+  if (creditLimitViolation) throw new Error('Saldo devedor excede o limite de crédito configurado para este cliente.');
+  if (creditoNoLugarDoFiado) throw new Error(`Use antes ${centsToBRL(creditoNoLugarDoFiado)} do crédito do cliente. Só o que faltar pode ficar fiado.`);
+  if (trocoAcimaDoTeto(trocoCentavos)) throw new Error(`O troco guardado passa de ${centsToBRL(accountSummary.troco_max_cents)}. Confira o valor recebido.`);
+  if (trocoCentavos && !trocoFormaCode) throw new Error('Selecione a forma de pagamento em que o troco entrou.');
+  return { resgateCentavos, fiadoCentavos, trocoCentavos, trocoFormaCode: trocoCentavos ? trocoFormaCode : null };
 }
 
 export function exibirResultadoEcossistema(ecoData, context = {}) {
   const resBox = el('coOnda05Result');
-  const quickBox = el('coQuickRebook');
-  const msgEl = el('coQuickRebookMsg');
   if (resBox) {
-    if (!ecoData) {
+    const { carteira } = context;
+    if (!ecoData && !carteira) {
       resBox.classList.add('hidden');
       resBox.innerHTML = '';
     } else {
-      const redeemed = Number(ecoData.resgate?.redeemed_cents || 0);
-      const deltaCents = Number(ecoData.delta?.balance_delta_cents || 0);
-      const cbCents = Number(ecoData.cashback?.cashback_cents || 0);
-      const expText = ecoData.cashback?.expires_at ? ` · vence ${formatBrDate(ecoData.cashback.expires_at)}` : '';
-      const tipCount = Array.isArray(ecoData.gorjetas?.tips) ? ecoData.gorjetas.tips.length : 0;
-      const tipSum = (ecoData.gorjetas?.tips || []).reduce((acc, t) => acc + Number(t.amount_cents || 0), 0);
+      const linha = (rotulo, valor) => (valor > 0 ? `<div class="row"><span>${escapeHtml(rotulo)}</span><b>${escapeHtml(centsToBRL(valor))}</b></div>` : '');
+      const cbCents = Number(ecoData?.cashback?.cashback_cents || 0);
+      const expText = ecoData?.cashback?.expires_at ? ` · vence ${formatBrDate(ecoData.cashback.expires_at)}` : '';
       resBox.innerHTML = `
-        <strong>Ecossistema Onda 05</strong>
-        ${redeemed > 0 ? `<div class="row"><span>Resgate carteira FIFO</span><b>${escapeHtml(centsToBRL(redeemed))}</b></div>` : ''}
-        ${ecoData.delta ? `<div class="row"><span>Ajuste em conta corrente</span><b>${escapeHtml((deltaCents >= 0 ? '+' : '-') + centsToBRL(Math.abs(deltaCents)))} (${escapeHtml(ecoData.delta.kind === 'fiado_debt' ? 'Fiado unidade' : ecoData.delta.kind === 'free_credit' ? 'Crédito livre' : 'Quitado')})</b></div>` : ''}
-        ${cbCents > 0 ? `<div class="row"><span>Cashback gerado${escapeHtml(expText)}</span><b>${escapeHtml(centsToBRL(cbCents))}</b></div>` : ''}
-        ${tipCount > 0 ? `<div class="row"><span>Gorjetas separadas (${escapeHtml(String(tipCount))}) · isenta salão</span><b>${escapeHtml(centsToBRL(tipSum))}</b></div>` : ''}
+        <strong>Conta do cliente</strong>
+        ${linha('Crédito usado', carteira?.resgateCentavos)}
+        ${linha('Ficou fiado', carteira?.fiadoCentavos)}
+        ${linha('Troco guardado como crédito', carteira?.trocoCentavos)}
+        ${linha('Cashback gerado' + expText, cbCents)}
       `;
-      resBox.classList.remove('hidden');
+      resBox.classList.toggle('hidden', !carteira && !cbCents);
     }
-  }
-  if (quickBox) {
-    const canRebook = Boolean(context.clienteId && context.servicoId && context.profissionalId);
-    quickRebookCtx = canRebook ? { ...context } : null;
-    quickBox.classList.toggle('hidden', !canRebook);
-    if (msgEl) msgEl.textContent = '';
   }
 }
 
-export function resetarEcossistemaCheckout() {
+export function resetarEcossistemaCheckout({ perguntarRecebido: perguntar = false } = {}) {
+  const informado = valorInformado();
+  recebidoConfirmado = null;
+  recebidoAConfirmar = perguntar && (recebidoAConfirmar || informado !== null);
+  recebidoAntes = perguntar ? informado ?? recebidoAntes : null;
+  recebidoBase = null;
   activeClienteId = null;
   accountSummary = null;
   resgateCents = 0;
   creditLimitViolation = false;
-  lastTipProfSignature = '';
-  tipPerProf.clear();
   const recEl = el('coValorRecebido');
   if (recEl) resetMasked(recEl);
-  const detEl = el('coDeltaDetails');
-  if (detEl) detEl.open = false;
   renderWalletBox(null);
-  sincronizarGorjetasProfissionais();
   atualizarPreviewDelta(0);
   exibirResultadoEcossistema(null, {});
 }
 
-async function agendarManutencaoRapida(dias) {
-  const ctx = quickRebookCtx;
-  const msgEl = el('coQuickRebookMsg');
-  if (!ctx || !ctx.clienteId || !ctx.servicoId || !ctx.profissionalId) return;
-  const btn15 = el('btnReagendar15d');
-  const btn21 = el('btnReagendar21d');
-  if (btn15) btn15.disabled = true;
-  if (btn21) btn21.disabled = true;
-  if (msgEl) msgEl.textContent = `Agendando retorno para +${dias} dias…`;
+// O que o rascunho guarda deste bloco. O resgate da carteira só é sinalizado: o saldo pode ter mudado.
+export function lerExtrasDoRascunho() {
+  const { recebido, base } = recebidoConfirmado || { recebido: el('coValorRecebido') ? readCents(el('coValorRecebido')) : null, base: recebidoBase };
+  return { valorRecebidoCentavos: recebido, tinhaResgate: resgateCents > 0, recebidoBaseCentavos: base, recebidoAConfirmar, recebidoAntesCentavos: recebidoAntes };
+}
 
-  const targetDate = addDays(todayStr(), dias);
-  const horarios = ['10:00', '11:00', '12:00', '09:00'];
-  try {
-    let agendamentoCriado = null;
-    let lastErr = null;
-    for (const horario of horarios) {
-      try {
-        agendamentoCriado = await api('/agenda', {
-          method: 'POST',
-          body: {
-            clienteId: ctx.clienteId,
-            servicoId: ctx.servicoId,
-            profissionalId: ctx.profissionalId,
-            data: targetDate,
-            horario,
-            permitirConflito: false
-          }
-        });
-        break;
-      } catch (err) {
-        lastErr = err;
-        if (err.status !== 409) throw err;
-      }
-    }
-    if (!agendamentoCriado) throw lastErr || new Error('Sem horário livre na data sugerida.');
-    const hora = String(agendamentoCriado.horario || '10:00').slice(0, 5);
-    if (msgEl) msgEl.textContent = `Manutenção (+${dias}d) marcada para ${formatBrDate(targetDate)} às ${hora}.`;
-    showBanner(`Retorno +${dias}d agendado.`, 'ok');
-    stateBus.dispatchEvent(new Event('agenda:recarregar'));
-  } catch (err) {
-    if (msgEl) msgEl.textContent = err.message || 'Não foi possível agendar retorno.';
-    showBanner(err.message || 'Erro no reagendamento rápido.', 'error');
-  } finally {
-    if (btn15) btn15.disabled = false;
-    if (btn21) btn21.disabled = false;
+export function restaurarExtrasDoRascunho({ valorRecebidoCentavos = null, recebidoBaseCentavos = null, recebidoAConfirmar: aConfirmar = false, recebidoAntesCentavos = null } = {}) {
+  recebidoAConfirmar = aConfirmar;
+  recebidoAntes = recebidoAntesCentavos;
+  recebidoBase = recebidoBaseCentavos;
+  if (Number.isFinite(valorRecebidoCentavos) && !podeLancarCarteira()) {
+    // Perdeu a permissão com a comanda em andamento: o valor não vale mais, mas também não vira o total em silêncio.
+    recebidoAConfirmar = true;
+    recebidoAntes = valorRecebidoCentavos;
+  } else if (Number.isFinite(valorRecebidoCentavos)) {
+    setMasked(el('coValorRecebido'), valorRecebidoCentavos, 'cents');
   }
 }
 
@@ -670,6 +698,55 @@ async function enviarNoDrawer(ctx, { form, tipo, path, body, enviando, sucesso, 
   }
 }
 
+const MOTIVOS_ESTORNO = {
+  erro_lancamento: 'Erro de lançamento', duplicidade: 'Cobrança em duplicidade', desistencia_cliente: 'Desistência do cliente',
+  insatisfacao: 'Insatisfação com o atendimento', outro: 'Outro'
+};
+
+const GRUPOS_EXTRATO = {
+  comissoes: 'Comissões', gorjetas: 'Gorjetas', estornos: 'Estornos', vales: 'Vales', pagamentos: 'Pagamentos', outros: 'Outros'
+};
+
+// Dia sem ano; o ano só aparece quando não é o mesmo da data de referência.
+function diaCurto(iso, base) {
+  const [ano, mes, dia] = String(iso || '').split('-');
+  return dia ? dia + '/' + mes + (base && String(base).slice(0, 4) !== ano ? '/' + ano : '') : '—';
+}
+
+// Analítico: o que foi, quando, de qual comanda e por que saiu. O valor vem pronto do servidor.
+export function linhaExtratoM16(e) {
+  const o = e.origem || {};
+  const servico = o.descricao;
+  const nomes = {
+    comando_item: servico || 'Comissão', comanda_estorno_item: servico ? servico + ' estornado' : 'Comissão estornada',
+    order_tip: 'Gorjeta', comanda_estorno_gorjeta: 'Gorjeta estornada', professional_advance: 'Vale',
+    min_guarantee_topup: 'Complemento da garantia mínima', settlement_batch: 'Pagamento recebido',
+    settlement_batch_reversal: 'Pagamento desfeito', subscription_cycle: 'Comissão de plano',
+    opening_balance: 'Saldo inicial', agendamento_no_show: 'Falta do cliente'
+  };
+  // Sem o dia do servidor (API anterior a esta tela), o dia ainda é o de São Paulo.
+  const detalhe = [diaCurto(e.dia || (e.created_at ? new Date(e.created_at).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }) : ''))];
+  if (o.comanda_data && o.comanda_data !== e.dia) detalhe.push('comanda de ' + diaCurto(o.comanda_data, e.dia) + (o.comanda_hora ? ', ' + o.comanda_hora : ''));
+  else if (o.comanda_hora) detalhe.push('comanda das ' + o.comanda_hora);
+  if (o.motivo_codigo) detalhe.push(MOTIVOS_ESTORNO[o.motivo_codigo] || 'Outro');
+  return `<li data-m16-lancamento="${escapeHtml(String(e.id))}"><span>${escapeHtml(nomes[e.source_type] || 'Outro lançamento')}<small>${escapeHtml(detalhe.join(' · '))}</small></span><b>${escapeHtml(moedaM16(e.net_cents))}</b></li>`;
+}
+
+// Sintético: um total por grupo, fechando no saldo. Tocar no grupo abre o analítico. Zerado ou repetido não aparece.
+export function extratoM16Html(data) {
+  const saldoAgora = data.account?.available_balance_cents ?? null;
+  const saldo = (rotulo, valor, id = '') => `<p class="mg-extrato-saldo"><span>${escapeHtml(rotulo)}</span><b${id ? ` id="${escapeHtml(id)}"` : ''}>${escapeHtml(moedaM16(valor))}</b></p>`;
+  // App e API publicam em horários diferentes: sem resumo, mostra as linhas e avisa. Não soma aqui nem diz que está vazio.
+  const semResumo = () => '<p class="mg-nota">Resumo indisponível agora. Estes são os lançamentos mais recentes.</p>'
+    + `<ul>${(data.entries || []).map(linhaExtratoM16).join('')}</ul>`;
+  const grupos = !Array.isArray(data.resumo) ? semResumo() : data.resumo.map(g => `<details data-grupo="${escapeHtml(g.grupo)}"><summary><span>${escapeHtml(GRUPOS_EXTRATO[g.grupo] || 'Outros')} <small>${escapeHtml(String(g.quantidade))}</small></span><b>${escapeHtml(moedaM16(g.total_cents))}</b></summary><ul>${
+    (data.entries || []).filter(e => e.grupo === g.grupo).map(linhaExtratoM16).join('')}</ul></details>`).join('');
+  return `<div class="mg-extrato">${String(data.saldo_anterior_cents ?? '0') === '0' ? '' : saldo('Antes do período', data.saldo_anterior_cents)}${
+    grupos || '<p class="mg-nota">Nenhum lançamento neste período.</p>'}${
+    data.saldo_final_cents != null && String(data.saldo_final_cents) !== String(saldoAgora) ? saldo('Fim do período', data.saldo_final_cents) : ''}${
+    saldo('Saldo agora', saldoAgora, 'o5ProfDisponivel')}</div>`;
+}
+
 function renderGanhosOnda05(data, ctx) {
   const { mes } = ctx;
   const box = el('ganhosContaOnda05');
@@ -690,40 +767,19 @@ function renderGanhosOnda05(data, ctx) {
     `<li><span>${escapeHtml(formatBrDate(b.period_start))}–${escapeHtml(formatBrDate(b.period_end))} · ${escapeHtml(b.nfse_reference || b.status || 'rascunho')}</span><b>Líq. ${escapeHtml(moedaM16(b.net_payout_cents || 0))}</b></li>`
   ).join('');
 
-  const tipos = {partner_quota:'Comissão (Salão-Parceiro)',tip_exempt:'Gorjeta isenta',advance_offset:'Vale / desconto',bonus:'Bônus',indemnity_no_show:'Indenização no-show'};
-  const extratoHtml = (data.entries || []).map(e => `<li data-m16-lancamento="${escapeHtml(String(e.id))}"><span>${escapeHtml(formatBrDate(e.created_at))} · ${escapeHtml(tipos[e.tax_classification] || 'Ajuste / repasse')}</span><b>${escapeHtml(moedaM16(e.net_cents))}</b></li>`).join('');
   box.classList.remove('hidden');
   box.innerHTML = `
-    <div class="co5-wallet-top">
-      <h3>Conta corrente do colaborador</h3>
-      <span class="co5-pill co5-pill-neutral">${escapeHtml(acc.tax_regime === 'salao_parceiro_cnpj' ? 'Salão-Parceiro · CNPJ' : (acc.tax_regime || 'Regime não informado'))}</span>
-    </div>
-    <div class="co5-kpi-grid">
-      <div class="co5-kpi-card">
-        <span class="co5-kpi-label">Saldo disponível</span>
-        <strong class="co5-kpi-val" id="o5ProfDisponivel">${escapeHtml(moedaM16(acc.available_balance_cents || 0))}</strong>
-      </div>
-      <div class="co5-kpi-card">
-        <span class="co5-kpi-label">Vales em aberto</span>
-        <strong class="co5-kpi-val" id="o5ProfValesAbertos">${escapeHtml(moedaM16(acc.open_vales_balance_cents || 0))}</strong>
-      </div>
-      <div class="co5-kpi-card">
-        <span class="co5-kpi-label">Limite vale (${escapeHtml(String(maxPct))}%)</span>
-        <strong class="co5-kpi-val" id="o5ProfLimiteVale">${escapeHtml(moedaM16(data.remaining_advance_allowance_cents || 0))}</strong>
-      </div>
-      <div class="co5-kpi-card">
-        <span class="co5-kpi-label">Garantia mínima/mês</span>
-        <strong class="co5-kpi-val">${escapeHtml(moedaM16(acc.min_guarantee_monthly_cents || 0))}</strong>
-      </div>
-    </div>
-    <ul class="co5-list" aria-label="Composição tributária no período">
-      <li><span>Comissão pura (Lei Salão-Parceiro)</span><b>${escapeHtml(moedaM16(totals.partner_quota || 0))}</b></li>
-      <li><span>Bônus e complemento garantia</span><b>${escapeHtml(moedaM16(totals.bonus || 0))}</b></li>
-      <li><span>Gorjetas isentas (fora da receita do salão)</span><b>${escapeHtml(moedaM16(totals.tip_exempt || 0))}</b></li>
-      <li><span>Indenização no-show</span><b>${escapeHtml(moedaM16(totals.indemnity_no_show || 0))}</b></li>
-    </ul>
-    <p class="co5-note">Vales / descontos no período: <b>${escapeHtml(moedaM16(totals.advance_offset || 0))}</b></p>
-    <details class="co5-disclosure"><summary>Extrato do período · até 25 lançamentos mais recentes</summary><ul class="co5-list">${extratoHtml || '<li>Nenhum lançamento neste período.</li>'}</ul></details>
+    ${extratoM16Html(data)}
+    <details class="co5-disclosure"><summary>Detalhes da conta</summary>
+      <ul class="co5-list">${[
+        ['Vales em aberto', acc.open_vales_balance_cents], [`Pode adiantar (até ${maxPct}%)`, data.remaining_advance_allowance_cents],
+        ['Garantia mínima por mês', acc.min_guarantee_monthly_cents], ['Comissão no período (Lei Salão-Parceiro)', totals.partner_quota],
+        ['Bônus e complemento da garantia', totals.bonus], ['Gorjetas isentas (fora da receita do salão)', totals.tip_exempt],
+        ['Indenização por falta', totals.indemnity_no_show], ['Vales e descontos no período', totals.advance_offset]
+      ].filter(([, valor]) => String(valor) !== '0').map(([item, valor]) => `<li><span>${escapeHtml(item)}</span><b>${escapeHtml(moedaM16(valor))}</b></li>`).join('')}
+        <li><span>Regime</span><b>${escapeHtml(acc.tax_regime === 'salao_parceiro_cnpj' ? 'Salão-Parceiro · CNPJ' : (acc.tax_regime || 'Não informado'))}</b></li>
+      </ul>
+    </details>
     ${canManage ? `
       <details class="co5-disclosure" id="o5ValeDisclosure">
         <summary>Solicitar vale (limite ${escapeHtml(String(maxPct))}%)</summary>
@@ -849,12 +905,7 @@ export function initContasOnda05() {
   window.addEventListener('online', syncOfflineBanner);
   window.addEventListener('offline', syncOfflineBanner);
 
-  el('coValorRecebido')?.addEventListener('input', () => {
-    atualizarPreviewDelta(lastOrderTotalCents);
-  });
-
-  el('btnReagendar15d')?.addEventListener('click', () => agendarManutencaoRapida(15));
-  el('btnReagendar21d')?.addEventListener('click', () => agendarManutencaoRapida(21));
+  el('coValorRecebido')?.addEventListener('input', mudouCarteira);
 
   onAuthContextChanged(limparDrawerGanhos);
   el('mgDrawer')?.addEventListener('close', () => {
@@ -874,6 +925,5 @@ export function initContasOnda05() {
   stateBus.addEventListener('checkout:draft-open', () => {
     syncOfflineBanner();
     atualizarCarteiraCliente(state.fuzzyCliente?.getValue() || null);
-    sincronizarGorjetasProfissionais();
   });
 }

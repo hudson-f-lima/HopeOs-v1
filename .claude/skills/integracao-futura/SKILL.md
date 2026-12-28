@@ -1,6 +1,6 @@
 ---
 name: integracao-futura
-description: Deixar ENCAMINHADA (sem implementar) uma funcionalidade do HOPE OS / KortexOS que depende de fornecedor, custo ou migration — gateway de pagamento, Pix, sinal, assinatura, NFS-e, WhatsApp API, pagamento de comissão, fechamento de caixa salvo, alertas. Use quando o usuário disser "deixar encaminhado", "integração futura", "preparar para o gateway", ou quando uma lacuna não couber na skill completar-lacuna.
+description: Deixar ENCAMINHADA, sem implementar, função do HOPE OS que depende de fornecedor, custo ou migration (gateway, Pix, sinal, assinatura, NFS-e, WhatsApp API, alertas). Use para "deixar encaminhado", "integração futura" ou lacuna que não cabe na completar-lacuna.
 ---
 
 # Integração futura — HOPE OS / KortexOS
@@ -40,9 +40,9 @@ Procure a saída manual que entrega parte do valor hoje e documente o limite:
 |---|---|
 | WhatsApp API | Lembrete com link wa.me enviado pela recepção |
 | NFS-e | CSV de serviços prestados para o contador |
-| Pagamento de comissão | Extrato de ganhos por profissional |
-| Fechamento salvo | Conferência do dia na tela |
 | Rastreio de erro | `X-Request-Id` |
+
+Já implementados, encaminhe só o que segue em aberto: fechamento de caixa salvo (D-017, ficha §5) e pagamento de comissão. O atual é o de Contas da equipe (M16), não liberado para uso; a rota da D-017 responde 410.
 
 ## 5. Quando o dono autorizar
 1. Reler a ficha e conferir se "Já existe" continua verdadeiro.

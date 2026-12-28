@@ -41,11 +41,11 @@ async function irPara(p, data) {
   const empresa = (await db('empresas'))[0];
   const profs = await db('profissionais');
   const ana = profs.find(x => x.nome === 'Ana'); const bruno = profs.find(x => x.nome === 'Bruno');
-  const barba = (await db('servicos')).find(s => s.nome === 'Barba');
+  const corte = (await db('servicos')).find(s => s.nome === 'Corte'); // serviço que Ana e Bruno fazem
   const cli = ['Movida Teste', 'Ocupante Teste', 'Paga Teste'].map(nome => ({ id: randomUUID(), empresa_id: empresa.id, nome, ativo: true }));
   await plantar('clientes', cli);
   const [m1, m2, m3] = [randomUUID(), randomUUID(), randomUUID()];
-  const ag = (id, c, prof, horario, status) => ({ id, empresa_id: empresa.id, profissional_id: prof.id, servico_id: barba.id, cliente_id: c.id, data: amanha, horario, duracao_min: 30, status, valor_centavos: 4000 });
+  const ag = (id, c, prof, horario, status) => ({ id, empresa_id: empresa.id, profissional_id: prof.id, servico_id: corte.id, cliente_id: c.id, data: amanha, horario, duracao_min: 30, status, valor_centavos: 4000 });
   await plantar('agendamentos', [ag(m1, cli[0], ana, '09:00:00', 'agendado'), ag(m2, cli[1], bruno, '10:00:00', 'agendado'), ag(m3, cli[2], ana, '11:00:00', 'concluido')]);
   await plantar('agendamento_eventos', [{ id: randomUUID(), empresa_id: empresa.id, agendamento_id: m3, tipo: 'status', payload: { de: 'em_atendimento', para: 'concluido', origem: 'checkout' }, created_at: new Date().toISOString() }]);
   const ativosDe = async c => (await db('agendamentos')).filter(a => a.cliente_id === c.id && ['agendado', 'confirmado'].includes(a.status));

@@ -96,13 +96,13 @@ Sem `marcadores=1`, a resposta é a de sempre.
 
 ## Autenticação (ADR-005)
 
-Toda rota `/api/*` (exceto `/api/health`, `/api/auth/*` e `/api/me`) exige `Authorization: Bearer <credencial>`. Três tipos, nunca intercambiáveis:
+Toda rota `/api/*` (exceto `/api/health`, `/api/auth/*` e `/api/me`) exige `Authorization: Bearer <credencial>`. Dois tipos aceitos, nunca intercambiáveis, e um desativado:
 
 | Credencial | Formato | `req.auth` | Autorização |
 |---|---|---|---|
 | Usuário | JWT do Supabase Auth (obtido em `/api/auth/login`) | `principal_type: 'user'`, `user_id`, `actor_id`, `empresa_id`, `role`, `unit_ids`, `profissional_id` | Matriz por papel (`backend/src/auth/rbac.js`) |
 | Integração | `kxi_<credentialId>_<segredo>` | `principal_type: 'integration'`, `integration_id`, `empresa_id`, `scopes` | Scope com o nome da ação |
-| Legado | `API_ACCESS_TOKEN` | `principal_type: 'legacy'`, só `empresa_id` | Tudo menos `/api/admin/*`; desligável (`LEGACY_TOKEN_AUTH_ENABLED=false`) |
+| Legado | `API_ACCESS_TOKEN` | Nenhum | **Desativado:** sempre 401 `LEGACY_AUTH_DISABLED` (PR #136) |
 
 Cabeçalhos opcionais (só seletores, validados contra o que o usuário já tem): `X-Empresa-Id` (obrigatório se o usuário tiver mais de uma empresa → senão 400 `EMPRESA_SELECTION_REQUIRED`), `X-Unidade-Id`.
 
@@ -194,7 +194,7 @@ Na remarcação pela equipe, `novaDuracaoMin` (opcional, inteiro de 10 a 480; fo
 
 ## Comandas por período (D-082)
 
-`GET /api/comandas?data=AAAA-MM-DD` (um dia, como antes) ou `?inicio=&fim=` (até 92 dias, inclusive), com permissão `comanda:historico`. Devolve `{data, inicio, fim, hoje, prazoDias, comandas, resumo:{comandas, recebidoCentavos, estornadoCentavos}}`, com as mais recentes primeiro. Erros 422: `INVALID_RANGE` (fim antes do início), `RANGE_TOO_LONG` e `INVALID_DATE`.
+`GET /api/comandas?data=AAAA-MM-DD` (um dia, como antes) ou `?inicio=&fim=` (até 92 dias, inclusive), com permissão `comanda:historico`. Devolve `{data, inicio, fim, hoje, prazoDias, comandas, resumo:{comandas, vendidoCentavos, recebidoCentavos, estornadoCentavos}}` (recebido só soma dinheiro, D-146; cada comanda traz `trocoGuardadoCentavos`, fora da venda, D-153), com as mais recentes primeiro. Erros 422: `INVALID_RANGE` (fim antes do início), `RANGE_TOO_LONG` e `INVALID_DATE`.
 
 ## D-013 — estorno de comanda (migration 009)
 - `POST /api/comandas/:id/estorno` (`checkout:estornar`: admin/gestor, só usuário)
@@ -202,7 +202,8 @@ Na remarcação pela equipe, `novaDuracaoMin` (opcional, inteiro de 10 a 480; fo
   - Resposta: 201 (novo) ou 200 (repetição idempotente) com `{estornoId, tipo, data, itensCentavos, comissaoCentavos, receitaEmpresaCentavos, gorjeta*, reembolsoCentavos, reembolsos, statusComanda}`.
   - 403 `INSUFFICIENT_ROLE` | `USER_PRINCIPAL_REQUIRED` | `ESTORNO_FORBIDDEN`.
   - 404 `COMANDA_NOT_FOUND`.
-  - 409 `ESTORNO_EXCEDE` | `ESTORNO_JA_TOTAL` | `IDEMPOTENCY_MISMATCH`.
+  - Com carteira (D-146), a resposta traz `carteira{dinheiroDevolvidoCentavos, creditoDevolvidoCentavos, fiadoCanceladoCentavos, fiadoPagoViraCreditoCentavos, cashbackCanceladoCentavos, cashbackJaUsadoCentavos, cashbackDescontadoCentavos}` (`cashbackJaUsadoCentavos` é `null` na repetição; o descontado saiu do crédito restante, D-148).
+  - 409 `ESTORNO_EXCEDE` | `ESTORNO_JA_TOTAL` | `IDEMPOTENCY_MISMATCH` | `ESTORNO_FIADO_INDETERMINADO` | `ESTORNO_CARTEIRA_SEPARADA` | `ESTORNO_CARTEIRA_DIVERGENTE`.
   - 422 `IDEMPOTENCY_KEY_REQUIRED` | `ESTORNO_PAYLOAD_INVALIDO` | `ESTORNO_PRAZO_EXPIRADO` (> 30 dias) | `ESTORNO_DATA_INVALIDA` | `ESTORNO_ITEM_INVALIDO` | `ESTORNO_ITENS_OBRIGATORIOS` | `ESTORNO_FORMA_OBRIGATORIA` | `ESTORNO_REEMBOLSO_DIVERGENTE` | `FORBIDDEN_FIELD`.
 - `GET /api/comandas/:id/estornos` e `GET /api/comandas?data=` (lista do dia com saldo estornável): RBAC `comanda:historico`.
 - Campos novos:
@@ -240,9 +241,19 @@ Na remarcação pela equipe, `novaDuracaoMin` (opcional, inteiro de 10 a 480; fo
     - `cancelado`/`reagendado ← agendado|confirmado|aguardando`;
     - `concluido ← agendado|confirmado|aguardando|em_atendimento`;
   - qualquer outra → 409 `INVALID_STATUS_TRANSITION` com `details.permitidoDe`.
+- **Serviço do profissional na agenda:** `POST /agenda`, remarcação que troca serviço ou profissional e série (prévia, criação e troca de profissional) → 422 `SERVICE_NOT_ALLOWED_FOR_PROFESSIONAL`, com a regra do fechamento. Empresa sem nenhum vínculo cadastrado aceita todos.
+- **Duração na agenda:** `PATCH /agenda/:id/duracao` que bate com outro atendimento do profissional → 409 `SCHEDULE_CONFLICT`; nada é gravado.
+- **Data na agenda:** data fora do formato, que não existe (`2027-02-30`) ou fora de 1900 a 2199 → 422 na agenda e na lista de espera (a semana continua em 400); `INVALID_DATE` ao marcar e remarcar.
 - **Checkout** (`/checkout/preview` e `/checkout/close`):
   - `descontoCentavos` e `gorjetaCentavos` inteiros ≥ 0 → senão 422 `INVALID_FIELD`;
   - desconto > total dos itens → 422 `INVALID_DISCOUNT`;
+  - forma de pagamento desativada → 422 `PAYMENT_METHOD_INACTIVE`; cliente que não é da empresa → 404 `CLIENT_NOT_FOUND`;
+  - `/checkout/close` exige `idempotencyKey` (1 a 200 caracteres) → senão 422 `IDEMPOTENCY_KEY_REQUIRED`; a prévia dispensa. Repetir um fechamento já gravado devolve o comprovante, mesmo com a forma desativada depois;
+  - **`itens[].ajustePreco` (D-150, opcional, só serviço):** `{tipo: 'combinado', valorCentavos}` (maior que zero) ou `{tipo: 'cortesia'}`; ausente ou `null` usa a tabela. Com cortesia, `payments` pode ser `[]` se nada mais tiver preço. Ajuste e `descontoCentavos` > 0 exigem `comanda:preco` e pessoa identificada (integração: 403 `ACTOR_REQUIRED`). Ajuste igual à tabela não é marcado. A prévia devolve no item `ajustePreco` e `precoTabelaCentavos`; `GET /comandas` devolve `ajustePreco` (o tipo) e `precoTabelaCentavos`. 403 `INSUFFICIENT_ROLE`; 422 `AJUSTE_PRECO_INVALIDO` | `AJUSTE_PRECO_COM_PLANO`;
+  - **`carteira` (D-146, opcional):** `{resgateCentavos, fiadoCentavos, trocoCentavos, trocoFormaCode}` ou `null`; exige `comanda:carteira` e cliente. `payments` leva só dinheiro (pode ser `[]`) e `payments + resgate + fiado = total`. A prévia devolve `carteira.recebidoCentavos`. 403 `INSUFFICIENT_ROLE`; 409 `APP_DESATUALIZADO`; 422 `CARTEIRA_INVALIDA` | `CLIENT_REQUIRED` | `PAYMENT_METHOD_RESERVED` | `INSUFFICIENT_WALLET_BALANCE` | `CREDITO_DISPONIVEL` (D-153: fiado com crédito sobrando na unidade; `details.disponivelCentavos`) | `CREDIT_LIMIT_EXCEEDED` | `GORJETA_FIADA` | `TROCO_ACIMA_DO_TETO` (D-147; o teto vem em `troco_max_cents` de `GET /contas/cliente/:id`);
+  - `POST /contas/checkout/ecossistema` só gera cashback e comissão: 409 `CARTEIRA_NO_FECHAMENTO` | `GORJETA_NAO_PAGA` | `GORJETA_JA_DIVIDIDA`;
+  - `POST /contas/cliente/:id/limite-fiado` (D-151, `comissoes:pagar`): `{limiteCentavos, versaoLimite}`, inteiros de 0 para cima; `versaoLimite` é o `credit_limit_version` que veio em `GET /contas/cliente/:id`. Devolve `{mudou, conta}`. 409 `LIMITE_JA_MUDOU` | 404 `CLIENT_NOT_FOUND`. Não muda dívida nem caixa;
+  - horário vinculado de dia futuro, no `APP_TIMEZONE` → 409 `AGENDAMENTO_FUTURO` na prévia e no fechamento (D-152); a repetição de comanda já gravada devolve o comprovante;
   - `/checkout/close` ignora `data`/`hora` do cliente: usa agora no `APP_TIMEZONE`.
 - **`GET /api/caixa/fechamento[?data=YYYY-MM-DD][&contadoDinheiroCentavos=N][&fundoTrocoCentavos=N]`**
   - **Contagem cega (D-099):** sem `painel:financeiro`, a resposta é `{ data, contagemCega: true, fechado, persistido, quantidadeComandas, fundoTrocoCentavos, ajustes: { itens (só os da própria pessoa) }, ultimoFechamento: { id, data, fundoTrocoCentavos, esperadoDinheiroCentavos, contadoDinheiroCentavos, diferencaCentavos, observacao, fechadoEm, desatualizado } | null, quantidadeFechamentos }`; o `contadoDinheiroCentavos` da consulta é ignorado. Com a permissão, a resposta completa ganha `contagemCega: false` e `fechado`. `POST /api/caixa/fechamentos`: com diferença ≠ 0, `observacao` (5 a 500 caracteres) é obrigatória → senão 422 `JUSTIFICATIVA_OBRIGATORIA`; sem `painel:financeiro` a resposta não traz `totalBrutoCentavos`.
@@ -269,7 +280,7 @@ Na remarcação pela equipe, `novaDuracaoMin` (opcional, inteiro de 10 a 480; fo
   - `POST /api/comissoes/pagamentos` — RBAC `comissoes:pagar` (admin, gestor; só usuário). Corpo `{profissionalId, tipo:'pagamento'|'vale', valorCentavos, referenciaMes?, observacao?, idempotencyKey}`. 201; repetição idêntica → 200 `idempotente:true`; mesma chave com outro pedido → 409 `IDEMPOTENCY_MISMATCH`; pagamento acima do saldo → 422 `PAYMENT_EXCEEDS_BALANCE` (`details.saldoCentavos`).
   - `POST /api/comissoes/pagamentos/:id/estorno` — corpo `{observacao (3–500), idempotencyKey}`. 404 `PAYMENT_NOT_FOUND`, 409 `ALREADY_REVERSED`, 422 `INVALID_REVERSAL`.
 - **Caixa com gravação** (D-017, migration 010)
-  - `GET /api/caixa/fechamento[?data&contadoDinheiroCentavos&fundoTrocoCentavos]` ganha `fundoTrocoCentavos`, `ajustes:{sangriasCentavos, suprimentosCentavos, itens}`, `dinheiro.vendasCentavos`, `persistido`, `quantidadeFechamentos` e `ultimoFechamento:{..., desatualizado}`. `dinheiro.esperadoCentavos` = fundo + vendas − estornos + suprimentos − sangrias.
+  - `GET /api/caixa/fechamento[?data&contadoDinheiroCentavos&fundoTrocoCentavos]` ganha `recebimentosCarteira.taxaCentavos` e `.porForma[].taxaCentavos` (taxa atual do cadastro, só informativa, D-153), `fundoTrocoCentavos`, `ajustes:{sangriasCentavos, suprimentosCentavos, itens}`, `dinheiro.vendasCentavos`, `persistido`, `quantidadeFechamentos` e `ultimoFechamento:{..., desatualizado}`. `dinheiro.esperadoCentavos` = fundo + vendas − estornos + suprimentos − sangrias.
   - `POST /api/caixa/ajustes` — RBAC `caixa:movimentar` (admin, gestor, recepção; só usuário). Corpo `{tipo:'sangria'|'suprimento', valorCentavos, motivo (3–300), data?, idempotencyKey}`. Sempre no dia corrente: `data` é o dia pretendido e, se não for hoje, 409 `CAIXA_DIA_DIFERENTE` sem gravar.
   - `POST /api/caixa/fechamentos` — corpo `{data?, contadoDinheiroCentavos, fundoTrocoCentavos?, observacao?, idempotencyKey}`. O esperado é calculado pelo servidor; campo desconhecido → 422. Dia futuro → 422 `INVALID_DATE`.
   - **Recuperação de tentativas:** `GET /api/caixa/ajustes/tentativa?idempotencyKey=` (`caixa:movimentar`) e `GET /api/caixa/fechamentos/tentativa?idempotencyKey=` (`caixa:fechar`), só leitura → `{ gravado, lancamento|null, hoje }`, apenas da própria pessoa na empresa em uso. `gravado: false` vale para o instante da consulta. Nos dois POSTs, repetir a chave só devolve o já gravado (`idempotente: true`) com o mesmo autor, dia, valores e texto; senão, 409 `IDEMPOTENCY_MISMATCH` com `details.lancamento`. `details.caixaNaoGravado: true` é a prova de que aquele envio não gravou; nenhum status HTTP isolado prova isso.

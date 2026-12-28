@@ -1,8 +1,8 @@
 // Conta → Equipe: permissões individuais (D-032). Proprietário e gerente acrescentam
 // permissões a uma pessoa, dentro da própria autoridade. O servidor decide o que cada um
 // pode mexer (campo "editaveis"); a tela só mostra isso. Nada é tirado do papel.
-// Ao profissional só se concede o que não mexe em dinheiro (decisão de 2026-11-15): agenda
-// de todos (as ações da agenda acompanham) e fechar comanda de qualquer profissional.
+// Ao profissional se concede agenda de todos (as ações da agenda acompanham), fechar comanda de qualquer
+// profissional e, só pelo proprietário, lançar fiado, crédito e troco (D-146).
 import { api } from '../api.js';
 import { state, stateBus, sessionPode } from '../state.js';
 import { escapeHtml, showBanner, openModal, closeModal, showModalError, clearModalError } from '../utils.js';
@@ -57,7 +57,7 @@ function abrir(id) {
   const marcadas = new Set(atual.permissoesExtras);
   const ehProf = atual.role === 'profissional';
   el('permPacote').innerHTML = ehProf
-    ? '<p class="list-count-hint">Ao profissional só se concede o que não mexe em dinheiro: a agenda de todos (agendar, remarcar e cancelar para qualquer profissional) e fechar comanda de qualquer profissional. Caixa, estorno, comissão e números de colegas, nunca. Ganhos, metas e desempenho continuam só dele.</p>'
+    ? '<p class="list-count-hint">Ao profissional se concede a agenda de todos (agendar, remarcar e cancelar para qualquer profissional), fechar comanda de qualquer profissional e, se o proprietário quiser, lançar fiado, crédito e troco. Caixa, estorno, comissão e números de colegas, nunca. Ganhos, metas e desempenho continuam só dele.</p>'
     : '<p class="list-count-hint">Itens marcados como "Sensível" (dinheiro ou dado pessoal) só o proprietário concede.</p>';
   const grupos = [...new Set(dados.catalogo.map(x => x.grupo))];
   el('permGrupos').innerHTML = grupos.map(g => {
