@@ -214,11 +214,11 @@ async function entrar(b, email, esperados = []) {
   await adicionarItem(rec, 'Corte', ana.nome);
   await adicionarItem(rec, 'Corte', bruno.nome);
   await adicionarItem(rec, 'Corte', ana.nome);
-  // O crédito vem antes do fiado (D-153): usa os R$ 30,00 que sobraram (15,00 do lote e 15,00 de troco).
+  // O crédito vem antes do fiado (D-153): usa os R$ 40,00 que sobraram (15,00 do seed, 15,00 de troco e 10,00 de cashback).
   await rec.click('#btnLinhaContaUsar');
-  await rec.waitForFunction(() => /Crédito usado: − R\$\s30,00/.test(document.getElementById('btnLinhaConta').textContent));
+  await rec.waitForFunction(() => /Crédito usado: − R\$\s40,00/.test(document.getElementById('btnLinhaConta').textContent));
   await adicionarItem(rec, 'Corte', bruno.nome);
-  // Subtotal 240,00 menos 30,00 de crédito; recebido 0,00 -> fiado 210,00 > limite 150,00 -> deve bloquear!
+  // Subtotal 240,00 menos 40,00 de crédito; recebido 0,00 -> fiado 200,00 > limite 150,00 -> deve bloquear!
   await escolherForma(rec, 'pix');
   await rec.click('#btnValorRecebido');
   await rec.fill('#coValorRecebido', '0');
@@ -234,17 +234,17 @@ async function entrar(b, email, esperados = []) {
   await rec.keyboard.press('Escape');
   confere('bloqueio de fiado impediu gravação da comanda acima do limite', (await db('comandos')).length === cmdsBeforeLimit);
 
-  // Ajustar para recebido 130,00 -> fiado 80,00 (dentro do limite 150,00) + Split payment
-  await informarRecebido(rec, 13000);
+  // Ajustar para recebido 120,00 -> fiado 80,00 (dentro do limite 150,00) + Split payment
+  await informarRecebido(rec, 12000);
   confere('fiado de 80,00 aceito dentro do limite', await rec.locator('#coDeltaErro').evaluate(e => e.classList.contains('hidden')));
 
-  // Split do que entra agora (130,00): 60,00 pix + 70,00 dinheiro; os outros 80,00 ficam fiados
+  // Split do que entra agora (120,00): 60,00 pix + 60,00 dinheiro; os outros 80,00 ficam fiados
   await rec.click('#coTilePagamento');
   await rec.click('#splitToggle');
   await rec.selectOption('.split-row-form[data-split-idx="0"]', 'pix');
   await rec.fill('.split-row-input[data-split-idx="0"]', '6000');
   await rec.selectOption('.split-row-form[data-split-idx="1"]', 'dinheiro');
-  confere('a última linha recebe só o que falta em dinheiro', /70,00/.test(await rec.textContent('.split-row-amount[data-split-idx="1"]')));
+  confere('a última linha recebe só o que falta em dinheiro', /60,00/.test(await rec.textContent('.split-row-amount[data-split-idx="1"]')));
   await rec.click('#splitRowsContainer [data-co-fechar]');
   await esperarConferido(rec);
   confere('a barra diz que os 80,00 que faltam viram fiado', /80,00: vira fiado/.test(await rec.textContent('#coTotalDif')));
