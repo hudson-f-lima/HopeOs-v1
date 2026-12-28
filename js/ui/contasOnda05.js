@@ -272,6 +272,12 @@ export function consultarContaDeNovo() {
   return atualizarCarteiraCliente(id);
 }
 
+// O servidor recusou pelo saldo ou pelo limite: o que a tela sabia da conta já não vale. Relê, sem crédito usado.
+const RECUSAS_DA_CONTA = ['CREDITO_DISPONIVEL', 'INSUFFICIENT_WALLET_BALANCE', 'CREDIT_LIMIT_EXCEEDED'];
+export function relerContaRecusada(err) {
+  if (RECUSAS_DA_CONTA.includes(err?.code) && activeClienteId) consultarContaDeNovo();
+}
+
 // Valor recebido: null volta a valer o total da comanda.
 export function definirRecebido(centavos) {
   setMasked(el('coValorRecebido'), centavos, 'cents');

@@ -23,7 +23,8 @@ import {
   isOfflineCheckoutBlocked as _isOfflineCheckoutBlocked,
   syncOfflineBanner as _syncOfflineBanner,
   lerExtrasDoRascunho as _lerExtrasDoRascunho,
-  restaurarExtrasDoRascunho as _restaurarExtrasDoRascunho
+  restaurarExtrasDoRascunho as _restaurarExtrasDoRascunho,
+  relerContaRecusada as _relerContaRecusada
 } from './contasOnda05.js';
 
 const atualizarCarteiraCliente = (...a) => (typeof _atualizarCarteiraCliente === 'function' ? _atualizarCarteiraCliente(...a) : undefined);
@@ -36,6 +37,7 @@ const resetarEcossistemaCheckout = (...a) => (typeof _resetarEcossistemaCheckout
 const isOfflineCheckoutBlocked = () => (typeof _isOfflineCheckoutBlocked === 'function' ? _isOfflineCheckoutBlocked() : false);
 const lerExtrasDoRascunho = () => (typeof _lerExtrasDoRascunho === 'function' ? _lerExtrasDoRascunho() : {});
 const restaurarExtrasDoRascunho = (...a) => (typeof _restaurarExtrasDoRascunho === 'function' ? _restaurarExtrasDoRascunho(...a) : undefined);
+const relerContaRecusada = err => (typeof _relerContaRecusada === 'function' ? _relerContaRecusada(err) : undefined);
 const syncOfflineBanner = () => (typeof _syncOfflineBanner === 'function' ? _syncOfflineBanner() : undefined);
 
 export function getVisibleCartItems() {
@@ -1091,6 +1093,7 @@ export async function simular() {
         aviso.textContent = err.message;
         aviso.classList.remove('hidden');
       } else {
+        relerContaRecusada(err);
         showBanner(desvincularSeAgendaInvalida(err), 'error');
       }
       falhou = true;
@@ -1254,6 +1257,7 @@ async function enviarFechamento(retomando) {
       if (daTela) {
         invalidatePreview();
         const msg = desvincularSeAgendaInvalida(err);
+        relerContaRecusada(err); // antes de marcar a parada: zerar o crédito usado muda o rascunho
         conferenciaParada = versaoDoRascunho();
         showBanner(msg === err.message ? msg + ' Corrija a comanda e confira de novo.' : msg, 'error');
       } else {

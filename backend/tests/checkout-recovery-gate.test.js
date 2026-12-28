@@ -1296,8 +1296,8 @@ const comoServidor = b => {
   return { revisaoFinanceira: 'r1', totals: { totalRecebidoCentavos: recebidoCentavos + (b.carteira?.resgateCentavos || 0) + (b.carteira?.fiadoCentavos || 0) },
     ...(b.carteira ? { carteira: { ...b.carteira, recebidoCentavos } } : {}) };
 };
-async function abrirComCarteira({ credito = 0, limite = 0, tetoTroco, permissao = true, storage = armazenamentoEmMemoria(), enviar, preview } = {}) {
-  const nomes = ['carteiraDigitada', 'dividirComCarteira', 'carteiraDoFechamento', 'atualizarCarteiraCliente', 'atualizarPreviewDelta', 'resetarEcossistemaCheckout', 'exibirResultadoEcossistema'];
+async function abrirComCarteira({ contaNoServidor = null, credito = 0, limite = 0, tetoTroco, permissao = true, storage = armazenamentoEmMemoria(), enviar, preview } = {}) {
+  const nomes = ['carteiraDigitada', 'dividirComCarteira', 'carteiraDoFechamento', 'atualizarCarteiraCliente', 'atualizarPreviewDelta', 'resetarEcossistemaCheckout', 'exibirResultadoEcossistema', 'relerContaRecusada'];
   const previews = [];
   const extras = {
     sessionPode: codigo => codigo === 'comanda:carteira' && permissao,
@@ -1311,7 +1311,7 @@ async function abrirComCarteira({ credito = 0, limite = 0, tetoTroco, permissao 
   const { document, state, stateBus } = fixture;
   const campo = document.getElementById('coValorRecebido');
   const deps = { document, state, stateBus, sessionPode: extras.sessionPode, onAuthContextChanged() {}, navigator: { onLine: true }, window: { addEventListener() {} },
-    api: async rota => (rota.endsWith('/simular-resgate') ? {} : { total_available_cents: String(credito), remaining_credit_limit_cents: String(limite), ...(tetoTroco ? { troco_max_cents: String(tetoTroco) } : {}), entries: [] }),
+    api: async rota => (rota.endsWith('/simular-resgate') ? {} : { total_available_cents: String(contaNoServidor ? contaNoServidor.credito : credito), remaining_credit_limit_cents: String(limite), ...(tetoTroco ? { troco_max_cents: String(tetoTroco) } : {}), entries: [] }),
     readCents: e => (e.centavos === undefined ? null : e.centavos), setMasked: (e, v) => { e.centavos = v; }, resetMasked: e => { e.centavos = undefined; }, maskAttrs: () => '',
     escapeHtml: String, centsToBRL: String, genIdempotencyKey: () => 'k', showBanner() {}, todayStr: () => '2026-12-27', addDays: d => d };
   conta = new Function(...Object.keys(deps), `'use strict';\n${carteiraSource}\nreturn { ${nomes.join()}, initContasOnda05, creditoAntesDoFiado };`)(...Object.values(deps));
@@ -1356,6 +1356,43 @@ test('com crédito sobrando a tela pede o crédito antes do fiado, e só envia d
   assert.deepEqual([semLimite.carteira.creditoAntesDoFiado(), semLimite.document.getElementById('coDeltaErro').classList.contains('hidden')], [600, true]);
   semLimite.receber(300);
   assert.equal(semLimite.document.getElementById('coDeltaErro').classList.contains('hidden'), false);
+});
+
+// O saldo mudou depois de aberta a comanda: a recusa relê a conta, e a tela oferece o que vale agora.
+test('recusa por saldo relê a conta na conferência e no fechamento, e a pessoa consegue seguir', async () => {
+  const recusar = (code, extra = {}) => { throw Object.assign(new Error(code), { code, status: 422, details: { checkoutNotCommitted: true }, ...extra }); };
+  const espera = () => new Promise(r => setTimeout(r, 5));
+  const servidorDe = conta => b => {
+    if ((b.carteira?.resgateCentavos || 0) > conta.credito) recusar('INSUFFICIENT_WALLET_BALANCE');
+    if (b.carteira?.fiadoCentavos && conta.credito > b.carteira.resgateCentavos) recusar('CREDITO_DISPONIVEL');
+    return comoServidor(b);
+  };
+  // A: entrou crédito depois de abrir.
+  const entrou = { credito: 0 };
+  const a = await abrirComCarteira({ contaNoServidor: entrou, limite: 5000, preview: servidorDe(entrou) });
+  entrou.credito = 300;
+  a.receber(400);
+  await a.fixtureSimular(); await espera();
+  assert.equal(a.carteira.creditoAntesDoFiado(), 300, 'a tela passa a oferecer o crédito novo');
+  a.usar(300);
+  assert.deepEqual(dinheiroECarteira(await a.fecharTudo())[1], parte(300, 300, 0));
+  // B: o crédito que a tela via acabou; o fiado volta a ser possível.
+  const saiu = { credito: 300 };
+  const b = await abrirComCarteira({ contaNoServidor: saiu, limite: 5000, preview: servidorDe(saiu) });
+  saiu.credito = 0;
+  b.receber(400); b.usar(300);
+  await b.fixtureSimular(); await espera();
+  assert.equal(b.carteira.creditoAntesDoFiado(), 0);
+  b.receber(400);
+  assert.deepEqual(dinheiroECarteira(await b.fecharTudo())[1], parte(0, 600, 0));
+  // C: mudou entre a conferência e o fechamento.
+  const meio = { credito: 0 };
+  let recusou = false;
+  const c = await abrirComCarteira({ contaNoServidor: meio, limite: 5000,
+    enviar: () => { if (!recusou) { recusou = true; meio.credito = 300; recusar('CREDITO_DISPONIVEL'); } return { saved: { comandoId: 'fechada-01' } }; } });
+  c.receber(400);
+  await c.fecharTudo(); await espera();
+  assert.equal(c.carteira.creditoAntesDoFiado(), 300);
 });
 
 const dinheiroECarteira = p => [p.payments, p.carteira];
