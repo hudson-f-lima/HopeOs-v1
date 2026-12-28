@@ -682,6 +682,37 @@ async function enviarNoDrawer(ctx, { form, tipo, path, body, enviando, sucesso, 
   }
 }
 
+const MOTIVOS_ESTORNO = {
+  erro_lancamento: 'Erro de lançamento', duplicidade: 'Cobrança em duplicidade', desistencia_cliente: 'Desistência do cliente',
+  insatisfacao: 'Insatisfação com o atendimento', outro: 'Outro'
+};
+
+// Uma linha do extrato: o que foi, quando, de qual comanda e por que saiu. O valor vem pronto do servidor.
+export function linhaExtratoM16(e) {
+  const o = e.origem || {};
+  const servico = o.descricao;
+  const nomes = {
+    comando_item: servico || 'Comissão', comanda_estorno_item: servico ? servico + ' estornado' : 'Comissão estornada',
+    order_tip: 'Gorjeta', comanda_estorno_gorjeta: 'Gorjeta estornada', professional_advance: 'Vale',
+    min_guarantee_topup: 'Complemento da garantia mínima', settlement_batch: 'Pagamento recebido',
+    settlement_batch_reversal: 'Pagamento desfeito', subscription_cycle: 'Comissão de plano',
+    opening_balance: 'Saldo inicial', agendamento_no_show: 'Falta do cliente'
+  };
+  const detalhe = [formatBrDate(e.dia)];
+  if (o.comanda_data) detalhe.push(`Comanda de ${formatBrDate(o.comanda_data)}${o.comanda_hora ? ` às ${o.comanda_hora}` : ''}`);
+  if (o.motivo_codigo) detalhe.push('Motivo: ' + (MOTIVOS_ESTORNO[o.motivo_codigo] || 'Outro'));
+  return `<li data-m16-lancamento="${escapeHtml(String(e.id))}"><span>${escapeHtml(nomes[e.source_type] || 'Outro lançamento')}<small>${escapeHtml(detalhe.join(' · '))}</small></span><b>${escapeHtml(moedaM16(e.net_cents))}</b></li>`;
+}
+
+export function extratoM16Html(data, { aberto = false } = {}) {
+  const linhas = data.entries || [];
+  const saldo = (rotulo, valor) => `<li><span>${escapeHtml(rotulo)}</span><b>${escapeHtml(moedaM16(valor))}</b></li>`;
+  return `<details class="co5-disclosure mg-extrato"${aberto ? ' open' : ''}><summary>Extrato do período · ${linhas.length} ${linhas.length === 1 ? 'lançamento' : 'lançamentos'}</summary><ul class="co5-list">${
+    saldo('Saldo no fim do período', data.saldo_final_cents)}${
+    linhas.map(linhaExtratoM16).join('') || '<li>Nenhum lançamento neste período.</li>'}${
+    saldo('Saldo antes do período', data.saldo_anterior_cents)}</ul></details>`;
+}
+
 function renderGanhosOnda05(data, ctx) {
   const { mes } = ctx;
   const box = el('ganhosContaOnda05');
@@ -702,8 +733,6 @@ function renderGanhosOnda05(data, ctx) {
     `<li><span>${escapeHtml(formatBrDate(b.period_start))}–${escapeHtml(formatBrDate(b.period_end))} · ${escapeHtml(b.nfse_reference || b.status || 'rascunho')}</span><b>Líq. ${escapeHtml(moedaM16(b.net_payout_cents || 0))}</b></li>`
   ).join('');
 
-  const tipos = {partner_quota:'Comissão (Salão-Parceiro)',tip_exempt:'Gorjeta isenta',advance_offset:'Vale / desconto',bonus:'Bônus',indemnity_no_show:'Indenização no-show'};
-  const extratoHtml = (data.entries || []).map(e => `<li data-m16-lancamento="${escapeHtml(String(e.id))}"><span>${escapeHtml(formatBrDate(e.created_at))} · ${escapeHtml(tipos[e.tax_classification] || 'Ajuste / repasse')}</span><b>${escapeHtml(moedaM16(e.net_cents))}</b></li>`).join('');
   box.classList.remove('hidden');
   box.innerHTML = `
     <div class="co5-wallet-top">
@@ -735,7 +764,7 @@ function renderGanhosOnda05(data, ctx) {
       <li><span>Indenização no-show</span><b>${escapeHtml(moedaM16(totals.indemnity_no_show || 0))}</b></li>
     </ul>
     <p class="co5-note">Vales / descontos no período: <b>${escapeHtml(moedaM16(totals.advance_offset || 0))}</b></p>
-    <details class="co5-disclosure"><summary>Extrato do período · até 25 lançamentos mais recentes</summary><ul class="co5-list">${extratoHtml || '<li>Nenhum lançamento neste período.</li>'}</ul></details>
+    ${extratoM16Html(data, { aberto: !canManage })}
     ${canManage ? `
       <details class="co5-disclosure" id="o5ValeDisclosure">
         <summary>Solicitar vale (limite ${escapeHtml(String(maxPct))}%)</summary>

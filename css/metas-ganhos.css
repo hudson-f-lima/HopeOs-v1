@@ -31,3 +31,5 @@
 #mgDrawer .mg-acoes button,#mgDrawer [data-mg-close],#mgDrawer button[type=submit]{min-height:48px;min-width:48px}
 .mg-titulo button{width:auto;flex:0 0 auto;min-height:48px;min-width:48px}.mg-titulo h2{flex:1;min-width:0}
 #mgEscopo{display:inline-block;max-width:100%;box-sizing:border-box;border:1px solid var(--border,#ddd);border-radius:8px;background:var(--bg-surface,#fff);padding:6px 8px;margin:8px 0}#mgEscopo:empty{display:none}
+
+.mg-extrato .co5-list span{min-width:0;overflow-wrap:anywhere}.mg-extrato .co5-list small{display:block;font-size:12px;color:var(--text-secondary)}.mg-extrato .co5-list b{white-space:nowrap}

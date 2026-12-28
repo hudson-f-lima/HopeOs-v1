@@ -84,6 +84,10 @@ async function entrar(b, email) {
   await minha.locator('button').focus();await prof.keyboard.press('Enter');await prof.waitForSelector('#mgDrawer[open] #o5ProfDisponivel');
   confere('profissional: extrato só leitura',!(await prof.isVisible('#mgVale'))&&!(await prof.isVisible('#mgLote'))&&await prof.locator('#o5ValeForm').count()===0);
   confere('profissional: saldo do drawer é ledger',(await prof.innerText('#o5ProfDisponivel')).replace(/\s/g,'')===brl(saldo(ana.id)));
+  const extratoAna=(await prof.locator('#mgDrawer .mg-extrato[open]').innerText()).replace(/\s+/g,' ');
+  confere('profissional: extrato aberto diz o que é e de qual comanda',/Gorjeta/.test(extratoAna)&&/Comanda de \d\d\/\d\d\/\d{4} às \d\d:\d\d/.test(extratoAna)&&!/Salão-Parceiro/.test(extratoAna),extratoAna);
+  await prof.locator('#mgDrawer .mg-extrato').scrollIntoViewIfNeeded();
+  await prof.screenshot({path:'/tmp/hopeos-extrato-profissional-mobile.png'});
   await prof.keyboard.press('Escape');
   confere('profissional: foco volta à linha',await minha.locator('button').evaluate(n=>n===document.activeElement));
   confere('profissional: sem overflow móvel',await prof.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
@@ -160,6 +164,26 @@ async function entrar(b, email) {
   assert.deepEqual(valoresCsv, valoresApi);
   assert.equal(valoresCsv.reduce((n,l) => n + l[1], 0), 0);
   console.log('P1.6 memória: estorno, extrato, caixa e CSV da mesma comanda reconciliados');
+  // Estorno com comissão: a linha negativa diz serviço, comanda e motivo.
+  const comissao = await fetch(`${API}/api/servicos/${corte.id}`, { method: 'PATCH', headers: { authorization: await autorizacaoAdmin(API), 'content-type': 'application/json' }, body: JSON.stringify({ comissaoPct: 40 }) });
+  assert.equal(comissao.status, 200);
+  const c3 = await preparar('/checkout/close', { data: hojeSP, idempotencyKey: 'e2e-gn-3', itens: [{ tipo: 'servico', servicoId: corte.id, profissionalId: outro.id }], payments: [{ formaCode: 'pix', valorCentavos: 6000 }] });
+  assert.ok(c3.ok, JSON.stringify(c3.error));
+  const estorno3 = await preparar(`/comandas/${c3.data.saved.comandoId}/estorno`, { tipo: 'total', idempotencyKey: 'e2e-gn-3-est', motivoCodigo: 'erro_lancamento', motivo: 'Estorno da jornada sintética' });
+  assert.ok(estorno3.ok, JSON.stringify(estorno3.error));
+  const contaOutro = await preparar(`/contas/colaborador/${outro.id}?inicio=${hojeSP.slice(0,7)}-01&fim=${hojeSP}`);
+  assert.ok(contaOutro.ok, JSON.stringify(contaOutro.error));
+  await admin.reload(); await admin.waitForSelector('#appRoot:not(.hidden)');
+  await admin.click('#navGestao'); await admin.click('#navMetas');
+  await admin.locator(`#metasEquipe [data-equipe-prof="${outro.id}"]`).click();
+  const extratoTela = admin.locator('#mgDrawer .mg-extrato');
+  await extratoTela.locator('summary').click();
+  const linhaEstorno = (await extratoTela.locator('li').filter({ hasText: 'Corte estornado' }).innerText()).replace(/\s+/g, ' ');
+  confere('extrato: estorno com serviço, comanda e motivo', /Comanda de .* às .* · Motivo: Erro de lançamento -R\$ 24,00/.test(linhaEstorno), linhaEstorno);
+  confere('extrato: saldo do fim do período é o saldo disponível', contaOutro.data.saldo_final_cents === contaOutro.data.account.available_balance_cents);
+  confere('extrato: sem overflow móvel', await admin.locator('#mgDrawer').evaluate(n => n.scrollWidth <= n.clientWidth + 1));
+  await extratoTela.scrollIntoViewIfNeeded();
+  await admin.screenshot({ path: '/tmp/hopeos-extrato-estorno-mobile.png' });
   console.log('ADMIN erros:', JSON.stringify(admin.erros));
 
   await b.close();

@@ -1816,6 +1816,7 @@ router.post('/comandas/:id/estorno', authorize('comanda:estornar'), async (req, 
         if (tx.state) {
           const f = { empresa_id: repo.empresaId };
           espelharEstornoNaMemoria(tx, {
+            estornos: await repo.list('comanda_estornos', { ...f, id: r.estornoId }),
             itensComanda: await repo.list('comando_itens', { ...f, comando_id: id }),
             estornoItens: await repo.list('comanda_estorno_itens', { ...f, estorno_id: r.estornoId }),
             estornoGorjetas: await repo.list('comanda_estorno_gorjetas', { ...f, estorno_id: r.estornoId })

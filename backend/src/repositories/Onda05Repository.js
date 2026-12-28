@@ -292,6 +292,46 @@ async function listEstornoLinhas(tx, empresaId, estornoId) {
   return { itens, gorjetas };
 }
 
+// Extrato do colaborador: de onde veio cada lançamento (serviço, comanda e código do motivo do estorno).
+// Só leitura, uma consulta por extrato; o texto livre do motivo fica de fora. Origem que não é comanda
+// (vale, pagamento, saldo inicial...) não entra: quem descreve é o source_type.
+const ORIGENS_COMANDA = ['comando_item', 'order_tip', 'comanda_estorno_item', 'comanda_estorno_gorjeta'];
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+async function listOrigemLancamentos(tx, empresaId, lancamentos) {
+  const alvo = lancamentos.filter(l => ORIGENS_COMANDA.includes(l.source_type) && UUID.test(String(l.source_id)));
+  if (!alvo.length) return new Map();
+  let linhas;
+  if (tx.state) {
+    const achar = (tabela, id) => (id && (tx.state[tabela] || []).find(r => r.empresa_id === empresaId && r.id === id)) || {};
+    linhas = alvo.map(l => {
+      const de = tipo => (l.source_type === tipo ? l.source_id : null);
+      const ei = achar('comanda_estorno_itens', de('comanda_estorno_item'));
+      const eg = achar('comanda_estorno_gorjetas', de('comanda_estorno_gorjeta'));
+      const ci = achar('comando_itens', de('comando_item') || ei.comando_item_id);
+      const c = achar('comandos', ci.comando_id || eg.comando_id || achar('order_tips', de('order_tip')).order_id);
+      return { id: l.id, descricao: ci.descricao, comanda_id: c.id, comanda_data: c.data, comanda_hora: c.hora,
+        motivo_codigo: achar('comanda_estornos', ei.estorno_id || eg.estorno_id).motivo_codigo };
+    });
+  } else {
+    linhas = (await tx.client.query(`
+      select l.id, ci.descricao, c.id as comanda_id, to_char(c.data, 'YYYY-MM-DD') as comanda_data,
+        to_char(c.hora, 'HH24:MI') as comanda_hora, e.motivo_codigo
+      from unnest($2::text[], $3::text[], $4::uuid[]) as l(id, tipo, origem)
+      left join public.comanda_estorno_itens ei on l.tipo = 'comanda_estorno_item' and ei.id = l.origem and ei.empresa_id = $1
+      left join public.comanda_estorno_gorjetas eg on l.tipo = 'comanda_estorno_gorjeta' and eg.id = l.origem and eg.empresa_id = $1
+      left join public.order_tips t on l.tipo = 'order_tip' and t.id = l.origem and t.empresa_id = $1
+      left join public.comando_itens ci on ci.id = coalesce(ei.comando_item_id, case when l.tipo = 'comando_item' then l.origem end)
+        and ci.empresa_id = $1
+      left join public.comandos c on c.id = coalesce(ci.comando_id, eg.comando_id, t.order_id) and c.empresa_id = $1
+      left join public.comanda_estornos e on e.id = coalesce(ei.estorno_id, eg.estorno_id) and e.empresa_id = $1`,
+    [empresaId, alvo.map(l => String(l.id)), alvo.map(l => l.source_type), alvo.map(l => l.source_id)])).rows;
+  }
+  return new Map(linhas.map(r => [String(r.id), {
+    descricao: r.descricao || null, comanda_id: r.comanda_id || null, comanda_data: r.comanda_data || null,
+    comanda_hora: r.comanda_hora ? String(r.comanda_hora).slice(0, 5) : null, motivo_codigo: r.motivo_codigo || null
+  }]));
+}
+
 // Hotfix H: gorjetas que a RPC checkout_close gravou em comando_gorjetas (fonte legada,
 // ainda lida por saldo, relatórios e estorno). O ledger M16 espelha estas linhas; não reparte de novo.
 async function listLegacyOrderTips(tx, empresaId, orderId) {
@@ -1036,6 +1076,7 @@ async function listUnitPayoutsForKey(tx, scope, key) {
 
 module.exports = {
   listEstornoLinhas,
+  listOrigemLancamentos,
   listUnidadesOrigemComanda,
   lockScope,
   findActivePricingRules,

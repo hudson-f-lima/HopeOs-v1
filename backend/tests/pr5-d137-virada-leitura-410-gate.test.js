@@ -37,6 +37,7 @@ const I2 = randomUUID();
 const IB = randomUUID();
 const G1 = randomUUID();
 const G2 = randomUUID();
+const T1 = randomUUID(); // order_tips de C1: origem da linha de gorjeta no ledger
 const users = { admin: randomUUID(), adminB: randomUUID(), gestorSelf: randomUUID(), recepcao: randomUUID(), prof1: randomUUID() };
 
 // Ledger (unidade U), à mão:
@@ -142,12 +143,13 @@ before(async () => {
     unidades,
     empresa_memberships: memberships.map(({ empresa_id, user_id }) => ({ empresa_id, user_id })),
     profissionais,
-    comandos: [{ id: C1, empresa_id: E, tips_total_cents: '1000' }],
-    order_tips: [{ id: randomUUID(), empresa_id: E, unidade_id: U, order_id: C1, professional_id: P1, amount_cents: '1000', tax_classification: 'tip_exempt', idempotency_key: tipKey, created_at: `${HOJE}T13:00:00Z` }],
+    comandos: [{ id: C1, empresa_id: E, data: HOJE, hora: '10:00', tips_total_cents: '1000' }],
+    comando_itens: [servico(I1, C1, E, P1, 10000, 4000)],
+    order_tips: [{ id: T1, empresa_id: E, unidade_id: U, order_id: C1, professional_id: P1, amount_cents: '1000', tax_classification: 'tip_exempt', idempotency_key: tipKey, created_at: `${HOJE}T13:00:00Z` }],
     professional_wallet_accounts: [contaDe(P1, 5000), contaDe(P2, 2500)],
     professional_wallet_ledger: [
       linha(`eco-comm:${C1}:${I1}`, P1, 'partner_quota', 4000, 'comando_item', I1),
-      linha(`order-tip/${tipKey}`, P1, 'tip_exempt', 1000, 'order_tip', randomUUID()),
+      linha(`order-tip/${tipKey}`, P1, 'tip_exempt', 1000, 'order_tip', T1),
       linha('opening:corte', P2, 'opening_balance', 2500, 'opening_balance', 'corte-2026-12')
     ],
     professional_settlement_batches: [],
@@ -215,6 +217,23 @@ test('estorno total de comanda pós-Hotfix H: partner_quota negativa e tip_rever
   // Legado preservado (dual-write mantido): estorno da gorjeta ligado à comando_gorjetas (FK da 009).
   const eg = banco.comanda_estorno_gorjetas.find(g => g.comando_id === C1);
   assert.deepEqual([eg.comando_gorjeta_id, eg.valor_liquido_centavos], [G1, 1000]);
+});
+
+test('extrato do colaborador: cada linha diz serviço, comanda e motivo do estorno; a soma fecha com o saldo', async () => {
+  const r = await req(`/api/contas/colaborador/eu?inicio=${HOJE.slice(0, 7)}-01&fim=${HOJE}`, { actor: 'prof1' });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  const { entries, account, saldo_anterior_cents, saldo_final_cents } = r.json.data;
+  const comanda = { comanda_id: C1, comanda_data: HOJE, comanda_hora: '10:00' };
+  const linhas = Object.fromEntries(entries.map(e => [e.source_type, [e.net_cents, e.dia, e.origem]]));
+  assert.deepEqual(linhas, {
+    comando_item: ['4000', HOJE, { descricao: 'Corte', ...comanda, motivo_codigo: null }],
+    order_tip: ['1000', HOJE, { descricao: null, ...comanda, motivo_codigo: null }],
+    comanda_estorno_item: ['-4000', HOJE, { descricao: 'Corte', ...comanda, motivo_codigo: 'erro_lancamento' }],
+    comanda_estorno_gorjeta: ['-1000', HOJE, { descricao: null, ...comanda, motivo_codigo: 'erro_lancamento' }]
+  });
+  assert.deepEqual([saldo_anterior_cents, saldo_final_cents, account.available_balance_cents], ['0', '0', '0']);
+  assert.equal(entries.reduce((t, e) => t + BigInt(e.net_cents), BigInt(saldo_anterior_cents)), BigInt(saldo_final_cents));
+  assert.equal(JSON.stringify(r.json).includes(MOTIVO.motivo), false, 'texto livre do motivo não vai para o extrato');
 });
 
 test('estorno de comanda histórica (gorjeta só no legado): compensa sem referência e não quebra a 009', async () => {

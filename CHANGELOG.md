@@ -1,5 +1,12 @@
 # Changelog
 
+## Extrato do colaborador explica cada valor
+
+- Cada linha diz o serviço, a comanda e, no estorno, o motivo. O estorno aparece como "Corte estornado", e não mais como comissão negativa. Vale, pagamento, pagamento desfeito e saldo inicial têm nome próprio.
+- O período vem inteiro, sem parar em 25 linhas, com o saldo antes e o saldo no fim. A soma das linhas fecha com o saldo.
+- O dia segue São Paulo: lançamento depois das 21h não aparece mais no dia seguinte.
+- Sem mudança de cálculo, permissão ou migration.
+
 ## Agenda recusa data que não existe
 
 - Marcar, remarcar, criar série, atendimento com vários serviços e lista de espera recusam uma data como 30/02 ou fora dos anos 1900 a 2199, com aviso, e nada é gravado. Antes, uns davam "Erro interno" e a série empurrava o início para março.
