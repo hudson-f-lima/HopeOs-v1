@@ -11,6 +11,14 @@
 - Se a resposta se perde, a tela diz que não sabe se gravou e confere na agenda antes de deixar agendar de novo. Resposta atrasada não fecha o agendamento seguinte, e só quem abriu a janela grava.
 - Só tela. Sem mudança nas regras da agenda, no servidor ou migration.
 
+## Extrato do colaborador explica cada valor
+
+- O extrato abre no resumo: um total para comissões, gorjetas, estornos, vales e pagamentos, até o saldo. Um toque no grupo mostra os lançamentos dele. O total do grupo é sempre a soma das linhas.
+- Cada lançamento diz o serviço, a comanda e, no estorno, o motivo. O estorno aparece como "Corte estornado", e não mais como comissão negativa.
+- O período vem inteiro, sem parar em 25 linhas. O que está zerado ou repetido não aparece; regime, garantia e limite de vale ficam em "Detalhes da conta".
+- O dia segue São Paulo: lançamento depois das 21h não aparece mais no dia seguinte.
+- Sem mudança de cálculo, permissão ou migration.
+
 ## Comanda: volta sozinha para a tela de origem
 
 - Depois de fechar, "Nova comanda" dá lugar a "Fechar sem reagendar": um toque volta para a Agenda, no mesmo dia e altura, ou para a lista de Comandas, na venda que acabou de fechar.
