@@ -4,7 +4,7 @@
 - Leia este contrato uma vez. Em seguida leia só a seção Estado atual de docs/PROJECT_STATE.md: é a única fonte do status (uso real, publicação, PRs retidos, prioridade) e diz como conferir se ainda vale. O resto daquele arquivo é histórico; TASKS.md e HANDOFF.md são índices.
 - Antes de seguir uma decisão D-xxx, confira em docs/DECISIONS_INDICE.yaml, com rg por número ou tema, se ela ainda vale; depois abra só a seção dela em DECISIONS.md.
 - Consulte docs/INDEX.md para localizar um documento. Não leia integralmente DECISIONS.md, PROJECT_STATE.md, CHANGELOG.md, lockfiles de dependências ou arquivos maiores que 20 KB.
-- Use git ls-files para inventário, rg -n em caminhos explícitos e sed -n em trechos de até 80 linhas. Sem varredura global por padrão.
+- Use git ls-files, rg/AST e leitura dirigida para buscas simples. CodeGraph é opcional em análise de dependências/impacto: índice fresco no SHA correto, reutilizado no mesmo ambiente; se faltar, volte à busca dirigida. MCP por runtime com acesso existente, sem novos segredos. SpannerCG só após ganho comprovado e autorização de custo/privacidade.
 - Carregue no máximo uma skill por tarefa. Não siga encadeamentos automáticos para outras skills; aplique as invariantes deste core e consulte referências do domínio apenas quando necessárias.
 - .claudeignore registra exclusões pretendidas; suporte nativo NÃO VERIFICADO. Delimite buscas explicitamente, independentemente desse arquivo. Exclusão de busca não proíbe leitura dirigida de documento canônico.
 - Ao alterar código, consulte apenas as seções pertinentes de ARCHITECTURE.md. Ao selecionar gates, consulte TESTING.md. SQL exige autorização e leitura dirigida do contrato vigente.
@@ -36,15 +36,17 @@
 - Classificações: REAL, PARCIAL, MOCKADO, HARDCODED, CRÍTICO, BLOQUEADO, DESCONHECIDO, OBSOLETO e CONTRADITÓRIO.
 - Aprovação documental e evidência de produção são distintas. Produção aprovada exige prova do ambiente e Red Team quando aplicável.
 - Corrija documentação in-place. Preserve auditorias, prompts históricos e evidências do Owner; não criar cópias *_REVISED/final.
-- Delegue apenas com ganho concreto, responsabilidade por arquivo, contexto mínimo e integração pelo coordenador. Paralelize frentes independentes com isolamento de branch.
+- Delegue apenas com ganho concreto, responsabilidade por arquivo, contexto mínimo e integração pelo coordenador. Paralelize frentes independentes com isolamento de branch. Ao terminar ou bloquear, encaminhe a próxima tarefa elegível; redistribua por capacidade/cota real, sem duplicar trabalho.
 - Use menor capacidade suficiente; escale por risco ou evidência nova. Sugestão de roteamento: Reasoning para segurança/fiscal/SQL; Fast para inventário/extração. Disponibilidade e temperatura dependem do runtime.
-- Alegações de economia de tempo, tokens ou custo exigem medição; inventário em disco não prova impacto de boot.
+- Auto-QA é do executor; auditoria final é de outra família de modelo, em sessão separada (Claude/GPT/Gemini), independentemente da plataforma. Aplique critérios e diff antes de ler o veredito do executor. Sem auditor compatível, mantenha o rascunho e siga tarefas independentes.
+- Registre no PR: executor/revisor (identidade e família/modelo efetivo), base/head SHA, achados, evidência verificável e PASS/FAIL. Identidade e autoria declaradas não provam independência; lacuna = DESCONHECIDO. CI/CodeQL e recuperação continuam obrigatórios. Sem promoção automática fora da política homologada e da autorização vigente.
+- Meça por função e risco: acerto na primeira tentativa, achados confirmados/falsos PASS, autonomia útil, retrabalho, espera/handoff, regressão e tokens/custo reais por entrega aceita. Não invente dados ou ranking; uma hipótese Kaizen por vez, antes/depois. CodeGraph não substitui testes nem comprova economia só por reduzir bytes.
 
 ## QA e publicação
 - Node 22 conforme .node-version. Execute da raiz ou resolva a raiz no runner; use ambiente offline com fixtures fictícias e sem credenciais reais.
 - QA focal: npm run test:ai -- <alias> somente para aliases permitidos; node --test <spec> somente para specs compatíveis. Scripts próprios usam o comando real documentado.
 - node:test suporta --test-reporter=dot. Não passe flags de outro runner. Capture stdout/stderr completos em log privado, preserve exit code antes de filtrar e exiba até 15 linhas úteis.
-- Máximo de duas tentativas de correção, cada uma com evidência nova; sem progresso ou falha de infraestrutura → HALT. Skills podem impor limite mais restrito.
+- Máximo de duas tentativas totais (uma correção focal com evidência nova); sem progresso ou falha de infraestrutura → HALT da frente, prossiga nas independentes. Não repita CI/revisão sem mudança ou necessidade comprovada; gates finais continuam obrigatórios.
 - Teste focal não substitui build, compatibilidade, gates SQL ou suítes exigidas pelo CI. Registre comando, SHA e exit code; nunca declare PASS para etapa não executada.
 - Para mudanças funcionais, prove o teste com controle negativo dirigido e registre-o no agregado correspondente. Registre E2E em CASOS; selecione cenários afetados conforme TESTING.md.
 - Fontes canônicas: apps/business/, apps/client/ e packages/shared/. scripts/public-assets.json identifica espelhos publicados. Edite fontes e execute compat:sync quando mudarem.
