@@ -1,5 +1,13 @@
 # Changelog
 
+## Comandas em linha do tempo
+
+- As duas listas de dentro de Comandas viram uma: a faixa de dias leva ao que foi recebido, à esquerda, e ao que falta cobrar, à direita. A tela Agenda não muda.
+- O que passou da hora sem cobrança nos últimos 7 dias fica no topo, com Cobrar. "Cliente faltou" e "Estornar" saem do detalhe, para quem já tinha a permissão.
+- O resumo mostra Recebido líquido e A cobrar, e filtra ao toque.
+- Buscar um cliente responde a última vez, a próxima vez e de quantos em quantos dias costuma voltar.
+- Sem migration e sem rota nova.
+
 ## Comanda: montar e fechar em blocos
 
 - A tela de montar segue o protótipo aprovado: cliente e colaborador lado a lado, itens, pagamento e gorjeta em um botão cada, e o total com o valor recebido. O lápis marca o que muda com um toque, e cada escolha abre uma janela.

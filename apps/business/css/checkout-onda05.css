@@ -469,10 +469,6 @@
   }
 }
 
-/* Fila de Comandas: atalho para o checkout ao lado da linha (o detalhe segue no toque da linha). */
-.comandas-linha{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:stretch;}
-.comandas-abrir{min-width:96px;min-height:48px;white-space:normal;}
-
 /* Comanda em três cartões por intenção: contexto, itens e recebimento. */
 /* Comanda guardada neste aparelho: linha discreta no topo; em falha, cor de erro. */
 .co5-rascunho{margin:0;flex-basis:100%;font-size:12px;line-height:1.3;color:var(--co5-ink-muted);}
