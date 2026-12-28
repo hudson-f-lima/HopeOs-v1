@@ -196,7 +196,7 @@ test('BU-10 apelido aparece ao lado do nome, escapado, e não entra no texto esc
 });
 
 test('BU-11 as cinco listas usam o módulo e nenhuma tem comparação própria de texto', () => {
-  for (const [arquivo, funcao] of [['ui/cadastros.js', 'renderClientesList'], ['ui/assinantes.js', 'render'], ['ui/agendaCard.js', 'sugerirClientes'], ['ui/agendaMes.js', 'desenharBusca'], ['app.js', 'filtrarGestao']]) {
+  for (const [arquivo, funcao] of [['ui/cadastros.js', 'renderClientesList'], ['ui/assinantes.js', 'renderLista'], ['ui/agendaCard.js', 'sugerirClientes'], ['ui/agendaMes.js', 'desenharBusca'], ['app.js', 'filtrarGestao']]) {
     const fonte = ler(arquivo);
     const corpo = fonte.slice(fonte.indexOf(`function ${funcao}(`)).split('\n}\n')[0];
     assert.match(corpo, /\bbuscar\(/, `${arquivo} não usa a busca do módulo`);
