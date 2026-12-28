@@ -32,7 +32,7 @@ const M_REC = randomUUID();
 const M_PROF = randomUUID();
 // Um cliente por caso do fechamento único: saldo, dívida e lotes não se misturam.
 const cx = Object.fromEntries(['fiado', 'quita', 'credito', 'troco', 'semSaldo', 'disputa', 'replay', 'perm', 'antigo', 'gorjeta', 'parcial', 'volta', 'pago',
-  'ambiguo', 'cashback', 'relatorio', 'entrada', 'vencido', 'teto', 'profReceb', 'varios', 'divergente', 'cbGasto', 'cbParte', 'cbVolta', 'cbOrdem', 'cbPartes', 'cbVence', 'cbAjuste', 'cbDevAjuste', 'cbDevVence', 'cbDevFica', 'cbDeNovo', 'cbTetoA', 'cbTetoB'].map(k => [k, randomUUID()]));
+  'ambiguo', 'cashback', 'relatorio', 'entrada', 'vencido', 'teto', 'profReceb', 'varios', 'divergente', 'cbGasto', 'cbParte', 'cbVolta', 'cbOrdem', 'cbPartes', 'cbVence', 'cbAjuste', 'cbDevAjuste', 'cbDevVence', 'cbDevFica', 'cbDeNovo', 'cbTetoA', 'cbTetoB', 'limite', 'revogado', 'preco'].map(k => [k, randomUUID()]));
 const SEM_LIMITE = randomUUID();
 const users = { admin: randomUUID(), recepcao: randomUUID(), prof1: randomUUID() };
 
@@ -78,7 +78,7 @@ before(async () => {
     membership_units: [{ membership_id: mAdmin, unit_id: U1 }, { membership_id: mRec, unit_id: U1 }, { membership_id: mProf, unit_id: U1 }]
   }));
   const clientes = [cliente(CLI, { debt_balance_cents: '600' }), cliente(CLI_SEM_FIADO), cliente(CLI_CONC, { debt_balance_cents: '600' }),
-    ...Object.values(cx).map(id => cliente(id, { credit_limit_cents: '15000' })), cliente(SEM_LIMITE, { credit_limit_cents: '0' })];
+    ...Object.values(cx).map(id => cliente(id, { credit_limit_cents: [cx.limite, cx.revogado].includes(id) ? '0' : '15000' })), cliente(SEM_LIMITE, { credit_limit_cents: '0' })];
   memDb = {
     empresas: [{ id: E1, nome: 'Salao Gate' }],
     unidades: [{ id: U1, empresa_id: E1, ativo: true }, { id: U2, empresa_id: E1, ativo: true }],
@@ -803,4 +803,247 @@ test('a gorjeta do profissional é a paga no fechamento, uma vez', async () => {
   const outra = await lancar(paga, 5000);
   assert.deepEqual([outra.status, outra.json.error?.code], [409, 'GORJETA_JA_DIVIDIDA']);
   assert.equal(gorjetas(), comUma);
+});
+
+// ---------- Preço combinado e cortesia por serviço (D-150) ----------
+const PRECO = 'comanda:preco';
+const comAjuste = (...ajustes) => ajustes.map(ajustePreco => ({ ...corte()[0], ...(ajustePreco ? { ajustePreco } : {}) }));
+const COMBINADO = { tipo: 'combinado', valorCentavos: 4500 };
+const CORTESIA = { tipo: 'cortesia' };
+const itensDe = id => memDb.comando_itens.filter(i => i.comando_id === id);
+const cotaParte = id => (flowStore.state.professional_wallet_ledger || []).filter(l => itensDe(id).some(i => i.id === l.source_id));
+
+test('preço combinado: total, comissão e recibo seguem o combinado, e o preço de tabela fica guardado', async () => {
+  const id = await vender(cx.antigo, { pago: 4500, carteira: null, itens: comAjuste(COMBINADO) });
+  const [item] = itensDe(id);
+  assert.deepEqual([item.preco_unitario_centavos, item.valor_liquido_centavos, item.comissao_centavos], [4500, 4500, 1800]);
+  assert.deepEqual(cotaParte(id).map(l => l.net_cents), ['1800']);
+  const comando = memDb.comandos.find(c => c.id === id);
+  assert.equal(comando.snapshot.preview.itens[0].precoTabelaCentavos, 6000);
+  assert.deepEqual(comando.snapshot.preview.itens[0].ajustePreco, COMBINADO);
+  assert.equal(comando.actor_id, users.admin, 'quem mudou o preço é quem fechou');
+  const lista = (await req(`/api/comandas?data=${HOJE}`, { actor: 'admin' })).json.data.comandas.find(c => c.id === id);
+  assert.deepEqual([lista.itens[0].ajustePreco, lista.itens[0].precoTabelaCentavos], ['combinado', 6000]);
+  const acima = await vender(cx.antigo, { pago: 7000, carteira: null, itens: comAjuste({ tipo: 'combinado', valorCentavos: 7000 }) });
+  assert.equal(itensDe(acima)[0].comissao_centavos, 2800);
+});
+
+test('cortesia fecha sem pagamento e sem comissão; estornar não devolve dinheiro', async () => {
+  const antes = await gaveta();
+  const id = await vender(cx.antigo, { carteira: null, itens: comAjuste(CORTESIA) });
+  assert.deepEqual([itensDe(id)[0].valor_liquido_centavos, itensDe(id)[0].comissao_centavos, cotaParte(id).length], [0, 0, 0]);
+  assert.equal(memDb.comando_pagamentos.filter(p => p.comando_id === id).length, 0, 'nenhum pagamento fictício');
+  assert.equal((await caixaDoDia()).ledger.consistente, true);
+  const r = await estornar(id);
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+  assert.equal(await gaveta(), antes);
+});
+
+test('cortesia ao lado de serviço pago e com gorjeta: só o pago entra, e a gorjeta chega inteira', async () => {
+  const antes = await gaveta();
+  const id = await vender(cx.antigo, { pago: 7000, carteira: null, gorjetaCentavos: 1000, itens: comAjuste(CORTESIA, null) });
+  assert.equal(await gaveta() - antes, 7000);
+  assert.deepEqual(itensDe(id).map(i => i.comissao_centavos).sort(), [0, 2400]);
+  const soGorjeta = await vender(cx.antigo, { pago: 1000, carteira: null, gorjetaCentavos: 1000, itens: comAjuste(CORTESIA) });
+  assert.equal(memDb.comando_gorjetas.find(g => g.comando_id === soGorjeta).valor_liquido_centavos, 1000);
+});
+
+test('zero só entra como cortesia escolhida; pedido malformado e pagamento faltando são recusados sem gravar', async () => {
+  const antes = memDb.comandos.length;
+  const codigo = async (ajuste, extra = {}) => (await fechar('admin', cx.antigo, { carteira: null, pago: 6000, itens: comAjuste(ajuste), ...extra })).json.error?.code;
+  for (const a of [{ tipo: 'combinado', valorCentavos: 0 }, { tipo: 'combinado' }, { tipo: 'combinado', valorCentavos: -1 }, { tipo: 'combinado', valorCentavos: 10.5 },
+    { tipo: 'combinado', valorCentavos: '4500' }, { tipo: 'combinado', valorCentavos: 100000001 }, { tipo: 'cortesia', valorCentavos: 100 }, { tipo: 'gratis' },
+    { ...COMBINADO, autor: users.prof1 }, 'cortesia', [], true]) {
+    assert.equal(await codigo(a), 'AJUSTE_PRECO_INVALIDO', JSON.stringify(a));
+  }
+  assert.equal(await codigo(COMBINADO, { pago: 0 }), 'PAYMENT_REQUIRED');
+  assert.equal(await codigo(COMBINADO, { itens: comAjuste(CORTESIA, null), pago: 0 }), 'PAYMENT_REQUIRED', 'a cortesia não cobre o outro serviço');
+  assert.equal(await codigo(COMBINADO), 'PAYMENT_TOTAL_MISMATCH');
+  assert.equal(await codigo(null, { itens: [{ ...corte()[0], precoUnitarioCentavos: 1 }] }), 'FRONTEND_FINANCIAL_INPUT_FORBIDDEN', 'preço solto continua proibido');
+  assert.equal(await codigo(null, { itens: [{ tipo: 'produto', produtoId: randomUUID(), quantidade: 1, ajustePreco: CORTESIA }] }), 'AJUSTE_PRECO_INVALIDO', 'só serviço');
+  assert.equal(await codigo(null, { itens: [{ ...corte()[0], assinaturaId: randomUUID(), ajustePreco: CORTESIA }] }), 'AJUSTE_PRECO_COM_PLANO');
+  assert.equal(memDb.comandos.length, antes);
+});
+
+test('só muda preço, dá cortesia ou desconto quem o proprietário libera; o profissional liberado muda só a própria comanda', async () => {
+  const mudar = [{ itens: comAjuste(COMBINADO), pago: 4500 }, { itens: comAjuste(CORTESIA) }, { descontoCentavos: 1500, pago: 4500 }];
+  await conceder(M_REC, []);
+  for (const actor of ['recepcao', 'prof1']) for (const pedido of mudar) {
+    const r = await fechar(actor, cx.antigo, { carteira: null, ...pedido });
+    assert.deepEqual([r.status, r.json.error?.code, r.json.error?.details?.action], [403, 'INSUFFICIENT_ROLE', PRECO], `${actor} ${JSON.stringify(pedido)}`);
+  }
+  const previa = await req('/api/checkout/preview', { actor: 'recepcao', method: 'POST', body: { clienteId: cx.antigo, itens: comAjuste(CORTESIA), payments: [], carteira: null } });
+  assert.equal(previa.status, 403, 'a prévia usa a mesma regra');
+  assert.equal((await conceder(M_PROF, [PRECO])).status, 200);
+  assert.equal((await conceder(M_REC, [PRECO])).status, 200);
+  for (const actor of ['recepcao', 'prof1']) for (const pedido of mudar) {
+    const r = await fechar(actor, cx.antigo, { carteira: null, ...pedido });
+    assert.equal(r.status, 201, JSON.stringify(r.json));
+    assert.equal(memDb.comandos.find(c => c.id === r.json.data.saved.comandoId).actor_id, users[actor]);
+  }
+  const colega = await fechar('prof1', cx.antigo, { carteira: null, itens: [{ ...corte(1, PROF2)[0], ajustePreco: CORTESIA }] });
+  assert.equal(colega.status, 403, 'a permissão não abre a comanda do colega');
+  assert.equal((await conceder(M_PROF, [])).status, 200);
+  assert.equal((await fechar('prof1', cx.antigo, { carteira: null, ...mudar[1] })).status, 403, 'revogada, deixa de valer na hora');
+});
+
+test('repetir o fechamento com outro preço é recusado; tirar o ajuste volta à tabela', async () => {
+  const key = randomUUID();
+  const pedido = { key, pago: 4500, carteira: null, itens: comAjuste(COMBINADO) };
+  const id = await vender(cx.antigo, pedido);
+  assert.equal((await fechar('admin', cx.antigo, pedido)).json.data.saved.comandoId, id);
+  const outro = await fechar('admin', cx.antigo, { ...pedido, itens: comAjuste(CORTESIA) });
+  assert.equal(outro.json.error?.code, 'IDEMPOTENCY_MISMATCH');
+  const previa = async ajuste => (await req('/api/checkout/preview', { actor: 'admin', method: 'POST',
+    body: { clienteId: cx.antigo, itens: [{ ...corte()[0], ...ajuste }], payments: dinheiro(6000), carteira: null } })).json.data;
+  const [sem, nulo] = [await previa({}), await previa({ ajustePreco: null })];
+  assert.equal(nulo.revisaoFinanceira, sem.revisaoFinanceira);
+  assert.ok(!('ajustePreco' in sem.itens[0]) && !('precoTabelaCentavos' in sem.itens[0]), 'comanda sem ajuste não muda de formato');
+});
+
+test('cortesia não se confunde com uso de plano do mesmo serviço, profissional e valor', () => {
+  const { conferirAjusteComPlano } = require('../src/engines/AjustePrecoEngine');
+  const item = { servicoId: CORTE, profissionalId: PROF, precoUnitarioCentavos: 0, ajustePreco: CORTESIA };
+  const uso = { servicoId: CORTE, profissionalId: PROF, precoUnitarioCentavos: 0 };
+  assert.throws(() => conferirAjusteComPlano([item], [uso]), { code: 'AJUSTE_PRECO_COM_PLANO' });
+  assert.doesNotThrow(() => conferirAjusteComPlano([item], [{ ...uso, profissionalId: PROF2 }]));
+  assert.doesNotThrow(() => conferirAjusteComPlano([{ ...item, ajustePreco: undefined }], [uso]));
+});
+
+test('mudar preço ou dar desconto exige pessoa identificada: integração com acesso ao caixa é recusada', async () => {
+  const nova = await req('/api/admin/integrations', { actor: 'admin', method: 'POST', body: { nome: 'Totem', scopes: ['checkout:write'] } });
+  assert.equal(nova.status, 201, JSON.stringify(nova.json));
+  const previa = async extra => {
+    const r = await fetch(base + '/api/checkout/preview', { method: 'POST',
+      headers: { authorization: 'Bearer ' + nova.json.data.secret, 'content-type': 'application/json' },
+      body: JSON.stringify({ itens: corte(), payments: dinheiro(6000), ...extra }) });
+    return [r.status, (await r.json()).error?.code];
+  };
+  assert.deepEqual(await previa({}), [200, undefined], 'pelo preço de tabela continua como antes');
+  assert.deepEqual(await previa({ itens: comAjuste(COMBINADO), payments: dinheiro(4500) }), [403, 'ACTOR_REQUIRED']);
+  assert.deepEqual(await previa({ descontoCentavos: 1500, payments: dinheiro(4500) }), [403, 'ACTOR_REQUIRED']);
+});
+
+test('o histórico marca só a linha que teve o preço mudado, mesmo com serviços iguais', async () => {
+  const marcas = async (pago, ...ajustes) => {
+    const id = await vender(cx.antigo, { pago, carteira: null, itens: comAjuste(...ajustes) });
+    const c = (await req(`/api/comandas?data=${HOJE}`, { actor: 'admin' })).json.data.comandas.find(x => x.id === id);
+    return c.itens.map(i => [i.valorLiquidoCentavos, i.ajustePreco || null]).sort((a, b) => a[0] - b[0]);
+  };
+  assert.deepEqual(await marcas(10500, COMBINADO, null), [[4500, 'combinado'], [6000, null]]);
+  assert.deepEqual(await marcas(9000, COMBINADO, COMBINADO), [[4500, 'combinado'], [4500, 'combinado']]);
+  // Combinar o próprio preço de tabela não muda nada: não há ajuste para marcar em nenhuma das linhas iguais.
+  assert.deepEqual(await marcas(12000, { tipo: 'combinado', valorCentavos: 6000 }, null), [[6000, null], [6000, null]]);
+});
+
+test('preço combinado e cortesia com limite de fiado, crédito e estorno: tudo pelo valor combinado, e repetir não muda nada', async () => {
+  // Limite direto no cadastro: a rota tem teto de pedidos por minuto, testado abaixo.
+  const limitar = centavos => { cli(cx.preco).credit_limit_cents = centavos; };
+  limitar('4500');
+  assert.equal((await fechar('admin', cx.preco, { carteira: { fiadoCentavos: 6000 } })).json.error?.code, 'CREDIT_LIMIT_EXCEEDED');
+  const pedido = { key: randomUUID(), itens: comAjuste(COMBINADO), carteira: { fiadoCentavos: 4500 } };
+  const fiada = await vender(cx.preco, pedido);
+  const gratis = await vender(cx.preco, { carteira: null, itens: comAjuste(CORTESIA) });
+  assert.deepEqual(await conta(cx.preco), { credito: 0, divida: 4500 }, 'a cortesia fecha com o limite todo usado e não vira dívida');
+
+  // O mesmo pedido, repetido depois de o limite cair e de a dívida ser paga, devolve a mesma comanda.
+  limitar('0');
+  await quitar(cx.preco, 4500);
+  assert.equal((await fechar('admin', cx.preco, pedido)).json.data.saved.comandoId, fiada);
+  assert.deepEqual(await conta(cx.preco), { credito: 0, divida: 0 });
+
+  // Fiado já pago volta como crédito, que paga outro serviço combinado; estornar devolve o combinado, não a tabela.
+  assert.equal((await estornar(fiada)).status, 201);
+  assert.deepEqual(await conta(cx.preco), { credito: 4500, divida: 0 });
+  const noCredito = await vender(cx.preco, { itens: comAjuste(COMBINADO, CORTESIA), carteira: { resgateCentavos: 4500 } });
+  assert.deepEqual(await conta(cx.preco), { credito: 0, divida: 0 });
+  for (const id of [noCredito, gratis]) assert.equal((await estornar(id)).status, 201);
+  assert.deepEqual(await conta(cx.preco), { credito: 4500, divida: 0 });
+  assert.equal((await caixaDoDia()).ledger.consistente, true);
+});
+
+// ---------- Limite de fiado do cliente (D-151) ----------
+test('limite de fiado: a gestão define, o fiado passa a valer e fica quem mudou, de quanto para quanto', async () => {
+  const url = `/api/contas/cliente/${cx.limite}/limite-fiado`;
+  const mudar = body => req(url, { actor: 'admin', method: 'POST', body });
+  const eventos = () => flowStore.state.domain_events.filter(e => e.event_type === 'carteira.limite_fiado_alterado' && e.aggregate_id === cx.limite);
+  assert.equal((await fechar('admin', cx.limite, { carteira: { fiadoCentavos: 6000 } })).json.error?.code, 'CREDIT_LIMIT_EXCEEDED', 'cliente novo nasce com limite zero');
+
+  const r = await mudar({ limiteCentavos: 10000, versaoLimite: 0 });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.deepEqual([r.json.data.conta.credit_limit_cents, r.json.data.conta.remaining_credit_limit_cents, r.json.data.conta.credit_limit_version], ['10000', '10000', 1]);
+  assert.equal((await fechar('admin', cx.limite, { pago: 2000, carteira: { fiadoCentavos: 4000 } })).status, 201);
+  assert.deepEqual(eventos().map(e => [e.payload_json.limite_anterior_cents, e.payload_json.limite_novo_cents, e.payload_json.actor_id]), [['0', '10000', users.admin]]);
+
+  // Repetir o mesmo pedido (resposta perdida) não grava de novo; outra pessoa mudou antes: recusa.
+  assert.equal((await mudar({ limiteCentavos: 10000, versaoLimite: 0 })).status, 200);
+  assert.equal(eventos().length, 1);
+  assert.equal((await mudar({ limiteCentavos: 50000, versaoLimite: 0 })).json.error?.code, 'LIMITE_JA_MUDOU');
+
+  // Baixar para menos do que o cliente deve não mexe na dívida: só impede fiado novo.
+  const baixo = await mudar({ limiteCentavos: 1000, versaoLimite: 1 });
+  assert.deepEqual([baixo.status, baixo.json.data.conta.debt_balance_cents, baixo.json.data.conta.remaining_credit_limit_cents], [200, '4000', '0']);
+  assert.equal((await fechar('admin', cx.limite, { pago: 5900, carteira: { fiadoCentavos: 100 } })).json.error?.code, 'CREDIT_LIMIT_EXCEEDED');
+  const quita = await req(`/api/contas/cliente/${cx.limite}/quitar-fiado`, { actor: 'recepcao', method: 'POST',
+    body: { valorCentavos: 4000, formaCode: 'dinheiro', motivo: 'Pagou o fiado', idempotencyKey: 'lim-quita' } });
+  assert.equal(quita.status, 201, 'a dívida continua podendo ser paga');
+  assert.equal(cli(cx.limite).credit_limit_cents, '1000');
+});
+
+test('limite de fiado: pedido antigo que chega de novo nunca reativa um limite revogado', async () => {
+  const url = `/api/contas/cliente/${cx.revogado}/limite-fiado`;
+  const mudar = (limiteCentavos, versaoLimite) => req(url, { actor: 'admin', method: 'POST', body: { limiteCentavos, versaoLimite } });
+  const limite = () => cli(cx.revogado).credit_limit_cents;
+  const recusar = async (motivo, ...pedidos) => {
+    const antes = limite();
+    for (const pedido of pedidos) assert.equal((await mudar(...pedido)).json.error?.code, 'LIMITE_JA_MUDOU', motivo + ': ' + pedido);
+    assert.equal(limite(), antes);
+  };
+
+  // A gestão confirma "sem fiado"; um pedido de R$ 100 feito antes, da mesma tela, só chega depois.
+  assert.equal((await mudar(0, 0)).status, 200);
+  await recusar('atrasado', [10000, 0]);
+
+  // Aplicado, revogado e repetido: o valor volta a ser o que o pedido viu, a versão não.
+  assert.equal((await mudar(10000, 1)).status, 200);
+  assert.equal((await mudar(0, 2)).status, 200);
+  await recusar('repetido', [10000, 1], [30000, 2], [30000, 2]);
+  assert.equal((await fechar('admin', cx.revogado, { carteira: { fiadoCentavos: 100 } })).json.error?.code, 'CREDIT_LIMIT_EXCEEDED');
+
+  // Outro valor em vigor: nenhum dos anteriores passa por cima dele.
+  assert.equal((await mudar(5000, 3)).status, 200);
+  await recusar('com outro valor', [0, 0], [10000, 0], [10000, 1], [0, 2], [30000, 2]);
+  const conta = await req(`/api/contas/cliente/${cx.revogado}`, { actor: 'admin' });
+  assert.deepEqual([conta.json.data.credit_limit_cents, conta.json.data.credit_limit_version], ['5000', 4], 'a ficha recebe a versão junto do valor');
+});
+
+test('limite de fiado: só a gestão muda, com valor inteiro e sem negativo; o cadastro do cliente não é atalho', async () => {
+  const url = `/api/contas/cliente/${SEM_LIMITE}/limite-fiado`;
+  const pedido = { limiteCentavos: 10000, versaoLimite: 0 };
+  for (const actor of ['recepcao', 'prof1']) assert.equal((await req(url, { actor, method: 'POST', body: pedido })).status, 403, actor);
+  assert.equal((await req(url, { method: 'POST', body: pedido })).status, 401);
+  for (const versaoLimite of [-1, 0.5, '0', null]) {
+    assert.equal((await req(url, { actor: 'admin', method: 'POST', body: { ...pedido, versaoLimite } })).status, 422, 'versão ' + versaoLimite);
+  }
+  for (const limiteCentavos of [-1, 10.5, '10000', null, 100000001]) {
+    assert.equal((await req(url, { actor: 'admin', method: 'POST', body: { ...pedido, limiteCentavos } })).status, 422, String(limiteCentavos));
+  }
+  assert.equal((await req(url, { actor: 'admin', method: 'POST', body: { limiteCentavos: 10000 } })).status, 422, 'sem a versão que a tela mostrava');
+  assert.equal((await req(`/api/contas/cliente/${randomUUID()}/limite-fiado`, { actor: 'admin', method: 'POST', body: pedido })).status, 404);
+  for (const campo of ['credit_limit_cents', 'creditLimitCents', 'limiteCentavos']) {
+    const novo = await req('/api/clientes', { actor: 'recepcao', method: 'POST', body: { nome: 'Cliente ' + campo, [campo]: 10000 } });
+    assert.ok(!Number(novo.json.data?.credit_limit_cents || 0), 'cadastro: ' + campo);
+    const edita = await req(`/api/clientes/${SEM_LIMITE}`, { actor: 'recepcao', method: 'PATCH', body: { nome: 'Cliente', [campo]: 10000 } });
+    assert.ok(!Number(edita.json.data?.credit_limit_cents || 0), 'edição: ' + campo);
+  }
+  assert.equal(cli(SEM_LIMITE).credit_limit_cents, '0');
+});
+
+test('limite de fiado: pedidos em laço da mesma pessoa param, sem travar outra', async () => {
+  const url = `/api/contas/cliente/${SEM_LIMITE}/limite-fiado`;
+  const pedir = actor => req(url, { actor, method: 'POST', body: { limiteCentavos: 0, versaoLimite: 0 } }).then(r => r.status);
+  const respostas = [];
+  for (let i = 0; i < 31; i++) respostas.push(await pedir('prof1'));
+  assert.deepEqual([respostas[0], respostas.at(-1)], [403, 429]);
+  assert.equal(await pedir('admin'), 200);
 });

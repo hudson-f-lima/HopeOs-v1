@@ -13,6 +13,7 @@ const { DEPOSIT_PAYMENT_CODE } = require('../flow/BookingDepositService');
 const { ehFormaCarteira, partesDaCarteira } = require('../engines/formasInternas');
 const { prepararEstornoCarteira, lancarEstornoCarteira, resumoDoEstorno } = require('../flow/EstornoCarteira');
 const { normalizarCarteira, incluirCarteiraNoCheckout, resumoDaCarteira, conferirCarteira, lancarCarteiraNoFechamento } = require('../flow/CarteiraNoFechamento');
+const { conferirAjusteComPlano, mudaPreco } = require('../engines/AjustePrecoEngine');
 const { fecharComLedger, lancarFechamentoNoLedger, espelharComandaNaMemoria, espelharEstornoNaMemoria, escopoDoFechamento } = require('../flow/FechamentoLedger');
 const { checkoutAnterior, revisaoFinanceira, comandoIdDoAgendamento, agendamentoDoCheckout, agendamentosDoCheckout, conflitoComandaDoAgendamento, AGENDAMENTO_COMANDA_JA_FECHADA } = require('../services/CheckoutReplay');
 const { exigirDataExistente, validateCreateAgendamentoPayload, validateStatusChangePayload, validateReagendamentoPayload, validateSlotsQuery, assertTransicaoStatus, TRANSICOES } = require('../validators/agenda.validator');
@@ -1299,7 +1300,7 @@ function incluirSinalNoCheckout(req, vinculo, resolved, cobertura) {
   const paid = vinculo?.ags.filter(ag => ag.deposit_status === 'paid') ?? [];
   if (!paid.length) return null;
   const deposits = req.app.locals.bookingDepositReservation?.deposits;
-  if (!deposits || vinculo.ags.length !== 1 || resolved.descontoCentavos !== 0 || cobertura.usos.length) {
+  if (!deposits || vinculo.ags.length !== 1 || resolved.descontoCentavos !== 0 || cobertura.usos.length || resolved.itens.some(item => item.ajustePreco)) {
     throw createAppError('CHECKOUT_SINAL_REQUER_CONCILIACAO', 'O sinal exige fechamento individual pelo preço de tabela.', 409);
   }
   const row = paid[0];
@@ -1318,6 +1319,15 @@ function incluirSinalNoCheckout(req, vinculo, resolved, cobertura) {
   ];
   resolved.payments = [...(resolved.payments ?? []), { formaCode: DEPOSIT_PAYMENT_CODE, valorCentavos: amount }];
   return { deposits, scope: { empresa_id: req.auth.empresa_id, unidade_id: row.unidade_id }, row, amount };
+}
+
+// Quem muda o preço da comanda (D-150): preço combinado, cortesia e desconto. A prévia e o fechamento usam a mesma regra.
+function conferirQuemMudaPreco(req, pedido) {
+  if (!mudaPreco(pedido) && !(Number(pedido.descontoCentavos ?? pedido.desconto_centavos ?? 0) > 0)) return;
+  if (!pode(req.auth, 'comanda:preco')) {
+    throw createAppError('INSUFFICIENT_ROLE', 'Você não tem permissão para mudar o preço, dar cortesia ou desconto. Peça ao proprietário em Conta › Equipe.', 403, { action: 'comanda:preco' });
+  }
+  if (!req.auth.actor_id) throw createAppError('ACTOR_REQUIRED', 'Mudar o preço ou dar desconto exige usuário autenticado.', 403);
 }
 
 // Carteira do cliente nesta comanda (D-146): quem pode lançar, em qual unidade e se há saldo e limite.
@@ -1348,10 +1358,12 @@ router.post('/checkout/preview', authorize('comanda:fechar'), async (req, res, n
     const repo = new SupabaseRepository(req.auth.empresa_id);
     const vinculo = await validarVinculoAgendamento(req, repo);
     const payload = validateCheckoutPayload(req.body);
+    conferirQuemMudaPreco(req, payload);
     const carteira = await carteiraDoCheckout(req, payload);
     const agora = agoraNoFuso(env.APP_TIMEZONE, clock.agora());
     const resolved = await buildServerResolvedCheckout(repo, payload, vinculo);
     const cobertura = await coberturaDaComanda(req, repo, payload, resolved, vinculo, agora);
+    conferirAjusteComPlano(resolved.itens, cobertura.usos);
     const sinal = incluirSinalNoCheckout(req, vinculo, resolved, cobertura);
     const formasDoComparativo = resolved.formasPagamento;
     incluirCarteiraNoCheckout(resolved, carteira);
@@ -1479,6 +1491,7 @@ router.post('/checkout/close', authorize('comanda:fechar'), async (req, res, nex
     if (await confirmarFechamentoAnterior()) return;
     verificouAusencia = true;
     recusarAppAntigo(pedido);
+    conferirQuemMudaPreco(req, pedido);
     const carteira = await carteiraDoCheckout(req, pedido);
     vinculo = await validarVinculoAgendamento(req, repo);
     const payload = { ...pedido };
@@ -1506,6 +1519,7 @@ router.post('/checkout/close', authorize('comanda:fechar'), async (req, res, nex
     payload.data = agora.data; payload.hora = hora;
     const resolved = await buildServerResolvedCheckout(repo, payload, vinculo);
     const cobertura = await coberturaDaComanda(req, repo, payload, resolved, vinculo, agora);
+    conferirAjusteComPlano(resolved.itens, cobertura.usos);
     const sinal = incluirSinalNoCheckout(req, vinculo, resolved, cobertura);
     incluirCarteiraNoCheckout(resolved, carteira);
     const preview = previewCheckout(resolved);
@@ -1614,6 +1628,14 @@ function validarDataQuery(valor, padrao) {
   return s;
 }
 
+// Preço de tabela do item que teve o preço mudado (D-150). O recibo guarda o item da prévia; serviço, profissional e
+// valor bastam para achá-lo: iguais nesses três têm a mesma tabela, e preço igual ao de tabela não é ajuste.
+function ajusteDoItem(comanda, item) {
+  const original = (comanda.snapshot?.preview?.itens || []).find(i => i.ajustePreco && i.servicoId === item.servico_id &&
+    i.profissionalId === item.profissional_id && i.precoUnitarioCentavos === Number(item.preco_unitario_centavos));
+  return original ? { ajustePreco: original.ajustePreco.tipo, precoTabelaCentavos: original.precoTabelaCentavos } : {};
+}
+
 function comandaComSaldo(c, ledger, hoje, nomes) {
   const doC = rows => rows.filter(r => r.comando_id === c.id);
   const estornos = doC(ledger.estornos);
@@ -1633,7 +1655,7 @@ function comandaComSaldo(c, ledger, hoje, nomes) {
     status: saldo.status,
     estornavel: saldo.status !== 'estornado' && dias >= 0 && dias <= PRAZO_DIAS,
     prazoAte: addDiasIso(String(c.data), PRAZO_DIAS),
-    itens: saldo.porItem.map(s => ({ id: s.item.id, tipo: s.item.tipo, descricao: s.item.descricao || null, quantidade: s.item.quantidade, restante: s.restante, valorLiquidoCentavos: s.item.valor_liquido_centavos, profissionalId: s.item.profissional_id || null })),
+    itens: saldo.porItem.map(s => ({ id: s.item.id, tipo: s.item.tipo, descricao: s.item.descricao || null, quantidade: s.item.quantidade, restante: s.restante, valorLiquidoCentavos: s.item.valor_liquido_centavos, profissionalId: s.item.profissional_id || null, ...ajusteDoItem(c, s.item) })),
     // Hotfix H: o que foi pago na venda (forma e valor), para o detalhe do Histórico.
     pagamentos: pagamentos.map(p => ({ formaCode: p.forma_code, valorCentavos: Number(p.valor_centavos || 0) })),
     // O estorno devolve a parte da carteira sozinho; aqui só as formas em que dinheiro pode voltar.

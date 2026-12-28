@@ -118,6 +118,21 @@ async function getClientReadOnly(tx, empresaId, clienteId) {
   return rows[0] || null;
 }
 
+// Versão do limite de fiado (D-151): quantas mudanças já foram registradas. Leia sob a trava do cliente para gravar.
+const EVENTO_LIMITE_FIADO = 'carteira.limite_fiado_alterado';
+async function countCreditLimitChanges(tx, empresaId, clienteId) {
+  if (tx.state) {
+    return (tx.state.domain_events || []).filter(e => e.empresa_id === empresaId && e.aggregate_type === 'clientes' &&
+      e.aggregate_id === clienteId && e.event_type === EVENTO_LIMITE_FIADO).length;
+  }
+  const { rows } = await tx.client.query(
+    `select count(*)::int as n from public.domain_events
+      where empresa_id=$1 and aggregate_type='clientes' and aggregate_id=$2 and event_type=$3`,
+    [empresaId, clienteId, EVENTO_LIMITE_FIADO]
+  );
+  return rows[0].n;
+}
+
 async function updateClientWalletState(tx, empresaId, clienteId, patch) {
   assertWritable(tx);
   if (tx.state) {
@@ -1028,6 +1043,7 @@ module.exports = {
   getClientForUpdate,
   getClientReadOnly,
   updateClientWalletState,
+  countCreditLimitChanges, EVENTO_LIMITE_FIADO,
   hasActiveB2cSubscription,
   getOrder,
   listOrderItems,

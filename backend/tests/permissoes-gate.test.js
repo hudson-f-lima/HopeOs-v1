@@ -15,7 +15,7 @@ const { setIdentityStore, createMemoryIdentityStore } = require('../src/auth/ide
 const { installMemoryBackend } = require('../src/dev/memoryBackend');
 const { SupabaseRepository } = require('../src/repositories/SupabaseRepository');
 const { ACTIONS, authorizeAuth } = require('../src/auth/rbac');
-const { PERMISSOES, permissoesEfetivas } = require('../src/auth/permissoes');
+const { PERMISSOES, permissoesEfetivas, motivoRecusa } = require('../src/auth/permissoes');
 const { gerarMatriz } = require('../scripts/gerar-matriz-permissoes');
 const { createAppError } = require('../src/errors');
 const { app } = require('../src/app');
@@ -116,7 +116,7 @@ test('G02 matriz documentada = matriz implementada (docs/PERMISSOES.md gerado do
   assert.strictEqual(doc, gerarMatriz(), 'rode: node backend/scripts/gerar-matriz-permissoes.js --escrever');
 });
 
-test('G03 mínimo por papel; ao profissional só se concede agenda de todos e comanda de qualquer um e, a critério do dono, fiado, crédito e troco (D-146)', () => {
+test('G03 mínimo por papel; ao profissional só se concede agenda de todos e comanda de qualquer um e, a critério do dono, fiado, crédito e troco (D-146) e preço, cortesia e desconto (D-150)', () => {
   const r = permissoesEfetivas('recepcao', []);
   for (const c of ['comanda:carteira', 'comanda:estornar', 'painel:financeiro', 'comissoes:pagar', 'metas:definir', 'catalogo:editar', 'equipe:permissoes', 'ganhos:ver']) assert.ok(!r[c], `recepção não deveria ter ${c}`);
   assert.deepStrictEqual([r['agenda:lembretes'], r['clientes:contato']], ['total', 'total']);
@@ -124,9 +124,13 @@ test('G03 mínimo por papel; ao profissional só se concede agenda de todos e co
   for (const c of ['agenda:ver', 'agenda:criar', 'agenda:encaixar', 'agenda:editar', 'agenda:atender', 'agenda:cancelar', 'comanda:fechar', 'ganhos:ver', 'metas:ver', 'desempenho:ver']) assert.strictEqual(p[c], 'proprio', c);
   for (const c of ['comanda:carteira', 'espera:ver', 'caixa:conferir', 'painel:operacional', 'clientes:editar', 'clientes:contato', 'agenda:lembretes']) assert.ok(!p[c], `profissional não deveria ter ${c}`);
   assert.deepStrictEqual([p['clientes:ver'], p['clientes:criar']], ['total', 'total'], 'vê o nome e cadastra cliente novo');
-  assert.deepStrictEqual(PERMISSOES.filter(x => x.profissional).map(x => x.codigo), ['agenda:ver', 'comanda:fechar', 'comanda:carteira']);
+  assert.deepStrictEqual(PERMISSOES.filter(x => x.profissional).map(x => x.codigo), ['agenda:ver', 'comanda:fechar', 'comanda:carteira', 'comanda:preco']);
   const dinheiro = PERMISSOES.filter(x => x.nivel !== 'operacao').map(x => x.codigo);
   for (const c of ['comanda:carteira', 'comanda:estornar', 'comissoes:pagar', 'caixa:fechar', 'caixa:movimentar', 'catalogo:editar', 'pagamentos:editar', 'estoque:ajustar', 'painel:financeiro', 'ganhos:ver', 'clientes:contato']) assert.ok(dinheiro.includes(c), `${c} deveria ser sensível`);
+  assert.deepStrictEqual(PERMISSOES.find(x => x.codigo === 'comanda:preco').padrao, { admin: 'total' }, 'preço e cortesia: só quem o proprietário libera (D-150)');
+  assert.ok(dinheiro.includes('comanda:preco'));
+  const conceder = role => motivoRecusa({ ator: { membership_id: 'x', role, permissoes_extras: ['comanda:preco'] }, alvo: { id: 'y', role: 'profissional' }, codigo: 'comanda:preco' });
+  assert.deepStrictEqual([conceder('admin'), conceder('gestor')], [null, 'SO_ADMIN_CONCEDE'], 'gerente liberado não repassa a permissão');
   assert.strictEqual(Object.keys(permissoesEfetivas('admin', [])).length, PERMISSOES.length, 'administrador tem todas');
 });
 

@@ -604,15 +604,15 @@ async function roteiroDaCarteira(f, store, linhas) {
       estornos: (await deles('comanda_estornos', 'comando_id')).length };
   };
   await comApi(store, f, async post => {
-    const fechar = (cliente, { pago = 0, carteira = null, key = randomUUID(), unidade } = {}) => post('/checkout/close', { idempotencyKey: key, clienteId: cliente,
-      itens: [{ tipo: 'servico', servicoId: f.servico, profissionalId: f.prof }], payments: pago ? [{ formaCode: 'pix', valorCentavos: pago }] : [], carteira }, unidade);
+    const fechar = (cliente, { pago = 0, carteira = null, key = randomUUID(), unidade, ajustePreco } = {}) => post('/checkout/close', { idempotencyKey: key, clienteId: cliente,
+      itens: [{ tipo: 'servico', servicoId: f.servico, profissionalId: f.prof, ...(ajustePreco ? { ajustePreco } : {}) }], payments: pago ? [{ formaCode: 'pix', valorCentavos: pago }] : [], carteira }, unidade);
     const depositar = async (cliente, valorCentavos) => {
       const r = await post(`/contas/cliente/${cliente}/creditos`, { valorCentavos, formaCode: 'pix', motivo: 'Crédito de teste', idempotencyKey: randomUUID() });
       assert.equal(r.status, 201, r.raw);
     };
     const estornar = (id, extra = {}) => post(`/comandas/${id}/estorno`, { tipo: 'total', motivoCodigo: 'erro_lancamento', motivo: 'Estorno de teste', idempotencyKey: randomUUID(), ...extra });
     const oito = fn => Promise.all(Array.from({ length: 8 }, (_, i) => fn(i)));
-    const [disputa, limite, volta, misto, gasto] = f.clientes;
+    const [disputa, limite, volta, misto, gasto, preco] = f.clientes;
 
     // Oito comandas disputam o mesmo crédito.
     await depositar(disputa, 1000);
@@ -620,6 +620,10 @@ async function roteiroDaCarteira(f, store, linhas) {
 
     // Oito comandas fiadas em duas unidades: o limite de R$ 25 é da empresa inteira.
     saida.fiado = [contar(await oito(i => fechar(limite, { carteira: { fiadoCentavos: 1000 }, unidade: i % 2 ? f.u2 : f.u1 }))), await estado(limite)];
+
+    // Oito pessoas mudam o limite do mesmo cliente (D-151): uma grava, as outras são avisadas, e a dívida fica igual.
+    saida.limite = [contar(await oito(i => post(`/contas/cliente/${limite}/limite-fiado`, { limiteCentavos: 100 * (i + 1), versaoLimite: 0 }, i % 2 ? f.u2 : f.u1))),
+      (await estado(limite)).divida, (await linhas('domain_events', { event_type: 'carteira.limite_fiado_alterado' })).length];
 
     // Partes iguais em dinheiro, crédito e fiado: fechar repetido e estornar repetido, ao mesmo tempo, têm um efeito.
     await depositar(volta, 400);
@@ -657,12 +661,62 @@ async function roteiroDaCarteira(f, store, linhas) {
     assert.deepEqual(descontos.map(r => r.status).sort(), [200, 200, 200, 200, 200, 200, 200, 201], descontos.map(r => r.raw).join('\n'));
     assert.deepEqual([...new Set(descontos.map(r => r.data.carteira.cashbackDescontadoCentavos))], [100]);
     saida.gasto = await estado(gasto);
+
+    // Preço combinado e cortesia (D-150): gravam o valor efetivo, guardam o de tabela e estornam só o que entrou.
+    saida.preco = [];
+    for (const [ajustePreco, pago] of [[{ tipo: 'combinado', valorCentavos: 700 }, 700], [{ tipo: 'cortesia' }, 0]]) {
+      const r = await fechar(preco, { ajustePreco, pago });
+      assert.equal(r.status, 201, r.raw);
+      const id = r.data.saved.comandoId;
+      const [item] = await linhas('comando_itens', { comando_id: id });
+      const [comando] = await linhas('comandos', { id });
+      const e = await estornar(id);
+      assert.equal(e.status, 201, e.raw);
+      saida.preco.push([item.preco_unitario_centavos, comando.snapshot.preview.itens[0].precoTabelaCentavos, comando.snapshot.preview.itens[0].ajustePreco.tipo,
+        comando.actor_id === f.ator, (await linhas('comando_pagamentos', { comando_id: id })).length]);
+    }
+    saida.preco.push(await estado(preco));
   });
   return saida;
 }
 
+// O limite cai (D-151) enquanto uma comanda fiada espera a trava: vale o limite novo, não o que a prévia leu.
+async function limiteBaixaDuranteAComanda(f, q) {
+  const cliente = f.clientes[5];
+  await comApi(new PostgresFlowStore(pool), f, async post => {
+    const fiar = () => post('/checkout/close', { idempotencyKey: randomUUID(), clienteId: cliente, payments: [],
+      itens: [{ tipo: 'servico', servicoId: f.servico, profissionalId: f.prof }], carteira: { fiadoCentavos: 1000 } });
+    const divida = async () => Number((await q('select debt_balance_cents from public.clientes where id=$1', [cliente])).rows[0].debt_balance_cents);
+    const gestao = await pool.connect();
+    try {
+      await gestao.query('begin');
+      await gestao.query('update public.clientes set credit_limit_cents=500 where id=$1', [cliente]);
+      const comanda = fiar();
+      const pid = gestao.processID;
+      for (let i = 0; ; i++) {
+        const { rows } = await q('select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))', [pid]);
+        if (rows.length) break;
+        assert.ok(i < 500, 'a comanda precisa esperar a trava do limite');
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      await gestao.query('commit');
+      const r = await comanda;
+      assert.equal(r.code, 'CREDIT_LIMIT_EXCEEDED', r.raw);
+      assert.equal(await divida(), 0);
+    } finally { await gestao.query('rollback'); gestao.release(); }
+
+    // Pela API, na ordem que calhar: ou a comanda entra antes, ou é recusada. Depois da redução, mais nenhuma.
+    assert.equal((await post(`/contas/cliente/${cliente}/limite-fiado`, { limiteCentavos: 1000, versaoLimite: 0 })).status, 200);
+    const [venda, reducao] = await Promise.all([fiar(), post(`/contas/cliente/${cliente}/limite-fiado`, { limiteCentavos: 500, versaoLimite: 1 })]);
+    assert.equal(reducao.status, 200, reducao.raw);
+    assert.ok(venda.status === 201 || venda.code === 'CREDIT_LIMIT_EXCEEDED', venda.raw);
+    assert.equal(await divida(), venda.status === 201 ? 1000 : 0);
+    assert.equal((await fiar()).code, 'CREDIT_LIMIT_EXCEEDED');
+  });
+}
+
 const cenarioDaCarteira = () => ({ empresa: randomUUID(), u1: randomUUID(), u2: randomUUID(), ator: randomUUID(), membership: randomUUID(),
-  servico: randomUUID(), prof: randomUUID(), clientes: Array.from({ length: 5 }, () => randomUUID()) });
+  servico: randomUUID(), prof: randomUUID(), clientes: Array.from({ length: 6 }, () => randomUUID()) });
 
 test('D-146 PG17 × memória: carteira no fechamento e no estorno, com oito pedidos ao mesmo tempo', async () => {
   restaurarPrototipoReal();
@@ -686,6 +740,7 @@ test('D-146 PG17 × memória: carteira no fechamento e no estorno, com oito pedi
       const extra = Object.keys(filtro).map((k, i) => ` and ${k} = $${i + 2}`).join('');
       return (await q(`select * from public.${tabela} where empresa_id = $1${extra}`, [f.empresa, ...Object.values(filtro)])).rows;
     });
+    await limiteBaixaDuranteAComanda(f, q);
   } finally { Object.assign(real, originais); }
 
   const m = cenarioDaCarteira();
@@ -700,7 +755,7 @@ test('D-146 PG17 × memória: carteira no fechamento e no estorno, com oito pedi
   const db = installMemoryBackend(structuredClone(base));
   const store = new MemoryFlowStore(structuredClone(base));
   const emMemoria = await roteiroDaCarteira(m, store, async (tabela, filtro = {}) =>
-    ((['clientes', 'client_wallet_ledger'].includes(tabela) ? store.state : db)[tabela] || [])
+    ((['clientes', 'client_wallet_ledger', 'domain_events'].includes(tabela) ? store.state : db)[tabela] || [])
       .filter(l => l.empresa_id === m.empresa && Object.entries(filtro).every(([k, v]) => l[k] === v)));
   restaurarPrototipoReal();
 
@@ -708,11 +763,14 @@ test('D-146 PG17 × memória: carteira no fechamento e no estorno, com oito pedi
     { credito: 0, divida: 0, comandas: 1, ledger: 0, vendido: 1000, pagamentos: 1000, estornos: 0 }]);
   assert.deepEqual(noBanco.fiado, [{ 201: 2, '422 CREDIT_LIMIT_EXCEEDED': 6 },
     { credito: 0, divida: 2000, comandas: 2, ledger: -2000, vendido: 2000, pagamentos: 2000, estornos: 0 }]);
+  assert.deepEqual(noBanco.limite, [{ 200: 1, '409 LIMITE_JA_MUDOU': 7 }, 2000, 1]);
   assert.deepEqual(noBanco.estorno[1], { dinheiroDevolvidoCentavos: 300, creditoDevolvidoCentavos: 400, fiadoCanceladoCentavos: 300,
     fiadoPagoViraCreditoCentavos: 0, cashbackCanceladoCentavos: 0, cashbackDescontadoCentavos: 0 });
   assert.deepEqual([noBanco.estorno[2].credito, noBanco.estorno[2].divida, noBanco.estorno[2].estornos], [400, 0, 1]);
   assert.deepEqual([noBanco.misto.credito, noBanco.misto.divida, noBanco.misto.comandas, noBanco.misto.estornos], [5400, 0, 8, 4]);
   assert.deepEqual([noBanco.gasto.credito, noBanco.gasto.divida, noBanco.gasto.ledger, noBanco.gasto.estornos], [900, 0, 900, 1]);
+  assert.deepEqual(noBanco.preco, [[700, 1000, 'combinado', true, 1], [0, 1000, 'cortesia', true, 0],
+    { credito: 0, divida: 0, comandas: 2, ledger: 0, vendido: 700, pagamentos: 700, estornos: 2 }]);
   assert.deepEqual(emMemoria, noBanco);
 });
 

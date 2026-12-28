@@ -66,9 +66,10 @@ function validarConfirmacao() {
   el('btnConfirmarEstorno').disabled = !el('estConfirmo').checked;
 }
 
-function abrir(id) {
-  atual = lista.find(c => c.id === id);
-  if (!atual) return;
+// Também aberto pelo recibo em Comandas (D-149): mesmo formulário, mesma rota.
+export function abrirEstornoDaComanda(comanda) {
+  if (!comanda || !podeEstornar()) return;
+  atual = comanda;
   chave = (crypto.randomUUID && crypto.randomUUID()) || `est-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   el('estErro').classList.add('hidden'); el('estErro').textContent = '';
   el('estResumo').textContent = `Comanda de ${String(atual.data).split('-').reverse().join('/')} · recebido ${centsToBRL(atual.recebidoCentavos ?? atual.totalRecebidoCentavos)}${atual.creditoUsadoCentavos ? ` · crédito usado ${centsToBRL(atual.creditoUsadoCentavos)}` : ''}${atual.fiadoCentavos ? ` · fiado ${centsToBRL(atual.fiadoCentavos)}` : ''} · estorno até ${String(atual.prazoAte).split('-').reverse().join('/')}`;
@@ -140,7 +141,7 @@ export function initEstorno() {
   });
   el('estornoLista').addEventListener('click', ev => {
     const b = ev.target.closest('[data-estornar]');
-    if (b) abrir(b.dataset.estornar);
+    if (b) abrirEstornoDaComanda(lista.find(c => c.id === b.dataset.estornar));
   });
   el('estTipoTotal').addEventListener('change', atualizarModo);
   el('estTipoParcial').addEventListener('change', atualizarModo);

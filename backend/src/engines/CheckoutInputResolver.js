@@ -3,6 +3,7 @@ const { createAppError } = require('../errors');
 const { resolveProductItem } = require('./ProductEngine');
 const { assertInventoryForResolvedItems } = require('./InventoryEngine');
 const { resolveComissaoPct } = require('./CommissionResolver');
+const { normalizarAjuste, aplicarAjuste } = require('./AjustePrecoEngine');
 
 function rowId(row) {
   return row?.id || row?.code || row?.servico_id || row?.profissional_id;
@@ -94,7 +95,7 @@ function resolveCheckoutItem(args) {
 }
 
 function resolveCheckoutInput({ payload, servicos, profissionais, profissionalServicos = [], formasPagamento, produtos = [], cargos = [], categorias = [] }) {
-  const resolvedItems = (payload.itens || []).map(item => resolveCheckoutItem({
+  const resolvedItems = (payload.itens || []).map((item, i) => aplicarAjuste(resolveCheckoutItem({
     payloadItem: item,
     servicos,
     profissionais,
@@ -102,7 +103,7 @@ function resolveCheckoutInput({ payload, servicos, profissionais, profissionalSe
     produtos,
     cargos,
     categorias
-  }));
+  }), normalizarAjuste(item, i)));
 
   assertInventoryForResolvedItems(resolvedItems);
 

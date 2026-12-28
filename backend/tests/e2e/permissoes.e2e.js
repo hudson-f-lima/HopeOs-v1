@@ -1,6 +1,7 @@
 // E2E (Playwright/Chromium) das permissões individuais (D-032) e da recepção em celular,
 // tablet e computador, sob a CSP de produção.
 const { chromium } = require('playwright');
+const { adicionarItem, escolherForma, fecharComanda } = require('./montar-comanda');
 const { irParaGestao } = require('./navegacao');
 const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
 const API = process.env.E2E_API || 'http://127.0.0.1:3399';
@@ -42,7 +43,7 @@ async function abrirPermissoesDaAna(a) {
   await abrirPermissoesDaAna(a);
   confere('editor: o que vem do papel aparece marcado e travado', await a.locator('#permGrupos .perm-do-papel').count() >= 2);
   const concediveis = await a.$$eval('#permGrupos input[data-perm]', ns => ns.map(n => n.dataset.perm).sort());
-  confere('o proprietário pode oferecer ao profissional agenda de todos, comanda e fiado/crédito/troco (D-146)', JSON.stringify(concediveis) === '["agenda:ver","comanda:carteira","comanda:fechar"]', JSON.stringify(concediveis));
+  confere('o proprietário pode oferecer ao profissional agenda de todos, comanda, fiado/crédito/troco (D-146) e preço (D-150)', JSON.stringify(concediveis) === '["agenda:ver","comanda:carteira","comanda:fechar","comanda:preco"]', JSON.stringify(concediveis));
   await a.check('#permGrupos input[data-perm="agenda:ver"]');
   await a.check('#permGrupos input[data-perm="comanda:fechar"]');
   const alvos = await a.$$eval('#modalPermissoes button, #permGrupos .perm-item', ns => ns.filter(n => n.offsetParent).map(n => Math.round(n.getBoundingClientRect().height)));
@@ -88,8 +89,7 @@ async function abrirPermissoesDaAna(a) {
   await com.keyboard.press('Escape').catch(() => {});
   await com.goto(BASE); await com.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 }); await com.waitForTimeout(600);
   await com.click('#navCheckout'); await com.click('#btnNovaComanda');
-  await escolher(com, '#coProfissional', 'Bruno'); await escolher(com, '#coServico', 'Corte'); await escolher(com, '#coForma', 'Pix');
-  await com.click('#btnSimular'); await com.waitForSelector('#cardPreview:not(.hidden)'); await com.click('#btnFechar'); await com.waitForSelector('#cardResultado:not(.hidden)');
+  await adicionarItem(com, 'Corte', 'Bruno'); await escolherForma(com, 'pix'); await fecharComanda(com);
   confere('com permissão: fecha comanda de outro profissional', (await db('comandos')).length === 1 && com.erros.length === 0, JSON.stringify(com.erros));
   const caixa = await com.evaluate(async () => { const { api } = await import('/js/api.js'); try { await api('/lista-espera'); return 200; } catch (e) { return e.status || 0; } });
   confere('continua sem lista de espera e caixa', caixa === 403, String(caixa));
@@ -124,8 +124,7 @@ async function abrirPermissoesDaAna(a) {
     const navOk = nome === 'computador' ? nav.x === 0 && nav.width <= 120 && nav.height > 600 : nav.y + nav.height >= viewport.height - 1 && nav.width === viewport.width;
     confere(`recepção (${nome}): sem rolagem lateral e navegação no lugar certo`, larguraOk && navOk, JSON.stringify(nav));
     await r.click('#navCheckout'); await r.click('#btnNovaComanda');
-    await escolher(r, '#coProfissional', 'Bruno'); await escolher(r, '#coServico', 'Corte'); await escolher(r, '#coForma', 'Pix');
-    await r.click('#btnSimular'); await r.waitForSelector('#cardPreview:not(.hidden)'); await r.click('#btnFechar'); await r.waitForSelector('#cardResultado:not(.hidden)');
+    await adicionarItem(r, 'Corte', 'Bruno'); await escolherForma(r, 'pix'); await fecharComanda(r);
     await r.click('#navDashboard'); await r.waitForTimeout(800);
     await r.click('#navAgenda'); await r.waitForTimeout(500);
     confere(`recepção (${nome}): fecha comanda, abre Painel e Agenda sem erro`, r.erros.length === 0, JSON.stringify(r.erros));

@@ -4,6 +4,7 @@
 // atendeu sem vaga; consulta que falha; comanda sem cliente; Simular parado e abertura do app sem internet.
 const { autorizacaoAdmin } = require('./sessao-fixture');
 const { chromium } = require('playwright');
+const { escolherCliente, adicionarItem, escolherForma, fecharComanda } = require('./montar-comanda');
 
 const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
 const API = process.env.E2E_API || 'http://127.0.0.1:3399';
@@ -20,19 +21,17 @@ const confere = (rotulo, ok, detalhe = '') => { console.log(`${ok ? 'OK ' : 'FAL
 const hoje = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
 const dia = n => new Date(Date.parse(hoje + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 const ddmm = data => data.slice(8) + '/' + data.slice(5, 7);
-const escolher = async (p, campo, texto) => { await p.fill(campo, texto); await p.locator(`${campo} ~ div [data-value]`).filter({ hasText: texto }).first().click(); };
 const vagas = async p => {
   await p.waitForFunction(() => !/Procurando|Marcando/.test(document.getElementById('coRetornoMsg')?.textContent || ''));
   return p.$$eval('.co-retorno-vaga', ns => ns.map(n => ({ dia: n.querySelector('strong').textContent, quem: n.querySelector('small').textContent, hora: n.querySelector('b').textContent })));
 };
 const dias = lista => lista.map(v => v.dia.slice(-5));
-async function fecharComanda(p, itens, cliente) {
+async function montarEFechar(p, itens, cliente) {
   if (await p.isVisible('#btnOutraComanda')) await p.click('#btnOutraComanda');
-  if (cliente) await escolher(p, '#coCliente', cliente);
-  for (const [servico, prof] of itens) { await escolher(p, '#coServico', servico); await escolher(p, '#coProfissional', prof); await p.click('#btnAddItem'); }
-  await escolher(p, '#coForma', 'Pix');
-  await p.click('#btnSimular'); await p.waitForSelector('#cardPreview:not(.hidden)');
-  await p.click('#btnFechar'); await p.waitForSelector('#cardResultado:not(.hidden)');
+  if (cliente) await escolherCliente(p, cliente);
+  for (const [servico, prof] of itens) await adicionarItem(p, servico, prof);
+  await escolherForma(p, 'pix');
+  await fecharComanda(p);
 }
 
 (async () => {
@@ -57,8 +56,8 @@ async function fecharComanda(p, itens, cliente) {
   await p.click('#navCheckout'); await p.click('#btnNovaComanda');
 
   // ---- Dois serviços: resultado, dias abertos, marcar e desfazer ----
-  await fecharComanda(p, [['Corte', 'Ana'], ['Barba', 'Ana']], 'Cliente Teste');
-  confere('depois de fechar, o formulário sai da tela', !(await p.isVisible('#coCliente')) && !(await p.isVisible('#btnSimular')));
+  await montarEFechar(p, [['Corte', 'Ana'], ['Barba', 'Ana']], 'Cliente Teste');
+  confere('depois de fechar, o formulário sai da tela', !(await p.isVisible('#coTileCliente')) && !(await p.isVisible('#btnSimular')));
   confere('mostra valor, forma e cliente', /100,00/.test(await p.textContent('#resValor')) && (await p.textContent('#resForma')) === 'Pix · Cliente Teste', await p.textContent('#resForma'));
   let v = await vagas(p);
   confere('15 dias: 3 horários nos dias abertos mais perto, sem o recesso', JSON.stringify(dias(v)) === JSON.stringify([13, 17, 18].map(n => ddmm(dia(n)))), JSON.stringify(v));
@@ -92,7 +91,7 @@ async function fecharComanda(p, itens, cliente) {
   confere('desfazer cancela as duas etapas e volta às opções', novos.length === 2 && novos.every(a => a.status === 'cancelado'));
 
   // ---- Um serviço: dia cheio não aparece, horário ocupado na hora, marcar e desfazer ----
-  await fecharComanda(p, [['Corte', 'Bruno']], 'Cliente Teste');
+  await montarEFechar(p, [['Corte', 'Bruno']], 'Cliente Teste');
   confere('comanda nova volta para 15 dias', await p.getAttribute('[data-retorno="dias"][data-valor="15"]', 'aria-pressed') === 'true');
   await p.click('[data-retorno="dias"][data-valor="30"]');
   v = await vagas(p);
@@ -127,7 +126,7 @@ async function fecharComanda(p, itens, cliente) {
   await p.waitForFunction(() => /Não consegui consultar a agenda/.test(document.getElementById('coRetornoMsg').textContent));
   await p.unroute('**/api/agenda/combinacoes');
   esperado = null;
-  await p.click('text=Tentar de novo');
+  await p.click('#coRetorno >> text=Tentar de novo');
   confere('falha na consulta: avisa e tentar de novo funciona', (await vagas(p)).length === 3 && await p.isVisible('#resValor'));
 
   // ---- Resposta perdida: o que o servidor gravou vale, e nunca vira uma segunda reserva ----
@@ -153,7 +152,7 @@ async function fecharComanda(p, itens, cliente) {
     ['um serviço', '**/api/agenda', [['Corte', 'Ana']], 1],
     ['dois serviços', '**/api/agenda/atendimentos', [['Corte', 'Ana'], ['Barba', 'Ana']], 2]
   ]) {
-    await fecharComanda(p, itens, 'Cliente Teste');
+    await montarEFechar(p, itens, 'Cliente Teste');
     v = await vagas(p);
     antes = (await db('agendamentos')).length;
     await perderResposta(rota);
@@ -166,7 +165,7 @@ async function fecharComanda(p, itens, cliente) {
   }
 
   const soODia = /\/api\/agenda\?data=[\d-]+$/;
-  await fecharComanda(p, [['Corte', 'Ana']], 'Cliente Teste');
+  await montarEFechar(p, [['Corte', 'Ana']], 'Cliente Teste');
   v = await vagas(p);
   antes = (await db('agendamentos')).length;
   await perderResposta('**/api/agenda');
@@ -182,7 +181,7 @@ async function fecharComanda(p, itens, cliente) {
   // Outra pessoa marca o mesmo horário para o mesmo cliente enquanto a lista está na tela.
   const dataDe = vaga => dia([...Array(40).keys()].find(n => ddmm(dia(n)) === vaga.dia.slice(-5)));
   const marcarPorFora = vaga => preparar('/agenda', { clienteId: 'cccccccc-0000-4000-8000-000000000001', profissionalId: ana.id, servicoId: corte.id, data: dataDe(vaga), horario: vaga.hora });
-  await fecharComanda(p, [['Corte', 'Ana']], 'Cliente Teste');
+  await montarEFechar(p, [['Corte', 'Ana']], 'Cliente Teste');
   v = await vagas(p);
   antes = (await db('agendamentos')).length;
   await marcarPorFora(v[0]);
@@ -191,7 +190,7 @@ async function fecharComanda(p, itens, cliente) {
   confere('reserva que já existia: mostra, não cria outra e não oferece desfazer', (await conta(antes)).length === 1 && !(await p.isVisible('[data-retorno="desfazer"]')), await p.textContent('#coRetorno'));
 
   // Pedido sem resposta que ainda não aparece na agenda: a tela não afirma que falhou, e o aviso não some.
-  await fecharComanda(p, [['Corte', 'Ana']], 'Cliente Teste');
+  await montarEFechar(p, [['Corte', 'Ana']], 'Cliente Teste');
   v = await vagas(p);
   antes = (await db('agendamentos')).length;
   const semResposta = async () => { const t = await p.textContent('#coRetorno'); return t.includes(`${v[0].hora} de ${v[0].dia.slice(-5)} ficou sem resposta`) && !/não foi marcado/.test(t); };
@@ -212,17 +211,17 @@ async function fecharComanda(p, itens, cliente) {
   esperado = null;
 
   // ---- Sem cliente não há retorno ----
-  await fecharComanda(p, [['Corte', 'Ana']]);
+  await montarEFechar(p, [['Corte', 'Ana']]);
   confere('sem cliente: resultado sem retorno', !(await p.isVisible('#coRetorno')) && (await p.textContent('#resForma')) === 'Pix');
 
   // ---- Sem internet ----
   await p.click('#btnOutraComanda');
   await ctx.setOffline(true);
   await p.waitForSelector('#coOfflineAviso:not(.hidden)');
-  confere('sem internet: Simular espera em vez de falhar', await p.isDisabled('#btnSimular') && /quando a internet voltar/.test(await p.textContent('#btnSimular')));
+  confere('sem internet: conferir espera em vez de falhar', await p.isDisabled('#btnSimular') && /quando a internet voltar/.test(await p.textContent('#btnSimular')));
   await ctx.setOffline(false);
   await p.waitForFunction(() => !document.getElementById('btnSimular').disabled);
-  confere('com internet: Simular volta', (await p.textContent('#btnSimular')) === 'Simular comanda');
+  confere('com internet: conferir volta', (await p.textContent('#btnSimular')) === 'Conferir o total');
   await p.evaluate(() => navigator.serviceWorker.ready.then(() => true));
   await p.waitForFunction(async () => (await caches.keys()).some(k => k.startsWith('hope-os-shell-')));
   await p.reload(); await p.waitForSelector('#appRoot:not(.hidden)');

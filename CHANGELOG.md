@@ -5,6 +5,40 @@
 - Marcar, remarcar, criar série, atendimento com vários serviços e lista de espera recusam uma data como 30/02, com aviso, e nada é gravado. Antes, uns davam "Erro interno" e a série empurrava o início para março.
 - Sem mudança de tela e sem migration.
 
+## Preço combinado e cortesia por serviço, no servidor
+
+- O fechamento aceita preço combinado ou cortesia em cada serviço. A comissão segue o combinado, e na cortesia o colaborador não recebe comissão.
+- O recibo guarda o preço de tabela, o preço cobrado e quem fechou.
+- Preço combinado, cortesia e desconto pedem uma permissão nova. Só o proprietário começa com ela e libera por pessoa, inclusive profissional, que muda só as próprias comandas.
+- A tela ainda não mostra a opção. Sem migration.
+
+## Comandas em linha do tempo
+
+- As duas listas de dentro de Comandas viram uma: a faixa de dias leva ao que foi recebido, à esquerda, e ao que falta cobrar, à direita. A tela Agenda não muda.
+- O que passou da hora sem cobrança nos últimos 7 dias fica no topo, com Cobrar. "Cliente faltou" e "Estornar" saem do detalhe, para quem já tinha a permissão.
+- O resumo mostra Recebido líquido e A cobrar, e filtra ao toque.
+- Buscar um cliente responde a última vez, a próxima vez e de quantos em quantos dias costuma voltar.
+- Sem migration e sem rota nova.
+
+## Comanda: montar e fechar em blocos
+
+- A tela de montar segue o protótipo aprovado: cliente e colaborador lado a lado, itens, pagamento e gorjeta em um botão cada, e o total com o valor recebido. O lápis marca o que muda com um toque, e cada escolha abre uma janela.
+- O pagamento já vem em cartão de crédito, com a taxa à vista, e o botão repete o valor e a forma: "Fechar R$ 60,00 no crédito".
+- O total é conferido no servidor assim que a comanda fica completa. "Simular" sai da tela; fechar continua sendo um toque, e só do total conferido. Depois de erro, recusa ou preço do plano que mudou, a conferência espera a pessoa.
+- Uma busca só acha serviço e produto. Quem fez aparece só entre quem faz o serviço: até 6 pessoas em botões, acima disso por busca. Sem ninguém na comanda, a tela pergunta.
+- Trocar o cliente mantém os itens. Se havia horário da agenda, a tela pergunta, a comanda segue sem ele e o horário continua aberto. Saldo usado e valor recebido não passam para o outro cliente.
+- Se o total muda depois de informado o valor recebido, a tela pede o valor de novo, para não criar fiado ou crédito por engano.
+- O valor recebido vale só para o total em que foi informado, também depois de recarregar. Se a comanda muda, a tela pede a confirmação, mesmo quando o plano ou o crédito zera a conta: a pessoa diz se não entrou nada ou se o dinheiro vira crédito do cliente. Quem nunca informou valor não vê pergunta.
+- Comanda guardada com "trocar ou somar" em aberto volta com a pergunta. Trocar o cliente refaz os horários do dia e a cobertura do plano.
+- O preço mostrado é o de quem fez; quando depende da pessoa e ela falta, aparece "A confirmar".
+- Só tela. As contas, o pedido enviado e o servidor não mudam. Sem migration. Preço combinado, cortesia e gorjeta em percentual ficam para depois.
+
+## Limite de fiado na ficha do cliente
+
+- A gestão define, na aba Conta da ficha, até quanto o cliente pode ficar devendo. Antes, todo cliente nascia com limite zero e nenhuma tela mudava isso: o fiado era sempre recusado.
+- Vale para fiado novo, em todas as unidades. Baixar o limite não muda a dívida. Quem mudou, e de quanto para quanto, fica registrado.
+- Sem migration.
+
 ## Agenda avisa quando a duração bate com outro atendimento
 
 - Esticar a duração por cima do próximo cliente responde "Horário ocupado", e nada muda. Antes, o banco já impedia, mas a tela mostrava "Erro interno".

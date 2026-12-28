@@ -178,16 +178,16 @@ test('U07 empresa de uma unidade: recepção continua vendo e operando o legado 
 });
 
 
-// Comandas no modo Agenda consulta a mesma /agenda?data, e só depois aplica os status de checkout.
+// Comandas (D-149) consulta /agenda/semana, e só depois aplica os status de checkout.
 test('U08 Agenda e Comandas preservam dia local e unidade perto da meia-noite', async () => {
   const { readFileSync } = require('node:fs');
   const { agoraNoFuso } = require('../src/engines/SlotEngine');
   const ui = readFileSync(require.resolve('../../apps/business/js/ui/comandas.js'), 'utf8');
-  assert.ok(ui.includes("agenda ? 'agenda' : 'comandas'"), 'modo Agenda usa /agenda?data');
-  assert.ok(ui.includes('atendimentosParaCheckout(itens)'), 'filtro de checkout aplicado na mesma resposta');
-  const statusLiteral = /const ESTADOS_AGENDA = (\{[^;]+\});/.exec(ui);
+  assert.ok(ui.includes('/agenda/semana?de='), 'Comandas usa /agenda/semana');
+  assert.ok(ui.includes('abertosDe(l || [])'), 'filtro de checkout aplicado na mesma resposta');
+  const statusLiteral = /const ABERTOS = (\[[^;]+\]);/.exec(ui);
   assert.ok(statusLiteral);
-  const estados = Function('return (' + statusLiteral[1] + ')')();
+  const abertos = Function('return (' + statusLiteral[1] + ')')();
   const snapshot = structuredClone(db.agendamentos);
   try {
     db.agendamentos.push(
@@ -203,7 +203,10 @@ test('U08 Agenda e Comandas preservam dia local e unidade perto da meia-noite', 
       const r = await req('GET', '/api/agenda?data=2026-12-01', { token: 'u.admin.s', headers: { 'x-unidade-id': UA } });
       assert.strictEqual(r.status, 200);
       assert.deepStrictEqual(r.data.data.map(a => a.id).sort(), ['meia-cancelado', 'meia-concluido', 'meia-ua']);
-      const checkout = r.data.data.filter(a => Object.hasOwn(estados, a.status));
+      const semana = await req('GET', '/api/agenda/semana?de=2026-12-01&ate=2026-12-02', { token: 'u.admin.s', headers: { 'x-unidade-id': UA } });
+      assert.strictEqual(semana.status, 200);
+      assert.deepStrictEqual(semana.data.data['2026-12-01'].map(a => a.id).sort(), ['meia-cancelado', 'meia-concluido', 'meia-ua']);
+      const checkout = semana.data.data['2026-12-01'].filter(a => abertos.includes(a.status));
       assert.deepStrictEqual(checkout.map(a => a.id).sort(), ['meia-ua'], 'checkout inclui pendentes; concluído/cancelado só na agenda ou histórico financeiro');
       // Controles negativos: outra unidade e outro dia não podem repetir a lista da UA/dia 01.
       const outra = await req('GET', '/api/agenda?data=2026-12-01', { token: 'u.admin.s', headers: { 'x-unidade-id': UB } });

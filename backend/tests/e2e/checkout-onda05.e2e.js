@@ -5,6 +5,7 @@
 // split + guarda offline (setOffline(true)), permissões (admin/recepcao/profissional) e Ganhos M16 (vale 80% + lote NFSe).
 const { autorizacaoAdmin, conceder } = require('./sessao-fixture');
 const { chromium } = require('playwright');
+const { escolherCliente, adicionarItem, trocarQuemFez, escolherForma, informarRecebido, esperarConferido } = require('./montar-comanda');
 
 const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
 const API = process.env.E2E_API || 'http://127.0.0.1:3399';
@@ -22,11 +23,6 @@ const confere = (rotulo, ok, detalhe = '') => {
   console.log(`${ok ? 'OK ' : 'FALHOU'} ${rotulo}${detalhe ? ' | ' + detalhe : ''}`);
   if (!ok) falhas.push(rotulo);
 };
-
-async function escolher(p, campo, texto) {
-  await p.fill(campo, texto);
-  await p.locator(`${campo} ~ div [data-value]`).filter({ hasText: texto }).first().click();
-}
 
 async function entrar(b, email, esperados = []) {
   const ctx = await b.newContext({ viewport: { width: 390, height: 844 } });
@@ -64,10 +60,10 @@ async function entrar(b, email, esperados = []) {
   const { ctx: ctxSem, p: sem } = await entrar(b, 'recepcao@dev.local');
   await sem.click('#navCheckout');
   await sem.click('#btnNovaComanda');
-  await escolher(sem, '#coCliente', 'Cliente Teste');
+  await escolherCliente(sem, 'Cliente Teste');
   await sem.waitForFunction(() => /Disponível/.test(document.getElementById('coCarteiraBox')?.textContent || ''));
   confere('sem a permissão: vê o saldo, mas não usa crédito nem lança fiado',
-    (await sem.locator('#coCarteiraUsar').count()) === 0 && !(await sem.isVisible('#coDeltaDetails')));
+    (await sem.locator('#coCarteiraUsar').count()) === 0 && await sem.isDisabled('#btnValorRecebido') && await sem.$eval('#coDeltaDetails', e => e.classList.contains('hidden')));
   await ctxSem.close();
   // D-146: fiado, crédito e troco começam só com a gestão; o proprietário concede.
   await conceder(API, 'recepcao', ['comanda:carteira']);
@@ -76,7 +72,7 @@ async function entrar(b, email, esperados = []) {
   const { ctx: ctxRec, p: rec } = await entrar(b, 'recepcao@dev.local');
   await rec.click('#navCheckout');
   await rec.click('#btnNovaComanda');
-  await rec.waitForSelector('#coCliente');
+  await rec.waitForSelector('#coTileCliente');
 
   const m390 = await rec.evaluate(() => {
     const section = document.getElementById('comandasCheckout');
@@ -117,33 +113,22 @@ async function entrar(b, email, esperados = []) {
   confere('todos alvos visíveis em Checkout >= 44px', m390.below44.length === 0, JSON.stringify(m390.below44));
 
   // Selecionar Cliente Teste e verificar carteira FIFO (R$ 45,00: 35,00 expirando + 10,00 livre)
-  await escolher(rec, '#coCliente', 'Cliente Teste');
-  await rec.waitForSelector('#coCarteiraBox .co5-wallet-redeem');
+  await escolherCliente(rec, 'Cliente Teste');
+  await rec.waitForFunction(() => /Disponível/.test(document.getElementById('coCarteiraBox').textContent));
   const walletText = await rec.textContent('#coCarteiraBox');
   confere('carteira exibe saldo R$ 45,00 e expiração FIFO R$ 35,00', /45,00/.test(walletText) && /35,00/.test(walletText) && /150,00/.test(walletText), walletText);
 
   // Adicionar Barba com Ana (40,00) e Corte com Bruno (60,00) -> total 100,00
-  await escolher(rec, '#coServico', 'Barba');
-  await escolher(rec, '#coProfissional', ana.nome);
-  await rec.click('#btnAddItem');
+  await adicionarItem(rec, 'Barba', ana.nome);
   await rec.waitForSelector('#coItensLista [data-item="0"]');
 
-  await escolher(rec, '#coServico', 'Corte');
-  await escolher(rec, '#coProfissional', bruno.nome);
-  await rec.click('#btnAddItem');
+  await adicionarItem(rec, 'Corte', bruno.nome);
   await rec.waitForSelector('#coItensLista [data-item="1"]');
 
-  // Edição inline: trocar item 1 (Corte · Bruno) para Ana e de volta para Bruno
-  await rec.click('[data-editar-item="1"]');
-  await rec.waitForSelector('[data-item-edit="1"]');
-  await rec.selectOption('[data-edit-prof="1"]', ana.id);
-  await rec.click('[data-salvar-item="1"]');
-  confere('edição inline atualizou profissional do item 1', (await rec.textContent('#coItensLista [data-item="1"] span')).includes(ana.nome));
-
-  // Volta item 1 para Bruno para termos 2 profissionais distintos (Ana na Barba 40,00 e Bruno no Corte 60,00 -> total 100,00)
-  await rec.click('[data-editar-item="1"]');
-  await rec.selectOption('[data-edit-prof="1"]', bruno.id);
-  await rec.click('[data-salvar-item="1"]');
+  // Trocar quem fez o item 1 (Corte · Bruno) para Ana e de volta para Bruno: Ana na Barba 40,00 e Bruno no Corte 60,00.
+  await trocarQuemFez(rec, 1, ana.nome);
+  confere('trocar quem fez, no item 1', (await rec.textContent('#coItensLista [data-item="1"] small')).includes(ana.nome));
+  await trocarQuemFez(rec, 1, bruno.nome);
 
   // Validar sRGB contrast ratio >= 4.5:1 no claro e no escuro
   const verificarContraste = async () => rec.evaluate(() => {
@@ -168,7 +153,7 @@ async function entrar(b, email, esperados = []) {
       }
       return { r: 255, g: 255, b: 255, a: 1 };
     };
-    const targets = ['#coCarteiraBox .co5-pill-ok', '#coCarteiraBox .co5-pill-warn', '#btnSimular'];
+    const targets = ['#coCarteiraBox .co5-pill-ok', '#coCarteiraBox .co5-pill-warn', '#coTileClienteNome', '#coTileGorjetaValor', '#coTotalMeta', '#coTotalDif', '#btnLinhaConta', '#btnFechar', '#coTilePagamentoNome', '.co-item small'];
     return targets.map(sel => {
       const el = document.querySelector(sel);
       if (!el) return { sel, ratio: 0 };
@@ -190,19 +175,19 @@ async function entrar(b, email, esperados = []) {
     contrastLight.every(c => c.ratio >= 4.5) && contrastDark.every(c => c.ratio >= 4.5),
     JSON.stringify({ contrastLight, contrastDark }));
 
-  // Simular resgate FIFO parcial (30,00 -> 25,00 lote 1 + 5,00 lote 2) + testar bloqueio de limite fiado antes de corrigir
+  // Usa R$ 30,00 do saldo (25,00 do lote 1 + 5,00 do lote 2), na janela que abre pela linha do saldo.
+  await rec.click('#btnLinhaConta');
   await rec.fill('#coCarteiraUsar', '3000');
   await rec.waitForFunction(() => /30,00 expirando.*25,00.*\+.*5,00/.test(document.getElementById('coFifoSimulacaoMsg')?.textContent || ''));
-
-  // Simular comanda (Pix 100,00), testar bloqueio de fiado acima do limite (limite 150,00; tentar usar 0 resgate + receber 0 = fiado? ou com resgate 0)
-  await rec.click('#coFormaChips [data-forma-chip="pix"]');
-  await rec.click('#coDeltaDetails summary');
-  // Teste rápido: resgate 30,00 + recebido 85,00 numa comanda de 100,00 => +R$ 15,00 crédito livre!
+  await rec.click('#dlgConta .co-cta');
+  confere('a linha do saldo mostra o que foi usado, com desfazer', /30,00/.test(await rec.textContent('#btnLinhaConta')) && await rec.textContent('#btnLinhaContaUsar') === 'Desfazer');
+  await escolherForma(rec, 'pix');
+  // Saldo 30,00 + recebido 85,00 numa comanda de 100,00: sobram 15,00.
+  await rec.click('#btnValorRecebido');
   await rec.fill('#coValorRecebido', '8500');
-  await rec.waitForFunction(() => /15,00 vira crédito livre/.test(document.getElementById('coDeltaPreview')?.textContent || ''));
-
-  await rec.click('#btnSimular');
-  await rec.waitForSelector('#cardPreview:not(.hidden)');
+  await rec.waitForFunction(() => /15,00: vira crédito/.test(document.getElementById('coDeltaPreview')?.textContent || ''));
+  await rec.click('#btnUsarRecebido');
+  await esperarConferido(rec);
   confere('resumo destaca o que entra agora: R$ 85,00', /85,00/.test(await rec.textContent('#pvRecebido')), await rec.textContent('#pvRecebido'));
   await rec.click('#btnFechar');
   await rec.waitForSelector('#coOnda05Result:not(.hidden)');
@@ -219,48 +204,46 @@ async function entrar(b, email, esperados = []) {
   confere('comanda sem gorjeta não lança gorjeta', (await db('order_tips')).length === 0);
 
   // Depois de fechar, só o resultado fica na tela; "Nova comanda" devolve o formulário.
-  confere('comanda fechada esconde o formulário', !(await rec.isVisible('#coCliente')) && !(await rec.isVisible('#btnSimular')));
+  confere('comanda fechada esconde o formulário', !(await rec.isVisible('#coTileCliente')) && !(await rec.isVisible('#btnSimular')));
   await rec.click('#btnOutraComanda');
-  confere('"Nova comanda" devolve o formulário vazio e tira o resultado', (await rec.isVisible('#coCliente')) && !(await rec.isVisible('#cardResultado')) && (await rec.inputValue('#coCliente')) === '');
+  confere('"Nova comanda" devolve o formulário vazio e tira o resultado', (await rec.isVisible('#coTileCliente')) && !(await rec.isVisible('#cardResultado')) && (await rec.textContent('#coTileClienteNome')) === 'Escolher');
 
   // ---- 2. Teste de Fiado (-fiado) + Bloqueio de Limite + Split + Offline Guard ----
-  await escolher(rec, '#coCliente', 'Cliente Teste');
-  await rec.waitForSelector('#coCarteiraBox .co5-wallet-redeem');
-  await escolher(rec, '#coServico', 'Corte');
-  await escolher(rec, '#coProfissional', ana.nome);
-  await rec.click('#btnAddItem');
-  await escolher(rec, '#coServico', 'Corte');
-  await escolher(rec, '#coProfissional', bruno.nome);
-  await rec.click('#btnAddItem');
-  await escolher(rec, '#coServico', 'Corte');
-  await escolher(rec, '#coProfissional', ana.nome);
-  await rec.click('#btnAddItem');
+  await escolherCliente(rec, 'Cliente Teste');
+  await rec.waitForFunction(() => /Disponível/.test(document.getElementById('coCarteiraBox').textContent));
+  await adicionarItem(rec, 'Corte', ana.nome);
+  await adicionarItem(rec, 'Corte', bruno.nome);
+  await adicionarItem(rec, 'Corte', ana.nome);
   // Subtotal 180,00; recebido 0,00 -> fiado 180,00 > limite 150,00 -> deve bloquear!
-  await rec.click('#coFormaChips [data-forma-chip="pix"]');
-  if (!(await rec.getAttribute('#coDeltaDetails', 'open') !== null)) await rec.click('#coDeltaDetails summary');
+  await escolherForma(rec, 'pix');
+  await rec.click('#btnValorRecebido');
   await rec.fill('#coValorRecebido', '0');
   await rec.waitForSelector('#coDeltaErro:not(.hidden)');
   confere('bloqueio visual de fiado acima do limite exibido em #coDeltaErro',
     /excede o limite/.test(await rec.textContent('#coDeltaErro')));
 
   const cmdsBeforeLimit = (await db('comandos')).length;
-  await rec.click('#btnSimular');
-  await rec.waitForTimeout(400);
-  confere('acima do limite não simula nem fecha', !(await rec.isVisible('#cardPreview')) && await rec.isDisabled('#btnFechar'));
+  confere('acima do limite o valor não pode ser usado', await rec.isDisabled('#btnUsarRecebido'));
+  await rec.keyboard.press('Enter');
+  await rec.waitForTimeout(800);
+  confere('acima do limite não confere nem fecha', await rec.isDisabled('#btnFechar') && await rec.locator('#dlgRecebido[open]').count() === 1);
+  await rec.keyboard.press('Escape');
   confere('bloqueio de fiado impediu gravação da comanda acima do limite', (await db('comandos')).length === cmdsBeforeLimit);
 
   // Ajustar para recebido 100,00 -> fiado 80,00 (dentro do limite 150,00) + Split payment
-  await rec.fill('#coValorRecebido', '10000');
+  await informarRecebido(rec, 10000);
   confere('fiado de 80,00 aceito dentro do limite', await rec.locator('#coDeltaErro').evaluate(e => e.classList.contains('hidden')));
 
   // Split do que entra agora (100,00): 60,00 pix + 40,00 dinheiro; os outros 80,00 ficam fiados
+  await rec.click('#coTilePagamento');
   await rec.click('#splitToggle');
   await rec.selectOption('.split-row-form[data-split-idx="0"]', 'pix');
   await rec.fill('.split-row-input[data-split-idx="0"]', '6000');
   await rec.selectOption('.split-row-form[data-split-idx="1"]', 'dinheiro');
   confere('a última linha recebe só o que falta em dinheiro', /40,00/.test(await rec.textContent('.split-row-amount[data-split-idx="1"]')));
-  await rec.click('#btnSimular');
-  await rec.waitForSelector('#cardPreview:not(.hidden)');
+  await rec.click('#splitRowsContainer [data-co-fechar]');
+  await esperarConferido(rec);
+  confere('a barra diz que os 80,00 que faltam viram fiado', /80,00: vira fiado/.test(await rec.textContent('#coTotalDif')));
 
   // Offline guard: em modo offline não confirma pagamento!
   await ctxRec.setOffline(true);
