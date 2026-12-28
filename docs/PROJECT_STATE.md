@@ -1,6 +1,6 @@
 # PROJECT STATE — HOPE OS (HopeOs-v1)
 
-**Fonte única do status.** App/API conferidos em 2026-12-28 às 00h01 (Brasília), sobre `origin/main@e1440fe`, no GitHub e Render. Última conferência registrada das migrations do Supabase: 27/12. Para saber se ainda vale, use [Como conferir](#como-conferir). Decisões: [DECISIONS.md](DECISIONS.md). Regras de trabalho: [AGENTS.md](../AGENTS.md).
+**Fonte única do status.** App/API publicados às 00h01 e conferidos em 2026-12-28 às 00h15 (Brasília), sobre `origin/main@e1440fe`, no GitHub e Render. Última conferência registrada das migrations do Supabase: 27/12. Para saber se ainda vale, use [Como conferir](#como-conferir). Decisões: [DECISIONS.md](DECISIONS.md). Regras de trabalho: [AGENTS.md](../AGENTS.md).
 
 <a id="estado-atual"></a>
 ## Estado atual e retomada
@@ -37,7 +37,7 @@ Também existe uma cópia estática no Render (`hopeos-v1-frontend`), que public
 
 ### Prioridade
 1. **Corrigir carteira, fiado, troco e estorno.** No ar desde 27/12 (#286, D-146, `c98a8c7`), sem migration; a API publicou só depois do CI, como combinado. A D-147 fecha os limites de estorno com vários fiados e do troco sem teto. Faltam dois passos do Owner: conceder `comanda:carteira` à equipe e testar no celular.
-2. Evoluir as frentes de comanda e agenda autorizadas pelo Owner, preservando a fila de PRs e as dependências reais. Já há entregas parciais publicadas; o detalhe de cada alteração e o próximo SHA estão nos PRs, não nesta seção. Funcionalidade em rascunho ou CI verde não é liberação de uso. A prova integrada do dinheiro e a decisão de liberar pagamentos à equipe continuam distintas.
+2. As frentes de comanda e agenda avançam somente conforme as autorizações específicas do Owner; não há autorização ampla de código, prioridade ou release por esta seção. Montagem da comanda e histórico tiveram entregas parciais publicadas. Gorjeta para vários colaboradores continua em desenho, salvo autorização específica posterior. Consulte os PRs e decisões vigentes; rascunho/CI verde não liberam uso. Provar o dinheiro e liberar pagamentos à equipe são decisões distintas.
 
 ### PRs e merge
 - **Nenhum merge na `main` sem o sim do Owner para aquele PR.** Vale também para documentação. CI verde, revisão aprovada, comentário em PR e o sim dado a outro PR não substituem esse sim. O classificador de risco está em sombra e não libera nada.
@@ -45,7 +45,7 @@ Também existe uma cópia estática no Render (`hopeos-v1-frontend`), que public
 - Qualquer outro PR aberto também espera o sim. Não estar na lista de retidos não o libera.
 - O que está aberto e o que entrou por último **não** se lista aqui, porque envelhece a cada merge: veja os [PRs abertos](https://github.com/hudson-f-lima/HopeOs-v1/pulls) e o `git log` da `main`.
 
-Fluxo: teste de segurança local existente → revisão final por outra família de IA → CI no SHA final contra a main atual → integração autorizada → validação publicada → próxima tarefa elegível. Registrar no PR a autoria, o modelo revisor e as provas. A revisão cruzada é política de trabalho, não novo gate automático; o classificador segue em sombra.
+Fluxo: teste de segurança local existente → revisão final por outra família de IA → CI no SHA final contra a main atual → integração autorizada → validação publicada → próxima tarefa elegível. Registrar no PR a autoria, o modelo revisor e as provas. A revisão cruzada substitui a revisão independente anterior, sem acumular uma etapa extra nem criar gate automático nesta alteração. O classificador segue em sombra.
 
 ### Pendências que dependem de pessoa
 - Celular de verdade: a comanda em andamento (#281) voltou depois de recarregar e foi editada sem internet. Falta provar com o app totalmente encerrado. Falta homologar o redesenho de Escalas.
