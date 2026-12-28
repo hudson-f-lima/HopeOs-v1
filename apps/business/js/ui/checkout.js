@@ -1306,7 +1306,7 @@ async function repararVinculo() {
   }
 }
 
-// Depois de fechar, só o resultado fica na tela: o formulário volta em "Nova comanda" ou ao abrir outra.
+// Depois de fechar, só o resultado fica na tela: o formulário volta ao abrir outra comanda.
 function mostrarResultado(s, payload, { preview, horario }, reparo) {
   reparoDaAgenda = reparo;
   const btn = document.getElementById('btnRepararVinculo');
@@ -1355,9 +1355,10 @@ function linhasDoRecibo(payload, preview) {
   return itens.join('');
 }
 
-function comecarOutra() {
+// Acabou: a tela de onde a pessoa veio volta sozinha (comandas.js), com o que aconteceu escrito na chegada.
+function sairDaComanda(aviso) {
   ocultarResultado();
-  document.getElementById('coTileCliente').focus?.();
+  stateBus.dispatchEvent(new CustomEvent('checkout:sair', { detail: aviso }));
 }
 
 function limparRascunho() {
@@ -2161,7 +2162,13 @@ export function initCheckout() {
   const addSplitRowBtn = document.getElementById('addSplitRowBtn');
   if (addSplitRowBtn) addSplitRowBtn.addEventListener('click', addSplitRow);
 
-  document.getElementById('btnOutraComanda').addEventListener('click', comecarOutra);
+  document.getElementById('btnSairDaComanda').addEventListener('click', () => {
+    const { duvida } = document.getElementById('btnSairDaComanda').dataset || {};
+    sairDaComanda({ tipo: duvida ? 'warning' : 'success', titulo: 'Comanda fechada, ' + document.getElementById('resValor').textContent,
+      mensagem: duvida ? `Confira na Agenda se o retorno das ${duvida} foi marcado.` : '' });
+  });
+  // Retorno marcado também encerra, a não ser que a agenda desta comanda ainda peça conserto.
+  stateBus.addEventListener('retorno:marcado', ev => { if (!reparoDaAgenda) sairDaComanda(ev.detail); });
 
   document.getElementById('coHorariosFora')?.addEventListener('click', ev => {
     const btn = ev.target.closest('[data-incluir-horario]');

@@ -1255,6 +1255,7 @@ async function validarVinculoAgendamento(req, repo) {
   if (!ids.length) return null;
   const informouCliente = Object.hasOwn(req.body, 'clienteId') || Object.hasOwn(req.body, 'cliente_id');
   const clienteBody = clienteDoCheckout(req.body);
+  const hoje = agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data;
   const ags = [];
   for (const agendamentoId of ids) {
     const ag = await repo.getByIdScoped('agendamentos', agendamentoId);
@@ -1270,6 +1271,11 @@ async function validarVinculoAgendamento(req, repo) {
       throw createAppError('UNIT_NOT_AUTHORIZED', 'Unidade fora do acesso do usuário.', 403);
     }
     if (STATUS_JA_PAGOS.includes(ag.status) || await repo.temComandaDoAgendamento(agendamentoId)) throw conflitoComandaDoAgendamento();
+    // D-152: comanda só de hoje ou de dia passado. A retomada de comanda já gravada responde antes daqui.
+    const dia = String(ag.data).slice(0, 10);
+    if (dia > hoje) {
+      throw createAppError('AGENDAMENTO_FUTURO', `Este horário é de ${dia.slice(8)}/${dia.slice(5, 7)}. A comanda só fecha no dia do atendimento ou depois. Se o cliente veio antes, mude o horário para hoje na agenda.`, 409);
+    }
     try {
       assertTransicaoStatus(ag.status, 'concluido');
     } catch (err) {

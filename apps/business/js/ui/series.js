@@ -3,7 +3,7 @@
 // Datas fora da escala entram só se a pessoa tiver agenda:encaixar e confirmar; conflito com outro
 // atendimento nunca é encaixado. No card de um horário da série: cancelar ou alterar "só este",
 // "este e os próximos" ou "todos". O que não couber fica de fora e a tela diz qual.
-import { api } from '../api.js';
+import { api, StaleContextError } from '../api.js';
 import { state, sessionPode, loadWeekAgenda } from '../state.js';
 import { escapeHtml, showBanner, formatDDMM, confirmAction } from '../utils.js';
 
@@ -38,6 +38,7 @@ export async function previaDaSerie({ clienteId, servicoId, profissionalId, data
 export async function criarSerieComPrevia({ clienteId, servicoId, profissionalId, data, horario }, repeticao) {
   if (!clienteId) { showBanner('Série recorrente precisa de um cliente.', 'error'); return false; }
   const corpo = { clienteId, servicoId, profissionalId, dataInicio: data, horario, frequencia: repeticao.frequencia, ocorrencias: repeticao.ocorrencias };
+  const abertura = state.agAbertura;
   let previa;
   try { previa = await api('/agenda/series/previa', { method: 'POST', body: corpo }); } catch (err) { showBanner(err.message, 'error'); return false; }
   const foraEscala = previa.ocorrencias.filter(o => o.situacao === 'fora_da_disponibilidade');
@@ -61,6 +62,7 @@ export async function criarSerieComPrevia({ clienteId, servicoId, profissionalId
     (sobra.length ? `\n${sobra.length} ficam de fora: ${lista(sobra)}.` : '') + '\n\nCriar a série?';
   if (!window.confirm(texto)) return false;
   try {
+    if (!abertura?.mesmoAcesso()) throw new StaleContextError();
     const r = await api('/agenda/series', { method: 'POST', body: { ...corpo, foraDaDisponibilidade: encaixar } });
     const naoCriadas = r.datas.filter(d => d.situacao !== 'criada');
     const encaixadas = r.datas.filter(d => d.encaixe);
@@ -71,8 +73,9 @@ export async function criarSerieComPrevia({ clienteId, servicoId, profissionalId
     return true;
   } catch (err) {
     // Duplicada: a série já existe; falha parcial: o servidor desfez tudo. Em ambos o texto explica.
-    showBanner(err.message, 'error');
-    await loadWeekAgenda();
+    const semResposta = !(err.status < 500) && !(err instanceof StaleContextError);
+    showBanner(semResposta ? 'Não sei se a série foi criada. Confira na Agenda antes de repetir.' : err.message, 'error');
+    await loadWeekAgenda().catch(() => {}); // a agenda não carregou: o aviso acima continua valendo
     return false;
   }
 }

@@ -1,13 +1,14 @@
 // Novo agendamento em cartões: cada campo abre numa janela, e o rodapé diz se o horário serve antes de gravar.
 // Só apresentação e consulta. Quem grava é agenda.js (um serviço e série) e atendimento.js (vários serviços);
 // quem decide disponibilidade é sempre o servidor.
-import { api } from '../api.js';
+import { api, StaleContextError } from '../api.js';
 import { state, stateBus, sessionPode, findProfissionalNome, findClienteNome, findServicoNome } from '../state.js';
 import { addDays, agoraNoSalao, centsToBRL, escapeHtml, formatDDMM, showBanner, todayStr } from '../utils.js';
 import { FuzzyField } from '../components/fuzzy-field.js';
 import { quemFaz, rotuloDePreco } from './checkout.js';
 import { abrirOpcoes, adicionarExtra, consultarCombinacoes, extrasEscolhidos, gravarCombinacao, mudarExtra, promoverExtra, tirarExtra } from './atendimento.js';
 import { resetClienteRapido } from './clienteRapido.js';
+import { estaNaAgenda } from './retornoCliente.js';
 import { previaDaSerie, repeticaoEscolhida, resetRepeticao } from './series.js';
 import { avisarReguaCliente, confirmarNovoAgendamento, detectConflict, duracaoNovoAgendamento, refreshAgendaSlots, updateNovoAgendamentoPreview } from './agenda.js';
 
@@ -30,6 +31,8 @@ let busca = {}; // busca aberta: { antes } volta ao campo se ela fechar sem esco
 let escolhida = null; // combinação escolhida em "Ver outras combinações"
 let item = 0; // serviço aberto na janela: 0 é o primeiro, 1 em diante são os extras
 let gravando = false;
+let duvida = null; // { data, clienteId, etapas }: envio sem resposta, à espera de conferir na agenda
+let semSinal = []; // envios sem resposta que não apareceram na agenda: podem chegar depois, então são conferidos de novo antes de gravar
 let buscaMais, buscaQuem;
 
 const cliente = () => state.fuzzyAgCliente.getValue() || null;
@@ -363,7 +366,7 @@ async function lerOutrosDoDia() {
   el('anOutros').innerHTML = ((outrosDoDia && outrosDoDia.opcoes) || []).map(t => botaoHora({ ...t, dia: data() })).join('');
 }
 
-const falta = () => (!cliente() && !semCliente ? ['Escolha o cliente', abrirCliente] : !servico() ? ['Escolha o serviço', abrirServico]
+const falta = () => (duvida ? ['Conferir na agenda', conferirDuvida] : !cliente() && !semCliente ? ['Escolha o cliente', abrirCliente] : !servico() ? ['Escolha o serviço', abrirServico]
   : !hora() || !data() ? ['Escolha o horário', abrirQuando] : repeticaoEscolhida() && !cliente() ? ['Para repetir, escolha o cliente', abrirCliente] : null);
 
 // ---------- Desenho ----------
@@ -411,10 +414,11 @@ function desenhar() {
   const f = falta();
   const ruim = s && ['ocupado', 'fora', 'erro'].includes(s.tipo);
   const p = el('anSituacao');
-  p.classList.toggle('an-aviso', Boolean(ruim));
+  p.classList.toggle('an-aviso', Boolean(ruim || duvida));
   const fim = s && !ruim ? (s.opcao && !(lista.length === 1 && state.agDuracaoEscolhida) ? s.opcao.fim : hhmm(min(hora()) + duracaoNovoAgendamento(servico(), quem()))) : '';
   const total = s && s.opcao ? centsToBRL(s.opcao.precoCentavos) : lista.length === 1 ? rotuloDePreco(servico(), quem()) : '';
-  const html = ruim ? `<strong>${s.tipo === 'ocupado' ? 'Não cabe nesse horário' : s.tipo === 'fora' ? 'Fora do horário' : 'Não consegui conferir'}</strong>${escapeHtml(s.texto)}`
+  const html = duvida ? `<strong>Não sei se o horário foi gravado</strong>A resposta não chegou. Não agende de novo: conferir só lê a agenda.`
+    : ruim ? `<strong>${s.tipo === 'ocupado' ? 'Não cabe nesse horário' : s.tipo === 'fora' ? 'Fora do horário' : 'Não consegui conferir'}</strong>${escapeHtml(s.texto)}`
     : s ? `<strong>${s.tipo === 'livre' ? (rep ? '1ª data livre' : 'Livre') : s.tipo === 'passado' ? 'Já passou' : s.tipo === 'lendo' ? 'Conferindo…' : 'Sem conferir'}</strong><span>${escapeHtml(hora())} às ${escapeHtml(fim)}</span><b>${escapeHtml(total)}</b>`
       : livres && livres.opcoes && !livres.opcoes.length && livres.olhou && livres.antes ? 'Sem vaga com quem você escolheu em ' + DIAS_PROCURADOS + ' dias'
       : livres && livres.opcoes && livres.opcoes.length ? `Primeiros livres${quem() ? ' de ' + escapeHtml(findProfissionalNome(quem())) : ''}` : '';
@@ -423,7 +427,8 @@ function desenhar() {
   const diaCurto = d => (d === addDays(todayStr(), 1) ? 'amanhã' : d === todayStr() ? 'hoje' : weekdayLabel(d).slice(0, 3) + ' ' + formatDDMM(d));
   let chips = [];
   let mais = 0;
-  if (ruim && s.trocas) {
+  if (duvida) chips = [];
+  else if (ruim && s.trocas) {
     // A hora pedida com outra pessoa vem antes; se o cliente é de costume de quem foi escolhido, as horas dele vêm antes.
     const todas = todasDe === chaveCombo();
     const trocas = todas ? s.trocas : s.trocas.slice(0, 2);
@@ -442,6 +447,7 @@ function desenhar() {
 
   const podeEncaixar = ruim && s.tipo !== 'erro' && lista.length === 1 && quem() && !f && !rep && sessionPode('agenda:encaixar');
   mostrar('btnAnCombinacoes', lista.length > 1 && hora() && !f);
+  el('btnAnFalta').disabled = gravando;
   mostrar('btnAnFalta', f);
   texto('btnAnFalta', f ? (f[1] === abrirQuando && chips.length ? 'Outro dia ou horário' : f[0]) : '');
   mostrar('btnAnEncaixar', podeEncaixar);
@@ -453,26 +459,77 @@ function desenhar() {
   texto('btnConfirmarNovoAgendamento', gravando ? 'Agendando…' : rep ? 'Conferir as datas e agendar' : hora() ? `Agendar ${data() === todayStr() ? 'hoje' : data() === addDays(todayStr(), 1) ? 'amanhã' : formatDDMM(data())} às ${hora()}` : 'Agendar');
 }
 
-async function gravar(encaixar = false) {
-  if (gravando || falta()) return;
-  const s = situacao();
+const semResposta = err => !(err.status < 500) && !(err instanceof StaleContextError);
+const mesmoPedido = d => d.data === data() && d.clienteId === cliente() && d.etapas[0].inicio === hora()
+  && d.etapas.length === itens().length && itens().every(i => d.etapas.some(e => e.servicoId === i.servicoId));
+
+// O envio que ficou sem resposta apareceu na agenda? Só lê.
+async function achouNaAgenda(d) {
+  return estaNaAgenda(await api('/agenda?data=' + encodeURIComponent(d.data)), d.clienteId, d.etapas);
+}
+function jaGravado(d) {
+  const mesmo = mesmoPedido(d);
+  duvida = null;
+  semSinal = semSinal.filter(x => x !== d);
+  stateBus.dispatchEvent(new Event('agenda:recarregar'));
+  const quando = 'O horário das ' + d.etapas[0].inicio + ' de ' + formatDDMM(d.data) + ' está na agenda.';
+  if (mesmo) { state.agListaEspera = null; el('modalNovoAgendamento').classList.add('hidden'); showBanner(quando, 'ok'); }
+  else showBanner(quando + ' Se quer outro além dele, toque em Agendar.', 'info');
+}
+async function conferirDuvida() {
+  const d = duvida;
+  if (!d || gravando) return;
+  const abertura = state.agAbertura;
   gravando = true;
   desenhar();
   try {
+    const achou = await achouNaAgenda(d);
+    if (abertura !== state.agAbertura) return;
+    if (achou) return jaGravado(d);
+    duvida = null; combo = null; escolhida = null;
+    semSinal.push(d);
+    showBanner('O horário das ' + d.etapas[0].inicio + ' não apareceu na agenda. Pode agendar: a tela confere de novo antes de gravar.', 'info');
+  } catch (err) {
+    if (abertura === state.agAbertura) showBanner('Não consegui ler a agenda. Tente conferir de novo.', 'error');
+  } finally {
+    if (abertura === state.agAbertura) { gravando = false; desenhar(); }
+  }
+}
+function ficouSemResposta(d) {
+  if (d.abertura === state.agAbertura && aberto()) { duvida = d; desenhar(); }
+  else showBanner('Não sei se o horário das ' + d.etapas[0].inicio + ' de ' + formatDDMM(d.data) + ' foi gravado. Confira na Agenda.', 'error');
+}
+
+async function gravar(encaixar = false) {
+  if (gravando || falta()) return;
+  const s = situacao();
+  const abertura = state.agAbertura;
+  gravando = true;
+  desenhar();
+  let envio = null;
+  try {
+    for (const d of [...semSinal]) {
+      let achou;
+      try { achou = await achouNaAgenda(d); } catch { if (abertura === state.agAbertura) { semSinal = semSinal.filter(x => x !== d); duvida = d; } return; }
+      if (abertura !== state.agAbertura) return;
+      if (achou) return jaGravado(d);
+    }
     if (itens().length > 1) {
       if (!s || !s.opcao) return;
-      await gravarCombinacao({ data: data(), clienteId: cliente() }, s.opcao);
-      el('modalNovoAgendamento').classList.add('hidden');
+      if (!abertura?.mesmoAcesso()) throw new StaleContextError();
+      envio = { abertura, data: data(), clienteId: cliente(), etapas: s.opcao.etapas };
+      await gravarCombinacao({ data: envio.data, clienteId: envio.clienteId }, s.opcao);
+      if (abertura === state.agAbertura) el('modalNovoAgendamento').classList.add('hidden');
     } else {
       if (!quem() && s && s.opcao) state.fuzzyAgProfissional.setValue(s.opcao.etapas[0].profissionalId);
       await confirmarNovoAgendamento({ encaixar: encaixar ? s && s.tipo : null });
     }
   } catch (err) {
+    if (envio && semResposta(err)) return ficouSemResposta(envio);
     showBanner(err.message, 'error');
-    combo = null; escolhida = null; // algo mudou: confere de novo
+    if (abertura === state.agAbertura) { combo = null; escolhida = null; } // algo mudou: confere de novo
   } finally {
-    gravando = false;
-    desenhar();
+    if (abertura === state.agAbertura) { gravando = false; desenhar(); }
   }
 }
 
@@ -546,12 +603,13 @@ export function initAgendaNovo() {
   for (const id of ['dlgAgQuando', 'dlgAgRepetir', 'dlgAgItem']) el(id).addEventListener('close', desenhar);
 
   stateBus.addEventListener('agenda:novo-aberto', () => {
-    semCliente = false; ficha = null; combo = null; livres = null; outrosDoDia = null; todasDe = null; escolhida = null; gravando = false;
+    semCliente = false; ficha = null; combo = null; livres = null; outrosDoDia = null; todasDe = null; escolhida = null; gravando = false; duvida = null; semSinal = [];
     if (proprio()) state.fuzzyAgProfissional.setValue(proprio());
     desenhar();
     // A lista de espera e Comandas põem o cliente logo depois de abrir.
     setTimeout(() => { if (!aberto()) return; desenhar(); if (cliente()) lerFicha(); else abrirCliente(); }, 0);
   });
   stateBus.addEventListener('agenda:novo-mudou', desenhar);
+  stateBus.addEventListener('agenda:novo-incerto', ev => ficouSemResposta(ev.detail));
   stateBus.addEventListener('agenda:novo-escolha', () => { if (cliente()) semCliente = false; escolhida = null; fechar(); lerFicha(); desenhar(); });
 }

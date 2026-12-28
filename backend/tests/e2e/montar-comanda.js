@@ -79,4 +79,12 @@ async function fecharComanda(p) {
   await p.waitForSelector('#cardResultado:not(.hidden)');
 }
 
-module.exports = { buscarEm, escolherCliente, escolherPessoa, adicionarItem, trocarQuemFez, removerItem, escolherForma, definirGorjeta, informarRecebido, esperarConferido, fecharComanda, itemN };
+// Sai do resultado (volta para a tela de origem) e começa outra comanda.
+async function outraComanda(p) {
+  await p.click('#btnSairDaComanda');
+  await p.waitForSelector('#cardResultado', { state: 'hidden' });
+  if (!await p.isVisible('#btnNovaComanda')) await p.click('#navCheckout');
+  await p.click('#btnNovaComanda');
+}
+
+module.exports = { outraComanda, buscarEm, escolherCliente, escolherPessoa, adicionarItem, trocarQuemFez, removerItem, escolherForma, definirGorjeta, informarRecebido, esperarConferido, fecharComanda, itemN };

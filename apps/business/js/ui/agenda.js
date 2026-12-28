@@ -5,8 +5,9 @@ import { htmlCampos, htmlCliente, initCardAgendamento, resetarEditor, confirmarR
 import { bloqueiosDoDia, htmlBloqueios, abrirHorarioLivre, abrirBloqueio, initAgendaBloqueio, htmlFora, foraDaEscala, carregarGradeDia, gradeDoDia, motivoIncerto } from './agendaBloqueio.js';
 import { resetExtras, acoesDoAtendimento, abrirEtapas } from './atendimento.js';
 import { repeticaoEscolhida, resetRepeticao, criarSerieComPrevia, acoesDaSerie, abrirSerie, verSerie } from './series.js';
-import { api, getClientReliability, getListaEspera, getAgendaSlots, getAgendaHistorico } from '../api.js';
-import { state, stateBus, sessionRoleIn, activeProfissionais, findClienteNome, findServicoNome, findProfissionalNome, findAgendaItemById, computeEndTime, loadWeekAgenda, PROF_COLORS, sessionPode, podeFecharAtendimento, semanaPronta } from '../state.js';
+import { api, getClientReliability, getListaEspera, getAgendaSlots, getAgendaHistorico, StaleContextError } from '../api.js';
+import { guardarAcesso } from './retornoCliente.js';
+import { state, stateBus, sessionRoleIn, activeProfissionais, findClienteNome, findServicoNome, findProfissionalNome, findAgendaItemById, computeEndTime, loadWeekAgenda, PROF_COLORS, sessionPode, podeFecharAtendimento, avisoDiaFuturo, semanaPronta } from '../state.js';
 import {
   todayStr,
   addDays,
@@ -584,6 +585,7 @@ function escreverDuracao() {
 export function openNovoAgendamentoModal(dateStr, horario, profissionalId, faixa = null) {
   const date = dateStr || state.selectedDay || todayStr();
   state.agListaEspera = null;
+  state.agAbertura = { mesmoAcesso: guardarAcesso() }; // só quem abriu grava; resposta atrasada não mexe na abertura seguinte
   state.agDuracaoEscolhida = faixa && Number.isInteger(faixa.duracaoMin) ? faixa.duracaoMin : null;
 
   state.fuzzyAgCliente.clear();
@@ -798,15 +800,25 @@ async function decidirEspera(clienteId, servicoId) {
 
 async function criarAgendamento(clienteId, servicoId, profissionalId, data, horario, permitirConflito, foraDaDisponibilidade = false, aceitarAvisos = false) {
   clearBanner();
+  const abertura = state.agAbertura;
+  let enviado = false;
   try {
     const espera = await decidirEspera(clienteId, servicoId);
     if (!espera.ok) return; // voltou: nada é gravado e o formulário continua aberto
+    if (!abertura?.mesmoAcesso()) throw new StaleContextError();
+    enviado = true;
     await api('/agenda', { method: 'POST', body: { clienteId, servicoId, profissionalId, data, horario, duracaoMin: state.agDuracaoEscolhida || undefined, permitirConflito: !!permitirConflito, foraDaDisponibilidade, aceitarAvisos, listaEsperaId: espera.listaEsperaId, baixarEsperaOutroServico: espera.baixarOutroServico ? true : undefined } });
-    state.agListaEspera = null;
-    closeNovoAgendamentoModal();
+    enviado = false;
+    if (abertura === state.agAbertura) { state.agListaEspera = null; closeNovoAgendamentoModal(); }
     showBanner('Agendamento criado.', 'ok');
     await loadWeekAgenda();
   } catch (err) {
+    // Sem resposta, o horário pode ter sido gravado: não diz que falhou nem deixa enviar de novo sem conferir.
+    if (enviado && !(err.status < 500) && !(err instanceof StaleContextError)) {
+      stateBus.dispatchEvent(new CustomEvent('agenda:novo-incerto', { detail: { abertura, data, clienteId, etapas: [{ servicoId, profissionalId, inicio: horario }] } }));
+      return;
+    }
+    if (abertura !== state.agAbertura) { showBanner(err.message, 'error'); return; } // o formulário já é outro
     if (!foraDaDisponibilidade && await confirmarForaDaDisponibilidade(err)) return criarAgendamento(clienteId, servicoId, profissionalId, data, horario, permitirConflito, true, aceitarAvisos);
     if (!aceitarAvisos && await confirmarRegras(err)) return criarAgendamento(clienteId, servicoId, profissionalId, data, horario, permitirConflito, foraDaDisponibilidade, true);
     if (!permitirConflito && await confirmarEncaixe(err)) return criarAgendamento(clienteId, servicoId, profissionalId, data, horario, true, foraDaDisponibilidade, aceitarAvisos);
@@ -822,6 +834,7 @@ function openActionSheet(item) {
   // A ação principal (checkout) vem primeiro e larga; as outras em grade de botões menores.
   const checkout = podeFecharAtendimento(state.session, item)
     ? '<button class="btn primary" data-sheet-action="checkout">Abrir checkout</button>' : '';
+  const futuro = avisoDiaFuturo(state.session, item);
   // Salão sem "Cliente chegou" (D-084): o passo seguinte é iniciar o atendimento direto.
   const chegada = usaChegada()
     ? '<button class="btn" data-sheet-action="chegou">Cliente chegou</button>'
@@ -861,6 +874,7 @@ function openActionSheet(item) {
       <span class="agc-conf" id="reliabilityRow">Confiabilidade: <b id="reliabilityValue" role="status">Consultando</b></span></div>
     ${avisosDaReserva(item).map(texto => '<span class="ficha-badge">' + escapeHtml(texto) + '</span>').join('')}
     ${htmlCampos(item)}
+    ${futuro ? `<p class="body-sm" id="sheetDiaFuturo">${futuro}</p>` : ''}
     <p class="body-sm hidden agc-plano" id="sheetPlano" role="status"></p>
     <div class="sheet-actions agc-acoes">${actionsHtml}${acoesDaSerie(item)}${acoesDoAtendimento(item)}</div>
     ${htmlLegendaIcones(item)}
@@ -1686,7 +1700,8 @@ export async function confirmarNovoAgendamento({ encaixar = null } = {}) {
   // Série recorrente (C4): prévia no servidor e confirmação antes de gravar.
   const repeticao = repeticaoEscolhida();
   if (repeticao) {
-    if (await criarSerieComPrevia({ clienteId, servicoId, profissionalId, data, horario }, repeticao)) { resetRepeticao(); closeNovoAgendamentoModal(); }
+    const abertura = state.agAbertura;
+    if (await criarSerieComPrevia({ clienteId, servicoId, profissionalId, data, horario }, repeticao) && abertura === state.agAbertura) { resetRepeticao(); closeNovoAgendamentoModal(); }
     return;
   }
 

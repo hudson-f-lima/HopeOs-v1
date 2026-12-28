@@ -1,7 +1,7 @@
 // Cadastro rápido de cliente no novo agendamento (D-032, 2026-11-15). Quem tem
 // clientes:criar (todos os papéis) cadastra nome e WhatsApp sem sair do agendamento.
 // O profissional não vê o contato de clientes já cadastrados: só o nome volta do servidor.
-import { api } from '../api.js';
+import { api, StaleContextError } from '../api.js';
 import { state, stateBus, sessionPode, notifyCatalogUpdated } from '../state.js';
 import { clientesComNomeParecido, escolherOpcao, showBanner } from '../utils.js';
 
@@ -70,6 +70,7 @@ async function salvar() {
   const botao = el('btnAgNovoClienteSalvar');
   botao.disabled = true;
   try {
+    if (!state.agAbertura?.mesmoAcesso()) throw new StaleContextError();
     const criado = await api('/clientes', { method: 'POST', body: whatsapp ? { nome, whatsapp } : { nome } });
     state.catalog.clientes.push({ id: criado.id, nome: criado.nome, ativo: true });
     const vale = aindaVale();

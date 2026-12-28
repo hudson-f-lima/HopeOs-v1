@@ -48,13 +48,13 @@ function elemento(aoFocar) {
 let montagem = 0;
 async function montar(permissoes, responder) {
   const utils = await import(pathToFileURL(resolve(raiz, 'js/utils.js')));
-  const { alcanceDaPermissao, podeFecharAtendimento } = await import(pathToFileURL(resolve(raiz, 'js/state.js')));
+  const { alcanceDaPermissao, podeFecharAtendimento, avisoDiaFuturo } = await import(pathToFileURL(resolve(raiz, 'js/state.js')));
   // D-082/D-127: o período do histórico é o HopeDateCalendar (componente + motor puro).
   const { buscar, BUSCA_CLIENTE, AVISO_PARECIDOS } = await import(pathToFileURL(resolve(raiz, 'js/components/fuzzy-field.js')));
   const periodoMod = { ...(await import(pathToFileURL(resolve(raiz, 'js/ui/components/dateCalendar.js')))), ...(await import(pathToFileURL(resolve(raiz, 'js/calendar-grid.js')))) };
   const els = new Map();
   const document = {
-    querySelector: () => null,
+    querySelector: seletor => (seletor.startsWith('.nav-btn[data-tab="agenda"') ? document.getElementById('navAgenda') : null),
     getElementById(id) {
       if (!els.has(id)) els.set(id, elemento(no => { document.activeElement = no; }));
       return els.get(id);
@@ -77,7 +77,7 @@ async function montar(permissoes, responder) {
   const chamadas = [];
   const estornos = [];
   const fixture = {
-    document, window, alcanceDaPermissao, podeFecharAtendimento,
+    document, window, alcanceDaPermissao, podeFecharAtendimento, avisoDiaFuturo,
     state: { catalog: { formas_pagamento: [], clientes: [{ id: 'cli-a', nome: 'Ana Souza' }, { id: 'cli-b', nome: 'Beto Lima' }], servicos: [] }, session: { principal: 'user', role: 'profissional', profissional_id: 'prof-a', permissoes }, activeTab: 'checkout' },
     stateBus: new EventTarget(),
     findClienteNome: () => '<Nome>',
@@ -94,7 +94,7 @@ async function montar(permissoes, responder) {
     confirmAction: async () => true, showBanner: () => {},
     podeEstornar: () => alcanceDaPermissao(fixture.state.session, 'comanda:estornar') === 'total',
     abrirEstornoDaComanda: c => estornos.push(c.id),
-    buscar, BUSCA_CLIENTE, AVISO_PARECIDOS,
+    buscar, BUSCA_CLIENTE, AVISO_PARECIDOS, CSS: { escape: x => x }, showToast: aviso => { fixture.avisos.push(aviso); }, avisos: [],
     temRascunhoCheckout: () => false,
     onAuthContextChanged: callback => { fixture.limpar = callback; },
     api: (rota, opcoes) => {
@@ -183,7 +183,7 @@ test('Estornar aparece só com permissão e dentro do prazo, e abre o formulári
   assert.equal(f.chamadas.some(c => /estorno/.test(c)), false);
 });
 
-test('Dia futuro não oferece Cobrar na lista; no detalhe é "adiantado" e avisa que entra no caixa de hoje', async () => {
+test('D-152: dia futuro não oferece Cobrar na lista nem no detalhe, e o detalhe diz por quê', async () => {
   const amanha = { ...agenda('confirmado', '10:00:00'), data: utcDia(1), valor_centavos: 7000 };
   const f = await montar(TUDO, rota => (rota.includes(`de=${utcDia(1)}`) ? { [utcDia(1)]: [amanha] } : servidor([])(rota)));
   await f.abrirComandas();
@@ -193,8 +193,28 @@ test('Dia futuro não oferece Cobrar na lista; no detalhe é "adiantado" e avisa
   assert.doesNotMatch(htmlDe(f), /data-comandas-checkout/);
   assert.doesNotMatch(resumoDaTela(f), /Recebido/);
   tocar(f, amanha.id, 'agenda');
-  assert.match(f.el('comandasDetalheConteudo').innerHTML, /caixa de hoje[\s\S]*Cobrar adiantado/);
+  const detalhe = () => f.el('comandasDetalheConteudo').innerHTML;
+  assert.match(detalhe(), /só fecha no dia do atendimento ou depois/);
+  assert.doesNotMatch(detalhe(), /btnComandaDoAtendimento|Cobrar/);
+  // Nem um botão que tenha sobrado na tela abre a comanda.
+  let abriu = 0;
+  f.stateBus.addEventListener('checkout:prefill', () => { abriu++; });
+  f.el('comandasDetalhe').click({}, '#btnComandaDoAtendimento');
+  assert.equal(abriu, 0);
   assert.doesNotMatch(f.el('comandasDetalheConteudo').innerHTML, /Cliente faltou/);
+});
+
+test('D-152: o dia que libera a comanda é o do salão, e o aviso só aparece para quem pode fechar', async () => {
+  const { podeFecharAtendimento, avisoDiaFuturo } = await import(pathToFileURL(resolve(raiz, 'js/state.js')));
+  const todos = { principal: 'user', permissoes: { 'comanda:fechar': 'total' } };
+  const casos = [[utcDia(-1), true], [DATA, true], [utcDia(1), false]];
+  for (const [data, pode] of casos) {
+    const item = { data, horario: '23:59:00', profissional_id: 'prof-a' };
+    assert.equal(podeFecharAtendimento(todos, item, DATA), pode, data);
+    assert.equal(Boolean(avisoDiaFuturo(todos, item, DATA)), !pode, data);
+    assert.equal(avisoDiaFuturo({ principal: 'user', permissoes: {} }, item, DATA), '', 'sem permissão não há o que explicar');
+    assert.equal(avisoDiaFuturo(todos, { ...item, status: 'concluido' }, DATA), '', 'já cobrado não pede explicação');
+  }
 });
 
 test('Cliente faltou: só depois da hora, só para quem não chegou, e grava falta sem cobrar', async () => {
@@ -308,16 +328,30 @@ test('voltar da venda avulsa conserva o dia e o foco no botão de retomada, sem 
   assert.match(el('comandasDias').innerHTML, new RegExp(`data-comandas-dia="${utcDia(-2)}" aria-pressed="true"`));
 });
 
-test('atalho direto consulta apenas ao exibir a lista e retorna ao registro no dia do atendimento', async () => {
+test('aberta pela Agenda, a comanda volta para a Agenda; se a aba sumiu, cai em Comandas', async () => {
   const item = { ...agenda('confirmado', '14:00:00'), data: utcDia(2) };
   const f = await montar({ 'agenda:ver': 'total', 'comanda:fechar': 'proprio' }, rota => (rota.includes(`de=${utcDia(2)}`) ? { [utcDia(2)]: [item] } : semana([])));
   f.state.activeTab = 'agenda';
   f.stateBus.dispatchEvent(new CustomEvent('checkout:draft-open', { detail: item }));
   assert.equal(f.state.activeTab, 'checkout');
   assert.deepEqual(f.chamadas, []);
+  const abas = [];
+  f.stateBus.addEventListener('tab:change', e => { abas.push(e.detail); f.state.activeTab = e.detail; });
+  f.el('navAgenda').classList.remove('hidden');
   await f.el('btnVoltarCheckoutComandas').click();
-  assert.deepEqual(f.chamadas, [SEMANA, `/agenda/semana?de=${utcDia(2)}&ate=${utcDia(2)}`]);
-  assert.equal(f.document.activeElement, f.el('linha-confirmado'));
+  assert.deepEqual([abas, f.chamadas, oculto(f, 'comandasCheckout')], [['agenda'], [], true], 'sem ler a lista que ninguém vê');
+  // Fechou pela tela do resultado: o aviso aparece na chegada, com Desfazer por mais tempo.
+  f.stateBus.dispatchEvent(new CustomEvent('checkout:draft-open', { detail: item }));
+  f.stateBus.dispatchEvent(new CustomEvent('checkout:sair', { detail: { tipo: 'success', titulo: 'Retorno marcado', mensagem: 'x', desfazer: () => {} } }));
+  assert.deepEqual([abas, f.avisos.map(a => [a.title, a.duration, a.action.label])], [['agenda', 'agenda'], [['Retorno marcado', 8000, 'Desfazer']]]);
+  // Fora da comanda, o aviso não tira ninguém da tela em que está.
+  f.stateBus.dispatchEvent(new CustomEvent('checkout:sair', { detail: { tipo: 'success', titulo: 'y' } }));
+  assert.equal(abas.length, 2);
+  f.stateBus.dispatchEvent(new CustomEvent('checkout:draft-open', { detail: item }));
+  f.el('navAgenda').classList.add('hidden');
+  await f.el('btnVoltarCheckoutComandas').click();
+  assert.equal(abas.length, 2);
+  assert.deepEqual([f.chamadas, oculto(f, 'comandasHome')], [[SEMANA], false]);
 });
 
 test('Leitura pendente encerra loading, permite tentar de novo e ignora a resposta antiga', async t => {

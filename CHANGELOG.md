@@ -8,7 +8,23 @@
 - Vários serviços mostram a hora de cada um antes de gravar. Ocupado ou fora da escala aparece antes do toque, e o encaixe fica num botão separado.
 - Quando a pessoa escolhida não pode, a tela oferece outra livre na mesma hora e troca só quem não pode, também com vários serviços. Se ninguém pode, ela diz.
 - Sem hora escolhida, mostra quem atende antes. No dia sem vaga, a janela Quando mostra quem mais atende.
+- Se a resposta se perde, a tela diz que não sabe se gravou e confere na agenda antes de deixar agendar de novo. Resposta atrasada não fecha o agendamento seguinte, e só quem abriu a janela grava.
 - Só tela. Sem mudança nas regras da agenda, no servidor ou migration.
+
+## Comanda: volta sozinha para a tela de origem
+
+- Depois de fechar, "Nova comanda" dá lugar a "Fechar sem reagendar": um toque volta para a Agenda, no mesmo dia e altura, ou para a lista de Comandas, na venda que acabou de fechar.
+- Marcar o retorno também volta sozinho, com "Retorno marcado" e Desfazer na chegada. Sem retorno a oferecer, o botão diz só "Fechar".
+- Se a resposta da agenda se perde, a tela não volta sozinha: primeiro a pessoa confere.
+- O Desfazer da chegada envia um pedido só, e apenas para quem marcou: se outra pessoa entrou neste navegador, nada é gravado e a tela avisa.
+- "Voltar", no alto da comanda, segue a mesma regra. Se a origem se perdeu, como ao recarregar, a volta é para Comandas.
+- Só tela. Sem mudança de conta, servidor ou migration.
+
+## Comanda de horário futuro não fecha
+
+- A comanda só fecha no dia do atendimento ou depois, pelo dia do salão. O servidor recusa a conferência e o fechamento de horário de amanhã em diante, e nada é gravado (D-152). Antes, a venda entrava hoje e o horário futuro virava concluído.
+- Na Agenda e em Comandas, o horário futuro não oferece fechar e diz o motivo. Sai o "Cobrar adiantado".
+- Repetir uma comanda já gravada responde igual. Sem migration.
 
 ## Novo agendamento: três erros da janela
 

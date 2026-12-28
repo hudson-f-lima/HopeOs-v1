@@ -5,7 +5,7 @@
 // split + guarda offline (setOffline(true)), permissões (admin/recepcao/profissional) e Ganhos M16 (vale 80% + lote NFSe).
 const { autorizacaoAdmin, conceder } = require('./sessao-fixture');
 const { chromium } = require('playwright');
-const { escolherCliente, adicionarItem, trocarQuemFez, escolherForma, informarRecebido, esperarConferido } = require('./montar-comanda');
+const { outraComanda, escolherCliente, adicionarItem, trocarQuemFez, escolherForma, informarRecebido, esperarConferido } = require('./montar-comanda');
 
 const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
 const API = process.env.E2E_API || 'http://127.0.0.1:3399';
@@ -203,10 +203,10 @@ async function entrar(b, email, esperados = []) {
 
   confere('comanda sem gorjeta não lança gorjeta', (await db('order_tips')).length === 0);
 
-  // Depois de fechar, só o resultado fica na tela; "Nova comanda" devolve o formulário.
+  // Depois de fechar, só o resultado fica na tela; outra comanda devolve o formulário.
   confere('comanda fechada esconde o formulário', !(await rec.isVisible('#coTileCliente')) && !(await rec.isVisible('#btnSimular')));
-  await rec.click('#btnOutraComanda');
-  confere('"Nova comanda" devolve o formulário vazio e tira o resultado', (await rec.isVisible('#coTileCliente')) && !(await rec.isVisible('#cardResultado')) && (await rec.textContent('#coTileClienteNome')) === 'Escolher');
+  await outraComanda(rec);
+  confere('outra comanda abre o formulário vazio e tira o resultado', (await rec.isVisible('#coTileCliente')) && !(await rec.isVisible('#cardResultado')) && (await rec.textContent('#coTileClienteNome')) === 'Escolher');
 
   // ---- 2. Teste de Fiado (-fiado) + Bloqueio de Limite + Split + Offline Guard ----
   await escolherCliente(rec, 'Cliente Teste');
