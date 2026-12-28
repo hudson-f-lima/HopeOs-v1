@@ -243,7 +243,7 @@ Na remarcação pela equipe, `novaDuracaoMin` (opcional, inteiro de 10 a 480; fo
   - qualquer outra → 409 `INVALID_STATUS_TRANSITION` com `details.permitidoDe`.
 - **Serviço do profissional na agenda:** `POST /agenda`, remarcação que troca serviço ou profissional e série (prévia, criação e troca de profissional) → 422 `SERVICE_NOT_ALLOWED_FOR_PROFESSIONAL`, com a regra do fechamento. Empresa sem nenhum vínculo cadastrado aceita todos.
 - **Duração na agenda:** `PATCH /agenda/:id/duracao` que bate com outro atendimento do profissional → 409 `SCHEDULE_CONFLICT`; nada é gravado.
-- **Data na agenda:** data fora do formato ou que não existe (`2027-02-30`) → 422 em toda rota da agenda e da lista de espera; `INVALID_DATE` ao marcar e remarcar.
+- **Data na agenda:** data fora do formato, que não existe (`2027-02-30`) ou fora de 1900 a 2199 → 422 na agenda e na lista de espera (a semana continua em 400); `INVALID_DATE` ao marcar e remarcar.
 - **Checkout** (`/checkout/preview` e `/checkout/close`):
   - `descontoCentavos` e `gorjetaCentavos` inteiros ≥ 0 → senão 422 `INVALID_FIELD`;
   - desconto > total dos itens → 422 `INVALID_DISCOUNT`;

@@ -28,7 +28,7 @@ function assertTransicaoStatus(statusAtual, novoStatus) {
 }
 
 function exigirDataExistente(data, field) {
-  if (!dataExiste(data)) throw createAppError('INVALID_DATE', 'Essa data não existe. Confira o dia e o mês.', 422, { field });
+  if (!dataExiste(data)) throw createAppError('INVALID_DATE', 'Essa data não existe. Confira o dia, o mês e o ano.', 422, { field });
 }
 
 function validateCreateAgendamentoPayload(body) {

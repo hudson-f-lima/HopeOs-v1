@@ -528,8 +528,9 @@ function validateCategoriaPayload(payload = {}, { parcial = false } = {}) {
 const LISTA_ESPERA_STATUS = new Set(['aguardando', 'contatado', 'agendado', 'cancelado']);
 
 // Só o dia, AAAA-MM-DD, e que exista: Date.parse aceita 30/02 e empurra para março.
+// De 1900 a 2199: o banco não tem o ano 0000, e somar dias perto de 9999 passa de 4 dígitos.
 function dataExiste(v) {
-  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  if (typeof v !== 'string' || !/^(19|2[01])\d{2}-\d{2}-\d{2}$/.test(v)) return false;
   const t = Date.parse(`${v}T00:00:00Z`);
   return !Number.isNaN(t) && new Date(t).toISOString().slice(0, 10) === v;
 }

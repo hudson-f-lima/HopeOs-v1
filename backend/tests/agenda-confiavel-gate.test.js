@@ -406,7 +406,7 @@ test('C21 esticar a duração por cima do próximo cliente: 409 claro, nada muda
   await assert.rejects(gravar('agendamentos', outro), e => e === outro);
 });
 
-test('C22 data que não existe (30/02): toda a agenda recusa com aviso, nada é gravado; 29/02 de ano bissexto vale', async () => {
+test('C22 data que não existe (30/02) ou fora do calendário: toda a agenda recusa com aviso, nada é gravado; 29/02 de ano bissexto vale', async () => {
   const RUIM = '2027-02-30';
   const novo = { clienteId: CLI[2], servicoId: CORTE, profissionalId: ANA, horario: '14:00', aceitarAvisos: true };
   const base22 = await request('POST', '/api/agenda', { body: { ...novo, data: '2026-11-23' } });
@@ -431,7 +431,16 @@ test('C22 data que não existe (30/02): toda a agenda recusa com aviso, nada é 
     const r = await request(m, rota, body ? { body } : {});
     if (r.status !== 422) errados.push(`${m} ${rota.split('?')[0]} → ${r.status}`);
   }
+  // Fora do calendário da agenda (1900 a 2199): o ano 0000 não existe no banco, e a série a partir de 9999 passa de 4 dígitos.
+  for (const fora of ['0000-01-01', '1899-12-31', '2200-01-01', '9999-12-31']) {
+    for (const [m, rota, body] of casos) {
+      const troca = x => JSON.parse(JSON.stringify(x).replaceAll(RUIM, fora));
+      const r = await request(m, troca(rota), body ? { body: troca(body) } : {});
+      if (r.status !== 422) errados.push(`${fora} ${m} ${rota.split('?')[0]} → ${r.status}`);
+    }
+  }
   assert.deepStrictEqual(errados, []);
+  for (const de of [RUIM, '0000-01-01', '9999-12-31']) assert.strictEqual((await request('GET', `/api/agenda/semana?de=${de}`)).status, 400, `semana ${de}`);
   assert.match((await request('POST', '/api/agenda', { body: { ...novo, data: RUIM } })).raw, /INVALID_DATE.*Essa data não existe/);
   assert.deepStrictEqual([db.agendamentos.length, db.lista_espera.length], antes, 'nada gravado');
   assert.strictEqual(db.agendamentos.find(a => a.id === base22.data.data.id).status, 'agendado', 'o original não muda');

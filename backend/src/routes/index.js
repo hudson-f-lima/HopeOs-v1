@@ -695,7 +695,7 @@ router.get('/agenda', authorize('agenda:ver'), async (req, res, next) => {
 const DIA_MS = 86400000;
 function diaIso(v, campo) {
   const s = String(v ?? '');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || Number.isNaN(Date.parse(`${s}T00:00:00Z`)) || new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) !== s) {
+  if (!dataExiste(s)) {
     throw createAppError('INVALID_DATE', `${campo} deve estar no formato AAAA-MM-DD.`, 400, { field: campo });
   }
   return s;

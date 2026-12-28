@@ -2,7 +2,7 @@
 
 ## Agenda recusa data que não existe
 
-- Marcar, remarcar, criar série, atendimento com vários serviços e lista de espera recusam uma data como 30/02, com aviso, e nada é gravado. Antes, uns davam "Erro interno" e a série empurrava o início para março.
+- Marcar, remarcar, criar série, atendimento com vários serviços e lista de espera recusam uma data como 30/02 ou fora dos anos 1900 a 2199, com aviso, e nada é gravado. Antes, uns davam "Erro interno" e a série empurrava o início para março.
 - Sem mudança de tela e sem migration.
 
 ## Preço combinado e cortesia por serviço, no servidor
