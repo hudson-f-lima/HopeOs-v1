@@ -1,10 +1,11 @@
 // Comandas → checkout direto da lista, item da agenda visível desde a entrada (HOPE-CHECKOUT-UX-LAB-01).
 // Só dados sintéticos. Roda sob a CSP de produção. Controles negativos (26/12/2026): sem o item na
-// entrada, sem preservar o rascunho intacto, sem a guarda do profissional, sem a escolha explícita
-// entre substituir e somar e com a ordem antiga dos blocos, cada um reprova.
+// entrada e sem preservar o rascunho intacto, cada um reprova. Tela de blocos (27/12/2026): somar é "Outro item",
+// trocar é tocar no item; nada fica pela metade em campo.
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 const { autorizacaoAdmin } = require('./sessao-fixture');
+const { buscarEm, escolherCliente, adicionarItem, trocarQuemFez, removerItem, escolherForma, esperarConferido, fecharComanda } = require('./montar-comanda');
 const API = process.env.E2E_API || 'http://127.0.0.1:3399';
 const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
 const BASE = `${WEB}/index.html?apiBase=${API}/api`;
@@ -116,10 +117,9 @@ const visivelSemRolar = async (p, quantos) => {
     await tocar(direto(p, AG1));
     await p.locator('#comandasCheckout').waitFor();
     assert.equal(await itens(p).count(), 1, 'item da agenda visível na entrada');
-    assert.match(await itens(p).innerText(), /Pezinho · Bruno[\s\S]*20,00/);
-    assert.equal(await p.inputValue('#coServico'), '', 'serviço não fica duplicado no campo');
-    assert.equal(await p.inputValue('#coProfissional'), 'Bruno');
-    assert.equal(await p.isVisible('#coCampoPendenteAviso'), false);
+    assert.match(await itens(p).innerText(), /Pezinho\s+Bruno[\s\S]*20,00/);
+    assert.equal(await p.textContent('#coTileColaboradorNome'), 'Bruno');
+    assert.match(await p.textContent('#coVinculo'), /15:00/, 'o bloco Cliente diz o horário da agenda');
     await visivelSemRolar(p, 1);
 
     // Voltar devolve o foco à linha; reabrir não duplica.
@@ -129,12 +129,11 @@ const visivelSemRolar = async (p, quantos) => {
     await direto(p, AG1).click();
     assert.equal(await itens(p).count(), 1);
 
-    // Remover o item não mexe na agenda e não deixa simular uma comanda vazia.
-    await p.click('[data-remover-item="0"]');
+    // Remover o item não mexe na agenda e não deixa conferir uma comanda vazia.
+    await removerItem(p, 0);
     assert.equal(await itens(p).count(), 0);
-    await p.click('#coFormaChips [data-forma-chip="dinheiro"]');
-    await p.click('#btnSimular');
-    await p.waitForFunction(() => /Adicione ao menos um serviço/.test(document.body.innerText));
+    assert.equal(await p.textContent('#btnFalta'), 'Adicione um serviço ou produto');
+    await p.waitForTimeout(600);
     assert.equal(posts.length, 0);
     assert.equal((await db('agendamentos')).find(a => a.id === AG1).status, 'agendado');
 
@@ -148,14 +147,15 @@ const visivelSemRolar = async (p, quantos) => {
     assert.equal(perguntas, 1, 'só o rascunho editado (item removido) pede confirmação');
     assert.equal(await itens(p).count(), 1);
 
+    await tocar('#coTilePagamento');
     await tocar('#coFormaChips [data-forma-chip="dinheiro"]');
-    await tocar('#btnSimular');
-    await p.locator('#cardPreview').waitFor();
-    assert.equal(posts.filter(x => x[0] === '/api/checkout/close').length, 0, 'simular não fecha');
-    assert.equal(await itens(p).count(), 1, 'simular não duplica');
+    await esperarConferido(p);
+    assert.equal(posts.filter(x => x[0] === '/api/checkout/close').length, 0, 'conferir não fecha');
+    assert.equal(posts.filter(x => x[0] === '/api/checkout/preview').length, 1, 'uma conferência só');
+    assert.equal(await itens(p).count(), 1, 'conferir não duplica');
     await tocar('#btnFechar');
     await p.locator('#cardResultado').waitFor();
-    assert.equal(toques, 5, 'Comandas, Abrir checkout, Dinheiro, Simular, Fechar');
+    assert.equal(toques, 5, 'Comandas, Abrir checkout, Pagamento, Dinheiro, Fechar');
     const corpo = posts.find(x => x[0] === '/api/checkout/close')[1];
     assert.deepEqual(corpo.itens, [{ tipo: 'servico', servicoId: PEZINHO, profissionalId: bruno.id }]);
     assert.deepEqual(corpo.payments, [{ formaCode: 'dinheiro', valorCentavos: 2000 }]);
@@ -169,14 +169,11 @@ const visivelSemRolar = async (p, quantos) => {
     await direto(p, AG2).click();
     await p.waitForFunction(() => document.querySelectorAll('#coItensLista [data-item]').length === 2);
     await visivelSemRolar(p, 2);
-    await p.click('[data-remover-item="1"]');
+    await removerItem(p, 1);
     assert.equal(await p.locator(`[data-co-ag="${AG3}"]`).isChecked(), false);
     assert.equal(await p.locator(`[data-co-ag="${AG2}"]`).isChecked(), true);
-    await p.click('#coFormaChips [data-forma-chip="dinheiro"]');
-    await p.click('#btnSimular');
-    await p.locator('#cardPreview').waitFor();
-    await p.click('#btnFechar');
-    await p.locator('#cardResultado').waitFor();
+    await escolherForma(p, 'dinheiro');
+    await fecharComanda(p);
     const corpo2 = posts.filter(x => x[0] === '/api/checkout/close')[1][1];
     assert.equal(corpo2.agendamentoId, AG2);
     assert.equal(corpo2.agendamentoIds, undefined);
@@ -184,229 +181,134 @@ const visivelSemRolar = async (p, quantos) => {
     const agenda = await db('agendamentos');
     assert.deepEqual([AG1, AG2, AG3].map(id => agenda.find(a => a.id === id).status), ['concluido', 'concluido', 'agendado']);
 
-    // Profissional trocado só no campo não pode fechar a comissão no nome antigo em silêncio.
-    await p.click('#btnVoltarCheckoutComandas');
-    await direto(p, AG3).click();
-    await p.fill('#coProfissional', 'Ana');
-    await p.locator('#coProfissional ~ div [data-value]').filter({ hasText: 'Ana' }).first().click();
-    await p.click('#coFormaChips [data-forma-chip="dinheiro"]');
-    const antes = posts.length;
-    await p.click('#btnSimular');
-    await p.waitForFunction(() => /item da agenda segue com outro/.test(document.body.innerText));
-    assert.equal(posts.length, antes, 'não chama o preview com o profissional divergente');
-    await p.fill('#coProfissional', '');
-    await p.click('#btnSimular');
-    await p.locator('#cardPreview').waitFor();
-    assert.equal(posts.at(-1)[1].itens[0].profissionalId, bruno.id);
-
-    // Escolher outro serviço não mexe na lista: a troca e a soma são ações separadas e com preço.
+    // Trocar o colaborador pelo bloco troca no item: a comissão vai para quem está na tela.
     await plantar('agendamentos', [ag(uid('d'), uid('a'), '19:00:00'), ag(uid('e'), uid('b'), '20:00:00'),
-      { ...ag(uid('f'), uid('c'), '21:00:00'), profissional_id: null }]);
-    const opcao = nome => p.locator('#coServico ~ div [data-value]').filter({ hasText: nome }).first();
-    const escolherServico = async nome => {
-      await p.fill('#coServico', nome);
-      await opcao(nome).click();
-    };
-    const nomes = () => itens(p).locator('.co-item-desc').allInnerTexts();
+      { ...ag(uid('f'), uid('c'), '21:00:00'), profissional_id: null }, { ...ag(uid('9'), uid('9'), '22:00:00'), servico_id: BARBA }]);
+    const nomes = () => itens(p).locator('.co-item-desc').evaluateAll(ns => ns.map(n => [...n.children].map(x => x.textContent).join(' · ')));
     const abrir = async agId => {
       await p.click('#btnVoltarCheckoutComandas');
       await p.click('#btnAtualizarComandas');
       await direto(p, agId).click();
       await p.locator('#comandasCheckout').waitFor();
     };
-    const trocar = p.locator('#btnSubstituirServico'), somar = p.locator('#btnAddItem');
     const total = valor => p.waitForFunction(v => document.getElementById('coTotalVivo').textContent.includes(v), valor);
-
-    await abrir(uid('d'));
-    await p.fill('#coServico', 'Barba Sintetica');
-    assert.match(await opcao('Barba Sintetica').innerText(), /65,00/, 'opção mostra o preço do profissional atual');
-    await opcao('Barba Sintetica').click();
-    assert.deepEqual(await nomes(), ['Pezinho · Bruno'], 'a lista não some enquanto se decide');
-    assert.match(await p.inputValue('#coServico'), /65,00/);
-    await trocar.waitFor();
-    assert.match(await trocar.innerText(), /Substituir.*65,00/s);
-    assert.match(await somar.innerText(), /Adicionar item.*65,00/s);
-    await total('20,00');
-    for (const botao of [trocar, somar]) {
-      const caixaDoBotao = await botao.boundingBox();
-      assert.ok(caixaDoBotao.height >= 44 && caixaDoBotao.x >= 0 && caixaDoBotao.x + caixaDoBotao.width <= 390, JSON.stringify(caixaDoBotao));
-    }
-    let antesDaEscolha = posts.length;
-    await p.click('#coFormaChips [data-forma-chip="dinheiro"]');
-    await p.click('#btnSimular');
-    await p.waitForFunction(() => /Substituir serviço da agenda" ou "Adicionar item/.test(document.body.innerText));
-    assert.equal(posts.length, antesDaEscolha, 'sem escolha não há simulação');
-    await p.fill('#coServico', '');
-    await trocar.waitFor({ state: 'hidden' });
-    assert.equal((await somar.innerText()).trim(), '+ Adicionar à comanda');
-    assert.deepEqual(await nomes(), ['Pezinho · Bruno']);
-
-    // Trocar o profissional atualiza os preços sem consultar o catálogo de novo.
-    const consultas = [];
-    const anotar = r => { if (r.url().startsWith(API) && !r.url().includes('/assinaturas/cobertura')) consultas.push(r.url()); };
-    p.on('request', anotar);
-    await escolherServico('Barba Sintetica');
-    await p.fill('#coProfissional', ana.nome);
-    await p.locator('#coProfissional ~ div [data-value]').filter({ hasText: ana.nome }).first().click();
-    await p.waitForFunction(() => /55,00/.test(document.getElementById('coServico').value));
-    assert.match(await somar.innerText(), /55,00/, 'somar usa o profissional do campo');
-    assert.match(await trocar.innerText(), /65,00/, 'substituir mantém o profissional da agenda');
-    p.off('request', anotar);
-    assert.deepEqual(consultas, []);
-
-    // Teclado: Enter no botão substitui, mantendo profissional e agenda.
-    await trocar.focus();
-    await p.keyboard.press('Enter');
-    assert.deepEqual(await nomes(), ['Barba Sintetica · Bruno']);
+    const enviados = () => posts.filter(x => x[0] === '/api/checkout/close').at(-1)[1];
+    await abrir(uid('9'));
     await total('65,00');
-    await trocar.waitFor({ state: 'hidden' });
-    await p.click('#btnSimular');
-    await p.locator('#cardPreview').waitFor();
-    await p.click('#btnFechar');
-    await p.locator('#cardResultado').waitFor();
-    const troca = posts.filter(x => x[0] === '/api/checkout/close').at(-1)[1];
-    assert.deepEqual(troca.itens, [{ tipo: 'servico', servicoId: BARBA, profissionalId: bruno.id }]);
-    assert.deepEqual(troca.payments, [{ formaCode: 'dinheiro', valorCentavos: 6500 }]);
-    assert.equal(troca.agendamentoId, uid('d'));
+    await p.click('#coTileColaborador');
+    await p.locator('#coColaboradorOpcoes [data-colaborador]').filter({ hasText: 'Ana' }).click();
+    assert.deepEqual(await nomes(), ['Barba Sintetica · Ana']);
+    await total('55,00');
+    await escolherForma(p, 'dinheiro');
+    await esperarConferido(p);
+    assert.equal(posts.at(-1)[1].itens[0].profissionalId, ana.id);
+
+    // Trocar o serviço do item: horário e colaborador ficam, o preço acompanha quem faz.
+    await abrir(uid('d'));
+    await itens(p).first().click();
+    await p.click('#btnTrocarServico');
+    await p.fill('#coBuscaItem', 'Barba Sintetica');
+    assert.match(await p.locator('#coBuscaItem-options [data-value]').first().innerText(), /65,00/, 'a busca mostra o preço de quem está na comanda');
+    await buscarEm(p, '#coBuscaItem', 'Barba Sintetica');
+    assert.deepEqual(await nomes(), ['Barba Sintetica · Bruno']);
+    await escolherForma(p, 'dinheiro');
+    await total('65,00');
+    await fecharComanda(p);
+    assert.deepEqual(enviados().itens, [{ tipo: 'servico', servicoId: BARBA, profissionalId: bruno.id }]);
+    assert.deepEqual(enviados().payments, [{ formaCode: 'dinheiro', valorCentavos: 6500 }]);
+    assert.equal(enviados().agendamentoId, uid('d'));
     assert.equal(caixa(await db('caixa_movimentos')).at(-1), 6500);
 
+    // Somar é "Outro item". A recusa do plano era do serviço antigo: não passa para o que entra no lugar.
     await abrir(uid('e'));
-    await escolherServico('Barba Sintetica');
-    await somar.click();
-    assert.deepEqual(await nomes(), ['Pezinho · Bruno', 'Barba Sintetica · Bruno'], 'somar é ação explícita');
-    await total('85,00');
-    // Depois de somar, uma nova escolha continua pedindo a ação: nada entra sozinho.
-    await escolherServico('Corte');
-    await trocar.click();
-    assert.deepEqual(await nomes(), ['Corte · Bruno', 'Barba Sintetica · Bruno'], 'troca só o item da agenda');
-
-    // O Simular copia os itens: a escolha continua existindo depois dele.
-    await p.click('#coFormaChips [data-forma-chip="dinheiro"]');
-    await p.click('#btnSimular');
-    await p.locator('#cardPreview').waitFor();
-    await escolherServico('Pezinho');
-    await trocar.waitFor();
-    antesDaEscolha = posts.length;
-    await p.click('#btnSimular');
-    await p.waitForTimeout(600);
-    assert.equal(posts.length, antesDaEscolha, 'depois de simular também não há soma silenciosa');
-    // Recusa de plano era do serviço antigo: não passa para o substituto.
-    await p.evaluate(async () => { const { state } = await import('/js/state.js'); state.comandaItens[0].semPlano = true; });
-    await trocar.click();
+    await adicionarItem(p, 'Barba Sintetica');
     assert.deepEqual(await nomes(), ['Pezinho · Bruno', 'Barba Sintetica · Bruno']);
+    await total('85,00');
+    await p.evaluate(async () => { const { state } = await import('/js/state.js'); state.comandaItens[0].semPlano = true; });
+    await itens(p).first().click(); await p.click('#btnTrocarServico'); await buscarEm(p, '#coBuscaItem', 'Corte');
+    assert.deepEqual(await nomes(), ['Corte · Bruno', 'Barba Sintetica · Bruno'], 'troca só o item tocado');
     assert.equal(await p.evaluate(async () => { const { state } = await import('/js/state.js'); return state.comandaItens[0].semPlano; }), undefined);
+    // Quem vendeu, escolhido de propósito, não muda quando se troca quem fez o serviço.
+    await adicionarItem(p, 'Cera Sintetica', ana.nome);
+    await trocarQuemFez(p, 1, ana.nome);
+    await escolherForma(p, 'dinheiro');
+    await esperarConferido(p);
+    assert.deepEqual(posts.at(-1)[1].itens.map(i => i.profissionalId), [bruno.id, ana.id, ana.id]);
+    assert.ok(cera.id || cera.data?.id, 'produto sintético criado');
 
-    // Sem profissional no campo, preço que varia entre profissionais não é afirmado.
-    await p.fill('#coProfissional', '');
-    await p.fill('#coServico', 'Barba Sintetica');
-    assert.match(await opcao('Barba Sintetica').innerText(), /A confirmar/);
-    await p.fill('#coProfissional', bruno.nome);
-    await p.locator('#coProfissional ~ div [data-value]').filter({ hasText: bruno.nome }).first().click();
-    await p.fill('#coServico', '');
-
-    // Preço zero é preço; preço ausente nunca é inventado.
-    await p.evaluate(async ([barbaId, brunoId]) => {
-      const { state } = await import('/js/state.js');
-      state.catalog.profissionais.find(x => x.id === brunoId).overrides = { [barbaId]: { valor_centavos: 0 } };
-    }, [BARBA, bruno.id]);
-    await p.fill('#coServico', 'Barba Sintetica');
-    assert.match(await opcao('Barba Sintetica').innerText(), /R\$\s0,00/);
-    await p.evaluate(async ([barbaId, brunoId]) => {
-      const { state } = await import('/js/state.js');
-      delete state.catalog.profissionais.find(x => x.id === brunoId).overrides;
-      delete state.catalog.servicos.find(x => x.id === barbaId).valor_centavos;
-    }, [BARBA, bruno.id]);
-    await p.fill('#coServico', 'Barba Sintetica ');
-    await p.fill('#coServico', 'Barba Sintetica');
-    assert.match(await opcao('Barba Sintetica').innerText(), /A confirmar/);
-    await p.fill('#coServico', '');
-
-    // Devolve o catálogo real antes dos próximos casos.
-    await p.reload();
+    // Preço que varia entre colaboradores não é afirmado sem saber quem fez; zero é preço; ausente não se inventa.
+    const precoNaBusca = async () => {
+      await p.click('#btnOutroItem'); await p.fill('#coBuscaItem', 'Barba Sintetica');
+      const texto = await p.locator('#coBuscaItem-options [data-value]').first().innerText();
+      await p.keyboard.press('Escape');
+      return texto;
+    };
+    await p.evaluate(async ([b, br]) => { const { state } = await import('/js/state.js'); state.catalog.profissionais.find(x => x.id === br).overrides = { [b]: { valor_centavos: 0 } }; state.fuzzyProfissional.setValue(br); }, [BARBA, bruno.id]);
+    assert.match(await precoNaBusca(), /R\$\s0,00/);
+    await p.evaluate(async b => { const { state } = await import('/js/state.js'); delete state.catalog.servicos.find(x => x.id === b).valor_centavos; for (const x of state.catalog.profissionais) delete x.overrides; }, BARBA);
+    assert.match(await precoNaBusca(), /A confirmar/);
+    await p.reload(); // devolve o catálogo real
     await p.click('#navCheckout');
     await direto(p, uid('f')).waitFor();
     await direto(p, uid('f')).click();
     await p.locator('#comandasCheckout').waitFor();
 
-    // Profissional corrigido no ✎ continua valendo quando o serviço é trocado pelo campo.
-    await plantar('agendamentos', [ag(uid('9'), uid('9'), '22:00:00')]);
-    await abrir(uid('9'));
-    await p.click('[data-editar-item="0"]');
-    await p.selectOption('[data-edit-prof="0"]', ana.id);
-    await p.click('[data-salvar-item="0"]');
-    await escolherServico('Corte');
-    await trocar.click();
-    await p.click('#coFormaChips [data-forma-chip="dinheiro"]');
-    await p.click('#btnSimular');
-    await p.locator('#cardPreview').waitFor();
-    assert.deepEqual(posts.at(-1)[1].itens, [{ tipo: 'servico', servicoId: corte.id, profissionalId: ana.id }]);
+    // Horário sem profissional: o serviço aparece na lista, marcado, e nada é conferido até alguém dizer quem fez.
+    assert.deepEqual(await nomes(), ['Pezinho · Falta quem fez']);
+    assert.match(await precoNaBusca(), /A confirmar/);
+    const antes = posts.length;
+    await escolherForma(p, 'dinheiro');
+    await p.waitForTimeout(600);
+    assert.equal(posts.length, antes);
+    assert.equal(await p.textContent('#btnFalta'), 'Escolha quem fez Pezinho');
+    await p.click('#btnFalta');
+    await p.locator('#coColaboradorOpcoes [data-colaborador]').filter({ hasText: 'Bruno' }).click();
+    await esperarConferido(p);
+    assert.deepEqual([posts.at(-1)[1].itens[0].profissionalId, posts.at(-1)[1].agendamentoId], [bruno.id, uid('f')]);
 
-    // Quem vendeu, escolhido de propósito no campo, não é trocado ao salvar o ✎ do serviço.
-    await plantar('agendamentos', [ag(uid('8'), uid('8'), '23:00:00')]);
-    await abrir(uid('8'));
-    const escolher = async (campo, texto) => {
-      await p.fill(campo, texto);
-      await p.locator(`${campo} ~ div [data-value]`).filter({ hasText: texto }).first().click();
-    };
-    await escolher('#coProfissional', ana.nome);
-    await escolher('#coProduto', 'Cera Sintetica');
-    await p.click('[data-editar-item="0"]');
-    await p.click('[data-salvar-item="0"]');
-    await p.click('#coFormaChips [data-forma-chip="dinheiro"]');
-    await p.click('#btnSimular');
-    await p.locator('#cardPreview').waitFor();
-    const vendidos = posts.at(-1)[1].itens;
-    assert.equal(vendidos.find(i => i.tipo === 'produto').profissionalId, ana.id, 'o vendedor escolhido permanece');
-    assert.equal(vendidos.find(i => i.tipo === 'servico').profissionalId, bruno.id);
-    assert.ok(cera.id || cera.data?.id, 'produto sintético criado');
-
-    // Sem profissional: segue no campo e a simulação continua bloqueada.
-    await abrir(uid('f'));
-    assert.equal(await itens(p).count(), 0);
-    assert.match(await p.inputValue('#coServico'), /^Pezinho/);
-    const enviados = posts.length;
-    await p.click('#coFormaChips [data-forma-chip="dinheiro"]');
-    await p.click('#btnSimular');
-    await p.waitForFunction(() => /Selecione o profissional do serviço/.test(document.body.innerText));
-    assert.equal(posts.length, enviados);
+    // Trocar o cliente de um horário da agenda: pergunta, os itens ficam e a comanda segue sem o horário.
+    perguntas = 0;
+    await escolherCliente(p, 'Sintetico Vendedor');
+    assert.equal(perguntas, 1);
+    assert.deepEqual(await nomes(), ['Pezinho · Bruno']);
+    assert.equal(await p.isVisible('#coVinculo'), false);
+    await fecharComanda(p);
+    assert.deepEqual([enviados().clienteId, enviados().agendamentoId], [uid('8'), undefined]);
+    assert.equal((await db('agendamentos')).find(a => a.id === uid('f')).status, 'agendado', 'o horário de quem marcou continua aberto');
 
     // Nomes com HTML aparecem como texto em todos os pontos, sem criar elemento.
     await plantar('agendamentos', [ag(AG_HTML, CLIENTE_HTML, '23:30:00')]);
     await abrir(AG_HTML);
-    const NOME_SERVICO = '<img data-xss="s" src="x">Barba', NOME_PRO = '<i data-xss="p">Bruno</i>', NOME_ATUAL = '<b data-xss="a">Pezinho</b>';
+    const NOME_SERVICO = '<img data-xss="s" src="x">Barba', NOME_PRO = '<i data-xss="p">Bruno</i>', NOME_ATUAL = '<b data-xss="a">Pezinho</b>', NOME_CLIENTE = '<u data-xss="c">Html</u>';
     await p.evaluate(async ([ids, nomesComHtml]) => {
-      const { state } = await import('/js/state.js');
-      state.catalog.servicos.find(x => x.id === ids[0]).nome = nomesComHtml[0];
-      state.catalog.profissionais.find(x => x.id === ids[1]).nome = nomesComHtml[1];
-      state.catalog.servicos.find(x => x.id === ids[2]).nome = nomesComHtml[2];
-    }, [[BARBA, bruno.id, PEZINHO], [NOME_SERVICO, NOME_PRO, NOME_ATUAL]]);
+      const { state, stateBus } = await import('/js/state.js');
+      [state.catalog.servicos, state.catalog.profissionais, state.catalog.servicos, state.catalog.clientes].forEach((lista, i) => { lista.find(x => x.id === ids[i]).nome = nomesComHtml[i]; });
+      stateBus.dispatchEvent(new CustomEvent('catalog:updated'));
+    }, [[BARBA, bruno.id, PEZINHO, CLIENTE_HTML], [NOME_SERVICO, NOME_PRO, NOME_ATUAL, NOME_CLIENTE]]);
     const semElemento = async onde => assert.equal(await p.locator('[data-xss]').count(), 0, `HTML virou elemento: ${onde}`);
-    await p.fill('#coProfissional', '');
-    await p.fill('#coProfissional', 'Bruno');
-    assert.ok((await p.locator('#coProfissional ~ div [data-value]').first().innerText()).includes(NOME_PRO));
-    await semElemento('opções de profissional');
-    await p.locator('#coProfissional ~ div [data-value]').filter({ hasText: 'Bruno' }).first().click();
-    await p.waitForFunction(t => document.getElementById('coAtalhosLista').textContent.includes(t), NOME_ATUAL);
-    await semElemento('atalhos');
-    await p.fill('#coServico', 'Barba');
-    assert.ok((await opcao('data-xss').innerText()).includes(NOME_SERVICO));
-    await semElemento('opções de serviço');
-    await opcao('data-xss').click();
-    assert.ok((await trocar.textContent()).includes(NOME_ATUAL));
-    // A consulta de cobertura esconde o aviso enquanto roda.
-    await p.waitForFunction(t => document.getElementById('coCampoPendenteAviso').textContent.includes(t), NOME_SERVICO);
-    const explicacao = await p.textContent('#coCampoPendenteAviso');
-    assert.ok([NOME_SERVICO, NOME_PRO, NOME_ATUAL].every(n => explicacao.includes(n)), explicacao);
-    await semElemento('botões e explicação');
-    await trocar.click();
+    await p.waitForFunction(t => document.getElementById('coTileClienteNome').textContent === t, NOME_CLIENTE);
+    assert.deepEqual([await p.textContent('#coTileColaboradorNome'), await nomes()], [NOME_PRO, [`${NOME_ATUAL} · ${NOME_PRO}`]]);
+    await semElemento('blocos, itens e atalhos');
+    await itens(p).first().click();
+    assert.equal(await p.textContent('#dlgItemTitulo'), NOME_ATUAL);
+    await semElemento('janela do item');
+    await p.click('#btnTrocarServico'); await p.fill('#coBuscaItem', 'Barba');
+    assert.ok((await p.locator('#coBuscaItem-options').innerText()).includes(NOME_SERVICO));
+    await semElemento('busca de item');
+    await buscarEm(p, '#coBuscaItem', 'Barba', 'data-xss');
     assert.deepEqual(await nomes(), [`${NOME_SERVICO} · ${NOME_PRO}`]);
-    await p.click('[data-editar-item="0"]');
-    assert.ok((await p.locator('[data-edit-prof="0"] option').allTextContents()).includes(NOME_PRO));
-    await semElemento('lista e edição do item');
+    await p.click('#coTileColaborador');
+    assert.ok((await p.locator('#coColaboradorOpcoes button').allTextContents()).includes(NOME_PRO));
+    await semElemento('quem atendeu');
+    await p.keyboard.press('Escape');
+    await p.click('#coTileCliente');
+    await p.fill('#coBuscaCliente', 'Html');
+    assert.ok((await p.locator('#coBuscaCliente-options').innerText()).includes(NOME_CLIENTE));
+    await semElemento('busca de cliente');
     await p.reload();
     await p.click('#navCheckout');
-    await direto(p, uid('f')).waitFor();
-    await direto(p, uid('f')).click();
+    await direto(p, AG3).waitFor();
+    await direto(p, AG3).click();
     await p.locator('#comandasCheckout').waitFor();
 
     // Plano de assinatura (consulta simulada): a cobertura não transforma a entrada intacta em "editada".
@@ -425,7 +327,7 @@ const visivelSemRolar = async (p, quantos) => {
     assert.equal(perguntas, 0, 'cobertura automática não pede descarte');
 
     assert.deepEqual(erros, []);
-    console.log('OK atalho da lista, item visível, sem duplicar, grupo, RBAC e payload; toques=5');
+    console.log('OK atalho da lista, item visível, sem duplicar, grupo, RBAC e payload; toques=5, trocas por item, cliente trocado e HTML como texto');
   } finally {
     await browser.close();
   }

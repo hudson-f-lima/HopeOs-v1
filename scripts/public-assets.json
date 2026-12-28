@@ -42,6 +42,7 @@
     "js/ui/checkout.js",
     "js/ui/clienteRapido.js",
     "js/ui/cockpit.js",
+    "js/ui/comandaTela.js",
     "js/ui/comandas.js",
     "js/ui/comissoes.js",
     "js/ui/contasOnda05.js",

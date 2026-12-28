@@ -59,20 +59,20 @@ const hoje = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Pau
 
   // 1) Comanda.
   const a = await entrar('admin@dev.local');
-  await a.click('#navCheckout'); await a.click('#btnNovaComanda');
-  const lista = '#coCliente-options';
-  const digitar = async q => { await a.fill('#coCliente', q); await a.waitForSelector(`${lista}:visible`); return limpo(await a.textContent(lista)); };
-  confere('comanda: letras trocadas e sem cedilha acham, com aviso de parecido', await digitar('jesscia gonsalves') === `${AVISO} Jéssica Gonçalves`, await digitar('jesscia gonsalves'));
-  confere('comanda: sobrenome antes do nome', await digitar('goncalves jessica') === 'Jéssica Gonçalves');
-  confere('comanda: final do telefone', await digitar('7777') === 'Jéssica Gonçalves');
+  await a.click('#navCheckout'); await a.click('#btnNovaComanda'); await a.click('#coTileCliente');
+  const lista = '#coBuscaCliente-options';
+  const digitar = async q => { await a.fill('#coBuscaCliente', q); await a.waitForSelector(`${lista}:visible`); return limpo(await a.textContent(lista)); };
+  confere('comanda: letras trocadas e sem cedilha acham, com aviso de parecido', await digitar('jesscia gonsalves') === `${AVISO} Jéssica Gonçalves · final 7777`, await digitar('jesscia gonsalves'));
+  confere('comanda: sobrenome antes do nome', await digitar('goncalves jessica') === 'Jéssica Gonçalves · final 7777', await digitar('goncalves jessica'));
+  confere('comanda: final do telefone', await digitar('7777') === 'Jéssica Gonçalves · final 7777');
   const dois = await digitar('tiago');
-  confere('comanda: quem está escrito igual vem antes; o parecido vem depois do aviso, com o apelido', dois === `Tiago Rocha ${AVISO} Thiago Melo · Alemão`, dois);
+  confere('comanda: quem está escrito igual vem antes; o parecido vem depois do aviso, com o apelido', dois === `Tiago Rocha · final 5555 ${AVISO} Thiago Melo · Alemão · final 3333`, dois);
   confere('comanda: nada parecido', await digitar('xyzw') === 'Sem resultados');
   await digitar('tiago');
   await a.keyboard.press('ArrowDown'); await a.keyboard.press('ArrowDown'); await a.keyboard.press('Enter');
-  confere('comanda: a seta chega ao parecido e o campo mostra o nome de quem foi escolhido', await a.inputValue('#coCliente') === 'Thiago Melo' && await a.isHidden(lista), await a.inputValue('#coCliente'));
-  await digitar('7777'); await a.click(`${lista} [data-value="${jessica.id}"]`);
-  confere('comanda: o toque escolhe a pessoa mostrada', await a.inputValue('#coCliente') === 'Jéssica Gonçalves', await a.inputValue('#coCliente'));
+  confere('comanda: a seta chega ao parecido e a comanda mostra o nome de quem foi escolhido', await a.textContent('#coTileClienteNome') === 'Thiago Melo' && await a.isHidden(lista), await a.textContent('#coTileClienteNome'));
+  await a.click('#coTileCliente'); await digitar('7777'); await a.click(`${lista} [data-value="${jessica.id}"]`);
+  confere('comanda: o toque escolhe a pessoa mostrada', await a.textContent('#coTileClienteNome') === 'Jéssica Gonçalves', await a.textContent('#coTileClienteNome'));
 
   // 2) As outras buscas.
   await irParaGestao(a);

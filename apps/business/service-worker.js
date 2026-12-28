@@ -51,6 +51,7 @@ const SHELL_ASSETS = [
   './js/ui/agendaMes.js',
   './js/ui/components/dateCalendar.js',
   './js/ui/checkout.js',
+  './js/ui/comandaTela.js',
   './js/ui/comandas.js',
   './js/ui/dashboard.js',
   './js/ui/cockpit.js',

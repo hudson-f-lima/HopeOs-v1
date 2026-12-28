@@ -1040,7 +1040,7 @@ test('vínculo com a agenda e pagamento dividido voltam, e a entrada intacta seg
   let confirmacoes = 0;
   const intacta = await abrirApp(storage, { confirmar: () => { confirmacoes++; return true; } });
   assert.equal(intacta.state.agendamentoIdParaCheckout, 'agenda-1');
-  assert.equal(texto(intacta, 'coVinculo'), 'Agendamento de 2026-11-25 às 10:00');
+  assert.equal(texto(intacta, 'coVinculo'), 'Agenda de 2026-11-25, 10:00');
   await intacta.mod.prefillCheckoutFromAgendamento(agendaB);
   assert.equal(confirmacoes, 0);
   await assentar();
@@ -1263,7 +1263,8 @@ test('plano recusado, quantidade, produto no campo, item da agenda e recebimento
     [['servico', true, undefined, 'prof-1'], ['produto', undefined, 3, 'prof-2']]);
   assert.equal(depois.state.fuzzyProduto.getValue(), 'prod-1');
   assert.equal(depois.document.getElementById('coProdutoQtd').value, '2');
-  assert.deepEqual(restaurados.at(-1), { valorRecebidoCentavos: 5000 });
+  // O valor volta, mas a gorjeta antiga saiu do total: precisa ser confirmado antes de fechar.
+  assert.deepEqual(restaurados.at(-1), { valorRecebidoCentavos: 5000, recebidoBaseCentavos: null, recebidoAConfirmar: true, recebidoAntesCentavos: 5000 });
   // Rascunho de versão anterior com gorjeta por profissional: o valor não volta e a tela pede de novo.
   assert.match(texto(depois, 'coRascunhoAviso'), /^Comanda recuperada, mas confira: informe a gorjeta de novo/);
   depois.state.fuzzyServico.setValue('serv-1');
@@ -1278,7 +1279,7 @@ test('plano recusado, quantidade, produto no campo, item da agenda e recebimento
   depois.mod.incrementTip();
   await assentar();
   const mudou = await abrirApp(storage, { ...eco, catalogo: c => { c.formas_pagamento[1].ativo = false; c.produtos[0].preco_venda_centavos = 700; } });
-  assert.deepEqual(restaurados.at(-1), { valorRecebidoCentavos: null });
+  assert.deepEqual(restaurados.at(-1), { valorRecebidoCentavos: null, recebidoBaseCentavos: null, recebidoAConfirmar: true, recebidoAntesCentavos: 5000 });
   assert.match(texto(mudou, 'coRascunhoAviso'), /forma da divisão.*gorjeta de novo.*uso da carteira.*total de tabela mudou de 3500 para 4500/);
   assert.equal(mudou.state.splits[0].method, '');
 });
@@ -1435,15 +1436,15 @@ test('fechar esconde o formulário e avisa o retorno; "Nova comanda" e qualquer 
   assert.equal(avisos.at(-1), null);
 });
 
-test('sem internet, Simular fica parado e diz por quê; volta com a conexão', async () => {
+test('sem internet, o botão fica parado e diz por quê; volta com a conexão', async () => {
   let offline = true;
   const f = await montarCheckout(sessao, armazenamentoEmMemoria().transacao, () => ({}), { extras: { _isOfflineCheckoutBlocked: () => offline } });
   const btn = f.document.getElementById('btnSimular');
   f.mod.updateSubmitButtonState();
-  assert.deepEqual([btn.disabled, btn.textContent], [true, 'Simular quando a internet voltar']);
+  assert.deepEqual([btn.disabled, btn.textContent], [true, 'Fechar quando a internet voltar']);
   offline = false;
   f.mod.updateSubmitButtonState();
-  assert.deepEqual([btn.disabled, btn.textContent], [false, 'Simular comanda']);
+  assert.deepEqual([btn.disabled, btn.textContent], [false, 'Conferir o total']);
 });
 
 test('retorno: dias abertos mais perto da data, hora mais perto da de costume, e outra pessoa só à parte', async () => {
