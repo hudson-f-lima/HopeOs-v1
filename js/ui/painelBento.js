@@ -3,7 +3,7 @@
 // e, ao ser tocado, abre uma folha de baixo para cima com os blocos de antes, com os mesmos ids.
 // Sem dado, o cartão diz por quê. Texto vindo do servidor entra só por textContent.
 import { state, stateBus, sessionPode } from '../state.js';
-import { centsToBRL, overlayDoTopo, todayStr } from '../utils.js';
+import { centsToBRL, overlayDoTopo, todayStr, hojeNoSalao } from '../utils.js';
 import { mesAtual, mesDoPainel, mesPorExtenso, periodoPainel } from './painelPeriodo.js';
 import { textoDaFace } from './painelRitmo.js';
 import { atualizandoOcupacao, ocupacaoPctTxt, resumoOcupacao, temOcupacaoRealizada } from './ocupacao.js';
@@ -91,6 +91,7 @@ function lenteDoCartao(id) {
 // Dados já carregados por outras partes do Painel.
 let cockpit;              // undefined = ainda não veio; null = falhou
 let cockpitErro = '';
+let cockpitDia = null; // dia civil observado da requisição, não o dia da resposta
 let caixaHoje = null;     // evento caixa:status (só quem confere o caixa)
 let ritmo = null;         // GET /cockpit/ritmo (só quem tem painel:financeiro)
 
@@ -134,7 +135,7 @@ export function fecharFolhas({ devolverFoco = true } = {}) {
 
 // Cada cartão só aparece se o papel pode ver os blocos dele (a mesma regra de antes).
 export function atualizarCartoes() {
-  if (state.session !== sessaoDosNumeros) { sessaoDosNumeros = state.session; cockpit = undefined; metricas = null; }
+  if (state.session !== sessaoDosNumeros) { sessaoDosNumeros = state.session; cockpit = undefined; cockpitDia = null; metricas = null; }
   const financeiro = sessionPode('painel:financeiro');
   const regra = {
     bentoDinheiro: financeiro,
@@ -311,7 +312,7 @@ function facesDoMes() {
 
 // M28.2: apresentação somente dos contratos já carregados; sem novos requests ou recálculo financeiro.
 // Posição atual e período histórico são diferentes. Lacuna vira —, jamais zero presumido.
-export function montarRaioHibrido({ periodo, hoje, metricas, cockpit, retention, retentionDia, online }) {
+export function montarRaioHibrido({ periodo, hoje, metricas, cockpit, cockpitDia, retention, retentionDia, online }) {
   const escopo = ' · empresa';
   const recorte = `${diaMes(periodo.inicio)} a ${diaMes(periodo.fim)}${escopo}`;
   const r = metricas?.dados?.raio_x;
@@ -328,7 +329,7 @@ export function montarRaioHibrido({ periodo, hoje, metricas, cockpit, retention,
       : ['—', [rotulo, recorte, 'sem base confirmada (M13)'].join(' · ')];
   };
   const mes = periodo.fim.slice(0, 7);
-  const atual = mes === hoje.slice(0, 7) && cockpit?.mes === mes;
+  const atual = mes === hoje.slice(0, 7) && cockpit?.mes === mes && cockpitDia === hoje;
   const clientes = retentionDia === hoje && Array.isArray(retention?.quemChamar) ? retention.quemChamar.length : null;
   const pessoas = atual && Array.isArray(cockpit.equipe) ? cockpit.equipe.length : null;
   const ativos = atual && !cockpit.mesEncerrado && Number.isSafeInteger(cockpit.recorrencia?.ativos) ? cockpit.recorrencia.ativos : null;
@@ -349,15 +350,20 @@ function limparHibrido() {
   raiz?.classList.remove('hibrido-ativo');
   el('painelRaioHibrido')?.remove();
 }
+const retencaoDoRaio = () => state.insights?.retentionSessao === state.session ? state.insights.retention : null;
+function invalidarRaioAntesDaConexao() {
+  raioAntesOffline = { metricas, cockpit, ret: retencaoDoRaio() };
+}
 function facesHibrido() {
+  // Invalida mesmo se a prévia está desligada: ativá-la depois não torna a leitura antiga atual.
+  if (navigator.onLine === false) invalidarRaioAntesDaConexao();
   const raiz = el('painelRaioX');
   if (!raiz || !podePreviaRaioX() || !lerPreferencias().raioHibrido) { limparHibrido(); return; }
-  const hoje = todayStr();
-  const ret = state.insights?.retentionSessao === state.session ? state.insights.retention : null;
-  if (navigator.onLine === false) raioAntesOffline = { metricas, cockpit, ret };
+  const hoje = hojeNoSalao();
+  const ret = retencaoDoRaio();
   const dados = montarRaioHibrido({ periodo: periodoPainel(), hoje,
     metricas: raioAntesOffline?.metricas === metricas ? null : metricas,
-    cockpit: raioAntesOffline?.cockpit === cockpit ? null : cockpit,
+    cockpit: raioAntesOffline?.cockpit === cockpit ? null : cockpit, cockpitDia,
     retention: raioAntesOffline?.ret === ret ? null : ret,
     retentionDia: state.insights?.retentionDia, online: navigator.onLine !== false });
   let prev = el('painelRaioHibrido');
@@ -458,20 +464,21 @@ export function initPainelBento() {
     observador.observe(folha, { attributes: true, attributeFilter: ['class'] });
   }
   document.addEventListener('keydown', prenderFoco);
-  onAuthContextChanged(() => { limparHibrido(); raioAntesOffline = null; cockpit = undefined; metricas = null; });
+  onAuthContextChanged(() => { limparHibrido(); raioAntesOffline = null; cockpit = undefined; cockpitDia = null; metricas = null; });
   stateBus.addEventListener('painel:preferencias', facesRaioX);
   window.addEventListener('offline', facesHibrido);
-  window.addEventListener('online', facesHibrido);
+  window.addEventListener('online', () => { invalidarRaioAntesDaConexao(); facesHibrido(); });
   stateBus.addEventListener('caixa:status', ev => { caixaHoje = ev.detail; renderFaces(); });
   stateBus.addEventListener('ritmo:dados', ev => { ritmo = ev.detail || null; renderFaces(); });
   stateBus.addEventListener('metricas:dados', ev => { metricas = ev.detail; renderFaces(); });
   // Mudou o mês: o número do mês anterior sai da tela até o Cockpit novo chegar.
   stateBus.addEventListener('painel:periodo', () => {
-    if (cockpit && cockpit.mes !== mesDoPainel()) cockpit = undefined;
+    if (cockpit && cockpit.mes !== mesDoPainel()) { cockpit = undefined; cockpitDia = null; }
     renderFaces();
   });
   stateBus.addEventListener('cockpit:dados', ev => {
     cockpit = ev.detail && ev.detail.dados ? ev.detail.dados : null;
+    cockpitDia = cockpit ? ev.detail.dia ?? null : null;
     cockpitErro = ev.detail && ev.detail.erro ? 'Não foi possível calcular agora.' : '';
     renderFaces();
   });

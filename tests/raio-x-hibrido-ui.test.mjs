@@ -17,7 +17,7 @@ const metricas = {...periodo,dados:{raio_x:{escopo:'empresa',periodo:{...periodo
 const cockpit = {mes:'2026-12',mesEncerrado:false,equipe:[{id:'sigilo-profissional'}],recorrencia:{ativos:4,mrrCentavos:10000}};
 const retention = {quemChamar:[{nome:'segredo cliente',whatsapp:'000'}]};
 function modelo(overrides={}) {
-  const ctx={stateBus:new EventTarget(),state:{},centsToBRL:n=>'R$ '+(n/100).toFixed(2),mesPorExtenso:m=>m,entrada:{periodo,hoje,metricas,cockpit,retention,retentionDia:hoje,online:true,...overrides}};
+  const ctx={stateBus:new EventTarget(),state:{},centsToBRL:n=>'R$ '+(n/100).toFixed(2),mesPorExtenso:m=>m,entrada:{periodo,hoje,metricas,cockpit,cockpitDia:hoje,retention,retentionDia:hoje,online:true,...overrides}};
   const run=carregar('painelBento.js',ctx); return JSON.parse(run('JSON.stringify(montarRaioHibrido(entrada))'));
 }
 test('seis intenções, fontes e posições explícitas, sem PII nem misturar a seleção 90d com mês',()=>{
@@ -47,4 +47,36 @@ test('prévia restrita a pessoa autorizada em empresa de uma unidade; preferênc
   state.session={...sessao,role:'profissional'}; assert.equal(run('podePreviaRaioX()'),false);
   state.session={...sessao,empresas:[{empresa_id:'E',unidades:[{id:'U'},{id:'V'}]}]}; assert.equal(run('podePreviaRaioX()'),false);
   state.session=null; assert.equal(run('podePreviaRaioX()'),false);
+});
+
+test('posição do Cockpit precisa ter dia civil comprovado: ontem ou sem dia não vira hoje',()=>{
+  const ontem=modelo({cockpitDia:'2026-12-23'});
+  assert.equal(ontem[2].valor,'—');
+  assert.equal(ontem[4].valor,'—');
+  assert.equal(modelo({cockpitDia:null})[4].valor,'—');
+  assert.equal(modelo({cockpitDia:hoje})[4].valor,'4');
+});
+test('queda com prévia OFF invalida dados anteriores e só aceita nova leitura',()=>{
+  const sessao={user_id:'A'};
+  const state={session:sessao,insights:{retention,retentionSessao:sessao,retentionDia:hoje}};
+  const raiz={classList:{remove(){},add(){}}};
+  const prev={querySelectorAll:()=>[],remove(){}};
+  const navigator={onLine:true};
+  let optIn=false;
+  const run=carregar('painelBento.js',{
+    state,stateBus:new EventTarget(),navigator,
+    document:{getElementById:id=>id==='painelRaioX'?raiz:id==='painelRaioHibrido'?prev:null},
+    podePreviaRaioX:()=>true,lerPreferencias:()=>({raioHibrido:optIn}),
+    todayStr:()=>hoje,hojeNoSalao:()=>hoje,periodoPainel:()=>periodo,
+    entrada:{metricas,cockpit},saida:null
+  });
+  run('metricas=entrada.metricas; cockpit=entrada.cockpit; montarRaioHibrido=x=>{saida=x;return [];};');
+  navigator.onLine=false; run('facesHibrido()');
+  navigator.onLine=true; run('facesHibrido()');
+  optIn=true; run('facesHibrido()');
+  assert.equal(run('saida.metricas'),null);
+  assert.equal(run('saida.cockpit'),null);
+  assert.equal(run('saida.retention'),null);
+  run('metricas={...entrada.metricas}; cockpit={...entrada.cockpit}; state.insights.retention={...state.insights.retention}; facesHibrido()');
+  assert.ok(run('saida.metricas && saida.cockpit && saida.retention'));
 });
