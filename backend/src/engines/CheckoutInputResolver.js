@@ -3,6 +3,7 @@ const { createAppError } = require('../errors');
 const { resolveProductItem } = require('./ProductEngine');
 const { assertInventoryForResolvedItems } = require('./InventoryEngine');
 const { resolveComissaoPct } = require('./CommissionResolver');
+const { normalizarAjuste, aplicarAjuste } = require('./AjustePrecoEngine');
 
 function rowId(row) {
   return row?.id || row?.code || row?.servico_id || row?.profissional_id;
@@ -94,7 +95,7 @@ function resolveCheckoutItem(args) {
 }
 
 function resolveCheckoutInput({ payload, servicos, profissionais, profissionalServicos = [], formasPagamento, produtos = [], cargos = [], categorias = [] }) {
-  const resolvedItems = (payload.itens || []).map(item => resolveCheckoutItem({
+  const resolvedItems = (payload.itens || []).map((item, i) => aplicarAjuste(resolveCheckoutItem({
     payloadItem: item,
     servicos,
     profissionais,
@@ -102,7 +103,7 @@ function resolveCheckoutInput({ payload, servicos, profissionais, profissionalSe
     produtos,
     cargos,
     categorias
-  }));
+  }), normalizarAjuste(item, i)));
 
   assertInventoryForResolvedItems(resolvedItems);
 
@@ -112,6 +113,11 @@ function resolveCheckoutInput({ payload, servicos, profissionais, profissionalSe
     throw createAppError('PAYMENT_METHOD_NOT_FOUND', 'Forma de pagamento não encontrada no banco.', 422, {
       forms: invalidPayments.map(p => p.formaCode || p.formaId || p.code || p.id)
     });
+  }
+  const inativas = new Set((formasPagamento || []).filter(f => f.ativo === false).map(f => f.code || f.id || f.formaCode));
+  const formaInativa = (payload.payments || []).map(p => p.formaCode || p.formaId || p.code || p.id).find(code => inativas.has(code));
+  if (formaInativa) {
+    throw createAppError('PAYMENT_METHOD_INACTIVE', `Forma de pagamento inativa: ${formaInativa}`, 422, { formaCode: formaInativa });
   }
 
   // Desconto e gorjeta são valores informados pelo operador: precisam ser

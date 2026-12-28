@@ -9,6 +9,7 @@ const occupancy = require('../engines/insights/occupancy');
 const cashflow = require('../engines/insights/cashflow');
 const margin = require('../engines/insights/margin');
 const { executarDiagnosticoCapacidadeHistorica } = require('./CapacityHistoryEndpoint');
+const { recebidos } = require('../engines/formasInternas');
 const { itensNegativos, gorjetasNegativas, pagamentosNegativos } = require('../engines/EstornoEngine');
 
 class InsightsService {
@@ -119,7 +120,8 @@ class InsightsService {
     const noPeriodo = e => e.data >= dataFrom && e.data <= dataTo;
     const negItens = itensNegativos({ estornos, estornoItens, comandoItens, filtro: noPeriodo });
     const negGorjetas = gorjetasNegativas({ estornos, estornoGorjetas, filtro: noPeriodo });
-    const negPagamentos = pagamentosNegativos({ estornos, estornoPagamentos, filtro: noPeriodo });
+    // Por forma e reembolso contam só dinheiro (D-146): crédito do cliente e fiado ficam fora.
+    const negPagamentos = recebidos(pagamentosNegativos({ estornos, estornoPagamentos, filtro: noPeriodo }));
 
     // Filtrar por range de datas
     const cmdFiltered = comandos.filter(c => c.data >= dataFrom && c.data <= dataTo);
@@ -131,7 +133,7 @@ class InsightsService {
       const cmd = comandos.find(c => c.id === g.comando_id);
       return cmd && cmd.data >= dataFrom && cmd.data <= dataTo;
     });
-    const pagFiltered = comandoPagamentos.filter(p => {
+    const pagFiltered = recebidos(comandoPagamentos).filter(p => {
       const cmd = comandos.find(c => c.id === p.comando_id);
       return cmd && cmd.data >= dataFrom && cmd.data <= dataTo;
     });
@@ -162,7 +164,8 @@ class InsightsService {
   // o reembolso de estorno (D-013), na data do estorno. Antes, TODO pagamento da
   // história era projetado a partir de hoje (o dinheiro de meses atrás aparecia
   // como entrada de hoje) e "hoje" era a data UTC.
-  async loadCashflowInsights(days = 30, hoje = new Date().toISOString().slice(0, 10)) {
+  // Crédito usado e fiado não são recebíveis (D-146); o fiado entra quando é pago, pelos `recebimentos` de carteira.
+  async loadCashflowInsights(days = 30, hoje = new Date().toISOString().slice(0, 10), { recebimentos = [] } = {}) {
     const filtro = { empresa_id: this.repo.empresaId };
     const [pagamentosOriginais, comandos, formasPagamento, estornos, estornoPagamentos] = await Promise.all([
       this.repo.list('comando_pagamentos', filtro, { campos: 'comando_id,forma_code,valor_centavos,taxa_total_centavos', ordem: 'id' }),
@@ -174,13 +177,14 @@ class InsightsService {
     ]);
     const dataComanda = new Map(comandos.map(c => [c.id, String(c.data || '').slice(0, 10)]));
     const dataEstorno = new Map(estornos.map(e => [e.id, String(e.data || '').slice(0, 10)]));
-    const originais = pagamentosOriginais
+    const originais = recebidos(pagamentosOriginais)
       .filter(p => dataComanda.has(p.comando_id))
       .map(p => ({ ...p, data: dataComanda.get(p.comando_id) }));
-    const negativos = estornoPagamentos
+    const negativos = recebidos(estornoPagamentos)
       .filter(r => dataEstorno.has(r.estorno_id))
       .map(r => ({ _estorno: true, comando_id: r.comando_id, forma_code: r.forma_code, valor_centavos: -Number(r.valor_centavos || 0), taxa_total_centavos: 0, data: dataEstorno.get(r.estorno_id) }));
-    const comandoPagamentos = originais.concat(negativos);
+    const daCarteira = recebimentos.map(r => ({ forma_code: r.forma_code, valor_centavos: Number(r.amount_cents || 0), taxa_total_centavos: 0, data: String(r.data).slice(0, 10) }));
+    const comandoPagamentos = originais.concat(negativos, daCarteira);
 
     const curva = cashflow.projectCashflow(comandoPagamentos, formasPagamento, hoje, days);
     const acum7d = cashflow.computeAccumulatedCashflow(curva, 7);

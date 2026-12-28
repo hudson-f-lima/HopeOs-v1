@@ -1,5 +1,5 @@
 // HOPE OS PWA — cache do app shell só. Nunca cacheia /api/* (dados sempre do backend real).
-const CACHE_NAME = 'hope-os-shell-v1-170-painel-periodo-90d';
+const CACHE_NAME = 'hope-os-shell-v1-176-checkout-trocar-somar';
 const SHELL_ASSETS = [
   './index.html',
   './manifest.json',
@@ -36,6 +36,7 @@ const SHELL_ASSETS = [
   './js/auth-sdk.js',
   './js/context-storage.js',
   './js/checkout-pending.js',
+  './js/checkout-rascunho.js',
   './js/state.js',
   './js/utils.js',
   './js/components/fuzzy-field.js',
@@ -50,6 +51,7 @@ const SHELL_ASSETS = [
   './js/ui/agendaMes.js',
   './js/ui/components/dateCalendar.js',
   './js/ui/checkout.js',
+  './js/ui/comandaTela.js',
   './js/ui/comandas.js',
   './js/ui/dashboard.js',
   './js/ui/cockpit.js',
@@ -77,6 +79,7 @@ const SHELL_ASSETS = [
   './js/ui/ganhos.js',
   './js/ui/ganhosLinhas.js',
   './js/ui/pagarEquipe.js',
+  './js/ui/retornoCliente.js',
   './js/ui/metas.js',
   './js/ui/desempenho.js',
   './js/ui/decisaoRendimento.js',

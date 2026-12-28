@@ -20,6 +20,14 @@ function requireScope(scope) {
   }
 }
 
+// Fiado só depois que o crédito do cliente nesta unidade acaba (D-153). Crédito vencido não conta.
+function exigirCreditoUsado(sobraCentavos) {
+  if (sobraCentavos > 0n) {
+    throw createAppError('CREDITO_DISPONIVEL', 'O cliente ainda tem crédito nesta unidade. Use o crédito antes de deixar fiado.', 422,
+      { disponivelCentavos: sobraCentavos.toString() });
+  }
+}
+
 class ClientAccountService {
   constructor({ store, ledger, clock = Date.now }) {
     this.store = store;
@@ -27,12 +35,12 @@ class ClientAccountService {
     this.clock = clock;
   }
 
-  async getAccountSummary(scope, clienteId, { now, tx } = {}) {
+  async getAccountSummary(scope, clienteId, { now, tx, comVersaoDoLimite = false } = {}) {
     requireScope(scope);
     if (!clienteId) throw createAppError('CLIENT_REQUIRED', 'clienteId obrigatório.', 422);
     // Consulta: leitura pura (sem FOR UPDATE), em transação somente leitura quando o store oferece.
     if (!tx) {
-      const run = t => this.getAccountSummary(scope, clienteId, { now, tx: t });
+      const run = t => this.getAccountSummary(scope, clienteId, { now, tx: t, comVersaoDoLimite });
       return typeof this.store.readOnly === 'function' ? this.store.readOnly(run) : this.store.transaction(run);
     }
 
@@ -70,6 +78,7 @@ class ClientAccountService {
       debt_balance_cents: debt.toString(),
       credit_limit_cents: limit.toString(),
       remaining_credit_limit_cents: remainingLimit.toString(),
+      ...(comVersaoDoLimite ? { credit_limit_version: await repo.countCreditLimitChanges(tx, scope.empresa_id, client.id) } : {}),
       avg_return_cycle_days: client.avg_return_cycle_days ?? null,
       expiring_lots: expiringLots,
       entries
@@ -130,7 +139,7 @@ class ClientAccountService {
     };
   }
 
-  async redeemFifo(scope, { cliente_id, amount_cents, order_id = null, agendamento_id = null, idempotency_key }, { tx } = {}) {
+  async redeemFifo(scope, { cliente_id, amount_cents, order_id = null, agendamento_id = null, idempotency_key, actor_id = null }, { tx } = {}) {
     requireScope(scope);
     const requested = cents(amount_cents, 'amount_cents');
     if (requested <= 0n) throw createAppError('INVALID_REDEEM_AMOUNT', 'Valor de resgate deve ser positivo.', 422);
@@ -138,7 +147,7 @@ class ClientAccountService {
       throw createAppError('IDEMPOTENCY_REQUIRED', 'idempotency_key obrigatório.', 422);
     }
     if (!tx) {
-      return this.store.transaction(t => this.redeemFifo(scope, { cliente_id, amount_cents, order_id, agendamento_id, idempotency_key }, { tx: t }));
+      return this.store.transaction(t => this.redeemFifo(scope, { cliente_id, amount_cents, order_id, agendamento_id, idempotency_key, actor_id }, { tx: t }));
     }
 
     await repo.lockScope(tx, scope);
@@ -175,7 +184,8 @@ class ClientAccountService {
         amount_cents: requested.toString(),
         idempotency_key,
         order_id,
-        agendamento_id
+        agendamento_id,
+        created_by_user_id: actor_id
       }, { tx });
     } catch (err) {
       if (err.message === 'SALDO_INSUFICIENTE') {
@@ -212,7 +222,8 @@ class ClientAccountService {
     order_total_cents,
     received_amount_cents,
     wallet_redeemed_cents = 0,
-    idempotency_key
+    idempotency_key,
+    actor_id = null
   }, { tx } = {}) {
     requireScope(scope);
     if (!cliente_id || !order_id || typeof idempotency_key !== 'string' || !idempotency_key.trim()) {
@@ -223,7 +234,7 @@ class ClientAccountService {
     const redeemed = nonNeg(wallet_redeemed_cents, 'wallet_redeemed_cents');
     if (!tx) {
       return this.store.transaction(t => this.applyCheckoutBalanceDelta(scope, {
-        cliente_id, order_id, order_total_cents, received_amount_cents, wallet_redeemed_cents, idempotency_key
+        cliente_id, order_id, order_total_cents, received_amount_cents, wallet_redeemed_cents, idempotency_key, actor_id
       }, { tx: t }));
     }
 
@@ -282,6 +293,9 @@ class ClientAccountService {
     const creditLimit = nonNeg(client.credit_limit_cents ?? 0, 'credit_limit_cents');
 
     if (delta < 0n) {
+      // Sob a trava do cliente e depois do resgate desta comanda: é aqui que se decide se ainda há crédito.
+      const lotes = await tx.ledger.availableCredits(scope, cliente_id, new Date(this.clock()));
+      exigirCreditoUsado(lotes.reduce((t, l) => t + nonNeg(l.available, 'available'), 0n));
       const debtAdded = -delta;
       if (currentDebt + debtAdded > creditLimit) {
         throw createAppError(
@@ -303,6 +317,7 @@ class ClientAccountService {
           tx_type: txType,
           bucket_type: bucketType,
           amount_cents: delta.toString(),
+          created_by_user_id: actor_id,
           idempotency_key: ledgerKey
         }
       }], { tx });
@@ -418,9 +433,39 @@ class ClientAccountService {
     return { idempotent: false, kind: 'manual_adjust', amount_cents: amount.toString(), entries };
   }
 
+  // Limite de fiado do cliente (D-151), um só para a empresa. Vale para fiado novo: a dívida não muda.
+  // `versao` é quantas mudanças o limite já teve quando a tela o leu. Ela só cresce, então um pedido antigo que
+  // chega de novo nunca volta a valer, nem quando o limite volta ao valor que ele viu.
+  // Confirmar o mesmo valor também conta: invalida um pedido anterior que ainda esteja a caminho.
+  async setCreditLimit(scope, { cliente_id, limit_cents, versao, actor_id }, { tx } = {}) {
+    requireScope(scope);
+    const novo = nonNeg(limit_cents, 'limiteCentavos');
+    const autor = exigirAutor(actor_id);
+    if (!tx) return this.store.transaction(t => this.setCreditLimit(scope, { cliente_id, limit_cents, versao, actor_id }, { tx: t }));
+
+    await repo.lockScope(tx, scope);
+    const client = await repo.getClientForUpdate(tx, scope.empresa_id, cliente_id);
+    if (!client) throw createAppError('CLIENT_NOT_FOUND', 'Cliente não encontrado.', 404);
+    const atual = nonNeg(client.credit_limit_cents ?? 0, 'credit_limit_cents');
+    const versaoAtual = await repo.countCreditLimitChanges(tx, scope.empresa_id, cliente_id);
+    if (versao !== versaoAtual) {
+      if (atual === novo) return { changed: false }; // repetição de um pedido já gravado: nada a fazer
+      throw createAppError('LIMITE_JA_MUDOU', 'O limite deste cliente mudou enquanto a tela estava aberta. Confira o valor atual e tente de novo.', 409,
+        { limiteAtualCentavos: atual.toString() });
+    }
+    await repo.updateClientWalletState(tx, scope.empresa_id, cliente_id, { credit_limit_cents: novo.toString() });
+    await tx.appendEvent({
+      empresa_id: scope.empresa_id, unidade_id: scope.unidade_id, event_type: repo.EVENTO_LIMITE_FIADO, aggregate_type: 'clientes', aggregate_id: cliente_id,
+      payload_json: { cliente_id, limite_anterior_cents: atual.toString(), limite_novo_cents: novo.toString(), actor_id: autor, versao: versaoAtual + 1 },
+      idempotency_key: `carteira-limite-fiado/${cliente_id}/${versaoAtual + 1}`
+    });
+    return { changed: true };
+  }
+
   // Recebimento no caixa (D-131): crédito avulso (só crédito) ou quitação de fiado (abate o fiado primeiro;
   // o excedente vira crédito livre). Uma linha em caixa_recebimentos_carteira e os lançamentos ligados a ela.
-  async receiveCash(scope, { cliente_id, operation_type, amount_cents, forma_code, data, reason, idempotency_key, actor_id }, { tx } = {}) {
+  // order_id liga o crédito à comanda em que o troco foi guardado (D-146); fora dela, fica nulo.
+  async receiveCash(scope, { cliente_id, operation_type, amount_cents, forma_code, data, reason, idempotency_key, actor_id, order_id = null }, { tx } = {}) {
     requireScope(scope);
     if (!cliente_id) throw createAppError('CLIENT_REQUIRED', 'clienteId obrigatório.', 422);
     if (!['credit_deposit', 'debt_settlement'].includes(operation_type)) throw createAppError('INVALID_OPERATION', 'Operação inválida.', 422);
@@ -434,7 +479,7 @@ class ClientAccountService {
     const chave = chaveValida(idempotency_key);
     const autor = exigirAutor(actor_id);
     if (!tx) {
-      const req = { cliente_id, operation_type, amount_cents, forma_code, data, reason, idempotency_key, actor_id };
+      const req = { cliente_id, operation_type, amount_cents, forma_code, data, reason, idempotency_key, actor_id, order_id };
       return this.store.transaction(t => this.receiveCash(scope, req, { tx: t }));
     }
 
@@ -468,7 +513,7 @@ class ClientAccountService {
       debt_settled_cents: quitado.toString(), credit_added_cents: credito.toString(),
       idempotency_key: receiptKey, created_by_user_id: autor, reason: motivo
     });
-    const base = { cliente_id, order_id: null, agendamento_id: null, expires_at: null, reference_ledger_id: null,
+    const base = { cliente_id, order_id, agendamento_id: null, expires_at: null, reference_ledger_id: null,
       created_by_user_id: autor, reason: motivo, cash_receipt_id: receipt.id };
     const lancamentos = [];
     if (quitado > 0n) lancamentos.push({ table: 'client_wallet_ledger', record: { ...base, tx_type: 'debt_settled_manual',
@@ -506,4 +551,4 @@ function exigirAutor(actor) {
   return actor;
 }
 
-module.exports = { ClientAccountService };
+module.exports = { ClientAccountService, exigirCreditoUsado };

@@ -10,7 +10,7 @@
     "build": "node scripts/build-apps.mjs all",
     "build:business": "node scripts/build-apps.mjs business",
     "build:client": "node scripts/build-apps.mjs client",
-    "build:legacy": "node scripts/build-apps.mjs legacy",
+    "build:legacy": "node scripts/build-apps.mjs legacy --publish",
     "compat:sync": "node scripts/build-apps.mjs all --compat-sync",
     "compat:check": "node scripts/build-apps.mjs all --compat-check",
     "test:ai": "bash scripts/test-ai.sh",

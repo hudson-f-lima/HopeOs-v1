@@ -295,9 +295,12 @@ test('G01 grupo multi-pro na mesma unidade A grava unidade_id=UA (ignora body/qu
   assert.equal(cancB.data.error.code, 'UNIT_NOT_AUTHORIZED');
   assert.ok(ags.every(a => a.status === 'agendado'), 'nenhuma escrita no cancelamento negado de B');
 
+  // A agenda foi criada para DIA; a guarda de comanda futura da main exige o próprio dia.
+  clock.definirRelogio(() => new Date(DIA + 'T15:00:00Z'));
   const chkB = await invoke(routers, 'POST', '/api/checkout/close', {
     token: 'u.rb.s',
     body: {
+      idempotencyKey: 'g01-checkout-b/' + grupoId,
       clienteId: CLI_A,
       agendamentoId: ags[0].id,
       agendamentoIds: ags.map(a => a.id),
@@ -315,6 +318,7 @@ test('G01 grupo multi-pro na mesma unidade A grava unidade_id=UA (ignora body/qu
   const chkA = await invoke(routers, 'POST', '/api/checkout/close', {
     token: 'u.ra.s',
     body: {
+      idempotencyKey: 'g01-checkout-a/' + grupoId,
       clienteId: CLI_A,
       agendamentoId: ags[0].id,
       agendamentoIds: ags.map(a => a.id),
@@ -338,11 +342,11 @@ test('G01 grupo multi-pro na mesma unidade A grava unidade_id=UA (ignora body/qu
   const estGetB = await invoke(routers, 'GET', `/api/comandas/${comandoId}/estornos`, { token: 'u.gb.s' });
   assert.ok([403, 404].includes(estGetB.status), `Gerente B listar estornos: ${estGetB.status}`);
   const estPostRecB = await invoke(routers, 'POST', `/api/comandas/${comandoId}/estorno`, {
-    token: 'u.rb.s', body: { motivo: 'tentativa cross-unit', tipo: 'total' }
+    token: 'u.rb.s', body: { motivo: 'tentativa cross-unit', tipo: 'total', motivoCodigo: 'erro_lancamento', idempotencyKey: 'g01-estorno-b/' + comandoId }
   });
   assert.ok([403, 404].includes(estPostRecB.status), `Recep B estornar: ${estPostRecB.status}`);
   const estPostGerB = await invoke(routers, 'POST', `/api/comandas/${comandoId}/estorno`, {
-    token: 'u.gb.s', body: { motivo: 'tentativa cross-unit gerente B', tipo: 'total' }
+    token: 'u.gb.s', body: { motivo: 'tentativa cross-unit gerente B', tipo: 'total', motivoCodigo: 'erro_lancamento', idempotencyKey: 'g01-estorno-gb/' + comandoId }
   });
   assert.ok([403, 404].includes(estPostGerB.status), `Gerente B estornar: ${estPostGerB.status} ${JSON.stringify(estPostGerB.data)}`);
   assert.equal((db.comanda_estornos || []).length, 0, 'zero estorno gravado por B');

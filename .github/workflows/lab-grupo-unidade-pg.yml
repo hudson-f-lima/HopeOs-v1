@@ -18,8 +18,8 @@ jobs:
       github.event_name == 'pull_request' &&
       github.event.pull_request.draft == true &&
       github.base_ref == 'main' &&
-      github.event.pull_request.base.sha == '663cd3caf7fb81837d2dfabdd91a4a2c8e8ab5ca' &&
-      github.head_ref == 'lab/grupo-unidade-pg-draft' &&
+      github.event.pull_request.base.sha == 'd6ec74982efdcc03127376946da5782683606507' &&
+      github.head_ref == 'lab/grupo-unidade-c15-fix' &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -59,12 +59,12 @@ jobs:
           }
           trap cleanup EXIT
 
-          EXPECTED_BASE='663cd3caf7fb81837d2dfabdd91a4a2c8e8ab5ca'
-          EXPECTED_COMP_TREE='3201fccc433572c94584a8176e17195310b96123'
+          EXPECTED_BASE='d6ec74982efdcc03127376946da5782683606507'
+          EXPECTED_COMP_TREE='c5ad2ab4c539eab45b4f97b992c072dd17af7723'
           LAB_WF='.github/workflows/lab-grupo-unidade-pg.yml'
 
           [[ "$PR_BASE_REF" == 'main' ]] || { echo "GUARD_FAIL: base_ref inesperado: $PR_BASE_REF" >&2; exit 1; }
-          [[ "$PR_HEAD_REF" == 'lab/grupo-unidade-pg-draft' ]] || { echo "GUARD_FAIL: head_ref inesperado: $PR_HEAD_REF" >&2; exit 1; }
+          [[ "$PR_HEAD_REF" == 'lab/grupo-unidade-c15-fix' ]] || { echo "GUARD_FAIL: head_ref inesperado: $PR_HEAD_REF" >&2; exit 1; }
           [[ "$PR_BASE_SHA" == "$EXPECTED_BASE" ]] || { echo "GUARD_FAIL: base.sha divergente: $PR_BASE_SHA" >&2; exit 1; }
           [[ "$PR_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "GUARD_FAIL: head.sha inválido: $PR_HEAD_SHA" >&2; exit 1; }
 

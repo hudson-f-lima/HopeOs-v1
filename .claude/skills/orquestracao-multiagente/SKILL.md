@@ -1,6 +1,6 @@
 ---
 name: orquestracao-multiagente
-description: Protocolo do Motor Multiagente Assíncrono (plan -> exec_t1/t2/t3 -> consolidate) adaptado ao HOPE OS / KortexOS para decompor entregas complexas (como o Grupo A: migrations 031 e 032) em DAGs com menor tier viável, contexto cirúrgico, trava de PII e consolidação rigorosa. Use quando o usuário pedir orquestração multiagente, execução paralela por tiers ou ao coordenar ondas com banco + backend + PWA + testes.
+description: Protocolo plan → exec → consolidate para dividir entrega complexa do HOPE OS entre agentes por tier. Use quando o usuário pedir orquestração multiagente ou execução paralela por tiers, ou ao coordenar ondas com banco, backend, PWA e testes.
 ---
 
 # Orquestração Multiagente Assíncrona — HOPE OS / KortexOS

@@ -41,7 +41,7 @@ npm run test:e2e
 npm run test:e2e -- monorepo
 ```
 
-Sem filtro, o runner lista **79 roteiros** em `CASOS` de [`backend/tests/e2e/run-all.js`](backend/tests/e2e/run-all.js) (com seleção cirúrgica por impacto via `select-cases.js` em PRs). O smoke M26 verifica os artefatos em origens separadas, prefixos, links com query e fragmento, fronteira do app Cliente e atualização da PWA. Evidência de resultado deve incluir revisão, comando e saída.
+Sem filtro, o runner lista **93 roteiros** em `CASOS` de [`backend/tests/e2e/run-all.js`](backend/tests/e2e/run-all.js) (com seleção cirúrgica por impacto via `select-cases.js` em PRs). O smoke M26 verifica os artefatos em origens separadas, prefixos, links com query e fragmento, fronteira do app Cliente e atualização da PWA. Evidência de resultado deve incluir revisão, comando e saída.
 
 Em ambiente Cloud com proxy, o cliente de rede do Playwright e o Chromium precisam usar o proxy configurado, respeitar `NO_PROXY` para as APIs locais e acessar o armazenamento de confiança com a CA fornecida pelo executor. Falhas de certificado ou conexão de fontes externas são falhas de ambiente que devem ser diagnosticadas e registradas. Mantenha a validação TLS ativa. O CI padrão não precisa de adaptação de proxy.
 
@@ -80,7 +80,7 @@ Decomposição da jornada (HOPE-CAPACITY-DECOMP-01, zero migration): `node --tes
 
 Eventos analíticos da agenda (HOPE-AGENDA-EVENTOS-01, zero migration): `node --test backend/tests/agenda-eventos-analiticos-gate.test.js` (no agregado `test:cockpit`) prova categorias exclusivas, remarcação só com vínculo, data do evento no fuso do salão, limites inclusivos e retorno em 14 dias sem causalidade, com censura. Controles negativos dirigidos: confirmar sem vínculo, contar correção de cliente, vaga repassada ou desfazer de sistema como cancelado, limite exclusivo, data em UTC, `updated_at` como data do evento ou retorno anterior/futuro, janela errada, caso censurado no denominador, volta ignorada, destino ambíguo confirmado, zero afirmado sem data ou data inexistente aceita, o gate falha.
 
-Preflight **somente leitura**, em ambiente autorizado antes da futura promoção da 045: ambas as contagens precisam ser zero. Qualquer resultado diferente bloqueia a promoção e exige plano de reconciliação próprio; não apagar lotes nem fabricar auditoria. Não executado remotamente nesta preparação.
+Registro histórico (a 045 foi aplicada em 14/12). Preflight **somente leitura**, em ambiente autorizado antes da promoção da 045: ambas as contagens precisam ser zero. Qualquer resultado diferente bloqueia a promoção e exige plano de reconciliação próprio; não apagar lotes nem fabricar auditoria. Não executado remotamente nesta preparação.
 
 ```sql
 select count(*) as lotes_paid_legados from public.professional_settlement_batches where status='paid';
@@ -96,7 +96,7 @@ Os jobs `Gates offline`, `E2E da PWA` e `Migrations + gates SQL` estão em [`.gi
 
 ## Prontidão da saída App Barber (local, sem migration)
 
-`node scripts/check-saida-readiness.mjs --json --check-parity` lê somente o lock/arquivos locais e executa a fixture D-137 no modo alvo, em diretório temporário vazio e com ambiente controlado. Não consulta produção nem aplica SQL. Exits: 1 bloqueado, 2 uso inválido, 3 desconhecido/infra, 0 apenas PARCIAL local; nenhum exit libera pagamentos. Na base 6efb412, exit 1 é esperado (045 ausente e leitores divergentes). Desde o PR 5 a fixture `d137-paridade-saldo-equipe.test.js` exige a paridade por padrão (sem `D137_ENFORCE_PARITY`) e o readiness deve ler `paridade_d137: PASS`; `liberacao_pagamentos` continua `false` até o PR 6.
+`node scripts/check-saida-readiness.mjs --json --check-parity` lê somente o lock/arquivos locais e executa a fixture D-137 no modo alvo, em diretório temporário vazio e com ambiente controlado. Não consulta produção nem aplica SQL. Exits: 1 bloqueado, 2 uso inválido, 3 desconhecido/infra, 0 apenas PARCIAL local; nenhum exit libera pagamentos. Na base 6efb412 (13/12), exit 1 era esperado, com a 045 ausente e os leitores divergentes. Desde o PR 5 a fixture `d137-paridade-saldo-equipe.test.js` exige a paridade por padrão (sem `D137_ENFORCE_PARITY`) e o readiness deve ler `paridade_d137: PASS`; `liberacao_pagamentos` ficou `false` até o PR 6, integrado em 18/12; ligar os pagamentos continua sendo decisão do Owner.
 
 `node --test --test-reporter=dot tests/saida-readiness.test.mjs` comprova o contrato e controles negativos; a suíte da raiz já integra `npm run test:architecture`. Hashes UP/DOWN corretos não certificam semântica SQL ou aplicação remota. Snapshot identifica commit base e árvore limpa/alterada. Saída bruta do processo filho não é publicada.
 

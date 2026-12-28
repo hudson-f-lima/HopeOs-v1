@@ -7,7 +7,7 @@
 // O período (vários dias) é só da gestão. Com diferença, a justificativa é obrigatória.
 import { api, StaleContextError } from '../api.js';
 import { sessionRoleIn, stateBus, sessionPode } from '../state.js';
-import { escapeHtml, centsToBRL, genIdempotencyKey, confirmAction, todayStr } from '../utils.js';
+import { escapeHtml, centsToBRL, genIdempotencyKey, confirmAction, hojeNoSalao, todayStr } from '../utils.js';
 import { readCents, resetMasked } from '../components/number-mask.js';
 import { createHopeDateCalendar, PAST_PRESETS } from './components/dateCalendar.js';
 import { formatRange, daysBetween, MAX_RANGE_DAYS } from '../calendar-grid.js';
@@ -51,10 +51,19 @@ function linhasRecebimentosCarteira(f) {
   const r = f.recebimentosCarteira;
   if (!r || !r.quantidade) return '';
   const formas = r.porForma.map(p => '<div class="row" data-receb-forma="' + escapeHtml(p.formaCode) + '"><span>' + escapeHtml(p.label || p.formaCode)
-    + ' (' + Number(p.quantidade) + 'x)</span><b>' + escapeHtml(centsToBRL(p.valorCentavos)) + '</b></div>').join('');
+    + ' (' + Number(p.quantidade) + 'x)' + (p.taxaCentavos ? ' · taxa ' + escapeHtml(centsToBRL(p.taxaCentavos)) : '') + '</span><b>' + escapeHtml(centsToBRL(p.valorCentavos)) + '</b></div>').join('');
   return '<h3 class="body-sm text-tertiary caixa-receb-titulo">Recebimentos de carteira (fora das vendas)</h3>' + formas
-    + '<div class="row" id="caixaRecebCarteira" data-total="' + Number(r.totalCentavos) + '"><span>Quitação de fiado / crédito avulso</span><b>'
-    + escapeHtml(centsToBRL(r.quitacaoFiadoCentavos)) + ' / ' + escapeHtml(centsToBRL(r.creditoAvulsoCentavos)) + '</b></div>';
+    + '<div class="row" id="caixaRecebCarteira" data-total="' + Number(r.totalCentavos) + '"><span>Quitação de fiado / crédito e troco guardado</span><b>'
+    + escapeHtml(centsToBRL(r.quitacaoFiadoCentavos)) + ' / ' + escapeHtml(centsToBRL(r.creditoAvulsoCentavos)) + '</b></div>'
+    + (r.taxaCentavos ? '<p class="body-sm text-tertiary" id="caixaRecebTaxa">Taxa destes recebimentos: ' + escapeHtml(centsToBRL(r.taxaCentavos)) + ', pela taxa atual do cadastro. Não entra em Taxas de pagamento.</p>' : '');
+}
+
+// Vendido × recebido (D-146): só aparece quando parte da venda foi paga com crédito ou ficou fiada.
+function linhasVendido(vendido, credito, fiado) {
+  if (!credito && !fiado) return '';
+  const linha = (rotulo, valor) => '<div class="row"><span>' + rotulo + '</span><b>' + escapeHtml(centsToBRL(valor)) + '</b></div>';
+  return '<div id="caixaVendido" data-vendido="' + Number(vendido) + '">' + linha('Total vendido', vendido)
+    + (credito ? linha('Pago com crédito do cliente', credito) : '') + (fiado ? linha('Ficou fiado', fiado) : '') + '</div>';
 }
 
 function linhasAjustes(f) {
@@ -90,6 +99,7 @@ function render(f) {
     : '<p class="empty-state">Nenhuma comanda fechada neste dia.</p>';
   el('caixaResultado').innerHTML = `
     <div class="row"><span>Comandas fechadas</span><b id="caixaQtd">${f.quantidadeComandas}</b></div>
+    ${linhasVendido(f.vendidoCentavos, f.carteira?.creditoUsadoCentavos, f.carteira?.fiadoCentavos)}
     <div class="row"><span>Total recebido (bruto)</span><b id="caixaBruto">${centsToBRL(f.totalBrutoCentavos)}</b></div>
     <div class="row"><span>Taxas de pagamento</span><b>${centsToBRL(f.taxaTotalCentavos)}</b></div>
     <div class="row"><span>Líquido esperado</span><b>${centsToBRL(f.liquidoEsperadoCentavos)}</b></div>
@@ -137,6 +147,7 @@ function renderPeriodo(r) {
   el('caixaResultado').innerHTML = `
     <p class="aviso-periodo" id="caixaAvisoPeriodo" role="status"><b>Período de ${n} dias: só consulta.</b> Para conferir a gaveta e fechar o caixa, escolha um dia.</p>
     <div class="row"><span>Comandas fechadas</span><b id="caixaQtd">${t.quantidadeComandas}</b></div>
+    ${linhasVendido(t.vendidoCentavos, t.creditoUsadoCentavos, t.fiadoCentavos)}
     <div class="row"><span>Total recebido (bruto)</span><b id="caixaBruto">${centsToBRL(t.totalBrutoCentavos)}</b></div>
     <div class="row"><span>Taxas de pagamento</span><b>${centsToBRL(t.taxaTotalCentavos)}</b></div>
     <div class="row"><span>Líquido esperado</span><b>${centsToBRL(t.liquidoEsperadoCentavos)}</b></div>
@@ -159,6 +170,14 @@ let ultimaConsulta = 0;
 export async function atualizarCaixa() {
   const consulta = ++ultimaConsulta;
   if (!sessionPode('caixa:conferir')) return;
+  const pedidoEm = hojeNoSalao();
+  const dia = await consultarCaixa(consulta);
+  // Terminou, com ou sem erro: "Precisa de você" sabe se o caixa de hoje foi mesmo respondido.
+  if (consulta === ultimaConsulta) stateBus.dispatchEvent(new CustomEvent('caixa:consultado', { detail: { dia: dia === pedidoEm ? dia : null } }));
+}
+
+// Devolve o dia que o servidor respondeu; nada em erro, período ou resposta superada.
+async function consultarCaixa(consulta) {
   const erro = el('caixaErro');
   erro.textContent = '';
   el('caixaPeriodo').classList.toggle('hidden', !gestaoDoCaixa());
@@ -187,12 +206,12 @@ export async function atualizarCaixa() {
     const qs = params.toString();
     const f = await api(`/caixa/fechamento${qs ? `?${qs}` : ''}`);
     if (consulta !== ultimaConsulta) return;
-    if (!hojeDoSalao) hojeDoSalao = todayStr();
     render(f);
-    if (f.data === hojeDoSalao) {
+    if (f.data === hojeNoSalao()) {
       const u = f.ultimoFechamento;
-      stateBus.dispatchEvent(new CustomEvent('caixa:status', { detail: { comandas: f.quantidadeComandas, totalBrutoCentavos: f.totalBrutoCentavos, fechado: !!u, desatualizado: !!(u && u.desatualizado) } }));
+      stateBus.dispatchEvent(new CustomEvent('caixa:status', { detail: { data: f.data, comandas: f.quantidadeComandas, totalBrutoCentavos: f.totalBrutoCentavos, fechado: !!u, desatualizado: !!(u && u.desatualizado) } }));
     }
+    return f.data;
   } catch (err) {
     if (consulta === ultimaConsulta && !(err instanceof StaleContextError)) erro.textContent = err.message;
   }
@@ -200,7 +219,6 @@ export async function atualizarCaixa() {
 
 // Uma chave por intenção: se a rede cair e a pessoa tentar de novo, não grava duas vezes.
 const chaves = { fechamento: null, ajuste: null };
-let hojeDoSalao = null;
 
 async function fecharCaixa() {
   const msg = el('caixaFechamentoMsg');

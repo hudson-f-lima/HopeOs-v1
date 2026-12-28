@@ -15,14 +15,13 @@ const { createAppError } = require('../errors');
 const { assertUnidadeDoAgendamento, unidadeDoNovoAtendimento } = require('../security/agendaUnidade');
 const { env } = require('../config/env');
 const clock = require('../config/clock');
-const { validateUUID } = require('../validators/cadastros.validator');
+const { validateUUID, dataExiste } = require('../validators/cadastros.validator');
 const { agoraNoFuso } = require('../engines/SlotEngine');
 const { timeToMinutes } = require('../engines/ScheduleEngine');
 const { combinar, validarEtapas, livresDoProfissional, precoDe, duracaoDe, minutesToTime, MAX_SERVICOS, ESPERA_MAX_PADRAO_MIN, ORDENS } = require('../engines/AtendimentoEngine');
 
 const router = express.Router();
 const HORA_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
-const DATA_RE = /^\d{4}-\d{2}-\d{2}$/;
 const invalido = (field, message) => createAppError('INVALID_FIELD', message, 422, { field });
 
 function esperaMaxDe(empresa) {
@@ -52,7 +51,7 @@ function validarPedido(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw createAppError('INVALID_PAYLOAD', 'Payload inválido.', 422);
   const { data, itens, horario, escolha, ordem } = body;
   if (ordem !== undefined && ordem !== null && !ORDENS.includes(ordem)) throw invalido('ordem', `ordem deve ser uma de: ${ORDENS.join(', ')}.`);
-  if (typeof data !== 'string' || !DATA_RE.test(data) || Number.isNaN(Date.parse(`${data}T00:00:00Z`))) throw invalido('data', 'data deve ser AAAA-MM-DD.');
+  if (!dataExiste(data)) throw invalido('data', 'data deve ser AAAA-MM-DD.');
   if (!Array.isArray(itens) || !itens.length || itens.length > MAX_SERVICOS) throw invalido('itens', `Informe de 1 a ${MAX_SERVICOS} serviços.`);
   for (const it of itens) {
     validateUUID(it && it.servicoId, 'servicoId');
@@ -162,7 +161,7 @@ router.post('/agenda/atendimentos', authorize('agenda:criar'), async (req, res, 
     const body = req.body;
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw createAppError('INVALID_PAYLOAD', 'Payload inválido.', 422);
     const { data, clienteId, etapas } = body;
-    if (typeof data !== 'string' || !DATA_RE.test(data) || Number.isNaN(Date.parse(`${data}T00:00:00Z`))) throw invalido('data', 'data deve ser AAAA-MM-DD.');
+    if (!dataExiste(data)) throw invalido('data', 'data deve ser AAAA-MM-DD.');
     if (!Array.isArray(etapas) || !etapas.length || etapas.length > MAX_SERVICOS) throw invalido('etapas', `Informe de 1 a ${MAX_SERVICOS} etapas.`);
     if (clienteId !== undefined && clienteId !== null) validateUUID(clienteId, 'clienteId');
     for (const e of etapas) {

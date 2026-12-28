@@ -15,7 +15,12 @@ const db = async t => (await fetch(`${API}/__db/${t}`)).json();
 const preparar = async (path, body) => fetch(`${API}/api${path}`, { method: 'POST', headers: { authorization: await autorizacaoAdmin(API), 'content-type': 'application/json' }, body: JSON.stringify(body) }).then(r => r.json());
 const falhas = [];
 const confere = (rotulo, ok, detalhe = '') => { console.log(`${ok ? 'OK ' : 'FALHOU'} ${rotulo}${detalhe ? ' | ' + detalhe : ''}`); if (!ok) falhas.push(rotulo); };
-const dia = n => new Date(Date.now() + n * 864e5).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+// DEV_CLOCK_ISO (run-all) fixa o mesmo instante na API, no navegador e aqui: a virada do dia em São Paulo
+// no meio do roteiro não muda "hoje". Sem a variável, vale o relógio real.
+const CLOCK_FIXO = process.env.DEV_CLOCK_ISO ? new Date(process.env.DEV_CLOCK_ISO) : null;
+if (CLOCK_FIXO && Number.isNaN(CLOCK_FIXO.getTime())) throw new Error(`DEV_CLOCK_ISO inválido: ${process.env.DEV_CLOCK_ISO}`);
+const agora = () => CLOCK_FIXO || new Date();
+const dia = n => new Date(agora().getTime() + n * 864e5).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
 const ddmm = iso => iso.slice(8, 10) + '/' + iso.slice(5, 7);
 const hoje = dia(0); const ontem = dia(-1);
 const texto = s => s.replace(/\s+/g, ' ').trim();
@@ -29,6 +34,7 @@ const texto = s => s.replace(/\s+/g, ' ').trim();
 
   const b = await chromium.launch();
   const ctx = await b.newContext({ viewport: { width: 390, height: 844 } });
+  if (CLOCK_FIXO) await ctx.clock.setFixedTime(CLOCK_FIXO);
   await ctx.addInitScript(() => { window.__csp = []; document.addEventListener('securitypolicyviolation', e => window.__csp.push(`${e.violatedDirective} ${e.blockedURI || '(inline)'}`)); });
   const p = await ctx.newPage();
   const erros = []; const consultas = []; const gravacoes = [];
@@ -45,6 +51,14 @@ const texto = s => s.replace(/\s+/g, ' ').trim();
   await p.click('#navDashboard'); await p.waitForTimeout(500);
   await abrirFolha(p, 'caixa'); await p.waitForTimeout(1000);
   const vis = () => p.evaluate(() => ({ form: !document.getElementById('caixaForm').classList.contains('hidden'), fechar: !document.getElementById('btnFecharCaixa').classList.contains('hidden'), aviso: !!document.getElementById('caixaAvisoPeriodo') }));
+
+  // Seed, navegador e comandas no mesmo dia; exatamente 2 comandas e 12000 centavos.
+  const noNavegador = await p.evaluate(() => new Date().toLocaleDateString('en-CA'));
+  const noSeed = (await db('agendamentos')).some(a => a.data === hoje);
+  const comandas = await db('comandos');
+  const pagos = (await db('comando_pagamentos')).reduce((s, x) => s + x.valor_centavos, 0);
+  confere('seed, navegador e comandas no mesmo dia', noNavegador === hoje && noSeed && comandas.every(c => c.data === hoje), JSON.stringify({ hoje, noNavegador, noSeed, datas: comandas.map(c => c.data) }));
+  confere('2 comandas e 12000 centavos no banco', comandas.length === 2 && pagos === 12000, JSON.stringify({ comandas: comandas.length, pagos }));
 
   // 1) Hoje.
   const v1 = await vis();

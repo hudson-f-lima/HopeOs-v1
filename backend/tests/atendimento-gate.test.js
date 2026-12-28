@@ -137,6 +137,8 @@ setIdentityStore(createMemoryIdentityStore({
 const tokens = { 'h.recep.s': RECEP, 'h.prof.s': PROF_USER };
 setAuthProvider({ async getUser(t) { if (!tokens[t]) throw createAppError('UNAUTHENTICATED', 'Credencial ausente ou invalida.', 401); return { id: tokens[t] }; } });
 const db = installMemoryBackend({
+  // Mesma unidade ativa da identidade no cadastro em memória.
+  unidades: [{ id: UNIT, empresa_id: EMP, nome: 'U', ativo: true }],
   empresas: [{ id: EMP, nome: 'Salão', horario_por_dia: semana, slot_padrao: 30, buffer_min: 0 }],
   servicos: [CORTE, SOBR, BARBA].map(s => ({ ...s, empresa_id: EMP })),
   profissionais: PROFS.map(p => ({ ...p, empresa_id: EMP, horario: semana })),
@@ -217,6 +219,7 @@ test('A12 gravar: corte com A 10:00 + barba e sobrancelha com C em sequência; o
   grupoId = r.data.data.grupoId;
   assert.deepStrictEqual([r.data.data.inicio, r.data.data.fim, r.data.data.precoCentavos], ['10:00', '11:30', 11000]);
   const ags = db.agendamentos.filter(a => a.grupo_id === grupoId).sort((x, y) => x.grupo_seq - y.grupo_seq);
+  assert.ok(ags.every(a => a.unidade_id === UNIT), 'todas as etapas persistem unidade autenticada');
   assert.deepStrictEqual(ags.map(a => [a.grupo_seq, a.profissional_id, String(a.horario).slice(0, 5), a.duracao_min, a.valor_centavos]),
     [[1, A.id, '10:00', 45, 6000], [2, C.id, '10:45', 30, 3000], [3, C.id, '11:15', 15, 2000]]);
   assert.strictEqual(db.agendamento_eventos.filter(e => e.payload && e.payload.grupo_id === grupoId).length, 3);

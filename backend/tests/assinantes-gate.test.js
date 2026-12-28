@@ -12,6 +12,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
+const { randomUUID } = require('crypto');
 const Module = require('module');
 const { env } = require('../src/config/env');
 const clock = require('../src/config/clock');
@@ -271,7 +272,7 @@ test('C01 comanda na segunda (fora de 3ª a 5ª): cobra 50% (R$ 30,00), gasta 1 
   assert.strictEqual(prev.status, 200, prev.raw);
   assert.deepStrictEqual([prev.data.data.totals.totalItensCentavos, prev.data.data.assinaturas[0].situacao, prev.data.data.assinaturas[0].cobrarCentavos, prev.data.data.assinaturas[0].aplicada], [3000, 'fora_da_regra', 3000, true]);
   assert.strictEqual(usosDe(cli5).length, 0, 'prévia não grava');
-  const r = await request('POST', '/api/checkout/close', { token: 'h.recep.a', body: { clienteId: CLI5, itens: [corte(BRUNO, { assinaturaId: cli5 })], payments: [{ formaCode: 'pix', valorCentavos: 3000 }] } });
+  const r = await request('POST', '/api/checkout/close', { token: 'h.recep.a', body: { idempotencyKey: randomUUID(), clienteId: CLI5, itens: [corte(BRUNO, { assinaturaId: cli5 })], payments: [{ formaCode: 'pix', valorCentavos: 3000 }] } });
   assert.strictEqual(r.status, 201, r.raw);
   const u = usosDe(cli5);
   assert.deepStrictEqual(u.map(x => [x.tipo, x.consome_uso, x.valor_tabela_centavos, x.valor_cobrado_centavos, x.acao]), [['fora_da_regra', true, 6000, 3000, 'cobrar_percentual_consumir']]);
@@ -282,28 +283,28 @@ test('C01 comanda na segunda (fora de 3ª a 5ª): cobra 50% (R$ 30,00), gasta 1 
 test('C02 na quarta: dois cortes cobertos sem pagamento (total R$ 0); o 4º uso ainda cobre e o 5º cobra cheio na mesma comanda', async () => {
   em('2026-11-18T13:00:00Z');
   try {
-    const r = await request('POST', '/api/checkout/close', { token: 'h.recep.a', body: { clienteId: CLI5, itens: [corte(BRUNO, { assinaturaId: cli5 }), corte(ANA, { assinaturaId: cli5 })], payments: [] } });
+    const r = await request('POST', '/api/checkout/close', { token: 'h.recep.a', body: { idempotencyKey: randomUUID(), clienteId: CLI5, itens: [corte(BRUNO, { assinaturaId: cli5 }), corte(ANA, { assinaturaId: cli5 })], payments: [] } });
     assert.strictEqual(r.status, 201, r.raw);
     assert.deepStrictEqual(usosDe(cli5).filter(x => x.tipo === 'coberto').length, 2);
     const p = await request('POST', '/api/checkout/preview', { token: 'h.recep.a', body: { clienteId: CLI5, itens: [corte(BRUNO, { assinaturaId: cli5 }), corte(ANA, { assinaturaId: cli5 })], payments: [{ formaCode: 'pix', valorCentavos: 6000 }] } });
     assert.deepStrictEqual(p.data.data.assinaturas.map(x => [x.situacao, x.cobrarCentavos]), [['coberto', 0], ['limite_atingido', 6000]], p.raw);
-    const c = await request('POST', '/api/checkout/close', { token: 'h.recep.a', body: { clienteId: CLI5, itens: [corte(BRUNO, { assinaturaId: cli5 }), corte(ANA, { assinaturaId: cli5 })], payments: [{ formaCode: 'pix', valorCentavos: 6000 }] } });
+    const c = await request('POST', '/api/checkout/close', { token: 'h.recep.a', body: { idempotencyKey: randomUUID(), clienteId: CLI5, itens: [corte(BRUNO, { assinaturaId: cli5 }), corte(ANA, { assinaturaId: cli5 })], payments: [{ formaCode: 'pix', valorCentavos: 6000 }] } });
     assert.strictEqual(c.status, 201, c.raw);
     assert.strictEqual(usosDe(cli5).filter(x => x.consome_uso).length, 4, 'limite de 4 respeitado');
-    const sem = await request('POST', '/api/checkout/close', { token: 'h.recep.a', body: { clienteId: CLI5, itens: [corte(BRUNO, { assinaturaId: cli5 })], payments: [] } });
+    const sem = await request('POST', '/api/checkout/close', { token: 'h.recep.a', body: { idempotencyKey: randomUUID(), clienteId: CLI5, itens: [corte(BRUNO, { assinaturaId: cli5 })], payments: [] } });
     assert.deepStrictEqual([sem.status, code(sem)], [422, 'PAYMENT_REQUIRED'], 'limite esgotado: sobra valor a pagar');
   } finally { em(HOJE.toISOString()); }
 });
 
 test('C03 recusas: assinatura de outro cliente, plano em produto, sem cliente; nada gravado', async () => {
   const antes = db.comandos.length;
-  const outro = await request('POST', '/api/checkout/close', { token: 'h.recep.a', body: { clienteId: CLI1, itens: [corte(BRUNO, { assinaturaId: cli5 })], payments: [] } });
+  const outro = await request('POST', '/api/checkout/close', { token: 'h.recep.a', body: { idempotencyKey: randomUUID(), clienteId: CLI1, itens: [corte(BRUNO, { assinaturaId: cli5 })], payments: [] } });
   assert.deepStrictEqual([outro.status, code(outro)], [422, 'ASSINATURA_DE_OUTRO_CLIENTE']);
-  const semCliente = await request('POST', '/api/checkout/close', { token: 'h.recep.a', body: { itens: [corte(BRUNO, { assinaturaId: cli5 })], payments: [] } });
+  const semCliente = await request('POST', '/api/checkout/close', { token: 'h.recep.a', body: { idempotencyKey: randomUUID(), itens: [corte(BRUNO, { assinaturaId: cli5 })], payments: [] } });
   assert.strictEqual(code(semCliente), 'ASSINATURA_SEM_CLIENTE');
-  const vazio = await request('POST', '/api/checkout/close', { token: 'h.recep.a', body: { clienteId: CLI5, itens: [corte(BRUNO)], payments: [] } });
+  const vazio = await request('POST', '/api/checkout/close', { token: 'h.recep.a', body: { idempotencyKey: randomUUID(), clienteId: CLI5, itens: [corte(BRUNO)], payments: [] } });
   assert.strictEqual(code(vazio), 'PAYMENT_REQUIRED', 'sem plano, pagamento continua obrigatório');
-  const preco = await request('POST', '/api/checkout/close', { token: 'h.recep.a', body: { clienteId: CLI5, itens: [corte(BRUNO, { assinaturaId: cli5, precoUnitarioCentavos: 0 })], payments: [] } });
+  const preco = await request('POST', '/api/checkout/close', { token: 'h.recep.a', body: { idempotencyKey: randomUUID(), clienteId: CLI5, itens: [corte(BRUNO, { assinaturaId: cli5, precoUnitarioCentavos: 0 })], payments: [] } });
   assert.strictEqual(code(preco), 'FRONTEND_FINANCIAL_INPUT_FORBIDDEN', 'a tela não informa preço');
   assert.strictEqual(db.comandos.length, antes);
 });
@@ -311,9 +312,9 @@ test('C03 recusas: assinatura de outro cliente, plano em produto, sem cliente; n
 test('C04 plano que exige liberação: recepção é recusada no uso fora da regra; a gestão fecha e fica registrada como quem liberou', async () => {
   db.assinatura_planos.find(p => p.id === SMART).fora_regra_exige_aprovacao = true;
   try {
-    const rec = await request('POST', '/api/checkout/close', { token: 'h.recep.a', body: { clienteId: CLI1, itens: [corte(BRUNO, { assinaturaId: ids.cli1 })], payments: [{ formaCode: 'pix', valorCentavos: 3000 }] } });
+    const rec = await request('POST', '/api/checkout/close', { token: 'h.recep.a', body: { idempotencyKey: randomUUID(), clienteId: CLI1, itens: [corte(BRUNO, { assinaturaId: ids.cli1 })], payments: [{ formaCode: 'pix', valorCentavos: 3000 }] } });
     assert.deepStrictEqual([rec.status, code(rec)], [403, 'APROVACAO_NECESSARIA']);
-    const adm = await request('POST', '/api/checkout/close', { token: 'h.admin.a', body: { clienteId: CLI1, itens: [corte(BRUNO, { assinaturaId: ids.cli1 })], payments: [{ formaCode: 'pix', valorCentavos: 3000 }] } });
+    const adm = await request('POST', '/api/checkout/close', { token: 'h.admin.a', body: { idempotencyKey: randomUUID(), clienteId: CLI1, itens: [corte(BRUNO, { assinaturaId: ids.cli1 })], payments: [{ formaCode: 'pix', valorCentavos: 3000 }] } });
     assert.strictEqual(adm.status, 201, adm.raw);
     assert.strictEqual(usosDe(ids.cli1).pop().aprovado_por, ADMIN);
   } finally { db.assinatura_planos.find(p => p.id === SMART).fora_regra_exige_aprovacao = false; }
@@ -333,24 +334,29 @@ test('C05 estornar a comanda devolve o uso ao ciclo; a cobertura volta a valer',
   } finally { em(HOJE.toISOString()); }
 });
 
-test('C06 caso do dono: agendamento de QUARTA fechado na SEGUNDA vale pela data do agendamento (coberto); avulso na segunda, fora da regra', async () => {
+test('C06 agendamento de QUARTA não fecha na SEGUNDA (D-152); fechado no SÁBADO, dia fora do plano, vale pela data do agendamento (coberto); avulso no sábado, fora da regra', async () => {
   const agId = '90000000-0000-4000-8000-0000000c0006';
   db.agendamentos = db.agendamentos || [];
   db.agendamentos.push({ id: agId, empresa_id: A, cliente_id: CLI5, servico_id: CORTE, profissional_id: BRUNO, data: '2026-11-18', horario: '10:00:00', duracao_min: 30, status: 'agendado' });
   const usosAntes = usosDe(cli5).filter(x => x.consome_uso).length;
+  const cedo = await request('POST', '/api/checkout/preview', { token: 'h.admin.a', body: { clienteId: CLI5, agendamentoId: agId, itens: [corte(BRUNO, { assinaturaId: cli5 })], payments: [] } });
+  assert.deepStrictEqual([cedo.status, code(cedo)], [409, 'AGENDAMENTO_FUTURO'], cedo.raw);
+  em('2026-11-21T15:00:00Z');
+  try {
   const prev = await request('POST', '/api/checkout/preview', { token: 'h.admin.a', body: { clienteId: CLI5, agendamentoId: agId, itens: [corte(BRUNO, { assinaturaId: cli5 })], payments: [] } });
   assert.strictEqual(prev.status, 200, prev.raw);
   assert.deepStrictEqual([prev.data.data.assinaturas[0].situacao, prev.data.data.assinaturas[0].cobrarCentavos], ['coberto', 0], 'pela data do agendamento (quarta)');
   const avulso = await request('POST', '/api/checkout/preview', { token: 'h.admin.a', body: { clienteId: CLI5, itens: [corte(BRUNO, { assinaturaId: cli5 })], payments: [{ formaCode: 'pix', valorCentavos: 3000 }] } });
-  assert.deepStrictEqual([avulso.data.data.assinaturas[0].situacao, avulso.data.data.assinaturas[0].cobrarCentavos], ['fora_da_regra', 3000], 'sem vínculo, vale hoje (segunda)');
-  const fechou = await request('POST', '/api/checkout/close', { token: 'h.admin.a', body: { clienteId: CLI5, agendamentoId: agId, itens: [corte(BRUNO, { assinaturaId: cli5 })], payments: [] } });
+  assert.deepStrictEqual([avulso.data.data.assinaturas[0].situacao, avulso.data.data.assinaturas[0].cobrarCentavos], ['fora_da_regra', 3000], 'sem vínculo, vale hoje (sábado)');
+  const fechou = await request('POST', '/api/checkout/close', { token: 'h.admin.a', body: { idempotencyKey: randomUUID(), clienteId: CLI5, agendamentoId: agId, itens: [corte(BRUNO, { assinaturaId: cli5 })], payments: [] } });
   assert.strictEqual(fechou.status, 201, fechou.raw);
   assert.strictEqual(usosDe(cli5).filter(x => x.consome_uso).length, usosAntes + 1);
   const ultimoUso = usosDe(cli5).pop();
   assert.strictEqual(ultimoUso.tipo, 'coberto');
   assert.strictEqual(ultimoUso.data, '2026-11-18', 'uso no dia civil da agenda');
-  assert.strictEqual(db.comandos.find(c => c.id === ultimoUso.comando_id).data, '2026-11-16', 'caixa no dia do fechamento');
+  assert.strictEqual(db.comandos.find(c => c.id === ultimoUso.comando_id).data, '2026-11-21', 'caixa no dia do fechamento');
   assert.strictEqual(db.agendamentos.find(x => x.id === agId).status, 'concluido', 'o agendamento é concluído pelo checkout, como sempre');
+  } finally { em(HOJE.toISOString()); }
 });
 
 test('046 venda avulsa conserva o dia da venda ao avaliar a cobertura na virada de São Paulo', async () => {
@@ -358,7 +364,7 @@ test('046 venda avulsa conserva o dia da venda ao avaliar a cobertura na virada 
   let leituras = 0;
   clock.definirRelogio(() => new Date(leituras++ === 0 ? '2026-11-17T02:59:59.999Z' : '2026-11-17T03:00:00Z'));
   try {
-    const r = await request('POST', '/api/checkout/close', { token: 'h.admin.a', body: {
+    const r = await request('POST', '/api/checkout/close', { token: 'h.admin.a', body: { idempotencyKey: randomUUID(),
       clienteId: CLI5, itens: [corte(BRUNO, { assinaturaId: cli5 })],
       payments: [{ formaCode: 'pix', valorCentavos: 3000 }]
     } });

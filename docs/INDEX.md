@@ -1,15 +1,16 @@
 # KortexOS / HOPE OS — Índice documental
 
-Este arquivo é só índice. O estado operacional está em [`PROJECT_STATE.md`](PROJECT_STATE.md). Atualizado em 2026-12-26.
+Este arquivo é só índice. O estado operacional está em [`PROJECT_STATE.md`](PROJECT_STATE.md). Atualizado em 2026-12-27.
 
 ## 1. Comece por aqui (ordem de leitura)
 1. [`../AGENTS.md`](../AGENTS.md): contrato canônico permanente para agentes (boot, orçamento, bloqueios, segurança, QA, classificação de achados e formato de saída).
 2. [`../CLAUDE.md`](../CLAUDE.md) e [`../CODEX.md`](../CODEX.md): ponteiros mínimos de entrada que delegam ao `AGENTS.md` e às skills sob demanda (autorizações e hashes das migrations vivem em [`DECISIONS.md`](DECISIONS.md) e [`../supabase/migrations.lock`](../supabase/migrations.lock)).
-3. [`PROJECT_STATE.md`](PROJECT_STATE.md): **estado atual**, pendências, bloqueadores e handoff. Única fonte de estado.
+3. [`PROJECT_STATE.md`](PROJECT_STATE.md): leia só a seção **Estado atual**: uso real, publicação, PRs retidos, prioridade e como conferir. Única fonte de estado; o resto do arquivo é histórico.
 4. [`../README.md`](../README.md) para instalação e estrutura do repositório.
-5. [`../HANDOFF.md`](../HANDOFF.md) e [`../TASKS.md`](../TASKS.md) levam ao handoff e à frente ativa no estado canônico.
+5. [`../HANDOFF.md`](../HANDOFF.md) e [`../TASKS.md`](../TASKS.md) levam à seção Estado atual.
 
 ## 2. Decisões e histórico de entregas
+- [`DECISIONS_INDICE.yaml`](DECISIONS_INDICE.yaml): qual decisão ainda vale, o que caiu e quem mudou, uma linha por decisão. Consulte com `rg` antes de abrir o texto.
 - [`DECISIONS.md`](DECISIONS.md): decisões D-001 em diante (a mais recente no fim do arquivo), cada uma com autorização, escopo e evidência.
 - [`../CHANGELOG.md`](../CHANGELOG.md): entregas concluídas, da mais nova para a mais antiga.
 - [`adr/ADR-005-identity-tenant-rbac-actor.md`](adr/ADR-005-identity-tenant-rbac-actor.md): identidade, tenant, RBAC e autoria (aprovada e implementada).
@@ -32,7 +33,7 @@ Este arquivo é só índice. O estado operacional está em [`PROJECT_STATE.md`](
 - [`RUNBOOK_MIGRATION_007.md`](RUNBOOK_MIGRATION_007.md): 007 já aplicada; mantém a verificação (§4) e a limpeza de dados (§4.1).
 - [`RUNBOOK_BACKUP.md`](RUNBOOK_BACKUP.md): backup e teste de restauração; a rotina diária está adiada pelo dono.
 - [`RUNBOOK_CLOUD_RUN_DEPLOY.md`](RUNBOOK_CLOUD_RUN_DEPLOY.md): recursos do Google (E2), deploy manual no Cloud Run (E3), passos do dono e rollback; D-139 DRAFT, nada implantado.
-- Skills (18) em [`../.claude/skills/`](../.claude/skills/): `provar-draft-pg17` (provas de rascunhos em banco descartável), `hopeos-release-readiness`, `steward` (governança de integração e QA), `completar-lacuna`, `red-team` (auditoria focal de P0/P1 no diff), `blue-team` (remediação dirigida de findings com regressão), `deploy-producao`, `auditoria-estado`, `avaliar-proposta`, `integracao-futura`, `usabilidade-pwa`, `agendamento-inteligente`, `agenda-cards` (grade, cards e arraste da agenda), `fechar-pendencias` (triar e ordenar o que está em aberto), `orquestracao-multiagente` (motor DAG/tiers/privacidade/consolidação), `migration-segura` (ciclo completo de migrations autorizadas; base em `supabase/migrations.lock`), `app-cliente-multiservico` (evolução pública de `apps/client/` + `publicBooking.js`) e `intelligent-compact-ui-ux` (v1.1 — Adaptive Design Engineering: Bento adaptativo, M3 Expressive, Apple HIG, 80-15-5, densidade espacial e scorecard UX).
+- Skills (18) em [`../.claude/skills/`](../.claude/skills/): `provar-draft-pg17` (provas de rascunhos em banco descartável), `hopeos-release-readiness`, `steward` (governança de integração e QA), `completar-lacuna`, `red-team` (auditoria focal de P0/P1 no diff), `blue-team` (remediação dirigida de findings com regressão), `deploy-producao`, `auditoria-estado`, `avaliar-proposta`, `integracao-futura`, `usabilidade-pwa` (testar e revisar tela pronta), `agendamento-inteligente`, `agenda-cards` (grade, cards e arraste da agenda), `fechar-pendencias` (triar e ordenar o que está em aberto), `orquestracao-multiagente` (motor DAG/tiers/privacidade/consolidação), `migration-segura` (ciclo completo de migrations autorizadas; base em `supabase/migrations.lock`), `app-cliente-multiservico` (evolução pública de `apps/client/` + `publicBooking.js`) e `intelligent-compact-ui-ux` (criar ou mudar tela; `references/spec.md` é a fonte única das regras de tela).
 
 ## 5. Planejamento e análises
 
@@ -41,6 +42,7 @@ Este arquivo é só índice. O estado operacional está em [`PROJECT_STATE.md`](
 - [PROMPT_DEV fatia zero](planning/SAIDA_APPBARBER_V5_PROMPT_DEV.md): execução sem migration e diagnóstico local.
 - Benchmark de kits SaaS (2026-12-23): [PRD](planning/BENCHMARK_KITS_PRD.md), [SPEC](planning/BENCHMARK_KITS_SPEC.md) e [PROMPT_DEV](planning/BENCHMARK_KITS_PROMPT_DEV.md): log rastreável, limite de uso, análise estática e corridas; sem migration.
 - [Analítico: pendências de decisão](planning/ANALITICO_PENDENCIAS_SPEC_DRAFT.md) (26/12, **DRAFT**): M28.2, coortes de clientes e estoque; SPEC e PROMPT_DEV sem autorização de código.
+- [Kardex de leitura](planning/KARDEX_LEITURA_SPEC_DRAFT.md) (27/12, **DRAFT**): contrato proposto da leitura do ledger de estoque; prova em `labs/kardex-leitura/`; sem rota.
 - [Produção contínua por risco](planning/CD_GATE_RISCO_DRAFT.md) (23/12, **DRAFT**, modo sombra): matriz, certificado por SHA, pilotos e lacunas; nada ativado.
 - [Migrations pendentes](planning/MIGRACOES_PENDENTES.md): inventário e ordem da campanha futura (D-144); nenhuma autorizada.
 - [Migration 045 / D-140](DECISIONS.md#d-140--preparação-da-045-ledger-de-pagamento-da-equipe-m16): integrada e aplicada em produção em 14/12 (PR #202); ativação dos pagamentos é decisão separada; [UP](../supabase/migrations/045_equipe_payout_ledger.sql), [rollback](../supabase/rollback/045_down.sql) e [testes](../TESTING.md#gates-sql).
@@ -48,12 +50,12 @@ Este arquivo é só índice. O estado operacional está em [`PROJECT_STATE.md`](
 
 SQL dentro destes documentos é **DRAFT ONLY**: o schema real está em `supabase/migrations/`. O status de cada um está no cabeçalho do próprio documento.
 
-| Documento | Situação (revisada em 2026-12-26) |
+| Documento | Situação (revisada em 2026-12-26; 047 em 27/12) |
 |---|---|
 | [`planning/CHECKOUT_046_UNICIDADE_ASSINATURA_DRAFT.md`](planning/CHECKOUT_046_UNICIDADE_ASSINATURA_DRAFT.md) | **PROMOVIDA — D-141** (22/12, PR #223): vínculo permanente da agenda e uso de assinatura, migration **`046`**. O documento guarda o desenho e as provas PG17. |
-| [`planning/LEITURA_DIRETA_E_INDICES_047_DRAFT.md`](planning/LEITURA_DIRETA_E_INDICES_047_DRAFT.md) | **PR rascunho, D-143** (23/12) · fim da leitura direta das quatro tabelas da 040 e índices de agenda e caixa. Número 047 mantido pelo Owner em 22/12; Pacotes (M30) passa a 048. Merge pendente de liberação do Owner. |
-| [`planning/API_CLOUD_RUN_SAO_PAULO_PRD_DRAFT.md`](planning/API_CLOUD_RUN_SAO_PAULO_PRD_DRAFT.md) | **DRAFT** (12/12): PRD da API no Cloud Run em São Paulo (cobrança por requisição, ~US$ 2/mês), lembretes via Cloud Scheduler em serviço privado; decisão proposta D-139, **1ª na ordem** (velocidade). E0 a E3 feitas, em homologação; produção continua no Render e o corte (E4) exige autorização |
-| [`planning/MIGRACAO_CLOUDFLARE_PRD_DRAFT.md`](planning/MIGRACAO_CLOUDFLARE_PRD_DRAFT.md) | **DRAFT** (11/12): PRD da migração da PWA para Cloudflare Workers (só assets) e backup cifrado imutável em R2; API no Render e banco no Supabase ficam; decisão proposta D-138, **2ª na ordem** (segurança; obrigatória antes de cliente pagante), sem deploy |
+| [`planning/LEITURA_DIRETA_E_INDICES_047_DRAFT.md`](planning/LEITURA_DIRETA_E_INDICES_047_DRAFT.md) | **PROMOVIDA — D-143** (26/12, PR #232): fim da leitura direta das quatro tabelas da 040 e índices de agenda e caixa, migration **`047`**, aplicada em produção. O documento guarda o desenho e as provas. |
+| [`planning/API_CLOUD_RUN_SAO_PAULO_PRD_DRAFT.md`](planning/API_CLOUD_RUN_SAO_PAULO_PRD_DRAFT.md) | **DRAFT** (12/12): PRD da API no Cloud Run em São Paulo (cobrança por requisição, ~US$ 2/mês), lembretes via Cloud Scheduler em serviço privado; decisão proposta D-139, 1ª na ordem proposta em 13/12 (velocidade); a prioridade vigente está no Estado atual. E0 a E3 feitas, em homologação; produção continua no Render e o corte (E4) exige autorização |
+| [`planning/MIGRACAO_CLOUDFLARE_PRD_DRAFT.md`](planning/MIGRACAO_CLOUDFLARE_PRD_DRAFT.md) | **DRAFT** (11/12): PRD da migração da PWA para Cloudflare Workers (só assets) e backup cifrado imutável em R2; API no Render e banco no Supabase ficam; decisão proposta D-138, 2ª na mesma ordem proposta (segurança; obrigatória antes de cliente pagante), sem deploy |
 | [`planning/ONDA06_CAPACITY_DECISION_DRAFT.md`](planning/ONDA06_CAPACITY_DECISION_DRAFT.md) | **PROMOTED — D-129** (06/12): capacidade M21, migration **`042`**, rollback, gates e concorrência PostgreSQL 16. Split-Time e lista de espera automática permanecem desligados na aplicação. |
 | [`planning/ONDA05_ECOSSISTEMA_FINANCEIRO_DRAFT.md`](planning/ONDA05_ECOSSISTEMA_FINANCEIRO_DRAFT.md) | **PROMOTED — D-128** (06/12): ecossistema financeiro Onda 05 (`M11`·`M14`·`M15`·`M16`), migration **`041`** + rollback + gate SQL e homologação piloto DEEP (`8,70/10`) de `intelligent-compact-ui-ux`. |
 | [`planning/M26_BASELINE.md`](planning/M26_BASELINE.md) | Inventário de origem, mapa dos 52 engines por domínio, migrations e riscos da M26. |
@@ -91,7 +93,7 @@ Cada um descreve o estado **na data do arquivo**. O estado de hoje vale em `PROJ
 - [`promo/README.md`](promo/README.md): kit promocional (rascunho, fora do produto).
 
 ## 7. Histórico de julho de 2026 (V1.0–V1.4 e KortexOS 5.1): NÃO representa o estado atual
-Tudo em [`historico/`](historico/) (41 arquivos, movidos sem alterar o conteúdo; ver [`historico/README.md`](historico/README.md)). É evidência preservada por regra do `AGENTS.md`: não sobrescrever auditorias, prompts históricos nem evidências do dono. **Afirmações como "base real 001–006", "faixa 007+ reservada ao KortexOS 5.1" e "projeto `qosioymzswhkqkziocas`" são do passado**: hoje a base versionada vai até a `046` (em `supabase/migrations.lock`) e a produção é o projeto `hopeos-v1`. O caminho do produto é evoluir o HOPE OS (D-021).
+Tudo em [`historico/`](historico/) (41 arquivos, movidos sem alterar o conteúdo; ver [`historico/README.md`](historico/README.md)). É evidência preservada por regra do `AGENTS.md`: não sobrescrever auditorias, prompts históricos nem evidências do dono. **Afirmações como "base real 001–006", "faixa 007+ reservada ao KortexOS 5.1" e "projeto `qosioymzswhkqkziocas`" são do passado**: hoje a base versionada vai até a `047` (em `supabase/migrations.lock`) e a produção é o projeto `hopeos-v1`. O caminho do produto é evoluir o HOPE OS (D-021).
 - [`historico/canon/`](historico/canon/) e [`historico/architecture/`](historico/architecture/): visão KortexOS 5.1 (Master Briefing, Benchmark, Proposal, Truth Map, Blueprint).
 - [`historico/planning/KORTEXOS_5_1_MIGRATION_MAP.md`](historico/planning/KORTEXOS_5_1_MIGRATION_MAP.md), [`KORTEXOS_5_1_SQL_MASTER_PLANNING.md`](historico/planning/KORTEXOS_5_1_SQL_MASTER_PLANNING.md), [`KORTEXOS_5_1_SQL_MASTER_DRAFT.md`](historico/planning/KORTEXOS_5_1_SQL_MASTER_DRAFT.md): planejamento e SQL do 5.1 (DRAFT ONLY, **nunca executar**; a numeração 046–060 é obsoleta).
 - [`historico/redteam/`](historico/redteam/) e [`historico/prompts/`](historico/prompts/): plano de correção e prompt de Red Team do 5.1.

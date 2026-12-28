@@ -1,6 +1,6 @@
 ---
 name: avaliar-proposta
-description: Avaliar uma proposta externa (prompt de outra IA, spec, "master prompt", documento colado) contra o HOPE OS real — o que já existe, o que contradiz decisões, o que exige migration/autorização, riscos e plano em ondas. Use sempre que o usuário colar um prompt/spec e pedir para "analisar", "aproveitar", "corrigir o software com base nisso" ou "ver a possibilidade".
+description: Avaliar proposta externa (prompt de outra IA, spec, documento colado) contra o HOPE OS real. Use quando o usuário colar um texto desses e pedir para "analisar", "aproveitar", "corrigir o software com base nisso" ou "ver a possibilidade".
 ---
 
 # Avaliar proposta externa — HOPE OS / KortexOS
@@ -10,7 +10,7 @@ Aplique AGENTS.md para boot, Git, orçamento, QA e saída. Preserve abaixo as re
 Propostas externas chegam escritas para um sistema que não é este (outra stack, schema do zero, nomes em inglês). O trabalho é traduzir para o que existe, não reescrever o que existe.
 
 ## 1. Ler antes de opinar
-1. Via índices, leia somente a frente ativa e os IDs de decisão/ADRs citados. Use rg -n e trechos de até 80 linhas.
+1. Via índices, leia somente a seção Estado atual de docs/PROJECT_STATE.md e os IDs de decisão/ADRs citados. Use rg -n e trechos de até 80 linhas.
 2. Para cada afirmação da proposta, localize o domínio pelo inventário e pesquise apenas os arquivos correspondentes. Nunca classifique sem olhar. A raiz pública é projeção gerada, não fonte autoral (D-112).
 
 ## 2. Dicionário proposta → HOPE OS

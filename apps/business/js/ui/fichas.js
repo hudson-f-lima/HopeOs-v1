@@ -20,7 +20,7 @@ import {
 import { abrirSobDemanda } from './toast.js';
 import { abrirPermissoesDaPessoa } from './permissoes.js';
 import { htmlContaClienteLeitura, htmlContaColaboradorLeitura, htmlAcoesCarteira, htmlFormCarteira, textoPreviaQuitacao } from './contasOnda05.js';
-import { readCents } from '../components/number-mask.js';
+import { readCents, maskAttrs } from '../components/number-mask.js';
 import { abrirGanhosDoProfissional } from './ganhos.js';
 
 const MODELO_COMISSAO_LABEL = {
@@ -402,7 +402,24 @@ function renderFichaClienteConta() {
     return `<div class="fconta-estado fconta-erro" role="alert"><p>${escapeHtml(e.erro)}</p>`
       + '<button type="button" class="btn btn-secondary fconta-retry" data-ficha-cl="conta-retry">Tentar de novo</button></div>';
   }
-  return htmlContaClienteLeitura(e.dados) + htmlAcoesCarteira(e.dados, permissoesCarteira());
+  const permissoes = permissoesCarteira();
+  return htmlContaClienteLeitura(e.dados) + (permissoes.podeAjustar ? htmlLimiteFiado(e.dados) : '') + htmlAcoesCarteira(e.dados, permissoes);
+}
+
+// Limite de fiado (D-151): a gestão vê o total e muda. Zero é o padrão: o cliente não pode ficar devendo.
+function htmlLimiteFiado(dados) {
+  const limite = Number(dados.credit_limit_cents || 0);
+  return '<div class="fconta-limite"><span>Limite de fiado <b id="fcontaLimiteAtual">' + escapeHtml(limite ? centsToBRL(limite) : 'Sem fiado') + '</b></span>'
+    + '<button type="button" class="btn btn-secondary fconta-acao" data-ficha-cl="conta-acao" data-conta-acao="limite">' + (limite ? 'Mudar' : 'Definir') + '</button></div>';
+}
+function htmlFormLimite(dados) {
+  const divida = Number(dados.debt_balance_cents || 0);
+  return '<form class="fconta-form" id="fcontaForm" data-conta-tipo="limite" novalidate><h3 class="fconta-titulo">Limite de fiado</h3>'
+    + '<div class="field"><label for="fcontaValor">Até quanto este cliente pode ficar devendo (R$)</label><input id="fcontaValor" class="input-light" ' + maskAttrs('currency', Number(dados.credit_limit_cents || 0)) + ' /></div>'
+    + '<p class="fconta-aviso" role="note">' + (divida ? 'Deve hoje ' + escapeHtml(centsToBRL(divida)) + '; a dívida não muda. ' : '') + 'Vale para fiado novo, em todas as unidades. Com R$ 0,00, o cliente não pode ficar devendo.</p>'
+    + '<p class="fconta-erro-msg hidden" id="fcontaErro" role="alert"></p>'
+    + '<div class="fconta-form-botoes"><button type="button" class="btn btn-secondary" data-ficha-cl="conta-cancelar">Cancelar</button>'
+    + '<button type="submit" class="btn btn-primary" id="fcontaEnviar">Confirmar</button></div></form>';
 }
 
 // ---------- Ações da carteira (D-131) ----------
@@ -421,7 +438,7 @@ function abrirAcaoCarteira(tipo) {
   const painel = document.getElementById('fcontaPainel');
   if (!painel || !fichaContaEstado || !fichaContaEstado.dados) return;
   contaAcao = { tipo, chave: novaChave(), enviando: false };
-  painel.innerHTML = htmlFormCarteira(tipo, fichaContaEstado.dados, formasAtivas());
+  painel.innerHTML = tipo === 'limite' ? htmlFormLimite(fichaContaEstado.dados) : htmlFormCarteira(tipo, fichaContaEstado.dados, formasAtivas());
   document.getElementById('fcontaValor')?.focus();
 }
 function fecharAcaoCarteira() {
@@ -455,10 +472,13 @@ async function enviarAcaoCarteira(ev) {
   const tipo = contaAcao.tipo;
   const valor = readCents(document.getElementById('fcontaValor')) || 0;
   const motivo = (document.getElementById('fcontaMotivo')?.value || '').trim();
-  if (valor <= 0) return erroAcao('Informe um valor maior que zero.');
-  if (motivo.length < 5) return erroAcao('Escreva o motivo (pelo menos 5 caracteres).');
+  if (tipo !== 'limite' && valor <= 0) return erroAcao('Informe um valor maior que zero.');
+  if (tipo !== 'limite' && motivo.length < 5) return erroAcao('Escreva o motivo (pelo menos 5 caracteres).');
   let rota; let corpo;
-  if (tipo === 'ajuste') {
+  if (tipo === 'limite') {
+    corpo = { limiteCentavos: valor, versaoLimite: Number(fichaContaEstado?.dados?.credit_limit_version || 0) };
+    rota = 'limite-fiado';
+  } else if (tipo === 'ajuste') {
     const direcao = document.querySelector('#fcontaForm input[name="fcontaDirecao"]:checked')?.value === '-' ? -1 : 1;
     const bucket = document.getElementById('fcontaBucket')?.value === 'cashback' ? 'cashback' : 'livre';
     corpo = { valorCentavos: direcao * valor, bucket, motivo, idempotencyKey: contaAcao.chave };
@@ -484,10 +504,16 @@ async function enviarAcaoCarteira(ev) {
     contaAcao = null;
     fichaContaEstado = { dados: r.conta };
     if (fichaClienteAba === 'conta') renderFichaClienteAba();
-    showBanner(tipo === 'ajuste' ? 'Ajuste registrado.' : tipo === 'quitacao' ? 'Fiado quitado.' : 'Crédito registrado.', 'ok');
+    showBanner(tipo === 'limite' ? 'Limite de fiado salvo.' : tipo === 'ajuste' ? 'Ajuste registrado.' : tipo === 'quitacao' ? 'Fiado quitado.' : 'Crédito registrado.', 'ok');
   } catch (err) {
-    if (!contaAcao) return;
+    if (!contaAcao || clienteId !== fichaClienteAtualId) return; // a ficha já é de outro cliente
     contaAcao.enviando = false;
+    if (err.code === 'LIMITE_JA_MUDOU') {
+      contaAcao = null;
+      showBanner(err.message, 'error');
+      void carregarFichaClienteConta(); // mostra o limite que a outra pessoa gravou
+      return;
+    }
     if (err.code === 'IDEMPOTENCY_CONFLICT') contaAcao.chave = novaChave();
     if (botao) { botao.disabled = false; botao.textContent = 'Confirmar'; }
     erroAcao(err.status === 403 ? 'Sem permissão para esta ação nesta unidade.'

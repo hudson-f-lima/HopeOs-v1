@@ -1,6 +1,6 @@
 # Especificação dos cards
 
-Consultar ao alterar cores, ícones, densidade, colunas ou gestos. Preservar decisões do Owner; números de etapas e afirmações de disponibilidade são históricos e exigem confronto com a frente ativa antes de implementar.
+Consultar ao alterar cores, ícones, densidade, colunas ou gestos. Preservar decisões do Owner; números de etapas e afirmações de disponibilidade são históricos e exigem confronto com a seção Estado atual antes de implementar.
 
 ## Pedidos do dono em 26/11 (etapa 4)
 - **Cores das estrelas:** amarela = plano ativo e pago; vermelha = inadimplente (atrasada ou suspensa); laranja = plano de outra unidade (**BLOQUEADO**, D-073/V1.5). Pausada e cancelada não mostram estrela.
@@ -9,7 +9,7 @@ Consultar ao alterar cores, ícones, densidade, colunas ou gestos. Preservar dec
 - **Legenda:** ao tocar no card, uma dobra "Ícones deste card" (como o histórico) e o link "Ver todos os ícones".
 - **Zonas do card:** topo 14 px redimensiona o início (o fim fica parado); base 14 px redimensiona o fim (o início fica parado); o meio arrasta. Card abaixo de 30 min: só a base redimensiona.
 - **Etiqueta de horário** igual nos três gestos: "09:10–09:40 (30 min)", presa ao card que acompanha o dedo.
-- **Passo:** o dono quer 10 min ou configurável. Proposta: padrão 10, escolha por aparelho (sem migration). Por salão exige coluna nova (028). A grade (`GRID_MIN`) acompanha o passo.
+- **Passo:** ver Arraste, item 7.
 - **Remarcar com duração nova:** `novaDuracaoMin` no `PATCH /agenda/:id/status` (reagendado). A 027 já recebe a duração no `jsonb`: não precisa de migration.
 
 ## Colunas no celular (D-080)
@@ -63,6 +63,6 @@ Regras:
 4. Fora da escala: contorno âmbar. Soltar ali pede o encaixe, como no avulso, só com `agenda:encaixar` (D-076 vale para a série; no arraste, a mesma regra).
 5. Depois de soltar aparece "Desfazer" por 8 s. Desfazer é outra chamada ao servidor, nunca só estado local.
 6. Concluído e pago não se arrasta. Mudar o registro financeiro só pelo estorno.
-7. Passo: `SNAP_MIN = 20`. `empresas.slot_padrao` existe, mas não chega à tela da agenda; trocar o passo exige trocar também a grade (`GRID_MIN`) e os testes de arraste, num PR próprio.
+7. Passo (`SNAP_MIN`): escolha por aparelho entre 5, 10, 15, 20 e 30 min, padrão 10, em Gestão › Como a agenda aparece (D-081, D-083). A grade de toque (`GRID_MIN`) fica em 20 e não acompanha o passo. Passo do arraste por salão pede coluna nova; `empresas.slot_padrao` é a grade de horários livres, não o arraste.
 8. Teclado: setas movem um passo, ← → trocam de profissional; o foco segue o card novo. Rolagem automática só depois de 0,4 s parado na faixa de 32 px da borda: soltar no último horário visível não pode rolar.
 9. Mudar situação só no toque, nunca no arraste.

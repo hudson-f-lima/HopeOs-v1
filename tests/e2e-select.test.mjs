@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -52,14 +52,16 @@ test('core e caminho executável sem mapeamento prevalecem sobre smoke e mapeame
     'backend/src/services/NaoMapeado.js', 'novo/desconhecido.js']) {
     const result = selectImpact(cases, ['docs/notes.md', 'apps/client/js/agendar.js', file]);
     assert.equal(result.mode, 'full', file);
-    assert.equal(result.cases.length, 90);
+    assert.equal(result.cases.length, cases.length);
   }
 });
 
-test('os quatro shards cobrem 90 suites únicas e preservam o filtro manual legado', () => {
+test('os quatro shards cobrem todas as suites, sem repetir, e preservam o filtro manual legado', () => {
   const shards = [1, 2, 3, 4].flatMap(i => names(selectCases({ cases, args: [`--shard=${i}/4`], env: { E2E_MODE: 'full' } })));
-  assert.equal(shards.length, 90);
-  assert.equal(new Set(shards).size, 90);
+  const arquivos = readdirSync(new URL('../backend/tests/e2e/', import.meta.url)).filter(f => f.endsWith('.e2e.js'));
+  assert.deepEqual(names({ cases }), arquivos.map(f => f.slice(0, -'.e2e.js'.length)).sort(), 'todo arquivo .e2e.js está no inventário');
+  assert.equal(shards.length, cases.length);
+  assert.equal(new Set(shards).size, cases.length);
   assert.deepEqual(shards.sort(), names({ cases }));
   assert.deepEqual(names(selectCases({ cases, args: ['login'], env: {} })), ['login']);
   assert.equal(selectCases({ cases, args: ['--shard=5/4'], env: {} }), null);

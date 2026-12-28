@@ -1,12 +1,12 @@
 import { showToast } from './toast.js';
-import { resetClienteRapido, initClienteRapido } from './clienteRapido.js';
+import { resetClienteRapido, initClienteRapido, clientePendente } from './clienteRapido.js';
 import { initAgendaMes, desenharFiltro, recarregarMesSeAberto, profsNaGrade, atualizarPaineis } from './agendaMes.js';
 import { htmlCampos, htmlCliente, initCardAgendamento, resetarEditor, confirmarRegras, textoCancelamento, atrasoMin, usaChegada } from './agendaCard.js';
 import { bloqueiosDoDia, htmlBloqueios, abrirHorarioLivre, abrirBloqueio, initAgendaBloqueio, htmlFora, foraDaEscala, carregarGradeDia, gradeDoDia, motivoIncerto } from './agendaBloqueio.js';
 import { extrasEscolhidos, resetExtras, abrirOpcoes, acoesDoAtendimento, abrirEtapas } from './atendimento.js';
 import { repeticaoEscolhida, resetRepeticao, criarSerieComPrevia, acoesDaSerie, abrirSerie, verSerie } from './series.js';
 import { api, getClientReliability, getListaEspera, getAgendaSlots, getAgendaHistorico } from '../api.js';
-import { state, stateBus, sessionRoleIn, activeProfissionais, findClienteNome, findServicoNome, findProfissionalNome, findAgendaItemById, computeEndTime, loadWeekAgenda, PROF_COLORS, sessionPode, podeFecharAtendimento, semanaPronta } from '../state.js';
+import { state, stateBus, sessionRoleIn, activeProfissionais, findClienteNome, findServicoNome, findProfissionalNome, findAgendaItemById, computeEndTime, loadWeekAgenda, PROF_COLORS, sessionPode, podeFecharAtendimento, avisoDiaFuturo, semanaPronta } from '../state.js';
 import {
   todayStr,
   addDays,
@@ -550,7 +550,7 @@ export function computeDefaultHorario(dateStr) {
   let h = d.getHours();
   let m = d.getMinutes() < 30 ? 30 : 0;
   if (m === 0) h += 1;
-  if (h > 22) { h = 9; }
+  if (h > 22) return ''; // o dia acabou: quem agenda escolhe, em vez de receber uma hora que já passou
   return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
 }
 
@@ -585,13 +585,16 @@ export function updateNovoAgendamentoPreview() {
   }
 }
 
-function openNovoAgendamentoModal(dateStr, horario, profissionalId, faixa = null) {
+// Única porta do formulário (vaga, botão +, lista de espera, Comandas): sempre abre limpo.
+export function openNovoAgendamentoModal(dateStr, horario, profissionalId, faixa = null) {
   const date = dateStr || state.selectedDay || todayStr();
   state.agListaEspera = null;
   state.agDuracaoEscolhida = faixa && Number.isInteger(faixa.duracaoMin) ? faixa.duracaoMin : null;
 
   state.fuzzyAgCliente.clear();
   resetClienteRapido();
+  resetExtras();
+  resetRepeticao();
   avisarReguaCliente(null);
   state.fuzzyAgServico.setItems(state.catalog.servicos.filter(s => s.ativo !== false));
   state.fuzzyAgServico.clear();
@@ -821,6 +824,7 @@ function openActionSheet(item) {
   // A ação principal (checkout) vem primeiro e larga; as outras em grade de botões menores.
   const checkout = podeFecharAtendimento(state.session, item)
     ? '<button class="btn primary" data-sheet-action="checkout">Abrir checkout</button>' : '';
+  const futuro = avisoDiaFuturo(state.session, item);
   // Salão sem "Cliente chegou" (D-084): o passo seguinte é iniciar o atendimento direto.
   const chegada = usaChegada()
     ? '<button class="btn" data-sheet-action="chegou">Cliente chegou</button>'
@@ -860,6 +864,7 @@ function openActionSheet(item) {
       <span class="agc-conf" id="reliabilityRow">Confiabilidade: <b id="reliabilityValue" role="status">Consultando</b></span></div>
     ${avisosDaReserva(item).map(texto => '<span class="ficha-badge">' + escapeHtml(texto) + '</span>').join('')}
     ${htmlCampos(item)}
+    ${futuro ? `<p class="body-sm" id="sheetDiaFuturo">${futuro}</p>` : ''}
     <p class="body-sm hidden agc-plano" id="sheetPlano" role="status"></p>
     <div class="sheet-actions agc-acoes">${actionsHtml}${acoesDaSerie(item)}${acoesDoAtendimento(item)}</div>
     ${htmlLegendaIcones(item)}
@@ -1797,6 +1802,9 @@ export function initAgenda() {
       showBanner('Preencha serviço, profissional, data e horário.', 'error');
       return;
     }
+    // Agendar sem cliente é permitido, mas só com o campo vazio: nome digitado e não escolhido não some em silêncio.
+    const pendente = clientePendente(clienteId);
+    if (pendente) { showBanner(pendente, 'error'); return; }
     clearBanner();
 
     // Vários serviços (D-040): o servidor devolve as combinações e quem agenda escolhe uma.
@@ -1898,4 +1906,10 @@ export function initAgenda() {
   // Event Bus listeners
   stateBus.addEventListener('checkout:closed', loadWeekAgenda);
   stateBus.addEventListener('agenda:recarregar', loadWeekAgenda);
+  // "Marcar retorno" na busca de Comandas (D-149): o mesmo formulário, com o cliente já escolhido.
+  stateBus.addEventListener('agenda:marcar-cliente', ({ detail }) => {
+    openNovoAgendamentoModal(todayStr());
+    state.fuzzyAgCliente.setValue(detail.clienteId);
+    avisarReguaCliente(detail.clienteId);
+  });
 }

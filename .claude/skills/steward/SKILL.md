@@ -1,6 +1,6 @@
 ---
 name: steward
-description: Como trabalhar no HOPE OS / KortexOS sem violar as regras do projeto — ordem de leitura, bloqueios, gates (offline, integrado, E2E da PWA), classificação de achados e formato de entrega. Use para governança de integração/PR ou diagnóstico do ambiente de QA; mudanças de domínio usam a skill específica.
+description: Governança de integração/PR e diagnóstico do ambiente de QA do HOPE OS (CI vermelho, gates, E2E que não sobe). Mudança de domínio usa a skill específica.
 ---
 
 # Steward

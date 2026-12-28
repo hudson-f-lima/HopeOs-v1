@@ -117,7 +117,7 @@ const topoEm = (p, sel) => p.evaluate(s => {
   confere('duração +15 pelo card', dur === antes + 15, `${antes} → ${dur}`);
 
   // 6) Troca de cliente (D-051): passar a vaga pela busca; o original fica cancelado com vaga repassada.
-  const outro = (await (await fetch(`${API}/api/clientes`, { method: 'POST', headers: adm, body: JSON.stringify({ nome: 'Joana Vaga', whatsapp: '11 95555-1234' }) })).json()).data;
+  const outro = (await (await fetch(`${API}/api/clientes`, { method: 'POST', headers: adm, body: JSON.stringify({ nome: 'Joana Vaga', apelido: '<b>Jô</b>', whatsapp: '11 95555-1234' }) })).json()).data;
   const criar = async (rota, body) => {
     const x = await (await fetch(`${API}/api${rota}`, { method: 'POST', headers: adm, body: JSON.stringify(body) })).json();
     if (!x.ok) throw new Error(`fixture ${rota}: ${JSON.stringify(x.error)}`);
@@ -147,6 +147,11 @@ const topoEm = (p, sel) => p.evaluate(s => {
   await r.locator('#agcClienteBusca').pressSequentially('Joana');
   await presas[0].soltar(); await assentar();
   confere('digitação rápida: a lista de espera atrasada não apaga a busca', await temChip(outro.id) && /^Busca/.test(await lista()), await lista());
+
+  await r.fill('#agcClienteBusca', '5555-1234');
+  confere('troca pelo telefone: mostra o apelido como texto, nunca como HTML', /Joana Vaga · <b>Jô<\/b>/.test(await lista()) && await r.locator('#agcClientes b').count() === 0, await lista());
+  await r.fill('#agcClienteBusca', 'Jaona');
+  confere('letra invertida: o cliente aparece com o aviso de parecido', await temChip(outro.id) && /^Parecidos, confira/.test(await lista()), await lista());
 
   await recomecar();
   await r.fill('#agcClienteBusca', 'Joana');
