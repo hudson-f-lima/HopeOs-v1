@@ -13,6 +13,12 @@
 - O preço mostrado é o de quem fez; quando depende da pessoa e ela falta, aparece "A confirmar".
 - Só tela. As contas, o pedido enviado e o servidor não mudam. Sem migration. Preço combinado, cortesia e gorjeta em percentual ficam para depois.
 
+## Limite de fiado na ficha do cliente
+
+- A gestão define, na aba Conta da ficha, até quanto o cliente pode ficar devendo. Antes, todo cliente nascia com limite zero e nenhuma tela mudava isso: o fiado era sempre recusado.
+- Vale para fiado novo, em todas as unidades. Baixar o limite não muda a dívida. Quem mudou, e de quanto para quanto, fica registrado.
+- Sem migration.
+
 ## Agenda avisa quando a duração bate com outro atendimento
 
 - Esticar a duração por cima do próximo cliente responde "Horário ocupado", e nada muda. Antes, o banco já impedia, mas a tela mostrava "Erro interno".
