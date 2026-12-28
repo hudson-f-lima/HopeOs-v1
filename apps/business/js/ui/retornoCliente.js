@@ -48,6 +48,29 @@ export function estaNaAgenda(agenda, clienteId, etapas) {
     x.servico_id === e.servicoId && x.profissional_id === e.profissionalId && String(x.horario).slice(0, 5) === e.inicio));
 }
 
+// Reconciliação do novo agendamento: só horários novos, com duração e grupo compatíveis.
+// A presença não identifica quem enviou: ela apenas indica que um horário compatível apareceu.
+export function lerNovosAgendamentos(agenda, clienteId, etapas, idsAntes) {
+  if (!Array.isArray(idsAntes) || !etapas.length) return false;
+  const conhecidos = new Set(idsAntes);
+  const novos = (agenda || []).filter(x => x.id && !conhecidos.has(x.id) && x.cliente_id === clienteId &&
+    ['agendado', 'confirmado', 'aguardando', 'em_atendimento', 'concluido', 'fechado'].includes(x.status));
+  const parecido = (x, e) => x.servico_id === e.servicoId && x.profissional_id === e.profissionalId &&
+    String(x.horario).slice(0, 5) === e.inicio;
+  const igual = (x, e) => parecido(x, e) && Number(x.duracao_min) === Number(e.duracaoMin);
+  const grupos = new Set(novos.filter(x => x.grupo_id).map(x => x.grupo_id));
+  const completo = etapas.length === 1 ? novos.some(x => igual(x, etapas[0])) :
+    [...grupos].some(g => etapas.every(e => novos.some(x => x.grupo_id === g && igual(x, e))));
+  // Se há candidato divergente, não afirmar nem ausência nem autoria; inconclusivo impede novo envio.
+  return completo || (novos.some(x => etapas.some(e => parecido(x, e))) ? null : false);
+}
+
+export async function idsAntesDoAgendamento(data) {
+  const agenda = await api('/agenda?data=' + encodeURIComponent(data));
+  if (!Array.isArray(agenda) || agenda.some(x => !x.id)) throw new Error('Não consegui conferir os horários já registrados. Tente novamente.');
+  return agenda.map(x => x.id);
+}
+
 // Serviços da comanda que a pessoa logada pode agendar. Sem cliente, sem serviço ou sem permissão, não há retorno.
 function itensDoRetorno(itens) {
   if (!sessionPode('agenda:ver') || !sessionPode('agenda:criar')) return [];

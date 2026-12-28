@@ -43,3 +43,6 @@
 .co-dlg .ag-slots-list { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); max-height: 34dvh; overflow-y: auto; }
 .co-dlg .ag-slot { justify-content: center; min-height: 48px; padding: 4px 2px; border-radius: 14px; font-size: 15px; }
 .co-dlg .co-opcao.hidden, .co-dlg .co-link.hidden, .co-dlg .co-busca.hidden { display: none; }
+
+/* Folga para arredondamento subpixel no alvo Fechar dos diálogos novos. */
+.co-dlg .co-link[data-an-fechar] { min-height: 48px; min-width: 44px; flex-shrink: 0; }

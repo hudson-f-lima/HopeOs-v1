@@ -8,7 +8,7 @@ import { FuzzyField } from '../components/fuzzy-field.js';
 import { quemFaz, rotuloDePreco } from './checkout.js';
 import { abrirOpcoes, adicionarExtra, consultarCombinacoes, extrasEscolhidos, gravarCombinacao, mudarExtra, promoverExtra, tirarExtra } from './atendimento.js';
 import { resetClienteRapido } from './clienteRapido.js';
-import { estaNaAgenda } from './retornoCliente.js';
+import { idsAntesDoAgendamento, lerNovosAgendamentos } from './retornoCliente.js';
 import { previaDaSerie, repeticaoEscolhida, resetRepeticao } from './series.js';
 import { avisarReguaCliente, confirmarNovoAgendamento, detectConflict, duracaoNovoAgendamento, refreshAgendaSlots, updateNovoAgendamentoPreview } from './agenda.js';
 
@@ -461,11 +461,13 @@ function desenhar() {
 
 const semResposta = err => !(err.status < 500) && !(err instanceof StaleContextError);
 const mesmoPedido = d => d.data === data() && d.clienteId === cliente() && d.etapas[0].inicio === hora()
-  && d.etapas.length === itens().length && itens().every(i => d.etapas.some(e => e.servicoId === i.servicoId && (!i.profissionalId || e.profissionalId === i.profissionalId)));
+  && d.etapas.length === itens().length && (d.etapas.length !== 1 || Number(d.etapas[0].duracaoMin) === duracaoNovoAgendamento(servico(), quem())) && itens().every(i => d.etapas.some(e => e.servicoId === i.servicoId && (!i.profissionalId || e.profissionalId === i.profissionalId)));
 
 // O envio que ficou sem resposta apareceu na agenda? Só lê.
 async function achouNaAgenda(d) {
-  return estaNaAgenda(await api('/agenda?data=' + encodeURIComponent(d.data)), d.clienteId, d.etapas);
+  const achou = lerNovosAgendamentos(await api('/agenda?data=' + encodeURIComponent(d.data)), d.clienteId, d.etapas, d.idsAntes);
+  if (achou === null) throw new Error('Há horários novos parecidos, mas não consegui confirmar o grupo ou a duração.');
+  return achou;
 }
 function jaGravado(d) {
   const mesmo = mesmoPedido(d);
@@ -491,7 +493,7 @@ async function conferirDuvida() {
     semSinal.push(d);
     showBanner('O horário das ' + d.etapas[0].inicio + ' não apareceu na agenda. Pode agendar: a tela confere de novo antes de gravar.', 'info');
   } catch (err) {
-    if (abertura === state.agAbertura) showBanner('Não consegui ler a agenda. Tente conferir de novo.', 'error');
+    if (abertura === state.agAbertura) showBanner('Não consegui confirmar o horário com segurança. Confira a agenda antes de tentar novamente.', 'error');
   } finally {
     if (abertura === state.agAbertura) { gravando = false; desenhar(); }
   }
@@ -518,7 +520,10 @@ async function gravar(encaixar = false) {
     if (itens().length > 1) {
       if (!s || !s.opcao) return;
       if (!abertura?.mesmoAcesso()) throw new StaleContextError();
-      envio = { abertura, data: data(), clienteId: cliente(), etapas: s.opcao.etapas };
+      const pedido = { abertura, data: data(), clienteId: cliente(), etapas: s.opcao.etapas };
+      const idsAntes = await idsAntesDoAgendamento(pedido.data);
+      if (abertura !== state.agAbertura || !abertura?.mesmoAcesso()) throw new StaleContextError();
+      envio = { ...pedido, idsAntes };
       await gravarCombinacao({ data: envio.data, clienteId: envio.clienteId }, s.opcao);
       if (abertura === state.agAbertura) el('modalNovoAgendamento').classList.add('hidden');
     } else {

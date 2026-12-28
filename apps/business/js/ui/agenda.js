@@ -6,7 +6,7 @@ import { bloqueiosDoDia, htmlBloqueios, abrirHorarioLivre, abrirBloqueio, initAg
 import { resetExtras, acoesDoAtendimento, abrirEtapas } from './atendimento.js';
 import { repeticaoEscolhida, resetRepeticao, criarSerieComPrevia, acoesDaSerie, abrirSerie, verSerie } from './series.js';
 import { api, getClientReliability, getListaEspera, getAgendaSlots, getAgendaHistorico, StaleContextError } from '../api.js';
-import { guardarAcesso } from './retornoCliente.js';
+import { guardarAcesso, idsAntesDoAgendamento } from './retornoCliente.js';
 import { state, stateBus, sessionRoleIn, activeProfissionais, findClienteNome, findServicoNome, findProfissionalNome, findAgendaItemById, computeEndTime, loadWeekAgenda, PROF_COLORS, sessionPode, podeFecharAtendimento, avisoDiaFuturo, semanaPronta } from '../state.js';
 import {
   todayStr,
@@ -802,10 +802,14 @@ async function criarAgendamento(clienteId, servicoId, profissionalId, data, hora
   clearBanner();
   const abertura = state.agAbertura;
   let enviado = false;
+  let idsAntes, duracaoMin;
   try {
     const espera = await decidirEspera(clienteId, servicoId);
     if (!espera.ok) return; // voltou: nada é gravado e o formulário continua aberto
-    if (!abertura?.mesmoAcesso()) throw new StaleContextError();
+    if (abertura !== state.agAbertura || !abertura?.mesmoAcesso()) throw new StaleContextError();
+    duracaoMin = duracaoNovoAgendamento(servicoId, profissionalId);
+    idsAntes = await idsAntesDoAgendamento(data);
+    if (abertura !== state.agAbertura || !abertura?.mesmoAcesso()) throw new StaleContextError();
     enviado = true;
     await api('/agenda', { method: 'POST', body: { clienteId, servicoId, profissionalId, data, horario, duracaoMin: state.agDuracaoEscolhida || undefined, permitirConflito: !!permitirConflito, foraDaDisponibilidade, aceitarAvisos, listaEsperaId: espera.listaEsperaId, baixarEsperaOutroServico: espera.baixarOutroServico ? true : undefined } });
     enviado = false;
@@ -815,7 +819,7 @@ async function criarAgendamento(clienteId, servicoId, profissionalId, data, hora
   } catch (err) {
     // Sem resposta, o horário pode ter sido gravado: não diz que falhou nem deixa enviar de novo sem conferir.
     if (enviado && !(err.status < 500) && !(err instanceof StaleContextError)) {
-      stateBus.dispatchEvent(new CustomEvent('agenda:novo-incerto', { detail: { abertura, data, clienteId, etapas: [{ servicoId, profissionalId, inicio: horario }] } }));
+      stateBus.dispatchEvent(new CustomEvent('agenda:novo-incerto', { detail: { abertura, data, clienteId, idsAntes, etapas: [{ servicoId, profissionalId, inicio: horario, duracaoMin }] } }));
       return;
     }
     if (abertura !== state.agAbertura) { showBanner(err.message, 'error'); return; } // o formulário já é outro
