@@ -1,5 +1,10 @@
 # Changelog
 
+## Assinantes: a busca não perde letra no teclado do celular
+
+- O campo de busca não é mais recriado a cada letra; só a lista e o resumo mudam. Antes, o teclado do celular podia perder ou repetir letras no meio da palavra.
+- Só tela. Sem mudança de conta, servidor ou migration.
+
 ## Assinantes: a busca não perde o cursor
 
 - Quando a lista ou o resumo do mês chega depois, o campo em uso continua com o cursor e o texto. Antes, quem digitava rápido perdia as letras seguintes.
