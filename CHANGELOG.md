@@ -5,6 +5,7 @@
 - Depois de fechar, "Nova comanda" dá lugar a "Fechar sem reagendar": um toque volta para a Agenda, no mesmo dia e altura, ou para a lista de Comandas, na venda que acabou de fechar.
 - Marcar o retorno também volta sozinho, com "Retorno marcado" e Desfazer na chegada. Sem retorno a oferecer, o botão diz só "Fechar".
 - Se a resposta da agenda se perde, a tela não volta sozinha: primeiro a pessoa confere.
+- O Desfazer da chegada envia um pedido só, e apenas para quem marcou: se outra pessoa entrou neste navegador, nada é gravado e a tela avisa.
 - "Voltar", no alto da comanda, segue a mesma regra. Se a origem se perdeu, como ao recarregar, a volta é para Comandas.
 - Só tela. Sem mudança de conta, servidor ou migration.
 

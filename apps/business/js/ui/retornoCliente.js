@@ -2,7 +2,8 @@
 // tela mostra até três horários livres, em dias abertos, de quem atendeu. Quem calcula o que está livre é
 // o servidor (POST /agenda/combinacoes, que soma a duração de todos os serviços); aqui só se escolhe o
 // mais perto da data e da hora de costume. Nada é reservado antes do toque, e o servidor confere de novo.
-import { api, onAuthContextChanged } from '../api.js';
+import { api, getSession, onAuthContextChanged, StaleContextError } from '../api.js';
+import { sessionIdentity } from '../auth-storage.js';
 import { state, stateBus, sessionPode } from '../state.js';
 import { showToast } from './toast.js';
 import { addDays, confirmAction, escapeHtml, formatDDMM, nowHHMM, showBanner, todayStr, WEEKDAY_LABELS } from '../utils.js';
@@ -59,10 +60,22 @@ function itensDoRetorno(itens) {
 }
 
 const caixa = () => document.getElementById('coRetorno');
-let atual = null; // { clienteId, clienteNome, hora, itens, dias, fase, certos, outros, verOutros, marcado, incertos, ocupado, msg }
+let atual = null; // { mesmoAcesso, clienteId, clienteNome, hora, itens, dias, fase, certos, outros, verOutros, marcado, incertos, ocupado, msg }
 // marcado.id (ou grupoId) só existe quando o servidor respondeu a esta tela; sem ele, a reserva pode ser de outra pessoa e não há Desfazer.
 // incertos: pedidos enviados sem resposta. Não aparecer na agenda agora não prova que não foram gravados.
 let pedido = 0;
+
+// Quem estava no app quando a comanda fechou. Lê o acesso guardado no navegador, que pode ter mudado
+// em outra aba antes de esta tela receber o aviso.
+function guardarAcesso() {
+  const sessao = state.session;
+  const identidade = sessionIdentity(getSession());
+  return () => {
+    const agora = getSession();
+    return Boolean(identidade && sessao && state.session === sessao &&
+      agora?.empresa_id === sessao.empresa_id && sessionIdentity(agora) === identidade);
+  };
+}
 
 const dia = data => WEEKDAY_LABELS[new Date(data + 'T12:00:00').getDay()] + ', ' + formatDDMM(data);
 const juntar = nomes => [...new Set(nomes)].join(', ').replace(/, ([^,]*)$/, ' e $1');
@@ -146,7 +159,7 @@ const mesmoHorario = (x, o) => x.data === o.data && x.inicio === o.inicio;
 const guardarIncerto = (a, o) => { if (!a.incertos.some(x => mesmoHorario(x, o))) a.incertos.push(o); };
 
 function mostrarMarcado(a, o, { id, grupoId } = {}) {
-  Object.assign(a, { ocupado: false, fase: 'pronto', msg: '', incertos: a.incertos.filter(x => !mesmoHorario(x, o)), marcado: { ...o, id, grupoId } });
+  Object.assign(a, { ocupado: false, fase: 'pronto', msg: '', incertos: a.incertos.filter(x => !mesmoHorario(x, o)), marcado: { ...o, id, grupoId, mesmoAcesso: a.mesmoAcesso } });
   desenhar();
   document.getElementById('coRetornoTitulo')?.focus?.({ preventScroll: true });
   if (a.incertos.length) return; // outro pedido ainda em dúvida: a pessoa lê antes de sair
@@ -223,19 +236,26 @@ async function marcar(o) {
   }
 }
 
-async function cancelarRetorno({ id, grupoId }) {
+// Só quem marcou desfaz: com outro acesso neste navegador, nada é enviado.
+async function cancelarRetorno({ id, grupoId, mesmoAcesso }) {
+  if (!mesmoAcesso()) throw new StaleContextError();
   if (grupoId) await api('/agenda/atendimentos/' + encodeURIComponent(grupoId) + '/cancelar', { method: 'POST', body: { escopo: 'todas' } });
   else await api('/agenda/' + encodeURIComponent(id) + '/status', { method: 'PATCH', body: { novoStatus: 'cancelado' } });
+  if (!mesmoAcesso()) throw new StaleContextError();
   stateBus.dispatchEvent(new Event('agenda:recarregar'));
 }
 
 // O aviso da chegada já saiu da comanda: desfazer só cancela o horário, a comanda continua fechada.
 async function desfazerNaChegada(marcado) {
+  if (marcado.desfazendo) return; // o aviso ainda aceita toque enquanto some da tela
+  marcado.desfazendo = true;
   try {
     await cancelarRetorno(marcado);
     showToast({ type: 'success', message: 'Retorno desfeito. A comanda continua fechada.' });
   } catch (err) {
-    showToast({ type: 'error', message: err.message || 'Não consegui desfazer. Cancele pela Agenda.' });
+    // Sem resposta, o cancelamento pode ter sido gravado: não diz que falhou.
+    const semResposta = err.status >= 500;
+    showToast({ type: 'error', message: semResposta ? 'Não sei se o retorno foi desfeito. Confira na Agenda.' : err.message || 'Não consegui desfazer. Cancele pela Agenda.' });
   }
 }
 
@@ -260,7 +280,7 @@ function abrir(detalhe) {
   pedido++;
   const itens = detalhe?.clienteId ? itensDoRetorno(detalhe.itens) : [];
   atual = itens.length && itens.length <= MAX_SERVICOS
-    ? { clienteId: detalhe.clienteId, clienteNome: detalhe.clienteNome || 'cliente', hora: String(detalhe.horario || nowHHMM()).slice(0, 5), itens, incertos: [] }
+    ? { mesmoAcesso: guardarAcesso(), clienteId: detalhe.clienteId, clienteNome: detalhe.clienteNome || 'cliente', hora: String(detalhe.horario || nowHHMM()).slice(0, 5), itens, incertos: [] }
     : null;
   if (!atual) return desenhar();
   return procurar(INTERVALOS[0]);

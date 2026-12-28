@@ -89,10 +89,25 @@ const plantar = async (t, linhas) => assert.equal((await fetch(`${API}/__db/${t}
     await aviso('Retorno marcado').waitFor();
     assert.equal(await aba(), 'agenda');
     assert.equal((await db('agendamentos')).length, total + 1);
-    await aviso('Retorno marcado').locator('.toast-action-btn').click();
+    // O aviso continua na tela enquanto some: dois toques seguidos são um pedido só.
+    const cancelamentos = [];
+    p.on('request', r => { if (r.method() === 'PATCH' && /\/agenda\/[^/]+\/status$/.test(r.url())) cancelamentos.push(r.url()); });
+    await aviso('Retorno marcado').locator('.toast-action-btn').evaluate(n => { n.click(); n.click(); });
     await aviso('Retorno desfeito').waitFor();
     assert.equal((await db('agendamentos')).at(-1).status, 'cancelado');
     assert.equal(await aba(), 'agenda');
+    await p.waitForTimeout(300);
+    assert.equal(cancelamentos.length, 1, 'dois toques, um cancelamento');
+
+    // A resposta do Desfazer se perdeu: a tela não afirma que falhou nem que deu certo.
+    await cobrarNaAgenda(ags[6]);
+    await escolherForma(p, 'pix'); await fecharComanda(p);
+    await p.locator('.co-retorno-vaga:not([disabled])').first().click();
+    await aviso('Retorno marcado').waitFor();
+    await p.route('**/api/agenda/*/status', r => r.abort());
+    await aviso('Retorno marcado').locator('.toast-action-btn').click();
+    await aviso('Não sei se o retorno foi desfeito').waitFor();
+    await p.unroute('**/api/agenda/*/status');
 
     // ---- Comandas: volta para a lista, com foco na venda que acabou de fechar ----
     const adm = await entrar('admin');
@@ -121,6 +136,29 @@ const plantar = async (t, linhas) => assert.equal((await fetch(`${API}/__db/${t}
     await p.reload(); await p.waitForSelector('#appRoot:not(.hidden)');
     await p.click('#navCheckout'); await p.click('#btnNovaComanda'); await p.click('#btnVoltarCheckoutComandas');
     assert.equal(await aba(), 'checkout');
+
+    // ---- Outra pessoa entrou neste navegador: o Desfazer antigo não grava nada em nome dela ----
+    await p.click('#navAgenda');
+    await cobrarNaAgenda(ags[1]);
+    await escolherForma(p, 'pix'); await fecharComanda(p);
+    await p.locator('.co-retorno-vaga:not([disabled])').first().click();
+    await aviso('Retorno marcado').waitFor();
+    const outra = await entrar('admin');
+    const acesso = await outra.evaluate(() => Object.entries(localStorage).filter(([k]) => /^hopeos\.(session|auth\.)/.test(k)));
+    await outra.close();
+    assert.ok(acesso.some(([k]) => k === 'hopeos.session'), 'o teste precisa da sessão da outra pessoa');
+    const gravacoes = [];
+    p.on('request', r => { if (r.url().startsWith(API) && r.method() !== 'GET') gravacoes.push(r.method() + ' ' + r.url()); });
+    // Sem evento de troca: o toque chega antes de o app perceber que o acesso mudou.
+    await p.evaluate(itens => {
+      for (const [k, v] of itens) localStorage.setItem(k, v);
+      [...document.querySelectorAll('.toast-action-btn')].at(-1).click();
+    }, acesso);
+    await p.waitForTimeout(1200);
+    await aviso('O acesso ou a empresa mudou').waitFor();
+    assert.deepEqual(gravacoes, [], 'nenhuma gravação com o acesso novo');
+    assert.equal((await db('agendamentos')).at(-1).status, 'agendado', 'o retorno continua marcado');
+    await p.close();
 
     // ---- Quem atende cobra pelo cartão de agora, no alto da Agenda, e volta já vendo o próximo ----
     const pro = await entrar('profissional');
