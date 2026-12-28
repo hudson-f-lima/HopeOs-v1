@@ -692,7 +692,6 @@ export async function refreshAgendaSlots() {
   const data = document.getElementById('agData').value;
   const seq = ++slotsReqSeq;
   state.agSlotsInfo = null;
-  state.agSlotsFalhou = false;
   if (!servicoId || !profissionalId || !data) {
     el.innerHTML = '<span class="ag-slots-msg">Escolha o serviço e o colaborador para ver os horários livres.</span>';
     el.dataset.verTodos = '';
@@ -709,7 +708,6 @@ export async function refreshAgendaSlots() {
   } catch (err) {
     if (seq !== slotsReqSeq) return;
     el.innerHTML = '<span class="ag-slots-msg">Sugestões indisponíveis. Informe o horário manualmente.</span>';
-    state.agSlotsFalhou = true;
     updateNovoAgendamentoPreview();
   }
 }

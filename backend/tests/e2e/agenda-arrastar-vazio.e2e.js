@@ -21,6 +21,7 @@ const plantar = async (t, linhas) => {
 };
 const falhas = [];
 const confere = (rotulo, ok, detalhe = '') => { console.log(`${ok ? 'OK ' : 'FALHOU'} ${rotulo}${detalhe ? ' | ' + detalhe : ''}`); if (!ok) falhas.push(rotulo); };
+const emOito = new Date(Date.now() + 8 * 864e5).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
 const amanha = new Date(Date.now() + 864e5).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
 
 (async () => {
@@ -29,7 +30,8 @@ const amanha = new Date(Date.now() + 864e5).toLocaleDateString('en-CA', { timeZo
   const corte = (await db('servicos')).find(s => s.nome === 'Corte');
   const vizinho = { id: randomUUID(), empresa_id: empresa.id, nome: 'Vizinho Vazio', ativo: true };
   await plantar('clientes', [vizinho]);
-  await plantar('agendamentos', [{ id: randomUUID(), empresa_id: empresa.id, profissional_id: ana.id, servico_id: corte.id, cliente_id: vizinho.id, data: amanha, horario: '11:00:00', duracao_min: 30, status: 'agendado', valor_centavos: 6000 }]);
+  await plantar('agendamentos', [{ id: randomUUID(), empresa_id: empresa.id, profissional_id: ana.id, servico_id: corte.id, cliente_id: vizinho.id, data: amanha, horario: '11:00:00', duracao_min: 30, status: 'agendado', valor_centavos: 6000 },
+    { id: randomUUID(), empresa_id: empresa.id, profissional_id: ana.id, servico_id: corte.id, cliente_id: vizinho.id, data: emOito, horario: '10:30:00', duracao_min: 30, status: 'agendado', valor_centavos: 6000 }]);
 
   const b = await chromium.launch();
   const ctx = await b.newContext({ viewport: { width: 390, height: 844 } });
@@ -81,6 +83,15 @@ const amanha = new Date(Date.now() + 864e5).toLocaleDateString('en-CA', { timeZo
   await formulario.escolherServico(p, 'Corte'); await p.waitForTimeout(900);
   const prev = (await p.textContent('#agDuracaoPreview')).replace(/\s+/g, ' ');
   confere('mostra a duração escolhida e o botão da duração do serviço', /Duração: 40 min, escolhida na agenda \(até 10:00\)/.test(prev) && /Usar a do serviço \(\d+ min\)/.test(prev), prev);
+  // A duração escolhida é maior ou menor que a do serviço: "Livre" vale para o trecho inteiro.
+  const diz = re => p.waitForFunction(r => new RegExp(r).test(document.getElementById('anSituacao').innerText), re.source, { timeout: 8000 }).then(() => true, () => false);
+  await p.evaluate(async () => { (await import('/js/state.js')).state.agDuracaoEscolhida = 95; });
+  await formulario.definirQuando(p, emOito, '09:20');
+  confere('trecho longo que bate num horário de outra semana não aparece "Livre"', await diz(/Não cabe|Sem conferir/), await p.innerText('#anSituacao'));
+  await formulario.definirQuando(p, emOito, '11:00');
+  confere('trecho longo todo livre aparece "Livre" até o fim dele', await diz(/^Livre[^]*11:00 às 12:35/), await p.innerText('#anSituacao'));
+  await p.evaluate(async () => { (await import('/js/state.js')).state.agDuracaoEscolhida = 40; });
+  await formulario.definirQuando(p, amanha, '09:20');
   await formulario.agendar(p); await p.waitForTimeout(1500);
   const novo = (await db('agendamentos')).find(a => a.profissional_id === ana.id && a.data === amanha && String(a.horario).startsWith('09:20') && a.status === 'agendado');
   confere('gravado 09:20 com 40 min', Boolean(novo && novo.duracao_min === 40), JSON.stringify(novo && [novo.horario, novo.duracao_min]));

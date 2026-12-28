@@ -3,7 +3,7 @@
 // quem decide disponibilidade é sempre o servidor.
 import { api } from '../api.js';
 import { state, stateBus, sessionPode, findProfissionalNome, findClienteNome, findServicoNome } from '../state.js';
-import { addDays, centsToBRL, escapeHtml, formatDDMM, showBanner, todayStr } from '../utils.js';
+import { addDays, agoraNoSalao, centsToBRL, escapeHtml, formatDDMM, showBanner, todayStr } from '../utils.js';
 import { FuzzyField } from '../components/fuzzy-field.js';
 import { quemFaz, rotuloDePreco } from './checkout.js';
 import { abrirOpcoes, adicionarExtra, consultarCombinacoes, extrasEscolhidos, gravarCombinacao, mudarExtra, promoverExtra, tirarExtra } from './atendimento.js';
@@ -23,7 +23,8 @@ const FREQ = { semanal: 'Toda semana', quinzenal: 'A cada 15 dias', mensal: 'Tod
 let semCliente = false;
 let ficha = null; // { clienteId, dados }
 let livres = null; // { chave, opcoes }: primeiros horários, quando ainda não há hora
-let combo = null; // { chave, opcao, motivo, outras }: serviços em sequência, ou um serviço sem pessoa escolhida
+let combo = null; // { chave, opcao, motivo, outras }: o que o servidor respondeu sobre o horário escolhido
+let busca = {}; // busca aberta: { antes } volta ao campo se ela fechar sem escolha
 let escolhida = null; // combinação escolhida em "Ver outras combinações"
 let item = 0; // serviço aberto na janela: 0 é o primeiro, 1 em diante são os extras
 let gravando = false;
@@ -47,11 +48,11 @@ function abrir(id) { fechar(); if (!el(id).open) el(id).showModal(); }
 
 // Abre a busca vazia. Fechar sem escolher devolve o que estava escolhido.
 function abrirBusca(id, campo) {
-  const antes = campo.getValue();
+  const esta = busca = { antes: campo.getValue() };
   campo.selectedValue = null;
   campo.input.value = '';
   abrir(id);
-  el(id).addEventListener('close', () => { if (!campo.getValue()) campo.setValue(antes); desenhar(); }, { once: true });
+  el(id).addEventListener('close', () => { if (!campo.getValue() && esta.antes) campo.setValue(esta.antes); desenhar(); }, { once: true });
   campo.input.focus();
   campo.onInput({ target: campo.input });
 }
@@ -180,16 +181,19 @@ function costumeDoCliente() {
 function dadoDoCliente() {
   const d = ficha && ficha.dados;
   if (state.agListaEspera) {
-    const esperado = state.agListaEspera.servicoId;
-    return !servico() || usados().includes(esperado) ? 'Sai da lista de espera ao agendar.' : `Esperava ${findServicoNome(esperado)}. Ao agendar, a tela pergunta se sai da espera.`;
+    const { clienteId, servicoId: esperado } = state.agListaEspera;
+    if (cliente() !== clienteId) return 'O pedido da lista de espera é de outro cliente e continua lá.';
+    // Só o agendamento de um serviço, sem repetir, dá baixa na espera.
+    if (itens().length > 1 || repeticaoEscolhida()) return `Continua na lista de espera: ${itens().length > 1 ? 'com vários serviços' : 'na repetição'}, tire o pedido de lá depois de agendar.`;
+    return !servico() || usados().includes(esperado) ? 'Sai da lista de espera ao agendar.' : 'Esperava ' + findServicoNome(esperado) + '. Ao agendar, a tela pergunta se sai da espera.';
   }
   if (!d) return '';
   for (const a of d.assinaturas || []) {
     const uso = a.podeUsar && (a.usosDoCiclo || []).find(u => !servico() || u.servicoId === servico());
-    if (uso) return `Plano ${a.planoNome}: ${uso.usados}${uso.limite ? ' de ' + uso.limite : ''} ${uso.usados === 1 && !uso.limite ? 'uso' : 'usos'} de ${uso.servicoNome} neste ciclo.`;
+    if (uso) return 'Plano ' + a.planoNome + ': ' + uso.usados + (uso.limite ? ' de ' + uso.limite : '') + (uso.usados === 1 && !uso.limite ? ' uso de ' : ' usos de ') + uso.servicoNome + ' neste ciclo.';
   }
   const p = d.proximoAgendamento;
-  return p ? `Já tem horário: ${nomeDoDia(p.data)}, às ${p.horario}, ${p.servicoNome}.` : '';
+  return p ? 'Já tem horário: ' + nomeDoDia(p.data) + ', às ' + p.horario + ', ' + p.servicoNome + '.' : '';
 }
 // Os mais marcados da semana, sem repetir o que já está no agendamento.
 function sugestoes() {
@@ -203,21 +207,33 @@ function sugestoes() {
 }
 
 // ---------- Horário: serve ou não serve, e o que está livre ----------
-const chaveCombo = () => JSON.stringify([data(), hora(), itens()]);
+// "Livre" só sai da resposta do servidor: a semana na tela não tem os outros dias, nem os bloqueios.
+const chaveCombo = () => JSON.stringify([data(), hora(), itens(), state.agDuracaoEscolhida]);
+const duracaoDoServico = id => (state.agSlotsInfo && state.agSlotsInfo.duracaoMin) || (ativos().find(s => s.id === id) || {}).duracao_min || 30;
 async function lerCombinacao() {
-  if (!porCombinacao() || !hora() || !data()) { combo = null; return; }
+  if (!servico() || !hora() || !data()) { combo = null; return; }
   const chave = chaveCombo();
   if (combo && combo.chave === chave) return;
   combo = { chave };
   const corpo = { data: data(), itens: itens() };
+  const [comPessoa, inicio, escolhidos] = [!porCombinacao(), min(hora()), itens().length === 1 ? state.agDuracaoEscolhida : null];
+  const cabe = async (horario, quais = corpo.itens) => {
+    const r = await consultarCombinacoes({ ...corpo, itens: quais, horario });
+    return { opcao: (!r.semOpcaoComEscolhido && r.opcoes[0]) || null, motivo: r.motivo || '' };
+  };
   try {
-    const r = await consultarCombinacoes({ ...corpo, horario: hora() });
-    const certas = r.semOpcaoComEscolhido ? [] : r.opcoes;
-    const outras = certas.length ? [] : (await consultarCombinacoes(corpo)).opcoes;
-    if (combo.chave !== chave) return;
-    combo = { chave, opcao: certas[0] || null, motivo: r.motivo || '', outras };
+    const r = await cabe(hora());
+    // Trecho escolhido na agenda, maior que o serviço: confere em passos do serviço até o fim dele.
+    if (r.opcao && escolhidos > r.opcao.duracaoMin) {
+      const [passo, fim] = [r.opcao.duracaoMin, inicio + escolhidos];
+      const mesmo = [{ servicoId: corpo.itens[0].servicoId, profissionalId: r.opcao.etapas[0].profissionalId }];
+      for (let m = inicio + passo; r.opcao && m < fim; m += passo) if (!(await cabe(hhmm(Math.min(m, fim - passo)), mesmo)).opcao) r.opcao = null;
+    } else if (!r.opcao && escolhidos && escolhidos < duracaoDoServico(corpo.itens[0].servicoId)) r.menor = true; // o serviço inteiro não cabe; o trecho menor, não dá para afirmar
+    const outras = r.opcao || comPessoa ? [] : (await consultarCombinacoes(corpo)).opcoes;
+    if (!combo || combo.chave !== chave) return;
+    combo = { chave, ...r, outras };
   } catch (err) {
-    if (combo.chave !== chave) return;
+    if (!combo || combo.chave !== chave) return;
     combo = { chave, erro: err.message };
   }
   desenhar();
@@ -226,13 +242,18 @@ const pertoDe = (lista, h) => [...lista].sort((a, b) => Math.abs(min(a) - min(h)
 
 function situacao() {
   if (!servico() || !hora() || !data()) return null;
+  const c = escolhida && escolhida.chave === chaveCombo() ? escolhida : combo;
+  if (!c || c.chave !== chaveCombo() || (!c.opcao && !c.outras && !c.erro)) return { tipo: 'lendo' };
+  if (c.opcao) return { tipo: 'livre', opcao: c.opcao };
+  const agora = agoraNoSalao();
+  if (data() + hora() <= agora.dia + hhmm(Math.floor(agora.segundos / 60))) return { tipo: 'passado' };
   if (porCombinacao()) {
-    const c = escolhida && escolhida.chave === chaveCombo() ? escolhida : combo;
-    if (!c || c.chave !== chaveCombo() || (!c.opcao && !c.outras && !c.erro)) return { tipo: 'lendo' };
     if (c.erro) return { tipo: 'erro', texto: c.erro };
-    if (c.opcao) return { tipo: 'livre', opcao: c.opcao };
     return { tipo: 'ocupado', texto: c.motivo || `Não cabe às ${hora()}.`, perto: pertoDe([...new Set(c.outras.map(o => o.inicio))], hora()) };
   }
+  // Texto montado sem interpolar nome (RT-13); quem põe na tela passa por escapeHtml ou textContent.
+  const pessoa = findProfissionalNome(quem());
+  // Não coube: a semana na tela e o expediente servem só para explicar o porquê.
   const dur = duracaoNovoAgendamento(servico(), quem());
   const [h, m] = hora().split(':').map(Number);
   const info = state.agSlotsInfo && state.agSlotsInfo.result;
@@ -242,13 +263,14 @@ function situacao() {
     const b = batem[0];
     const de = String(b.horario).slice(0, 5);
     const nome = b.cliente_id ? findClienteNome(b.cliente_id) : 'outro atendimento';
-    return { tipo: 'ocupado', perto, texto: min(de) > min(hora()) ? `Iria até ${hhmm(min(hora()) + dur)}, e ${findProfissionalNome(quem())} já tem ${nome} às ${de}.` : `${findProfissionalNome(quem())} já atende ${nome} das ${de} às ${hhmm(min(de) + (b.duracao_min || 30))}.` };
+    return { tipo: 'ocupado', perto, texto: min(de) > min(hora()) ? 'Iria até ' + hhmm(min(hora()) + dur) + ', e ' + pessoa + ' já tem ' + nome + ' às ' + de + '.' : pessoa + ' já atende ' + nome + ' das ' + de + ' às ' + hhmm(min(de) + (b.duracao_min || 30)) + '.' };
   }
   if (info && !info.janela) return { tipo: 'fora', perto, texto: (info.disponibilidade && info.disponibilidade.origem) || 'Sem expediente nesse dia.' };
   if (info && (min(hora()) < min(info.janela.inicio) || min(hora()) + dur > min(info.janela.fim))) {
-    return { tipo: 'fora', perto, texto: `${findProfissionalNome(quem())} atende das ${info.janela.inicio} às ${info.janela.fim}, e este iria até ${hhmm(min(hora()) + dur)}.` };
+    return { tipo: 'fora', perto, texto: pessoa + ' atende das ' + info.janela.inicio + ' às ' + info.janela.fim + ', e este iria até ' + hhmm(min(hora()) + dur) + '.' };
   }
-  return { tipo: info ? 'livre' : state.agSlotsFalhou ? 'sem-conferir' : 'lendo' };
+  if (c.erro || c.menor) return { tipo: 'sem-conferir' };
+  return { tipo: 'ocupado', perto, texto: pessoa + ' não está livre das ' + hora() + ' às ' + hhmm(min(hora()) + dur) + '.' };
 }
 
 // Sem hora escolhida: os primeiros livres a partir do dia, no máximo dois por dia e afastados.
@@ -309,7 +331,7 @@ function desenhar() {
     // A ordem das etapas pode mudar: a etapa é achada pelo serviço, que não se repete.
     const e = etapas.find(x => x.servicoId === i.servicoId);
     const nota = lista.length > 1
-      ? (e ? `${e.inicio} às ${e.fim} · ${e.profissionalNome}` : i.profissionalId ? findProfissionalNome(i.profissionalId) : 'Quem estiver livre')
+      ? (e ? e.inicio + ' às ' + e.fim + ' · ' + e.profissionalNome : i.profissionalId ? findProfissionalNome(i.profissionalId) : 'Quem estiver livre')
       : duracaoNovoAgendamento(i.servicoId, quem()) + ' min' + (state.agDuracaoEscolhida ? ', escolhidos na agenda' : '');
     return `<button type="button" class="co-item" data-item="${n}"><span class="co-item-desc"><b>${escapeHtml(findServicoNome(i.servicoId))}</b><small>${escapeHtml(nota)}</small></span><strong class="co-item-valor">${escapeHtml(e ? centsToBRL(e.precoCentavos) : rotuloDePreco(i.servicoId, i.profissionalId))}</strong>${LAPIS}</button>`;
   }).join('');
@@ -325,10 +347,10 @@ function desenhar() {
   const ruim = s && ['ocupado', 'fora', 'erro'].includes(s.tipo);
   const p = el('anSituacao');
   p.classList.toggle('an-aviso', Boolean(ruim));
-  const fim = s && !ruim ? (s.opcao ? s.opcao.fim : hhmm(min(hora()) + duracaoNovoAgendamento(servico(), quem()))) : '';
+  const fim = s && !ruim ? (s.opcao && !(lista.length === 1 && state.agDuracaoEscolhida) ? s.opcao.fim : hhmm(min(hora()) + duracaoNovoAgendamento(servico(), quem()))) : '';
   const total = s && s.opcao ? centsToBRL(s.opcao.precoCentavos) : lista.length === 1 ? rotuloDePreco(servico(), quem()) : '';
   const html = ruim ? `<strong>${s.tipo === 'ocupado' ? 'Não cabe nesse horário' : s.tipo === 'fora' ? 'Fora do horário' : 'Não consegui conferir'}</strong>${escapeHtml(s.texto)}`
-    : s ? `<strong>${s.tipo === 'livre' ? 'Livre' : s.tipo === 'lendo' ? 'Conferindo…' : 'Sem conferir'}</strong><span>${escapeHtml(hora())} às ${escapeHtml(fim)}</span><b>${escapeHtml(total)}</b>`
+    : s ? `<strong>${s.tipo === 'livre' ? (rep ? '1ª data livre' : 'Livre') : s.tipo === 'passado' ? 'Já passou' : s.tipo === 'lendo' ? 'Conferindo…' : 'Sem conferir'}</strong><span>${escapeHtml(hora())} às ${escapeHtml(fim)}</span><b>${escapeHtml(total)}</b>`
       : livres && livres.opcoes && livres.opcoes.length ? `Primeiros livres${quem() ? ' de ' + escapeHtml(findProfissionalNome(quem())) : ''}` : '';
   if (p.innerHTML !== html) p.innerHTML = html;
 
@@ -407,6 +429,7 @@ export function initAgendaNovo() {
   el('agRepetirBox').addEventListener('click', () => { mostrarPreviaDaSerie(); abrir('dlgAgRepetir'); });
   for (const id of ['agRepetir', 'agOcorrencias']) el(id).addEventListener('change', mostrarPreviaDaSerie);
   el('btnAnSemCliente').addEventListener('click', () => {
+    busca.antes = null; // tirar o cliente é escolha: ele não volta ao fechar
     fechar();
     state.fuzzyAgCliente.clear();
     semCliente = true; ficha = null;
@@ -414,6 +437,7 @@ export function initAgendaNovo() {
     desenhar();
   });
   el('btnAnQualquer').addEventListener('click', () => {
+    busca.antes = null;
     fechar();
     state.fuzzyAgProfissional.clear();
     state.fuzzyAgServico.setItems(ativos());

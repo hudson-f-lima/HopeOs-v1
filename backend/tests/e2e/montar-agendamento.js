@@ -9,13 +9,17 @@ async function abrirPeloMais(p) {
   await p.click('#fab');
   await p.waitForSelector('#dlgAgCliente[open]');
 }
+// A janela abre sozinha logo depois do formulário: espera por ela antes de tocar no cartão.
+async function abrirJanelaDoCliente(p) {
+  await p.waitForSelector('#dlgAgCliente[open]', { timeout: 1500 }).catch(() => p.click('#anCliente'));
+}
 async function escolherCliente(p, nome) {
-  if (!await p.isVisible('#dlgAgCliente')) await p.click('#anCliente');
+  await abrirJanelaDoCliente(p);
   await buscarEm(p, '#agCliente', nome);
   await p.waitForSelector('#dlgAgCliente', { state: 'hidden' });
 }
 async function semCliente(p) {
-  if (!await p.isVisible('#dlgAgCliente')) await p.click('#anCliente');
+  await abrirJanelaDoCliente(p);
   await p.click('#btnAnSemCliente');
   await p.waitForSelector('#dlgAgCliente', { state: 'hidden' });
 }

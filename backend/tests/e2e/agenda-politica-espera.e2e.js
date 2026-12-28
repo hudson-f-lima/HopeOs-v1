@@ -100,6 +100,15 @@ async function irPara(p, dia) {
     confere('agendar já vem com data e hora da vaga', await r.inputValue('#agData') === amanha && await r.inputValue('#agHorario') === hora);
     await r.waitForSelector('#agSlots .ag-slots-politica', { timeout: 8000 }).catch(() => {});
     confere('sugestões dizem a política (Compacta)', /Compacta/.test(await r.textContent('#agSlots')), limpo(await r.textContent('#agSlots')).slice(0, 160));
+    // Com vários serviços ou repetição o servidor não dá baixa na espera: a tela não promete.
+    const dizer = re => r.waitForFunction(x => new RegExp(x).test(document.getElementById('anClienteDado').textContent), re.source, { timeout: 8000 }).then(() => true, () => false);
+    confere('um serviço: diz que sai da espera', await dizer(/Sai da lista de espera ao agendar/));
+    await novo.escolherServico(r, 'Barba');
+    confere('dois serviços: diz que continua na espera', await dizer(/Continua na lista de espera/));
+    await r.click('[data-item="1"]'); await r.click('#btnAnTirar');
+    await novo.repetir(r, 'semanal', 2);
+    confere('repetição: diz que continua na espera', await dizer(/Continua na lista de espera/));
+    await novo.repetir(r, '');
     await novo.agendar(r);
     await r.waitForSelector('#modalNovoAgendamento', { state: 'hidden', timeout: 8000 }).catch(() => {});
     if (await r.isVisible('#conflict-dialog[open]')) await r.click('#confirm-action-ok');

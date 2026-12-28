@@ -4,7 +4,8 @@
 //   3) o botão + não sugere hora que passou: oferece os primeiros livres, que vêm do servidor;
 //   4) o conflito aparece antes de gravar, com saídas, e o encaixe só para quem tem a permissão;
 //   5) serviço e pessoa de costume, próximo horário do cliente; vários serviços sem confirmação do navegador;
-//   6) sem rolagem lateral e com alvos de 44 px em 360 e 320 px.
+//   6) "Livre" só depois de o servidor conferir aquele dia, aquela hora e a duração inteira;
+//   7) sem rolagem lateral e com alvos de 44 px em 360 e 320 px.
 const { chromium } = require('playwright');
 const { randomUUID } = require('crypto');
 const novo = require('./montar-agendamento');
@@ -23,7 +24,11 @@ const confere = (rotulo, ok, detalhe = '') => { console.log(`${ok ? 'OK ' : 'FAL
   const [fiel, ocupa] = ['Fiel da Barba', 'Quem Ocupa'].map(nome => ({ id: randomUUID(), empresa_id: empresa.id, nome, ativo: true }));
   await plantar('clientes', [fiel, ocupa]);
   const ag = (c, d, h, status) => ({ id: randomUUID(), empresa_id: empresa.id, profissional_id: ana.id, servico_id: barba.id, cliente_id: c.id, data: d, horario: h + ':00', duracao_min: 30, status, valor_centavos: 4000 });
-  await plantar('agendamentos', [ag(fiel, dia(-40), '10:00', 'concluido'), ag(fiel, dia(-20), '10:00', 'concluido'), ag(fiel, dia(9), '10:00', 'agendado'), ag(ocupa, dia(1), '10:00', 'agendado')]);
+  await plantar('agendamentos', [ag(fiel, dia(-40), '10:00', 'concluido'), ag(fiel, dia(-20), '10:00', 'concluido'), ag(fiel, dia(9), '10:00', 'agendado'), ag(ocupa, dia(1), '10:00', 'agendado'), ag(ocupa, dia(8), '10:00', 'agendado')]);
+  // Fora da semana carregada: um horário ocupado e um bloqueio no meio do expediente.
+  const s = await (await fetch(`${API}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: 'admin@dev.local', password: 'dev12345' }) })).json();
+  const bloqueio = await fetch(`${API}/api/disponibilidade/excecoes`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${s.data.access_token || s.data.session.access_token}` }, body: JSON.stringify({ profissionalId: ana.id, tipo: 'bloqueio', dataInicio: dia(8), dataFim: dia(8), periodos: [{ inicio: '11:00', fim: '11:30' }], motivo: 'teste' }) });
+  if (!bloqueio.ok) throw new Error('não criou o bloqueio: ' + bloqueio.status);
 
   const b = await chromium.launch();
   const erros = [];
@@ -46,6 +51,7 @@ const confere = (rotulo, ok, detalhe = '') => { console.log(`${ok ? 'OK ' : 'FAL
   const gravados = async h => (await db('agendamentos')).filter(a => a.data === dia(1) && String(a.horario).startsWith(h) && a.status === 'agendado');
   const ver = (p, s) => p.locator(s).innerText();
   const situacao = (p, re) => p.waitForFunction(r => new RegExp(r).test(document.getElementById('anSituacao').innerText), re.source, { timeout: 8000 }).then(() => true, () => false);
+  const mostra = (p, s, re) => p.waitForFunction(([s, r]) => new RegExp(r).test(document.querySelector(s).innerText), [s, re.source], { timeout: 8000 }).then(() => true, () => false);
   const medir = async (p, onde) => {
     const r = await p.evaluate(() => {
       const janela = document.querySelector('dialog[open]') || document.querySelector('.an-box');
@@ -61,22 +67,22 @@ const confere = (rotulo, ok, detalhe = '') => { console.log(`${ok ? 'OK ' : 'FAL
   await novo.abrirPeloMais(p);
   await medir(p, 'janela do cliente');
   await p.fill('#agCliente', 'Fiel da');
-  confere('o nome digitado aparece no botão de cadastrar', /Cadastrar “Fiel da”/.test(await ver(p, '#btnAgNovoCliente')));
+  confere('o nome digitado aparece no botão de cadastrar', await mostra(p, '#btnAgNovoCliente', /Cadastrar “Fiel da”/));
   await novo.fechar(p, '#dlgAgCliente');
-  confere('nome digitado sem escolher: continua pedindo o cliente', /Escolha o cliente/.test(await ver(p, '#btnAnFalta')) && !(await p.isVisible('#btnConfirmarNovoAgendamento')));
+  confere('nome digitado sem escolher: continua pedindo o cliente', await mostra(p, '#btnAnFalta', /Escolha o cliente/) && !(await p.isVisible('#btnConfirmarNovoAgendamento')));
   await p.click('#anCliente'); await p.click('#btnAgNovoCliente'); await p.fill('#agNovoClienteNome', 'Pessoa Nova'); await novo.fechar(p, '#dlgAgCliente');
-  confere('cliente novo não salvo: continua pedindo o cliente', /Escolha o cliente/.test(await ver(p, '#btnAnFalta')));
+  confere('cliente novo não salvo: continua pedindo o cliente', await mostra(p, '#btnAnFalta', /Escolha o cliente/));
   await p.click('#anCliente');
   confere('a janela do cliente reabre limpa', !(await p.isVisible('#agNovoCliente')) && await p.inputValue('#agCliente') === '');
 
   // 5) Costume e próximo horário; 3) primeiros livres.
   await novo.escolherCliente(p, 'Fiel da Barba');
   await p.waitForSelector('#anSugestoes .an-costume');
-  confere('serviço de costume em primeiro', /Barba/.test(await ver(p, '#anSugestoes .co-opcao >> nth=0')) && /De costume/.test(await ver(p, '#anSugestoes .co-opcao >> nth=0')));
-  confere('mostra o próximo horário do cliente', /Já tem horário/.test(await ver(p, '#anClienteDado')));
+  confere('serviço de costume em primeiro', await mostra(p, '#anSugestoes .co-opcao', /Barba/) && await mostra(p, '#anSugestoes .co-opcao', /De costume/));
+  confere('mostra o próximo horário do cliente', await mostra(p, '#anClienteDado', /Já tem horário/));
   confere('o botão + abre sem hora', await p.inputValue('#agHorario') === '');
   await p.click('#anSugestoes .an-costume');
-  confere('o costume traz a pessoa', /Ana/.test(await ver(p, '#anQuem')));
+  confere('o costume traz a pessoa', await mostra(p, '#anQuem', /Ana/));
   await p.waitForSelector('#anLivres [data-hora]');
   const livre = await p.locator('#anLivres [data-hora]').evaluateAll(l => l.map(x => ({ dia: x.dataset.dia, hora: x.dataset.hora })));
   confere('oferece de 1 a 3 primeiros livres, nenhum ocupado', livre.length >= 1 && livre.length <= 3 && !livre.some(x => x.dia === dia(1) && x.hora === '10:00'), JSON.stringify(livre));
@@ -103,17 +109,39 @@ const confere = (rotulo, ok, detalhe = '') => { console.log(`${ok ? 'OK ' : 'FAL
   await novo.abrirPeloMais(p); await novo.semCliente(p); await novo.escolherServico(p, 'Barba'); await novo.escolherProfissional(p, 'Ana'); await novo.definirQuando(p, dia(1), '14:00');
   confere('fora do expediente: avisa antes', await situacao(p, /Fora do horário/));
   await novo.definirQuando(p, dia(1), '12:30'); await situacao(p, /^Livre/);
-  confere('sem cliente fica à vista', /Sem cliente/.test(await ver(p, '#anCliente')));
+  confere('sem cliente fica à vista', await mostra(p, '#anCliente', /Sem cliente/));
   await novo.agendar(p); await p.waitForSelector('#modalNovoAgendamento', { state: 'hidden' });
   confere('sem cliente, por escolha, grava sem cliente', (await gravados('12:30')).some(a => !a.cliente_id));
+
+  // 6) "Livre" só com a resposta do servidor. 3b) Desfazer cliente e pessoa já escolhidos.
+  await novo.abrirPeloMais(p); await novo.escolherCliente(p, 'Cliente Teste'); await novo.escolherServico(p, 'Barba'); await novo.escolherProfissional(p, 'Ana');
+  const nuncaLivre = async (rotulo, h) => {
+    await p.evaluate(() => { window.__livre = false; new MutationObserver(() => { if (/^Livre/.test(document.getElementById('anSituacao').innerText)) window.__livre = true; }).observe(document.getElementById('anSituacao'), { childList: true, subtree: true, characterData: true }); });
+    await novo.definirQuando(p, dia(8), h);
+    const avisou = await situacao(p, /Não cabe/);
+    confere(rotulo, avisou && !(await p.evaluate(() => window.__livre)), await ver(p, '#anSituacao'));
+  };
+  await nuncaLivre('ocupado em outra semana: nunca aparece "Livre"', '10:00');
+  await nuncaLivre('bloqueio em outra semana: nunca aparece "Livre"', '11:00');
+  await novo.definirQuando(p, dia(8), '12:00');
+  confere('livre de verdade em outra semana: diz "Livre"', await situacao(p, /^Livre/));
+  await p.route('**/api/agenda/combinacoes', r => r.abort());
+  await novo.definirQuando(p, dia(8), '12:10');
+  confere('sem resposta do servidor: "Sem conferir"', await situacao(p, /^Sem conferir/), await ver(p, '#anSituacao'));
+  await p.unroute('**/api/agenda/combinacoes');
+  await p.click('#anQuem'); await p.click('#btnAnQualquer'); await p.waitForTimeout(300);
+  confere('"Quem estiver livre" tira a pessoa escolhida', await p.evaluate(() => !document.getElementById('agProfissional').value) && await p.evaluate(async () => (await import('/js/state.js')).state.fuzzyAgProfissional.getValue()) === null);
+  await novo.semCliente(p); await p.waitForTimeout(300);
+  confere('"Agendar sem cliente" tira o cliente escolhido', await mostra(p, '#anCliente', /Sem cliente/), await ver(p, '#anCliente'));
+  await novo.sair(p);
 
   // 5b) Vários serviços, uma pessoa por serviço, tirar um.
   await novo.abrirPeloMais(p); await novo.escolherCliente(p, 'Cliente Teste'); await novo.escolherServico(p, 'Corte'); await novo.escolherServico(p, 'Barba');
   confere('com dois serviços, não oferece repetir', !(await p.isVisible('#agRepetirBox')));
   await p.click('[data-item="0"]'); await medir(p, 'janela do serviço'); await p.click('#btnAnTirar');
-  confere('tirar o primeiro deixa o segundo', await p.locator('#anItens [data-item]').count() === 1 && /Barba/.test(await ver(p, '#anItens')));
+  confere('tirar o primeiro deixa o segundo', await p.locator('#anItens [data-item]').count() === 1 && await mostra(p, '#anItens', /Barba/));
   await novo.repetir(p, 'semanal', 3);
-  confere('repetição resumida no cartão', /Toda semana, 3 vezes/.test(await ver(p, '#agRepetirBox')));
+  confere('repetição resumida no cartão', await mostra(p, '#agRepetirBox', /Toda semana, 3 vezes/));
 
   // 2) Nada sobra do formulário fechado.
   await novo.escolherServico(p, 'Corte'); await novo.sair(p);
@@ -126,13 +154,13 @@ const confere = (rotulo, ok, detalhe = '') => { console.log(`${ok ? 'OK ' : 'FAL
   await p.waitForSelector('#modalSlot:not(.hidden), #modalNovoAgendamento:not(.hidden)');
   if (await p.isVisible('#btnSlotAgendar')) await p.click('#btnSlotAgendar');
   await p.waitForSelector('#dlgAgCliente[open]');
-  confere('vaga da agenda abre limpa, com hora e pessoa tocadas', JSON.stringify(await sobra()) === limpo && await p.inputValue('#agHorario') === '12:00' && /Ana/.test(await ver(p, '#anQuem')));
+  confere('vaga da agenda abre limpa, com hora e pessoa tocadas', JSON.stringify(await sobra()) === limpo && await p.inputValue('#agHorario') === '12:00' && await mostra(p, '#anQuem', /Ana/));
   await novo.fechar(p, '#dlgAgCliente'); await p.click('#anQuando'); await medir(p, 'janela Quando'); await novo.fechar(p, '#dlgAgQuando'); await novo.sair(p);
 
   // 4c) Profissional: só a própria agenda, sem repetir.
   const pp = await entrar('profissional@dev.local', 320);
   await novo.abrirPeloMais(pp); await novo.semCliente(pp);
-  confere('profissional: a pessoa é ela mesma e não troca', await pp.locator('#anQuem').isDisabled() && /Sua agenda/.test(await ver(pp, '#anQuem')));
+  confere('profissional: a pessoa é ela mesma e não troca', await pp.locator('#anQuem').isDisabled() && await mostra(pp, '#anQuem', /Sua agenda/));
   await novo.escolherServico(pp, 'Corte');
   confere('profissional: sem repetir', !(await pp.isVisible('#agRepetirBox')));
   await medir(pp, 'profissional em 320 px');
