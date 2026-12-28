@@ -1,5 +1,5 @@
 import { showToast } from './toast.js';
-import { resetClienteRapido, initClienteRapido } from './clienteRapido.js';
+import { resetClienteRapido, initClienteRapido, clientePendente } from './clienteRapido.js';
 import { initAgendaMes, desenharFiltro, recarregarMesSeAberto, profsNaGrade, atualizarPaineis } from './agendaMes.js';
 import { htmlCampos, htmlCliente, initCardAgendamento, resetarEditor, confirmarRegras, textoCancelamento, atrasoMin, usaChegada } from './agendaCard.js';
 import { bloqueiosDoDia, htmlBloqueios, abrirHorarioLivre, abrirBloqueio, initAgendaBloqueio, htmlFora, foraDaEscala, carregarGradeDia, gradeDoDia, motivoIncerto } from './agendaBloqueio.js';
@@ -550,7 +550,7 @@ export function computeDefaultHorario(dateStr) {
   let h = d.getHours();
   let m = d.getMinutes() < 30 ? 30 : 0;
   if (m === 0) h += 1;
-  if (h > 22) { h = 9; }
+  if (h > 22) return ''; // o dia acabou: quem agenda escolhe, em vez de receber uma hora que já passou
   return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
 }
 
@@ -585,13 +585,16 @@ export function updateNovoAgendamentoPreview() {
   }
 }
 
-function openNovoAgendamentoModal(dateStr, horario, profissionalId, faixa = null) {
+// Única porta do formulário (vaga, botão +, lista de espera, Comandas): sempre abre limpo.
+export function openNovoAgendamentoModal(dateStr, horario, profissionalId, faixa = null) {
   const date = dateStr || state.selectedDay || todayStr();
   state.agListaEspera = null;
   state.agDuracaoEscolhida = faixa && Number.isInteger(faixa.duracaoMin) ? faixa.duracaoMin : null;
 
   state.fuzzyAgCliente.clear();
   resetClienteRapido();
+  resetExtras();
+  resetRepeticao();
   avisarReguaCliente(null);
   state.fuzzyAgServico.setItems(state.catalog.servicos.filter(s => s.ativo !== false));
   state.fuzzyAgServico.clear();
@@ -1797,6 +1800,9 @@ export function initAgenda() {
       showBanner('Preencha serviço, profissional, data e horário.', 'error');
       return;
     }
+    // Agendar sem cliente é permitido, mas só com o campo vazio: nome digitado e não escolhido não some em silêncio.
+    const pendente = clientePendente(clienteId);
+    if (pendente) { showBanner(pendente, 'error'); return; }
     clearBanner();
 
     // Vários serviços (D-040): o servidor devolve as combinações e quem agenda escolhe uma.
