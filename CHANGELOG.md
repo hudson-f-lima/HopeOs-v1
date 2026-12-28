@@ -8,7 +8,7 @@
 - Uma busca só acha serviço e produto. Quem fez aparece só entre quem faz o serviço: até 6 pessoas em botões, acima disso por busca. Sem ninguém na comanda, a tela pergunta.
 - Trocar o cliente mantém os itens. Se havia horário da agenda, a tela pergunta, a comanda segue sem ele e o horário continua aberto. Saldo usado e valor recebido não passam para o outro cliente.
 - Se o total muda depois de informado o valor recebido, a tela pede o valor de novo, para não criar fiado ou crédito por engano.
-- O valor recebido vale só para o total em que foi informado, também depois de recarregar. Se a comanda muda, a tela pede a confirmação.
+- O valor recebido vale só para o total em que foi informado, também depois de recarregar. Se a comanda muda, a tela pede a confirmação, mesmo quando o plano ou o crédito zera a conta: a pessoa diz se não entrou nada ou se o dinheiro vira crédito do cliente. Quem nunca informou valor não vê pergunta.
 - Comanda guardada com "trocar ou somar" em aberto volta com a pergunta. Trocar o cliente refaz os horários do dia e a cobertura do plano.
 - O preço mostrado é o de quem fez; quando depende da pessoa e ela falta, aparece "A confirmar".
 - Só tela. As contas, o pedido enviado e o servidor não mudam. Sem migration. Preço combinado, cortesia e gorjeta em percentual ficam para depois.

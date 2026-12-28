@@ -23,6 +23,7 @@ let resgateCents = 0;
 let recebidoBase = null; // total para o qual o valor recebido foi informado
 let recebidoConfirmado = null; // com a janela aberta, o que valia antes: digitar não é confirmar
 let recebidoAConfirmar = false; // havia valor recebido e a comanda mudou: ninguém disse ainda quanto entrou
+let recebidoAntes = null; // o valor que estava informado, para a pessoa dizer o que houve com ele
 let carteiraErro = '';
 let lastOrderTotalCents = 0;
 let creditLimitViolation = false;
@@ -239,7 +240,7 @@ function mudouCarteira() {
 // O que está na tela, em centavos (null no recebido = valor exato). Entra na chave do rascunho.
 export function carteiraDigitada() {
   const campo = podeLancarCarteira() ? el('coValorRecebido') : null;
-  return { resgate: podeLancarCarteira() ? resgateCents : 0, recebido: campo ? readCents(campo) : null, aConfirmar: Boolean(campo) && recebidoAConfirmar };
+  return { resgate: podeLancarCarteira() ? resgateCents : 0, recebido: campo ? readCents(campo) : null, aConfirmar: recebidoAConfirmar };
 }
 
 // A conta do cliente em uma linha, para a barra da comanda. null: nada a mostrar ainda.
@@ -273,6 +274,9 @@ export function definirRecebido(centavos) {
 }
 
 export const baseDoRecebido = () => recebidoBase;
+export const valorDeAntes = () => recebidoAntes;
+// O que alguém disse que entrou. Sem a permissão, só o total daquele momento.
+export const valorInformado = () => carteiraDigitada().recebido ?? (podeLancarCarteira() ? null : recebidoBase);
 export const anotarBaseDoRecebido = centavos => { recebidoBase = centavos; };
 
 // Janela aberta: o rascunho guarda o que já estava confirmado até alguém confirmar de novo.
@@ -291,13 +295,16 @@ export function desistirDoRecebido() {
 // Alguém disse quanto entrou para este total. null: entrou o total.
 export function confirmarRecebido(centavos, base) {
   recebidoAConfirmar = false;
+  recebidoAntes = null;
   recebidoConfirmado = null;
-  recebidoBase = centavos === null ? null : base;
+  // Sem a permissão não há diferença a lançar, mas o total que entrou também vale só para este total.
+  recebidoBase = centavos === null && podeLancarCarteira() ? null : base;
   definirRecebido(centavos);
 }
 
 // O valor era para outro total: sai, e a comanda não fecha até alguém informar de novo.
 export function perguntarRecebido() {
+  recebidoAntes = valorInformado() ?? recebidoAntes;
   recebidoAConfirmar = true;
   recebidoBase = null;
   definirRecebido(null);
@@ -568,9 +575,10 @@ export function exibirResultadoEcossistema(ecoData, context = {}) {
 }
 
 export function resetarEcossistemaCheckout({ perguntarRecebido: perguntar = false } = {}) {
-  const { recebido, aConfirmar } = carteiraDigitada();
+  const informado = valorInformado();
   recebidoConfirmado = null;
-  recebidoAConfirmar = perguntar && (aConfirmar || recebido !== null);
+  recebidoAConfirmar = perguntar && (recebidoAConfirmar || informado !== null);
+  recebidoAntes = perguntar ? informado ?? recebidoAntes : null;
   recebidoBase = null;
   activeClienteId = null;
   accountSummary = null;
@@ -586,13 +594,18 @@ export function resetarEcossistemaCheckout({ perguntarRecebido: perguntar = fals
 // O que o rascunho guarda deste bloco. O resgate da carteira só é sinalizado: o saldo pode ter mudado.
 export function lerExtrasDoRascunho() {
   const { recebido, base } = recebidoConfirmado || { recebido: el('coValorRecebido') ? readCents(el('coValorRecebido')) : null, base: recebidoBase };
-  return { valorRecebidoCentavos: recebido, tinhaResgate: resgateCents > 0, recebidoBaseCentavos: base, recebidoAConfirmar };
+  return { valorRecebidoCentavos: recebido, tinhaResgate: resgateCents > 0, recebidoBaseCentavos: base, recebidoAConfirmar, recebidoAntesCentavos: recebidoAntes };
 }
 
-export function restaurarExtrasDoRascunho({ valorRecebidoCentavos = null, recebidoBaseCentavos = null, recebidoAConfirmar: aConfirmar = false } = {}) {
+export function restaurarExtrasDoRascunho({ valorRecebidoCentavos = null, recebidoBaseCentavos = null, recebidoAConfirmar: aConfirmar = false, recebidoAntesCentavos = null } = {}) {
   recebidoAConfirmar = aConfirmar;
+  recebidoAntes = recebidoAntesCentavos;
   recebidoBase = recebidoBaseCentavos;
-  if (Number.isFinite(valorRecebidoCentavos)) {
+  if (Number.isFinite(valorRecebidoCentavos) && !podeLancarCarteira()) {
+    // Perdeu a permissão com a comanda em andamento: o valor não vale mais, mas também não vira o total em silêncio.
+    recebidoAConfirmar = true;
+    recebidoAntes = valorRecebidoCentavos;
+  } else if (Number.isFinite(valorRecebidoCentavos)) {
     setMasked(el('coValorRecebido'), valorRecebidoCentavos, 'cents');
   }
 }

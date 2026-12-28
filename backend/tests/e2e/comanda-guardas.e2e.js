@@ -3,7 +3,8 @@
 //   2) comanda guardada com "trocar ou somar" em aberto: a pergunta volta, nada é somado;
 //   3) trocar o cliente refaz os horários do dia;
 //   4) o preço mostrado é o de quem fez; sem saber quem, "A confirmar";
-//   5) dispensar o plano vale para o cliente que dispensou.
+//   5) dispensar o plano vale para o cliente que dispensou;
+//   7) dinheiro informado não some quando o plano ou o crédito zera a conta.
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { chromium } = require('playwright');
@@ -35,14 +36,14 @@ const pedir = async (method, rota, body) => {
   await plantar('profissional_servicos', [[bruno, sobrancelha], [ana, sobrancelha], [ana, luzes]].map(([x, s]) => ({ empresa_id: empresa, profissional_id: x.id, servico_id: s })));
   await pedir('PATCH', `/profissionais/${bruno.id}/servicos/${sobrancelha}/override`, { valorCentavos: 6500 });
   const pessoa = {};
-  for (const nome of ['Recebe Um', 'Recebe Dois', 'Dia Um', 'Dia Dois', 'Dia Nenhum', 'Plano Um', 'Plano Dois', 'Legado Trocar', 'Legado Somar', 'Legado Deixar', 'Legado Remover', 'Legado Ana', 'Agenda Um', 'Volta Um', 'Sem Limite', 'Limite Usado']) pessoa[nome] = randomUUID();
+  for (const nome of ['Recebe Um', 'Recebe Dois', 'Dia Um', 'Dia Dois', 'Dia Nenhum', 'Plano Um', 'Plano Dois', 'Legado Trocar', 'Legado Somar', 'Legado Deixar', 'Legado Remover', 'Legado Ana', 'Agenda Um', 'Volta Um', 'Sem Limite', 'Limite Usado', 'Zera Plano', 'Zera Troca', 'Zera Nunca']) pessoa[nome] = randomUUID();
   await plantar('clientes', Object.entries(pessoa).map(([nome, id]) => ({ id, empresa_id: empresa, nome, ativo: true, credit_limit_cents: nome === 'Sem Limite' ? '0' : '15000', debt_balance_cents: nome === 'Limite Usado' ? '15000' : '0' })));
   const horario = (nome, hora) => ({ id: randomUUID(), empresa_id: empresa, profissional_id: bruno.id, servico_id: corte.id, cliente_id: pessoa[nome], data: HOJE, horario: hora + ':00', duracao_min: 15, status: 'agendado', valor_centavos: 6000 });
   const legados = Object.fromEntries(['Trocar', 'Somar', 'Deixar', 'Remover', 'Ana'].map((x, i) => [x, horario('Legado ' + x, `1${i}:45`)]));
   const daAgenda = horario('Agenda Um', '19:30');
   await plantar('agendamentos', [horario('Dia Um', '20:00'), horario('Dia Um', '20:15'), horario('Dia Dois', '21:00'), horario('Dia Dois', '21:15'), horario('Volta Um', '22:00'), horario('Volta Um', '22:15'), daAgenda, ...Object.values(legados)]);
   const plano = await pedir('POST', '/assinaturas/planos', { nome: 'Clube', precoCentavos: 11500, comissao: { regra: 'rateio', percentual: 50 }, itens: [{ servicoId: corte.id, limitePorCiclo: 4 }] });
-  for (const nome of ['Plano Um', 'Plano Dois']) await pedir('POST', '/assinaturas', { clienteId: pessoa[nome], planoId: plano.id, pagamento: { forma: 'dinheiro' } });
+  for (const nome of ['Plano Um', 'Plano Dois', 'Zera Plano', 'Zera Troca', 'Zera Nunca']) await pedir('POST', '/assinaturas', { clienteId: pessoa[nome], planoId: plano.id, pagamento: { forma: 'dinheiro' } });
 
   const navegador = await chromium.launch();
   const falhas = [];
@@ -394,6 +395,139 @@ const pedir = async (method, rota, body) => {
     await fecharComanda(p);
     const venda = (await db('comandos')).find(c => c.cliente_id === pessoa['Plano Dois']);
     assert.deepEqual((await db('caixa_movimentos')).filter(m => m.comando_id === venda.id), []);
+  });
+
+  // 7) Dinheiro informado e, depois, nada a receber: só fecha quando alguém diz o que houve com ele.
+  const doCliente = async nome => {
+    const venda = (await db('comandos')).find(c => c.cliente_id === pessoa[nome]);
+    return { venda, caixa: (await db('caixa_movimentos')).filter(m => m.comando_id === venda.id), entradas: (await db('caixa_recebimentos_carteira')).filter(m => m.comando_id === venda.id || m.order_id === venda.id || m.cliente_id === pessoa[nome]) };
+  };
+  await caso('7 o plano zera a conta depois do valor informado', async (p, t) => {
+    let semPlano = true; // a consulta do plano falha primeiro e responde depois: a comanda é a mesma
+    await p.route('**/api/assinaturas/cobertura*', r => (semPlano ? r.fulfill({ status: 503, json: { ok: false, error: { message: 'fora' } } }) : r.continue()));
+    await t.abrir();
+    await escolherCliente(p, 'Zera Plano'); await adicionarItem(p, 'Corte', 'Bruno');
+    await informarRecebido(p, 5000);
+    semPlano = false;
+    await p.waitForFunction(() => { const b = document.getElementById('btnSimular'); if (!b.disabled) b.click(); return /coberto/.test(document.getElementById('coItensLista').textContent); });
+    await t.barrada(/Confirme o valor recebido/);
+    await t.recarregar();
+    await t.barrada(/Confirme o valor recebido/);
+    // Abrir e sair, ou um Enter, não responde.
+    await p.click('#btnFalta'); await p.keyboard.press('Enter');
+    assert.equal(await p.locator('#dlgRecebido[open]').count(), 1);
+    assert.match(await t.texto('#btnRecebidoAntes'), /50,00/);
+    await p.keyboard.press('Escape');
+    await t.barrada(/Confirme o valor recebido/);
+    await p.click('#btnFalta'); assert.equal(await t.texto('#btnUsarRecebido'), 'Não entrou nada'); await p.click('#btnUsarRecebido');
+    await esperarConferido(p);
+    assert.match(await t.texto('#btnFechar'), /Fechar pelo plano/);
+    await fecharComanda(p);
+    const { caixa, entradas } = await doCliente('Zera Plano');
+    assert.deepEqual([caixa, entradas], [[], []]);
+  });
+  await caso('7 a troca do serviço zera a conta e o que entrou vira crédito', async (p, t) => {
+    await t.abrir();
+    await escolherCliente(p, 'Zera Troca'); await adicionarItem(p, 'Sobrancelha', 'Bruno');
+    await informarRecebido(p, 5000); await esperarConferido(p);
+    await itemN(p, 0).click(); await p.click('#btnTrocarServico'); await buscarEm(p, '#coBuscaItem', 'Corte');
+    await p.waitForFunction(() => /coberto/.test(document.getElementById('coItensLista').textContent));
+    await t.barrada(/Confirme o valor recebido/);
+    await t.recarregar();
+    await t.barrada(/Confirme o valor recebido/);
+    await p.click('#btnFalta'); await p.click('#btnRecebidoAntes');
+    assert.match(await t.texto('#coDeltaPreview'), /Sobram R\$\s50,00: vira crédito/);
+    assert.match(await t.texto('#btnUsarRecebido'), /Usar R\$\s50,00/); await p.click('#btnUsarRecebido');
+    await esperarConferido(p);
+    assert.deepEqual([t.conferencias.at(-1).payments, t.conferencias.at(-1).carteira.trocoCentavos], [[], 5000]);
+    assert.match(await t.texto('#btnFechar'), /Fechar R\$\s50,00 no crédito/);
+    await fecharComanda(p);
+    const { caixa, entradas } = await doCliente('Zera Troca');
+    assert.deepEqual([caixa.length, entradas.map(m => Number(m.valor_centavos ?? m.amount_cents))], [0, [5000]]);
+  });
+  await caso('7 o crédito do cliente zera a conta depois do valor informado', async (p, t) => {
+    await t.abrir();
+    await escolherCliente(p, 'Cliente Teste'); await adicionarItem(p, 'Pomada');
+    await informarRecebido(p, 4000); await esperarConferido(p);
+    await p.click('#btnLinhaContaUsar');
+    await p.waitForFunction(() => /Crédito usado/.test(document.getElementById('btnLinhaConta').textContent));
+    await t.barrada(/Confirme o valor recebido/);
+    await t.recarregar(); // o uso do crédito não fica guardado
+    await t.barrada(/Confirme o valor recebido/);
+    await p.click('#btnLinhaContaUsar');
+    await t.barrada(/Confirme o valor recebido/);
+    await p.click('#btnFalta'); await p.click('#btnRecebidoAntes'); await p.click('#btnUsarRecebido');
+    await esperarConferido(p);
+    const { resgateCentavos, trocoCentavos } = t.conferencias.at(-1).carteira;
+    assert.deepEqual([resgateCentavos, trocoCentavos], [3000, 4000]);
+  });
+  await caso('7 quem nunca informou valor não vê pergunta', async (p, t) => {
+    await t.abrir();
+    await escolherCliente(p, 'Zera Nunca'); await adicionarItem(p, 'Sobrancelha', 'Bruno'); await esperarConferido(p);
+    await itemN(p, 0).click(); await p.click('#btnTrocarServico'); await buscarEm(p, '#coBuscaItem', 'Corte');
+    await p.waitForFunction(() => /coberto/.test(document.getElementById('coItensLista').textContent));
+    await esperarConferido(p);
+    assert.match(await t.texto('#btnFechar'), /Fechar pelo plano/);
+    await t.recarregar(); await esperarConferido(p);
+    // Com crédito usado, idem; recarregar perde o crédito, e a tela diz isso sem perguntar quanto entrou.
+    await removerItem(p, 0); await adicionarItem(p, 'Pomada');
+    await escolherCliente(p, 'Cliente Teste'); await esperarConferido(p);
+    await p.click('#btnLinhaContaUsar'); await esperarConferido(p);
+    assert.equal(t.conferencias.at(-1).carteira.resgateCentavos, 3000);
+    await t.recarregar(); await esperarConferido(p);
+    assert.equal(t.conferencias.at(-1).carteira ?? null, null);
+    assert.match(await t.texto('#coRascunhoAviso'), /uso da carteira/);
+    assert.doesNotMatch(await t.texto('#coRascunhoAviso'), /valor recebido/);
+  });
+  await caso('7 tirar o único item não apaga o valor informado', async (p, t) => {
+    await t.abrir();
+    await adicionarItem(p, 'Corte', 'Bruno'); await informarRecebido(p, 6000); await esperarConferido(p);
+    await removerItem(p, 0);
+    assert.match(await t.texto('#coTelaAviso'), /60,00/);
+    await t.recarregar();
+    assert.match(await t.texto('#coTelaAviso'), /60,00/);
+    await adicionarItem(p, 'Pomada');
+    await t.barrada(/Confirme o valor recebido/);
+  });
+  await caso('7 pagamento dividido e conta zerada: o crédito entra em uma forma só', async (p, t) => {
+    await t.abrir();
+    await escolherCliente(p, 'Zera Nunca'); await adicionarItem(p, 'Sobrancelha', 'Bruno');
+    await p.click('#coTilePagamento'); await p.click('#splitToggle');
+    await p.selectOption('[data-split-idx="0"].split-row-form', 'credito'); await p.fill('.split-row-input[data-split-idx="0"]', '3000');
+    await p.selectOption('[data-split-idx="1"].split-row-form', 'dinheiro'); await p.click('#splitRowsContainer [data-co-fechar]');
+    await informarRecebido(p, 6500); await esperarConferido(p);
+    await itemN(p, 0).click(); await p.click('#btnTrocarServico'); await buscarEm(p, '#coBuscaItem', 'Corte');
+    await p.waitForFunction(() => /coberto/.test(document.getElementById('coItensLista').textContent));
+    await t.barrada(/Confirme o valor recebido/);
+    await p.click('#btnFalta'); await p.click('#btnRecebidoAntes'); await p.click('#btnUsarRecebido');
+    await t.barrada(/Escolha uma forma só/);
+    assert.notEqual(await t.texto('#coTotalMeta'), 'Coberto pelo plano');
+    await p.click('#btnFalta'); assert.match(await t.texto('#splitDica'), /uma forma só/);
+    await p.click('#splitToggle'); await p.click('#coFormaChips [data-forma-chip="dinheiro"]');
+    await esperarConferido(p);
+    assert.deepEqual([t.conferencias.at(-1).payments, t.conferencias.at(-1).carteira.trocoCentavos, t.conferencias.at(-1).carteira.trocoFormaCode], [[], 6500, 'dinheiro']);
+    assert.match(await t.texto('#btnFechar'), /Fechar R\$\s65,00 em dinheiro/);
+  });
+  await caso('7 perder a permissão no meio não transforma o valor informado no total', async (p, t) => {
+    await t.abrir();
+    await escolherCliente(p, 'Recebe Um'); await adicionarItem(p, 'Corte', 'Bruno');
+    await informarRecebido(p, 5000); await esperarConferido(p);
+    await conceder(API, 'recepcao', []);
+    try {
+      await t.recarregar();
+      await t.barrada(/Confirme o valor recebido/);
+      await p.click('#btnFalta');
+      assert.match(await p.innerText('#dlgRecebido'), /50,00/);
+      assert.equal(await p.isVisible('#coValorRecebido'), false);
+      assert.match(await t.texto('#btnUsarRecebido'), /Entrou o total: R\$\s60,00/); await p.click('#btnUsarRecebido');
+      await esperarConferido(p);
+      assert.equal(t.conferencias.at(-1).payments[0].valorCentavos, 6000);
+      // O total que entrou também vale só para aquele total, e recarregar não apaga a resposta.
+      await t.recarregar(); await esperarConferido(p);
+      await adicionarItem(p, 'Pomada');
+      await t.barrada(/Confirme o valor recebido/);
+      await p.click('#btnFalta'); assert.match(await p.innerText('#dlgRecebido'), /60,00[\s\S]*90,00/);
+    } finally { await conceder(API, 'recepcao', ['comanda:carteira']); }
   });
 
   await navegador.close();

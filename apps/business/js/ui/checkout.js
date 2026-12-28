@@ -159,7 +159,7 @@ function versaoDoRascunho() {
 function temDadosDoRascunho() {
   return Boolean(clienteDoRascunho || state.agendamentoIdParaCheckout ||
     state.fuzzyCliente?.getValue() || state.comandaItens?.length || state.tip ||
-    (state.fuzzyForma?.getValue() || formaPadrao()) !== formaPadrao() || state.splitEnabled || selecaoDeItem().slice(0, 3).some(Boolean));
+    (state.fuzzyForma?.getValue() || formaPadrao()) !== formaPadrao() || state.splitEnabled || selecaoDeItem().slice(0, 3).some(Boolean) || faltaConfirmarRecebido());
 }
 
 // O pagamento já vem em cartão de crédito, para ninguém fechar em outra forma por impulso.
@@ -369,7 +369,7 @@ function renderBarraViva() {
   if (resumoAtual()) {
     const taxa = state.currentPreview?.totals?.taxaTotalCentavos;
     metaEl.textContent = taxa > 0 ? 'Conferido · taxa ' + centsToBRL(taxa) : 'Total conferido';
-  } else if (semCobranca(total, todosItens)) {
+  } else if (semCobranca(total, todosItens) && !agora) {
     metaEl.textContent = 'Coberto pelo plano';
   } else if (escolha) {
     metaEl.textContent = 'Escolha: substituir ou adicionar';
@@ -396,11 +396,9 @@ function renderBarraViva() {
 
 const avisarTela = () => stateBus.dispatchEvent(new Event('comanda:tela'));
 
-// O valor recebido saiu porque a comanda mudou: o total cheio só vale se alguém disser que foi o que entrou.
-function faltaConfirmarRecebido() {
-  const digitada = carteiraDigitada();
-  return Boolean(digitada?.aConfirmar && (digitada.recebido !== null || emDinheiro(totalParaDividir()) > 0));
-}
+// Alguém informou um valor e a comanda mudou: não fecha até a pessoa dizer quanto entrou, também quando o plano
+// ou o crédito zeram a conta. O dinheiro informado não some sem resposta.
+const faltaConfirmarRecebido = () => Boolean(carteiraDigitada()?.aConfirmar);
 
 // O que a tela precisa para se desenhar (comandaTela.js). Só leitura: as contas são as mesmas do fechamento.
 export function situacaoDaComanda() {
@@ -1435,7 +1433,7 @@ const totalDeTabela = () => [...state.comandaItens, ...camposSemErro()].reduce((
 function dadosDoRascunho() {
   const [servicoId, produtoId, profissionalId, quantidade] = selecaoDeItem();
   const clienteId = state.fuzzyCliente?.getValue() || clienteDoRascunho || null;
-  if (!state.comandaItens.length && !clienteId && !state.agendamentoIdParaCheckout && !servicoId && !produtoId) return null;
+  if (!state.comandaItens.length && !clienteId && !state.agendamentoIdParaCheckout && !servicoId && !produtoId && !faltaConfirmarRecebido()) return null;
   const daAgenda = a => ({ id: a.id, data: a.data, horario: a.horario, cliente_id: a.cliente_id, servico_id: a.servico_id, profissional_id: a.profissional_id });
   return {
     clienteId,
@@ -1550,15 +1548,18 @@ function restaurarRascunho({ id, rev, em, dados }) {
     id: 's' + (i + 1), method: (formas || []).some(f => f.code === method && f.ativo !== false) ? method : '', amount
   }));
   if (state.splits.some((x, i) => x.method !== dados.splits[i].method)) mudancas.push('uma forma da divisão não está mais disponível');
-  const { valorRecebidoCentavos, gorjetas = [], tinhaResgate, recebidoBaseCentavos = null, recebidoAConfirmar } = dados.extras || {};
+  const { valorRecebidoCentavos, gorjetas = [], tinhaResgate, recebidoBaseCentavos = null, recebidoAConfirmar, recebidoAntesCentavos = null } = dados.extras || {};
   const tabelaMudou = totalDeTabela() !== dados.tabelaCentavos;
   // Rascunho de versão anterior: a gorjeta por profissional saiu da tela (D-146).
   if (gorjetas.length) mudancas.push('informe a gorjeta de novo, no campo Gorjeta');
   // O saldo da carteira pode ter mudado, e o valor recebido dependia dele: os dois são pedidos de novo.
-  if (tinhaResgate) mudancas.push('informe de novo o uso da carteira e o valor recebido');
+  // Quem nunca informou valor recebido só refaz o uso da carteira.
+  const informado = Number.isFinite(valorRecebidoCentavos);
+  if (tinhaResgate) mudancas.push('informe de novo o uso da carteira' + (informado ? ' e o valor recebido' : ''));
+  const aConfirmar = Boolean(recebidoAConfirmar || (informado && (tinhaResgate || recebidoBaseCentavos === null || tabelaMudou || gorjetas.length > 0)));
   restaurarExtrasDoRascunho({
     valorRecebidoCentavos: tinhaResgate ? null : valorRecebidoCentavos, recebidoBaseCentavos,
-    recebidoAConfirmar: Boolean(recebidoAConfirmar || tinhaResgate || (Number.isFinite(valorRecebidoCentavos) && (recebidoBaseCentavos === null || tabelaMudou || gorjetas.length > 0)))
+    recebidoAConfirmar: aConfirmar, recebidoAntesCentavos: aConfirmar && informado ? valorRecebidoCentavos : recebidoAntesCentavos
   });
   if (tabelaMudou) {
     mudancas.push('o total de tabela mudou de ' + centsToBRL(dados.tabelaCentavos) + ' para ' + centsToBRL(totalDeTabela()));
@@ -1922,7 +1923,8 @@ function updateLastSplitRowDisplay() {
   const semPagar = coberta || (total > 0 && !emDinheiro(total));
   const restante = lastSplitRemainderCentavos();
   if (el) el.textContent = semPagar ? 'sem cobrança' : restante > 0 ? centsToBRL(restante) : 'sem restante';
-  if (dica) dica.textContent = coberta ? 'Esta comanda está coberta pelo plano.'
+  if (dica) dica.textContent = semPagar && dividirComCarteira(total).trocoCentavos ? 'O valor vira crédito do cliente e entra em uma forma só. Desligue a divisão e escolha a forma.'
+    : coberta ? 'Esta comanda está coberta pelo plano.'
     : semPagar ? 'Nada a receber agora: a comanda fica no crédito ou fiado do cliente.'
     : restante > 0 ? 'A última forma recebe o restante.'
     : 'Os valores já cobrem o total. Diminua um valor ou remova uma forma.';
