@@ -103,26 +103,32 @@ test('extrato M16: quinzena traz o saldo anterior e o final; sem período corta 
   const tudo=await ler({});assert.equal(tudo.entries.length,25);assert.equal(tudo.entries[0].id,entries[30].id);
   assert.deepEqual([tudo.saldo_anterior_cents,tudo.saldo_final_cents],[null,null]);
 });
-test('extrato M16 na tela: estorno se chama estorno, com comanda e motivo, e o texto é escapado',()=>{
+test('extrato M16 na tela: resumo por grupo fechado, lançamentos ao tocar, nada zerado e texto escapado',()=>{
   const source=fs.readFileSync(path.resolve(__dirname,'../../apps/business/js/ui/contasOnda05.js'),'utf8');
   const parte=re=>source.match(re)[0].replace('export ','');
   const html=require('node:vm').runInNewContext([
-    parte(/export function moedaM16\(valor\) \{[\s\S]*?\n\}/),parte(/function formatBrDate\(iso\) \{[\s\S]*?\n\}/),
-    parte(/const MOTIVOS_ESTORNO = \{[\s\S]*?\n\};/),parte(/export function linhaExtratoM16\(e\) \{[\s\S]*?\n\}/),parte(/export function extratoM16Html\(data[\s\S]*?\n\}/)
+    parte(/export function moedaM16\(valor\) \{[\s\S]*?\n\}/),parte(/const MOTIVOS_ESTORNO = \{[\s\S]*?\n\};/),parte(/const GRUPOS_EXTRATO = \{[\s\S]*?\n\};/),
+    parte(/function diaCurto\(iso, base\) \{[\s\S]*?\n\}/),parte(/export function linhaExtratoM16\(e\) \{[\s\S]*?\n\}/),parte(/export function extratoM16Html\(data\) \{[\s\S]*?\n\}/)
   ].join('\n')+';extratoM16Html',{escapeHtml:s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;')});
-  const texto=(d,o)=>html(d,o).replace(/<[^>]+>/g,'|').replace(/\|+/g,'|');
+  const texto=d=>html(d).replace(/<[^>]+>/g,'|').replace(/\s*\|[\s|]*/g,'|');
   const c={comanda_id:'x',comanda_data:'2026-12-15',comanda_hora:'10:00',motivo_codigo:null};
-  const e=(source_type,tax_classification,net_cents,origem=null)=>({id:source_type,source_type,tax_classification,net_cents,dia:'2026-12-15',created_at:'2026-12-16T01:00:00Z',origem});
-  const data={saldo_anterior_cents:'500',saldo_final_cents:'1500',entries:[
-    e('comanda_estorno_item','partner_quota','-2400',{descricao:'Corte',...c,motivo_codigo:'erro_lancamento'}),e('comando_item','partner_quota','2400',{descricao:'Corte',...c}),
-    e('order_tip','tip_exempt','1000',{descricao:null,...c}),e('professional_advance','advance_offset','-1000'),e('settlement_batch','payout','-1000'),
-    e('settlement_batch_reversal','payout_reversal','2000'),e('comando_item','partner_quota','0',{descricao:'<b>x',...c,comanda_hora:null})]};
-  const t=texto(data,{aberto:true});
-  assert.match(t,/Corte estornado\|15\/12\/2026 · Comanda de 15\/12\/2026 às 10:00 · Motivo: Erro de lançamento\|-R\$ 24,00/);
-  for(const x of ['|Corte|15/12/2026 · Comanda de 15/12/2026 às 10:00|R$ 24,00|','|Gorjeta|','|Vale|','|Pagamento recebido|','|Pagamento desfeito|','|Saldo antes do período|R$ 5,00|','|Saldo no fim do período|R$ 15,00|','Extrato do período · 7 lançamentos'])assert.ok(t.includes(x),`${x} em ${t}`);
-  assert.ok(!t.includes('Salão-Parceiro')&&!t.includes('16/12'));assert.ok(!html(data).includes('<b>x'));
-  assert.match(html(data,{aberto:true}),/<details[^>]* open>/);assert.ok(!/ open>/.test(html(data)));
-  assert.match(texto({entries:[],saldo_anterior_cents:'0',saldo_final_cents:'0'}),/Nenhum lançamento neste período/);
+  const e=(grupo,source_type,net_cents,origem=null,dia='2026-12-15')=>({id:source_type,grupo,source_type,net_cents,dia,created_at:'2026-12-16T01:00:00Z',origem});
+  const g=(grupo,total_cents,quantidade)=>({grupo,total_cents,quantidade});
+  const data={account:{available_balance_cents:'1500'},saldo_anterior_cents:'500',saldo_final_cents:'1500',
+    resumo:[g('comissoes','2400',2),g('gorjetas','1000',1),g('estornos','-2400',1),g('vales','-1000',1),g('pagamentos','1000',2)],entries:[
+    e('estornos','comanda_estorno_item','-2400',{descricao:'Corte',...c,motivo_codigo:'erro_lancamento'},'2026-12-16'),e('comissoes','comando_item','2400',{descricao:'Corte',...c}),
+    e('gorjetas','order_tip','1000',{descricao:null,...c}),e('vales','professional_advance','-1000'),e('pagamentos','settlement_batch','-1000'),
+    e('pagamentos','settlement_batch_reversal','2000'),e('comissoes','comando_item','0',{descricao:'<b>x',...c,comanda_hora:null,comanda_data:'2025-12-30'},'2026-01-02')]};
+  const t=texto(data);
+  // Analítico: serviço, dia, comanda e motivo. O dia da comanda só aparece quando é outro.
+  for(const x of ['|Corte estornado|16/12 · comanda de 15/12, 10:00 · Erro de lançamento|-R$ 24,00|','|Corte|15/12 · comanda das 10:00|R$ 24,00|','|02/01 · comanda de 30/12/2025|',
+    // Sintético: saldo antes, um total por grupo, saldo agora.
+    '|Antes do período|R$ 5,00|','|Comissões|2|R$ 24,00|','|Gorjetas|1|R$ 10,00|','|Estornos|1|-R$ 24,00|','|Vales|1|-R$ 10,00|','|Pagamentos|2|R$ 10,00|','|Pagamento desfeito|','|Saldo agora|R$ 15,00|'])assert.ok(t.includes(x),`${x} em ${t}`);
+  assert.ok(!t.includes('Fim do período'),'saldo repetido some');assert.ok(!html(data).includes('<b>x'));
+  assert.equal((html(data).match(/<details/g)||[]).length,5);assert.ok(!/<details[^>]* open/.test(html(data)),'abre no resumo');
+  assert.match(html(data),/id="o5ProfDisponivel"/);
+  const vazio=texto({account:{available_balance_cents:'700'},entries:[],resumo:[],saldo_anterior_cents:'0',saldo_final_cents:'0'});
+  assert.ok(!vazio.includes('Antes do período')&&vazio.includes('Nenhum lançamento neste período')&&vazio.includes('|Fim do período|R$ 0,00|')&&vazio.includes('|Saldo agora|R$ 7,00|'),vazio);
 });
 test('formatação em centavos bigint preserva precisão e ausência explícita de base',()=>{
   const source=fs.readFileSync(path.resolve(__dirname,'../../apps/business/js/ui/contasOnda05.js'),'utf8');

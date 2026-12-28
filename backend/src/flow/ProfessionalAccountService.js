@@ -40,6 +40,14 @@ function validateIsoDate(value, field) {
 }
 
 // Datas civis já pertencem ao período informado. Instantes precisam do fuso da instalação.
+// Extrato: em que grupo do resumo cada lançamento entra. Origem nova cai em "outros", nunca some.
+const GRUPOS_EXTRATO = ['comissoes', 'gorjetas', 'estornos', 'vales', 'pagamentos', 'outros'];
+const GRUPO_POR_ORIGEM = {
+  comando_item: 'comissoes', subscription_cycle: 'comissoes', order_tip: 'gorjetas', comanda_estorno_item: 'estornos',
+  comanda_estorno_gorjeta: 'estornos', professional_advance: 'vales', settlement_batch: 'pagamentos', settlement_batch_reversal: 'pagamentos'
+};
+const grupoDoLancamento = e => GRUPO_POR_ORIGEM[e.source_type] || 'outros';
+
 function diaLocal(value) {
   if (typeof value === 'string' && ISO_DATE.test(value)) return isCalendarDate(value) ? value : '';
   if (typeof value !== 'string' && typeof value !== 'number' && !(value instanceof Date)) return '';
@@ -1036,7 +1044,10 @@ class ProfessionalAccountService {
       batches,
       saldo_anterior_cents: comPeriodo ? anterior.toString() : null,
       saldo_final_cents: comPeriodo ? (anterior + somar(filtered)).toString() : null,
-      entries: extrato.map(e => ({ ...e, dia: diaLocal(e.created_at), origem: origens.get(String(e.id)) || null }))
+      resumo: GRUPOS_EXTRATO.map(grupo => ({ grupo, linhas: extrato.filter(e => grupoDoLancamento(e) === grupo) }))
+        .filter(g => g.linhas.length)
+        .map(({ grupo, linhas }) => ({ grupo, total_cents: somar(linhas).toString(), quantidade: linhas.length })),
+      entries: extrato.map(e => ({ ...e, grupo: grupoDoLancamento(e), dia: diaLocal(e.created_at), origem: origens.get(String(e.id)) || null }))
     };
   }
 }

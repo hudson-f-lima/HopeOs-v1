@@ -84,8 +84,11 @@ async function entrar(b, email) {
   await minha.locator('button').focus();await prof.keyboard.press('Enter');await prof.waitForSelector('#mgDrawer[open] #o5ProfDisponivel');
   confere('profissional: extrato só leitura',!(await prof.isVisible('#mgVale'))&&!(await prof.isVisible('#mgLote'))&&await prof.locator('#o5ValeForm').count()===0);
   confere('profissional: saldo do drawer é ledger',(await prof.innerText('#o5ProfDisponivel')).replace(/\s/g,'')===brl(saldo(ana.id)));
-  const extratoAna=(await prof.locator('#mgDrawer .mg-extrato[open]').innerText()).replace(/\s+/g,' ');
-  confere('profissional: extrato aberto diz o que é e de qual comanda',/Gorjeta/.test(extratoAna)&&/Comanda de \d\d\/\d\d\/\d{4} às \d\d:\d\d/.test(extratoAna)&&!/Salão-Parceiro/.test(extratoAna),extratoAna);
+  const extratoAna=prof.locator('#mgDrawer .mg-extrato');
+  confere('profissional: extrato abre no resumo',await extratoAna.locator('details[open]').count()===0&&/Gorjetas/.test(await extratoAna.innerText())&&!/Salão-Parceiro/.test(await extratoAna.innerText()));
+  await extratoAna.locator('details[data-grupo="gorjetas"] summary').click();
+  const gorjetasAna=(await extratoAna.locator('details[data-grupo="gorjetas"]').innerText()).replace(/\s+/g,' ');
+  confere('profissional: um toque mostra dia e comanda',/Gorjeta \d\d\/\d\d · comanda das \d\d:\d\d R\$ 10,00/.test(gorjetasAna),gorjetasAna);
   await prof.locator('#mgDrawer .mg-extrato').scrollIntoViewIfNeeded();
   await prof.screenshot({path:'/tmp/hopeos-extrato-profissional-mobile.png'});
   await prof.keyboard.press('Escape');
@@ -177,9 +180,12 @@ async function entrar(b, email) {
   await admin.click('#navGestao'); await admin.click('#navMetas');
   await admin.locator(`#metasEquipe [data-equipe-prof="${outro.id}"]`).click();
   const extratoTela = admin.locator('#mgDrawer .mg-extrato');
-  await extratoTela.locator('summary').click();
+  confere('extrato: toque com 44px ou mais', await extratoTela.locator('summary').evaluateAll(ns => ns.every(n => n.getBoundingClientRect().height >= 44)));
+  await extratoTela.scrollIntoViewIfNeeded();
+  await admin.screenshot({ path: '/tmp/hopeos-extrato-resumo-mobile.png' });
+  await extratoTela.locator('details[data-grupo="estornos"] summary').click();
   const linhaEstorno = (await extratoTela.locator('li').filter({ hasText: 'Corte estornado' }).innerText()).replace(/\s+/g, ' ');
-  confere('extrato: estorno com serviço, comanda e motivo', /Comanda de .* às .* · Motivo: Erro de lançamento -R\$ 24,00/.test(linhaEstorno), linhaEstorno);
+  confere('extrato: estorno com serviço, comanda e motivo', /^Corte estornado \d\d\/\d\d · comanda das \d\d:\d\d · Erro de lançamento -R\$ 24,00$/.test(linhaEstorno), linhaEstorno);
   confere('extrato: saldo do fim do período é o saldo disponível', contaOutro.data.saldo_final_cents === contaOutro.data.account.available_balance_cents);
   confere('extrato: sem overflow móvel', await admin.locator('#mgDrawer').evaluate(n => n.scrollWidth <= n.clientWidth + 1));
   await extratoTela.scrollIntoViewIfNeeded();

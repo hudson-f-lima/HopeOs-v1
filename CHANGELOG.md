@@ -2,8 +2,9 @@
 
 ## Extrato do colaborador explica cada valor
 
-- Cada linha diz o serviço, a comanda e, no estorno, o motivo. O estorno aparece como "Corte estornado", e não mais como comissão negativa. Vale, pagamento, pagamento desfeito e saldo inicial têm nome próprio.
-- O período vem inteiro, sem parar em 25 linhas, com o saldo antes e o saldo no fim. A soma das linhas fecha com o saldo.
+- O extrato abre no resumo: um total para comissões, gorjetas, estornos, vales e pagamentos, até o saldo. Um toque no grupo mostra os lançamentos dele. O total do grupo é sempre a soma das linhas.
+- Cada lançamento diz o serviço, a comanda e, no estorno, o motivo. O estorno aparece como "Corte estornado", e não mais como comissão negativa.
+- O período vem inteiro, sem parar em 25 linhas. O que está zerado ou repetido não aparece; regime, garantia e limite de vale ficam em "Detalhes da conta".
 - O dia segue São Paulo: lançamento depois das 21h não aparece mais no dia seguinte.
 - Sem mudança de cálculo, permissão ou migration.
 

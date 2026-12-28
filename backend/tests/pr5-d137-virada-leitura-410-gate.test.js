@@ -222,7 +222,7 @@ test('estorno total de comanda pós-Hotfix H: partner_quota negativa e tip_rever
 test('extrato do colaborador: cada linha diz serviço, comanda e motivo do estorno; a soma fecha com o saldo', async () => {
   const r = await req(`/api/contas/colaborador/eu?inicio=${HOJE.slice(0, 7)}-01&fim=${HOJE}`, { actor: 'prof1' });
   assert.equal(r.status, 200, JSON.stringify(r.json));
-  const { entries, account, saldo_anterior_cents, saldo_final_cents } = r.json.data;
+  const { entries, resumo, account, saldo_anterior_cents, saldo_final_cents } = r.json.data;
   const comanda = { comanda_id: C1, comanda_data: HOJE, comanda_hora: '10:00' };
   const linhas = Object.fromEntries(entries.map(e => [e.source_type, [e.net_cents, e.dia, e.origem]]));
   assert.deepEqual(linhas, {
@@ -233,6 +233,15 @@ test('extrato do colaborador: cada linha diz serviço, comanda e motivo do estor
   });
   assert.deepEqual([saldo_anterior_cents, saldo_final_cents, account.available_balance_cents], ['0', '0', '0']);
   assert.equal(entries.reduce((t, e) => t + BigInt(e.net_cents), BigInt(saldo_anterior_cents)), BigInt(saldo_final_cents));
+  // Sintético = analítico: cada grupo é a soma das próprias linhas, e os grupos fecham com o saldo.
+  assert.deepEqual(resumo, [
+    { grupo: 'comissoes', total_cents: '4000', quantidade: 1 }, { grupo: 'gorjetas', total_cents: '1000', quantidade: 1 },
+    { grupo: 'estornos', total_cents: '-5000', quantidade: 2 }
+  ]);
+  for (const g of resumo) {
+    const linhasDoGrupo = entries.filter(e => e.grupo === g.grupo);
+    assert.deepEqual([linhasDoGrupo.length, String(linhasDoGrupo.reduce((t, e) => t + BigInt(e.net_cents), 0n))], [g.quantidade, g.total_cents]);
+  }
   assert.equal(JSON.stringify(r.json).includes(MOTIVO.motivo), false, 'texto livre do motivo não vai para o extrato');
 });
 
