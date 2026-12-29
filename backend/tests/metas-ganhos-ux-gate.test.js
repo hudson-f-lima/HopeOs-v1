@@ -65,6 +65,37 @@ test('M13 atribuível à unidade única mantém paridade com o motor oficial',as
   assert.notEqual(expected.rendimento_hora_cents,null,'fixture possui escala publicada e base positiva');
   assert.equal(r.body.data.linhas[0].rendimento_hora_cents,expected.rendimento_hora_cents);
 });
+test('pulso próprio de serviços e ritmo monetário diário declaram bases distintas',async()=>{
+  const meta={id:randomUUID(),empresa_id:E,mes:'2026-11',profissional_id:P,tipo:'produtos',valor_alvo:5000};
+  const produto={...db.comando_itens[0],id:randomUUID(),tipo:'produto',valor_liquido_centavos:2000};
+  db.metas.push(meta);db.comando_itens.push(produto);
+  require('../src/middleware/painelCache').cachePainel.invalidar(E);
+  try {
+    const r=await req('/metas/visao?mes=2026-11','profissional');assert.equal(r.status,200);
+    const m=r.body.data.pulso;
+    assert.deepEqual([m.metaCentavos,m.realizadoCentavos],[10000,6000]);
+    assert.equal(m.base,'servicos');
+    assert.equal(m.ritmo_base,'servicos_e_produtos');
+    assert.notEqual(m.ritmo_diario_centavos,null);
+    const admin=await req('/metas/visao?mes=2026-11');
+    assert.equal(admin.body.data.pulso.base,'servicos_e_produtos');
+  } finally {
+    db.metas.pop();db.comando_itens.pop();require('../src/middleware/painelCache').cachePainel.invalidar(E);
+  }
+});
+test('tela de metas não apresenta comparação entre produção da unidade e meta da empresa',()=>{
+  const source=fs.readFileSync(path.resolve(__dirname,'../../apps/business/js/ui/ganhos.js'),'utf8');
+  const fn=source.match(/function render\(\) \{[\s\S]*?\n\}/)[0];
+  const nodes=Object.fromEntries(['mgPeriodo','mgEscopo','mgPulso','metasEquipe','ganhosProfissional','mgDrawer'].map(id=>[id,{}]));
+  const dados={periodo:{label:'Nov',unidade_nome:'Matriz',timezone:'America/Sao_Paulo'},base_escala:'sem_vinculo_historico_de_unidade',
+    pulso:{temMetas:true,base:'servicos',ritmo_base:'servicos_e_produtos',realizadoCentavos:6000,metaCentavos:10000,percentual:60,ritmo_diario_centavos:null},
+    linhas:[{profissional_id:'p',nome:'Ana',meta:{percentual:60},producao_centavos:6000,liquido_centavos:'3000'}]};
+  const run=()=>require('node:vm').runInNewContext(fn+';render()', {dados,el:id=>nodes[id],dinheiro:x=>x==null?'Sem base':String(x),escapeHtml:String,ordem:'meta',selecionado:null});
+  run();assert.doesNotMatch(nodes.mgPulso.innerHTML,/<progress|60%/);assert.doesNotMatch(nodes.metasEquipe.innerHTML,/60%/);assert.match(nodes.mgPulso.innerHTML,/Sem comparação/);
+  dados.base_escala='empresa_unica_unidade';dados.pulso.ritmo_diario_centavos=1200;
+  run();assert.match(nodes.mgPulso.innerHTML,/Meta de serviços/);assert.match(nodes.mgPulso.innerHTML,/serviços e produtos/);assert.match(nodes.mgPulso.innerHTML,/60%/);
+});
+
 test('registro modular e CSP: período/escopo/saldo visíveis e quatro colunas, sem escrita fora do drawer',()=>{
   const root=path.resolve(__dirname,'../..');const read=p=>fs.readFileSync(path.join(root,p),'utf8');
   const html=read('apps/business/index.html'), trecho=html.slice(html.indexOf('<section id="tab-metas"'),html.indexOf('<section id="tab-gestao"'));
