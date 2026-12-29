@@ -2747,8 +2747,9 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 - **Registro** — a comanda guarda o preço de tabela, o ajuste e o autor do fechamento no recibo imutável. Preço, cortesia e desconto exigem pessoa identificada; integração não muda preço. Ajuste igual à tabela não conta como mudança, e por isso o histórico sabe qual linha mudou. Corrigir depois é estornar e refazer (D-013).
 - **Estorno** — devolve o que entrou. Cortesia não devolve dinheiro.
 - **Não mistura** — o mesmo item não usa plano e ajuste; item ajustado igual a um uso do plano na mesma comanda é recusado; comanda com sinal pago não aceita ajuste.
-- **Risco aceito** — quem fecha a própria comanda pode receber em dinheiro e lançar cortesia. O recibo guarda quem deu cada cortesia (o nome no histórico entra com a tela), e o proprietário retira a permissão quando quiser.
-- **Fora** — produto (o custo mínimo continua valendo), a tela e motivo escrito.
+- **Risco aceito** — quem fecha a própria comanda pode receber em dinheiro e lançar cortesia. O recibo guarda quem deu cada cortesia, o detalhe da comanda mostra o nome, e o proprietário retira a permissão quando quiser.
+- **Tela** — tocar no serviço abre o campo do preço combinado; o botão diz "Usar R$ 45,00" ou "Dar cortesia", e a cortesia só sai pelo botão. Quem não foi liberado vê o preço e o motivo, sem campo. Trocar o serviço, ou o cliente por outro, volta à tabela.
+- **Fora** — produto (o custo mínimo continua valendo) e motivo escrito.
 
 ## D-151 — Limite de fiado definido na ficha do cliente
 
