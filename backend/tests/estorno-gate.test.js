@@ -72,6 +72,7 @@ const pag = (comando_id, empresa_id, forma_code, valor_centavos, taxa_total_cent
 const mov = (comando_id, empresa_id, data, forma_code, valor_centavos) => ({ id: randomUUID(), comando_id, empresa_id, data, tipo: 'entrada_pagamento', forma_code, valor_centavos });
 
 const db = installMemoryBackend({
+  unidades: [{ id: UNIT, empresa_id: E, nome: 'U', ativo: true }],
   empresas: [{ id: E, nome: 'A', salao_parceiro: true }, { id: EB, nome: 'B' }],
   profissionais: [{ id: PROF, empresa_id: E, nome: 'Robson', ativo: true }],
   produtos: [
@@ -93,6 +94,11 @@ const db = installMemoryBackend({
     item(I_O, CM_OLD, E, servico(2000, 800)),
     item(I_X, CM_X, E, produto(PRDX, 3, 3000, 1500)),
     item(I_B, CM_B, EB, { ...servico(1000, 0), profissional_id: null })
+  ],
+  // Fixtures pré-fechadas: a baixa precisa estar presente, como gravada por checkout_close.
+  produto_estoque_movimentos: [
+    { id: randomUUID(), empresa_id: E, comando_id: CM_DEZ, comando_item_id: I_P, produto_id: PRD, tipo: 'venda', quantidade: 3, saldo_anterior: 10, saldo_posterior: 7 },
+    { id: randomUUID(), empresa_id: E, comando_id: CM_X, comando_item_id: I_X, produto_id: PRDX, tipo: 'venda', quantidade: 3, saldo_anterior: 8, saldo_posterior: 5 }
   ],
   comando_pagamentos: [
     pag(CM_DEZ, E, 'credito', 10000, 300), pag(CM_DEZ, E, 'pix', 4000),
@@ -344,6 +350,104 @@ test('N03 controle negativo limite: sem enxergar os parciais anteriores, o exces
   try { r = await estornar(CM_X, { ...pedido, idempotencyKey: 'x3', reembolsos: [{ formaCode: 'pix', valorCentavos: 2000 }] }); }
   finally { db.comanda_estorno_itens = guardados.concat(db.comanda_estorno_itens); db.comanda_estorno_pagamentos = pags.concat(db.comanda_estorno_pagamentos); }
   assert.strictEqual(r.status, 201, 'sem a soma dos parciais o excesso passaria — a verificação de E05 é o que segura');
+});
+
+async function vendaHistorica(controla) {
+  const produtoId = randomUUID();
+  db.produtos.push({ id: produtoId, empresa_id: E, nome: 'Produto histórico', ativo: true, controla_estoque: controla, estoque_atual: 10, preco_venda_centavos: 1000, custo_centavos: 200 });
+  if (!db.formas_pagamento.some(f => f.code === 'pix')) db.formas_pagamento.push({ empresa_id: E, code: 'pix', label: 'Pix', taxa_pct: 0, taxa_fixa_centavos: 0, dias_recebimento: 0, ativo: true });
+  const r = await request('POST', '/api/checkout/close', { body: { idempotencyKey: randomUUID(), itens: [{ tipo: 'produto', produtoId, quantidade: 3 }], payments: [{ formaCode: 'pix', valorCentavos: 3000 }], gorjetaCentavos: 0 } });
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  const comandoId = r.data.data.saved.comandoId;
+  const item = db.comando_itens.find(i => i.comando_id === comandoId);
+  const prod = db.produtos.find(p => p.id === produtoId);
+  const movimentos = () => db.produto_estoque_movimentos.filter(m => m.comando_item_id === item.id);
+  assert.equal(prod.estoque_atual, controla ? 7 : 10);
+  assert.equal(movimentos().filter(m => m.tipo === 'venda').length, controla ? 1 : 0);
+  const toggle = async controlaEstoque => {
+    const a = await request('PATCH', '/api/produtos/' + produtoId, { body: { controlaEstoque } });
+    assert.equal(a.status, 200, JSON.stringify(a.data));
+  };
+  return { item, comandoId, prod: () => db.produtos.find(p => p.id === produtoId), movimentos, toggle };
+}
+
+test('H01 OFF na venda, ON no estorno: não cria estoque sem baixa comprovada', async () => {
+  const x = await vendaHistorica(false);
+  await x.toggle(true);
+  const pedido = { tipo: 'total', idempotencyKey: randomUUID() };
+  const r = await estornar(x.comandoId, pedido);
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.equal(r.data.data.reembolsoCentavos, 3000);
+  assert.equal(x.prod().estoque_atual, 10, 'inventou estoque para venda sem controle');
+  assert.equal(x.movimentos().length, 0);
+  assert.equal(r.data.data.itens[0].devolveEstoque, false);
+  const replay = await estornar(x.comandoId, pedido);
+  assert.equal(replay.status, 200);
+  assert.equal(x.prod().estoque_atual, 10);
+});
+
+test('H02 ON na venda, OFF no estorno: retorna apenas baixas comprovadas, respeita renúncia e replay', async () => {
+  const x = await vendaHistorica(true);
+  await x.toggle(false);
+  const pedido = { tipo: 'parcial', idempotencyKey: randomUUID(), itens: [{ comandoItemId: x.item.id, quantidade: 1 }] };
+  const r = await estornar(x.comandoId, pedido);
+  assert.equal(r.status, 201, JSON.stringify(r.data));
+  assert.equal(x.prod().estoque_atual, 8, 'não repôs baixa comprovada');
+  assert.equal(r.data.data.itens[0].devolveEstoque, true);
+  assert.equal((await estornar(x.comandoId, pedido)).status, 200);
+  assert.equal(x.prod().estoque_atual, 8);
+  const s = await estornar(x.comandoId, { ...pedido, idempotencyKey: randomUUID(), itens: [{ comandoItemId: x.item.id, quantidade: 1, devolveEstoque: false }] });
+  assert.equal(s.status, 201);
+  assert.equal(s.data.data.itens[0].devolveEstoque, false);
+  await x.toggle(true);
+  const t = await estornar(x.comandoId, { tipo: 'total', idempotencyKey: randomUUID() });
+  assert.equal(t.status, 201);
+  assert.equal(x.prod().estoque_atual, 9);
+  assert.equal(x.movimentos().filter(m => m.tipo === 'devolucao').reduce((s, m) => s + m.quantidade, 0), 2);
+  assert.equal([r,s,t].reduce((a, v) => a + v.data.data.reembolsoCentavos, 0), 3000);
+});
+
+test('H03 baixa ausente: ajuste manual e movimento de outra comanda não comprovam venda', async () => {
+  const x = await vendaHistorica(false);
+  await x.toggle(true);
+  const produtoId = x.item.produto_id;
+  // Ajuste manual real via API, não vinculado ao item.
+  const ajuste = await request('POST', '/api/produtos/' + produtoId + '/estoque/ajuste', { body: { tipo: 'entrada', quantidade: 2, motivo: 'Reposição manual de teste' } });
+  assert.equal(ajuste.status, 201, JSON.stringify(ajuste.data));
+  // Venda de outro item do mesmo produto: não comprova baixa neste item.
+  const venda = await request('POST', '/api/checkout/close', { body: { idempotencyKey: randomUUID(), itens: [{ tipo: 'produto', produtoId, quantidade: 1 }], payments: [{ formaCode: 'pix', valorCentavos: 1000 }], gorjetaCentavos: 0 } });
+  assert.equal(venda.status, 201, JSON.stringify(venda.data));
+  const antes = x.prod().estoque_atual;
+  const r = await estornar(x.comandoId, { tipo: 'total', idempotencyKey: randomUUID() });
+  assert.equal(r.status, 201);
+  assert.equal(r.data.data.itens[0].devolveEstoque, false);
+  assert.equal(x.prod().estoque_atual, antes);
+});
+
+test('H04 legado incompleto ou baixa não íntegra: não inventa quantidade física, mantém reembolso', async () => {
+  const x = await vendaHistorica(true);
+  const mov = x.movimentos()[0];
+  // Simula importação histórica inconsistente; nunca corrige registros reais.
+  mov.quantidade = 2;
+  const r = await estornar(x.comandoId, { tipo: 'total', idempotencyKey: randomUUID() });
+  assert.equal(r.status, 201);
+  assert.equal(r.data.data.reembolsoCentavos, 3000);
+  assert.equal(r.data.data.itens[0].devolveEstoque, false);
+  assert.equal(x.prod().estoque_atual, 7);
+});
+
+test('H05 devolução anterior anômala: teto físico impede acrescentar estoque acima da baixa', async () => {
+  const x = await vendaHistorica(true);
+  // Cenário sintético: histórico importado já tem devolução física integral, mas o
+  // ledger financeiro ainda permite estorno. Não duplicar reposição.
+  db.produto_estoque_movimentos.push({ id: randomUUID(), empresa_id: E, comando_id: x.comandoId,
+    comando_item_id: x.item.id, produto_id: x.item.produto_id, tipo: 'devolucao', quantidade: 3, saldo_anterior: 7, saldo_posterior: 10 });
+  x.prod().estoque_atual = 10;
+  const r = await estornar(x.comandoId, { tipo: 'total', idempotencyKey: randomUUID() });
+  assert.equal(r.status, 201);
+  assert.equal(r.data.data.reembolsoCentavos, 3000);
+  assert.equal(r.data.data.itens[0].devolveEstoque, false);
+  assert.equal(x.prod().estoque_atual, 10);
 });
 
 (async () => {

@@ -937,7 +937,8 @@ function installMemoryBackend(seed = {}) {
       comanda, pedido: payload, data, hojeUtc,
       itens: daComanda('comando_itens'), pagamentos: daComanda('comando_pagamentos'), gorjetas: daComanda('comando_gorjetas'),
       estornos: daComanda('comanda_estornos'), estornoItens: daComanda('comanda_estorno_itens'),
-      estornoPagamentos: daComanda('comanda_estorno_pagamentos'), produtos: rows('produtos').filter(p => p.empresa_id === E)
+      estornoPagamentos: daComanda('comanda_estorno_pagamentos'), produtos: rows('produtos').filter(p => p.empresa_id === E),
+      estoqueMovimentos: daComanda('produto_estoque_movimentos')
     });
     const now = clock.agora().toISOString();
     const evento = await this.insert('comanda_estornos', {

@@ -67,6 +67,9 @@ insert into comando_itens (id, empresa_id, comando_id, tipo, servico_id, produto
    'b9000000-0000-4000-8000-00000000000a', null, 'a9000000-0000-4000-8000-00000000000a', 1, 'Corte', 500, 0, 500, 500, 500, 0, 0, 0, 0, 500),
   ('29000000-0000-4000-8000-0000000000b1', 'e9000000-0000-4000-8000-00000000000b', '19000000-0000-4000-8000-0000000000b1', 'servico',
    'b9000000-0000-4000-8000-00000000000b', null, 'a9000000-0000-4000-8000-00000000000b', 1, 'Corte B', 500, 0, 500, 500, 500, 0, 0, 0, 0, 500);
+-- Baixa histórica correspondente ao item pré-fechado acima.
+insert into produto_estoque_movimentos (empresa_id, produto_id, comando_id, comando_item_id, tipo, quantidade, saldo_anterior, saldo_posterior)
+values ('e9000000-0000-4000-8000-00000000000a','d9000000-0000-4000-8000-00000000000a','19000000-0000-4000-8000-000000000001','29000000-0000-4000-8000-000000000002','venda',3,10,7);
 insert into comando_pagamentos (empresa_id, comando_id, forma_code, valor_centavos, taxa_total_centavos) values
   ('e9000000-0000-4000-8000-00000000000a', '19000000-0000-4000-8000-000000000001', 'credito', 10000, 330),
   ('e9000000-0000-4000-8000-00000000000a', '19000000-0000-4000-8000-000000000001', 'pix', 2000, 0),

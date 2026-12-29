@@ -1,6 +1,6 @@
 // Estorno de comanda (D-013, migration 009) — funções puras.
 // 1. calcularEstorno: espelho da RPC comanda_estornar (usado pelo backend em memória
-//    dos gates offline). A regra de verdade vive no banco; mudar aqui sem mudar a 009
+//    dos gates offline). A regra de verdade vive no banco; mudar aqui sem uma migration correspondente
 //    (ou o contrário) faz o estorno-gate divergir do gate_009.sql.
 // 2. Helpers de leitura: transformam os estornos em linhas negativas para os
 //    relatórios descontarem no dia/mês DO ESTORNO (o relatório fechado não muda).
@@ -36,7 +36,7 @@ function saldoDaComanda({ itens = [], pagamentos = [], estornos = [], estornoIte
 }
 
 // Itens deste estorno, com os mesmos arredondamentos da RPC. Usado também para repartir a carteira (D-146).
-function linhasDoEstorno({ saldo, pedido, produtos = [] }) {
+function linhasDoEstorno({ saldo, pedido, produtos = [], estoqueMovimentos = [] }) {
   if (pedido.tipo === 'parcial') {
     for (const it of pedido.itens) {
       if (!saldo.porItem.some(s => s.item.id === it.comandoItemId)) throw erro('ESTORNO_ITEM_INVALIDO', 422, `Item não pertence à comanda: ${it.comandoItemId}`);
@@ -61,7 +61,15 @@ function linhasDoEstorno({ saldo, pedido, produtos = [] }) {
     const comissao = prop(s.item.comissao_centavos, s.cPrev);
     const custo = prop(s.item.total_custo_centavos, s.kPrev);
     const produto = s.item.tipo === 'produto' ? produtos.find(p => p.id === s.item.produto_id) : null;
-    const devolveEstoque = Boolean(devolve && produto && produto.controla_estoque !== false);
+    // A flag vigente não comprova a baixa histórica. Só o movimento original,
+    // ligado ao próprio item/empresa/comanda/produto, autoriza repor estoque.
+    const movimentos = produto ? estoqueMovimentos.filter(m => m.empresa_id === s.item.empresa_id &&
+      m.comando_id === s.item.comando_id && m.comando_item_id === s.item.id && m.produto_id === produto.id) : [];
+    const vendas = movimentos.filter(m => m.tipo === 'venda');
+    const devolucoes = movimentos.filter(m => m.tipo === 'devolucao');
+    const comprovada = vendas.length === 1 && Number(vendas[0].quantidade) === Q &&
+      Number(vendas[0].saldo_anterior) - Number(vendas[0].saldo_posterior) === Q;
+    const devolveEstoque = Boolean(devolve && produto && comprovada && Q - soma(devolucoes, m => m.quantidade) >= q);
     linhas.push({ item: s.item, quantidade: q, valor, comissao, custo, receita: valor - comissao, devolveEstoque });
   }
   if (pedido.tipo === 'parcial' && !linhas.length) throw erro('ESTORNO_ITENS_OBRIGATORIOS', 422, 'Nenhum item a estornar.');
@@ -69,7 +77,7 @@ function linhasDoEstorno({ saldo, pedido, produtos = [] }) {
 }
 
 // Espelho da RPC: recebe o pedido normalizado (estorno.validator) e o ledger da comanda.
-function calcularEstorno({ comanda, pedido, data, hojeUtc, itens, pagamentos, gorjetas, estornos, estornoItens, estornoPagamentos, produtos = [] }) {
+function calcularEstorno({ comanda, pedido, data, hojeUtc, itens, pagamentos, gorjetas, estornos, estornoItens, estornoPagamentos, produtos = [], estoqueMovimentos = [] }) {
   if (Math.abs(diasEntre(hojeUtc, data)) > 1) throw erro('ESTORNO_DATA_INVALIDA', 422, `data ${data} não é hoje`);
   if (data < comanda.data || diasEntre(comanda.data, data) > PRAZO_DIAS) {
     throw erro('ESTORNO_PRAZO_EXPIRADO', 422, `Comanda de ${comanda.data}: estorno só até ${PRAZO_DIAS} dias.`, { comandaData: comanda.data, prazoDias: PRAZO_DIAS });
@@ -77,7 +85,7 @@ function calcularEstorno({ comanda, pedido, data, hojeUtc, itens, pagamentos, go
   const saldo = saldoDaComanda({ itens, pagamentos, estornos, estornoItens, estornoPagamentos });
   if (saldo.status === 'estornado') throw erro('ESTORNO_JA_TOTAL', 409, 'Comanda já estornada por completo.');
 
-  const linhas = linhasDoEstorno({ saldo, pedido, produtos });
+  const linhas = linhasDoEstorno({ saldo, pedido, produtos, estoqueMovimentos });
   const itensCentavos = soma(linhas, l => l.valor);
 
   const gorjetasRevertidas = pedido.tipo === 'total'
