@@ -28,6 +28,7 @@ import { initAgenda, openNovoAgendamentoModal, updateNovoAgendamentoPreview, ref
 import { initCheckout, onServicoSelected, onCheckoutFieldChanged, rotuloDeServico } from './ui/checkout.js';
 import { initContasOnda05 } from './ui/contasOnda05.js';
 import { initComandaTela } from './ui/comandaTela.js';
+import { initAgendaNovo } from './ui/agendaNovo.js';
 import { initRetornoCliente } from './ui/retornoCliente.js';
 import { initComandas, abrirComandas } from './ui/comandas.js';
 import { initDashboard, atualizarDashboard } from './ui/dashboard.js';
@@ -741,6 +742,7 @@ async function init() {
     initRetornoCliente();
     initContasOnda05();
     initComandaTela();
+    initAgendaNovo();
     initComandas(() => showTab('checkout', { abrirLista: false }));
     initDashboard();
     initCockpit();
@@ -842,29 +844,34 @@ async function init() {
       valueFn: c => c.id,
       busca: BUSCA_CLIENTE,
       detalheFn: c => c.apelido,
-      onSelect: (clienteId) => { avisarReguaCliente(clienteId); }
+      fixa: true,
+      onSelect: (clienteId) => { avisarReguaCliente(clienteId); stateBus.dispatchEvent(new CustomEvent('agenda:novo-escolha')); }
     });
 
     state.fuzzyAgServico = new FuzzyField('agServico', state.catalog.servicos.filter(s => s.ativo !== false), {
       labelFn: s => `${s.nome} (${centsToBRL(s.valor_centavos)})`,
       valueFn: s => s.id,
+      fixa: true,
       onSelect: (servicoId) => {
         const links = state.catalog.profissional_servicos || [];
         const linkedProfIds = links.filter(l => l.servico_id === servicoId).map(l => l.profissional_id);
         state.fuzzyAgProfissional.setItems(state.catalog.profissionais.filter(p => p.ativo !== false && linkedProfIds.includes(p.id)));
         updateNovoAgendamentoPreview();
         refreshAgendaSlots();
+        stateBus.dispatchEvent(new CustomEvent('agenda:novo-escolha'));
       }
     });
 
     state.fuzzyAgProfissional = new FuzzyField('agProfissional', state.catalog.profissionais.filter(p => p.ativo !== false), {
       labelFn: p => p.nome,
       valueFn: p => p.id,
+      fixa: true,
       onSelect: (profissionalId) => {
         const links = state.catalog.profissional_servicos || [];
         const linkedServiceIds = links.filter(l => l.profissional_id === profissionalId).map(l => l.servico_id);
         state.fuzzyAgServico.setItems(state.catalog.servicos.filter(s => s.ativo !== false && linkedServiceIds.includes(s.id)));
         refreshAgendaSlots();
+        stateBus.dispatchEvent(new CustomEvent('agenda:novo-escolha'));
       }
     });
 

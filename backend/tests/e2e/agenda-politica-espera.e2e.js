@@ -6,6 +6,7 @@
 //   4) Recepção toca num horário livre: aparece quem da lista de espera combina (faixa certa) e
 //      não aparece quem está fora da faixa; escolher preenche o agendar; gravar marca "agendado".
 const { chromium } = require('playwright');
+const novo = require('./montar-agendamento');
 const { irParaGestao } = require('./navegacao');
 const API = 'http://127.0.0.1:3399';
 const APP = `http://127.0.0.1:5599/index.html?apiBase=${API}/api`;
@@ -99,7 +100,16 @@ async function irPara(p, dia) {
     confere('agendar já vem com data e hora da vaga', await r.inputValue('#agData') === amanha && await r.inputValue('#agHorario') === hora);
     await r.waitForSelector('#agSlots .ag-slots-politica', { timeout: 8000 }).catch(() => {});
     confere('sugestões dizem a política (Compacta)', /Compacta/.test(await r.textContent('#agSlots')), limpo(await r.textContent('#agSlots')).slice(0, 160));
-    await r.click('#btnConfirmarNovoAgendamento');
+    // Com vários serviços ou repetição o servidor não dá baixa na espera: a tela não promete.
+    const dizer = re => r.waitForFunction(x => new RegExp(x).test(document.getElementById('anClienteDado').textContent), re.source, { timeout: 8000 }).then(() => true, () => false);
+    confere('um serviço: diz que sai da espera', await dizer(/Sai da lista de espera ao agendar/));
+    await novo.escolherServico(r, 'Barba');
+    confere('dois serviços: diz que continua na espera', await dizer(/Continua na lista de espera/));
+    await r.click('[data-item="1"]'); await r.click('#btnAnTirar');
+    await novo.repetir(r, 'semanal', 2);
+    confere('repetição: diz que continua na espera', await dizer(/Continua na lista de espera/));
+    await novo.repetir(r, '');
+    await novo.agendar(r);
     await r.waitForSelector('#modalNovoAgendamento', { state: 'hidden', timeout: 8000 }).catch(() => {});
     if (await r.isVisible('#conflict-dialog[open]')) await r.click('#confirm-action-ok');
     await r.waitForTimeout(800);
@@ -119,7 +129,7 @@ async function irPara(p, dia) {
     const h1 = livresAna.find(t => cabe(livresAna, t) && Math.abs(min(t) - min(hora)) >= 90); // Ana
     if (!h1) { falhas.push('opção C: sem horário livre para o roteiro'); }
     else {
-      const trocarServico = async () => { await r.click('#agServico'); await r.fill('#agServico', 'Barba'); await r.waitForTimeout(300); await r.locator('#agServico ~ div [data-value]').first().click(); await r.waitForTimeout(500); };
+      const trocarServico = async () => { await r.click('[data-item="0"]'); await r.click('#btnAnTirar'); await novo.escolherServico(r, 'Barba'); await r.waitForTimeout(500); };
       const pedido = async (c, h, prof) => {
         const item = (await (await fetch(`${API}/api/lista-espera`, { method: 'POST', headers: adm, body: JSON.stringify({ clienteId: c.id, servicoId: CORTE, profissionalId: prof }) })).json()).data;
         await r.locator(`.slot-vazio[data-prof="${prof}"][data-time="${h}"]`).click();
@@ -127,7 +137,7 @@ async function irPara(p, dia) {
         await r.click(`#slotEspera [data-espera-id="${item.id}"]`);
         await r.waitForSelector('#modalNovoAgendamento:not(.hidden)');
         await trocarServico();
-        await r.click('#btnConfirmarNovoAgendamento');
+        await novo.agendar(r);
         await r.waitForSelector('#conflict-dialog[open] [data-opcao]', { timeout: 8000 });
         return item;
       };
@@ -148,7 +158,7 @@ async function irPara(p, dia) {
       await r.click('#conflict-dialog [data-opcao-voltar]'); await r.waitForTimeout(600);
       confere('"voltar": nada gravado e o formulário continua aberto', !(await db('agendamentos')).some(a => a.cliente_id === c2.id) && await r.isVisible('#modalNovoAgendamento'));
       // c) Tirar da espera: agenda e o pedido sai; o histórico guarda a decisão.
-      await r.click('#btnConfirmarNovoAgendamento');
+      await novo.agendar(r);
       await r.waitForSelector('#conflict-dialog[open] [data-opcao]', { timeout: 8000 });
       await r.click('#conflict-dialog [data-opcao="baixar"]'); await r.waitForTimeout(1200);
       const agB = (await db('agendamentos')).find(a => a.cliente_id === c2.id && a.data === amanha && a.servico_id === BARBA);

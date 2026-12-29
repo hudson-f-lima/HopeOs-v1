@@ -732,14 +732,29 @@ function installMemoryBackend(seed = {}) {
     }
   }
 
+  function conferirIdentificacao(empresa, identificacao, agendas) {
+    if (!identificacao) return null;
+    const { ag, clienteId } = identificacao;
+    const atual = agendas[0];
+    const campos = ['id', 'status', 'profissional_id', 'unidade_id', 'data', 'horario', 'servico_id'];
+    if (agendas.length !== 1 || atual.cliente_id != null ||
+        campos.some(k => (atual[k] ?? null) !== (ag[k] ?? null)) ||
+        (atual.deposit_status && atual.deposit_status !== 'none') ||
+        !rows('clientes').some(c => c.empresa_id === empresa && c.id === clienteId && c.ativo !== false)) {
+      throw createAppError('AGENDAMENTO_CLIENTE_ALTERADO', 'O horário mudou ou já foi fechado.', 409);
+    }
+    return atual;
+  }
+
   // Espelho do checkout_close_assinatura (022): confere antes de gravar que cada uso tem um item
   // (tudo ou nada), fecha como sempre e grava os usos presos aos itens.
-  P.saveCheckoutCloseAssinatura = async function ({ payload = {}, resolved = {}, preview, autoria = {}, usos = [], unidadeOrigemId }) {
+  P.saveCheckoutCloseAssinatura = async function ({ payload = {}, resolved = {}, preview, autoria = {}, usos = [], unidadeOrigemId, identificacao }) {
     const existente = checkoutExistente(payload, this.empresaId);
     if (existente) return existente;
     const agendas = agendasDoRecibo(this.empresaId, payload, unidadeOrigemId);
+    const identificar = conferirIdentificacao(this.empresaId, identificacao, agendas);
     const dataUso = agendas[0]?.data || payload.data || resolved.data;
-    if (agendas.some(a => a.cliente_id !== payload.clienteId || a.data !== dataUso)) {
+    if (agendas.some(a => (a === identificar ? identificacao.clienteId : a.cliente_id) !== payload.clienteId || a.data !== dataUso)) {
       throw createAppError('ASSINATURA_REGRA_ALTERADA', 'A origem da assinatura mudou.', 409);
     }
     conferirUsos(this.empresaId, payload.clienteId, dataUso, usos);
@@ -749,7 +764,7 @@ function installMemoryBackend(seed = {}) {
       if (k < 0) throw createAppError('ASSINATURA_USO_SEM_ITEM', 'Não foi possível ligar o uso do plano ao item da comanda; nada foi gravado.', 409);
       livres.splice(k, 1);
     }
-    const r = salvarNovoCheckout.call(this, { payload, resolved, preview, autoria, unidadeOrigemId }, agendas);
+    const r = salvarNovoCheckout.call(this, { payload, resolved, preview, autoria, unidadeOrigemId, identificacao }, agendas);
 
     const usados = new Set();
     for (const u of usos) {
@@ -763,11 +778,11 @@ function installMemoryBackend(seed = {}) {
     }
     return r;
   };
-  P.saveCheckoutClose = async function ({ payload = {}, resolved = {}, preview, autoria = {}, unidadeOrigemId }) {
-    return checkoutExistente(payload, this.empresaId) || salvarNovoCheckout.call(this, { payload, resolved, preview, autoria, unidadeOrigemId });
+  P.saveCheckoutClose = async function ({ payload = {}, resolved = {}, preview, autoria = {}, unidadeOrigemId, identificacao }) {
+    return checkoutExistente(payload, this.empresaId) || salvarNovoCheckout.call(this, { payload, resolved, preview, autoria, unidadeOrigemId, identificacao });
   };
 
-  function salvarNovoCheckout({ payload, resolved, preview, autoria, unidadeOrigemId }, agendasValidadas) {
+  function salvarNovoCheckout({ payload, resolved, preview, autoria, unidadeOrigemId, identificacao }, agendasValidadas) {
     const t = (preview && preview.totals) || {};
     const data = payload.data || resolved.data || new Date().toISOString().slice(0, 10);
     const chave = payload.idempotencyKey || payload.idempotency_key || null;
@@ -777,6 +792,7 @@ function installMemoryBackend(seed = {}) {
       throw erro;
     }
     const agendas = agendasValidadas || agendasDoRecibo(this.empresaId, payload, unidadeOrigemId);
+    const identificar = conferirIdentificacao(this.empresaId, identificacao, agendas);
     const precisa = new Map();
     for (const it of (preview && preview.itens) || []) {
       if ((it.tipo || 'servico') !== 'produto') continue;
@@ -857,6 +873,12 @@ function installMemoryBackend(seed = {}) {
     for (const a of agendas) rows('checkout_agendamentos_046').push({
       empresa_id: this.empresaId, agendamento_id: a.id, comando_id: comando.id, unidade_id: a.unidade_id ?? null
     });
+    if (identificar) {
+      identificar.cliente_id = identificacao.clienteId;
+      identificar.updated_by = autoria.actorId;
+      insert.call(this, 'agendamento_eventos', { agendamento_id: identificar.id, tipo: 'cliente_identificado',
+        payload: { de: identificar.status, para: identificar.status, origem: 'checkout', actor_id: autoria.actorId, actor_type: 'user', cliente_de: null, cliente_para: identificacao.clienteId } });
+    }
     return { idempotent: false, comandoId: comando.id, status: 'fechado', ...contagem };
   }
 

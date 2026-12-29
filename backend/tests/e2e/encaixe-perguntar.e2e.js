@@ -8,6 +8,7 @@
 //      (FORA_DA_DISPONIBILIDADE) → pergunta → grava 60 min;
 //   4) responder "Cancelar" em 3 não muda nada (o card volta).
 const { chromium } = require('playwright');
+const novo = require('./montar-agendamento');
 const { randomUUID } = require('crypto');
 const API = 'http://127.0.0.1:3399';
 const APP = `http://127.0.0.1:5599/index.html?apiBase=${API}/api`;
@@ -78,16 +79,13 @@ const amanha = new Date(Date.now() + 864e5).toLocaleDateString('en-CA', { timeZo
 
   // 2) Criar Ana 12:00 (ocupada por outro aparelho) pelo formulário.
   await p.click('#fab'); await p.waitForSelector('#modalNovoAgendamento:not(.hidden)');
-  await p.click('#agCliente'); await p.fill('#agCliente', 'Move Encaixe'); await p.waitForTimeout(300);
-  await p.locator('#agCliente ~ div [data-value]').first().click();
-  await p.click('#agServico'); await p.fill('#agServico', 'Corte'); await p.waitForTimeout(300);
-  await p.locator('#agServico ~ div [data-value]').first().click();
-  await p.click('#agProfissional').catch(() => {}); await p.fill('#agProfissional', 'Ana').catch(() => {}); await p.waitForTimeout(300);
-  await p.locator('#agProfissional ~ div [data-value]').first().click().catch(() => {});
-  await p.fill('#agData', amanha); await p.fill('#agHorario', '11:30'); await p.waitForTimeout(700);
+  await novo.escolherCliente(p, 'Move Encaixe');
+  await novo.escolherServico(p, 'Corte');
+  await novo.escolherProfissional(p, 'Ana');
+  await novo.definirQuando(p, amanha, '11:30'); await p.waitForTimeout(700);
   // Outro aparelho marca Ana 11:30 com o formulário já preenchido (esta tela não sabe).
   await plantar('agendamentos', [ag(cli[2], ana, '11:30', 30)]);
-  await p.click('#btnConfirmarNovoAgendamento');
+  await novo.agendar(p);
   const q2 = await pergunta();
   confere('criar em horário que outro aparelho ocupou: pergunta se encaixa', Boolean(q2) && /Horário ocupado/.test(q2) && /Encaixar/.test(q2), String(q2).slice(0, 140));
   await p.click('#confirm-action-ok').catch(() => {}); await p.waitForTimeout(1500);

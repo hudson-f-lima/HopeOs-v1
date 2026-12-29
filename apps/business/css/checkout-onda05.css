@@ -634,6 +634,14 @@
   font-weight: 650;
 }
 
+/* Preço de tabela, ao lado do combinado. */
+.co-item-valor s {
+  margin-right: 4px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--co5-ink-muted);
+}
+
 .co-item-valor {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;

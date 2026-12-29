@@ -1,0 +1,48 @@
+/* Novo agendamento em cartões (protótipo aprovado em 27/12/2026). Reusa os blocos da comanda (checkout-onda05.css). */
+.an-box { display: grid; gap: 8px; padding: 0 12px 0; background: var(--co5-surface-alt); }
+.an-box .modal-topo { margin: 0 -12px; border-bottom: 0; background: var(--co5-surface-alt); }
+.an-box .co-tile, .an-box .co-bloco { border-color: transparent; }
+#anQuando b.an-hora { font-size: 26px; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.an-linha { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 48px; padding: 0 2px; border: 0; background: none; color: var(--co5-ink); font: inherit; text-align: left; cursor: pointer; }
+.an-linha.co-bloco { padding: 8px 14px; background: var(--co5-surface); }
+.an-linha.hidden, .an-linha[hidden] { display: none; }
+.an-linha > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.an-linha b { display: block; font-size: 17px; font-weight: 700; }
+#agRepetirBox b { font-size: 15px; }
+.an-linha small { display: block; font-size: 13px; color: var(--co5-ink-muted); }
+.an-linha small:empty { display: none; }
+.an-linha .co-vazio { color: var(--co5-accent); }
+.an-dado { margin: 0; padding: 10px 12px; border-radius: 12px; background: var(--co5-surface-alt); font-size: 14px; font-weight: 650; }
+.an-dado.hidden { display: none; }
+.an-box .regua-aviso { margin: 0; font-size: 14px; }
+.an-sugestoes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.an-sugestoes .co-opcao { text-align: left; padding-inline: 12px; }
+.an-sugestoes .an-costume { box-shadow: inset 0 0 0 2px var(--co5-accent); }
+.an-barra { position: sticky; bottom: 0; z-index: 1; display: grid; gap: 8px; margin: 0 -12px; padding: 10px 12px calc(12px + env(safe-area-inset-bottom)); border-radius: 22px 22px 0 0; background: var(--co5-surface); box-shadow: 0 -8px 24px -16px rgba(0, 0, 0, .45); }
+.an-barra .hidden, .an-barra > :empty { display: none; }
+#anSituacao { display: flex; align-items: baseline; gap: 10px; margin: 0; padding: 0 4px; font-size: 15px; }
+#anSituacao strong { color: var(--co5-ok-ink); }
+#anSituacao b { margin-left: auto; font-size: 20px; font-weight: 800; }
+#anSituacao.an-aviso { display: block; padding: 10px 14px; border-radius: 14px; background: var(--co5-warn-bg); color: var(--co5-warn-ink); }
+#anSituacao.an-aviso strong { display: block; color: inherit; }
+#anLivres.an-pares { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#anLivres { max-height: 40dvh; overflow-y: auto; }
+#anOutros:empty { display: none; }
+:is(#anLivres, #anOutros) .co-opcao b { display: block; font-size: 17px; }
+.an-dias { display: flex; gap: 6px; padding: 2px; overflow-x: auto; }
+.an-dias .co-opcao { flex: 0 0 52px; padding: 4px 2px; font-size: 17px; }
+.an-dias .co-opcao small { font-size: 13px; }
+.an-dias .co-opcao[aria-pressed="true"] small { color: inherit; }
+.an-campo { display: grid; gap: 4px; min-width: 0; font-size: 14px; font-weight: 650; }
+.an-campo.hidden { display: none; }
+.an-campo .input-light { width: 100%; min-width: 0; }
+.co-dlg .ag-novo-cliente { margin: 0; padding: 0; border: 0; background: none; }
+.co-dlg .ag-novo-cliente.hidden { display: none; }
+.co-dlg .ag-slots { margin: 0; }
+.co-dlg .ag-slots-msg { font-size: 14px; color: var(--co5-ink-muted); }
+.co-dlg .ag-slots-list { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); max-height: 34dvh; overflow-y: auto; }
+.co-dlg .ag-slot { justify-content: center; min-height: 48px; padding: 4px 2px; border-radius: 14px; font-size: 15px; }
+.co-dlg .co-opcao.hidden, .co-dlg .co-link.hidden, .co-dlg .co-busca.hidden { display: none; }
+
+/* Folga para arredondamento subpixel no alvo Fechar dos diálogos novos. */
+.co-dlg .co-link[data-an-fechar] { min-height: 48px; min-width: 44px; flex-shrink: 0; }

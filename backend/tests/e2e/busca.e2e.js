@@ -110,6 +110,18 @@ const hoje = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Pau
   await a.keyboard.type('o');
   confere('assinantes: o resumo que chega depois não tira o cursor de quem digita', await a.inputValue('#assBusca') === 'rocha' && await a.evaluate(() => document.activeElement.id) === 'assBusca', await a.inputValue('#assBusca'));
   await a.unroute('**/api/assinaturas/relatorio*');
+  // Teclado do celular: a palavra fica em composição e cada letra reescreve o trecho. Trocar o campo no meio
+  // corta a composição e a letra some ou se repete.
+  const teclado = await a.context().newCDPSession(a);
+  const compor = t => teclado.send('Input.imeSetComposition', { text: t, selectionStart: t.length, selectionEnd: t.length });
+  await a.fill('#assBusca', ''); await a.click('#assBusca');
+  for (const t of ['r', 'ro', 'roc']) await compor(t);
+  const denovo = a.waitForResponse('**/api/assinaturas/relatorio*'); // o resumo é redesenhado no meio da palavra
+  await a.evaluate(() => [...document.querySelectorAll('#assMesSeletor button')].find(b => b.textContent.trim() === 'Mês anterior').click());
+  await denovo; await a.waitForFunction(() => !document.getElementById('assResumoMes').textContent.includes('Carregando'));
+  for (const t of ['roch', 'rocha']) await compor(t);
+  await teclado.send('Input.insertText', { text: 'rocha' });
+  confere('assinantes: teclado do celular não perde nem repete letra', await a.inputValue('#assBusca') === 'rocha' && (await assinantes()).length === 1, await a.inputValue('#assBusca'));
   await a.fill('#assBusca', 'jesica');
   confere('assinantes: letra faltando, com aviso', (await assinantes()).length === 1 && await a.locator('#assinantesConteudo [data-parecidos]').count() === 1);
   await a.keyboard.press('Escape');
