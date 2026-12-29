@@ -3,8 +3,8 @@
 // situação (em dia, atrasada, suspensa) e os usos do ciclo vêm prontos do servidor; a tela só
 // mostra e envia. Ver: assinatura:ver. Vender e receber: assinatura:vender. Pausar, retomar e
 // cancelar: assinatura:gerir.
-import { api } from '../api.js';
-import { state, stateBus, sessionPode } from '../state.js';
+import { api, onAuthContextChanged } from '../api.js';
+import { state, stateBus, sessionPode, capturarContextoAgenda } from '../state.js';
 import { escapeHtml, showBanner, centsToBRL, formatDDMM } from '../utils.js';
 import { buscar, BUSCA_CLIENTE, AVISO_PARECIDOS } from '../components/fuzzy-field.js';
 import { createHopeDateCalendar, MONTH_PRESETS } from './components/dateCalendar.js';
@@ -21,6 +21,8 @@ let filtro = '';
 let novaAberta = false;
 let relatorio = null;
 let mesRelatorio = new Date().toLocaleDateString('en-CA').slice(0, 7);
+let seqLista = 0;
+let seqRelatorio = 0;
 
 const nomeServico = id => { const s = (state.catalog.servicos || []).find(x => x.id === id); return s ? s.nome : 'Serviço'; };
 const hojeLocal = () => new Date().toLocaleDateString('en-CA');
@@ -87,8 +89,18 @@ function resumoMes() {
 
 async function carregarRelatorio() {
   if (!sessionPode('painel:financeiro')) return;
-  try { relatorio = await api('/assinaturas/relatorio?mes=' + encodeURIComponent(mesRelatorio)); }
-  catch (err) { relatorio = { planos: [], acimaDoPreco: [], totais: {} }; showBanner(err.message, 'error'); }
+  const meu = ++seqRelatorio;
+  const mes = mesRelatorio;
+  const contextoValido = capturarContextoAgenda();
+  const atual = () => meu === seqRelatorio && mes === mesRelatorio && contextoValido() && sessionPode('painel:financeiro');
+  try {
+    const dados = await api('/assinaturas/relatorio?mes=' + encodeURIComponent(mes));
+    if (!atual()) return;
+    relatorio = dados;
+  } catch (err) {
+    if (!atual()) return;
+    relatorio = { planos: [], acimaDoPreco: [], totais: {} }; showBanner(err.message, 'error');
+  }
   renderTopo();
 }
 
@@ -166,27 +178,34 @@ function renderTopo() {
 }
 
 async function acao(a, tipo) {
+  const contextoValido = capturarContextoAgenda();
   try {
     if (tipo === 'cancelar') {
       const noFim = window.confirm('Cancelar no fim do ciclo atual? O cliente continua usando até lá.\n\nOK = no fim do ciclo · Cancelar = escolher "agora"');
       if (!noFim && !window.confirm('Cancelar AGORA? O cliente deixa de usar hoje, sem reembolso automático.')) return;
       await api('/assinaturas/' + encodeURIComponent(a.id) + '/cancelar', { method: 'POST', body: { quando: noFim ? 'fim_do_ciclo' : 'agora' } });
+      if (!contextoValido()) return;
       showBanner(noFim ? 'Cancelamento agendado para o fim do ciclo.' : 'Assinatura cancelada.', 'ok');
     } else {
       await api('/assinaturas/' + encodeURIComponent(a.id) + '/' + tipo, { method: 'POST' });
+      if (!contextoValido()) return;
       showBanner(tipo === 'pausar' ? 'Assinatura pausada.' : 'Assinatura retomada.', 'ok');
     }
+    stateBus.dispatchEvent(new CustomEvent('agenda:recarregar'));
     await carregarAssinantes();
-  } catch (err) { showBanner(err.message, 'error'); }
+  } catch (err) { if (contextoValido()) showBanner(err.message, 'error'); }
 }
 
 async function pagar(a, cicloInicio, forma) {
   if (!forma) { showBanner('Cadastre uma forma de pagamento em Cadastros → Pagamentos.', 'error'); return; }
+  const contextoValido = capturarContextoAgenda();
   try {
     await api('/assinaturas/' + encodeURIComponent(a.id) + '/pagar', { method: 'POST', body: { cicloInicio, forma } });
+    if (!contextoValido()) return;
     showBanner('Pagamento registrado.', 'ok');
+    stateBus.dispatchEvent(new CustomEvent('agenda:recarregar'));
     await carregarAssinantes();
-  } catch (err) { showBanner(err.message, 'error'); }
+  } catch (err) { if (contextoValido()) showBanner(err.message, 'error'); }
 }
 
 async function salvarNova(ev) {
@@ -194,29 +213,39 @@ async function salvarNova(ev) {
   const pago = el('assPagoAgora').checked;
   const body = { clienteId: el('assCliente').value, planoId: el('assPlano').value, inicio: el('assInicio').value, pagamento: pago ? { forma: el('assForma').value } : undefined };
   if (!body.clienteId || !body.planoId) { el('assMsg').textContent = 'Escolha o cliente e o plano.'; return; }
+  const contextoValido = capturarContextoAgenda();
   el('btnAssSalvar').disabled = true;
   try {
     await api('/assinaturas', { method: 'POST', body });
+    if (!contextoValido()) return;
     novaAberta = false;
     showBanner('Assinatura criada.', 'ok');
+    stateBus.dispatchEvent(new CustomEvent('agenda:recarregar'));
     await carregarAssinantes();
-  } catch (err) { el('assMsg').textContent = err.message; el('btnAssSalvar').disabled = false; }
+  } catch (err) { if (contextoValido() && el('assMsg')) { el('assMsg').textContent = err.message; el('btnAssSalvar').disabled = false; } }
 }
 
 let desatualizada = false;
 
 export async function carregarAssinantes() {
   if (!sessionPode('assinatura:ver')) return;
+  const meu = ++seqLista;
+  const geracaoRelatorio = ++seqRelatorio;
+  const contextoValido = capturarContextoAgenda();
+  const atual = () => meu === seqLista && contextoValido() && sessionPode('assinatura:ver');
   if (desatualizada) {
     desatualizada = false;
     guardarFormas();
     el('assinantesConteudo').textContent = 'Atualizando…';
   }
   try {
-    [lista, planos] = await Promise.all([api('/assinaturas'), api('/assinaturas/planos')]);
+    const dados = await Promise.all([api('/assinaturas'), api('/assinaturas/planos')]);
+    if (!atual()) return;
+    [lista, planos] = dados;
     render();
-    carregarRelatorio();
-  } catch (err) { guardarFormas(); el('assinantesConteudo').textContent = err.message; }
+    // A troca de mês durante essa leitura já iniciou sua própria consulta.
+    if (geracaoRelatorio === seqRelatorio) carregarRelatorio();
+  } catch (err) { if (atual()) { guardarFormas(); el('assinantesConteudo').textContent = err.message; } }
 }
 
 export function initAssinantes() {
@@ -246,9 +275,23 @@ export function initAssinantes() {
   // Hotfix H: comanda com uso de plano muda o contador; com a lista à vista, busca de novo.
   // Com a lista escondida, marca: ao abrir de novo, a lista antiga (ex.: "1 de 2" usos depois
   // do atendimento coberto) não aparece enquanto a nova carrega — teste de 13/12/2026.
-  stateBus.addEventListener('checkout:closed', () => {
-    if (!lista.length) return;
-    if (c.offsetParent !== null) carregarAssinantes();
-    else desatualizada = true;
+  const visivel = () => c.offsetParent !== null;
+  const invalidar = () => {
+    // Mesmo uma consulta em voo não pode tornar a lista antiga novamente válida.
+    ++seqLista; ++seqRelatorio;
+    desatualizada = !visivel();
+    if (!desatualizada) carregarAssinantes();
+  };
+  for (const evento of ['checkout:closed', 'estorno:feito']) stateBus.addEventListener(evento, invalidar);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && visivel()) invalidar();
+  });
+  onAuthContextChanged(() => {
+    ++seqLista; ++seqRelatorio;
+    lista = []; planos = []; filtro = ''; novaAberta = false; relatorio = null;
+    mesRelatorio = hojeLocal().slice(0, 7);
+    formaDoCiclo.clear();
+    desatualizada = true;
+    c.textContent = '';
   });
 }
