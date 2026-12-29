@@ -10,7 +10,7 @@ process.env.SUPABASE_URL = process.env.SUPABASE_URL || 'https://example.invalid'
 process.env.SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || 'fixture-local';
 
 const { app } = require('../src/app');
-const { createMemoryIdentityStore, setIdentityStore } = require('../src/auth/identityStore');
+const { createMemoryIdentityStore, getIdentityStore, setIdentityStore } = require('../src/auth/identityStore');
 const { setAuthProvider } = require('../src/auth/provider');
 const { installMemoryBackend } = require('../src/dev/memoryBackend');
 const { MemoryFlowStore } = require('../src/repositories/FlowStore');
@@ -67,7 +67,7 @@ before(async () => {
   setAuthProvider({ async getUser(token) { const id = users[token.split('.')[1]]; assert.ok(id); return { id }; } });
   const mAdmin = randomUUID(); const mRec = M_REC; const mProf = M_PROF;
   setIdentityStore(createMemoryIdentityStore({
-    app_users: Object.values(users).map(id => ({ id, ativo: true })),
+    app_users: Object.entries(users).map(([nome, id]) => ({ id, nome: 'Conta ' + nome, ativo: true })),
     empresas: [{ id: E1, nome: 'Salao Gate' }],
     unidades: [{ id: U1, empresa_id: E1, nome: 'Matriz', ativo: true }, { id: U2, empresa_id: E1, nome: 'Filial', ativo: true }],
     empresa_memberships: [
@@ -878,7 +878,27 @@ test('preço combinado: total, comissão e recibo seguem o combinado, e o preço
   assert.deepEqual(comando.snapshot.preview.itens[0].ajustePreco, COMBINADO);
   assert.equal(comando.actor_id, users.admin, 'quem mudou o preço é quem fechou');
   const lista = (await req(`/api/comandas?data=${HOJE}`, { actor: 'admin' })).json.data.comandas.find(c => c.id === id);
-  assert.deepEqual([lista.itens[0].ajustePreco, lista.itens[0].precoTabelaCentavos], ['combinado', 6000]);
+  assert.deepEqual([lista.itens[0].ajustePreco, lista.itens[0].precoTabelaCentavos, lista.precoPor], ['combinado', 6000, 'Conta admin']);
+  // Histórico não expõe o e-mail de quem fechou quando o nome declarado não está disponível.
+  const autor = await getIdentityStore().getAppUser(users.admin);
+  const nomeOriginal = autor.nome;
+  const emailOriginal = autor.email;
+  try {
+    autor.nome = null;
+    autor.email = 'autor-sem-nome@example.invalid';
+    const resultado = await req(`/api/comandas?data=${HOJE}`, { actor: 'admin' });
+    assert.equal(resultado.status, 200);
+    const semNome = resultado.json.data.comandas.find(c => c.id === id);
+    assert.equal(semNome.precoPor, 'alguém da equipe');
+    assert.ok(!JSON.stringify(resultado.json).includes(autor.email));
+    autor.nome = autor.email.toUpperCase();
+    const nomeEmail = await req(`/api/comandas?data=${HOJE}`, { actor: 'admin' });
+    assert.equal(nomeEmail.json.data.comandas.find(c => c.id === id).precoPor, 'alguém da equipe');
+    assert.equal(comando.actor_id, users.admin);
+  } finally {
+    autor.nome = nomeOriginal;
+    autor.email = emailOriginal;
+  }
   const acima = await vender(cx.antigo, { pago: 7000, carteira: null, itens: comAjuste({ tipo: 'combinado', valorCentavos: 7000 }) });
   assert.equal(itensDe(acima)[0].comissao_centavos, 2800);
 });
@@ -989,6 +1009,9 @@ test('o histórico marca só a linha que teve o preço mudado, mesmo com serviç
   assert.deepEqual(await marcas(9000, COMBINADO, COMBINADO), [[4500, 'combinado'], [4500, 'combinado']]);
   // Combinar o próprio preço de tabela não muda nada: não há ajuste para marcar em nenhuma das linhas iguais.
   assert.deepEqual(await marcas(12000, { tipo: 'combinado', valorCentavos: 6000 }, null), [[6000, null], [6000, null]]);
+  const semAjuste = await vender(cx.antigo, { pago: 6000, carteira: null });
+  const lista = (await req(`/api/comandas?data=${HOJE}`, { actor: 'admin' })).json.data.comandas;
+  assert.ok(!('precoPor' in lista.find(c => c.id === semAjuste)), 'sem preço mudado, ninguém é citado');
 });
 
 test('preço combinado e cortesia com limite de fiado, crédito e estorno: tudo pelo valor combinado, e repetir não muda nada', async () => {
@@ -1146,6 +1169,21 @@ test('P0 #324: identificação não substitui titular, cruza unidade nem antecip
   assert.equal((await enviar()).json.error.code, 'AGENDAMENTO_FUTURO');
   assert.equal(ag.cliente_id, null);
   assert.equal((memDb.comandos || []).length, antes);
+});
+
+test('cortesia em horário anônimo: identifica o cliente, conclui o mesmo horário e não cobra nada', async () => {
+  const clienteId = cx.identificacao324;
+  const ag = { id: randomUUID(), empresa_id: E1, unidade_id: U1, cliente_id: null, profissional_id: PROF,
+    servico_id: CORTE, data: HOJE, horario: '11:00:00', status: 'confirmado' };
+  (memDb.agendamentos ??= []).push(ag);
+  const pedido = { clienteId, idempotencyKey: randomUUID(), agendamentoId: ag.id, itens: comAjuste(CORTESIA), payments: [], carteira: null };
+  const fechar = () => req('/api/checkout/close', { actor: 'admin', method: 'POST', body: pedido });
+  const r = await fechar();
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+  const id = r.json.data.saved.comandoId;
+  assert.deepEqual([ag.cliente_id, ag.status, itensDe(id)[0].comissao_centavos], [clienteId, 'concluido', 0]);
+  assert.equal(r.json.data.preview.totals.totalRecebidoCentavos, 0);
+  assert.equal((await fechar()).json.data.saved.comandoId, id, 'repetir devolve a mesma venda');
 });
 
 test('327: identificação antes da cobrança mantém ID, autor, histórico e permite troca/desfazer protegidos', async () => {

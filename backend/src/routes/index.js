@@ -14,6 +14,7 @@ const { ehFormaCarteira, partesDaCarteira } = require('../engines/formasInternas
 const { prepararEstornoCarteira, lancarEstornoCarteira, resumoDoEstorno } = require('../flow/EstornoCarteira');
 const { normalizarCarteira, incluirCarteiraNoCheckout, resumoDaCarteira, conferirCarteira, lancarCarteiraNoFechamento } = require('../flow/CarteiraNoFechamento');
 const { conferirAjusteComPlano, mudaPreco } = require('../engines/AjustePrecoEngine');
+const { nomesDosAutores } = require('../auth/nomesDosAutores');
 const { fecharComLedger, lancarFechamentoNoLedger, espelharComandaNaMemoria, espelharEstornoNaMemoria, escopoDoFechamento } = require('../flow/FechamentoLedger');
 const { checkoutAnterior, revisaoFinanceira, comandoIdDoAgendamento, agendamentoDoCheckout, agendamentosDoCheckout, conflitoComandaDoAgendamento, AGENDAMENTO_COMANDA_JA_FECHADA } = require('../services/CheckoutReplay');
 const { exigirDataExistente, validateCreateAgendamentoPayload, validateStatusChangePayload, validateReagendamentoPayload, validateSlotsQuery, assertTransicaoStatus, TRANSICOES } = require('../validators/agenda.validator');
@@ -1789,6 +1790,10 @@ router.get('/comandas', authorize('comanda:historico'), async (req, res, next) =
     ]);
     const nomes = new Map(clientes.map(c => [c.id, c.nome]));
     const lista = comandos.map(c => comandaComSaldo(c, ledger, hoje, nomes));
+    // Quem mudou o preço (D-150): só nas comandas que têm item ajustado.
+    const comAjuste = comandos.filter((c, i) => lista[i].itens.some(item => item.ajustePreco));
+    const autores = await nomesDosAutores(comAjuste.map(c => c.actor_id));
+    for (const c of comAjuste) lista.find(x => x.id === c.id).precoPor = autores[c.actor_id] || 'alguém da equipe';
     // Resumo do período, do servidor: o recebido nas vendas e, à parte, o devolvido em estornos delas.
     const resumo = {
       comandas: lista.length,
