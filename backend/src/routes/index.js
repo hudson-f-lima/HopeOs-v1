@@ -636,16 +636,33 @@ async function emLotes(ids, ler) {
   const lotes = Array.from({ length: Math.ceil(ids.length / 100) }, (_, i) => ids.slice(i * 100, (i + 1) * 100));
   return (await require('../utils/mapLimit').mapLimit(lotes, 4, ler)).flat();
 }
+// Vínculo 046 é fonte de recibo inclusive sem cliente. Se a leitura falhar, o horário permanece
+// visível, mas o card não pode se declarar pago. Nenhum valor financeiro é exposto.
+async function estadosDasComandasDaAgenda(repo, agendamentos, f) {
+  const finalizados = agendamentos.filter(a => ['concluido', 'fechado'].includes(a.status)).map(a => a.id);
+  if (!finalizados.length) return new Map();
+  try {
+    const vinculos = await emLotes(finalizados, l => repo.list('checkout_agendamentos_046', f, { agendamentoIds: l, campos: 'agendamento_id,comando_id' }));
+    const recibos = [...new Set(vinculos.map(v => v.comando_id))];
+    const estornos = await emLotes(recibos, l => repo.list('comanda_estornos', f, { comandoIds: l, campos: 'comando_id,tipo' }));
+    const porRecibo = Map.groupBy(estornos, e => e.comando_id);
+    return new Map(vinculos.map(v => [v.agendamento_id, saldoDaComanda({ estornos: porRecibo.get(v.comando_id) || [] }).status]));
+  } catch (err) {
+    console.error('[agenda] situação da comanda indisponível:', err?.code || 'erro');
+    return new Map(finalizados.map(id => [id, 'indisponivel']));
+  }
+}
 async function marcadoresDaAgenda(repo, agendamentos, verAssinatura) {
   const clienteIds = [...new Set(agendamentos.map(a => a.cliente_id).filter(Boolean))];
   const agendamentoIds = agendamentos.map(a => a.id);
   const f = { empresa_id: repo.empresaId };
-  const [empresas, historico, comandas, eventos, assinaturas] = await Promise.all([
+  const [empresas, historico, comandas, eventos, assinaturas, estadosComanda] = await Promise.all([
     repo.list('empresas', { id: repo.empresaId }, { campos: 'id,regua_alerta_faltas,regua_sinal_faltas' }),
     emLotes(clienteIds, l => repo.list('agendamentos', f, { clienteIds: l, campos: 'id,cliente_id,data,horario,status' })),
     emLotes(clienteIds, l => repo.list('comandos', f, { clienteIds: l, campos: 'id,cliente_id,data,status' })),
     emLotes(agendamentoIds, l => repo.list('agendamento_eventos', f, { agendamentoIds: l, campos: 'agendamento_id,tipo,payload' })),
-    verAssinatura ? emLotes(clienteIds, l => repo.list('assinaturas', f, { clienteIds: l })) : []
+    verAssinatura ? emLotes(clienteIds, l => repo.list('assinaturas', f, { clienteIds: l })) : [],
+    estadosDasComandasDaAgenda(repo, agendamentos, f)
   ]);
   const assinaturaIds = new Set(assinaturas.map(a => a.id));
   const [planos, cobrancas] = assinaturas.length ? await Promise.all([
@@ -657,7 +674,7 @@ async function marcadoresDaAgenda(repo, agendamentos, verAssinatura) {
       agendamentos, historico, comandas, eventos, assinaturas, planos, cobrancas,
       empresa: empresas[0] || {}, hoje: agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data, verAssinatura
     }),
-    pagos: pagosDoDia({ agendamentos, eventos })
+    pagos: pagosDoDia({ agendamentos, eventos, estadosComanda }), estadosComanda
   };
 }
 
@@ -673,8 +690,8 @@ async function agendaVisivel(req, repo, filtros = {}, opcoes = {}) {
 }
 async function comMarcadores(req, repo, data) {
   if (!data.length) return data;
-  const { marcadores, pagos } = await marcadoresDaAgenda(repo, data, pode(req.auth, 'assinatura:ver'));
-  return data.map(a => ({ ...a, marcadores: marcadores[a.id] || [], pago: pagos.has(a.id) }));
+  const { marcadores, pagos, estadosComanda } = await marcadoresDaAgenda(repo, data, pode(req.auth, 'assinatura:ver'));
+  return data.map(a => ({ ...a, marcadores: marcadores[a.id] || [], pago: pagos.has(a.id), ...(estadosComanda.has(a.id) ? { comanda_status: estadosComanda.get(a.id) } : {}) }));
 }
 
 router.get('/agenda', authorize('agenda:ver'), async (req, res, next) => {

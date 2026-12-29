@@ -93,6 +93,9 @@ const SITUACAO_CARD = {
   em_atendimento: { nome: 'Em atendimento', svg: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="6"/></svg>' },
   concluido: { nome: 'Concluído', svg: SVG_ST('<path d="m4 12 5 5 11-11"/>') },
   pago: { nome: 'Concluído e pago', svg: SVG_ST('<path d="m2 13 4 4 8-9M10 17l1 1 10-11"/>') },
+  estornado_parcial: { nome: 'Concluído · estorno parcial', svg: SVG_ST('<path d="M9 14l-5-5 5-5M4 9h10a6 6 0 010 12h-3"/>') },
+  estornado: { nome: 'Concluído · estorno total', svg: SVG_ST('<path d="M9 14l-5-5 5-5M4 9h10a6 6 0 010 12h-3"/>') },
+  indisponivel: { nome: 'Concluído · cobrança indisponível', svg: SVG_ST('<circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 4h.01"/>') },
   no_show: { nome: 'Faltou', svg: SVG_ST('<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/>') }
 };
 const ESTRELA = cor => `<svg viewBox="0 0 24 24" fill="${cor}" aria-hidden="true"><path d="M12 2.5l2.9 6.2 6.6.7-5 4.5 1.4 6.6L12 17.2l-5.9 3.3 1.4-6.6-5-4.5 6.6-.7z"/></svg>`;
@@ -284,7 +287,8 @@ function renderAgBlock(item, lado = { faixa: 0, de: 1 }) {
   const fim = horaDoMinuto(hIni * 60 + mIni + duracao);
   const compact = duracao <= 20;
   const pago = item.pago === true;
-  const situacao = SITUACAO_CARD[pago ? 'pago' : item.status] || SITUACAO_CARD.agendado;
+  const estadoComanda = ['estornado', 'estornado_parcial', 'indisponivel'].includes(item.comanda_status) ? item.comanda_status : null;
+  const situacao = SITUACAO_CARD[estadoComanda || (pago ? 'pago' : item.status)] || SITUACAO_CARD.agendado;
 
   // Conflito visível (D-050): agendamento fora do horário de trabalho do dia ou sobre bloqueio.
   // Fica marcado até alguém resolver (remarcar ou cancelar); nada é movido sozinho.
@@ -319,7 +323,8 @@ function renderAgBlock(item, lado = { faixa: 0, de: 1 }) {
   const stHtml = `<span class="ag-st" title="${escapeHtml(situacao.nome)}" role="img" aria-label="${escapeHtml(situacao.nome)}">${situacao.svg}</span>`;
   const tag = conflito ? '<span class="ag-conf-tag">⚠ ' + conflito + '</span> ' : '';
   const avisos = avisosDaReserva(item);
-  const sinais = avisos.map(aviso => '<span class="saas-badge" title="' + escapeHtml(aviso) + '">' +
+  const avisoComanda = { estornado: 'Estorno total', estornado_parcial: 'Estorno parcial', indisponivel: 'Cobrança indisponível' }[estadoComanda];
+  const sinais = [...avisos, avisoComanda].filter(Boolean).map(aviso => '<span class="saas-badge" title="' + escapeHtml(aviso) + '">' +
     escapeHtml(aviso.includes(' · ') ? aviso.split(' · ')[0] : aviso) + '</span>').join('');
   const line1 = `<div class="ag-line1">${tag}${sinais}<span class="ag-t">${horario}</span> <span class="ag-n">${escapeHtml(estreito ? iniciais(cliente) : cliente)}</span>${compact && icones && !estreito ? `<span class="ag-icons">${icones}</span>` : ''}</div>`;
   const corpo = compact || estreito ? '' : [
