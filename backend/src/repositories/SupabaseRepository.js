@@ -716,6 +716,26 @@ class SupabaseRepository {
   // dois pedidos simultâneos para o mesmo horário não gravam os dois.
   // Atendimento com várias etapas (019, D-040): todas ou nenhuma, numa transação no banco.
   // Plano de assinatura + itens + profissionais numa só função do banco (021): tudo ou nada.
+  // LAB #333: servidor passa apenas os campos já validados. Sem fallback não atômico.
+  async venderAssinaturaPaga({ clienteId, plano, inicio, dia, vencimento, forma, observacao, actorId, podeForaVitrine }) {
+    const { data, error } = await this.supabase.rpc('assinatura_vender_paga', {
+      p_empresa_id: this.empresaId, p_cliente_id: clienteId, p_plano_id: plano.id,
+      p_inicio: inicio, p_dia: dia, p_vencimento: vencimento, p_preco_esperado: plano.preco_centavos,
+      p_tipo_vencimento: plano.tipo_vencimento, p_dia_vencimento: plano.dia_vencimento ?? null,
+      p_forma: forma, p_observacao: observacao, p_actor_id: actorId || null,
+      p_pode_fora_vitrine: podeForaVitrine === true
+    });
+    if (error) {
+      if (error.message === 'ASSINATURA_PLANO_ALTERADO') throw createAppError(error.message, 'O plano mudou. Confira a contratação antes de pagar.', 409);
+      if (error.message === 'PLANO_FORA_DE_VENDA') throw createAppError(error.message, 'Plano fora da vitrine: só a gestão pode contratar no balcão.', 403);
+      const campos = { ASSINATURA_PLANO_INVALIDO: 'planoId', ASSINATURA_CLIENTE_INVALIDO: 'clienteId',
+        ASSINATURA_FORMA_INVALIDA: 'pagamento.forma', ASSINATURA_DADOS_INVALIDOS: 'inicio' };
+      if (campos[error.message]) throw createAppError('INVALID_FIELD', 'Dados da contratação alterados ou inválidos.', 422, { field: campos[error.message] });
+      throw error;
+    }
+    return data.assinatura;
+  }
+
   async salvarPlanoAssinatura({ planoId = null, plano, itens, profissionais = [], actorId = null }) {
     const { data, error } = await this.supabase.rpc('assinatura_plano_salvar', {
       p_empresa_id: this.empresaId, p_plano_id: planoId, p_plano: plano, p_itens: itens, p_profissionais: profissionais, p_actor_id: actorId

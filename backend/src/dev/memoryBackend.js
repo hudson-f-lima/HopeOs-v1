@@ -134,6 +134,10 @@ function installMemoryBackend(seed = {}) {
     const row = { id: p.id || randomUUID(), ...rest, empresa_id: this.empresaId };
     // Chaves únicas do banco que os gates precisam sentir (020: lembrete e endpoint de push).
     const UNICAS = { gap_fill_offers: ['slot_token'], agendamento_lembretes: ['agendamento_id', 'tipo', 'canal'], agendamento_push: ['endpoint_hash'], assinatura_cobrancas: ['assinatura_id', 'ciclo_inicio'] };
+    if (t === 'assinaturas' && row.status !== 'cancelada' && rows(t).some(r =>
+      r.cliente_id === row.cliente_id && r.plano_id === row.plano_id && r.status !== 'cancelada')) {
+      const err = new Error('duplicate key value violates unique constraint on assinaturas'); err.code = '23505'; throw err;
+    }
     if (UNICAS[t] && rows(t).some(r => UNICAS[t].every(c => r[c] === row[c]))) {
       const err = new Error(`duplicate key value violates unique constraint on ${t}`); err.code = '23505'; throw err;
     }
@@ -143,6 +147,32 @@ function installMemoryBackend(seed = {}) {
   }
   P.insert = async function (t, p) { return insert.call(this, t, p); };
   P.insertScoped = P.insert;
+  // Espelho da RPC LAB #333: trecho síncrono, sem await entre inserts. Rollback apenas das linhas
+  // desta operação (não snapshots globais que apagariam operações de outras janelas).
+  P.venderAssinaturaPaga = async function ({ clienteId, plano, inicio, dia, vencimento, forma, observacao, actorId, podeForaVitrine }) {
+    const atual = rows('assinatura_planos').find(p => p.id === plano.id && p.empresa_id === this.empresaId);
+    const campo = (field) => createAppError('INVALID_FIELD', 'Dados da contratação alterados ou inválidos.', 422, { field });
+    if (!inicio || !dia || !vencimento || inicio > dia || diasEntre(inicio, dia) > 400) throw campo('inicio');
+    if (!atual || atual.arquivado_em) throw campo('planoId');
+    if (atual.disponivel_venda === false && podeForaVitrine !== true) throw createAppError('PLANO_FORA_DE_VENDA', 'Plano fora da vitrine: só a gestão pode contratar no balcão.', 403);
+    if (['preco_centavos','tipo_vencimento','dia_vencimento'].some(k => (atual[k] ?? null) !== (plano[k] ?? null))) throw createAppError('ASSINATURA_PLANO_ALTERADO', 'O plano mudou. Confira a contratação antes de pagar.', 409);
+    if (!rows('clientes').some(c => c.id === clienteId && c.empresa_id === this.empresaId)) throw campo('clienteId');
+    if (!rows('formas_pagamento').some(f => f.empresa_id === this.empresaId && f.code === forma && f.ativo !== false)) throw campo('pagamento.forma');
+    const aId = randomUUID(), cId = randomUUID(), agora = clock.agora().toISOString();
+    const autoria = { created_at: agora, created_by: actorId || null, updated_at: agora, updated_by: actorId || null };
+    try {
+      const a = insert.call(this, 'assinaturas', { id: aId, cliente_id: clienteId, plano_id: plano.id, status: 'ativa', inicio, ...autoria });
+      insert.call(this, 'assinatura_cobrancas', { id: cId, assinatura_id: aId, ciclo_inicio: inicio, vencimento,
+        valor_centavos: atual.preco_centavos, estado: 'paga', pago_em: dia, forma, observacao, ...autoria });
+      return a;
+    } catch (err) {
+      for (const [t, id] of [['assinatura_cobrancas', cId], ['assinaturas', aId]]) {
+        const i = rows(t).findIndex(r => r.id === id && r.empresa_id === this.empresaId);
+        if (i !== -1) rows(t).splice(i, 1);
+      }
+      throw err;
+    }
+  };
   P.deleteScoped = async function (t, id) {
     const i = rows(t).findIndex(r => r.id === id && r.empresa_id === this.empresaId);
     if (i >= 0) rows(t).splice(i, 1);

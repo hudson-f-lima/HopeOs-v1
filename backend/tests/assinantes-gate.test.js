@@ -104,6 +104,43 @@ const tests = [];
 const test = (n, f) => tests.push({ n, f });
 const ids = {};
 
+test('AT01 cobrança inicial falha na persistência: 500 deixa 0/0; retry explícito cria 1/1', async () => {
+  db.assinaturas ||= []; db.assinatura_cobrancas ||= [];
+  const clienteId = randomUUID();
+  db.clientes.push({ id: clienteId, empresa_id: A, nome: 'AT01', ativo: true });
+  const vendas = () => db.assinaturas.filter(a => a.cliente_id === clienteId);
+  const cobrancas = () => db.assinatura_cobrancas.filter(c => vendas().some(a => a.id === c.assinatura_id));
+  const req = () => request('POST', '/api/assinaturas', { token: 'h.recep.a', body: { clienteId, planoId: SMART, pagamento: { forma: 'pix' } } });
+  const orig = db.assinatura_cobrancas.push;
+  db.assinatura_cobrancas.push = function(c) {
+    if (vendas().some(a => a.id === c.assinatura_id)) throw new Error('falha persistência de cobrança injetada');
+    return orig.call(this, c);
+  };
+  let r;
+  try { r = await req(); } finally { db.assinatura_cobrancas.push = orig; }
+  assert.equal(r.status, 500, r.raw);
+  assert.deepStrictEqual([vendas().length,cobrancas().length],[0,0]);
+  assert.equal((await req()).status,201);
+  assert.deepStrictEqual([vendas().length,cobrancas().length],[1,1]);
+  assert.equal(code(await req()),'ASSINATURA_DUPLICADA');
+  assert.equal(cobrancas().length,1);
+});
+
+test('AT02 duas janelas, formas distintas: uma venda; futuro/sem pagamento mantêm contrato', async () => {
+  const clienteId = randomUUID(), futuroId = randomUUID(), semId = randomUUID();
+  for (const id of [clienteId,futuroId,semId]) db.clientes.push({ id, empresa_id: A, nome: id, ativo: true });
+  const vender = (id,pagamento,inicio) => request('POST','/api/assinaturas',{token:'h.recep.a',body:{clienteId:id,planoId:SMART,pagamento,inicio}});
+  const rs = await Promise.all([vender(clienteId,{forma:'pix'}),vender(clienteId,{forma:'dinheiro'})]);
+  assert.deepStrictEqual(rs.map(r=>r.status).sort(),[201,409]);
+  const assinaturas = id=>db.assinaturas.filter(a=>a.cliente_id===id);
+  const cobrancas = id=>db.assinatura_cobrancas.filter(c=>assinaturas(id).some(a=>a.id===c.assinatura_id));
+  assert.deepStrictEqual([assinaturas(clienteId).length,cobrancas(clienteId).length],[1,1]);
+  assert.equal(cobrancas(clienteId)[0].forma,rs[0].status===201?'pix':'dinheiro');
+  assert.equal((await vender(futuroId,{forma:'pix'},'2026-11-17')).status,201);
+  assert.equal((await vender(semId)).status,201);
+  assert.deepStrictEqual([assinaturas(futuroId).length,cobrancas(futuroId).length,assinaturas(semId).length,cobrancas(semId).length],[1,0,1,0]);
+});
+
 test('A01 vender com pagamento: em dia, ciclo de um mês a partir de hoje, valor do plano (nunca o da tela)', async () => {
   const r = await request('POST', '/api/assinaturas', { token: 'h.recep.a', body: { clienteId: CLI1, planoId: SMART, pagamento: { forma: 'pix' }, valorCentavos: 1 } });
   assert.strictEqual(r.status, 201, r.raw);

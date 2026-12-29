@@ -16,7 +16,7 @@ const clock = require('../config/clock');
 const { validateUUID } = require('../validators/cadastros.validator');
 const { agoraNoFuso } = require('../engines/SlotEngine');
 const { avaliarUso, precoDeTabela } = require('../engines/AssinaturaRegrasEngine');
-const { cicloDe, situacao, historicoDoCiclo, ciclosAte, somarDias, diasEntre } = require('../engines/AssinaturaCicloEngine');
+const { cicloDe, situacao, historicoDoCiclo, ciclosAte, somarDias, diasEntre, vencimentoDoCiclo } = require('../engines/AssinaturaCicloEngine');
 
 const router = express.Router();
 const DATA_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -178,7 +178,8 @@ router.post('/assinaturas', authorize('assinatura:vender'), async (req, res, nex
     const inicio = b.inicio ? data(b.inicio, 'inicio') : dia;
     if (diasEntre(dia, inicio) > 60 || diasEntre(inicio, dia) > 400) throw invalido('inicio', 'Início entre 400 dias atrás e 60 dias à frente.');
     const repo = new SupabaseRepository(req.auth.empresa_id);
-    const plano = await repo.getByIdScoped('assinatura_planos', b.planoId);
+    const planoLido = await repo.getByIdScoped('assinatura_planos', b.planoId);
+    const plano = planoLido && { ...planoLido };
     if (!plano || plano.arquivado_em) throw invalido('planoId', 'Plano não encontrado.');
     // Hotfix H: "fora da vitrine" esconde o plano do canal público, não do balcão. Gestão
     // (assinatura:gerir) contrata no balcão; quem só vende o que está à venda recebe 403.
@@ -196,15 +197,19 @@ router.post('/assinaturas', authorize('assinatura:vender'), async (req, res, nex
     const agora = clock.agora().toISOString();
     let a;
     try {
-      a = await repo.insertScoped('assinaturas', { cliente_id: b.clienteId, plano_id: b.planoId, status: 'ativa', inicio,
-        created_at: agora, created_by: actorId || null, updated_at: agora, updated_by: actorId || null });
+      // LAB #333: venda inicial paga é indivisível. A RPC candidata fica apenas no laboratório;
+      // ausência ou erro da RPC NÃO degrada para dois INSERTs independentes.
+      if (b.pagamento && inicio <= dia) {
+        a = await repo.venderAssinaturaPaga({ clienteId: b.clienteId, plano, inicio, dia,
+          vencimento: vencimentoDoCiclo(plano, inicio), forma, observacao, actorId,
+          podeForaVitrine: pode(req.auth, 'assinatura:gerir') });
+      } else {
+        a = await repo.insertScoped('assinaturas', { cliente_id: b.clienteId, plano_id: b.planoId, status: 'ativa', inicio,
+          created_at: agora, created_by: actorId || null, updated_at: agora, updated_by: actorId || null });
+      }
     } catch (err) {
       if (err && err.code === '23505') throw createAppError('ASSINATURA_DUPLICADA', 'Este cliente já tem este plano.', 409);
       throw err;
-    }
-    // Pagamento do 1º ciclo junto com a venda (opcional).
-    if (b.pagamento && inicio <= dia) {
-      await registrarPagamento(repo, a, plano, inicio, { forma, observacao, actorId });
     }
     const ctx = await carregarContexto(repo, { id: a.id });
     res.status(201).json({ ok: true, data: montar(ctx, a, dia) });
@@ -242,7 +247,6 @@ async function registrarPagamento(repo, a, plano, cicloInicio, { forma, observac
     throw createAppError(existente.estado === 'paga' ? 'COBRANCA_JA_PAGA' : 'COBRANCA_DISPENSADA',
       existente.estado === 'paga' ? 'Este ciclo já está pago.' : 'Este ciclo foi dispensado (pausa).', 409);
   }
-  const { vencimentoDoCiclo } = require('../engines/AssinaturaCicloEngine');
   const agora = clock.agora().toISOString();
   try {
     return await repo.insertScoped('assinatura_cobrancas', { assinatura_id: a.id, ciclo_inicio: cicloInicio, vencimento: vencimentoDoCiclo(plano, cicloInicio),
