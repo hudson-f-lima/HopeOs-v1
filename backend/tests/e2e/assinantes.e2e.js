@@ -56,6 +56,23 @@ const fuso = d => d.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' 
   const [c1, c2] = clientes;
   await r.click('#btnAssNova');
   await r.selectOption('#assCliente', c1.id); await r.selectOption('#assPlano', plano.data.id);
+  // Retorno ao app: uma leitura indisponível não pode apagar escolhas não enviadas.
+  const inicioRascunho = fuso(new Date(Date.now() - 864e5));
+  await r.fill('#assInicio', inicioRascunho); await r.uncheck('#assPagoAgora');
+  const lerRascunho = () => r.evaluate(() => [
+    ...['assCliente', 'assPlano', 'assInicio', 'assForma'].map(id => document.getElementById(id)?.value),
+    document.getElementById('assPagoAgora')?.checked
+  ]);
+  const rascunhoAntes = await lerRascunho();
+  await r.route('**/api/assinaturas', rota => rota.fulfill({ status: 503, contentType: 'application/json', body: '{"ok":false,"error":{"message":"fora do ar"}}' }));
+  await r.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await r.waitForFunction(() => !document.getElementById('formAssinatura'));
+  await r.unroute('**/api/assinaturas');
+  await r.click('#subtabBtnAssinantes');
+  await r.waitForSelector('#formAssinatura');
+  if (JSON.stringify(await lerRascunho()) !== JSON.stringify(rascunhoAntes)) errs.push('rascunho da assinatura perdido após falha no retorno ao app');
+  await r.selectOption('#assCliente', c1.id); await r.selectOption('#assPlano', plano.data.id);
+  await r.fill('#assInicio', fuso(new Date())); await r.check('#assPagoAgora');
   await r.click('#btnAssSalvar');
   await r.waitForSelector('.assinante-card', { timeout: 8000 });
   const t1 = (await cardDe(r, c1.nome).innerText()).replace(/\s+/g, ' ');

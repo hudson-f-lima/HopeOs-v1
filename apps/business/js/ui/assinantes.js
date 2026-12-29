@@ -105,6 +105,7 @@ async function carregarRelatorio() {
 }
 
 // O topo é redesenhado inteiro (mês do resumo): o que já foi escolhido na nova assinatura volta.
+let rascunhoNovaPendente = null;
 const CAMPOS_NOVA = ['assCliente', 'assPlano', 'assInicio', 'assForma'];
 function lerFormNova() {
   if (!el('formAssinatura')) return null;
@@ -156,7 +157,7 @@ function render() {
 
 function renderTopo() {
   if (!el('assTopo')) return; // a lista falhou ao carregar
-  const rascunhoNova = lerFormNova();
+  const rascunhoNova = lerFormNova() ?? rascunhoNovaPendente;
   const focoTopo = el('assTopo').contains(document.activeElement) ? document.activeElement.id : '';
   const contagem = ['em_dia', 'atrasada', 'suspensa'].map(e => lista.filter(a => a.situacao.estado === e).length);
   el('assTopo').innerHTML =
@@ -174,6 +175,7 @@ function renderTopo() {
     if (mesRelatorio) cal.setSelection({ month: mesRelatorio });
   }
   restaurarFormNova(rascunhoNova);
+  rascunhoNovaPendente = null;
   if (focoTopo) el(focoTopo)?.focus({ preventScroll: true });
 }
 
@@ -235,6 +237,7 @@ export async function carregarAssinantes() {
   const atual = () => meu === seqLista && contextoValido() && sessionPode('assinatura:ver');
   if (desatualizada) {
     desatualizada = false;
+    rascunhoNovaPendente = lerFormNova() ?? rascunhoNovaPendente;
     guardarFormas();
     el('assinantesConteudo').textContent = 'Atualizando…';
   }
@@ -245,7 +248,10 @@ export async function carregarAssinantes() {
     render();
     // A troca de mês durante essa leitura já iniciou sua própria consulta.
     if (geracaoRelatorio === seqRelatorio) carregarRelatorio();
-  } catch (err) { if (atual()) { guardarFormas(); el('assinantesConteudo').textContent = err.message; } }
+  } catch (err) { if (atual()) {
+    rascunhoNovaPendente = lerFormNova() ?? rascunhoNovaPendente;
+    guardarFormas(); el('assinantesConteudo').textContent = err.message;
+  } }
 }
 
 export function initAssinantes() {
@@ -291,6 +297,7 @@ export function initAssinantes() {
     lista = []; planos = []; filtro = ''; novaAberta = false; relatorio = null;
     mesRelatorio = hojeLocal().slice(0, 7);
     formaDoCiclo.clear();
+    rascunhoNovaPendente = null;
     desatualizada = true;
     c.textContent = '';
   });
