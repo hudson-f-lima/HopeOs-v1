@@ -1277,6 +1277,10 @@ function showConflictDialog(profissionalId, data, hora, min, duracaoMin, onConfi
 }
 
 function executarReagendar(agId, profId, data, horario, permitirConflito, foraDaDisponibilidade = false, aceitarAvisos = false, opcoes = {}) {
+  // Quem começou é quem envia: a pergunta, o Desfazer e o aviso não passam para outra pessoa que entrou no app.
+  const mesmoAcesso = opcoes.mesmoAcesso || guardarAcesso();
+  opcoes = { ...opcoes, mesmoAcesso };
+  if (!mesmoAcesso()) { showBanner(new StaleContextError().message, 'warning'); return Promise.resolve(); }
   return api('/agenda/' + agId + '/status', {
     method: 'PATCH',
     body: {
@@ -1291,11 +1295,13 @@ function executarReagendar(agId, profId, data, horario, permitirConflito, foraDa
     }
   })
   .then(async r => {
+    if (!mesmoAcesso()) return r;
     navigator.vibrate?.([10, 50, 10]);
     const novoId = r && r.novo && r.novo.id;
     // Mudou de dia: a tela acompanha o horário, na ida e no Desfazer.
     if (opcoes.seguirDia) { state.selectedDay = data; state.currentWeekStart = startOfWeek(data); }
     await loadWeekAgenda();
+    if (!mesmoAcesso()) return r;
     if (novoId && opcoes.focar) focarCard(novoId);
     // Desfazer (D-078): 8 s para voltar ao horário e ao profissional de antes. É outra
     // remarcação no servidor (com as mesmas checagens), nunca só a tela.
@@ -1305,12 +1311,13 @@ function executarReagendar(agId, profId, data, horario, permitirConflito, foraDa
         type: 'success',
         message: 'Remarcado para ' + horario + ' com ' + (findProfissionalNome(profId) || 'o profissional') + '.', // showToast escapa o texto
         duration: 8000,
-        action: { label: 'Desfazer', onClick: () => executarReagendar(novoId, v.profId, v.data, v.horario, false, false, false, { focar: opcoes.focar, seguirDia: opcoes.seguirDia, novaDuracaoMin: v.duracao >= 10 && v.duracao <= 480 ? v.duracao : undefined }) }
+        action: { label: 'Desfazer', onClick: () => executarReagendar(novoId, v.profId, v.data, v.horario, false, false, false, { mesmoAcesso, focar: opcoes.focar, seguirDia: opcoes.seguirDia, novaDuracaoMin: v.duracao >= 10 && v.duracao <= 480 ? v.duracao : undefined }) }
       });
     }
     return r;
   })
   .catch(async err => {
+    if (!mesmoAcesso()) return;
     if (!foraDaDisponibilidade && await confirmarForaDaDisponibilidade(err, 'Remarcar')) return executarReagendar(agId, profId, data, horario, permitirConflito, true, aceitarAvisos, opcoes);
     if (!aceitarAvisos && await confirmarRegras(err)) return executarReagendar(agId, profId, data, horario, permitirConflito, foraDaDisponibilidade, true, opcoes);
     if (!permitirConflito && await confirmarEncaixe(err)) return executarReagendar(agId, profId, data, horario, true, foraDaDisponibilidade, aceitarAvisos, opcoes);

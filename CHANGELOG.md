@@ -4,6 +4,7 @@
 
 - O horário de outro dia, que não fecha a comanda, ganha o botão "Trazer para hoje". Ele remarca para a hora de agora com o mesmo profissional e serviço, a tela vai para o dia de hoje e o aviso oferece Desfazer.
 - Valem as regras de sempre da agenda: fora da escala, horário ocupado e exceções perguntam antes, e tudo fica no histórico.
+- Se outra pessoa entra no app no meio de uma remarcação, a pergunta e o Desfazer não gravam no nome dela. Vale também para o arraste.
 - Não aparece em atendimento com vários serviços, em horário com sinal, em quem já está na cadeira nem para quem não pode editar a agenda.
 - Só tela. Sem mudança nas regras da agenda, no servidor ou migration.
 
