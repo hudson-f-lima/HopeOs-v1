@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
 const { chromium } = require('playwright');
+const formulario = require('./montar-agendamento');
 const { sairDaConta, isolarFontesExternas } = require('./navegacao');
 
 const API = 'http://127.0.0.1:3399';
@@ -78,9 +79,9 @@ async function db(tabela) {
 }
 
 async function validarAgendamento(p) {
-  await p.click('#fab');
+  await formulario.abrirPeloMais(p);
+  await formulario.semCliente(p);
   const amanha = new Date(Date.now() + 864e5).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
-  await p.fill('#agData', amanha);
   const [usuarios, saloes, profissionais, servicos, antes] = await Promise.all([
     db('app_users'), db('empresas'), db('profissionais'), db('servicos'), db('agendamentos')
   ]);
@@ -88,15 +89,16 @@ async function validarAgendamento(p) {
   const corte = servicos.find(s => s.nome === 'Corte');
   const ana = profissionais.find(prof => prof.nome === 'Ana');
   assert.ok(admin && saloes.length === 1 && corte && ana, 'fixtures de autoria, tenant e agenda');
-  await p.fill('#agServico', 'Corte');
-  await p.locator(`#agServico ~ div [data-value="${corte.id}"]`).click();
-  await p.fill('#agProfissional', 'Ana');
-  await p.locator(`#agProfissional ~ div [data-value="${ana.id}"]`).click();
+  await formulario.escolherServico(p, 'Corte');
+  await formulario.escolherProfissional(p, 'Ana');
+  await p.click('#anQuando');
+  await p.fill('#agData', amanha);
+  await p.dispatchEvent('#agData', 'change');
   await p.locator('.ag-slot.recomendado').first().click();
   const horario = await p.inputValue('#agHorario');
   assert.match(horario, /^\d{2}:\d{2}$/);
   const gravacao = esperarResposta(p, '/agenda', 'POST');
-  await p.click('#btnConfirmarNovoAgendamento');
+  await formulario.agendar(p);
   assert.equal((await gravacao).status(), 201, 'POST /agenda deve criar o agendamento');
   await p.locator('#modalNovoAgendamento').waitFor({ state: 'hidden' });
   const anteriores = new Set(antes.map(a => a.id));

@@ -38,6 +38,7 @@
 <link rel="stylesheet" href="css/date-calendar.css"/>
 <link rel="stylesheet" href="css/hope-switch.css"/>
 <link rel="stylesheet" href="css/checkout-onda05.css"/>
+<link rel="stylesheet" href="css/novo-agendamento.css"/>
 <link rel="stylesheet" href="css/ficha-conta.css"/>
 </head>
 <body>
@@ -1075,67 +1076,105 @@
   </div>
 </div>
 
-<div class="modal-backdrop hidden" id="modalNovoAgendamento">
-  <div class="modal-box">
-    <h2>Novo agendamento</h2>
-    <div class="field">
-      <label for="agCliente">Cliente (opcional)</label>
-      <input id="agCliente" type="text" placeholder="Digite cliente..." style="width:100%; padding:10px 12px; border-radius:10px; border:1px solid var(--md-surface-variant); background:var(--md-surface);"/>
+<div class="modal-backdrop hidden" id="modalNovoAgendamento" role="dialog" aria-modal="true" aria-labelledby="anTitulo">
+  <div class="modal-box an-box">
+    <h2 id="anTitulo">Novo agendamento</h2>
+    <div class="co-par" role="group" aria-label="Quando e com quem">
+      <button type="button" class="co-tile" id="anQuando" aria-haspopup="dialog"><span><small>Quando</small><b id="anHora">Escolher</b><small id="anDia">Dia e horário</small></span><svg class="co-lapis" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4.5L16.5 4a2.1 2.1 0 013 3L8 18.5z"/><path d="M14 6.5l3 3"/></svg></button>
+      <button type="button" class="co-tile" id="anQuem" aria-haspopup="dialog"><span><small>Colaborador</small><b id="anQuemNome">Quem estiver livre</b><small id="anQuemInfo">Ou escolha a pessoa</small></span><svg class="co-lapis" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4.5L16.5 4a2.1 2.1 0 013 3L8 18.5z"/><path d="M14 6.5l3 3"/></svg></button>
+    </div>
+    <section class="co-bloco" aria-label="Cliente">
+      <button type="button" class="an-linha" id="anCliente" aria-haspopup="dialog"><span><small>Cliente</small><b id="anClienteNome">Escolher</b></span><svg class="co-lapis" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4.5L16.5 4a2.1 2.1 0 013 3L8 18.5z"/><path d="M14 6.5l3 3"/></svg></button>
       <p id="agReguaAviso" class="regua-aviso hidden" role="status"></p>
-      <button type="button" class="btn-link" id="btnAgNovoCliente">+ Cadastrar cliente novo</button>
-      <div id="agNovoCliente" class="ag-novo-cliente hidden">
-        <label for="agNovoClienteNome">Nome do cliente</label>
-        <input id="agNovoClienteNome" type="text" autocomplete="off" maxlength="120"/>
-        <label for="agNovoClienteZap">WhatsApp (opcional)</label>
-        <input id="agNovoClienteZap" type="tel" inputmode="tel" autocomplete="off" maxlength="30"/>
-        <p id="agNovoClienteErro" class="body-sm hidden" role="alert"></p>
-        <div class="ag-novo-cliente-acoes">
-          <button type="button" class="btn btn-secondary" id="btnAgNovoClienteCancelar">Cancelar</button>
-          <button type="button" class="btn btn-primary" id="btnAgNovoClienteSalvar">Salvar cliente</button>
-        </div>
-      </div>
-    </div>
-    <div class="field">
-      <label for="agServico">Serviço</label>
-      <input id="agServico" type="text" placeholder="Digite serviço..." style="width:100%; padding:10px 12px; border-radius:10px; border:1px solid var(--md-surface-variant); background:var(--md-surface);"/>
-    </div>
-    <div class="field">
-      <label for="agProfissional">Profissional</label>
-      <input id="agProfissional" type="text" placeholder="Digite profissional..." style="width:100%; padding:10px 12px; border-radius:10px; border:1px solid var(--md-surface-variant); background:var(--md-surface);"/>
-    </div>
-    <div class="field">
-      <label for="agData">Data</label>
-      <input id="agData" type="date"/>
-    </div>
-    <div class="field">
-      <label for="agHorario">Horário</label>
-      <input id="agHorario" type="time"/>
-      <div id="agSlots" class="ag-slots" aria-live="polite"></div>
-    </div>
-    <div class="field">
-      <div id="agExtras" class="ag-extras"></div>
-      <button type="button" class="btn-link" id="btnAgAddServico">+ Adicionar serviço</button>
-    </div>
-    <div class="field hidden" id="agRepetirBox">
-      <label for="agRepetir">Repetir</label>
-      <select id="agRepetir">
-        <option value="">Não repete</option>
-        <option value="semanal">Toda semana</option>
-        <option value="quinzenal">A cada 15 dias</option>
-        <option value="mensal">Todo mês</option>
-      </select>
-      <div class="hidden" id="agOcorrenciasBox" style="margin-top:6px;">
-        <label for="agOcorrencias">Quantas vezes</label>
-        <input id="agOcorrencias" type="number" min="2" max="52" value="8" inputmode="numeric"/>
-      </div>
-    </div>
-    <p id="agDuracaoPreview" class="body-sm text-tertiary mb-md"></p>
-    <div style="display:flex;gap:8px;">
-      <button class="btn btn-secondary" id="btnCancelarNovoAgendamento" style="flex:1;">Cancelar</button>
-      <button class="btn btn-primary" id="btnConfirmarNovoAgendamento" style="flex:1;">Agendar</button>
+      <p id="anClienteDado" class="an-dado hidden" role="status"></p>
+    </section>
+    <section class="co-bloco" aria-labelledby="anServicoTitulo">
+      <h3 class="co-bloco-titulo" id="anServicoTitulo">Serviço</h3>
+      <div id="anItens"></div>
+      <div class="an-sugestoes" id="anSugestoes"></div>
+    </section>
+    <button type="button" class="co-bloco an-linha hidden" id="agRepetirBox" aria-haspopup="dialog"><span><b id="anRepetir">Repetir este horário</b><small id="anRepetirInfo"></small></span><svg class="co-lapis" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4.5L16.5 4a2.1 2.1 0 013 3L8 18.5z"/><path d="M14 6.5l3 3"/></svg></button>
+    <div class="an-barra">
+      <p id="anSituacao" role="status"></p>
+      <div id="anLivres" class="co-opcoes"></div>
+      <button type="button" class="co-link hidden" id="btnAnMais"></button>
+      <button type="button" class="co-link hidden" id="btnAnCombinacoes">Ver outras combinações</button>
+      <button type="button" class="co-cta co-cta-falta hidden" id="btnAnFalta"></button>
+      <button type="button" class="co-cta co-cta-falta hidden" id="btnAnEncaixar"></button>
+      <button type="button" class="co-cta" id="btnConfirmarNovoAgendamento">Agendar</button>
+      <button type="button" class="hidden" id="btnCancelarNovoAgendamento">Cancelar</button>
     </div>
   </div>
 </div>
+
+<!-- Janelas de escolha do novo agendamento (agendaNovo.js). Os campos guardam o que foi escolhido. -->
+<dialog id="dlgAgCliente" class="co-dlg" aria-labelledby="dlgAgClienteTitulo">
+  <div class="co-dlg-cab"><h2 id="dlgAgClienteTitulo">Cliente</h2><button type="button" class="co-link" data-an-fechar>Fechar</button></div>
+  <div class="co-busca"><input id="agCliente" type="search" enterkeyhint="search" autocomplete="off" class="input-light" placeholder="Nome ou final do telefone" aria-label="Buscar cliente"/></div>
+  <button type="button" class="co-opcao co-opcao-linha" id="btnAgNovoCliente">Cadastrar cliente novo</button>
+  <div id="agNovoCliente" class="ag-novo-cliente hidden">
+    <label for="agNovoClienteNome">Nome do cliente</label>
+    <input id="agNovoClienteNome" type="text" autocomplete="off" maxlength="120" class="input-light"/>
+    <label for="agNovoClienteZap">WhatsApp (opcional)</label>
+    <input id="agNovoClienteZap" type="tel" inputmode="tel" autocomplete="off" maxlength="30" class="input-light"/>
+    <p id="agNovoClienteErro" class="body-sm hidden" role="alert"></p>
+    <div class="co-dlg-acoes">
+      <button type="button" class="co-opcao" id="btnAgNovoClienteCancelar">Voltar</button>
+      <button type="button" class="co-cta" id="btnAgNovoClienteSalvar">Salvar</button>
+    </div>
+  </div>
+  <button type="button" class="co-link" id="btnAnSemCliente">Agendar sem cliente</button>
+</dialog>
+
+<dialog id="dlgAgServico" class="co-dlg" aria-labelledby="dlgAgServicoTitulo">
+  <div class="co-dlg-cab"><h2 id="dlgAgServicoTitulo">Serviço</h2><button type="button" class="co-link" data-an-fechar>Fechar</button></div>
+  <div class="co-busca"><input id="agServico" type="search" enterkeyhint="search" autocomplete="off" class="input-light" placeholder="Nome do serviço" aria-label="Buscar serviço"/></div>
+</dialog>
+
+<dialog id="dlgAgServicoMais" class="co-dlg" aria-labelledby="dlgAgServicoMaisTitulo">
+  <div class="co-dlg-cab"><h2 id="dlgAgServicoMaisTitulo">Mais um serviço</h2><button type="button" class="co-link" data-an-fechar>Fechar</button></div>
+  <div class="co-busca"><input id="agServicoMais" type="search" enterkeyhint="search" autocomplete="off" class="input-light" placeholder="Nome do serviço" aria-label="Buscar mais um serviço"/></div>
+</dialog>
+
+<dialog id="dlgAgProfissional" class="co-dlg" aria-labelledby="dlgAgProfissionalTitulo">
+  <div class="co-dlg-cab"><h2 id="dlgAgProfissionalTitulo">Colaborador</h2><button type="button" class="co-link" data-an-fechar>Fechar</button></div>
+  <div class="co-busca"><input id="agProfissional" type="search" enterkeyhint="search" autocomplete="off" class="input-light" placeholder="Nome do colaborador" aria-label="Buscar colaborador"/></div>
+  <button type="button" class="co-link" id="btnAnQualquer">Quem estiver livre</button>
+</dialog>
+
+<dialog id="dlgAgItem" class="co-dlg" aria-labelledby="dlgAgItemTitulo">
+  <div class="co-dlg-cab"><h2 id="dlgAgItemTitulo" tabindex="-1" autofocus>Serviço</h2><button type="button" class="co-link" data-an-fechar>Fechar</button></div>
+  <p class="co-dlg-nota" id="anItemNota"></p>
+  <button type="button" class="co-opcao co-opcao-linha hidden" id="btnAnDuracaoServico"></button>
+  <div class="co-busca hidden" id="anItemQuem"><input id="agItemProfissional" type="search" enterkeyhint="search" autocomplete="off" class="input-light" placeholder="Quem faz" aria-label="Buscar quem faz"/></div>
+  <div class="co-dlg-acoes"><button type="button" class="co-opcao co-opcao-perigo" id="btnAnTirar">Tirar</button><button type="button" class="co-cta" data-an-fechar>Pronto</button></div>
+</dialog>
+
+<dialog id="dlgAgQuando" class="co-dlg" aria-labelledby="dlgAgQuandoTitulo">
+  <div class="co-dlg-cab"><h2 id="dlgAgQuandoTitulo" tabindex="-1" autofocus>Quando</h2><button type="button" class="co-link" data-an-fechar>Fechar</button></div>
+  <div id="anDias" class="an-dias" role="group" aria-label="Dia"></div>
+  <div id="agSlots" class="ag-slots" aria-live="polite"></div>
+  <div id="anOutros" class="co-opcoes" role="group" aria-label="Livres nesse dia com outra pessoa"></div>
+  <p id="agDuracaoPreview" class="co-dlg-nota"></p>
+  <div class="co-dlg-acoes">
+    <label class="an-campo">Outra data<input id="agData" type="date" class="input-light"/></label>
+    <label class="an-campo">Outra hora<input id="agHorario" type="time" class="input-light"/></label>
+  </div>
+  <button type="button" class="co-cta" data-an-fechar>Pronto</button>
+</dialog>
+
+<dialog id="dlgAgRepetir" class="co-dlg" aria-labelledby="dlgAgRepetirTitulo">
+  <div class="co-dlg-cab"><h2 id="dlgAgRepetirTitulo" tabindex="-1" autofocus>Repetir</h2><button type="button" class="co-link" data-an-fechar>Fechar</button></div>
+  <label class="an-campo">De quanto em quanto tempo<select id="agRepetir" class="input-light">
+    <option value="">Não repete</option>
+    <option value="semanal">Toda semana</option>
+    <option value="quinzenal">A cada 15 dias</option>
+    <option value="mensal">Todo mês</option>
+  </select></label>
+  <label class="an-campo hidden" id="agOcorrenciasBox">Quantas vezes<input id="agOcorrencias" type="number" min="2" max="52" value="8" inputmode="numeric" class="input-light"/></label>
+  <p id="anRepetirPrevia" class="co-dlg-nota" role="status"></p>
+  <button type="button" class="co-cta" data-an-fechar>Pronto</button>
+</dialog>
 
 <div class="modal-backdrop hidden" id="modalReagendar">
   <div class="modal-box">

@@ -1,5 +1,39 @@
 # Changelog
 
+## Agenda: "Trazer para hoje"
+
+- O horário de outro dia, que não fecha a comanda, ganha o botão "Trazer para hoje". Ele remarca para a hora de agora com o mesmo profissional e serviço, a tela vai para o dia de hoje e o aviso oferece Desfazer.
+- Valem as regras de sempre da agenda: fora da escala, horário ocupado e exceções perguntam antes, e tudo fica no histórico.
+- Se outra pessoa entra no app no meio de uma remarcação, a pergunta e o Desfazer não gravam no nome dela. Vale também para o arraste.
+- Não aparece em atendimento com vários serviços, em horário com sinal, em quem já está na cadeira nem para quem não pode editar a agenda.
+- Só tela. Sem mudança nas regras da agenda, no servidor ou migration.
+
+## Preço combinado e cortesia na tela da comanda
+
+- Tocar no serviço permite combinar outro preço, para mais ou para menos. Zero entra como cortesia, sem comissão, e o botão diz isso antes de confirmar.
+- O item mostra o preço de tabela riscado ao lado do que vale. Um toque volta à tabela. Trocar o serviço, ou o cliente por outro, também volta, e a tela avisa.
+- Enquanto a consulta do plano do cliente não responde, o campo do preço espera. Se ela falhar, o preço só abre depois de escolher não usar o plano.
+- Quem não foi liberado pelo proprietário vê o preço, sem o campo.
+- Em Comandas, o detalhe da venda diz quem combinou o preço ou deu a cortesia. Sem migration.
+
+## Novo agendamento em cartões
+
+- A janela troca seis campos abertos por cartões de Quando, Colaborador, Cliente e Serviço, com o mesmo desenho da comanda. Um botão só: ele diz o que falta ou agenda.
+- Cliente escolhido traz o que costuma fazer, o próximo horário e as faltas seguidas. Agendar sem cliente continua possível, por escolha.
+- Sem horário escolhido, a tela oferece os três primeiros livres. O botão + deixa de sugerir a próxima meia hora.
+- Vários serviços mostram a hora de cada um antes de gravar. Ocupado ou fora da escala aparece antes do toque, e o encaixe fica num botão separado.
+- Quando a pessoa escolhida não pode, a tela oferece outra livre na mesma hora e troca só quem não pode, também com vários serviços. Se ninguém pode, ela diz.
+- Sem hora escolhida, mostra quem atende antes. No dia sem vaga, a janela Quando mostra quem mais atende.
+- Se a resposta se perde, a tela diz que não sabe se gravou e confere na agenda antes de deixar agendar de novo. Resposta atrasada não fecha o agendamento seguinte, e só quem abriu a janela grava. Fechar a janela antes do envio não grava, e a tela diz isso. Combinação ou prévia que chega atrasada não entra em outro pedido.
+- A janela de confirmação do app, como "Fora do horário", abre no meio da tela. Antes ficava presa no canto.
+- Só tela. Sem mudança nas regras da agenda, no servidor ou migration.
+
+## Assinantes: a busca não perde letra no teclado do celular
+
+- O campo de busca não é mais recriado a cada letra; só a lista e o resumo mudam. Antes, o teclado do celular podia perder ou repetir letras no meio da palavra.
+- A forma de pagamento escolhida no cartão do assinante não volta mais para a primeira da lista quando o resumo do mês chega ou a busca muda. Antes, o pagamento podia ser gravado na forma errada, sem aviso.
+- Só tela. Sem mudança de conta, servidor ou migration.
+
 ## Assinantes: a busca não perde o cursor
 
 - Quando a lista ou o resumo do mês chega depois, o campo em uso continua com o cursor e o texto. Antes, quem digitava rápido perdia as letras seguintes.
