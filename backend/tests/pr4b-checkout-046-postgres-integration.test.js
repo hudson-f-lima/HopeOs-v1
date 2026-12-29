@@ -889,6 +889,61 @@ test('P0 #324 PG17: identificar on checkout, rollback e corrida por um mesmo hor
       const saldos = await q('select id, wallet_balance_cents from public.clientes where empresa_id=$1', [f.empresa]);
       assert.equal(Number(saldos.rows.find(c => c.id === pedidos[i].clienteId).wallet_balance_cents), 0);
       assert.equal(Number(saldos.rows.find(c => c.id === pedidos[1-i].clienteId).wallet_balance_cents), 1000);
+
+      // #327: real PG17, identificação antecipada e alteração com prova; fechamento antigo deve recusar.
+      const ag2 = { ...ag, id: randomUUID(), horario: '10:00:00' };
+      await q("insert into public.agendamentos(id,empresa_id,unidade_id,profissional_id,servico_id,data,horario,status) values($1,$2,$3,$4,$5,$6,$7,$8)",
+        [ag2.id, f.empresa, ag2.unidade_id, ag2.profissional_id, ag2.servico_id, ag2.data, ag2.horario, ag2.status]);
+      const rota = `/agenda/${ag2.id}/identificar-cliente`;
+      const [c1,c2] = f.clientes;
+      const primeira = { clienteId: c1, anteriorId: null, eventoId: null, chave: randomUUID() };
+      const ident = await post(rota, primeira);
+      assert.equal(ident.status, 200, ident.raw);
+      const replayIdent = await post(rota, primeira);
+      assert.equal(replayIdent.data.eventoId, ident.data.eventoId);
+      const troca = await post(rota, { clienteId: c2, anteriorId: c1, eventoId: ident.data.eventoId, chave: randomUUID() });
+      assert.equal(troca.status, 200, troca.raw);
+      const raw = (await q('select cliente_id,status from public.agendamentos where id=$1', [ag2.id])).rows[0];
+      assert.deepEqual(raw, { cliente_id: c2, status: 'confirmado' });
+      await assert.rejects(store.transaction(tx => repo.conferirClienteVinculadoNoCheckout({ clienteId: c1, agendamentoId: ag2.id }, tx.client)), e => e.code === 'AGENDAMENTO_CLIENTE_ALTERADO');
+      const venda2 = { clienteId: c2, agendamentoId: ag2.id, idempotencyKey: randomUUID(), itens: [{ tipo: 'servico', servicoId: f.servico, profissionalId: f.prof }], payments: [{ formaCode: 'pix', valorCentavos: 1000 }] };
+      const fechou2 = await post('/checkout/close', venda2);
+      assert.equal(fechou2.status, 201, fechou2.raw);
+      assert.equal((await post('/checkout/close', venda2)).data.saved.comandoId, fechou2.data.saved.comandoId);
+      assert.equal((await post(rota, { clienteId: null, anteriorId: c2, eventoId: troca.data.eventoId, chave: randomUUID() })).status, 409);
+
+      // Corrida real: a venda já leu o titular A, mas outra transação muda para B antes da RPC.
+      const ag3 = { ...ag, id: randomUUID(), horario: '11:00:00' };
+      await q("insert into public.agendamentos(id,empresa_id,unidade_id,profissional_id,servico_id,data,horario,status) values($1,$2,$3,$4,$5,$6,$7,$8)", [ag3.id, f.empresa, ag3.unidade_id, ag3.profissional_id, ag3.servico_id, ag3.data, ag3.horario, ag3.status]);
+      const inicial3 = await post(`/agenda/${ag3.id}/identificar-cliente`, { clienteId: c1, anteriorId: null, eventoId: null, chave: randomUUID() });
+      assert.equal(inicial3.status, 200, inicial3.raw);
+      let liberarTroca, mudou, guardou;
+      const esperaTroca = new Promise(resolve => { liberarTroca = resolve; });
+      const jaMudou = new Promise(resolve => { mudou = resolve; });
+      const chegouNaTrava = new Promise(resolve => { guardou = resolve; });
+      const originalGuarda = SupabaseRepository.prototype.conferirClienteVinculadoNoCheckout;
+      SupabaseRepository.prototype.conferirClienteVinculadoNoCheckout = function (payload, ...args) {
+        if (payload.agendamentoId === ag3.id) guardou();
+        return originalGuarda.call(this, payload, ...args);
+      };
+      try {
+        const trocando = store.transaction(async tx => {
+          await repo.identificarClienteNoCheckout({ clienteId: c2, ag: ag3, rascunho: { anteriorId: c1, eventoId: inicial3.data.eventoId, chave: randomUUID() } }, { actorId: f.ator }, tx.client);
+          mudou(); await esperaTroca;
+        });
+        await Promise.race([jaMudou, trocando]);
+        const vendaAntiga = post('/checkout/close', { ...venda2, clienteId: c1, agendamentoId: ag3.id, idempotencyKey: randomUUID() });
+        try { assert.equal(await Promise.race([chegouNaTrava.then(() => 'trava'), vendaAntiga.then(() => 'resposta')]), 'trava', 'venda leu A e chegou à trava antes de B confirmar'); }
+        finally { liberarTroca(); }
+        await trocando;
+        const recusada = await vendaAntiga;
+        assert.equal(recusada.status, 409, recusada.raw);
+        assert.equal(recusada.code, 'AGENDAMENTO_CLIENTE_ALTERADO');
+        assert.equal((await q('select comando_id from public.checkout_agendamentos_046 where empresa_id=$1 and agendamento_id=$2', [f.empresa, ag3.id])).rows.length, 0);
+        assert.equal((await q('select cliente_id from public.agendamentos where id=$1', [ag3.id])).rows[0].cliente_id, c2);
+      } finally { liberarTroca(); SupabaseRepository.prototype.conferirClienteVinculadoNoCheckout = originalGuarda; }
+
+
     });
   } finally { Object.assign(real, originais); }
 });
