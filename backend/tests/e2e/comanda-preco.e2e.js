@@ -121,10 +121,13 @@ const pedir = async (rota, body) => {
   await p.click('#btnItemPronto');
   await p.unroute(cobertura);
   // Sem resposta do plano, o preço só abre depois de escolher não usar o plano.
-  await p.route(cobertura, r => r.abort());
+  let derrubar;
+  const queda = new Promise(ok => { derrubar = ok; });
+  await p.route(cobertura, async r => { await queda; await r.abort(); });
   await escolherCliente(p, 'Preco Um'); await escolherCliente(p, 'Preco Plano');
-  await p.waitForFunction(() => /Não foi possível consultar/.test(document.getElementById('coPlanoAviso').textContent));
   await itemN(p, 0).click();
+  assert.equal(await p.isDisabled('#coItemPreco'), true);
+  derrubar(); // a consulta cai com a janela aberta: a saída aparece sem fechar e abrir de novo
   await p.waitForFunction(() => /Não deu para saber/.test(document.getElementById('coItemCorpo').textContent));
   assert.equal(await p.locator('#coItemPreco').count(), 0);
   await p.click('#coItemCorpo [data-sem-plano]');

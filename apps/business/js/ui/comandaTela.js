@@ -32,6 +32,7 @@ let buscaCliente, buscaItem, buscaColaborador;
 let trocandoServico = null; // índice do item que a busca de item vai trocar; null adiciona
 let escolhendo = []; // itens que vão receber o colaborador escolhido
 let editando = null; // índice do item aberto
+let precoMostrado = null; // como a janela do item mostrou o preço: normal, plano, consultando ou indisponivel
 let sugerido = null; // total que a janela do valor recebido mostra antes de alguém digitar
 
 // ---------- Janelas ----------
@@ -186,6 +187,8 @@ function escolherColaborador(id) {
 }
 
 // ---------- Item ----------
+const estadoDoPreco = item => (item.assinaturaId ? 'plano' : planoSemResposta(item) || 'normal');
+
 // O campo é o preço combinado, e não o que o cliente pagou. O proprietário libera quem muda (D-150).
 function blocoDePreco(item, digitado) {
   const tabela = tabelaDoItem(item);
@@ -227,6 +230,7 @@ function abrirItem(indice, digitado = null) {
   const item = state.comandaItens[indice];
   if (!item) return fecharJanelas();
   editando = indice;
+  precoMostrado = estadoDoPreco(item);
   const { titulo } = textosDoItem({ ...item, quantidade: 1 });
   texto('dlgItemTitulo', titulo);
   const pessoas = candidatos([indice]);
@@ -433,9 +437,9 @@ function pintar() {
   pintarConta(s);
   const falta = pintarBarra(s);
   if (aberta('dlgRecebido')) pintarRecebido();
-  // A consulta do plano começou ou respondeu com o item aberto: o campo de preço espera, volta ou sai.
-  const comPreco = aberta('dlgItem') && el('coItemPreco') ? state.comandaItens[editando] : null;
-  if (comPreco && (comPreco.assinaturaId || el('coItemPreco').disabled !== Boolean(planoSemResposta(comPreco)))) abrirItem(editando, precoDigitado());
+  // A consulta do plano começou, respondeu ou falhou com o item aberto: a janela mostra o estado de agora.
+  const itemAberto = aberta('dlgItem') ? state.comandaItens[editando] : null;
+  if (itemAberto && estadoDoPreco(itemAberto) !== precoMostrado) abrirItem(editando, precoDigitado());
   // Comanda completa: o total é conferido no servidor sem ninguém pedir. Fechar continua sendo um toque.
   clearTimeout(espera);
   if (falta || s.conferido || s.ocupada || s.pendente || s.parada || isOfflineCheckoutBlocked() || !telaAberta() || document.querySelector('#comandasCheckout dialog[open]')) return;
