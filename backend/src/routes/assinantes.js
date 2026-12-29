@@ -189,8 +189,9 @@ router.post('/assinaturas', authorize('assinatura:vender'), async (req, res, nex
     if (!cliente) throw invalido('clienteId', 'Cliente não encontrado.');
     const vivas = (await repo.list('assinaturas', { empresa_id: repo.empresaId, cliente_id: b.clienteId, plano_id: b.planoId })).filter(x => x.status !== 'cancelada');
     if (vivas.length) throw createAppError('ASSINATURA_DUPLICADA', 'Este cliente já tem este plano.', 409, { assinaturaId: vivas[0].id });
-    // Forma validada ANTES de gravar: nada fica pela metade se ela for inválida.
+    // Dados do pagamento validados ANTES de gravar: recusar o payload não deixa assinatura criada.
     const forma = b.pagamento ? await formaValida(repo, textoCurto(b.pagamento.forma, 'pagamento.forma', 40), 'pagamento.forma') : null;
+    const observacao = b.pagamento ? textoCurto(b.pagamento.observacao, 'pagamento.observacao', 300) : null;
     const { actorId } = autoriaDe(req.auth);
     const agora = clock.agora().toISOString();
     let a;
@@ -203,7 +204,7 @@ router.post('/assinaturas', authorize('assinatura:vender'), async (req, res, nex
     }
     // Pagamento do 1º ciclo junto com a venda (opcional).
     if (b.pagamento && inicio <= dia) {
-      await registrarPagamento(repo, a, plano, inicio, { forma, observacao: textoCurto(b.pagamento.observacao, 'pagamento.observacao', 300), actorId });
+      await registrarPagamento(repo, a, plano, inicio, { forma, observacao, actorId });
     }
     const ctx = await carregarContexto(repo, { id: a.id });
     res.status(201).json({ ok: true, data: montar(ctx, a, dia) });

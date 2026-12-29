@@ -146,6 +146,26 @@ test('A03 sem pagar desde 01/10: dois ciclos em aberto, suspensa pela tolerânci
   assert.strictEqual(campo(await request('POST', `/api/assinaturas/${a.id}/pagar`, { token: 'h.recep.a', body: { cicloInicio: '2026-10-01' } })), 'forma', 'sem forma');
 });
 
+test('A03a venda com pagamento inválido é rejeitada sem gravar assinatura; retry válido cria uma cobrança', async () => {
+  const clienteId = randomUUID();
+  db.clientes.push({ id: clienteId, empresa_id: A, nome: 'Cliente validação', ativo: true });
+  const token = 'h.recep.a';
+  const vender = pagamento => request('POST', '/api/assinaturas', { token, body: { clienteId, planoId: SMART, pagamento } });
+  for (const observacao of ['x'.repeat(301), 123]) {
+    const r = await vender({ forma: 'pix', observacao });
+    assert.deepStrictEqual([r.status, campo(r)], [422, 'pagamento.observacao']);
+    assert.ok(!db.assinaturas.some(x => x.cliente_id === clienteId), '422 não pode deixar assinatura ativa');
+    assert.deepStrictEqual((await request('GET', '/api/assinaturas?clienteId=' + clienteId, { token })).data.data, []);
+  }
+  const ok = await vender({ forma: 'pix', observacao: '  recebido  ' });
+  assert.strictEqual(ok.status, 201, ok.raw);
+  const id = ok.data.data.id;
+  const pagas = db.assinatura_cobrancas.filter(c => c.assinatura_id === id);
+  assert.deepStrictEqual(pagas.map(c => [c.estado, c.valor_centavos, c.forma, c.observacao]), [['paga', 9490, 'pix', 'recebido']]);
+  assert.strictEqual(code(await vender({ forma: 'pix' })), 'ASSINATURA_DUPLICADA');
+  assert.strictEqual(db.assinatura_cobrancas.filter(c => c.assinatura_id === id).length, 1);
+});
+
 test('A03b (D-098) o pagamento grava a regra do plano e a taxa da forma; editar o plano depois não muda a cobrança paga', async () => {
   const pagas = db.assinatura_cobrancas.filter(c => c.assinatura_id === ids.cli2).sort((x, y) => x.ciclo_inicio.localeCompare(y.ciclo_inicio));
   const regra = c => [c.forma, c.comissao_regra, c.comissao_percentual, c.comissao_fixa_centavos, c.taxa_pct, c.taxa_fixa_centavos, c.regra_origem, Boolean(c.regra_gravada_em)];
