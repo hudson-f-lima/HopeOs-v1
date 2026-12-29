@@ -7,10 +7,10 @@
 - Agenda: leitura de cancelamento, remarcação e falta em HOPE-AGENDA-EVENTOS-01 (PR #269, integrado em 26/12, sem rota).
 - Retorno de clientes novos (60/90/120 dias, com maturação) e fidelização ≥3 visitas em 365 dias: `insights/piloto.js`, D-028, `GET /relatorios/piloto` (`painel:financeiro`).
 
-## 1. M28.2 Raio-X mensal — bloqueado
-Vale o [PRD](M28_2_RAIO_X_MENSAL_PRD.md): só começa com (1) quadro de corte conferido, (2) `opening_balance` lançado, (3) PR #207 integrado e (4) P1.6 registrada com dados reais. O testemunho sintético (#257) não conta.
+## 1. M28.2 Raio-X mensal — preparação autorizada; ativação bloqueada
+Vale o [PRD v2.6](M28_2_RAIO_X_MENSAL_PRD.md): Owner autorizou preparação e provas isoladas antes da P1.6 em 28/12 às 13h40. Ativação ainda depende de (1) quadro de corte conferido, (2) `opening_balance` lançado, (3) PR #207 integrado e (4) P1.6 registrada. O testemunho sintético (#257) não conta.
 
-**PROMPT_DEV (após os 4):** conferir cada condição com evidência datada; executar os 3 PRs do PRD; ocupação vem de `capacityHistory.decomposicao`, sem segundo motor.
+**PROMPT_DEV vigente:** seguir entregas incrementais do PRD v2.6; ocupação vem de `capacityHistory.decomposicao`, sem segundo motor. Não promover coortes/Kardex ou outras lacunas por herança.
 
 ## 2. Clientes e fidelidade
 | Item | Hoje | Falta | Decisão do Owner |
@@ -21,7 +21,7 @@ Vale o [PRD](M28_2_RAIO_X_MENSAL_PRD.md): só começa com (1) quadro de corte co
 | ≥3 visitas em 365 dias | existe | nada | — |
 | Origem do cliente | sem coluna; `origem` de evento é do agendamento | campo na criação do cliente | exige migration; até lá `indisponível` |
 
-**Definições do Owner (27/12).** Valem para SPEC e prova isolada; não autorizam rota, tela ou mudança do D-028. O M28.2 segue congelado pelo [PRD](M28_2_RAIO_X_MENSAL_PRD.md).
+**Definições do Owner (27/12).** Valem para SPEC e prova isolada; não autorizam rota, tela ou mudança do D-028. A ativação do M28.2 segue bloqueada pelo [PRD](M28_2_RAIO_X_MENSAL_PRD.md); a preparação isolada foi autorizada separadamente.
 
 - **Visita realizada:** cliente × dia civil, com agendamento `concluido`/`fechado` ou comanda fechada com serviço. Três serviços no mesmo dia são uma visita. Produto avulso não é atendimento.
 - **Ausente frequente:** 3 ou mais dias distintos de visita nos 365 dias móveis que terminam no corte, inclusive, e última visita há **mais de** 45 dias. Corte 24/12/2026: última em 08/11 (46 dias) entra; em 09/11 (45 dias), não.

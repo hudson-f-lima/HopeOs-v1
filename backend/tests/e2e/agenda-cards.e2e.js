@@ -172,6 +172,33 @@ async function irPara(p, data) {
     }
   }
 
+  // Estorno canônico: operações reais na API de memória, sempre com fixture de hoje.
+  const { autorizacaoAdmin } = require('./sessao-fixture');
+  const hoje = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+  const agPago = randomUUID();
+  const barba = (await db('servicos')).find(s => s.nome === 'Barba');
+  const preparar = async (rota, body) => {
+    const r = await fetch(`${API}/api${rota}`, { method: 'POST', headers: { authorization: await autorizacaoAdmin(API), 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const json = await r.json();
+    if (!r.ok) throw new Error(`${rota}: ${r.status} ${JSON.stringify(json)}`);
+    return json.data;
+  };
+  await plantar('agendamentos', [{ ...ag(2, ana, '10:00:00', 60, 'confirmado'), id: agPago, data: hoje }]);
+  const venda = await preparar('/checkout/close', { clienteId: cli[2].id, agendamentoId: agPago, idempotencyKey: randomUUID(), itens: [{ tipo: 'servico', servicoId: corte.id, profissionalId: ana.id }, { tipo: 'servico', servicoId: barba.id, profissionalId: ana.id }], payments: [{ formaCode: 'pix', valorCentavos: 10000 }] });
+  const idVenda = venda.saved.comandoId;
+  const itemBarba = (await db('comando_itens')).find(it => it.comando_id === idVenda && it.servico_id === barba.id);
+  const estorno = (tipo, itens) => preparar(`/comandas/${idVenda}/estorno`, { tipo, motivoCodigo: 'erro_lancamento', motivo: 'Teste do marcador depois de estornar', idempotencyKey: randomUUID(), ...(itens ? { itens } : {}) });
+  await estorno('parcial', [{ comandoItemId: itemBarba.id, quantidade: 1 }]);
+  await p.reload(); await p.waitForSelector('#appRoot:not(.hidden)'); await irPara(p, hoje);
+  await card(agPago).waitFor();
+  const parcial = await info(agPago);
+  confere('estorno parcial: sem pago, status explícito, sem arraste', parcial.situacao.includes('estorno parcial') && !parcial.cls.includes('ag-pago') && !parcial.icones.includes('pago_local') && !parcial.alca);
+  await estorno('total');
+  await p.reload(); await p.waitForSelector('#appRoot:not(.hidden)'); await irPara(p, hoje);
+  await card(agPago).waitFor();
+  const totalEstornado = await info(agPago);
+  confere('estorno total: mantém atendimento concluído, não mostra pago nem alça', totalEstornado.situacao.includes('estorno total') && !totalEstornado.cls.includes('ag-pago') && !totalEstornado.icones.includes('pago_local') && !totalEstornado.alca);
+
   const csp = await p.evaluate(() => window.__csp);
   confere('sem violação de CSP', csp.length === 0, JSON.stringify(csp));
   confere('sem erro de página ou 5xx', erros.length === 0, JSON.stringify(erros));

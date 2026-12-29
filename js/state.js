@@ -200,17 +200,34 @@ export async function salvarEmpresa(body) {
 export function invalidarEmpresa() { limparEmpresa(); }
 
 let seqCatalog = 0;
-export async function loadCatalog({ silent = false } = {}) {
+let ultimaConsultaCatalogo = null;
+export async function loadCatalog({ silent = false, seguirAtual = false } = {}) {
   const meu = ++seqCatalog;
   const contextoValido = capturarContextoAgenda();
-  const catalog = await api('/catalog').catch(err => {
-    if (meu !== seqCatalog || !contextoValido()) return null;
+  const consulta = (async () => {
+    const catalog = await api('/catalog').catch(err => {
+      if (meu !== seqCatalog || !contextoValido()) return null;
+      throw err;
+    });
+    if (meu !== seqCatalog || !contextoValido()) return false;
+    state.catalog = catalog;
+    if (!silent) stateBus.dispatchEvent(new CustomEvent('catalog:updated', { detail: state.catalog }));
+    return state.catalog;
+  })();
+  ultimaConsultaCatalogo = consulta;
+  const resultado = await consulta;
+  if (resultado || !seguirAtual || !contextoValido()) return resultado;
+  // A abertura de estoque pode aproveitar uma resposta concorrente mais recente,
+  // uma única vez, sem nova consulta nem confirmação de outro contexto.
+  const seguinte = ultimaConsultaCatalogo;
+  if (!seguinte || seguinte === consulta) return false;
+  try {
+    const confirmado = await seguinte;
+    return contextoValido() && seguinte === ultimaConsultaCatalogo ? confirmado : false;
+  } catch (err) {
+    if (!contextoValido() || seguinte !== ultimaConsultaCatalogo) return false;
     throw err;
-  });
-  if (meu !== seqCatalog || !contextoValido()) return false;
-  state.catalog = catalog;
-  if (!silent) stateBus.dispatchEvent(new CustomEvent('catalog:updated', { detail: state.catalog }));
-  return state.catalog;
+  }
 }
 
 export function notifyCatalogUpdated() {
@@ -244,6 +261,7 @@ onAuthContextChanged(() => {
   seqSemana++;
   seqExcecoes++;
   seqCatalog++;
+  ultimaConsultaCatalogo = null;
   contextoSemana = null;
   state.semanaCarregada = null;
   state.weekAgenda = {};
