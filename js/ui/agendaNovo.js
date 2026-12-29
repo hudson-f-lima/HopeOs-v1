@@ -373,11 +373,19 @@ const falta = () => (duvida ? ['Conferir na agenda', conferirDuvida] : !cliente(
 const LAPIS = '<svg class="co-lapis" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4.5L16.5 4a2.1 2.1 0 013 3L8 18.5z"/><path d="M14 6.5l3 3"/></svg>';
 const botaoHora = o => `<button type="button" class="co-opcao" data-dia="${escapeHtml(o.dia)}" data-hora="${escapeHtml(o.hora)}"${o.prof ? ` data-prof="${escapeHtml(o.prof)}"` : ''}><b>${escapeHtml(o.hora)}</b><small>${escapeHtml(o.nota)}</small></button>`;
 
+// As consultas iniciadas no desenho podem invalidar a sessão de forma síncrona.
+function podeDesenhar() {
+  return aberto() && state.agAbertura?.mesmoAcesso() &&
+    state.fuzzyAgCliente && state.fuzzyAgServico && state.fuzzyAgProfissional;
+}
 function desenhar() {
-  if (!aberto()) return;
+  if (!podeDesenhar()) return;
   lerCombinacao();
+  if (!podeDesenhar()) return;
   lerLivres();
+  if (!podeDesenhar()) return;
   lerOutrosDoDia();
+  if (!podeDesenhar()) return;
   const s = situacao();
   const etapas = s && s.opcao ? s.opcao.etapas : [];
   const lista = itens();
@@ -388,7 +396,7 @@ function desenhar() {
   const nomes = etapas.length ? [...new Set(etapas.map(e => e.profissionalNome))].join(' e ') : quem() ? findProfissionalNome(quem()) : '';
   texto('anQuemNome', nomes || 'Quem estiver livre');
   texto('anQuemInfo', proprio() ? 'Sua agenda' : quem() ? '' : nomes ? 'Livre nessa hora' : '');
-  el('anQuem').disabled = Boolean(proprio());
+  el('anQuem').disabled = gravando || Boolean(proprio());
 
   texto('anClienteNome', cliente() ? findClienteNome(cliente()) : semCliente ? 'Sem cliente' : 'Escolher');
   el('anClienteNome').className = cliente() || semCliente ? '' : 'co-vazio';
@@ -456,6 +464,9 @@ function desenhar() {
   // Na série, quem confere data por data é a prévia do servidor: a tela não barra pela primeira.
   mostrar('btnConfirmarNovoAgendamento', !f && (!ruim || rep));
   cta.disabled = gravando || (porCombinacao() && !(s && s.opcao));
+  // Os cartões ficam congelados durante a conferência. Fechar continua disponível.
+  for (const id of ['anQuando', 'anCliente', 'agRepetirBox', 'btnAnMais', 'btnAnCombinacoes', 'btnAnEncaixar']) el(id).disabled = gravando;
+  for (const b of document.querySelectorAll('#anItens button, #anSugestoes button, #anLivres button')) b.disabled = gravando;
   texto('btnConfirmarNovoAgendamento', gravando ? 'Agendando…' : rep ? 'Conferir as datas e agendar' : hora() ? `Agendar ${data() === todayStr() ? 'hoje' : data() === addDays(todayStr(), 1) ? 'amanhã' : formatDDMM(data())} às ${hora()}` : 'Agendar');
 }
 
@@ -479,6 +490,12 @@ function jaGravado(d) {
   if (mesmo) { state.agListaEspera = null; el('modalNovoAgendamento').classList.add('hidden'); showBanner(quando, 'ok'); }
   else showBanner(quando + ' Se quer outro além dele, toque em Agendar.', 'info');
 }
+function avisarConsultaAnterior(achou, abertura) {
+  const podeDizer = abertura?.mesmoAcesso();
+  showBanner(podeDizer && achou
+    ? 'O horário anterior está na agenda. Nenhum novo agendamento foi enviado.'
+    : 'A janela ou o acesso mudou. Nenhum novo agendamento foi enviado; confira o horário anterior na Agenda.', 'info');
+}
 async function conferirDuvida() {
   const d = duvida;
   if (!d || gravando) return;
@@ -487,13 +504,14 @@ async function conferirDuvida() {
   desenhar();
   try {
     const achou = await achouNaAgenda(d);
-    if (abertura !== state.agAbertura) return;
+    if (abertura !== state.agAbertura || !abertura?.mesmoAcesso() || !aberto()) return avisarConsultaAnterior(achou, abertura);
     if (achou) return jaGravado(d);
     duvida = null; combo = null; escolhida = null;
     semSinal.push(d);
     showBanner('O horário das ' + d.etapas[0].inicio + ' não apareceu na agenda. Pode agendar: a tela confere de novo antes de gravar.', 'info');
   } catch (err) {
-    if (abertura === state.agAbertura) showBanner('Não consegui confirmar o horário com segurança. Confira a agenda antes de tentar novamente.', 'error');
+    if (abertura === state.agAbertura && abertura?.mesmoAcesso() && aberto()) showBanner('Não consegui confirmar o horário com segurança. Confira a agenda antes de tentar novamente.', 'error');
+    else avisarConsultaAnterior(false, abertura);
   } finally {
     if (abertura === state.agAbertura) { gravando = false; desenhar(); }
   }
@@ -504,30 +522,41 @@ function ficouSemResposta(d) {
 }
 
 async function gravar(encaixar = false) {
-  if (gravando || falta()) return;
-  const s = situacao();
+  if (gravando) return;
   const abertura = state.agAbertura;
-  const intencao = () => JSON.stringify([cliente(), chaveCombo(), repeticaoEscolhida()]);
-  const intencaoInicial = intencao();
-  const exigirIntencao = () => {
-    exigirMesmaAbertura(abertura);
-    if (intencao() !== intencaoInicial) throw new Error('O agendamento mudou antes do envio. Confira e agende novamente.');
-  };
-  gravando = true;
-  desenhar();
   let envio = null;
+  let iniciou = false;
   try {
+    // O acesso pode ter mudado antes do primeiro toque: não ler campos já limpos.
+    exigirMesmaAbertura(abertura);
+    if (falta()) return;
+    const s = situacao();
+    const intencao = () => JSON.stringify([cliente(), chaveCombo(), repeticaoEscolhida()]);
+    let intencaoInicial = intencao();
+    const exigirIntencao = () => {
+      exigirMesmaAbertura(abertura);
+      if (intencao() !== intencaoInicial) throw new Error('O agendamento mudou antes do envio. Confira e agende novamente.');
+    };
+    iniciou = gravando = true;
+    desenhar();
     for (const d of [...semSinal]) {
       let achou;
-      try { achou = await achouNaAgenda(d); } catch { if (abertura === state.agAbertura) { semSinal = semSinal.filter(x => x !== d); duvida = d; } return; }
-      if (abertura !== state.agAbertura) return;
-      if (achou) return jaGravado(d);
+      try { achou = await achouNaAgenda(d); }
+      catch {
+        if (abertura !== state.agAbertura || !abertura?.mesmoAcesso() || !aberto()) return avisarConsultaAnterior(false, abertura);
+        semSinal = semSinal.filter(x => x !== d); duvida = d;
+        return;
+      }
+      if (abertura !== state.agAbertura || !abertura?.mesmoAcesso()) return avisarConsultaAnterior(achou, abertura);
+      if (achou) {
+        if (!aberto()) return avisarConsultaAnterior(true, abertura);
+        return jaGravado(d);
+      }
       exigirIntencao();
     }
     exigirIntencao();
     if (itens().length > 1) {
       if (!s || !s.opcao) return;
-      if (!abertura?.mesmoAcesso()) throw new StaleContextError();
       const pedido = { abertura, data: data(), clienteId: cliente(), etapas: s.opcao.etapas };
       const idsAntes = await idsAntesDoAgendamento(pedido.data);
       exigirIntencao();
@@ -536,16 +565,21 @@ async function gravar(encaixar = false) {
       if (abertura === state.agAbertura) el('modalNovoAgendamento').classList.add('hidden');
     } else {
       const etapa = s?.opcao?.etapas[0];
-      if (!quem() && etapa) state.fuzzyAgProfissional.setValue(etapa.profissionalId);
+      // A única mudança deliberada é preencher a pessoa escolhida pelo servidor.
+      if (!quem() && etapa) {
+        state.fuzzyAgProfissional.setValue(etapa.profissionalId);
+        intencaoInicial = intencao();
+      }
+      exigirIntencao();
       const duracaoConfirmada = etapa?.profissionalId === quem() && etapa?.servicoId === servico() ? etapa.duracaoMin : undefined;
-      await confirmarNovoAgendamento({ encaixar: encaixar ? s && s.tipo : null, duracaoConfirmada });
+      await confirmarNovoAgendamento({ encaixar: encaixar ? s && s.tipo : null, duracaoConfirmada, exigirIntencao });
     }
   } catch (err) {
     if (envio && semResposta(err)) return ficouSemResposta(envio);
     showBanner(err.message, 'error');
-    if (abertura === state.agAbertura) { combo = null; escolhida = null; } // algo mudou: confere de novo
+    if (abertura === state.agAbertura) { combo = null; escolhida = null; }
   } finally {
-    if (abertura === state.agAbertura) { gravando = false; desenhar(); }
+    if (iniciou && abertura === state.agAbertura) { gravando = false; desenhar(); }
   }
 }
 

@@ -36,12 +36,13 @@ export async function previaDaSerie({ clienteId, servicoId, profissionalId, data
 }
 
 // Prévia → confirmação → gravação. Devolve true quando a série foi criada.
-export async function criarSerieComPrevia({ clienteId, servicoId, profissionalId, data, horario }, repeticao) {
+export async function criarSerieComPrevia({ clienteId, servicoId, profissionalId, data, horario }, repeticao, exigirIntencao) {
   if (!clienteId) { showBanner('Série recorrente precisa de um cliente.', 'error'); return false; }
   const corpo = { clienteId, servicoId, profissionalId, dataInicio: data, horario, frequencia: repeticao.frequencia, ocorrencias: repeticao.ocorrencias };
   const abertura = state.agAbertura;
+  const conferir = exigirIntencao || (() => exigirMesmaAbertura(abertura));
   let previa;
-  try { previa = await api('/agenda/series/previa', { method: 'POST', body: corpo }); exigirMesmaAbertura(abertura); } catch (err) { showBanner(err.message, 'error'); return false; }
+  try { conferir(); previa = await api('/agenda/series/previa', { method: 'POST', body: corpo }); conferir(); } catch (err) { showBanner(err.message, 'error'); return false; }
   const foraEscala = previa.ocorrencias.filter(o => o.situacao === 'fora_da_disponibilidade');
   const fora = previa.ocorrencias.filter(o => o.situacao !== 'livre');
   if (!previa.livres && !foraEscala.length) { showBanner(`Nenhuma data livre nesse horário: ${lista(fora)}.`, 'error'); return false; }
@@ -61,9 +62,12 @@ export async function criarSerieComPrevia({ clienteId, servicoId, profissionalId
   const texto = `${previa.total} horários ${FREQ[repeticao.frequencia]}, às ${horario}.\n\n${livres} livres.` +
     (encaixar ? `\n${foraEscala.length} encaixada(s) fora da escala.` : '') +
     (sobra.length ? `\n${sobra.length} ficam de fora: ${lista(sobra)}.` : '') + '\n\nCriar a série?';
+  try { conferir(); } catch (err) { showBanner(err.message, 'error'); return false; }
   if (!window.confirm(texto)) return false;
+  let enviado = false;
   try {
-    if (!abertura?.mesmoAcesso()) throw new StaleContextError();
+    conferir();
+    enviado = true;
     const r = await api('/agenda/series', { method: 'POST', body: { ...corpo, foraDaDisponibilidade: encaixar } });
     const naoCriadas = r.datas.filter(d => d.situacao !== 'criada');
     const encaixadas = r.datas.filter(d => d.encaixe);
@@ -74,7 +78,7 @@ export async function criarSerieComPrevia({ clienteId, servicoId, profissionalId
     return true;
   } catch (err) {
     // Duplicada: a série já existe; falha parcial: o servidor desfez tudo. Em ambos o texto explica.
-    const semResposta = !(err.status < 500) && !(err instanceof StaleContextError);
+    const semResposta = enviado && !(err.status < 500) && !(err instanceof StaleContextError);
     showBanner(semResposta ? 'Não sei se a série foi criada. Confira na Agenda antes de repetir.' : err.message, 'error');
     await loadWeekAgenda().catch(() => {}); // a agenda não carregou: o aviso acima continua valendo
     return false;
