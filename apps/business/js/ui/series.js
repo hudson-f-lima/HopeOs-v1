@@ -3,9 +3,10 @@
 // Datas fora da escala entram só se a pessoa tiver agenda:encaixar e confirmar; conflito com outro
 // atendimento nunca é encaixado. No card de um horário da série: cancelar ou alterar "só este",
 // "este e os próximos" ou "todos". O que não couber fica de fora e a tela diz qual.
-import { api } from '../api.js';
+import { api, StaleContextError } from '../api.js';
 import { state, sessionPode, loadWeekAgenda } from '../state.js';
 import { escapeHtml, showBanner, formatDDMM, confirmAction } from '../utils.js';
+import { exigirMesmaAbertura } from './agenda.js';
 
 const el = id => document.getElementById(id);
 const ROTULO_DATA = { criada: 'criada', agendada: 'agendada', concluida: 'concluída', cancelada: 'cancelada', faltou: 'faltou', remarcada: 'remarcada', nao_criada: 'não criada', conflito: 'horário ocupado', fora_da_disponibilidade: 'fora da escala', passado: 'já passou' };
@@ -27,12 +28,21 @@ export function resetRepeticao() {
 
 const lista = ocorrencias => ocorrencias.map(o => `${formatDDMM(o.data)} (${SITUACAO[o.situacao] || o.situacao})`).join(', ');
 
+// O mesmo resumo da confirmação, ainda sem gravar: aparece na janela "Repetir".
+export async function previaDaSerie({ clienteId, servicoId, profissionalId, data, horario }, repeticao) {
+  const p = await api('/agenda/series/previa', { method: 'POST', body: { clienteId, servicoId, profissionalId, dataInicio: data, horario, frequencia: repeticao.frequencia, ocorrencias: repeticao.ocorrencias } });
+  const fora = p.ocorrencias.filter(o => o.situacao !== 'livre');
+  return `${p.livres} de ${p.total} datas livres às ${horario}.` + (fora.length ? ` Ficam de fora: ${lista(fora)}.` : '');
+}
+
 // Prévia → confirmação → gravação. Devolve true quando a série foi criada.
-export async function criarSerieComPrevia({ clienteId, servicoId, profissionalId, data, horario }, repeticao) {
+export async function criarSerieComPrevia({ clienteId, servicoId, profissionalId, data, horario }, repeticao, exigirIntencao) {
   if (!clienteId) { showBanner('Série recorrente precisa de um cliente.', 'error'); return false; }
   const corpo = { clienteId, servicoId, profissionalId, dataInicio: data, horario, frequencia: repeticao.frequencia, ocorrencias: repeticao.ocorrencias };
+  const abertura = state.agAbertura;
+  const conferir = exigirIntencao || (() => exigirMesmaAbertura(abertura));
   let previa;
-  try { previa = await api('/agenda/series/previa', { method: 'POST', body: corpo }); } catch (err) { showBanner(err.message, 'error'); return false; }
+  try { conferir(); previa = await api('/agenda/series/previa', { method: 'POST', body: corpo }); conferir(); } catch (err) { showBanner(err.message, 'error'); return false; }
   const foraEscala = previa.ocorrencias.filter(o => o.situacao === 'fora_da_disponibilidade');
   const fora = previa.ocorrencias.filter(o => o.situacao !== 'livre');
   if (!previa.livres && !foraEscala.length) { showBanner(`Nenhuma data livre nesse horário: ${lista(fora)}.`, 'error'); return false; }
@@ -52,8 +62,12 @@ export async function criarSerieComPrevia({ clienteId, servicoId, profissionalId
   const texto = `${previa.total} horários ${FREQ[repeticao.frequencia]}, às ${horario}.\n\n${livres} livres.` +
     (encaixar ? `\n${foraEscala.length} encaixada(s) fora da escala.` : '') +
     (sobra.length ? `\n${sobra.length} ficam de fora: ${lista(sobra)}.` : '') + '\n\nCriar a série?';
+  try { conferir(); } catch (err) { showBanner(err.message, 'error'); return false; }
   if (!window.confirm(texto)) return false;
+  let enviado = false;
   try {
+    conferir();
+    enviado = true;
     const r = await api('/agenda/series', { method: 'POST', body: { ...corpo, foraDaDisponibilidade: encaixar } });
     const naoCriadas = r.datas.filter(d => d.situacao !== 'criada');
     const encaixadas = r.datas.filter(d => d.encaixe);
@@ -64,8 +78,9 @@ export async function criarSerieComPrevia({ clienteId, servicoId, profissionalId
     return true;
   } catch (err) {
     // Duplicada: a série já existe; falha parcial: o servidor desfez tudo. Em ambos o texto explica.
-    showBanner(err.message, 'error');
-    await loadWeekAgenda();
+    const semResposta = enviado && !(err.status < 500) && !(err instanceof StaleContextError);
+    showBanner(semResposta ? 'Não sei se a série foi criada. Confira na Agenda antes de repetir.' : err.message, 'error');
+    await loadWeekAgenda().catch(() => {}); // a agenda não carregou: o aviso acima continua valendo
     return false;
   }
 }
