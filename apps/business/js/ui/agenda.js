@@ -7,9 +7,10 @@ import { resetExtras, acoesDoAtendimento, abrirEtapas } from './atendimento.js';
 import { repeticaoEscolhida, resetRepeticao, criarSerieComPrevia, acoesDaSerie, abrirSerie, verSerie } from './series.js';
 import { api, getClientReliability, getListaEspera, getAgendaSlots, getAgendaHistorico, StaleContextError } from '../api.js';
 import { guardarAcesso, idsAntesDoAgendamento } from './retornoCliente.js';
-import { state, stateBus, sessionRoleIn, activeProfissionais, findClienteNome, findServicoNome, findProfissionalNome, findAgendaItemById, computeEndTime, loadWeekAgenda, PROF_COLORS, sessionPode, podeFecharAtendimento, avisoDiaFuturo, semanaPronta } from '../state.js';
+import { state, stateBus, sessionRoleIn, activeProfissionais, findClienteNome, findServicoNome, findProfissionalNome, findAgendaItemById, computeEndTime, loadWeekAgenda, PROF_COLORS, sessionPode, podeFecharAtendimento, avisoDiaFuturo, podeTrazerParaHoje, semanaPronta } from '../state.js';
 import {
   todayStr,
+  agoraNoSalao,
   addDays,
   startOfWeek,
   weekDates,
@@ -885,6 +886,9 @@ function openActionSheet(item) {
     actionsHtml = `<p class="agc-feito">✓ Checkout feito</p>`;
   }
 
+  // D-152: o cliente veio antes. Remarca para agora pelas mesmas regras, com Desfazer.
+  if (podeTrazerParaHoje(state.session, item)) actionsHtml = '<button class="btn agc-largo" data-sheet-action="trazer-hoje">Trazer para hoje</button>' + actionsHtml;
+
   resetarEditor();
   // Atraso (D-049): passou do alerta configurado e o cliente não chegou → destaca o no-show.
   const atraso = atrasoMin(item);
@@ -1079,6 +1083,7 @@ async function onActionSheetClick(ev) {
     return;
   }
   if (action === 'reagendar') { closeActionSheet(); openReagendarModal(item); return; }
+  if (action === 'trazer-hoje' && podeTrazerParaHoje(state.session, item)) { closeActionSheet(); await trazerParaHoje(item); return; }
   if (action === 'atendimento-etapas') { closeActionSheet(); abrirEtapas(item); return; }
   if (action === 'serie-ver') { closeActionSheet(); verSerie(item); return; }
   if (action === 'serie-cancelar' || action === 'serie-alterar') { closeActionSheet(); abrirSerie(item, action === 'serie-cancelar' ? 'cancelar' : 'alterar'); return; }
@@ -1277,6 +1282,10 @@ function showConflictDialog(profissionalId, data, hora, min, duracaoMin, onConfi
 }
 
 function executarReagendar(agId, profId, data, horario, permitirConflito, foraDaDisponibilidade = false, aceitarAvisos = false, opcoes = {}) {
+  // Quem começou é quem envia: a pergunta, o Desfazer e o aviso não passam para outra pessoa que entrou no app.
+  const mesmoAcesso = opcoes.mesmoAcesso || guardarAcesso();
+  opcoes = { ...opcoes, mesmoAcesso };
+  if (!mesmoAcesso()) { showBanner(new StaleContextError().message, 'warning'); return Promise.resolve(); }
   return api('/agenda/' + agId + '/status', {
     method: 'PATCH',
     body: {
@@ -1291,9 +1300,13 @@ function executarReagendar(agId, profId, data, horario, permitirConflito, foraDa
     }
   })
   .then(async r => {
+    if (!mesmoAcesso()) return r;
     navigator.vibrate?.([10, 50, 10]);
     const novoId = r && r.novo && r.novo.id;
+    // Mudou de dia: a tela acompanha o horário, na ida e no Desfazer.
+    if (opcoes.seguirDia) { state.selectedDay = data; state.currentWeekStart = startOfWeek(data); }
     await loadWeekAgenda();
+    if (!mesmoAcesso()) return r;
     if (novoId && opcoes.focar) focarCard(novoId);
     // Desfazer (D-078): 8 s para voltar ao horário e ao profissional de antes. É outra
     // remarcação no servidor (com as mesmas checagens), nunca só a tela.
@@ -1303,17 +1316,24 @@ function executarReagendar(agId, profId, data, horario, permitirConflito, foraDa
         type: 'success',
         message: 'Remarcado para ' + horario + ' com ' + (findProfissionalNome(profId) || 'o profissional') + '.', // showToast escapa o texto
         duration: 8000,
-        action: { label: 'Desfazer', onClick: () => executarReagendar(novoId, v.profId, v.data, v.horario, false, false, false, { focar: opcoes.focar, novaDuracaoMin: v.duracao >= 10 && v.duracao <= 480 ? v.duracao : undefined }) }
+        action: { label: 'Desfazer', onClick: () => executarReagendar(novoId, v.profId, v.data, v.horario, false, false, false, { mesmoAcesso, focar: opcoes.focar, seguirDia: opcoes.seguirDia, novaDuracaoMin: v.duracao >= 10 && v.duracao <= 480 ? v.duracao : undefined }) }
       });
     }
     return r;
   })
   .catch(async err => {
+    if (!mesmoAcesso()) return;
     if (!foraDaDisponibilidade && await confirmarForaDaDisponibilidade(err, 'Remarcar')) return executarReagendar(agId, profId, data, horario, permitirConflito, true, aceitarAvisos, opcoes);
     if (!aceitarAvisos && await confirmarRegras(err)) return executarReagendar(agId, profId, data, horario, permitirConflito, foraDaDisponibilidade, true, opcoes);
     if (!permitirConflito && await confirmarEncaixe(err)) return executarReagendar(agId, profId, data, horario, true, foraDaDisponibilidade, aceitarAvisos, opcoes);
     showBanner('Erro ao reagendar: ' + err.message, 'error');
   });
+}
+
+function trazerParaHoje(item) {
+  const { dia, segundos } = agoraNoSalao();
+  const voltar = { profId: item.profissional_id, data: String(item.data).slice(0, 10), horario: String(item.horario).slice(0, 5), duracao: item.duracao_min || 30 };
+  return executarReagendar(item.id, item.profissional_id, dia, formatTime(Math.floor(segundos / 3600), Math.floor(segundos / 60) % 60), false, false, false, { focar: true, seguirDia: true, voltar });
 }
 
 // Foco no card novo depois da remarcação pelo teclado. A grade pode ser redesenhada mais de uma vez
