@@ -49,6 +49,7 @@
 - Máximo de duas tentativas totais (a inicial e uma correção focal com evidência nova); skills podem impor limite mais restrito. Sem progresso ou falha de infraestrutura → HALT da frente; prossiga nas independentes. Não repita CI/revisão sem mudança ou necessidade comprovada; gates finais continuam obrigatórios.
 - Teste focal não substitui build, compatibilidade, gates SQL ou suítes exigidas pelo CI. Registre comando, SHA e exit code; nunca declare PASS para etapa não executada.
 - Para mudanças funcionais, prove o teste com controle negativo dirigido e registre-o no agregado correspondente. Registre E2E em CASOS; selecione cenários afetados conforme TESTING.md.
+- Mutação que afeta mais de uma tela: prove escrita canônica → releitura pela rota existente → paridade nas telas afetadas, na mesma sessão e em novo contexto/reload quando aplicável → retry/estorno sem dupla gravação. Falha ou indisponibilidade nunca parece dado saudável. RED/GREEN na suíte existente.
 - Fontes canônicas: apps/business/, apps/client/ e packages/shared/. scripts/public-assets.json identifica espelhos publicados. Edite fontes e execute compat:sync quando mudarem.
 - Shell Business: revise SHELL_ASSETS e preserve o escopo dos caches. Não altere CACHE_NAME: a publicação gera a versão pelo conteúdo. Em conflito nessa linha, fica a da main. Confira compat:check após sincronizar.
 - Nunca matar processos de outra tarefa nem enfraquecer CSP, gates, isolamento ou regra fiscal para obter sucesso.

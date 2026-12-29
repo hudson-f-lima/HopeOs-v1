@@ -979,7 +979,7 @@ function historicoLinha(ev) {
   if (ev.tipo === 'duracao') texto = `Duração ${ev.de ?? '—'} → ${ev.para ?? '—'} min`;
   else if (ev.tipo === 'criado') texto = `Criado · ${statusLabel(ev.para)}`;
   else if (ev.tipo === 'reagendado' && ev.reagendadoDe) texto = `Criado por reagendamento · ${statusLabel(ev.para)}`;
-  else if (ev.tipo === 'cliente_identificado') texto = 'Cliente identificado no fechamento';
+  else if (ev.tipo === 'cliente_identificado') texto = ev.origem === 'checkout_rascunho' ? 'Cliente atualizado pela comanda' : 'Cliente identificado no fechamento';
   else if (ev.tipo === 'cliente_corrigido') texto = 'Cliente corrigido (engano de cadastro)';
   else if (ev.tipo === 'vaga_repassada') texto = 'Vaga repassada a outro cliente (não conta como falta)';
   else texto = `${statusLabel(ev.de)} → ${statusLabel(ev.para)}`;
