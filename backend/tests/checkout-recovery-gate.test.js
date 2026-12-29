@@ -1736,6 +1736,7 @@ test('327: identificação persistida muda mesma agenda, troca/desfaz com prova 
   // Extras não mudam a UI real; trocamos somente a resposta do transporte da identificação.
   const horario = { ...agendaA, cliente_id: null, status: 'confirmado' };
   let atual = null;
+  let podeEditar = true;
   let anteriorEvento = null;
   let liberar;
   const primeiraResposta = new Promise(resolve => { liberar = resolve; });
@@ -1743,7 +1744,7 @@ test('327: identificação persistida muda mesma agenda, troca/desfaz com prova 
   const toasts = [];
   const f = await montarCheckout(sessao, armazenamentoEmMemoria().transacao, () => assert.fail('não deve fechar'), {
     vazia: true,
-    extras: { sessionPode: codigo => ['agenda:editar', 'comanda:preco'].includes(codigo), findAgendaItemById: id => id === horario.id ? horario : null,
+    extras: { sessionPode: codigo => codigo === 'agenda:editar' ? podeEditar : codigo === 'comanda:preco', findAgendaItemById: id => id === horario.id ? horario : null,
       showToast: t => toasts.push(t), api: async (rota, opcoes) => {
         if (rota.endsWith('/identificar-cliente')) {
           const body = opcoes.body;
@@ -1772,6 +1773,13 @@ test('327: identificação persistida muda mesma agenda, troca/desfaz com prova 
   assert.equal(horario.cliente_id, 'cliente-1');
   assert.deepEqual(f.state.comandaItens[0].ajustePreco, { tipo: 'cortesia' }, 'primeira identificação preserva a cortesia');
   assert.equal(f.state.agendamentoIdParaCheckout, horario.id);
+  podeEditar = false;
+  f.state.fuzzyCliente.setValue('cliente-2'); await f.mod.onCheckoutFieldChanged('cliente');
+  assert.equal(f.state.fuzzyCliente.getValue(), 'cliente-1', 'sem edição, não exibe titular divergente');
+  assert.equal(horario.cliente_id, 'cliente-1');
+  assert.equal(pedidos.length, 1);
+  assert.deepEqual(f.state.comandaItens[0].ajustePreco, { tipo: 'cortesia' });
+  podeEditar = true;
   f.state.fuzzyCliente.setValue('cliente-2'); await f.mod.onCheckoutFieldChanged('cliente');
   assert.equal(horario.cliente_id, 'cliente-2');
   assert.equal(f.state.comandaItens[0].ajustePreco, undefined, 'troca confirmada não herda cortesia');

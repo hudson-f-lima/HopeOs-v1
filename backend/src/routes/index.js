@@ -1102,7 +1102,13 @@ router.post('/agenda/:id/trocar-cliente', authorize('agenda:editar'), async (req
 
 // #327: salvar explicitamente a escolha do cliente no mesmo horário, antes da cobrança.
 // Sem trocar titular preexistente nem movimentar caixa, lista de espera ou link público.
-router.post('/agenda/:id/identificar-cliente', authorize('agenda:editar'), async (req, res, next) => {
+// Mesmo limite por ator/empresa das mutações pontuais protegidas, sem nova infraestrutura.
+const rateLimitIdentificarCliente = rateLimit({
+  windowMs: 60000, limit: 30, standardHeaders: 'draft-8', legacyHeaders: false,
+  keyGenerator: req => `${req.auth?.empresa_id || '-'}|${req.auth?.actor_id || '-'}`,
+  handler: (req, res, next) => next(createAppError('API_RATE_LIMITED', 'Muitas identificações em sequência. Espere um minuto e tente de novo.', 429))
+});
+router.post('/agenda/:id/identificar-cliente', rateLimitIdentificarCliente, authorize('agenda:editar'), async (req, res, next) => {
   try {
     exigirTambem(req, 'comanda:fechar');
     if (req.auth.principal_type !== 'user' || !req.auth.actor_id) throw createAppError('ACTOR_REQUIRED', 'Identificar o horário exige usuário autenticado.', 403);

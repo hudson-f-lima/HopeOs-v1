@@ -1916,11 +1916,17 @@ export function onCheckoutFieldChanged(campo) {
       const ag = agendamentoDoRascunho;
       // Somente o horário originalmente anônimo ou a identificação feita por esta própria comanda.
       const unico = Boolean(state.agendamentoIdParaCheckout && ag?.id === state.agendamentoIdParaCheckout && (state.agendamentoIdsParaCheckout || []).length <= 1);
-      const nossaIdentificacao = identificacaoAgenda?.agendamentoId === ag?.id && identificacaoAgenda?.clienteId === ag?.cliente_id;
+      const nossaIdentificacao = Boolean(ag && identificacaoAgenda && identificacaoAgenda.agendamentoId === ag.id && identificacaoAgenda.clienteId === ag.cliente_id);
       const identificar = unico && (ag.cliente_id == null || nossaIdentificacao || cliente === ag.cliente_id);
       const podeIdentificarJa = identificar && cliente !== (ag.cliente_id ?? null) && (cliente || nossaIdentificacao) && !ag.grupo_id && (!ag.deposit_status || ag.deposit_status === 'none') &&
         sessionPode('agenda:editar') && !fechamentoEmCurso && !pendenciaExibida;
       if (podeIdentificarJa) return identificarAgendaAntesDeFechar(cliente, ag);
+      // Um titular já confirmado não pode divergir do rascunho quando não podemos alterá-lo.
+      if (nossaIdentificacao && cliente !== (ag.cliente_id ?? null)) {
+        state.fuzzyCliente.setValue(clienteDoRascunho);
+        showBanner('O cliente da Agenda não pode ser alterado agora. Confira o horário e tente novamente.', 'warning');
+        return;
+      }
       if (state.agendamentoIdParaCheckout && !identificar) {
         if (!window.confirm('Trocar de cliente? Os itens ficam. O horário da agenda continua aberto, no nome de quem marcou.')) {
           state.fuzzyCliente.setValue(clienteDoRascunho);

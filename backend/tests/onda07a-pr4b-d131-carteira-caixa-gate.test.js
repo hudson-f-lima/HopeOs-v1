@@ -56,7 +56,7 @@ async function req(path, { actor, method = 'GET', body, unidade = actor === 'adm
       ...(unidade ? { 'x-unidade-id': unidade } : {}) },
     body: body ? JSON.stringify(body) : undefined
   });
-  return { status: r.status, json: await r.json() };
+  return { status: r.status, json: await r.json(), headers: r.headers };
 }
 const ledger = () => flowStore.state.client_wallet_ledger || [];
 const recebimentos = () => flowStore.state.caixa_recebimentos_carteira || [];
@@ -1197,6 +1197,7 @@ test('327: identificação antes da cobrança mantém ID, autor, histórico e pe
   const chave = randomUUID();
   const primeira = await identificar(CLI, null, null, chave);
   assert.equal(primeira.status, 200, JSON.stringify(primeira.json));
+  assert.match(primeira.headers.get('ratelimit-policy') || '', /q=30; w=60/, 'a rota tem o limite explícito por ator');
   assert.equal(ag.cliente_id, CLI);
   assert.equal(ag.status, 'confirmado');
   const evento1 = primeira.json.data.eventoId;
