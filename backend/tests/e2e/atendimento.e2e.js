@@ -3,6 +3,7 @@
 // escolhe a sequência sem espera (Bruno → Ana) e grava as duas etapas de uma vez. No card: vê as
 // etapas, cancela só uma (com o impacto mostrado antes) e depois todas.
 const { chromium } = require('playwright');
+const novo = require('./montar-agendamento');
 const API = 'http://127.0.0.1:3399';
 const APP = `http://127.0.0.1:5599/index.html?apiBase=${API}/api`;
 const db = async t => (await fetch(`${API}/__db/${t}`)).json();
@@ -32,18 +33,14 @@ const limpo = t => String(t || '').replace(/\s+/g, ' ').trim();
 
   // 1) Novo agendamento com dois serviços.
   await p.click('#fab'); await p.waitForSelector('#modalNovoAgendamento:not(.hidden)');
-  await p.click('#agCliente'); await p.fill('#agCliente', 'Cliente'); await p.waitForTimeout(300);
-  await p.locator('#agCliente ~ div [data-value]').first().click();
-  await p.click('#agServico'); await p.fill('#agServico', 'Corte'); await p.waitForTimeout(300);
-  await p.locator('#agServico ~ div [data-value]').first().click();
-  await p.click('#agProfissional'); await p.fill('#agProfissional', 'Bruno'); await p.waitForTimeout(300);
-  await p.locator('#agProfissional ~ div [data-value]').first().click();
-  await p.fill('#agData', amanha);
-  await p.fill('#agHorario', '09:00');
-  await p.click('#btnAgAddServico');
-  const barba = (await db('servicos')).find(s => s.nome === 'Barba');
-  await p.selectOption('[data-extra-servico="0"]', barba.id);
-  await p.click('#btnConfirmarNovoAgendamento');
+  await novo.escolherCliente(p, 'Cliente');
+  await novo.escolherServico(p, 'Corte');
+  await novo.escolherProfissional(p, 'Bruno');
+  await novo.definirQuando(p, amanha, '09:00');
+  await novo.escolherServico(p, 'Barba');
+  // A combinação que começa na hora escolhida já aparece no formulário; as outras ficam numa janela.
+  await p.waitForFunction(() => /09:00 às 10:30/.test(document.getElementById('anSituacao').textContent));
+  await p.click('#btnAnCombinacoes');
   await p.waitForSelector('#atendimentoOpcoes .at-opcao', { timeout: 10000 });
   const lista = (await p.locator('#atendimentoOpcoes .at-opcao').allInnerTexts()).map(limpo);
   console.log('RESUMO:', limpo(await p.textContent('#atendimentoResumo')));
@@ -53,7 +50,9 @@ const limpo = t => String(t || '').replace(/\s+/g, ' ').trim();
   await p.screenshot({ path: require('path').join(require('os').tmpdir(), 'hopeos-atendimento-opcoes.png') });
   await p.locator('#atendimentoOpcoes .at-opcao').first().click();
   await p.waitForFunction(() => !document.getElementById('atendimentoDialog').open, null, { timeout: 8000 });
-  console.log('CONFIRMAÇÃO:', limpo(dialogos[0]));
+  if ((await db('agendamentos')).some(a => a.grupo_id)) errs.push('escolher a combinação gravou antes do Agendar');
+  await novo.agendar(p);
+  await p.waitForSelector('#modalNovoAgendamento', { state: 'hidden' });
   const ags = (await db('agendamentos')).filter(a => a.grupo_id && a.data === amanha).sort((x, y) => x.grupo_seq - y.grupo_seq);
   console.log('BANCO:', JSON.stringify(ags.map(a => `${a.grupo_seq}:${String(a.horario).slice(0, 5)} ${a.duracao_min}min R$${a.valor_centavos / 100}`)));
   if (ags.length !== 2 || ags[0].grupo_id !== ags[1].grupo_id) errs.push('as duas etapas não foram gravadas no mesmo atendimento');

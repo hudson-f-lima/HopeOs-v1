@@ -73,6 +73,7 @@ async function abrirPermissoesDaAna(a) {
   const nClientes = async () => (await db('clientes')).length;
   const antesParecido = await nClientes();
   const pedirParecido = async nome => {
+    if (!await com.isVisible('#dlgAgCliente')) await com.click('#anCliente');
     await com.click('#btnAgNovoCliente'); await com.fill('#agNovoClienteNome', nome); await com.fill('#agNovoClienteZap', ''); // o telefone repetido o servidor já barra
     await com.click('#btnAgNovoClienteSalvar'); await com.waitForSelector('#conflict-dialog[open]');
   };

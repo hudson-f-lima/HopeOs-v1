@@ -3,12 +3,14 @@ import { resetClienteRapido, initClienteRapido, clientePendente } from './client
 import { initAgendaMes, desenharFiltro, recarregarMesSeAberto, profsNaGrade, atualizarPaineis } from './agendaMes.js';
 import { htmlCampos, htmlCliente, initCardAgendamento, resetarEditor, confirmarRegras, textoCancelamento, atrasoMin, usaChegada } from './agendaCard.js';
 import { bloqueiosDoDia, htmlBloqueios, abrirHorarioLivre, abrirBloqueio, initAgendaBloqueio, htmlFora, foraDaEscala, carregarGradeDia, gradeDoDia, motivoIncerto } from './agendaBloqueio.js';
-import { extrasEscolhidos, resetExtras, abrirOpcoes, acoesDoAtendimento, abrirEtapas } from './atendimento.js';
+import { resetExtras, acoesDoAtendimento, abrirEtapas } from './atendimento.js';
 import { repeticaoEscolhida, resetRepeticao, criarSerieComPrevia, acoesDaSerie, abrirSerie, verSerie } from './series.js';
-import { api, getClientReliability, getListaEspera, getAgendaSlots, getAgendaHistorico } from '../api.js';
-import { state, stateBus, sessionRoleIn, activeProfissionais, findClienteNome, findServicoNome, findProfissionalNome, findAgendaItemById, computeEndTime, loadWeekAgenda, PROF_COLORS, sessionPode, podeFecharAtendimento, avisoDiaFuturo, semanaPronta } from '../state.js';
+import { api, getClientReliability, getListaEspera, getAgendaSlots, getAgendaHistorico, StaleContextError } from '../api.js';
+import { guardarAcesso, idsAntesDoAgendamento } from './retornoCliente.js';
+import { state, stateBus, sessionRoleIn, activeProfissionais, findClienteNome, findServicoNome, findProfissionalNome, findAgendaItemById, computeEndTime, loadWeekAgenda, PROF_COLORS, sessionPode, podeFecharAtendimento, avisoDiaFuturo, podeTrazerParaHoje, semanaPronta } from '../state.js';
 import {
   todayStr,
+  agoraNoSalao,
   addDays,
   startOfWeek,
   weekDates,
@@ -544,17 +546,12 @@ export function shiftWeek(deltaWeeks) {
   loadWeekAgenda().catch(err => showBanner('Agenda: ' + err.message, 'error'));
 }
 
-export function computeDefaultHorario(dateStr) {
-  if (dateStr !== todayStr()) return '09:00';
-  const d = new Date();
-  let h = d.getHours();
-  let m = d.getMinutes() < 30 ? 30 : 0;
-  if (m === 0) h += 1;
-  if (h > 22) return ''; // o dia acabou: quem agenda escolhe, em vez de receber uma hora que já passou
-  return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0');
+export function updateNovoAgendamentoPreview() {
+  escreverDuracao();
+  stateBus.dispatchEvent(new CustomEvent('agenda:novo-mudou'));
 }
 
-export function updateNovoAgendamentoPreview() {
+function escreverDuracao() {
   const servicoId = state.fuzzyAgServico.getValue();
   const horario = document.getElementById('agHorario').value;
   const el = document.getElementById('agDuracaoPreview');
@@ -589,6 +586,7 @@ export function updateNovoAgendamentoPreview() {
 export function openNovoAgendamentoModal(dateStr, horario, profissionalId, faixa = null) {
   const date = dateStr || state.selectedDay || todayStr();
   state.agListaEspera = null;
+  state.agAbertura = { mesmoAcesso: guardarAcesso() }; // só quem abriu grava; resposta atrasada não mexe na abertura seguinte
   state.agDuracaoEscolhida = faixa && Number.isInteger(faixa.duracaoMin) ? faixa.duracaoMin : null;
 
   state.fuzzyAgCliente.clear();
@@ -610,10 +608,11 @@ export function openNovoAgendamentoModal(dateStr, horario, profissionalId, faixa
   }
 
   document.getElementById('agData').value = date;
-  document.getElementById('agHorario').value = horario || computeDefaultHorario(date);
+  document.getElementById('agHorario').value = horario || ''; // sem hora, a tela oferece os primeiros livres
   updateNovoAgendamentoPreview();
   refreshAgendaSlots();
   openModal('modalNovoAgendamento');
+  stateBus.dispatchEvent(new CustomEvent('agenda:novo-aberto'));
 }
 
 // Vaga para alguém da lista de espera (D-054): o formulário de sempre, já preenchido. Ao gravar,
@@ -646,7 +645,7 @@ function slotsKey(servicoId, profissionalId, data) {
 
 // Duração usada na prévia e na checagem local de conflito: a do backend quando
 // os slots da mesma seleção já chegaram; senão a do serviço.
-function duracaoNovoAgendamento(servicoId, profissionalId) {
+export function duracaoNovoAgendamento(servicoId, profissionalId) {
   // Trecho escolhido arrastando no vazio (D-086): vale a duração escolhida, até a pessoa trocar pela do serviço.
   if (state.agDuracaoEscolhida) return state.agDuracaoEscolhida;
   const data = document.getElementById('agData').value;
@@ -697,8 +696,9 @@ export async function refreshAgendaSlots() {
   const seq = ++slotsReqSeq;
   state.agSlotsInfo = null;
   if (!servicoId || !profissionalId || !data) {
-    el.innerHTML = '';
+    el.innerHTML = '<span class="ag-slots-msg">Escolha o serviço e o colaborador para ver os horários livres.</span>';
     el.dataset.verTodos = '';
+    stateBus.dispatchEvent(new CustomEvent('agenda:novo-mudou'));
     return;
   }
   el.innerHTML = '<span class="ag-slots-msg">Buscando horários livres…</span>';
@@ -711,6 +711,7 @@ export async function refreshAgendaSlots() {
   } catch (err) {
     if (seq !== slotsReqSeq) return;
     el.innerHTML = '<span class="ag-slots-msg">Sugestões indisponíveis. Informe o horário manualmente.</span>';
+    updateNovoAgendamentoPreview();
   }
 }
 
@@ -798,20 +799,49 @@ async function decidirEspera(clienteId, servicoId) {
   return pedido.decisao === 'baixar' ? { ok: true, listaEsperaId: pedido.id, baixarOutroServico: true } : { ok: true, listaEsperaId: undefined };
 }
 
-async function criarAgendamento(clienteId, servicoId, profissionalId, data, horario, permitirConflito, foraDaDisponibilidade = false, aceitarAvisos = false) {
+// Chamado antes do envio: só grava quem abriu e com a janela ainda aberta. Diz o motivo certo.
+export function exigirMesmaAbertura(abertura) {
+  if (!abertura?.mesmoAcesso()) throw new StaleContextError();
+  if (abertura !== state.agAbertura) throw new Error('O horário anterior não foi gravado: a janela foi fechada antes do envio.');
+  if (document.getElementById('modalNovoAgendamento').classList.contains('hidden')) throw new Error('O horário não foi gravado: a janela foi fechada antes do envio.');
+}
+
+async function criarAgendamento(clienteId, servicoId, profissionalId, data, horario, permitirConflito, foraDaDisponibilidade = false, aceitarAvisos = false, duracaoConfirmada, exigirIntencao) {
   clearBanner();
+  const abertura = state.agAbertura;
+  const conferir = exigirIntencao || (() => exigirMesmaAbertura(abertura));
+  let enviado = false;
+  let idsAntes;
+  // O pedido e sua conferência usam a mesma duração, mesmo se a tela mudar enquanto consulta.
+  let duracaoEscolhida, duracaoMin;
+  // A combinação pode ter acabado de escolher um profissional com override, antes dos slots dele chegarem.
+  // O valor confirmado pelo servidor serve só para reconhecer a gravação; não é uma duração imposta no POST.
   try {
+    conferir();
+    duracaoEscolhida = state.agDuracaoEscolhida || undefined;
+    duracaoMin = duracaoEscolhida || duracaoConfirmada || duracaoNovoAgendamento(servicoId, profissionalId);
     const espera = await decidirEspera(clienteId, servicoId);
     if (!espera.ok) return; // voltou: nada é gravado e o formulário continua aberto
-    await api('/agenda', { method: 'POST', body: { clienteId, servicoId, profissionalId, data, horario, duracaoMin: state.agDuracaoEscolhida || undefined, permitirConflito: !!permitirConflito, foraDaDisponibilidade, aceitarAvisos, listaEsperaId: espera.listaEsperaId, baixarEsperaOutroServico: espera.baixarOutroServico ? true : undefined } });
-    state.agListaEspera = null;
-    closeNovoAgendamentoModal();
+    conferir();
+    idsAntes = await idsAntesDoAgendamento(data);
+    conferir();
+    enviado = true;
+    await api('/agenda', { method: 'POST', body: { clienteId, servicoId, profissionalId, data, horario, duracaoMin: duracaoEscolhida, permitirConflito: !!permitirConflito, foraDaDisponibilidade, aceitarAvisos, listaEsperaId: espera.listaEsperaId, baixarEsperaOutroServico: espera.baixarOutroServico ? true : undefined } });
+    enviado = false;
+    if (abertura === state.agAbertura) { state.agListaEspera = null; closeNovoAgendamentoModal(); }
     showBanner('Agendamento criado.', 'ok');
     await loadWeekAgenda();
   } catch (err) {
-    if (!foraDaDisponibilidade && await confirmarForaDaDisponibilidade(err)) return criarAgendamento(clienteId, servicoId, profissionalId, data, horario, permitirConflito, true, aceitarAvisos);
-    if (!aceitarAvisos && await confirmarRegras(err)) return criarAgendamento(clienteId, servicoId, profissionalId, data, horario, permitirConflito, foraDaDisponibilidade, true);
-    if (!permitirConflito && await confirmarEncaixe(err)) return criarAgendamento(clienteId, servicoId, profissionalId, data, horario, true, foraDaDisponibilidade, aceitarAvisos);
+    // Sem resposta, o horário pode ter sido gravado: não diz que falhou nem deixa enviar de novo sem conferir.
+    if (enviado && !(err.status < 500) && !(err instanceof StaleContextError)) {
+      stateBus.dispatchEvent(new CustomEvent('agenda:novo-incerto', { detail: { abertura, data, clienteId, idsAntes, duracaoEscolhida: duracaoEscolhida ?? null, etapas: [{ servicoId, profissionalId, inicio: horario, duracaoMin }] } }));
+      return;
+    }
+    if (!enviado || abertura !== state.agAbertura) { showBanner(err.message, 'error'); return; }
+    try { conferir(); } catch (mudou) { showBanner(mudou.message, 'error'); return; }
+    if (!foraDaDisponibilidade && await confirmarForaDaDisponibilidade(err)) return criarAgendamento(clienteId, servicoId, profissionalId, data, horario, permitirConflito, true, aceitarAvisos, duracaoConfirmada, conferir);
+    if (!aceitarAvisos && await confirmarRegras(err)) return criarAgendamento(clienteId, servicoId, profissionalId, data, horario, permitirConflito, foraDaDisponibilidade, true, duracaoConfirmada, conferir);
+    if (!permitirConflito && await confirmarEncaixe(err)) return criarAgendamento(clienteId, servicoId, profissionalId, data, horario, true, foraDaDisponibilidade, aceitarAvisos, duracaoConfirmada, conferir);
     showBanner(err.message, 'error');
   }
 }
@@ -850,6 +880,9 @@ function openActionSheet(item) {
   } else if (item.status === 'concluido') {
     actionsHtml = `<p class="agc-feito">✓ Checkout feito</p>`;
   }
+
+  // D-152: o cliente veio antes. Remarca para agora pelas mesmas regras, com Desfazer.
+  if (podeTrazerParaHoje(state.session, item)) actionsHtml = '<button class="btn agc-largo" data-sheet-action="trazer-hoje">Trazer para hoje</button>' + actionsHtml;
 
   resetarEditor();
   // Atraso (D-049): passou do alerta configurado e o cliente não chegou → destaca o no-show.
@@ -941,6 +974,7 @@ function historicoLinha(ev) {
   if (ev.tipo === 'duracao') texto = `Duração ${ev.de ?? '—'} → ${ev.para ?? '—'} min`;
   else if (ev.tipo === 'criado') texto = `Criado · ${statusLabel(ev.para)}`;
   else if (ev.tipo === 'reagendado' && ev.reagendadoDe) texto = `Criado por reagendamento · ${statusLabel(ev.para)}`;
+  else if (ev.tipo === 'cliente_identificado') texto = 'Cliente identificado no fechamento';
   else if (ev.tipo === 'cliente_corrigido') texto = 'Cliente corrigido (engano de cadastro)';
   else if (ev.tipo === 'vaga_repassada') texto = 'Vaga repassada a outro cliente (não conta como falta)';
   else texto = `${statusLabel(ev.de)} → ${statusLabel(ev.para)}`;
@@ -1044,6 +1078,7 @@ async function onActionSheetClick(ev) {
     return;
   }
   if (action === 'reagendar') { closeActionSheet(); openReagendarModal(item); return; }
+  if (action === 'trazer-hoje' && podeTrazerParaHoje(state.session, item)) { closeActionSheet(); await trazerParaHoje(item); return; }
   if (action === 'atendimento-etapas') { closeActionSheet(); abrirEtapas(item); return; }
   if (action === 'serie-ver') { closeActionSheet(); verSerie(item); return; }
   if (action === 'serie-cancelar' || action === 'serie-alterar') { closeActionSheet(); abrirSerie(item, action === 'serie-cancelar' ? 'cancelar' : 'alterar'); return; }
@@ -1106,7 +1141,7 @@ async function patchAgendaStatus(id, novoStatus) {
   }
 }
 
-function detectConflict(profId, data, hora, min, duracaoMin, ignorarId) {
+export function detectConflict(profId, data, hora, min, duracaoMin, ignorarId) {
   const inicioMin = (hora - HORA_INICIO) * 60 + min;
   const fimMin = inicioMin + duracaoMin;
   const items = state.weekAgenda[data] || [];
@@ -1242,6 +1277,10 @@ function showConflictDialog(profissionalId, data, hora, min, duracaoMin, onConfi
 }
 
 function executarReagendar(agId, profId, data, horario, permitirConflito, foraDaDisponibilidade = false, aceitarAvisos = false, opcoes = {}) {
+  // Quem começou é quem envia: a pergunta, o Desfazer e o aviso não passam para outra pessoa que entrou no app.
+  const mesmoAcesso = opcoes.mesmoAcesso || guardarAcesso();
+  opcoes = { ...opcoes, mesmoAcesso };
+  if (!mesmoAcesso()) { showBanner(new StaleContextError().message, 'warning'); return Promise.resolve(); }
   return api('/agenda/' + agId + '/status', {
     method: 'PATCH',
     body: {
@@ -1256,9 +1295,13 @@ function executarReagendar(agId, profId, data, horario, permitirConflito, foraDa
     }
   })
   .then(async r => {
+    if (!mesmoAcesso()) return r;
     navigator.vibrate?.([10, 50, 10]);
     const novoId = r && r.novo && r.novo.id;
+    // Mudou de dia: a tela acompanha o horário, na ida e no Desfazer.
+    if (opcoes.seguirDia) { state.selectedDay = data; state.currentWeekStart = startOfWeek(data); }
     await loadWeekAgenda();
+    if (!mesmoAcesso()) return r;
     if (novoId && opcoes.focar) focarCard(novoId);
     // Desfazer (D-078): 8 s para voltar ao horário e ao profissional de antes. É outra
     // remarcação no servidor (com as mesmas checagens), nunca só a tela.
@@ -1268,17 +1311,24 @@ function executarReagendar(agId, profId, data, horario, permitirConflito, foraDa
         type: 'success',
         message: 'Remarcado para ' + horario + ' com ' + (findProfissionalNome(profId) || 'o profissional') + '.', // showToast escapa o texto
         duration: 8000,
-        action: { label: 'Desfazer', onClick: () => executarReagendar(novoId, v.profId, v.data, v.horario, false, false, false, { focar: opcoes.focar, novaDuracaoMin: v.duracao >= 10 && v.duracao <= 480 ? v.duracao : undefined }) }
+        action: { label: 'Desfazer', onClick: () => executarReagendar(novoId, v.profId, v.data, v.horario, false, false, false, { mesmoAcesso, focar: opcoes.focar, seguirDia: opcoes.seguirDia, novaDuracaoMin: v.duracao >= 10 && v.duracao <= 480 ? v.duracao : undefined }) }
       });
     }
     return r;
   })
   .catch(async err => {
+    if (!mesmoAcesso()) return;
     if (!foraDaDisponibilidade && await confirmarForaDaDisponibilidade(err, 'Remarcar')) return executarReagendar(agId, profId, data, horario, permitirConflito, true, aceitarAvisos, opcoes);
     if (!aceitarAvisos && await confirmarRegras(err)) return executarReagendar(agId, profId, data, horario, permitirConflito, foraDaDisponibilidade, true, opcoes);
     if (!permitirConflito && await confirmarEncaixe(err)) return executarReagendar(agId, profId, data, horario, true, foraDaDisponibilidade, aceitarAvisos, opcoes);
     showBanner('Erro ao reagendar: ' + err.message, 'error');
   });
+}
+
+function trazerParaHoje(item) {
+  const { dia, segundos } = agoraNoSalao();
+  const voltar = { profId: item.profissional_id, data: String(item.data).slice(0, 10), horario: String(item.horario).slice(0, 5), duracao: item.duracao_min || 30 };
+  return executarReagendar(item.id, item.profissional_id, dia, formatTime(Math.floor(segundos / 3600), Math.floor(segundos / 60) % 60), false, false, false, { focar: true, seguirDia: true, voltar });
 }
 
 // Foco no card novo depois da remarcação pelo teclado. A grade pode ser redesenhada mais de uma vez
@@ -1671,6 +1721,57 @@ function onTimelineClick(ev) {
   }
 }
 
+// Um serviço, ou a série dele. Vários serviços: gravarCombinacao (atendimento.js).
+export async function confirmarNovoAgendamento({ encaixar = null, duracaoConfirmada, exigirIntencao } = {}) {
+  const abertura = state.agAbertura;
+  const conferir = exigirIntencao || (() => exigirMesmaAbertura(abertura));
+  conferir();
+  const clienteId = state.fuzzyAgCliente.getValue() || null;
+  const servicoId = state.fuzzyAgServico.getValue();
+  const profissionalId = state.fuzzyAgProfissional.getValue();
+  const data = document.getElementById('agData').value;
+  const horario = document.getElementById('agHorario').value;
+  if (!servicoId || !profissionalId || !data || !horario) {
+    showBanner('Preencha serviço, profissional, data e horário.', 'error');
+    return;
+  }
+  // Agendar sem cliente é permitido, mas só com o campo vazio: nome digitado e não escolhido não some em silêncio.
+  const pendente = clientePendente(clienteId);
+  if (pendente) { showBanner(pendente, 'error'); return; }
+  clearBanner();
+
+  // Série recorrente (C4): prévia no servidor e confirmação antes de gravar.
+  const repeticao = repeticaoEscolhida();
+  if (repeticao) {
+    if (await criarSerieComPrevia({ clienteId, servicoId, profissionalId, data, horario }, repeticao, conferir) && abertura === state.agAbertura) { resetRepeticao(); closeNovoAgendamentoModal(); }
+    return;
+  }
+
+  // A tela já mostrou o problema e a pessoa escolheu encaixar (só com a permissão; o servidor confere de novo).
+  if (encaixar) return criarAgendamento(clienteId, servicoId, profissionalId, data, horario, encaixar === 'ocupado', encaixar === 'fora', false, duracaoConfirmada, conferir);
+
+  const duracaoMin = state.agDuracaoEscolhida || duracaoConfirmada || duracaoNovoAgendamento(servicoId, profissionalId);
+  const [h, m] = horario.split(':').map(Number);
+  const conflitos = detectConflict(profissionalId, data, h, m, duracaoMin, null);
+
+  if (conflitos.length > 0) {
+    // Mantém a intenção e o bloqueio até a confirmação ou o descarte do diálogo.
+    await new Promise(resolve => {
+      let confirmou = false;
+      const dialog = document.getElementById('conflict-dialog');
+      dialog.addEventListener('close', () => { if (!confirmou) resolve(); }, { once: true });
+      showConflictDialog(profissionalId, data, h, m, duracaoMin, async (horarioEscolhido, forced) => {
+        confirmou = true;
+        try { await criarAgendamento(clienteId, servicoId, profissionalId, data, horarioEscolhido, forced, false, false, duracaoConfirmada, conferir); }
+        finally { resolve(); }
+      });
+    });
+    return;
+  }
+
+  await criarAgendamento(clienteId, servicoId, profissionalId, data, horario, false, false, false, duracaoConfirmada, conferir);
+}
+
 export function initAgenda() {
   initAgendaBloqueio();
   initCardAgendamento();
@@ -1792,52 +1893,6 @@ export function initAgenda() {
   document.getElementById('actionSheetContent').addEventListener('click', onActionSheetClick);
 
   document.getElementById('btnCancelarNovoAgendamento').addEventListener('click', closeNovoAgendamentoModal);
-  document.getElementById('btnConfirmarNovoAgendamento').addEventListener('click', async () => {
-    const clienteId = state.fuzzyAgCliente.getValue() || null;
-    const servicoId = state.fuzzyAgServico.getValue();
-    const profissionalId = state.fuzzyAgProfissional.getValue();
-    const data = document.getElementById('agData').value;
-    const horario = document.getElementById('agHorario').value;
-    if (!servicoId || !profissionalId || !data || !horario) {
-      showBanner('Preencha serviço, profissional, data e horário.', 'error');
-      return;
-    }
-    // Agendar sem cliente é permitido, mas só com o campo vazio: nome digitado e não escolhido não some em silêncio.
-    const pendente = clientePendente(clienteId);
-    if (pendente) { showBanner(pendente, 'error'); return; }
-    clearBanner();
-
-    // Vários serviços (D-040): o servidor devolve as combinações e quem agenda escolhe uma.
-    const extras = extrasEscolhidos();
-    if (extras.length) {
-      if (repeticaoEscolhida()) { showBanner('Série recorrente aceita um serviço por vez.', 'error'); return; }
-      const itens = [{ servicoId, profissionalId }, ...extras.map(e => ({ servicoId: e.servicoId, profissionalId: e.profissionalId || null }))];
-      if (new Set(itens.map(i => i.servicoId)).size !== itens.length) { showBanner('O mesmo serviço aparece duas vezes.', 'error'); return; }
-      await abrirOpcoes({ clienteId, data, itens, horario }, () => { resetExtras(); closeNovoAgendamentoModal(); });
-      return;
-    }
-
-    // Série recorrente (C4): prévia no servidor e confirmação antes de gravar.
-    const repeticao = repeticaoEscolhida();
-    if (repeticao) {
-      if (await criarSerieComPrevia({ clienteId, servicoId, profissionalId, data, horario }, repeticao)) { resetRepeticao(); closeNovoAgendamentoModal(); }
-      return;
-    }
-
-    const duracaoMin = duracaoNovoAgendamento(servicoId, profissionalId);
-    const [h, m] = horario.split(':').map(Number);
-    const conflitos = detectConflict(profissionalId, data, h, m, duracaoMin, null);
-
-    if (conflitos.length > 0) {
-      showConflictDialog(profissionalId, data, h, m, duracaoMin, (horarioEscolhido, forced) => {
-        criarAgendamento(clienteId, servicoId, profissionalId, data, horarioEscolhido, forced);
-      });
-      return;
-    }
-
-    await criarAgendamento(clienteId, servicoId, profissionalId, data, horario);
-  });
-
   document.getElementById('btnCancelarReagendar').addEventListener('click', closeReagendarModal);
   document.getElementById('btnConfirmarReagendar').addEventListener('click', async () => {
     if (!state.reagendarAlvoId) return;

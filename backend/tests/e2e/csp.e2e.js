@@ -5,6 +5,7 @@
 // backend/tests/e2e/static-server.py (que injeta os headers do render.yaml).
 // Uso: NODE_PATH=$(npm root -g) node backend/tests/e2e/csp.e2e.js
 const { chromium } = require('playwright');
+const novo = require('./montar-agendamento');
 const { irParaConta, irParaGestao } = require('./navegacao');
 const BASE = 'http://127.0.0.1:5599/index.html?apiBase=http://127.0.0.1:3399/api';
 const ORIGENS_PERMITIDAS = new Set(['http://127.0.0.1:5599', 'http://127.0.0.1:3399']);
@@ -55,7 +56,7 @@ const ORIGENS_PERMITIDAS = new Set(['http://127.0.0.1:5599', 'http://127.0.0.1:3
   });
   await p.fill('#loginEmail', 'admin@dev.local'); await p.fill('#loginSenha', 'dev12345'); await p.click('#btnLogin');
   await p.waitForSelector('#appRoot:not(.hidden)', { timeout: 15000 }); await p.waitForTimeout(1200);
-  await p.click('#fab'); await p.waitForTimeout(500); await p.click('#btnCancelarNovoAgendamento'); await p.waitForTimeout(300);
+  await novo.abrirPeloMais(p); await novo.sair(p); await p.waitForTimeout(300);
   await p.click('#navCheckout'); await p.waitForSelector('#comandasHome');
   await p.click('#btnNovaComanda'); await p.click('#coTileCliente'); await p.waitForSelector('#coBuscaCliente'); await p.keyboard.press('Escape');
   await p.click('#navDashboard'); await p.waitForTimeout(1200);

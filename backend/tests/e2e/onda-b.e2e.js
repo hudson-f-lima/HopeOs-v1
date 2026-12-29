@@ -5,6 +5,7 @@
 const assert = require('node:assert/strict');
 const { autorizacaoAdmin } = require('./sessao-fixture');
 const { chromium } = require('playwright');
+const novo = require('./montar-agendamento');
 const { irParaGestao, abrirFolha } = require('./navegacao');
 const BASE = 'http://127.0.0.1:5599/index.html?apiBase=http://127.0.0.1:3399/api';
 const API = 'http://127.0.0.1:3399';
@@ -66,10 +67,9 @@ const preparar = async (path, body) => fetch(`${API}/api${path}`, { method: body
   // Régua: cliente com 2 faltas seguidas gera alerta ao ser escolhido
   await p.click('#navAgenda');
   await p.click('#fab'); await p.waitForTimeout(400);
-  await p.click('#agCliente'); await p.fill('#agCliente', 'Cliente'); await p.waitForTimeout(300);
-  await p.locator('#agCliente ~ div [data-value]').first().click(); await p.waitForTimeout(900);
+  await novo.escolherCliente(p, 'Cliente'); await p.waitForTimeout(900);
   console.log('RÉGUA:', await p.isVisible('#agReguaAviso'), '|', await p.textContent('#agReguaAviso'));
-  await p.click('#btnCancelarNovoAgendamento'); await p.waitForTimeout(300);
+  await novo.sair(p); await p.waitForTimeout(300);
 
   // Cota-parte no Dashboard (gestão)
   await p.click('#navDashboard'); await abrirFolha(p, 'dinheiro'); await p.waitForTimeout(1500);
