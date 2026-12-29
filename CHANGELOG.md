@@ -1,5 +1,12 @@
 # Changelog
 
+## Agenda: "Trazer para hoje"
+
+- O horário de outro dia, que não fecha a comanda, ganha o botão "Trazer para hoje". Ele remarca para a hora de agora com o mesmo profissional e serviço, a tela vai para o dia de hoje e o aviso oferece Desfazer.
+- Valem as regras de sempre da agenda: fora da escala, horário ocupado e exceções perguntam antes, e tudo fica no histórico.
+- Não aparece em atendimento com vários serviços, em horário com sinal, em quem já está na cadeira nem para quem não pode editar a agenda.
+- Só tela. Sem mudança nas regras da agenda, no servidor ou migration.
+
 ## Novo agendamento em cartões
 
 - A janela troca seis campos abertos por cartões de Quando, Colaborador, Cliente e Serviço, com o mesmo desenho da comanda. Um botão só: ele diz o que falta ou agenda.

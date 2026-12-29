@@ -2767,7 +2767,7 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 - **Regra** — comanda ligada a um horário só é conferida ou fechada se o dia dele, no fuso da empresa, for hoje ou já passou. Hoje mais tarde fecha; amanhã não. Vale para todos os horários da comanda. Recusa: 409 `AGENDAMENTO_FUTURO`, sem gravar nada.
 - **Repetição** — reenviar uma comanda já gravada devolve o mesmo comprovante, mesmo que o horário dela seja futuro. A reconciliação da agenda de comanda já gravada também continua.
 - **Dia da venda** — não muda: comanda de dia passado entra no caixa de hoje (D-012).
-- **Tela** — horário futuro não oferece fechar e diz o motivo. Quem veio antes tem o horário mudado para hoje na agenda, com as regras e o registro de sempre.
+- **Tela** — horário futuro não oferece fechar e diz o motivo. Quem veio antes tem o horário mudado para hoje na agenda, com as regras e o registro de sempre; o botão "Trazer para hoje" faz isso num toque, com Desfazer, menos em atendimento com vários serviços e em horário com sinal.
 - **Fora** — comanda sem horário vinculado e a trava de caixa aberto.
 
 ## D-153 — Fiado só depois do crédito, e o que entrou em toda tela

@@ -217,6 +217,23 @@ test('D-152: o dia que libera a comanda é o do salão, e o aviso só aparece pa
   }
 });
 
+test('D-152: "Trazer para hoje" só aparece no horário futuro que a pessoa pode remarcar', async () => {
+  const { podeTrazerParaHoje } = await import(pathToFileURL(resolve(raiz, 'js/state.js')));
+  const sessao = (editar, fechar = 'total') => ({ principal: 'user', profissional_id: 'prof-a', permissoes: { 'comanda:fechar': fechar, 'agenda:editar': editar } });
+  const item = { data: utcDia(1), status: 'agendado', profissional_id: 'prof-b' };
+  const pode = (extra, s = sessao('total')) => podeTrazerParaHoje(s, { ...item, ...extra }, DATA);
+  for (const status of ['agendado', 'confirmado', 'aguardando']) assert.equal(pode({ status }), true, status);
+  for (const status of ['em_atendimento', 'concluido', 'fechado', 'no_show', 'cancelado', 'reagendado']) assert.equal(pode({ status }), false, status);
+  assert.equal(pode({ data: DATA }), false, 'hoje já fecha');
+  assert.equal(pode({ data: utcDia(-1) }), false, 'dia passado já fecha');
+  assert.equal(pode({ grupo_id: 'g' }), false, 'uma etapa não sai sozinha do atendimento com vários serviços');
+  for (const sinal of ['pending', 'paid']) assert.equal(pode({ deposit_status: sinal }), false, 'sinal ' + sinal);
+  assert.equal(pode({ deposit_status: 'none' }), true, 'sem sinal');
+  assert.equal(pode({}, sessao(undefined)), false, 'sem permissão de editar a agenda');
+  assert.equal(pode({}, sessao('proprio')), false, 'horário de colega');
+  assert.equal(pode({ profissional_id: 'prof-a' }, sessao('proprio', 'proprio')), true, 'o próprio horário');
+});
+
 test('Cliente faltou: só depois da hora, só para quem não chegou, e grava falta sem cobrar', async () => {
   let itens = [{ ...agenda('agendado', '09:00:00'), duracao_min: 30 }, { ...agenda('aguardando', '08:00:00'), duracao_min: 30 }, agenda('confirmado', '18:00:00')];
   const f = await montar(TUDO, (rota, opcoes) => {
