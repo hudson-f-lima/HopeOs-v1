@@ -57,6 +57,10 @@ Recebe `meta`, `plan` e `results` (`{ "<id>": <output> | {"error":"...","attempt
 - **Output (`mode: "consolidate"`):**
   `{"final":{"status":"ok|partial|failed","answer":"string","sources":["string"],"confidence":"low|medium|high","notes":["string"]}}`
 
+## 3. Handoff e fallback
+- Aplique o [rodízio dinâmico e a revisão por diff de AGENTS.md](../../../AGENTS.md#evidência-e-colaboração). Ao transferir, devolva somente `pr`, `head_sha`, `base_sha`, `autor/modelo`, `etapa`, `achado`, `evidencia`, `limite`, `proximo`. Use YAML curto fora do protocolo JSON.
+- `retry_same` só vale com evidência nova e cota disponível; falta de cota não é motivo para repetir. O coordenador redireciona a etapa a runtime competente disponível, preservando a separação de autoria/revisão. O fallback não libera merge.
+
 Abra [references/dags-historicos.md](references/dags-historicos.md) somente se precisar de exemplos de decomposição; não são planos atuais.
 
 ## 4. Invariantes do HOPE OS que o orquestrador nunca relaxa
