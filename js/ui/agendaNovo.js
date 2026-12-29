@@ -507,6 +507,12 @@ async function gravar(encaixar = false) {
   if (gravando || falta()) return;
   const s = situacao();
   const abertura = state.agAbertura;
+  const intencao = () => JSON.stringify([cliente(), chaveCombo(), repeticaoEscolhida()]);
+  const intencaoInicial = intencao();
+  const exigirIntencao = () => {
+    exigirMesmaAbertura(abertura);
+    if (intencao() !== intencaoInicial) throw new Error('O agendamento mudou antes do envio. Confira e agende novamente.');
+  };
   gravando = true;
   desenhar();
   let envio = null;
@@ -516,13 +522,15 @@ async function gravar(encaixar = false) {
       try { achou = await achouNaAgenda(d); } catch { if (abertura === state.agAbertura) { semSinal = semSinal.filter(x => x !== d); duvida = d; } return; }
       if (abertura !== state.agAbertura) return;
       if (achou) return jaGravado(d);
+      exigirIntencao();
     }
+    exigirIntencao();
     if (itens().length > 1) {
       if (!s || !s.opcao) return;
       if (!abertura?.mesmoAcesso()) throw new StaleContextError();
       const pedido = { abertura, data: data(), clienteId: cliente(), etapas: s.opcao.etapas };
       const idsAntes = await idsAntesDoAgendamento(pedido.data);
-      exigirMesmaAbertura(abertura);
+      exigirIntencao();
       envio = { ...pedido, idsAntes };
       await gravarCombinacao({ data: envio.data, clienteId: envio.clienteId }, s.opcao);
       if (abertura === state.agAbertura) el('modalNovoAgendamento').classList.add('hidden');

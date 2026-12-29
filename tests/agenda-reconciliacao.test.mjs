@@ -85,3 +85,48 @@ test('reconciliação usa a escolha explícita, sem recalcular a duração enqua
   assert.equal(conferir(d),false);
   assert.equal(conferir({...d,duracaoEscolhida:60}),true);
 });
+
+
+test('agendamento não mistura intenção antiga com campos editados durante leitura pendente', async () => {
+  const { readFileSync } = await import('node:fs');
+  const { runInNewContext } = await import('node:vm');
+  const fonte = readFileSync(new URL('../apps/business/js/ui/agendaNovo.js', import.meta.url), 'utf8');
+  const trecho = fonte.slice(fonte.indexOf('async function gravar('), fonte.indexOf('let previaAtual'));
+  for (const fase of ['rechecagem', 'ids']) {
+    for (const edicao of ['dia-servico', 'cliente', 'duracao', 'nenhuma']) {
+      const inicial = { data: '2027-01-05', cliente: 'cliente-A', duracao: 30, servicos: ['A', 'comum'] };
+      const campos = { ...inicial };
+      const itens = () => campos.servicos.map(servicoId => ({ servicoId, profissionalId: 'P' }));
+      let soltar;
+      const espera = new Promise(resolve => { soltar = resolve; });
+      const envios = [], avisos = [];
+      const estado = { agAbertura: { mesmoAcesso: () => true } };
+      const chamar = runInNewContext(trecho + '\n gravar', {
+        gravando: false, semSinal: fase === 'rechecagem' ? [{}] : [], duvida: null, combo: null, escolhida: null,
+        state: estado, falta: () => false, situacao: () => ({ tipo: 'livre', opcao: { etapas: itens() } }),
+        desenhar: () => {}, achouNaAgenda: () => espera, jaGravado: () => assert.fail('nenhum agendamento anterior'),
+        itens, data: () => campos.data, cliente: () => campos.cliente,
+        chaveCombo: () => JSON.stringify([campos.data, '09:00', itens(), campos.duracao]),
+        repeticaoEscolhida: () => null,
+        idsAntesDoAgendamento: async () => fase === 'ids' ? espera : [],
+        exigirMesmaAbertura: () => {},
+        gravarCombinacao: async (p, opcao) => envios.push([p.data, p.clienteId, opcao.etapas.map(e => e.servicoId).join(',')].join('|')),
+        el: () => ({ classList: { add: () => {} } }), showBanner: m => avisos.push(m), semResposta: () => false,
+      });
+      const pendente = chamar();
+      if (edicao === 'dia-servico') { campos.data = '2027-01-06'; campos.servicos = ['B', 'comum']; }
+      if (edicao === 'cliente') campos.cliente = 'cliente-B';
+      if (edicao === 'duracao') campos.duracao = 45;
+      soltar(fase === 'rechecagem' ? false : []);
+      await pendente;
+      const caso = fase + '/' + edicao;
+      if (edicao === 'nenhuma') {
+        assert.equal(envios.length, 1, caso);
+        assert.equal(envios[0], '2027-01-05|cliente-A|A,comum', caso);
+      } else {
+        assert.equal(envios.length, 0, caso + ': nada pode ser enviado');
+        assert.match(avisos.join(' '), /agendamento mudou/i, caso);
+      }
+    }
+  }
+});
