@@ -1,5 +1,6 @@
 import { unmaskToCents } from '../components/number-mask.js';
 import { api, getSession, onAuthContextChanged, getInsightsAttach } from '../api.js';
+import { showToast } from './toast.js';
 import { criarRegistroDeFechamentos, dadosDoFechamento, transacionar } from '../checkout-pending.js';
 import { criarRegistroDeRascunhos, novoRascunho } from '../checkout-rascunho.js';
 import { sessionIdentity } from '../auth-storage.js';
@@ -98,6 +99,8 @@ let coberturaPendente = false;
 let coberturaDosCampos = null;
 let clienteDoRascunho = null;
 let agendamentoDoRascunho = null;
+let identificacaoAgenda = null; // evento do servidor: autorização de trocar/desfazer só a própria identificação
+let identificandoAgenda = null;
 // Item que a agenda pôs na lista ao abrir: é o alvo de "Substituir serviço da agenda".
 let itemDaAgenda = null;
 // Profissional com que os preços das opções e atalhos de serviço foram escritos.
@@ -424,7 +427,7 @@ export function situacaoDaComanda() {
     semCobranca: semCobranca(total, state.comandaItens),
     incerto: state.comandaItens.some(precoIncerto), recebidoAConfirmar: faltaConfirmarRecebido(),
     conferido, taxa: conferido ? state.currentPreview?.totals?.taxaTotalCentavos || 0 : 0,
-    ocupada: conferindo || coberturaPendente || fechamentoEmCurso, fechando: fechamentoEmCurso, pendente: Boolean(pendenciaExibida),
+    ocupada: conferindo || coberturaPendente || fechamentoEmCurso || Boolean(identificandoAgenda), fechando: fechamentoEmCurso, pendente: Boolean(pendenciaExibida),
     // Erro, recusa ou preço do plano que mudou: a pessoa confere com um toque.
     parada: conferenciaParada === versaoDoRascunho() || (!planoAviso.classList.contains('hidden') && planoAviso.textContent === AVISO_COBERTURA_MUDOU)
   };
@@ -777,7 +780,7 @@ function avisarPlano(texto) {
 // "calculando…" e Simular/Fechar ficam desabilitados. Se o resultado chega e muda valores,
 // a simulação exibida é invalidada com aviso: nunca troca o total por baixo do operador.
 function sincronizarCobertura() {
-  if (!Array.isArray(state.comandaItens)) return;
+  if (identificandoAgenda || !Array.isArray(state.comandaItens)) return;
   const chave = chaveDaCobertura();
   if (chave === coberturaChave) return;
   coberturaChave = chave;
@@ -960,7 +963,7 @@ function mostrarPendencia(payload) {
 }
 
 export async function simular() {
-  if (fechamentoEmCurso) return;
+  if (fechamentoEmCurso || identificandoAgenda) return;
   if (isOfflineCheckoutBlocked()) {
     syncOfflineBanner();
     showBanner('Sem conexão: simulação e confirmação bloqueadas até reconectar.', 'error');
@@ -1116,6 +1119,7 @@ function desvincularSeAgendaInvalida(err) {
   state.agendamentoIdParaCheckout = null;
   state.agendamentoIdsParaCheckout = [];
   agendamentoDoRascunho = null;
+  identificacaoAgenda = null;
   agendamentosGrupoDisponiveis = [];
   state.comandaItens.forEach(limparCobertura);
   renderVinculo();
@@ -1139,7 +1143,7 @@ function resumoAtual() {
 async function enviarFechamento(retomando) {
   const sessao = state.session;
   const identidade = sessionIdentity(getSession());
-  if (fechamentoEmCurso || !mesmoContexto(sessao, identidade)) return;
+  if (fechamentoEmCurso || identificandoAgenda || !mesmoContexto(sessao, identidade)) return;
   // Cobertura do plano ainda em consulta: o total na tela pode mudar.
   if (coberturaPendente && !retomando) return;
   if (isOfflineCheckoutBlocked()) {
@@ -1376,6 +1380,7 @@ function sairDaComanda(aviso) {
 function limparRascunho() {
   clienteDoRascunho = null;
   agendamentoDoRascunho = null;
+  identificacaoAgenda = null;
   agendamentosGrupoDisponiveis = [];
   itemDaAgenda = null;
   servicoEmDuvida = false;
@@ -1447,7 +1452,7 @@ const totalDeTabela = () => [...state.comandaItens, ...camposSemErro()].reduce((
 // Só ids, quantidades e valores digitados. Profissional ou forma sozinhos não são uma comanda.
 function dadosDoRascunho() {
   const [servicoId, produtoId, profissionalId, quantidade] = selecaoDeItem();
-  const clienteId = state.fuzzyCliente?.getValue() || clienteDoRascunho || null;
+  const clienteId = identificandoAgenda ? clienteDoRascunho : (state.fuzzyCliente?.getValue() || clienteDoRascunho || null);
   if (!state.comandaItens.length && !clienteId && !state.agendamentoIdParaCheckout && !servicoId && !produtoId && !faltaConfirmarRecebido()) return null;
   const daAgenda = a => ({ id: a.id, data: a.data, horario: a.horario, cliente_id: a.cliente_id, servico_id: a.servico_id, profissional_id: a.profissional_id });
   return {
@@ -1464,6 +1469,7 @@ function dadosDoRascunho() {
     agendamentoId: state.agendamentoIdParaCheckout || null,
     agendamentoIds: state.agendamentoIdsParaCheckout || [],
     agendamento: agendamentoDoRascunho ? daAgenda(agendamentoDoRascunho) : null,
+    identificacaoAgenda,
     grupo: agendamentosGrupoDisponiveis.map(daAgenda),
     intacta: rascunhoInicial !== null && chaveDoRascunho() === rascunhoInicial,
     tabelaCentavos: totalDeTabela(),
@@ -1548,6 +1554,8 @@ function restaurarRascunho({ id, rev, em, dados }) {
   state.agendamentoIdParaCheckout = dados.agendamentoId || null;
   state.agendamentoIdsParaCheckout = dados.agendamentoIds || [];
   agendamentoDoRascunho = atual(dados.agendamento);
+  const prova = dados.identificacaoAgenda;
+  identificacaoAgenda = prova?.agendamentoId === agendamentoDoRascunho?.id && prova?.clienteId === agendamentoDoRascunho?.cliente_id ? prova : null;
   agendamentosGrupoDisponiveis = (dados.grupo || []).map(atual);
   const campos = dados.campos || {};
   repor(state.fuzzyProfissional, campos.profissionalId, 'o profissional escolhido');
@@ -1767,6 +1775,76 @@ export function prefillCheckoutFromAgendamento(item) {
   return abrirRascunho(item);
 }
 
+// Aplicar a escolha só depois de o servidor confirmar o titular, quando ela afeta a agenda.
+function aplicarClienteMudado(cliente, preservarVinculo) {
+  if (clienteDoRascunho) resetarEcossistemaCheckout({ perguntarRecebido: true });
+  clienteDoRascunho = cliente;
+  agendamentosGrupoDisponiveis = preservarVinculo ? [] : agendamentosAbertosDoClienteNoDia(cliente, new Date().toLocaleDateString('en-CA'));
+  renderHorariosFora();
+  state.comandaItens.forEach(i => { delete i.semPlano; limparCobertura(i); });
+  renderComandaItens();
+  atualizarCarteiraCliente(cliente || null);
+  invalidatePreview();
+}
+
+async function identificarAgendaAntesDeFechar(cliente, ag) {
+  const sessao = state.session;
+  const identidade = sessionIdentity(getSession());
+  const comanda = comandaGuardada;
+  const anteriorId = ag.cliente_id ?? null;
+  const body = { clienteId: cliente ?? null, anteriorId, eventoId: anteriorId ? identificacaoAgenda?.eventoId : null, chave: genIdempotencyKey() };
+  const tentativa = { cliente, agendamentoId: ag.id, comanda };
+  identificandoAgenda = tentativa;
+  const mesmaComanda = () => identificandoAgenda === tentativa && mesmoContexto(sessao, identidade) && comandaGuardada === comanda && state.agendamentoIdParaCheckout === ag.id;
+  const enviar = () => api('/agenda/' + encodeURIComponent(ag.id) + '/identificar-cliente', { method: 'POST', body, retryOnAuth: false });
+  guardarRascunho();
+  updateSubmitButtonState();
+  try {
+    let resposta;
+    try { resposta = await enviar(); }
+    catch (erro) {
+      if (!mesmaComanda() || (erro.status >= 400 && erro.status < 500)) throw erro;
+      resposta = await enviar(); // mesma chave: se a resposta se perdeu, não altera duas vezes
+    }
+    if (!mesmoContexto(sessao, identidade)) return;
+    // O servidor confirmou, mesmo se o operador navegou para outra comanda enquanto esperava.
+    if (resposta?.id !== ag.id || resposta.cliente_id !== (cliente ?? null) || !resposta.eventoId) throw new Error('A identificação não foi confirmada.');
+    stateBus.dispatchEvent(new Event('agenda:recarregar'));
+    if (!mesmaComanda()) return;
+    agendamentoDoRascunho = { ...ag, cliente_id: resposta.cliente_id };
+    const atual = findAgendaItemById(ag.id);
+    if (atual && (atual.cliente_id ?? null) === anteriorId) atual.cliente_id = resposta.cliente_id;
+    const prova = { agendamentoId: ag.id, clienteId: resposta.cliente_id, eventoId: resposta.eventoId };
+    identificacaoAgenda = resposta.cliente_id ? prova : null;
+    state.fuzzyCliente.setValue(cliente ?? null);
+    aplicarClienteMudado(cliente ?? null, true);
+    if (typeof showToast === 'function') showToast({ type: 'success', title: 'Agenda atualizada', message: cliente ? 'Cliente identificado no mesmo horário.' : 'Horário sem cliente.',
+      ...(cliente ? { action: { label: 'Desfazer', onClick: () => {
+        if (!mesmoContexto(sessao, identidade) || comandaGuardada !== comanda || identificacaoAgenda !== prova || identificandoAgenda || fechamentoEmCurso || pendenciaExibida) return;
+        state.fuzzyCliente.setValue(anteriorId);
+        onCheckoutFieldChanged('cliente');
+      } } } : {}) });
+  } catch (erro) {
+    if (!mesmaComanda()) return;
+    state.fuzzyCliente.setValue(clienteDoRascunho || null);
+    if (erro.status === 404 && erro.code !== 'AGENDAMENTO_NOT_FOUND' && anteriorId === null) {
+      // Backend anterior: a proteção #325 segue funcionando no fechamento atômico.
+      state.fuzzyCliente.setValue(cliente);
+      aplicarClienteMudado(cliente, true);
+      showBanner('O cliente será identificado na Agenda ao fechar a comanda.', 'info');
+    } else {
+      showBanner('Não confirmei a identificação na Agenda. Confira o horário e escolha de novo. ' + (erro.message || ''), 'error');
+      stateBus.dispatchEvent(new Event('agenda:recarregar'));
+      invalidatePreview();
+    }
+  } finally {
+    if (identificandoAgenda === tentativa) {
+      identificandoAgenda = null;
+      if (mesmoContexto(sessao, identidade)) updateSubmitButtonState();
+    }
+  }
+}
+
 export function onCheckoutFieldChanged(campo) {
   if (campo === 'forma') {
     renderFormaChips();
@@ -1774,14 +1852,21 @@ export function onCheckoutFieldChanged(campo) {
     return;
   }
   if (campo === 'cliente') {
-    const cliente = state.fuzzyCliente.getValue();
+    const cliente = state.fuzzyCliente.getValue() || null;
+    if (identificandoAgenda) {
+      state.fuzzyCliente.setValue(identificandoAgenda.comanda === comandaGuardada ? identificandoAgenda.cliente : clienteDoRascunho);
+      showBanner('Aguarde a atualização do cliente na Agenda.', 'info');
+      return;
+    }
     if (cliente !== clienteDoRascunho) {
-      // Identificar horário anônimo não é trocar o titular. O servidor confere a
-      // identidade e a vincula na mesma transação da comanda, nunca no preview.
-      const identificar = Boolean(state.agendamentoIdParaCheckout &&
-        agendamentoDoRascunho?.id === state.agendamentoIdParaCheckout &&
-        agendamentoDoRascunho.cliente_id == null && (state.agendamentoIdsParaCheckout || []).length <= 1);
-      // Horário já identificado segue com seu titular; troca continua explícita.
+      const ag = agendamentoDoRascunho;
+      // Somente o horário originalmente anônimo ou a identificação feita por esta própria comanda.
+      const unico = Boolean(state.agendamentoIdParaCheckout && ag?.id === state.agendamentoIdParaCheckout && (state.agendamentoIdsParaCheckout || []).length <= 1);
+      const nossaIdentificacao = identificacaoAgenda?.agendamentoId === ag?.id && identificacaoAgenda?.clienteId === ag?.cliente_id;
+      const identificar = unico && (ag.cliente_id == null || nossaIdentificacao || cliente === ag.cliente_id);
+      const podeIdentificarJa = identificar && cliente !== (ag.cliente_id ?? null) && (cliente || nossaIdentificacao) && !ag.grupo_id && (!ag.deposit_status || ag.deposit_status === 'none') &&
+        sessionPode('agenda:editar') && !fechamentoEmCurso && !pendenciaExibida;
+      if (podeIdentificarJa) return identificarAgendaAntesDeFechar(cliente, ag);
       if (state.agendamentoIdParaCheckout && !identificar) {
         if (!window.confirm('Trocar de cliente? Os itens ficam. O horário da agenda continua aberto, no nome de quem marcou.')) {
           state.fuzzyCliente.setValue(clienteDoRascunho);
@@ -1790,6 +1875,7 @@ export function onCheckoutFieldChanged(campo) {
         state.agendamentoIdParaCheckout = null;
         state.agendamentoIdsParaCheckout = [];
         agendamentoDoRascunho = null;
+        identificacaoAgenda = null;
         agendamentosGrupoDisponiveis = [];
         itemDaAgenda = null;
         rascunhoInicial = null;
@@ -1797,19 +1883,10 @@ export function onCheckoutFieldChanged(campo) {
         renderVinculo();
         renderHorariosFora();
       }
-      // Valor recebido e crédito eram da conta do cliente anterior: não passam para outra pessoa. Se havia
-      // valor informado, a tela pergunta de novo.
-      if (clienteDoRascunho) resetarEcossistemaCheckout({ perguntarRecebido: true });
-      clienteDoRascunho = cliente;
-      // Os horários oferecidos são sempre os do cliente de agora; só entram se alguém marcar.
-      const doDia = identificar ? [] : agendamentosAbertosDoClienteNoDia(cliente, new Date().toLocaleDateString('en-CA'));
-      agendamentosGrupoDisponiveis = doDia;
-      renderHorariosFora();
-      // "Não usar o plano" era escolha de quem saiu.
-      state.comandaItens.forEach(i => { delete i.semPlano; limparCobertura(i); });
-      renderComandaItens();
+      aplicarClienteMudado(cliente, identificar);
+      return;
     }
-    atualizarCarteiraCliente(state.fuzzyCliente.getValue() || null);
+    atualizarCarteiraCliente(cliente);
   }
   invalidatePreview();
 }
@@ -2018,13 +2095,13 @@ export function updateSubmitButtonState() {
   const temResumo = Boolean(resumoAtual());
   const btnFechar = document.getElementById('btnFechar');
   if (btnFechar) {
-    btnFechar.disabled = fechamentoEmCurso || coberturaPendente || !temResumo;
+    btnFechar.disabled = fechamentoEmCurso || Boolean(identificandoAgenda) || coberturaPendente || !temResumo;
   }
   const btnSimular = document.getElementById('btnSimular');
   if (btnSimular) {
     // Sem internet, Simular não teria resposta: o botão espera, em vez de falhar depois do toque.
     const semInternet = isOfflineCheckoutBlocked();
-    btnSimular.disabled = fechamentoEmCurso || coberturaPendente || semInternet;
+    btnSimular.disabled = fechamentoEmCurso || Boolean(identificandoAgenda) || coberturaPendente || semInternet;
     btnSimular.textContent = semInternet ? 'Fechar quando a internet voltar' : 'Conferir o total';
   }
   renderBarraViva();
@@ -2100,6 +2177,8 @@ export function initCheckout() {
     resumoExibido = null;
     clienteDoRascunho = null;
     agendamentoDoRascunho = null;
+    identificacaoAgenda = null;
+    identificandoAgenda = null;
     agendamentosGrupoDisponiveis = [];
     state.agendamentoIdsParaCheckout = [];
     esconderPendencia();

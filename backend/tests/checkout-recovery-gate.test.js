@@ -1583,3 +1583,84 @@ test('P0 #324: horário com titular mantém a regra de troca explícita', async 
   assert.equal(fixture.state.fuzzyCliente.getValue(), agendaA.cliente_id);
   assert.equal(fixture.state.agendamentoIdParaCheckout, agendaA.id);
 });
+
+test('327: identificação persistida muda mesma agenda, troca/desfaz com prova e sem fechar enquanto aguarda', async () => {
+  // Extras não mudam a UI real; trocamos somente a resposta do transporte da identificação.
+  const horario = { ...agendaA, cliente_id: null, status: 'confirmado' };
+  let atual = null;
+  let anteriorEvento = null;
+  let liberar;
+  const primeiraResposta = new Promise(resolve => { liberar = resolve; });
+  const pedidos = [];
+  const toasts = [];
+  const f = await montarCheckout(sessao, armazenamentoEmMemoria().transacao, () => assert.fail('não deve fechar'), {
+    vazia: true,
+    extras: { sessionPode: codigo => codigo === 'agenda:editar', findAgendaItemById: id => id === horario.id ? horario : null,
+      showToast: t => toasts.push(t), api: async (rota, opcoes) => {
+        if (rota.endsWith('/identificar-cliente')) {
+          const body = opcoes.body;
+          pedidos.push(body);
+          assert.equal(body.anteriorId, atual);
+          assert.equal(body.eventoId, anteriorEvento);
+          if (pedidos.length === 1) await primeiraResposta;
+          atual = body.clienteId;
+          anteriorEvento = atual ? 'evento-' + pedidos.length : null;
+          return { id: horario.id, cliente_id: atual, eventoId: 'evento-' + pedidos.length };
+        }
+        if (rota === '/checkout/close') assert.fail('não deve fechar');
+        return { servicos: [], produtos: [] };
+      }
+    }
+  });
+  await f.mod.prefillCheckoutFromAgendamento(horario);
+  f.state.fuzzyCliente.setValue('cliente-1');
+  const pendente = f.mod.onCheckoutFieldChanged('cliente');
+  assert.equal(horario.cliente_id, null);
+  assert.equal(f.mod.situacaoDaComanda().ocupada, true);
+  await f.mod.fechar();
+  liberar(); await pendente;
+  assert.equal(horario.cliente_id, 'cliente-1');
+  assert.equal(f.state.agendamentoIdParaCheckout, horario.id);
+  f.state.fuzzyCliente.setValue('cliente-2'); await f.mod.onCheckoutFieldChanged('cliente');
+  assert.equal(horario.cliente_id, 'cliente-2');
+  toasts[0].action.onClick(); await Promise.resolve();
+  assert.equal(pedidos.length, 2, 'desfazer antigo não muda a segunda escolha');
+  f.state.fuzzyCliente.setValue(null); await f.mod.onCheckoutFieldChanged('cliente');
+  assert.equal(horario.cliente_id, null);
+  assert.equal(f.state.agendamentoIdParaCheckout, horario.id);
+  assert.equal(pedidos.length, 3);
+});
+
+
+test('327: resposta perdida repete a mesma chave, e logout durante a espera não repete nem altera outra sessão', async () => {
+  const horario = { ...agendaA, cliente_id: null };
+  let contagem = 0;
+  const pedidos = [];
+  const f = await montarCheckout(sessao, armazenamentoEmMemoria().transacao, () => assert.fail('não deve fechar'), { vazia: true,
+    extras: { sessionPode: codigo => codigo === 'agenda:editar', findAgendaItemById: id => id === horario.id ? horario : null,
+      api: async (rota, opcoes) => {
+        if (!rota.endsWith('/identificar-cliente')) return { servicos: [], produtos: [] };
+        pedidos.push(opcoes.body);
+        if (++contagem === 1) throw new Error('resposta perdida');
+        return { id: horario.id, cliente_id: 'cliente-1', eventoId: 'e1' };
+      }
+    } });
+  await f.mod.prefillCheckoutFromAgendamento(horario);
+  f.state.fuzzyCliente.setValue('cliente-1'); await f.mod.onCheckoutFieldChanged('cliente');
+  assert.equal(pedidos.length, 2);
+  assert.deepEqual(pedidos[0], pedidos[1]);
+  assert.equal(horario.cliente_id, 'cliente-1');
+  let rejeitar;
+  const falhou = new Promise((_, reject) => { rejeitar = reject; });
+  let enviou = 0;
+  const outro = { ...agendaA, cliente_id: null };
+  const g = await montarCheckout(sessao, armazenamentoEmMemoria().transacao, () => assert.fail('não deve fechar'), { vazia: true,
+    extras: { sessionPode: codigo => codigo === 'agenda:editar', findAgendaItemById: id => id === outro.id ? outro : null,
+      api: async rota => { if (rota.endsWith('/identificar-cliente')) { enviou++; return falhou; } return { servicos: [], produtos: [] }; }
+    } });
+  await g.mod.prefillCheckoutFromAgendamento(outro);
+  g.state.fuzzyCliente.setValue('cliente-1'); const aguardando = g.mod.onCheckoutFieldChanged('cliente');
+  g.sair(); rejeitar(new Error('rede')); await aguardando;
+  assert.equal(enviou, 1);
+  assert.equal(outro.cliente_id, null);
+});

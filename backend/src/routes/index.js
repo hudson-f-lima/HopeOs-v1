@@ -1099,6 +1099,36 @@ router.post('/agenda/:id/trocar-cliente', authorize('agenda:editar'), async (req
   } catch (err) { next(err); }
 });
 
+// #327: salvar explicitamente a escolha do cliente no mesmo horário, antes da cobrança.
+// Sem trocar titular preexistente nem movimentar caixa, lista de espera ou link público.
+router.post('/agenda/:id/identificar-cliente', authorize('agenda:editar'), async (req, res, next) => {
+  try {
+    exigirTambem(req, 'comanda:fechar');
+    if (req.auth.principal_type !== 'user' || !req.auth.actor_id) throw createAppError('ACTOR_REQUIRED', 'Identificar o horário exige usuário autenticado.', 403);
+    const id = validateUUID(req.params.id, 'id');
+    const b = req.body || {};
+    const opcional = (v, campo) => v === null ? null : validateUUID(v, campo);
+    const clienteId = opcional(b.clienteId, 'clienteId');
+    const anteriorId = opcional(b.anteriorId, 'anteriorId');
+    const eventoId = opcional(b.eventoId, 'eventoId');
+    const chave = typeof b.chave === 'string' && /^[a-zA-Z0-9_-]{12,100}$/.test(b.chave) ? b.chave : null;
+    if (!chave || (anteriorId === null) !== (eventoId === null) || clienteId === anteriorId) throw createAppError('INVALID_FIELD', 'Confira a identificação anterior.', 422);
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    const ag = await repo.getByIdScoped('agendamentos', id);
+    if (!ag) throw createAppError('AGENDAMENTO_NOT_FOUND', 'Horário não encontrado.', 404);
+    assertUnidadeDoAgendamento(req.auth, ag);
+    assertOwn(req, ag.profissional_id);
+    assertTransicaoStatus(ag.status, 'concluido');
+    const hoje = agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data;
+    if (String(ag.data).slice(0, 10) > hoje || ag.grupo_id || (ag.deposit_status && ag.deposit_status !== 'none')) throw createAppError('AGENDAMENTO_CLIENTE_ALTERADO', 'Identifique este atendimento pela agenda.', 409);
+    if (clienteId) await requireActiveEntity(repo, 'clientes', clienteId, 'Cliente', 'CLIENT_NOT_FOUND');
+    const store = req.app.locals.onda05?.store;
+    if (!store) throw createAppError('CHECKOUT_TRANSACAO_NECESSARIA', 'Este horário exige identificação no fechamento.', 409);
+    const data = await store.transaction(tx => repo.identificarClienteNoCheckout({ clienteId, ag: { ...ag }, rascunho: { anteriorId, eventoId, chave } }, autoriaDe(req.auth), tx.client));
+    res.json({ ok: true, data });
+  } catch (err) { next(err); }
+});
+
 // Aviso de agendamento online novo para a recepção (C3, D-038). Sem migration: "visto" fica no
 // aparelho (a tela manda `desde`, o instante em que alguém viu pela última vez ali). Devolve os
 // agendamentos criados pelo link público desde então (até 7 dias, no máximo 50). Profissional
@@ -1149,7 +1179,14 @@ router.post('/agenda/:id/link-cliente', authorize('agenda:lembretes'), async (re
       throw createAppError('AGENDAMENTO_ENCERRADO', 'Só dá para gerar o link de um horário agendado ou confirmado.', 409, { status: ag.status });
     }
     const { actorId } = autoriaDe(req.auth);
-    const token = await criarAcesso(repo, ag, { origem: 'recepcao', createdBy: actorId || null, timeZone: env.APP_TIMEZONE, agora: clock.agora() });
+    const clienteEsperado = ag.cliente_id ?? null;
+    const gerar = transactionClient => criarAcesso(repo, ag, { origem: 'recepcao', createdBy: actorId || null, timeZone: env.APP_TIMEZONE, agora: clock.agora(), transactionClient });
+    const store = req.app.locals.onda05?.store;
+    // #327: enquanto nasce o link, a identificação não muda o destinatário. A escrita usa a mesma conexão da trava.
+    const token = store ? await store.transaction(async tx => {
+      await repo.conferirClienteVinculadoNoCheckout({ agendamentoId: id }, tx.client, clienteEsperado, true);
+      return gerar(tx.client);
+    }) : await gerar();
     res.status(201).json({ ok: true, data: { token } });
   } catch (err) { next(err); }
 });
@@ -1297,7 +1334,7 @@ async function validarVinculoAgendamento(req, repo) {
       // Só o servidor pode criar este contexto; o preview não altera a agenda.
       identificacao = { clienteId, ag: { ...ag } };
     }
-    ags.push(ag);
+    ags.push({ ...ag });
   }
   if (ags.length > 1) {
     const unidades = new Set(ags.map(a => a.unidade_id).filter(Boolean));
@@ -1577,13 +1614,15 @@ router.post('/checkout/close', authorize('comanda:fechar'), async (req, res, nex
       }
     };
     // Com uso de plano: fechamento e usos na mesma transação (D-043). Sem: o fechamento de sempre.
+    // #327: a trava compara a identidade lida da agenda, não a escolha de cliente omitida pelo checkout legado.
+    const clienteEsperadoNoVinculo = vinculo ? (vinculo.identificacao?.clienteId ?? vinculo.ag.cliente_id ?? null) : undefined;
     let saved;
     if (sinal) {
       enviouRpc = true;
       const applied = await sinal.deposits.applyDepositAtCheckout(sinal.scope, {
         appointmentId: sinal.row.id, orderId: payload.id, totalCents: preview.totals.totalRecebidoCentavos,
         async fecharCheckout(tx) {
-          saved = await repo.saveCheckoutClose({ payload, resolved, preview, autoria, transactionClient: tx.client, unidadeOrigemId });
+          saved = await repo.saveCheckoutClose({ payload, resolved, preview, autoria, transactionClient: tx.client, unidadeOrigemId, clienteEsperadoNoVinculo });
           await lancarNoLedger(tx, saved);
         }
       });
@@ -1592,8 +1631,8 @@ router.post('/checkout/close', authorize('comanda:fechar'), async (req, res, nex
       const persistir = transactionClient => {
         enviouRpc = true;
         return cobertura.usos.length
-          ? repo.saveCheckoutCloseAssinatura({ payload, resolved, preview, autoria, usos: cobertura.usos, transactionClient, unidadeOrigemId, identificacao: vinculo?.identificacao })
-          : repo.saveCheckoutClose({ payload, resolved, preview, autoria, transactionClient, unidadeOrigemId, identificacao: vinculo?.identificacao });
+          ? repo.saveCheckoutCloseAssinatura({ payload, resolved, preview, autoria, usos: cobertura.usos, transactionClient, unidadeOrigemId, identificacao: vinculo?.identificacao, clienteEsperadoNoVinculo })
+          : repo.saveCheckoutClose({ payload, resolved, preview, autoria, transactionClient, unidadeOrigemId, identificacao: vinculo?.identificacao, clienteEsperadoNoVinculo });
       };
       saved = escopoLedger
         ? await fecharComLedger(onda05.store, {

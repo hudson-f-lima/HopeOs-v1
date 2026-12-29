@@ -1147,3 +1147,61 @@ test('P0 #324: identificação não substitui titular, cruza unidade nem antecip
   assert.equal(ag.cliente_id, null);
   assert.equal((memDb.comandos || []).length, antes);
 });
+
+test('327: identificação antes da cobrança mantém ID, autor, histórico e permite troca/desfazer protegidos', async () => {
+  const ag = { id: randomUUID(), empresa_id: E1, unidade_id: U1, cliente_id: null, profissional_id: PROF,
+    servico_id: CORTE, data: HOJE, horario: '11:00:00', status: 'confirmado', deposit_status: 'none' };
+  (memDb.agendamentos ??= []).push(ag);
+  const antes = (memDb.comandos || []).length;
+  const url = `/api/agenda/${ag.id}/identificar-cliente`;
+  const identificar = (clienteId, anteriorId = null, eventoId = null, chave = randomUUID(), actor = 'admin') =>
+    req(url, { actor, method: 'POST', body: { clienteId, anteriorId, eventoId, chave } });
+  const chave = randomUUID();
+  const primeira = await identificar(CLI, null, null, chave);
+  assert.equal(primeira.status, 200, JSON.stringify(primeira.json));
+  assert.equal(ag.cliente_id, CLI);
+  assert.equal(ag.status, 'confirmado');
+  const evento1 = primeira.json.data.eventoId;
+  const replay = await identificar(CLI, null, null, chave);
+  assert.equal(replay.status, 200);
+  assert.equal(replay.json.data.eventoId, evento1);
+  assert.equal((await identificar(CLI_SEM_FIADO)).status, 409, 'outro aparelho não pode substituir sem prova');
+  assert.equal((await identificar(CLI_SEM_FIADO, CLI, evento1, randomUUID(), 'recepcao')).status, 409, 'outro ator não usa prova alheia');
+  const segunda = await identificar(CLI_SEM_FIADO, CLI, evento1);
+  assert.equal(segunda.status, 200, JSON.stringify(segunda.json));
+  assert.equal(ag.cliente_id, CLI_SEM_FIADO);
+  assert.equal((await identificar(null, CLI_SEM_FIADO, evento1)).status, 409, 'Desfazer antigo não altera escolha nova');
+  const desfeita = await identificar(null, CLI_SEM_FIADO, segunda.json.data.eventoId);
+  assert.equal(desfeita.status, 200);
+  assert.equal(ag.cliente_id, null);
+  assert.equal((await identificar(CLI, null, null, chave)).status, 409, 'retry antigo não ressuscita cliente desfeito');
+  assert.equal((memDb.comandos || []).length, antes, 'identificar não cria venda');
+  assert.equal(memDb.agendamento_eventos.filter(e => e.agendamento_id === ag.id && e.tipo === 'cliente_identificado').length, 3);
+  const nova = await identificar(CLI_CONC);
+  assert.equal(nova.status, 200);
+  const pedido = { clienteId: CLI_CONC, idempotencyKey: randomUUID(), agendamentoId: ag.id, itens: corte(), payments: dinheiro(6000) };
+  const venda = await req('/api/checkout/close', { actor: 'admin', method: 'POST', body: pedido });
+  assert.equal(venda.status, 201, JSON.stringify(venda.json));
+  assert.equal(ag.status, 'concluido');
+  assert.equal(ag.cliente_id, CLI_CONC);
+  assert.equal((await identificar(null, CLI_CONC, nova.json.data.eventoId)).status, 409, 'não altera horário vendido');
+  assert.equal((await req('/api/checkout/close', { actor: 'admin', method: 'POST', body: pedido })).json.data.saved.comandoId, venda.json.data.saved.comandoId);
+  assert.equal(memDb.comandos.length, antes + 1);
+});
+
+
+test('327: unidade, próprio, titular anterior, sinal, grupo e link não mudam por identificação da comanda', async () => {
+  const ag = { id: randomUUID(), empresa_id: E1, unidade_id: U1, cliente_id: null, profissional_id: PROF2,
+    servico_id: CORTE, data: HOJE, horario: '12:00:00', status: 'confirmado', deposit_status: 'none' };
+  (memDb.agendamentos ??= []).push(ag);
+  const enviar = (actor = 'admin') => req(`/api/agenda/${ag.id}/identificar-cliente`, { actor, method: 'POST', body: { clienteId: CLI, anteriorId: null, eventoId: null, chave: randomUUID() } });
+  assert.equal((await enviar('prof1')).status, 403);
+  ag.unidade_id = U2; assert.equal((await enviar()).status, 403); ag.unidade_id = U1;
+  ag.cliente_id = CLI_SEM_FIADO; assert.equal((await enviar()).status, 409); ag.cliente_id = null;
+  ag.deposit_status = 'pending'; assert.equal((await enviar()).status, 409); ag.deposit_status = 'none';
+  ag.grupo_id = randomUUID(); assert.equal((await enviar()).status, 409); ag.grupo_id = null;
+  (memDb.agendamento_acessos ??= []).push({ id: randomUUID(), empresa_id: E1, agendamento_id: ag.id, revogado_em: null });
+  assert.equal((await enviar()).status, 409);
+  assert.equal(ag.cliente_id, null);
+  assert.equal(memDb.agendamento_eventos.filter(e => e.agendamento_id === ag.id).length, 0);
+});
