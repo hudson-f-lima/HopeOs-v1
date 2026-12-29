@@ -50,6 +50,15 @@ export function avisoDiaFuturo(sessao, item, hoje = hojeNoSalao()) {
     ? 'A comanda só fecha no dia do atendimento ou depois. Se o cliente veio antes, mude o horário para hoje na Agenda.' : '';
 }
 
+// O cliente veio antes: o horário futuro pode vir para hoje. Fica fora o que a remarcação não leva
+// inteiro ou o servidor recusa: etapa de atendimento com vários serviços, sinal e quem já está na cadeira.
+export function podeTrazerParaHoje(sessao, item, hoje = hojeNoSalao()) {
+  const alcance = alcanceDaPermissao(sessao, 'agenda:editar');
+  return Boolean(avisoDiaFuturo(sessao, item, hoje)) && ['agendado', 'confirmado', 'aguardando'].includes(item.status)
+    && !item.grupo_id && (!item.deposit_status || item.deposit_status === 'none')
+    && (alcance === 'total' || (alcance === 'proprio' && item.profissional_id === sessao.profissional_id));
+}
+
 const diaFuturo = (item, hoje) => String(item?.data || '').slice(0, 10) > hoje;
 
 function temPermissaoDeFechar(sessao, item) {
