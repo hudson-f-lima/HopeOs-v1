@@ -104,6 +104,58 @@ const confere = (rotulo, ok, detalhe = '') => { console.log(`${ok ? 'OK ' : 'FAL
   const velha = p.waitForResponse('**/api/agenda/series/previa'); soltarPrevia(); await velha; await p.waitForTimeout(500);
   confere('prévia antiga da repetição não aparece', /às 11:00/.test(await p.innerText('#anRepetirPrevia')), await p.innerText('#anRepetirPrevia'));
 
+  if (await p.isVisible('#dlgAgRepetir')) await novo.fechar(p, '#dlgAgRepetir');
+  await novo.sair(p);
+  await p.unroute('**/api/agenda/combinacoes');
+
+  // Reabrir no mesmo dia, hora, serviço e pessoa: a resposta antiga, de antes de a vaga ser ocupada, não volta.
+  const empresa = (await db('empresas'))[0].id;
+  const bruno = (await db('profissionais')).find(x => x.nome.startsWith('Bruno')).id;
+  const ocupar = (d, h, min) => plantar('agendamentos', [{ id: randomUUID(), empresa_id: empresa, cliente_id: null, servico_id: corte.id, profissional_id: bruno, data: d, horario: h + ':00', duracao_min: min, status: 'agendado' }]);
+  const abrirPedido = async (d, h) => { await novo.abrirPeloMais(p); await novo.semCliente(p); await novo.definirQuando(p, d, h); await novo.escolherProfissional(p, 'Bruno'); await novo.escolherServico(p, 'Corte'); };
+  // Guarda a primeira resposta do pedido, já pronta no servidor, até o teste soltar.
+  const reter = async (quais, falhar) => {
+    let pronta, solta; const chegou = new Promise(ok => { pronta = ok; }); const espera = new Promise(ok => { solta = ok; }); let fim; const entregue = new Promise(ok => { fim = ok; });
+    let primeira = true;
+    await p.route('**/api/agenda/combinacoes', async r => {
+      if (!primeira || !quais(r.request().postDataJSON())) return r.continue();
+      primeira = false;
+      const antiga = await r.fetch(); pronta(); await espera;
+      await (falhar ? r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ ok: false, error: { message: 'Falha antiga' } }) }) : r.fulfill({ response: antiga }));
+      fim();
+    });
+    return { chegou, soltar: async () => { solta(); await entregue; await p.waitForTimeout(500); await p.unroute('**/api/agenda/combinacoes'); } };
+  };
+  const barra = () => p.innerText('#modalNovoAgendamento .an-barra');
+  for (const [n, falhar] of [[16, false], [17, true]]) {
+    const presa = await reter(c => c.horario === '09:00', falhar);
+    await abrirPedido(dia(n), '09:00'); await presa.chegou;
+    await novo.sair(p); await ocupar(dia(n), '09:00', 60);
+    await abrirPedido(dia(n), '09:00');
+    await p.waitForFunction(() => /não está livre|Outro horário|já tem|ocupad/i.test(document.getElementById('anSituacao').innerText));
+    await p.waitForTimeout(500);
+    const antes = await barra();
+    await presa.soltar();
+    confere('reabriu no mesmo horário: ' + (falhar ? 'erro antigo' : '"Livre" antigo') + ' não entra', await barra() === antes, (await barra()).slice(0, 120).replace(/\s+/g, ' '));
+    await novo.sair(p);
+  }
+  // Sem hora escolhida: a lista antiga de livres não volta.
+  const livres = await reter(c => c.ordem === 'inicio' && c.data === dia(18), false);
+  await abrirPedido(dia(18), ''); await livres.chegou;
+  await novo.sair(p); await ocupar(dia(18), '09:00', 300);
+  await abrirPedido(dia(18), '');
+  await p.waitForSelector('#anLivres [data-hora]'); await p.waitForTimeout(500);
+  const listaNova = await p.innerText('#anLivres');
+  await livres.soltar(); await p.waitForTimeout(1000);
+  confere('reabriu sem hora: a lista antiga de livres não entra', await p.innerText('#anLivres') === listaNova, (await p.innerText('#anLivres')).replace(/\s+/g, ' '));
+  await novo.sair(p);
+  // A resposta chega com a janela de colaborador aberta, quando o campo está vazio: a oferta de outra pessoa continua.
+  await ocupar(dia(19), '09:00', 60);
+  const troca = await reter(c => c.horario === '09:00', false);
+  await abrirPedido(dia(19), '09:00'); await troca.chegou;
+  await p.click('#anQuem'); await troca.soltar(); await novo.fechar(p, '#dlgAgProfissional'); await p.waitForTimeout(500);
+  confere('resposta com a janela aberta: oferece outra pessoa e não diz que ninguém pode', /com Ana/.test(await p.innerText('#anLivres')) && !/Ninguém mais/.test(await barra()), (await barra()).slice(0, 160).replace(/\s+/g, ' '));
+
   confere('sem erro de página', !erros.length, JSON.stringify(erros));
   await b.close();
   console.log(falhas.length ? `FALHAS: ${falhas.join('; ')}` : 'TUDO OK');

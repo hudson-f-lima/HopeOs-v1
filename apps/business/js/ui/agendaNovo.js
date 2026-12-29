@@ -218,8 +218,8 @@ function sugestoes() {
 const chaveCombo = () => JSON.stringify([data(), hora(), itens(), state.agDuracaoEscolhida]);
 const duracaoDoServico = id => (state.agSlotsInfo && state.agSlotsInfo.duracaoMin) || (ativos().find(s => s.id === id) || {}).duracao_min || 30;
 // Uma opção com outra pessoa: quem muda em cada serviço, e só onde a escolha não pode ser mantida.
-function trocaDe(o) {
-  const lista = itens();
+// `lista` é o pedido que fez a busca: com uma janela de escolha aberta, o campo fica vazio por um instante.
+function trocaDe(o, lista = itens()) {
   const muda = lista.map(i => { const e = o.etapas.find(x => x.servicoId === i.servicoId); return i.profissionalId && e && e.profissionalId !== i.profissionalId ? e : null; });
   const novos = muda.filter(Boolean);
   const nomes = [...new Set(novos.map(e => e.profissionalNome))];
@@ -228,10 +228,10 @@ function trocaDe(o) {
   return { hora: o.inicio, prof: muda.map(e => (e ? e.profissionalId : '')).join(','), quantos: novos.length, nota };
 }
 // Sem repetir: primeiro o que troca menos gente, depois a pessoa de costume do cliente.
-function trocasDe(opcoes) {
+function trocasDe(opcoes, lista) {
   const costume = (costumeDoCliente() || {}).profissionalId;
   const vistas = new Map();
-  for (const t of opcoes.map(trocaDe)) if (t.quantos && !vistas.has(t.hora + t.prof)) vistas.set(t.hora + t.prof, t);
+  for (const t of opcoes.map(o => trocaDe(o, lista))) if (t.quantos && !vistas.has(t.hora + t.prof)) vistas.set(t.hora + t.prof, t);
   const peso = t => t.quantos * 2 - (costume && t.prof.split(',').includes(costume) ? 1 : 0);
   return [...vistas.values()].sort((a, b) => peso(a) - peso(b));
 }
@@ -239,7 +239,8 @@ async function lerCombinacao() {
   if (!servico() || !hora() || !data()) { combo = null; return; }
   const chave = chaveCombo();
   if (combo && combo.chave === chave) return;
-  combo = { chave };
+  // Vale só esta busca: a janela pode reabrir no mesmo horário, e a resposta antiga já não é a de agora.
+  const esta = combo = { chave };
   const corpo = { data: data(), itens: itens() };
   const [comPessoa, inicio, escolhidos] = [!porCombinacao(), min(hora()), itens().length === 1 ? state.agDuracaoEscolhida : null];
   const cabe = async (horario, quais = corpo.itens) => {
@@ -248,6 +249,7 @@ async function lerCombinacao() {
   };
   try {
     const r = await cabe(hora());
+    if (combo !== esta) return;
     // Trecho escolhido na agenda, maior que o serviço: confere em passos do serviço até o fim dele.
     if (r.opcao && escolhidos > r.opcao.duracaoMin) {
       const [passo, fim] = [r.opcao.duracaoMin, inicio + escolhidos];
@@ -256,13 +258,13 @@ async function lerCombinacao() {
     } else if (!r.opcao && escolhidos && escolhidos < duracaoDoServico(corpo.itens[0].servicoId)) r.menor = true; // o serviço inteiro não cabe; o trecho menor, não dá para afirmar
     // O trecho maior que o serviço não foi conferido na agenda dos outros: aí a tela não oferece nem nega.
     const trecho = Boolean(escolhidos) && escolhidos > duracaoDoServico(corpo.itens[0].servicoId);
-    const trocas = r.opcao || trecho ? [] : trocasDe(r.comOutros);
+    const trocas = r.opcao || trecho ? [] : trocasDe(r.comOutros, corpo.itens);
     const dia = r.opcao || trecho || (comPessoa && trocas.length) ? null : await consultarCombinacoes(corpo);
-    if (!combo || combo.chave !== chave) return;
+    if (combo !== esta) return;
     // No resto do dia, "livre" é com quem foi escolhido; se essa pessoa não tem vaga nenhuma, vale outra.
-    combo = { chave, ...r, outras: dia && !dia.semOpcaoComEscolhido ? dia.opcoes : [], trocas, noDia: dia && dia.semOpcaoComEscolhido ? trocasDe(dia.opcoes) : [], ninguem: r.todos && !trecho && !trocas.length && !proprio() };
+    combo = { chave, ...r, outras: dia && !dia.semOpcaoComEscolhido ? dia.opcoes : [], trocas, noDia: dia && dia.semOpcaoComEscolhido ? trocasDe(dia.opcoes, corpo.itens) : [], ninguem: r.todos && !trecho && !trocas.length && !proprio() };
   } catch (err) {
-    if (!combo || combo.chave !== chave) return;
+    if (combo !== esta) return;
     combo = { chave, erro: err.message };
   }
   desenhar();
@@ -318,21 +320,22 @@ async function lerLivres() {
   const inicio = data() < todayStr() ? todayStr() : data();
   const chave = JSON.stringify([inicio, itens()]);
   if (livres && livres.chave === chave) return;
-  livres = { chave, opcoes: null };
+  const esta = livres = { chave, opcoes: null }; // como em lerCombinacao
+  const lista = itens();
   const achadas = [];
-  const comEscolha = !proprio() && itens().some(i => i.profissionalId);
+  const comEscolha = !proprio() && lista.some(i => i.profissionalId);
   let antes = null; // vaga mais cedo com outra pessoa
   let olhou = false;
   try {
     for (let i = 0; i < DIAS_PROCURADOS && achadas.length < 3; i++) {
       const dia = addDays(inicio, i);
-      const r = await consultarCombinacoes({ data: dia, itens: itens(), ordem: 'inicio' });
-      if (livres.chave !== chave) return;
-      const maisCedo = opcoes => { const t = opcoes.length && trocasDe(opcoes.filter(o => o.inicio === opcoes[0].inicio))[0]; return t ? { ...t, dia } : null; };
+      const r = await consultarCombinacoes({ data: dia, itens: lista, ordem: 'inicio' });
+      if (livres !== esta) return;
+      const maisCedo = opcoes => { const t = opcoes.length && trocasDe(opcoes.filter(o => o.inicio === opcoes[0].inicio), lista)[0]; return t ? { ...t, dia } : null; };
       if (r.semOpcaoComEscolhido) { if (comEscolha && !antes) antes = maisCedo(r.opcoes); continue; }
       if (comEscolha && !antes && !achadas.length && r.opcoes.length) {
-        const q = await consultarCombinacoes({ data: dia, itens: itens().map(i => ({ servicoId: i.servicoId })), ordem: 'inicio' });
-        if (livres.chave !== chave) return;
+        const q = await consultarCombinacoes({ data: dia, itens: lista.map(i => ({ servicoId: i.servicoId })), ordem: 'inicio' });
+        if (livres !== esta) return;
         if (q.opcoes.length && min(q.opcoes[0].inicio) < min(r.opcoes[0].inicio)) antes = maisCedo(q.opcoes);
       }
       const doDia = [];
@@ -343,7 +346,7 @@ async function lerLivres() {
     }
     olhou = true;
   } catch { /* sem sugestão: "Escolha o horário" continua levando à janela */ }
-  if (!livres || livres.chave !== chave) return;
+  if (livres !== esta) return;
   Object.assign(livres, { opcoes: achadas.slice(0, 3), antes, olhou });
   desenhar();
 }
@@ -357,9 +360,10 @@ async function lerOutrosDoDia() {
   else if (!outrosDoDia || outrosDoDia.chave !== chave) {
     const esta = outrosDoDia = { chave, opcoes: [] };
     try {
-      const r = await consultarCombinacoes({ data: data(), itens: itens(), ordem: 'inicio' });
+      const pedidos = itens();
+      const r = await consultarCombinacoes({ data: data(), itens: pedidos, ordem: 'inicio' });
       if (outrosDoDia !== esta) return;
-      const lista = r.semOpcaoComEscolhido ? r.opcoes.map(trocaDe) : [];
+      const lista = r.semOpcaoComEscolhido ? r.opcoes.map(o => trocaDe(o, pedidos)) : [];
       esta.opcoes = lista.filter((t, n) => lista.findIndex(x => x.prof === t.prof) === n).slice(0, 3);
     } catch { /* sem sugestão: o dia continua mostrando que não há vaga */ }
   }
