@@ -10,6 +10,7 @@ const { installMemoryBackend } = require('../src/dev/memoryBackend');
 const { setAuthProvider } = require('../src/auth/provider');
 const { createMemoryIdentityStore, setIdentityStore } = require('../src/auth/identityStore');
 const { app } = require('../src/app');
+const clock = require('../src/config/clock');
 const periodo = { inicio: '2026-11-23', fim: '2026-11-29', label: '23–29/11', escopo: 'empresa', timezone: 'America/Sao_Paulo' };
 function contrato(motivo = 'ocupacao', delta = -800) {
   const comparativo = {
@@ -93,6 +94,7 @@ function identidade(role) {
   }));
 }
 before(async () => {
+  clock.definirRelogio(() => new Date('2026-12-24T18:00:00.000Z'));
   installMemoryBackend({ empresas: [{ id: E }] });
   identidade('admin');
   setAuthProvider({ async getUser() { return { id: U, email: 'm24@example.invalid' }; } });
@@ -100,7 +102,7 @@ before(async () => {
   await once(server, 'listening');
   base = 'http://127.0.0.1:' + server.address().port + '/api';
 });
-after(async () => { if (server) await new Promise(resolve => server.close(resolve)); });
+after(async () => { clock.definirRelogio(); if (server) await new Promise(resolve => server.close(resolve)); });
 test('API M13 entrega a mesma decisão nos três recortes e exige RBAC financeiro', async () => {
   const rotas = ['/painel/metricas', '/cockpit/metricas', '/desempenho/metricas'];
   const respostas = [];
@@ -120,7 +122,9 @@ test('API M13 entrega a mesma decisão nos três recortes e exige RBAC financeir
     for (const rota of rotas) {
       const response = await fetch(base + rota + '?start_date=2026-11-23&end_date=2026-11-29', { headers: { authorization: 'Bearer h.' + role + '.s' } });
       assert.equal(response.status, 403);
-      assert.equal(JSON.stringify(await response.json()).includes('decisao_rendimento'), false);
+      const erro = JSON.stringify(await response.json());
+      assert.equal(erro.includes('decisao_rendimento'), false);
+      assert.equal(erro.includes('raio_x'), false);
     }
   }
 });

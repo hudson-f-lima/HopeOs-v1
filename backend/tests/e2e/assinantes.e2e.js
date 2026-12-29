@@ -68,7 +68,7 @@ const fuso = d => d.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' 
   await r.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await r.waitForFunction(() => !document.getElementById('formAssinatura'));
   await r.unroute('**/api/assinaturas');
-  await r.click('#subtabBtnAssinantes');
+  await r.keyboard.press('Escape'); await irParaGestao(r); await r.click('#subtabBtnAssinantes');
   await r.waitForSelector('#formAssinatura');
   if (JSON.stringify(await lerRascunho()) !== JSON.stringify(rascunhoAntes)) errs.push('rascunho da assinatura perdido após falha no retorno ao app');
   await r.selectOption('#assCliente', c1.id); await r.selectOption('#assPlano', plano.data.id);
