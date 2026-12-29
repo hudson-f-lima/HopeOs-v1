@@ -12,7 +12,7 @@ import {
 import { readAuthStorage, writeAuthStorage } from './auth-storage.js';
 import {
   state, stateBus, loadCatalog, loadWeekAgenda, loadWeekExcecoes,
-  notifyCatalogUpdated, notifyAgendaUpdated, sessionPode
+  notifyCatalogUpdated, notifyAgendaUpdated, sessionPode, capturarContextoAgenda
 } from './state.js';
 import { 
   centsToBRL, 
@@ -46,7 +46,7 @@ import { initPainelBento, abrirFolha, fecharFolhas, folhaAberta, atualizarCartoe
 import { initDesempenho, atualizarAcessoDesempenho, fecharDesempenho } from './ui/desempenhoSalao.js';
 import {
   initCadastros,
-  openListaEsperaModal
+  openListaEsperaModal, renderProdutosList
 } from './ui/cadastros.js';
 import { initEquipe } from './ui/equipe.js';
 import { initComissoes } from './ui/comissoes.js';
@@ -264,6 +264,27 @@ function initNavegacao() {
     app.inert = true;
     caixaGestao.scrollTop = gestaoScroll.get(btn.dataset.subtab) || 0;
     tituloDetalhe.focus({ preventScroll: true });
+    if (btn.dataset.subtab === 'produtos') {
+      // Estoque muda no checkout/estorno (inclusive em outro aparelho). Só
+      // consultar quando a gestão pede o estoque, sem duplicar a leitura na venda.
+      const lista = document.getElementById('listProdutos');
+      const filtro = document.getElementById('chkProdutosInativos');
+      const contextoValido = capturarContextoAgenda();
+      const pedido = Symbol('estoque');
+      lista.pedidoEstoque = pedido;
+      lista.textContent = 'Consultando estoque…';
+      filtro.disabled = true;
+      loadCatalog({ seguirAtual: true }).then(catalogo => {
+        if (!contextoValido() || lista.pedidoEstoque !== pedido) return;
+        if (!catalogo) throw new Error('Estoque não confirmado');
+        renderProdutosList();
+        filtro.disabled = false;
+      }).catch(() => {
+        if (contextoValido() && lista.pedidoEstoque === pedido) {
+          lista.textContent = 'Não foi possível confirmar o estoque. Feche e abra Produtos para tentar de novo.';
+        }
+      });
+    }
   });
   const fechar = () => closeModal('sheetGestao');
   fecharGestao.addEventListener('click', fechar);

@@ -76,9 +76,14 @@ function marcadoresDoDia({
 // Concluído e pago: status 'fechado', ou 'concluido' com o evento do checkout na trilha. 'concluido'
 // também pode ser marcado à mão (sem comanda), então só o status não basta. Trilha best-effort:
 // pode faltar a marca de pago, nunca sobrar.
-function pagosDoDia({ agendamentos = [], eventos = [] }) {
+function pagosDoDia({ agendamentos = [], eventos = [], estadosComanda = new Map() }) {
   const peloCaixa = new Set(eventos.filter(e => e.tipo === 'status' && e.payload && e.payload.para === 'concluido' && e.payload.origem === 'checkout').map(e => e.agendamento_id));
-  return new Set(agendamentos.filter(a => a.status === 'fechado' || (a.status === 'concluido' && peloCaixa.has(a.id))).map(a => a.id));
+  return new Set(agendamentos.filter(a => {
+    if (!FINALIZADOS.includes(a.status)) return false;
+    // O vínculo 046 e o estorno são fontes canônicas; o evento fica somente como fallback legado.
+    if (estadosComanda.has(a.id)) return estadosComanda.get(a.id) === 'fechado';
+    return a.status === 'fechado' || peloCaixa.has(a.id);
+  }).map(a => a.id));
 }
 
 module.exports = { marcadoresDoDia, pagosDoDia, ORDEM };
