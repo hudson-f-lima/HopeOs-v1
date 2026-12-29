@@ -265,3 +265,57 @@ test('Trazer para hoje: outra pessoa entra durante a pergunta, na leitura ou ant
   assert.deepEqual(f.envios.map(e => e.pessoa), ['A'], 'Desfazer');
   assert.deepEqual([f.state.selectedDay, f.avisos.length], ['2026-12-29', 1], 'a tela diz por que não desfez');
 });
+
+test('estoque: duas consultas no mesmo contexto preservam apenas o catálogo mais recente', async () => {
+  const f = await fixture();
+  try {
+    const antigo = f.mod.loadCatalog();
+    const pedidoAntigo = f.request('/catalog');
+    const novo = f.mod.loadCatalog();
+    const pedidoNovo = f.request('/catalog');
+    pedidoNovo.resolve({ produtos: [{ id: 'pomada', estoque_atual: 4 }] });
+    await novo;
+    pedidoAntigo.resolve({ produtos: [{ id: 'pomada', estoque_atual: 5 }] });
+    assert.equal(await antigo, false);
+    assert.equal(f.mod.state.catalog.produtos[0].estoque_atual, 4);
+  } finally { f.destroy(); }
+});
+
+test('estoque acompanha resposta canônica concorrente sem nova consulta ou saldo antigo', async () => {
+  const f = await fixture();
+  try {
+    const opening = f.mod.loadCatalog({ seguirAtual: true });
+    const old = f.request('/catalog');
+    const latest = f.mod.loadCatalog();
+    const next = f.request('/catalog');
+    old.resolve({ produtos: [{ id: 'p', estoque_atual: 5 }] });
+    next.resolve({ produtos: [{ id: 'p', estoque_atual: 4 }] });
+    const confirmed = await latest;
+    assert.equal(await opening, confirmed, 'a abertura deve aguardar a consulta concorrente canônica');
+    assert.equal(f.mod.state.catalog.produtos[0].estoque_atual, 4);
+    assert.equal(f.calls.length, 2, 'não dispara terceira leitura');
+  } finally { f.destroy(); }
+});
+
+test('estoque não acompanha outra sessão nem transforma erro concorrente em confirmação', async () => {
+  const f = await fixture();
+  try {
+    const opening = f.mod.loadCatalog({ seguirAtual: true });
+    const old = f.request('/catalog');
+    f.change({ ...f.session, empresa_id: 'empresa-b' });
+    const other = f.mod.loadCatalog();
+    f.request('/catalog').resolve({ produtos: [{ id: 'other' }] });
+    old.resolve({ produtos: [{ id: 'old' }] });
+    assert.equal(await opening, false);
+    await other;
+    const p = f.mod.loadCatalog({ seguirAtual: true });
+    const req = f.request('/catalog');
+    const q = f.mod.loadCatalog();
+    const rejected = assert.rejects(q, /offline/);
+    const openingRejected = assert.rejects(p, /offline/);
+    req.resolve({ produtos: [{ id: 'stale' }] });
+    f.request('/catalog').reject(new Error('offline'));
+    await rejected;
+    await openingRejected;
+  } finally { f.destroy(); }
+});
