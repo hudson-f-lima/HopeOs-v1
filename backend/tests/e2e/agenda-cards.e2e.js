@@ -134,6 +134,44 @@ async function irPara(p, data) {
   confere('tema escuro: fundo do card escuro (luminância < 0,1)', lum(fundoEscuro) < 0.1, fundoEscuro);
   await p.screenshot({ path: '/tmp/hopeos-agenda-cards-escuro.png', fullPage: false });
 
+  // D-152: o cliente de amanhã veio hoje. Um toque traz o horário para agora, pelas regras da agenda; Desfazer devolve.
+  await p.emulateMedia({ colorScheme: 'light' });
+  const hojeEAgora = () => { const d = new Date(); return { dia: d.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' }), min: d.toLocaleTimeString('en-GB', { timeZone: 'America/Sao_Paulo' }).slice(0, 5).split(':').reduce((h, m) => h * 60 + Number(m), 0) }; };
+  const ativo = async () => (await db('agendamentos')).filter(a => a.cliente_id === cli[0].id && ['agendado', 'confirmado'].includes(a.status));
+  // A hora do CI pode cair fora da escala: a tela pergunta e a recepção confirma.
+  const esperarAtivo = async certo => {
+    for (let i = 0; i < 40; i++) {
+      const a = await ativo();
+      if (a.length === 1 && certo(a[0])) return a[0];
+      const ok = p.locator('#confirm-action-ok');
+      if (await ok.isVisible()) await ok.click();
+      await p.waitForTimeout(250);
+    }
+    return null;
+  };
+  await card(k[0]).click(); await p.waitForSelector('#sheetDiaFuturo', { timeout: 5000 });
+  const trazer = p.locator('[data-sheet-action="trazer-hoje"]');
+  confere('k1 de amanhã oferece "Trazer para hoje"', await trazer.count() === 1 && (await trazer.textContent()).trim() === 'Trazer para hoje');
+  if (await trazer.count()) {
+    const antes = hojeEAgora();
+    await trazer.click();
+    const novo = await esperarAtivo(a => a.data === antes.dia);
+    const min = novo && novo.horario.slice(0, 5).split(':').reduce((h, m) => h * 60 + Number(m), 0);
+    confere('trouxe para hoje, na hora de agora, com o mesmo profissional e duração', Boolean(novo) && min >= antes.min && min <= antes.min + 1 && novo.profissional_id === ana.id && novo.duracao_min === 30, JSON.stringify(novo && [novo.data, novo.horario]));
+    confere('o horário de amanhã virou "reagendado"', (await db('agendamentos')).find(a => a.id === k[0]).status === 'reagendado');
+    if (novo) {
+      await card(novo.id).waitFor({ timeout: 8000 }).catch(() => {});
+      confere('a tela vai para o dia de hoje', await card(novo.id).count() === 1 && await p.locator(`[data-day="${antes.dia}"][aria-pressed="true"]`).count() === 1);
+      await p.locator('.toast .toast-action-btn', { hasText: 'Desfazer' }).last().click({ timeout: 5000 });
+      const voltou = await esperarAtivo(a => a.data === amanha);
+      confere('Desfazer devolve para amanhã às 09:00', Boolean(voltou) && voltou.horario.slice(0, 5) === '09:00', JSON.stringify(voltou && [voltou.data, voltou.horario]));
+      if (voltou) {
+        await card(voltou.id).waitFor({ timeout: 8000 }).catch(() => {});
+        confere('a tela volta para amanhã', await card(voltou.id).count() === 1 && await p.locator(`[data-day="${amanha}"][aria-pressed="true"]`).count() === 1);
+      }
+    }
+  }
+
   const csp = await p.evaluate(() => window.__csp);
   confere('sem violação de CSP', csp.length === 0, JSON.stringify(csp));
   confere('sem erro de página ou 5xx', erros.length === 0, JSON.stringify(erros));
