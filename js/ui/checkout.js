@@ -1813,9 +1813,13 @@ export function onCheckoutFieldChanged(campo) {
   if (campo === 'cliente') {
     const cliente = state.fuzzyCliente.getValue();
     if (cliente !== clienteDoRascunho) {
-      // Os itens ficam. O horário da agenda é de quem estava: a comanda segue sem ele, porque o servidor
-      // recusa fechar um atendimento com outro cliente.
-      if (state.agendamentoIdParaCheckout) {
+      // Identificar horário anônimo não é trocar o titular. O servidor confere a
+      // identidade e a vincula na mesma transação da comanda, nunca no preview.
+      const identificar = Boolean(state.agendamentoIdParaCheckout &&
+        agendamentoDoRascunho?.id === state.agendamentoIdParaCheckout &&
+        agendamentoDoRascunho.cliente_id == null && (state.agendamentoIdsParaCheckout || []).length <= 1);
+      // Horário já identificado segue com seu titular; troca continua explícita.
+      if (state.agendamentoIdParaCheckout && !identificar) {
         if (!window.confirm('Trocar de cliente? Os itens ficam. O horário da agenda continua aberto, no nome de quem marcou.')) {
           state.fuzzyCliente.setValue(clienteDoRascunho);
           return;
@@ -1838,7 +1842,7 @@ export function onCheckoutFieldChanged(campo) {
       }
       clienteDoRascunho = cliente;
       // Os horários oferecidos são sempre os do cliente de agora; só entram se alguém marcar.
-      const doDia = agendamentosAbertosDoClienteNoDia(cliente, new Date().toLocaleDateString('en-CA'));
+      const doDia = identificar ? [] : agendamentosAbertosDoClienteNoDia(cliente, new Date().toLocaleDateString('en-CA'));
       agendamentosGrupoDisponiveis = doDia;
       renderHorariosFora();
       // "Não usar o plano" era escolha de quem saiu.

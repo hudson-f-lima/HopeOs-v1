@@ -1660,3 +1660,46 @@ test('retorno: dias abertos mais perto da data, hora mais perto da de costume, e
   assert.deepEqual((await achar(aberta)).certos.map(o => o.data), ['2026-12-31', '2027-01-01', '2027-01-02']);
   assert.equal(consultas.length, 3, 'agenda aberta: uma rodada de consultas basta');
 });
+
+test('P0 #324: identificar cliente de horário anônimo conserva o vínculo no fechamento', async () => {
+  const fixture = await montarCheckout(sessao, armazenamentoEmMemoria().transacao,
+    () => ({ saved: { comandoId: 'venda-324' }, vinculoAgenda: { aplicado: true } }), { vazia: true });
+  await fixture.mod.prefillCheckoutFromAgendamento({ ...agendaA, cliente_id: null });
+  fixture.state.fuzzyCliente.setValue('cliente-1');
+  fixture.mod.onCheckoutFieldChanged('cliente');
+  assert.equal(fixture.state.agendamentoIdParaCheckout, agendaA.id);
+  fixture.state.fuzzyForma.setValue('pix');
+  await fixture.mod.simular();
+  await fixture.mod.fechar();
+  const close = fixture.chamadas.find(c => c.rota === '/checkout/close');
+  assert.equal(close.opcoes.body.agendamentoId, agendaA.id);
+  assert.equal(close.opcoes.body.clienteId, 'cliente-1');
+});
+
+test('P0 #324: horário com titular mantém a regra de troca explícita', async () => {
+  const fixture = await montarCheckout(sessao, armazenamentoEmMemoria().transacao,
+    () => assert.fail('não deve gravar'), { vazia: true, confirmar: () => false });
+  await fixture.mod.prefillCheckoutFromAgendamento(agendaA);
+  fixture.state.fuzzyCliente.setValue('cliente-2');
+  fixture.mod.onCheckoutFieldChanged('cliente');
+  assert.equal(fixture.state.fuzzyCliente.getValue(), agendaA.cliente_id);
+  assert.equal(fixture.state.agendamentoIdParaCheckout, agendaA.id);
+});
+
+test('identificar o cliente de horário anônimo mantém a cortesia e o vínculo; trocar esse cliente desfaz e avisa', async () => {
+  const f = await montarCheckout(sessao, armazenamentoEmMemoria().transacao, () => ({}), { vazia: true,
+    preview: () => ({ revisaoFinanceira: 'r', totals: { totalRecebidoCentavos: 0 } }) });
+  await f.mod.prefillCheckoutFromAgendamento({ ...agendaA, cliente_id: null });
+  f.mod.mudarPreco(0, 0);
+  f.state.fuzzyCliente.setValue('cliente-1');
+  f.mod.onCheckoutFieldChanged('cliente');
+  const voltou = () => f.avisos.filter(([texto]) => /voltou à tabela/.test(texto)).length;
+  assert.equal(voltou(), 0);
+  await f.mod.simular();
+  const pedido = f.chamadas.filter(c => c.rota === '/checkout/preview').at(-1).opcoes.body;
+  assert.deepEqual([pedido.agendamentoId, pedido.clienteId, pedido.itens[0].ajustePreco], [agendaA.id, 'cliente-1', { tipo: 'cortesia' }]);
+  f.state.fuzzyCliente.setValue('cliente-2');
+  f.mod.onCheckoutFieldChanged('cliente');
+  assert.equal(f.state.comandaItens[0].ajustePreco, undefined);
+  assert.equal(voltou(), 1);
+});

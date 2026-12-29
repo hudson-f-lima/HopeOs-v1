@@ -89,10 +89,10 @@ async function carregarRelatorio() {
   if (!sessionPode('painel:financeiro')) return;
   try { relatorio = await api('/assinaturas/relatorio?mes=' + encodeURIComponent(mesRelatorio)); }
   catch (err) { relatorio = { planos: [], acimaDoPreco: [], totais: {} }; showBanner(err.message, 'error'); }
-  render();
+  renderTopo();
 }
 
-// A tela é redesenhada inteira (busca, mês do resumo): o que já foi escolhido na nova assinatura volta.
+// O topo é redesenhado inteiro (mês do resumo): o que já foi escolhido na nova assinatura volta.
 const CAMPOS_NOVA = ['assCliente', 'assPlano', 'assInicio', 'assForma'];
 function lerFormNova() {
   if (!el('formAssinatura')) return null;
@@ -109,41 +109,60 @@ function restaurarFormNova(v) {
   if (typeof v.assPagoAgora === 'boolean') { el('assPagoAgora').checked = v.assPagoAgora; el('assFormaBox').classList.toggle('hidden', !v.assPagoAgora); }
 }
 
-function render() {
-  const c = el('assinantesConteudo');
-  const rascunhoNova = lerFormNova();
-  // Quem está digitando não perde o campo nem a posição quando a lista ou o resumo chega depois.
-  const foco = c.contains(document.activeElement) ? document.activeElement : null;
-  const cursor = foco && { id: foco.id, de: foco.selectionStart, ate: foco.selectionEnd };
+// A forma mostrada em cada ciclo em aberto continua a mesma quando a lista é refeita, também se a busca esconde o
+// cartão e ele volta. Se ela deixou de existir, o campo fica vazio e o pagamento é recusado, nunca trocado por outra.
+const formaDoCiclo = new Map();
+const formasNaLista = () => [...el('assinantesConteudo').querySelectorAll('[data-ass-forma]')].map(s =>
+  [s.closest('[data-assinatura]').dataset.assinatura + '|' + s.parentElement.querySelector('[data-ass-pagar]').dataset.assPagar, s]);
+
+const guardarFormas = () => { for (const [ciclo, s] of formasNaLista()) formaDoCiclo.set(ciclo, s.value); };
+
+function renderLista() {
+  guardarFormas();
   // O cadastro completa a busca com apelido e telefone; quem não vê o contato segue buscando pelo nome.
   const clientes = new Map((state.catalog?.clientes || []).map(c => [c.id, c]));
   const cadastro = a => ({ ...clientes.get(a.clienteId), nome: a.clienteNome });
   const { certos, parecidos } = filtro.trim()
     ? buscar(filtro, lista, { texto: a => BUSCA_CLIENTE.texto(cadastro(a)), fone: a => BUSCA_CLIENTE.fone(cadastro(a)), max: lista.length })
     : { certos: lista, parecidos: [] };
+  el('assLista').innerHTML =
+    (certos.length || parecidos.length ? certos.map(card).join('') : '<p class="body-sm text-tertiary">Nenhum assinante.</p>') +
+    (parecidos.length ? '<p class="list-count-hint" data-parecidos>' + AVISO_PARECIDOS + '</p>' + parecidos.map(card).join('') : '');
+  for (const [ciclo, s] of formasNaLista()) if (formaDoCiclo.has(ciclo)) s.value = formaDoCiclo.get(ciclo);
+}
+
+function render() {
+  // O campo de busca nunca é trocado: trocar no meio da palavra faz o teclado do celular perder ou repetir letra.
+  if (!el('assBusca')) {
+    el('assinantesConteudo').innerHTML = '<div id="assTopo"></div>' +
+      '<div class="field"><label for="assBusca">Buscar cliente</label><input id="assBusca" value="' + escapeHtml(filtro) + '" autocomplete="off"/></div>' +
+      '<div id="assLista"></div>';
+  }
+  renderTopo();
+  renderLista();
+}
+
+function renderTopo() {
+  if (!el('assTopo')) return; // a lista falhou ao carregar
+  const rascunhoNova = lerFormNova();
+  const focoTopo = el('assTopo').contains(document.activeElement) ? document.activeElement.id : '';
   const contagem = ['em_dia', 'atrasada', 'suspensa'].map(e => lista.filter(a => a.situacao.estado === e).length);
-  c.innerHTML =
+  el('assTopo').innerHTML =
     '<p class="body-sm" id="assResumo">' + escapeHtml(lista.length + ' assinante(s): ' + contagem[0] + ' em dia, ' + contagem[1] + ' atrasada(s), ' + contagem[2] + ' suspensa(s).') + '</p>' +
     (sessionPode('assinatura:vender') && !novaAberta ? '<button class="btn btn-primary" type="button" id="btnAssNova" style="margin-bottom:10px;">+ Nova assinatura</button>' : '') +
     (novaAberta ? formNova() : '') +
-    resumoMes() +
-    '<div class="field"><label for="assBusca">Buscar cliente</label><input id="assBusca" value="' + escapeHtml(filtro) + '" autocomplete="off"/></div>' +
-    (certos.length || parecidos.length ? certos.map(card).join('') : '<p class="body-sm text-tertiary">Nenhum assinante.</p>') +
-    (parecidos.length ? '<p class="list-count-hint" data-parecidos>' + AVISO_PARECIDOS + '</p>' + parecidos.map(card).join('') : '');
-  // Mês do resumo (D-088, parte 4): o mesmo seletor de mês dos Ganhos; a tela é redesenhada inteira,
+    resumoMes();
+  // Mês do resumo (D-088, parte 4): o mesmo seletor de mês dos Ganhos; o topo é redesenhado inteiro,
   // então o seletor é montado de novo a cada desenho, já no mês escolhido.
   if (el('assMesSeletor')) {
     const cal = createHopeDateCalendar(el('assMesSeletor'), {
       mode: 'month', presets: MONTH_PRESETS, today: hojeLocal, maxDate: hojeLocal, label: 'Mês do resumo',
-      onSelect: s => { mesRelatorio = s.month; relatorio = null; render(); carregarRelatorio(); }
+      onSelect: s => { mesRelatorio = s.month; relatorio = null; renderTopo(); carregarRelatorio(); }
     });
     if (mesRelatorio) cal.setSelection({ month: mesRelatorio });
   }
   restaurarFormNova(rascunhoNova);
-  const campo = cursor?.id && el(cursor.id);
-  if (!campo) return;
-  campo.focus({ preventScroll: true });
-  if (Number.isInteger(cursor.de)) campo.setSelectionRange(cursor.de, cursor.ate); // data e lista não têm posição
+  if (focoTopo) el(focoTopo)?.focus({ preventScroll: true });
 }
 
 async function acao(a, tipo) {
@@ -190,13 +209,14 @@ export async function carregarAssinantes() {
   if (!sessionPode('assinatura:ver')) return;
   if (desatualizada) {
     desatualizada = false;
+    guardarFormas();
     el('assinantesConteudo').textContent = 'Atualizando…';
   }
   try {
     [lista, planos] = await Promise.all([api('/assinaturas'), api('/assinaturas/planos')]);
     render();
     carregarRelatorio();
-  } catch (err) { el('assinantesConteudo').textContent = err.message; }
+  } catch (err) { guardarFormas(); el('assinantesConteudo').textContent = err.message; }
 }
 
 export function initAssinantes() {
@@ -206,8 +226,8 @@ export function initAssinantes() {
   const c = el('assinantesConteudo');
   c.addEventListener('click', ev => {
     const t = ev.target;
-    if (t.id === 'btnAssNova') { novaAberta = true; render(); return; }
-    if (t.id === 'btnAssCancelarForm') { novaAberta = false; render(); return; }
+    if (t.id === 'btnAssNova') { novaAberta = true; renderTopo(); return; }
+    if (t.id === 'btnAssCancelarForm') { novaAberta = false; renderTopo(); return; }
     const cardEl = t.closest('[data-assinatura]');
     if (!cardEl) return;
     const a = lista.find(x => x.id === cardEl.dataset.assinatura);
@@ -219,8 +239,8 @@ export function initAssinantes() {
   });
   c.addEventListener('input', ev => {
     if (ev.target.id !== 'assBusca') return;
-    filtro = ev.target.value; // sem aparar: a tela é redesenhada a cada letra, e o espaço entre nome e sobrenome sumia
-    render();
+    filtro = ev.target.value;
+    renderLista();
   });
   c.addEventListener('submit', ev => { if (ev.target.id === 'formAssinatura') salvarNova(ev); });
   // Hotfix H: comanda com uso de plano muda o contador; com a lista à vista, busca de novo.
