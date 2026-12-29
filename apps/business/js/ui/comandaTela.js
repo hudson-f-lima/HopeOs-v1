@@ -6,7 +6,7 @@ import { centsToBRL, escapeHtml, todayStr } from '../utils.js';
 import { FuzzyField, BUSCA_CLIENTE } from '../components/fuzzy-field.js';
 import { maskAttrs, readCents, setMasked, unmaskToCents } from '../components/number-mask.js';
 import {
-  adicionarNaComanda, definirGorjeta, dispensarPlano, encerrarEscolha, escolhaDeServico, formaPadrao, mudarPreco, mudarQuantidade, onCheckoutFieldChanged, precoAtual, quemFaria, quemFaz, removerItem,
+  adicionarNaComanda, definirGorjeta, dispensarPlano, encerrarEscolha, escolhaDeServico, formaPadrao, mudarPreco, mudarQuantidade, onCheckoutFieldChanged, planoSemResposta, precoAtual, quemFaria, quemFaz, removerItem,
   rotuloDePreco, simular, situacaoDaComanda, tabelaDoItem, textosDoItem, trocarProfissional, trocarServico, validateSplitPayment
 } from './checkout.js';
 import {
@@ -192,8 +192,11 @@ function blocoDePreco(item, digitado) {
   if (tabela === null) return '';
   const voltar = item.ajustePreco ? `<button type="button" class="co-link" id="btnPrecoDeTabela">Voltar para ${escapeHtml(centsToBRL(tabela))}</button>` : '';
   if (!sessionPode('comanda:preco')) return `<p class="co-dlg-nota">Preço: ${escapeHtml(centsToBRL(precoAtual(item)))}. Só quem o proprietário liberar muda o preço ou dá cortesia.</p>${voltar}`;
+  const semResposta = planoSemResposta(item);
+  if (semResposta === 'indisponivel') return `<p class="co-dlg-nota">Não deu para saber se o plano do cliente cobre este serviço. Para combinar um preço, escolha não usar o plano.</p>
+    <button type="button" class="co-opcao" data-sem-plano="${editando}">Não usar o plano</button>`;
   return `<label class="co-dlg-nota" for="coItemPreco">Preço combinado. Tabela: ${escapeHtml(centsToBRL(tabela))}</label>
-    <input id="coItemPreco" class="input-light co-valor-grande" enterkeyhint="done" aria-describedby="coItemPrecoNota" ${maskAttrs('currency', digitado ?? precoAtual(item))}/>
+    <input id="coItemPreco" class="input-light co-valor-grande" enterkeyhint="done" aria-describedby="coItemPrecoNota" ${maskAttrs('currency', digitado ?? precoAtual(item))}${semResposta ? ' disabled' : ''}/>
     <p class="co-dlg-nota" id="coItemPrecoNota" role="status"></p>${voltar}`;
 }
 
@@ -209,7 +212,9 @@ function precoDigitado() {
 function pintarPreco() {
   if (!el('coItemPreco')) return;
   const novo = precoDigitado();
-  texto('coItemPrecoNota', unmaskToCents(el('coItemPreco').value) ? 'A comissão segue este preço. Zero entra como cortesia. Se o cliente só pagou diferente, mude no total.' : 'Entra como cortesia, sem comissão.');
+  const consultando = el('coItemPreco').disabled;
+  el('btnItemPronto').disabled = consultando && novo !== null;
+  texto('coItemPrecoNota', consultando ? 'Consultando o plano do cliente…' : unmaskToCents(el('coItemPreco').value) ? 'A comissão segue este preço. Zero entra como cortesia. Se o cliente só pagou diferente, mude no total.' : 'Entra como cortesia, sem comissão.');
   texto('btnItemPronto', novo === null ? 'Pronto' : novo ? 'Usar ' + centsToBRL(novo) : 'Dar cortesia');
 }
 
@@ -428,8 +433,9 @@ function pintar() {
   pintarConta(s);
   const falta = pintarBarra(s);
   if (aberta('dlgRecebido')) pintarRecebido();
-  // A resposta do plano chegou com o item aberto: o campo de preço sai, em vez de ignorar o que se digitar.
-  if (aberta('dlgItem') && el('coItemPreco') && state.comandaItens[editando]?.assinaturaId) abrirItem(editando);
+  // A consulta do plano começou ou respondeu com o item aberto: o campo de preço espera, volta ou sai.
+  const comPreco = aberta('dlgItem') && el('coItemPreco') ? state.comandaItens[editando] : null;
+  if (comPreco && (comPreco.assinaturaId || el('coItemPreco').disabled !== Boolean(planoSemResposta(comPreco)))) abrirItem(editando, precoDigitado());
   // Comanda completa: o total é conferido no servidor sem ninguém pedir. Fechar continua sendo um toque.
   clearTimeout(espera);
   if (falta || s.conferido || s.ocupada || s.pendente || s.parada || isOfflineCheckoutBlocked() || !telaAberta() || document.querySelector('#comandasCheckout dialog[open]')) return;

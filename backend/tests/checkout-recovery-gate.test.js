@@ -1621,8 +1621,8 @@ test('item com preço combinado não consulta nem usa o plano; voltar à tabela 
   const consultas = [];
   const cobertura = rota => { consultas.push(rota); return { melhor: { assinaturaId: 'ass-1', planoNome: 'Clube', situacaoUso: 'coberto', coberto: true, cobrarCentavos: 0, precoTabelaCentavos: 1000, consomeUso: true, usoDoCiclo: { usados: 0, limite: 4 } } }; };
   const f = await montarCheckout(sessao, armazenamentoEmMemoria().transacao, () => ({}), { cobertura });
-  f.state.fuzzyCliente.setValue('cliente-1');
   f.mod.mudarPreco(0, 800);
+  f.state.fuzzyCliente.setValue('cliente-1'); // o preço já combinado fica quando o cliente é identificado
   f.mod.renderComandaItens();
   await new Promise(setImmediate);
   assert.equal(consultas.length, 0);
@@ -1702,4 +1702,32 @@ test('identificar o cliente de horário anônimo mantém a cortesia e o vínculo
   f.mod.onCheckoutFieldChanged('cliente');
   assert.equal(f.state.comandaItens[0].ajustePreco, undefined);
   assert.equal(voltou(), 1);
+});
+
+test('preço combinado espera a resposta do plano; sem resposta, só depois de dispensar o plano', async () => {
+  const cobre = { melhor: { assinaturaId: 'ass-1', planoNome: 'Clube', situacaoUso: 'coberto', coberto: true, cobrarCentavos: 0, precoTabelaCentavos: 1000, consomeUso: true, usoDoCiclo: { usados: 0, limite: 4 } } };
+  for (const [resposta, depois] of [[cobre, null], [{ melhor: null }, null], [null, 'indisponivel']]) {
+    let responder;
+    const f = await montarCheckout(sessao, armazenamentoEmMemoria().transacao, () => ({}), { cobertura: () => new Promise(ok => { responder = ok; }) });
+    const item = () => f.state.comandaItens[0];
+    f.state.fuzzyCliente.setValue('cliente-1');
+    f.mod.onCheckoutFieldChanged('cliente');
+    assert.equal(f.mod.planoSemResposta(item()), 'consultando');
+    for (const centavos of [800, 0]) f.mod.mudarPreco(0, centavos);
+    assert.equal(item().ajustePreco, undefined, 'antes da resposta, o preço não dispensa o plano');
+    responder(resposta);
+    await new Promise(setImmediate);
+    assert.equal(f.mod.planoSemResposta(item()), depois);
+    if (resposta === cobre) assert.equal(item().assinaturaId, 'ass-1', 'o plano do cliente vale');
+    if (!resposta) f.mod.mudarPreco(0, 800);
+    if (!resposta) assert.equal(item().ajustePreco, undefined);
+    if (resposta !== cobre && resposta) {
+      f.mod.mudarPreco(0, 800);
+      assert.deepEqual(item().ajustePreco, { tipo: 'combinado', valorCentavos: 800 }, 'sem plano, o preço vale direto');
+      continue;
+    }
+    f.mod.dispensarPlano(0);
+    f.mod.mudarPreco(0, 800);
+    assert.deepEqual(item().ajustePreco, { tipo: 'combinado', valorCentavos: 800 }, 'dispensar o plano libera o preço');
+  }
 });

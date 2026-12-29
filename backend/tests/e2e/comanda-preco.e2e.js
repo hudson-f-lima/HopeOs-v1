@@ -105,6 +105,34 @@ const pedir = async (rota, body) => {
   await esperarConferido(p);
   assert.match(await p.innerText('#btnFechar'), /30,00/);
 
+  // Internet lenta: com o plano ainda sem resposta, o campo espera. O plano chega e o campo sai.
+  const cobertura = '**/api/assinaturas/cobertura*';
+  let soltar;
+  const presa = new Promise(ok => { soltar = ok; });
+  await p.route(cobertura, async r => { await presa; await r.continue(); });
+  await itemN(p, 0).click(); await p.click('#btnPrecoDeTabela'); await p.click('#btnItemPronto');
+  await escolherCliente(p, 'Preco Um'); await escolherCliente(p, 'Preco Plano');
+  await itemN(p, 0).click();
+  assert.equal(await p.isDisabled('#coItemPreco'), true);
+  assert.match(await p.innerText('#coItemPrecoNota'), /Consultando o plano/);
+  soltar();
+  await p.waitForSelector('#coItemPreco', { state: 'detached' });
+  assert.match(await p.innerText('#coItemCorpo'), /coberto/);
+  await p.click('#btnItemPronto');
+  await p.unroute(cobertura);
+  // Sem resposta do plano, o preço só abre depois de escolher não usar o plano.
+  await p.route(cobertura, r => r.abort());
+  await escolherCliente(p, 'Preco Um'); await escolherCliente(p, 'Preco Plano');
+  await p.waitForFunction(() => /Não foi possível consultar/.test(document.getElementById('coPlanoAviso').textContent));
+  await itemN(p, 0).click();
+  await p.waitForFunction(() => /Não deu para saber/.test(document.getElementById('coItemCorpo').textContent));
+  assert.equal(await p.locator('#coItemPreco').count(), 0);
+  await p.click('#coItemCorpo [data-sem-plano]');
+  await p.unroute(cobertura);
+  await itemN(p, 0).click(); await p.fill('#coItemPreco', '2500'); await p.click('#btnItemPronto');
+  await esperarConferido(p);
+  assert.match(await p.innerText('#btnFechar'), /25,00/);
+
   // O detalhe da venda diz quem deu a cortesia.
   await p.goto(BASE); await p.waitForSelector('#appRoot:not(.hidden)'); await p.click('#navCheckout');
   await p.click(`[data-comandas-historico="${cortesia.id}"]`);

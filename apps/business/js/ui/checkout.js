@@ -94,6 +94,8 @@ let pedidoDeSimulacao = 0;
 let pedidoDeCobertura = 0;
 let coberturaChave = null;
 let coberturaPendente = false;
+// Chave da última consulta que respondeu: sem ela, não se sabe se o plano cobre.
+let coberturaSabida = null;
 // Cobertura dos itens ainda nos campos (agendamento único abre com o serviço nos campos).
 let coberturaDosCampos = null;
 let clienteDoRascunho = null;
@@ -634,10 +636,19 @@ export function trocarServico(indice, servicoId) {
   mudouItens();
 }
 
+// 'consultando' ou 'indisponivel' enquanto não se sabe se o plano do cliente cobre este item; senão, null.
+// Combinar um preço dispensa o plano: antes da resposta, isso aconteceria sem ninguém escolher.
+export function planoSemResposta(item) {
+  if (item.tipo !== 'servico' || item.semPlano || item.ajustePreco || !item.profissionalId || !state.fuzzyCliente?.getValue() || !sessionPode('assinatura:ver')) return null;
+  if (coberturaSabida === chaveDaCobertura()) return null;
+  return coberturaPendente || conferindo ? 'consultando' : 'indisponivel';
+}
+
 // O preço combinado é o que o serviço custa, e não o que o cliente entregou. Zero é cortesia; null volta à tabela.
 export function mudarPreco(indice, centavos) {
   const item = state.comandaItens[indice];
   if (item?.tipo !== 'servico' || item.assinaturaId || (centavos !== null && (!Number.isSafeInteger(centavos) || centavos < 0))) return;
+  if (centavos !== null && planoSemResposta(item)) return;
   if (centavos === null || centavos === tabelaDoItem(item)) delete item.ajustePreco;
   else item.ajustePreco = centavos ? { tipo: 'combinado', valorCentavos: centavos } : { tipo: 'cortesia' };
   limparCobertura(item); // o serviço usa o plano ou um preço combinado, nunca os dois
@@ -828,9 +839,11 @@ function sincronizarCobertura() {
     return;
   }
   coberturaPendente = true;
+  coberturaSabida = null;
   queueMicrotask(updateSubmitButtonState);
   atualizarCobertura(itens, clienteId, state.agendamentoIdParaCheckout, continua).then(() => {
     if (!continua()) return;
+    coberturaSabida = chave;
     // Conta agora, não na partida: um item pode ter ido dos campos para a lista durante a consulta.
     // A chave igual garante os mesmos serviços na mesma ordem.
     const naLista = state.comandaItens.length;
@@ -1052,6 +1065,7 @@ export async function simular() {
     coberturaPendente = false;
     await atualizarCobertura(itens, clienteId, state.agendamentoIdParaCheckout, continua);
     if (!continua()) return;
+    coberturaSabida = coberturaChave;
     const mudou = coberturaMudou(state.comandaItens, itens);
     // A lista é trocada pela cópia: o alvo de "Substituir" passa a ser o item copiado.
     const posicaoDaAgenda = state.comandaItens.indexOf(itemDaAgenda);
