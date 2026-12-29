@@ -14,6 +14,7 @@ let extras = [];   // [{ servicoId, profissionalId }]
 let pedido = null; // { data, itens }
 let opcoes = [];
 let onEscolhida = null;
+let consulta = null; // a busca que vale: fechar, reabrir ou reordenar troca, e a resposta antiga não entra
 
 
 export function extrasEscolhidos() { return extras.filter(e => e.servicoId); }
@@ -50,26 +51,40 @@ function renderOpcoes(r) {
     : `<p class="body-sm text-tertiary">${escapeHtml(r.motivo || 'Nenhuma combinação nesse dia.')} Tente outra data ou mude os profissionais.</p>`;
 }
 
-// "Ver outras combinações": quem escolhe volta para o formulário, e só o Agendar grava.
-export async function abrirOpcoes({ data, itens }, aoEscolher) {
-  pedido = { data, itens };
-  onEscolhida = aoEscolher;
+// Resposta ou erro de uma busca que já não é a da tela é descartada.
+async function buscarOpcoes(espera) {
+  const esta = consulta = {};
+  opcoes = [];
   el('atendimentoMsg').textContent = '';
-  el('atendimentoOpcoes').innerHTML = '<p class="body-sm text-tertiary">Buscando combinações…</p>';
-  el('atendimentoDialog').showModal();
+  el('atendimentoResumo').textContent = '';
+  el('atendimentoAviso')?.classList.add('hidden');
+  el('atendimentoOpcoes').innerHTML = `<p class="body-sm text-tertiary">${espera}</p>`;
   try {
-    renderOpcoes(await consultar({ data, itens }));
+    const r = await consultar({ data: pedido.data, itens: pedido.itens });
+    if (consulta === esta) renderOpcoes(r);
   } catch (err) {
+    if (consulta !== esta) return;
     el('atendimentoOpcoes').innerHTML = '';
     el('atendimentoMsg').textContent = err.message;
   }
 }
+function esquecerOpcoes() { consulta = null; pedido = null; opcoes = []; onEscolhida = null; }
+
+// "Ver outras combinações": quem escolhe volta para o formulário, e só o Agendar grava.
+export async function abrirOpcoes({ data, itens }, aoEscolher) {
+  pedido = { data, itens };
+  onEscolhida = aoEscolher;
+  el('atendimentoDialog').showModal();
+  await buscarOpcoes('Buscando combinações…');
+}
 
 function escolher(i) {
   const o = opcoes[i];
+  const avisar = onEscolhida;
   if (!o) return;
+  esquecerOpcoes();
   el('atendimentoDialog').close();
-  if (onEscolhida) onEscolhida(o);
+  if (avisar) avisar(o);
 }
 
 // Tudo ou nada: se uma etapa não couber mais, o servidor recusa e nada fica reservado (o erro sobe para a tela).
@@ -141,11 +156,9 @@ async function initEspera() {
 }
 
 export function initAtendimento() {
-  el('atendimentoOrdem')?.addEventListener('change', async () => {
-    if (!pedido) return;
-    el('atendimentoOpcoes').innerHTML = '<p class="body-sm text-tertiary">Reordenando…</p>';
-    try { renderOpcoes(await consultar({ data: pedido.data, itens: pedido.itens })); } catch (err) { el('atendimentoMsg').textContent = err.message; }
-  });
+  el('atendimentoOrdem')?.addEventListener('change', () => { if (pedido) buscarOpcoes('Reordenando…'); });
+  // Fechar pelo ✕ ou pelo botão voltar. O aviso chega depois: se a janela já reabriu, a busca nova continua valendo.
+  el('atendimentoDialog')?.addEventListener('close', () => { if (!el('atendimentoDialog').open) esquecerOpcoes(); });
   el('atendimentoOpcoes')?.addEventListener('click', ev => { const b = ev.target.closest('[data-opcao]'); if (b) escolher(Number(b.dataset.opcao)); });
   el('btnAtendimentoFechar')?.addEventListener('click', () => el('atendimentoDialog').close());
   el('btnEtapasFechar')?.addEventListener('click', () => el('etapasDialog').close());

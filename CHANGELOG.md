@@ -8,7 +8,7 @@
 - Vários serviços mostram a hora de cada um antes de gravar. Ocupado ou fora da escala aparece antes do toque, e o encaixe fica num botão separado.
 - Quando a pessoa escolhida não pode, a tela oferece outra livre na mesma hora e troca só quem não pode, também com vários serviços. Se ninguém pode, ela diz.
 - Sem hora escolhida, mostra quem atende antes. No dia sem vaga, a janela Quando mostra quem mais atende.
-- Se a resposta se perde, a tela diz que não sabe se gravou e confere na agenda antes de deixar agendar de novo. Resposta atrasada não fecha o agendamento seguinte, e só quem abriu a janela grava. Fechar a janela antes do envio não grava, e a tela diz isso.
+- Se a resposta se perde, a tela diz que não sabe se gravou e confere na agenda antes de deixar agendar de novo. Resposta atrasada não fecha o agendamento seguinte, e só quem abriu a janela grava. Fechar a janela antes do envio não grava, e a tela diz isso. Combinação ou prévia que chega atrasada não entra em outro pedido.
 - A janela de confirmação do app, como "Fora do horário", abre no meio da tela. Antes ficava presa no canto.
 - Só tela. Sem mudança nas regras da agenda, no servidor ou migration.
 

@@ -541,14 +541,16 @@ async function gravar(encaixar = false) {
   }
 }
 
+let previaAtual = null; // só a última prévia pedida aparece
 async function mostrarPreviaDaSerie() {
+  const esta = previaAtual = {};
   const rep = repeticaoEscolhida();
   texto('anRepetirPrevia', '');
   if (!rep || !cliente() || !servico() || !quem() || !hora()) { if (rep) texto('anRepetirPrevia', 'Com cliente, colaborador e horário escolhidos, aparecem aqui as datas livres.'); return; }
   try {
     const t = await previaDaSerie({ clienteId: cliente(), servicoId: servico(), profissionalId: quem(), data: data(), horario: hora() }, rep);
-    if (JSON.stringify(rep) === JSON.stringify(repeticaoEscolhida())) texto('anRepetirPrevia', t);
-  } catch (err) { texto('anRepetirPrevia', err.message); }
+    if (previaAtual === esta) texto('anRepetirPrevia', t);
+  } catch (err) { if (previaAtual === esta) texto('anRepetirPrevia', err.message); }
 }
 
 export function initAgendaNovo() {
@@ -598,11 +600,16 @@ export function initAgendaNovo() {
   el('btnAnFalta').addEventListener('click', () => { const f = falta(); if (f) f[1](); });
   el('btnAnEncaixar').addEventListener('click', () => gravar(true));
   el('btnConfirmarNovoAgendamento').addEventListener('click', () => gravar());
-  el('btnAnCombinacoes').addEventListener('click', () => abrirOpcoes({ data: data(), itens: itens() }, opcao => {
-    el('agHorario').value = opcao.inicio;
-    escolhida = { chave: chaveCombo(), opcao };
-    updateNovoAgendamentoPreview();
-  }));
+  el('btnAnCombinacoes').addEventListener('click', () => {
+    const [abertura, chave] = [state.agAbertura, chaveCombo()];
+    abrirOpcoes({ data: data(), itens: itens() }, opcao => {
+      // A opção só vale para o pedido que a buscou.
+      if (abertura !== state.agAbertura || chave !== chaveCombo()) { showBanner('O agendamento mudou. Veja as combinações de novo.', 'info'); return; }
+      el('agHorario').value = opcao.inicio;
+      escolhida = { chave: chaveCombo(), opcao };
+      updateNovoAgendamentoPreview();
+    });
+  });
   document.addEventListener('click', ev => { if (ev.target.closest('[data-an-fechar]')) fechar(); });
   // O nome já digitado aparece no botão de cadastrar.
   const rotuloCadastrar = () => { const n = el('agCliente').value.trim(); texto('btnAgNovoCliente', n ? `Cadastrar “${n}”` : 'Cadastrar cliente novo'); };
