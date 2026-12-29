@@ -5,8 +5,8 @@
 // recepção não vê pausar nem cancelar. O profissional não vê a aba.
 const { chromium } = require('playwright');
 const { irParaGestao } = require('./navegacao');
-const API = 'http://127.0.0.1:3399';
-const APP = `http://127.0.0.1:5599/index.html?apiBase=${API}/api`;
+const API = process.env.E2E_API || 'http://127.0.0.1:3399';
+const APP = `${process.env.E2E_WEB || 'http://127.0.0.1:5599'}/index.html?apiBase=${API}/api`;
 const db = async t => (await fetch(`${API}/__db/${t}`)).json();
 const fuso = d => d.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
 
@@ -27,7 +27,7 @@ const fuso = d => d.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' 
   const b = await chromium.launch();
   const errs = []; const csp = [];
   const nova = async () => {
-    const ctx = await b.newContext({ viewport: { width: 390, height: 844 } });
+    const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
     await ctx.addInitScript(() => { window.__csp = []; document.addEventListener('securitypolicyviolation', e => window.__csp.push(`${e.violatedDirective} ${e.blockedURI || '(inline)'}`)); });
     const p = await ctx.newPage();
     p.on('pageerror', e => errs.push(e.message));
@@ -56,11 +56,40 @@ const fuso = d => d.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' 
   const [c1, c2] = clientes;
   await r.click('#btnAssNova');
   await r.selectOption('#assCliente', c1.id); await r.selectOption('#assPlano', plano.data.id);
+  // Retorno ao app: uma leitura indisponível não pode apagar escolhas não enviadas.
+  const inicioRascunho = fuso(new Date(Date.now() - 864e5));
+  await r.fill('#assInicio', inicioRascunho); await r.uncheck('#assPagoAgora');
+  const lerRascunho = () => r.evaluate(() => [
+    ...['assCliente', 'assPlano', 'assInicio', 'assForma'].map(id => document.getElementById(id)?.value),
+    document.getElementById('assPagoAgora')?.checked
+  ]);
+  const rascunhoAntes = await lerRascunho();
+  await r.route('**/api/assinaturas', rota => rota.fulfill({ status: 503, contentType: 'application/json', body: '{"ok":false,"error":{"message":"fora do ar"}}' }));
+  await r.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await r.waitForFunction(() => !document.getElementById('formAssinatura'));
+  await r.unroute('**/api/assinaturas');
+  await r.keyboard.press('Escape'); await irParaGestao(r); await r.click('#subtabBtnAssinantes');
+  await r.waitForSelector('#formAssinatura');
+  if (JSON.stringify(await lerRascunho()) !== JSON.stringify(rascunhoAntes)) errs.push('rascunho da assinatura perdido após falha no retorno ao app');
+  await r.selectOption('#assCliente', c1.id); await r.selectOption('#assPlano', plano.data.id);
+  await r.fill('#assInicio', fuso(new Date())); await r.check('#assPagoAgora');
   await r.click('#btnAssSalvar');
   await r.waitForSelector('.assinante-card', { timeout: 8000 });
   const t1 = (await cardDe(r, c1.nome).innerText()).replace(/\s+/g, ' ');
   console.log('VENDA PAGA:', t1.slice(0, 160));
   if (!/Em dia/.test(t1) || !/Corte: 0 de 4/.test(t1)) errs.push('venda paga não ficou em dia');
+
+  // ASS-03: vender atualiza os mesmos cards da agenda que o GET canônico indica.
+  const agendas = (await (await fetch(`${API}/api/agenda?data=${fuso(new Date())}&marcadores=1`, { headers: auth })).json()).data;
+  const idsCobertos = agendas.filter(x => x.cliente_id === c1.id && x.marcadores.includes('assinatura')).map(x => x.id);
+  if (!idsCobertos.length) throw Error('seed de agenda sem marcador canônico');
+  const atualizaAgenda = await r.waitForFunction(async ids => {
+    const url = performance.getEntriesByType('resource').map(x => x.name).find(n => /\/js\/state\.js(\?|$)/.test(n));
+    const { state } = await import(url);
+    const agenda = Object.values(state.weekAgenda).flat();
+    return ids.every(id => agenda.some(x => x.id === id && x.marcadores?.includes('assinatura')));
+  }, idsCobertos, { timeout: 4000 }).then(() => true, () => false);
+  if (!atualizaAgenda) errs.push('ASS-03 venda não atualizou os marcadores canônicos da agenda');
 
   // 2) Outro cliente com início há 40 dias, sem pagar → suspensa; pagar os ciclos → em dia.
   await r.click('#btnAssNova');
@@ -159,6 +188,95 @@ const fuso = d => d.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' 
   const pagasDepois = (await db('assinatura_cobrancas')).filter(c => c.estado === 'paga').length;
   console.log('FORMA QUE DEIXOU DE EXISTIR:', JSON.stringify(semForma), '| pagamentos gravados:', pagasDepois - pagasAntes);
   if (semForma !== '' || pagasDepois !== pagasAntes) errs.push('forma que deixou de existir foi trocada por outra');
+
+  // Red Team ASS-02: a consulta de mês anterior chega após a do mês atual.
+  const mesAgora = fuso(new Date()).slice(0, 7);
+  let liberarMes, sinalizarMes;
+  const esperaMes = new Promise(ok => { liberarMes = ok; });
+  const mesCapturado = new Promise(ok => { sinalizarMes = ok; });
+  const responderMes = (rota, centavos) => rota.fulfill({ contentType: 'application/json', body: JSON.stringify({
+    ok: true, data: { planos: [], acimaDoPreco: [], emAberto: [{ estado: 'prevista', comissaoCentavos: 1 }], totais: { brutoCentavos: centavos } }
+  }) });
+  await a.route('**/api/assinaturas/relatorio?*', async rota => {
+    if (new URL(rota.request().url()).searchParams.get('mes') === mesAgora) return responderMes(rota, 22222);
+    sinalizarMes(); await esperaMes; return responderMes(rota, 11111);
+  });
+  await a.locator('#assMesSeletor [data-atalho="last_month"]').click();
+  await mesCapturado;
+  await a.locator('#assMesSeletor [data-atalho="this_month"]').click();
+  await a.waitForFunction(() => /222,22/.test(document.querySelector('#assResumoTotais')?.textContent || ''));
+  const antiga = a.waitForResponse(r => r.url().includes('/assinaturas/relatorio?') && !r.url().includes('mes=' + mesAgora));
+  liberarMes(); await antiga;
+  await a.waitForTimeout(150);
+  if (!/222,22/.test(await a.textContent('#assResumoTotais'))) errs.push('ASS-02 relatório atrasado substituiu o mês selecionado');
+  await a.unroute('**/api/assinaturas/relatorio?*');
+
+  // A lista antiga sai ANTES da pausa real; a nova lista deve prevalecer após a resposta atrasada.
+  const modulo = async () => a.evaluate(async () => {
+    const url = performance.getEntriesByType('resource').map(x => x.name).find(n => /\/js\/ui\/assinantes\.js(\?|$)/.test(n));
+    return Boolean(url);
+  });
+  if (!await modulo()) throw Error('módulo Assinantes não encontrado');
+  const carregar = async (chave) => a.evaluate(async chave => {
+    const url = performance.getEntriesByType('resource').map(x => x.name).find(n => /\/js\/ui\/assinantes\.js(\?|$)/.test(n));
+    const m = await import(url); window[chave] = m.carregarAssinantes();
+  }, chave);
+  let liberarLista, sinalizarLista;
+  const esperaLista = new Promise(ok => { liberarLista = ok; });
+  const listaCapturada = new Promise(ok => { sinalizarLista = ok; });
+  let primeiraLista = true;
+  await a.route('**/api/assinaturas', async rota => {
+    if (!primeiraLista) return rota.continue();
+    primeiraLista = false;
+    const resposta = await rota.fetch();
+    sinalizarLista(); await esperaLista; return rota.fulfill({ response: resposta });
+  });
+  await carregar('__assVelha');
+  await listaCapturada;
+  const pausaReal = await fetch(`${API}/api/assinaturas/${s3.data.id}/pausar`, { method: 'POST', headers: auth });
+  if (!pausaReal.ok) throw Error('pausa sintética falhou');
+  const canonica = (await (await fetch(`${API}/api/assinaturas/${s3.data.id}`, { headers: auth })).json()).data;
+  await carregar('__assNova');
+  await a.evaluate(() => window.__assNova);
+  console.log('ASS-02 estado canônico:', canonica.status);
+  if (!/Pausada/.test(await cardDe(a, 'Paula Forma').innerText())) errs.push('nova leitura não mostrou pausa canônica');
+  liberarLista(); await a.evaluate(() => window.__assVelha);
+  if (canonica.status !== 'pausada' || !/Pausada/.test(await cardDe(a, 'Paula Forma').innerText())) errs.push('ASS-02 lista atrasada substituiu a fonte canônica');
+  await a.unroute('**/api/assinaturas');
+
+  // ASS-03 checkout real e estorno real em memória: o evento da UI deve refletir a contagem
+  // da fonte canônica na lista aberta, com uma única leitura por evento.
+  const emitir = evento => a.evaluate(async evento => {
+    const url = performance.getEntriesByType('resource').map(x => x.name).find(n => /\/js\/state\.js(\?|$)/.test(n));
+    const { stateBus } = await import(url);
+    stateBus.dispatchEvent(new CustomEvent(evento));
+  }, evento);
+  await a.fill('#assBusca', '');
+  const assinaturaC2 = (await db('assinaturas')).find(x => x.cliente_id === c2.id);
+  const pro = (await db('profissionais')).find(x => x.nome === 'Bruno');
+  const fechamento = await fetch(`${API}/api/checkout/close`, { method: 'POST', headers: auth, body: JSON.stringify({
+    idempotencyKey: require('crypto').randomUUID(), clienteId: c2.id,
+    itens: [{ tipo: 'servico', servicoId: corte.id, profissionalId: pro.id, assinaturaId: assinaturaC2.id }], payments: []
+  }) });
+  if (!fechamento.ok) throw Error('comanda sintética: ' + await fechamento.text());
+  const fechado = (await fechamento.json()).data.saved.comandoId;
+  let leituras = 0; let leiturasAgenda = 0;
+  await a.route('**/api/assinaturas', rota => { leituras++; return rota.continue(); });
+  await a.route('**/api/agenda/semana?*', rota => { leiturasAgenda++; return rota.continue(); });
+  await emitir('checkout:closed');
+  await cardDe(a, c2.nome).filter({ hasText: 'Corte: 1 de 4' }).waitFor();
+  if (leituras !== 1 || leiturasAgenda !== 1) errs.push('ASS-03 checkout não fez uma única leitura de lista/agenda');
+  const estorno = await fetch(`${API}/api/comandas/${fechado}/estorno`, { method: 'POST', headers: auth, body: JSON.stringify({
+    idempotencyKey: require('crypto').randomUUID(), tipo: 'total', motivoCodigo: 'erro_lancamento', motivo: 'Teste sintético de atualização'
+  }) });
+  if (!estorno.ok) throw Error('estorno sintético: ' + await estorno.text());
+  const usoCanonico = (await (await fetch(`${API}/api/assinaturas/${assinaturaC2.id}`, { headers: auth })).json()).data.usosDoCiclo[0].usados;
+  await emitir('estorno:feito');
+  const voltou = await cardDe(a, c2.nome).filter({ hasText: 'Corte: 0 de 4' }).waitFor({ timeout: 4000 }).then(() => true, () => false);
+  console.log('ASS-03 uso canônico após estorno:', usoCanonico, '| tela atualizada:', voltou, '| leituras lista/agenda:', leituras, leiturasAgenda);
+  if (usoCanonico !== 0 || !voltou || leituras !== 2 || leiturasAgenda !== 2) errs.push('ASS-03 estorno não revalidou uso/agenda uma única vez');
+  await a.unroute('**/api/assinaturas');
+  await a.unroute('**/api/agenda/semana?*');
 
   // 4) Profissional sem a aba.
   const pr = await nova();
