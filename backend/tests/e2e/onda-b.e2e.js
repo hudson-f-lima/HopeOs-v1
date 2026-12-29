@@ -2,6 +2,7 @@
 // faltas no novo agendamento e cota-parte no Dashboard.
 // Requer: node backend/scripts/dev-memory-api.js (seed padrão) + PWA em :5599.
 // Uso: NODE_PATH=$(npm root -g) node backend/tests/e2e/onda-b.e2e.js
+const assert = require('node:assert/strict');
 const { autorizacaoAdmin } = require('./sessao-fixture');
 const { chromium } = require('playwright');
 const novo = require('./montar-agendamento');
@@ -25,14 +26,33 @@ const preparar = async (path, body) => fetch(`${API}/api${path}`, { method: body
 
   // Comissões: cria cargo, liga Ana a ele e muda o Corte para herdar do cargo
   await irParaGestao(p);
-  await p.click('#subtabBtnComissoes'); await p.waitForTimeout(800);
+  await p.click('#subtabBtnComissoes');
+  await p.locator('#comissoesConteudo [data-tipo]').first().waitFor({ state: 'attached' });
+  const grupos = p.locator('#comissoesConteudo details[data-comissao-grupo]');
+  assert.equal(await grupos.count(), 4, 'quatro resumos por intenção, não formulário gigante');
+  assert.equal(await p.locator('#comissoesConteudo details[open]').count(), 0, 'abre recolhido');
+  assert.equal(await p.locator('#comissoesConteudo input:visible, #comissoesConteudo select:visible').count(), 0, 'nenhum campo até escolher o assunto');
+  for (const resumo of await grupos.locator('summary').all()) {
+    const box = await resumo.boundingBox();
+    assert.ok(box && box.height >= 44 && box.width >= 44, 'alvo acessível');
+  }
+  const abrirGrupo = async chave => {
+    const detalhe = p.locator(`details[data-comissao-grupo="${chave}"]`);
+    if (!(await detalhe.evaluate(el => el.open))) await detalhe.locator('summary').click();
+    assert.equal(await detalhe.evaluate(el => el.open), true);
+  };
+  await abrirGrupo('cargos');
   const formCargo = p.locator('form[data-novo="cargo"]');
   await formCargo.locator('[name=nome]').fill('Barbeiro'); await formCargo.locator('[name=comissaoPct]').fill('5000');
   await formCargo.locator('button').click(); await p.waitForTimeout(600);
+  assert.equal(await p.locator('details[data-comissao-grupo="cargos"]').evaluate(el => el.open), true, 'salvar mantém o assunto aberto');
+  await abrirGrupo('profissionais');
   const ana = p.locator('[data-tipo="profissional"]', { hasText: 'Ana' });
   await ana.locator('select[data-campo="cargoId"]').selectOption({ label: 'Barbeiro (50%)' }); await p.waitForTimeout(600);
+  await abrirGrupo('servicos');
   const corte = p.locator('[data-tipo="servico"]', { hasText: 'Corte' });
   await corte.locator('select[data-campo="modeloHeranca"]').selectOption('BY_ROLE'); await p.waitForTimeout(600);
+  assert.equal(await p.locator('details[data-comissao-grupo="servicos"]').evaluate(el => el.open), true);
   await p.screenshot({ path: require('path').join(require('os').tmpdir(), 'hopeos-ondab-comissoes.png') });
   const profs = await db('profissionais');
   const servs = await db('servicos');
