@@ -46,7 +46,7 @@ import { initPainelBento, abrirFolha, fecharFolhas, folhaAberta, atualizarCartoe
 import { initDesempenho, atualizarAcessoDesempenho, fecharDesempenho } from './ui/desempenhoSalao.js';
 import {
   initCadastros,
-  openListaEsperaModal
+  openListaEsperaModal, renderProdutosList
 } from './ui/cadastros.js';
 import { initEquipe } from './ui/equipe.js';
 import { initComissoes } from './ui/comissoes.js';
@@ -274,8 +274,11 @@ function initNavegacao() {
       lista.pedidoEstoque = pedido;
       lista.textContent = 'Consultando estoque…';
       filtro.disabled = true;
-      loadCatalog().then(catalogo => {
-        if (catalogo && contextoValido() && lista.pedidoEstoque === pedido) filtro.disabled = false;
+      loadCatalog({ seguirAtual: true }).then(catalogo => {
+        if (!contextoValido() || lista.pedidoEstoque !== pedido) return;
+        if (!catalogo) throw new Error('Estoque não confirmado');
+        renderProdutosList();
+        filtro.disabled = false;
       }).catch(() => {
         if (contextoValido() && lista.pedidoEstoque === pedido) {
           lista.textContent = 'Não foi possível confirmar o estoque. Feche e abra Produtos para tentar de novo.';
