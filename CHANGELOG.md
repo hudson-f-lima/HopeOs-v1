@@ -8,6 +8,14 @@
 - Não aparece em atendimento com vários serviços, em horário com sinal, em quem já está na cadeira nem para quem não pode editar a agenda.
 - Só tela. Sem mudança nas regras da agenda, no servidor ou migration.
 
+## Preço combinado e cortesia na tela da comanda
+
+- Tocar no serviço permite combinar outro preço, para mais ou para menos. Zero entra como cortesia, sem comissão, e o botão diz isso antes de confirmar.
+- O item mostra o preço de tabela riscado ao lado do que vale. Um toque volta à tabela. Trocar o serviço, ou o cliente por outro, também volta, e a tela avisa.
+- Enquanto a consulta do plano do cliente não responde, o campo do preço espera. Se ela falhar, o preço só abre depois de escolher não usar o plano.
+- Quem não foi liberado pelo proprietário vê o preço, sem o campo.
+- Em Comandas, o detalhe da venda diz quem combinou o preço ou deu a cortesia. Sem migration.
+
 ## Novo agendamento em cartões
 
 - A janela troca seis campos abertos por cartões de Quando, Colaborador, Cliente e Serviço, com o mesmo desenho da comanda. Um botão só: ele diz o que falta ou agenda.
