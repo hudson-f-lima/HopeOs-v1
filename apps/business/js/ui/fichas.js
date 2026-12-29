@@ -4,6 +4,7 @@ import { api, uploadProfissionalFoto, deleteProfissionalFoto, fetchProfissionalF
 import { state, stateBus, sessionPode, sessionRoleIn } from '../state.js';
 import {
   centsToBRL,
+  preencherComissoesServicos,
   escapeHtml,
   openModal,
   closeModal,
@@ -851,12 +852,12 @@ function renderFichaProfServicos(prof) {
       const temOv = ov.valor_centavos != null || ov.duracao_min != null || ov.comissao_pct != null;
       const valor = ov.valor_centavos != null ? ov.valor_centavos : s.valor_centavos;
       const duracao = ov.duracao_min != null ? ov.duracao_min : s.duracao_min;
-      const comissao = ov.comissao_pct != null ? ov.comissao_pct : s.comissao_pct;
-      const meta = [centsToBRL(valor), `${duracao} min`, podeVerComissao ? `${comissao}% comissão` : null].filter(Boolean).join(' · ');
+      const meta = [centsToBRL(valor), `${duracao} min`].join(' · ');
+      const comissao = podeVerComissao ? ` · <span data-comissao-servico="${escapeHtml(s.id)}" data-comissao-tipo="efetiva">Consultando comissão…</span>` : '';
       return `<div class="ficha-visita-row">
         <div class="ficha-visita-info">
           <b>${escapeHtml(s.nome)}</b>
-          <span>${escapeHtml(meta)}</span>
+          <span>${escapeHtml(meta)}${comissao}</span>
         </div>
         ${temOv ? '<span class="ficha-badge">Personalizado</span>' : ''}
       </div>`;
@@ -1042,6 +1043,8 @@ function renderFichaProfAba() {
     painel.innerHTML = renderFichaProfPerfil(prof);
   } else if (fichaProfAba === 'servicos') {
     painel.innerHTML = renderFichaProfServicos(prof);
+    const sessao = state.session;
+    void preencherComissoesServicos(prof.id, painel, () => seq === fichaProfSeq && fichaProfAba === 'servicos' && state.session === sessao);
   } else if (fichaProfAba === 'escala') {
     carregarFichaProfEscala(prof, seq);
   } else if (fichaProfAba === 'acesso') {

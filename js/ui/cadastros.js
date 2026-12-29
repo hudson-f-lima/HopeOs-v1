@@ -5,6 +5,7 @@ import { buscar, BUSCA_CLIENTE, AVISO_PARECIDOS } from '../components/fuzzy-fiel
 import { abrirSobDemanda } from './toast.js';
 import {
   centsToBRL,
+  preencherComissoesServicos,
   escapeHtml,
   openModal,
   closeModal,
@@ -280,14 +281,15 @@ function renderOverridesSection(profissional) {
   section.classList.remove('hidden');
 
   const overrides = profissional.overrides || {};
-  document.getElementById('vinculosOverridesList').innerHTML = linkedIds.map(servicoId => {
+  const lista = document.getElementById('vinculosOverridesList');
+  lista.innerHTML = linkedIds.map(servicoId => {
     const servico = state.catalog.servicos.find(s => s.id === servicoId);
     if (!servico) return '';
     const ov = overrides[servicoId] || {};
     const duracao = ov.duracao_min != null ? ov.duracao_min : '';
     return `<div class="card" style="margin-bottom:8px;background:var(--md-surface-variant);" data-servico-id="${servicoId}">
       <div style="font-weight:700;font-size:13px;margin-bottom:6px;">${escapeHtml(servico.nome)}</div>
-      <div style="font-size:11px;color:var(--md-outline);margin-bottom:6px;">Padrão: ${centsToBRL(servico.valor_centavos)} · ${servico.duracao_min}min · ${servico.comissao_pct}%</div>
+      <div style="font-size:11px;color:var(--md-outline);margin-bottom:6px;">Padrão: ${centsToBRL(servico.valor_centavos)} · ${servico.duracao_min}min · <span data-comissao-servico="${escapeHtml(servicoId)}" data-comissao-tipo="padrao">Consultando comissão…</span></div>
       <div style="display:flex;gap:6px;margin-bottom:6px;">
         <input class="ov-valor" ${maskAttrs('currency', ov.valor_centavos, { unit: 'cents', optional: true })} style="flex:1;"/>
         <input type="number" min="5" max="480" step="1" class="ov-duracao" placeholder="min" value="${duracao}" style="flex:1;"/>
@@ -299,6 +301,8 @@ function renderOverridesSection(profissional) {
       </div>
     </div>`;
   }).join('');
+  const sessao = state.session;
+  void preencherComissoesServicos(profissional.id, lista, () => state.session === sessao && vinculosProfissionalAtual?.id === profissional.id);
 }
 
 function openVinculosModal(profissional) {

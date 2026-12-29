@@ -33,3 +33,47 @@ test('Comissões mantém apenas os assuntos já abertos em nova renderização',
   const f=fixture();await f.render();f.abrir(['categorias','servicos']);await f.render();
   assert.deepEqual(sections(f.conteudo.innerHTML).filter(x=>x.aberto).map(x=>x.grupo),['categorias','servicos']);
 });
+
+const lerFonte = nome => readFileSync(new URL(`../apps/business/js/${nome}`, import.meta.url), 'utf8')
+  .replace(/^import [\s\S]*?;$/gm,'').replace(/^export /gm,'');
+
+test('editor e ficha não confundem comissão de tabela com a regra herdada', () => {
+  const prof = {id:'p1',overrides:{}};
+  const lista = {innerHTML:'',querySelectorAll:()=>[]};
+  const ctx = vm.createContext({state:{catalog:{profissionais:[prof],servicos:[{id:'s1',nome:'Corte',comissao_pct:40,valor_centavos:5500,duracao_min:50}],profissional_servicos:[{profissional_id:'p1',servico_id:'s1'}]},session:{profissional_id:'p1'}},
+    document:{getElementById:id=>id==='vinculosOverridesList'?lista:{classList:{add(){},remove(){}}}},
+    escapeHtml:String,centsToBRL:String,maskAttrs:()=>'',sessionPode:()=>true,preencherComissoesServicos:()=>{}});
+  vm.runInContext(lerFonte('ui/cadastros.js'),ctx);
+  vm.runInContext('renderOverridesSection(state.catalog.profissionais[0])',ctx);
+  assert.match(lista.innerHTML,/data-comissao-tipo="padrao"/);
+  assert.doesNotMatch(lista.innerHTML,/40%/);
+  const ctx2=vm.createContext({state:ctx.state,stateBus:{addEventListener(){}},escapeHtml:String,centsToBRL:String,sessionPode:()=>true});
+  vm.runInContext(lerFonte('ui/fichas.js'),ctx2);
+  const html=vm.runInContext('renderFichaProfServicos(state.catalog.profissionais[0])',ctx2);
+  assert.match(html,/data-comissao-tipo="efetiva"/);
+  assert.doesNotMatch(html,/40% comissão/);
+});
+
+test('leitura de comissão apresenta origem e zero explícito e ignora elementos que já saíram da tela',async()=>{
+  const nodes=[{dataset:{comissaoServico:'s1',comissaoTipo:'padrao'},textContent:'Consultando',isConnected:true},
+    {dataset:{comissaoServico:'s1',comissaoTipo:'efetiva'},textContent:'Consultando',isConnected:true},
+    {dataset:{comissaoServico:'s1',comissaoTipo:'efetiva'},textContent:'Consultando',isConnected:false}];
+  const ctx=vm.createContext({api:async()=>[{servico_id:'s1',comissao_padrao:{pct:50,origem:'cargo'},comissao_efetiva:{pct:0,origem:'override_profissional'}}],container:{querySelectorAll:()=>nodes}});
+  vm.runInContext(lerFonte('utils.js'),ctx);
+  await vm.runInContext("preencherComissoesServicos('p1',container,()=>true)",ctx);
+  assert.equal(nodes[0].textContent,'50% · Cargo');
+  assert.equal(nodes[1].textContent,'0% · Personalizada');
+  assert.equal(nodes[2].textContent,'Consultando');
+});
+
+test('comissão sem fonte ou após mudança de contexto não apresenta percentual fictício',async()=>{
+  const node={dataset:{comissaoServico:'s1',comissaoTipo:'padrao'},textContent:'Consultando',isConnected:true};
+  let consultas=0;
+  const ctx=vm.createContext({api:async()=>{consultas++;throw new Error('offline');},container:{querySelectorAll:()=>[node]}});
+  vm.runInContext(lerFonte('utils.js'),ctx);
+  await vm.runInContext("preencherComissoesServicos('p1',container,()=>false)",ctx);
+  assert.equal(node.textContent,'Consultando');
+  await vm.runInContext("preencherComissoesServicos('p1',container,()=>true)",ctx);
+  assert.equal(node.textContent,'Comissão indisponível');
+  assert.equal(consultas,2);
+});
