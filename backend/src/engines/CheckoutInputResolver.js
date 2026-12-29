@@ -153,4 +153,4 @@ function valorOperador(valor, campo) {
   return n;
 }
 
-module.exports = { resolveCheckoutInput, resolveServiceProfessionalItem, resolveCheckoutItem };
+module.exports = { resolveCheckoutInput, resolveServiceProfessionalItem, resolveCheckoutItem, parseOverrides };

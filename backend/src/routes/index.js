@@ -6,7 +6,8 @@ const { getSnapshot } = require('../services/SnapshotService');
 const { buildDashboard, indicadoresOperacionais, pagamentosERepassesDoPainel } = require('../services/DashboardService');
 const { buildFinanceReadModel } = require('../services/FinanceReadModel');
 const { previewCheckout } = require('../engines/FinanceEngine');
-const { resolveCheckoutInput } = require('../engines/CheckoutInputResolver');
+const { resolveCheckoutInput, parseOverrides } = require('../engines/CheckoutInputResolver');
+const { resolveComissaoPct } = require('../engines/CommissionResolver');
 const { exigirServicoDoProfissional } = require('../services/ServicoDoProfissional');
 const { validateCheckoutPayload, exigirChaveDoFechamento } = require('../validators/checkout.validator');
 const { DEPOSIT_PAYMENT_CODE } = require('../flow/BookingDepositService');
@@ -588,8 +589,31 @@ router.get('/profissionais/:id/servicos', authorize('cadastros:ver'), async (req
   try {
     const repo = new SupabaseRepository(req.auth.empresa_id);
     const id = validateUUID(req.params.id, 'id');
-    await requireScopedEntity(repo, 'profissionais', id, 'Profissional', 'PROFESSIONAL_NOT_FOUND');
-    res.json({ ok: true, data: await repo.list('profissional_servicos', { empresa_id: repo.empresaId, profissional_id: id }) });
+    const profissional = await requireScopedEntity(repo, 'profissionais', id, 'Profissional', 'PROFESSIONAL_NOT_FOUND');
+    const f = { empresa_id: repo.empresaId };
+    const links = await repo.list('profissional_servicos', { ...f, profissional_id: id });
+    // O detalhe financeiro é sob demanda, com a mesma alçada da ficha (gestão ou titular).
+    // Não acrescenta leituras ao catálogo geral nem modifica a resposta legada.
+    if (req.query.comissoes !== '1' || !links.length || !(pode(req.auth, 'catalogo:editar') || req.auth.profissional_id === id)) {
+      return res.json({ ok: true, data: links });
+    }
+    const lerIds = (table, ids) => emLotes([...new Set(ids.filter(Boolean))], lote => repo.list(table, f, { ids: lote, ordem: 'id' }));
+    const [servicos, cargos] = await Promise.all([
+      lerIds('servicos', links.map(l => l.servico_id)),
+      lerIds('cargos', [profissional.cargo_id])
+    ]);
+    const categorias = await lerIds('servico_categorias', servicos.map(s => s.categoria_id));
+    const porId = new Map(servicos.map(s => [s.id, s]));
+    const overrides = parseOverrides(profissional);
+    res.json({ ok: true, data: links.map(link => {
+      const servico = porId.get(link.servico_id);
+      if (!servico || servico.ativo === false || profissional.ativo === false) return { ...link, comissao_padrao: null, comissao_efetiva: null };
+      const contexto = { servico, profissional, cargos, categorias };
+      return { ...link,
+        comissao_padrao: resolveComissaoPct(contexto),
+        comissao_efetiva: resolveComissaoPct({ ...contexto, override: overrides[servico.id] || {} })
+      };
+    }) });
   } catch (err) { next(err); }
 });
 
