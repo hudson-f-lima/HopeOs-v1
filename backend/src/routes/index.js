@@ -1257,6 +1257,7 @@ async function validarVinculoAgendamento(req, repo) {
   const clienteBody = clienteDoCheckout(req.body);
   const hoje = agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data;
   const ags = [];
+  let identificacao = null;
   for (const agendamentoId of ids) {
     const ag = await repo.getByIdScoped('agendamentos', agendamentoId);
     if (!ag) throw createAppError('AGENDAMENTO_NOT_FOUND', `Agendamento não encontrado: ${agendamentoId}`, 404, { id: agendamentoId });
@@ -1283,7 +1284,18 @@ async function validarVinculoAgendamento(req, repo) {
       throw err;
     }
     if (informouCliente && clienteBody !== (ag.cliente_id ?? null)) {
-      throw createAppError('AGENDAMENTO_CLIENTE_ALTERADO', 'O cliente do atendimento mudou. Abra o atendimento atualizado para conferir a comanda.', 409);
+      if (ids.length !== 1 || ag.cliente_id != null || !clienteBody ||
+          (ag.deposit_status && ag.deposit_status !== 'none')) {
+        throw createAppError('AGENDAMENTO_CLIENTE_ALTERADO', 'O cliente do atendimento mudou. Abra o atendimento atualizado para conferir a comanda.', 409);
+      }
+      if (req.auth.principal_type !== 'user' || !req.auth.actor_id) {
+        throw createAppError('ACTOR_REQUIRED', 'Identificar o atendimento exige usuário autenticado.', 403);
+      }
+      if (!req.app.locals.onda05) throw createAppError('CHECKOUT_TRANSACAO_NECESSARIA', 'Identificar este horário requer fechamento transacional. Nada foi gravado.', 409);
+      const clienteId = validateUUID(clienteBody, 'clienteId');
+      await requireActiveEntity(repo, 'clientes', clienteId, 'Cliente', 'CLIENT_NOT_FOUND');
+      // Só o servidor pode criar este contexto; o preview não altera a agenda.
+      identificacao = { clienteId, ag: { ...ag } };
     }
     ags.push(ag);
   }
@@ -1299,7 +1311,7 @@ async function validarVinculoAgendamento(req, repo) {
       throw createAppError('AGENDAMENTOS_DIAS_DIFERENTES', 'Agrupe apenas agendamentos do mesmo dia na mesma comanda.', 422);
     }
   }
-  return { ag: ags[0], ags };
+  return { ag: ags[0], ags, identificacao };
 }
 
 function incluirSinalNoCheckout(req, vinculo, resolved, cobertura) {
@@ -1580,8 +1592,8 @@ router.post('/checkout/close', authorize('comanda:fechar'), async (req, res, nex
       const persistir = transactionClient => {
         enviouRpc = true;
         return cobertura.usos.length
-          ? repo.saveCheckoutCloseAssinatura({ payload, resolved, preview, autoria, usos: cobertura.usos, transactionClient, unidadeOrigemId })
-          : repo.saveCheckoutClose({ payload, resolved, preview, autoria, transactionClient, unidadeOrigemId });
+          ? repo.saveCheckoutCloseAssinatura({ payload, resolved, preview, autoria, usos: cobertura.usos, transactionClient, unidadeOrigemId, identificacao: vinculo?.identificacao })
+          : repo.saveCheckoutClose({ payload, resolved, preview, autoria, transactionClient, unidadeOrigemId, identificacao: vinculo?.identificacao });
       };
       saved = escopoLedger
         ? await fecharComLedger(onda05.store, {
@@ -1603,9 +1615,15 @@ router.post('/checkout/close', authorize('comanda:fechar'), async (req, res, nex
       throw createAppError('CHECKOUT_CONFIRMATION_PENDING', 'O fechamento precisa de conferência. Retome com a mesma chave.', 503);
     }
     const idsParaReconciliar = vinculo ? vinculo.ags.map(a => a.id) : [];
-    const agenda = await reconciliarAgendaCheckout(req, repo, autoria, idsParaReconciliar, vinculo?.ag.cliente_id ?? null);
+    const agenda = await reconciliarAgendaCheckout(req, repo, autoria, idsParaReconciliar, vinculo?.identificacao?.clienteId ?? vinculo?.ag.cliente_id ?? null);
     res.status(201).json({ ok: true, data: { preview, saved, ...agenda } });
   } catch (err) {
+    // #324: a mesma chave pode ter vencido a trava da identificação enquanto esta esperava.
+    // A transação desta tentativa já voltou; quem responde é a venda gravada, não um erro falso.
+    if (verificouAusencia && err.details?.identificacaoRecusada) {
+      try { if (await confirmarFechamentoAnterior()) return; }
+      catch (erroConfirmacao) { return next(erroConfirmacao); }
+    }
     // Apenas uma recusa comprovada anterior à RPC pode liberar uma tentativa nova
     // no journal. Retomadas com resposta anterior desconhecida seguem ambíguas.
     if (verificouAusencia && !enviouRpc && err.statusCode >= 400 && err.statusCode < 500) {
