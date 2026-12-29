@@ -12,7 +12,7 @@ import {
 import { readAuthStorage, writeAuthStorage } from './auth-storage.js';
 import {
   state, stateBus, loadCatalog, loadWeekAgenda, loadWeekExcecoes,
-  notifyCatalogUpdated, notifyAgendaUpdated, sessionPode
+  notifyCatalogUpdated, notifyAgendaUpdated, sessionPode, capturarContextoAgenda
 } from './state.js';
 import { 
   centsToBRL, 
@@ -264,6 +264,24 @@ function initNavegacao() {
     app.inert = true;
     caixaGestao.scrollTop = gestaoScroll.get(btn.dataset.subtab) || 0;
     tituloDetalhe.focus({ preventScroll: true });
+    if (btn.dataset.subtab === 'produtos') {
+      // Estoque muda no checkout/estorno (inclusive em outro aparelho). Só
+      // consultar quando a gestão pede o estoque, sem duplicar a leitura na venda.
+      const lista = document.getElementById('listProdutos');
+      const filtro = document.getElementById('chkProdutosInativos');
+      const contextoValido = capturarContextoAgenda();
+      const pedido = Symbol('estoque');
+      lista.pedidoEstoque = pedido;
+      lista.textContent = 'Consultando estoque…';
+      filtro.disabled = true;
+      loadCatalog().then(catalogo => {
+        if (catalogo && contextoValido() && lista.pedidoEstoque === pedido) filtro.disabled = false;
+      }).catch(() => {
+        if (contextoValido() && lista.pedidoEstoque === pedido) {
+          lista.textContent = 'Não foi possível confirmar o estoque. Feche e abra Produtos para tentar de novo.';
+        }
+      });
+    }
   });
   const fechar = () => closeModal('sheetGestao');
   fecharGestao.addEventListener('click', fechar);

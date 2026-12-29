@@ -202,3 +202,18 @@ test('mês descarta resposta de sucesso e erro após contexto A → B → A', as
     } finally { f.destroy(); }
   }
 });
+
+test('estoque: duas consultas no mesmo contexto preservam apenas o catálogo mais recente', async () => {
+  const f = await fixture();
+  try {
+    const antigo = f.mod.loadCatalog();
+    const pedidoAntigo = f.request('/catalog');
+    const novo = f.mod.loadCatalog();
+    const pedidoNovo = f.request('/catalog');
+    pedidoNovo.resolve({ produtos: [{ id: 'pomada', estoque_atual: 4 }] });
+    await novo;
+    pedidoAntigo.resolve({ produtos: [{ id: 'pomada', estoque_atual: 5 }] });
+    assert.equal(await antigo, false);
+    assert.equal(f.mod.state.catalog.produtos[0].estoque_atual, 4);
+  } finally { f.destroy(); }
+});
