@@ -85,10 +85,23 @@ async function abrirCard(p, id) {
   await g.click('[data-subtab="servicos"]'); await g.waitForTimeout(400);
   await g.locator('[data-action="editar-servico"]').first().click();
   await g.waitForSelector('#modalServico:not(.hidden)');
+  const herdado = (await g.inputValue('#svAntecedencia')) === '' && (await g.inputValue('#svPrazo')) === '';
+  confere('regras online recolhidas quando herdadas', (await g.locator('#svRegrasOnline').evaluate(el => el.open)) === !herdado);
+  if (herdado) {
+    confere('dois controles condicionais ocultos; resumo com alvo de toque', !(await g.isVisible('#svAntecedencia')) && !(await g.isVisible('#svPrazo')) && (await g.locator('#svRegrasOnline summary').boundingBox()).height >= 44);
+    await g.locator('#svRegrasOnline summary').press('Enter');
+  }
   await g.selectOption('#svPrazo', '2880');
+  confere('resumo sinaliza regra própria sem alterar demais campos', /Personalizado/.test(await g.textContent('#svRegrasOnlineResumo')));
+
   await g.click('#btnSalvarServico'); await g.waitForTimeout(800);
   const comPrazo = (await db('servicos')).filter(s => s.cancelamento_prazo_min === 2880);
   confere('serviço com prazo próprio de 48 h', comPrazo.length === 1, comPrazo.map(s => s.nome).join(','));
+  await g.locator('[data-id="'+comPrazo[0].id+'"] [data-action="editar-servico"]').click();
+  await g.waitForSelector('#modalServico:not(.hidden)');
+  confere('reabertura exibe automaticamente o prazo próprio persistido', await g.locator('#svRegrasOnline').evaluate(el => el.open) && (await g.inputValue('#svPrazo')) === '2880');
+  await g.click('#btnCancelarServico');
+
   console.log('GESTÃO erros:', JSON.stringify(g.erros)); falhas.push(...g.erros);
 
   // 3) Recepção remarca pelo card para outro dia: regras → confirmar → grava com exceção.
