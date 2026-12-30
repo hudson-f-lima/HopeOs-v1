@@ -54,31 +54,7 @@ create table public.caixa_intencoes (
   competencia date not null,
   contado_centavos int not null check (contado_centavos >= 0),
   fundo_centavos int not null check (fundo_centavos >= 0),
-  pedido_hash text not null check (pedido_hash ~ '^[0-9a-f]{64}
-```
-
-<!-- down -->
-```sql
-begin;
-set local lock_timeout = '5s';
-lock table public.caixa_fechamentos, public.caixa_intencoes in access exclusive mode;
-do $
-begin
-  if pg_catalog.to_regclass('public.caixa_periodos') is not null then
-    raise exception 'DOWN_RECUSADO: reverta primeiro o caixa por periodo' using errcode = 'P0001';
-  end if;
-  if exists (select 1 from public.caixa_intencoes where estado = 'CANCELADA') then
-    raise exception 'DOWN_RECUSADO: há cancelamentos gravados; a guarda precisa continuar' using errcode = 'P0001';
-  end if;
-end $;
-drop function public.caixa_fechamento_cancelar(uuid, uuid, text, date, int, int, text);
-drop trigger trg_caixa_fechamento_efetivar on public.caixa_fechamentos;
-drop function public.caixa_fechamento_efetivar();
-drop table public.caixa_intencoes;
-drop function public.caixa_pedido_hash(date, int, int, text);
-commit;
-```
-),
+  pedido_hash text not null check (pedido_hash ~ '^[0-9a-f]{64}$'),
   created_at timestamptz not null default now(),
   primary key (empresa_id, operacao, chave)
 );
@@ -94,14 +70,14 @@ grant select on table public.caixa_intencoes to service_role;
 -- Nulo, vazio e só espaços são a mesma ausência de justificativa. O texto não é guardado aqui, só o hash.
 -- Retira das pontas os mesmos 25 caracteres do trim() do backend. Sempre por código: E'\v' vira a letra v até o PG16.
 create function public.caixa_pedido_hash(p_data date, p_contado int, p_fundo int, p_observacao text)
-returns text language sql stable set search_path = '' as $
+returns text language sql stable set search_path = '' as $$
   select encode(sha256(convert_to(jsonb_build_array('caixa-fechamento:v1', to_char(p_data, 'YYYY-MM-DD'), p_contado, p_fundo,
     nullif(btrim(p_observacao, E'\u0009\u000A\u000B\u000C\u000D\u0020\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF'), ''))::text, 'UTF8')), 'hex')
-$;
+$$;
 
 -- No banco, para valer também para o insert direto de instâncias e clientes antigos.
 create function public.caixa_fechamento_efetivar()
-returns trigger language plpgsql security definer set search_path = '' as $
+returns trigger language plpgsql security definer set search_path = '' as $$
 declare v_estado text;
 begin
   insert into public.caixa_intencoes (empresa_id, operacao, chave, estado, actor_id, competencia, contado_centavos, fundo_centavos, pedido_hash)
@@ -114,7 +90,7 @@ begin
     raise exception 'INTENCAO_CANCELADA' using errcode = 'P0001';
   end if;
   return new; -- chave já efetivada segue para ux_caixa_fechamentos_idem (23505), como hoje
-end $;
+end $$;
 create trigger trg_caixa_fechamento_efetivar before insert on public.caixa_fechamentos
   for each row execute function public.caixa_fechamento_efetivar();
 
@@ -123,7 +99,7 @@ select f.empresa_id, 'fechamento', f.idempotency_key, 'EFETIVADA', f.actor_id, f
   public.caixa_pedido_hash(f.data, f.contado_dinheiro_centavos, f.fundo_troco_centavos, f.observacao), f.created_at
 from public.caixa_fechamentos f;
 
-do $
+do $$
 begin
   if exists (
     select 1 from public.caixa_fechamentos f
@@ -133,12 +109,12 @@ begin
   ) then
     raise exception 'CARGA_HISTORICA_DIVERGENTE' using errcode = 'P0001';
   end if;
-end $;
+end $$;
 
 -- Devolve só o desfecho; nunca o esperado nem a diferença (D-099). caixa:fechar é conferido pelo backend.
 create function public.caixa_fechamento_cancelar(
   p_empresa_id uuid, p_actor_id uuid, p_chave text, p_data date, p_contado int, p_fundo int, p_observacao text
-) returns text language plpgsql security definer set search_path = '' as $
+) returns text language plpgsql security definer set search_path = '' as $$
 declare
   v public.caixa_intencoes;
   v_hash text := public.caixa_pedido_hash(p_data, p_contado, p_fundo, p_observacao);
@@ -161,7 +137,7 @@ begin
     raise exception 'INTENCAO_DIVERGENTE' using errcode = 'P0001';
   end if;
   return v.estado;
-end $;
+end $$;
 revoke all on function public.caixa_pedido_hash(date, int, int, text), public.caixa_fechamento_efetivar(),
   public.caixa_fechamento_cancelar(uuid, uuid, text, date, int, int, text) from public, anon, authenticated, service_role;
 grant execute on function public.caixa_fechamento_cancelar(uuid, uuid, text, date, int, int, text) to service_role;
@@ -175,6 +151,9 @@ set local lock_timeout = '5s';
 lock table public.caixa_fechamentos, public.caixa_intencoes in access exclusive mode;
 do $$
 begin
+  if pg_catalog.to_regclass('public.caixa_periodos') is not null then
+    raise exception 'DOWN_RECUSADO: reverta primeiro o caixa por periodo' using errcode = 'P0001';
+  end if;
   if exists (select 1 from public.caixa_intencoes where estado = 'CANCELADA') then
     raise exception 'DOWN_RECUSADO: há cancelamentos gravados; a guarda precisa continuar' using errcode = 'P0001';
   end if;
