@@ -13,6 +13,28 @@ export function centsToBRL(cents) {
   return 'R$ ' + ((Number(cents) || 0) / 100).toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 }
 
+// Resolução e origem são calculadas pelo backend canônico. Atualiza só os rótulos,
+// sem redesenhar o formulário nem preencher campos personalizados durante a leitura.
+export async function preencherComissoesServicos(profissionalId, container, continua) {
+  const labels = [...container.querySelectorAll('[data-comissao-servico]')];
+  if (!labels.length) return;
+  const origens = { cargo: 'Cargo', categoria: 'Categoria', servico: 'Serviço', override_profissional: 'Personalizada' };
+  let porServico = new Map();
+  try {
+    const rows = await api(`/profissionais/${encodeURIComponent(profissionalId)}/servicos?comissoes=1`);
+    if (Array.isArray(rows)) porServico = new Map(rows.map(r => [r.servico_id,r]));
+  } catch { /* leitura indisponível não se transforma em percentual de tabela */ }
+  if (!continua()) return;
+  for (const label of labels) {
+    if (!label.isConnected) continue;
+    const linha = porServico.get(label.dataset.comissaoServico);
+    const regra = label.dataset.comissaoTipo === 'padrao' ? linha?.comissao_padrao : linha?.comissao_efetiva;
+    const origem = origens[regra?.origem];
+    label.textContent = origem && typeof regra.pct === 'number' && Number.isFinite(regra.pct)
+      ? `${regra.pct}% · ${origem}` : 'Comissão indisponível';
+  }
+}
+
 export function brlToCents(v) { return Math.round((Number(v) || 0) * 100); }
 
 export function genIdempotencyKey() { return Date.now() + '-' + Math.random().toString(36).slice(2, 10); }

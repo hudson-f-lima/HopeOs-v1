@@ -13,7 +13,7 @@ const { setAuthProvider } = require('../src/auth/provider');
 const { installMemoryBackend } = require('../src/dev/memoryBackend');
 const { MemoryFlowStore } = require('../src/repositories/FlowStore');
 const { configurarFluxoFinanceiro } = require('../src/services/configurarFluxoFinanceiro');
-const { calculateNetCommissionCents } = require('../src/flow/ProfessionalAccountService');
+const { calculateNetCommissionCents, calculateAdvanceAllowanceCents } = require('../src/flow/ProfessionalAccountService');
 const clock = require('../src/config/clock');
 
 const NOW = Date.parse('2026-07-15T12:00:00Z');
@@ -173,6 +173,46 @@ test('gorjetas multi-profissional gravam order_tips tip_exempt e 0 na receita do
   assert.equal(eco.json.data.gorjetas.tax_classification, 'tip_exempt');
   assert.equal(flowStore.state.order_tips.length, 2);
   assert.equal(flowStore.state.comandos[0].tips_total_cents, '3500');
+});
+
+test('laboratório #314: teto de vale por comissão pura só em acordo explícito', () => {
+  const legacy = { available: 135000n, openVales: 0n, maxPct: 80n };
+  assert.deepEqual(calculateAdvanceAllowanceCents(legacy), {
+    producedBase: 135000n, maxAdditional: 108000n, remaining: 108000n
+  });
+  // Paridade da extração com a fórmula antiga em 216 combinações determinísticas.
+  for (const available of [-100n, 0n, 1n, 100n, 10000n, 135000n]) {
+    for (const openVales of [0n, 1n, 100n, 10000n, 135000n, 200000n]) {
+      for (const maxPct of [0n, 1n, 50n, 80n, 99n, 100n]) {
+        const producedBase = available + openVales;
+        const maxTotal = producedBase > 0n ? producedBase * maxPct / 100n : 0n;
+        const maxAdditional = maxTotal > openVales ? maxTotal - openVales : 0n;
+        const remaining = maxAdditional > 0n ? (maxAdditional < available ? maxAdditional : available) : 0n;
+        assert.deepEqual(calculateAdvanceAllowanceCents({ available, openVales, maxPct }),
+          { producedBase, maxAdditional, remaining });
+      }
+    }
+  }
+  const acordo = { ...legacy, agreement: { pureProduced: 100000n, pureAvailable: 100000n } };
+  assert.deepEqual(calculateAdvanceAllowanceCents(acordo), {
+    producedBase: 100000n, maxAdditional: 80000n, remaining: 80000n
+  });
+  // Vale aberto é abatido do teto; não volta a ser comissão produzida.
+  assert.equal(calculateAdvanceAllowanceCents({ ...acordo, openVales: 25000n,
+    agreement: { pureProduced: 100000n, pureAvailable: 75000n } }).remaining, 55000n);
+  // Repasse já efetuado, reserva ou estorno podem reduzir a disponibilidade comprovada.
+  assert.equal(calculateAdvanceAllowanceCents({ ...acordo,
+    agreement: { pureProduced: 100000n, pureAvailable: 15000n } }).remaining, 15000n);
+  assert.equal(calculateAdvanceAllowanceCents({ ...acordo, available: 12000n }).remaining, 12000n);
+  assert.equal(calculateAdvanceAllowanceCents({ ...acordo, available: -100n }).remaining, 0n);
+  assert.equal(calculateAdvanceAllowanceCents({ ...acordo, openVales: 90000n }).remaining, 0n);
+  assert.equal(calculateAdvanceAllowanceCents({ ...acordo,
+    agreement: { pureProduced: 0n, pureAvailable: 0n } }).remaining, 0n);
+  assert.throws(() => calculateAdvanceAllowanceCents({ ...acordo, agreement: {} }));
+  assert.throws(() => calculateAdvanceAllowanceCents({ ...acordo,
+    agreement: { pureProduced: 100000n, pureAvailable: 100001n } }));
+  assert.throws(() => calculateAdvanceAllowanceCents({ ...acordo,
+    agreement: { pureProduced: -10n, pureAvailable: 0n } }));
 });
 
 test('vales respeitam teto rígido de 80% e lote confronta garantia mínima exclusivamente contra comissão pura', async () => {

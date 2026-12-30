@@ -24,6 +24,7 @@ const E = env.DEFAULT_EMPRESA_ID;
 const EB = 'e0000000-0000-4000-8000-0000000000bb';
 const ADMIN = 'c0000000-0000-4000-8000-0000000000a1';
 const RECEP = 'c0000000-0000-4000-8000-0000000000a2';
+const STAFF = 'c0000000-0000-4000-8000-0000000000a3';
 const UNIT = 'f0000000-0000-4000-8000-0000000000a1';
 const PROF = 'a0000000-0000-4000-8000-0000000000a1';
 const SERV = 'b0000000-0000-4000-8000-0000000000a1';
@@ -32,15 +33,16 @@ const CARGO_B = '90000000-0000-4000-8000-0000000000bb';
 const dia = { ativo: true, inicio: '09:00', fim: '13:00' };
 
 setIdentityStore(createMemoryIdentityStore({
-  app_users: [ADMIN, RECEP].map(id => ({ id, email: `${id}@t`, nome: id, ativo: true })),
+  app_users: [ADMIN, RECEP, STAFF].map(id => ({ id, email: `${id}@t`, nome: id, ativo: true })),
   unidades: [{ id: UNIT, empresa_id: E, nome: 'U', ativo: true }],
   empresa_memberships: [
     { id: 'm1', empresa_id: E, user_id: ADMIN, role: 'admin', status: 'ativo' },
-    { id: 'm2', empresa_id: E, user_id: RECEP, role: 'recepcao', status: 'ativo' }
+    { id: 'm2', empresa_id: E, user_id: RECEP, role: 'recepcao', status: 'ativo' },
+    { id: 'm3', empresa_id: E, user_id: STAFF, role: 'profissional', status: 'ativo', profissional_id: PROF }
   ],
-  membership_units: [{ membership_id: 'm2', unit_id: UNIT }]
+  membership_units: [{ membership_id: 'm2', unit_id: UNIT }, { membership_id: 'm3', unit_id: UNIT }]
 }));
-const tokens = { 'h.admin.s': ADMIN, 'h.recep.s': RECEP };
+const tokens = { 'h.admin.s': ADMIN, 'h.recep.s': RECEP, 'h.staff.s': STAFF };
 setAuthProvider({ async getUser(t) { if (!tokens[t]) throw createAppError('UNAUTHENTICATED', 'x', 401); return { id: tokens[t] }; } });
 
 const db = installMemoryBackend({
@@ -112,12 +114,27 @@ test('B02 checkout: cargo muda a comissão do serviço BY_ROLE; override continu
   assert.strictEqual((await request('PATCH', `/api/profissionais/${PROF}`, { body: { cargoId: cargo.data.data.id } })).status, 200);
   let item = (await preview()).data.data.itens[0];
   assert.strictEqual(item.comissaoPct, 50); assert.strictEqual(item.comissaoOrigem, 'cargo');
+  async function valores(token = 'h.admin.s') {
+    const resposta = await request('GET', `/api/profissionais/${PROF}/servicos?comissoes=1`, { token });
+    assert.strictEqual(resposta.status, 200);
+    return resposta.data.data[0];
+  }
+  assert.deepStrictEqual((await valores()).comissao_efetiva, { pct: 50, origem: 'cargo' });
+  assert.deepStrictEqual((await valores()).comissao_padrao, { pct: 50, origem: 'cargo' });
+  assert.strictEqual((await valores('h.recep.s')).comissao_efetiva, undefined, 'recepção não recebe detalhe novo');
+  assert.deepStrictEqual((await valores('h.staff.s')).comissao_efetiva, { pct: 50, origem: 'cargo' }, 'titular vê sua regra');
+  const legado = await request('GET', `/api/profissionais/${PROF}/servicos`);
+  assert.strictEqual(legado.data.data[0].comissao_efetiva, undefined, 'leitura antiga permanece igual');
   assert.strictEqual(item.comissaoCentavos, 5000);
   await request('PATCH', `/api/cargos/${cargo.data.data.id}`, { body: { comissaoPct: 55 } });
   assert.strictEqual((await preview()).data.data.itens[0].comissaoPct, 55, 'mudança no cargo vale na próxima venda');
   await request('PATCH', `/api/profissionais/${PROF}/servicos/${SERV}/override`, { body: { comissaoPct: 60 } });
   item = (await preview()).data.data.itens[0];
   assert.strictEqual(item.comissaoPct, 60); assert.strictEqual(item.comissaoOrigem, 'override_profissional');
+  assert.deepStrictEqual((await valores()).comissao_efetiva, { pct: 60, origem: 'override_profissional' });
+  assert.deepStrictEqual((await valores()).comissao_padrao, { pct: 55, origem: 'cargo' });
+  await request('PATCH', `/api/profissionais/${PROF}/servicos/${SERV}/override`, { body: { comissaoPct: 0 } });
+  assert.deepStrictEqual((await valores()).comissao_efetiva, { pct: 0, origem: 'override_profissional' });
   await request('PATCH', `/api/profissionais/${PROF}/servicos/${SERV}/override`, { body: { remover: true } });
 });
 
@@ -127,6 +144,8 @@ test('B03 categoria com comissão para serviço BY_CATEGORY', async () => {
   await request('PATCH', `/api/servicos/${SERV}`, { body: { categoriaId: cat.data.data.id, modeloHeranca: 'BY_CATEGORY' } });
   const item = (await preview()).data.data.itens[0];
   assert.strictEqual(item.comissaoPct, 35); assert.strictEqual(item.comissaoOrigem, 'categoria');
+  const leitura = await request('GET', `/api/profissionais/${PROF}/servicos?comissoes=1`);
+  assert.deepStrictEqual(leitura.data.data[0].comissao_efetiva, { pct: 35, origem: 'categoria' });
   assert.strictEqual(code(await request('PATCH', `/api/servicos/${SERV}`, { body: { modeloHeranca: 'BY_MOOD' } })), 'INVALID_FIELD');
   await request('PATCH', `/api/servicos/${SERV}`, { body: { modeloHeranca: 'BY_ROLE' } });
 });

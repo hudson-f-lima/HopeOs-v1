@@ -92,7 +92,7 @@ from public.professional_settlement_batches a join public.professional_settlemen
 where a.status<>'reversed' and b.status<>'reversed';
 ```
 
-Os jobs `Gates offline`, `E2E da PWA` e `Migrations + gates SQL` estão em [`.github/workflows/ci.yml`](.github/workflows/ci.yml). Registre os resultados contra o SHA testado e use o [estado do projeto](docs/PROJECT_STATE.md) para provas externas e pendências.
+Os jobs `Gates offline`, `E2E da PWA` e `Migrations + gates SQL` estão em [`.github/workflows/ci.yml`](.github/workflows/ci.yml). Registre os resultados contra o SHA testado e use o [estado do projeto](docs/PROJECT_STATE.md) para provas externas e pendências. No PR, confira separadamente o workflow CodeQL e **GitHub Advanced Security / Code scanning results** (check-run no SHA final): workflow verde não comprova ausência de alertas. Registre o link do check nativo, o SHA e o estado real; indisponível ou falho bloqueia promoção. Para revisão cruzada e reuso, siga [AGENTS.md](AGENTS.md#evidência-e-colaboração); isso não configura um novo check obrigatório.
 
 ## Prontidão da saída App Barber (local, sem migration)
 

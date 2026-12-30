@@ -2754,8 +2754,9 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 - **Registro** — a comanda guarda o preço de tabela, o ajuste e o autor do fechamento no recibo imutável. Preço, cortesia e desconto exigem pessoa identificada; integração não muda preço. Ajuste igual à tabela não conta como mudança, e por isso o histórico sabe qual linha mudou. Corrigir depois é estornar e refazer (D-013).
 - **Estorno** — devolve o que entrou. Cortesia não devolve dinheiro.
 - **Não mistura** — o mesmo item não usa plano e ajuste; item ajustado igual a um uso do plano na mesma comanda é recusado; comanda com sinal pago não aceita ajuste.
-- **Risco aceito** — quem fecha a própria comanda pode receber em dinheiro e lançar cortesia. O recibo guarda quem deu cada cortesia (o nome no histórico entra com a tela), e o proprietário retira a permissão quando quiser.
-- **Fora** — produto (o custo mínimo continua valendo), a tela e motivo escrito.
+- **Risco aceito** — quem fecha a própria comanda pode receber em dinheiro e lançar cortesia. O recibo guarda quem deu cada cortesia, o detalhe da comanda mostra o nome, e o proprietário retira a permissão quando quiser.
+- **Tela** — tocar no serviço abre o campo do preço combinado; o botão diz "Usar R$ 45,00" ou "Dar cortesia", e a cortesia só sai pelo botão. Quem não foi liberado vê o preço e o motivo, sem campo. Trocar o serviço, ou o cliente por outro, volta à tabela.
+- **Fora** — produto (o custo mínimo continua valendo) e motivo escrito.
 
 ## D-151 — Limite de fiado definido na ficha do cliente
 
@@ -2774,7 +2775,7 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 - **Regra** — comanda ligada a um horário só é conferida ou fechada se o dia dele, no fuso da empresa, for hoje ou já passou. Hoje mais tarde fecha; amanhã não. Vale para todos os horários da comanda. Recusa: 409 `AGENDAMENTO_FUTURO`, sem gravar nada.
 - **Repetição** — reenviar uma comanda já gravada devolve o mesmo comprovante, mesmo que o horário dela seja futuro. A reconciliação da agenda de comanda já gravada também continua.
 - **Dia da venda** — não muda: comanda de dia passado entra no caixa de hoje (D-012).
-- **Tela** — horário futuro não oferece fechar e diz o motivo. Quem veio antes tem o horário mudado para hoje na agenda, com as regras e o registro de sempre.
+- **Tela** — horário futuro não oferece fechar e diz o motivo. Quem veio antes tem o horário mudado para hoje na agenda, com as regras e o registro de sempre; o botão "Trazer para hoje" faz isso num toque, com Desfazer, menos em atendimento com vários serviços e em horário com sinal.
 - **Fora** — comanda sem horário vinculado e a trava de caixa aberto.
 
 ## D-153 — Fiado só depois do crédito, e o que entrou em toda tela
