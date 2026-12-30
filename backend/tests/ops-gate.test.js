@@ -233,6 +233,15 @@ test('07 doctor online: tabelas da 009 ausentes, chave recusada e API fora do ar
   } finally { sem009.server.close(); outraChave.server.close(); }
 });
 
+test('07b doctor exige a guarda 048 antes do runtime dependente', async () => {
+  const sem048 = await fakeSupabase({ missing: ['caixa_intencoes'] });
+  try {
+    const r = await doctor.main(['--no-dotenv', '--supabase-endpoint', sem048.base], prodEnv());
+    assert.strictEqual(r.code, 1);
+    assert.match(r.stdout, /db\.schema\.048\s+tabelas ausentes: caixa_intencoes/);
+  } finally { sem048.server.close(); }
+});
+
 test('08 bootstrap: --dry-run é o padrão e não grava nada', async () => {
   const store = memoryStore({ users: [dono()] });
   const r = await bootstrap.main(['--no-dotenv', '--json', ...ARGS], prodEnv(), { store });

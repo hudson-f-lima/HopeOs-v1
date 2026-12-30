@@ -30,6 +30,7 @@ function mapCheckoutError(error) {
 // Tabelas sem coluna `id`: a chave primária que dá ordem estável à leitura paginada.
 // paginacao-estavel-gate confere este mapa contra as migrations.
 const CHAVES_SEM_ID = {
+  caixa_intencoes: ['empresa_id', 'operacao', 'chave'],
   assinatura_plano_profissionais: ['plano_id', 'profissional_id'],
   checkout_agendamentos_046: ['empresa_id', 'agendamento_id'],
   cliente_contas: ['user_id'],

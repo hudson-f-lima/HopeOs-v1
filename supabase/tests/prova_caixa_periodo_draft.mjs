@@ -8,6 +8,16 @@ import { readFileSync, existsSync } from 'node:fs';
 const doc = readFileSync(new URL('../../docs/planning/CAIXA_PERIODO_DRAFT.md', import.meta.url), 'utf8');
 const bloco = (nome, fonte = doc) => { const m = fonte.match(new RegExp(`<!-- ${nome} -->\\n\`\`\`sql\\n([\\s\\S]*?)\\n\`\`\``)); if (!m) throw new Error(`Bloco ${nome} ausente.`); return m[1]; };
 const UP = bloco('up'); const DOWN = bloco('down');
+function cloneSemGuarda(origem, banco) {
+  execFileSync('createdb', ['--template', origem, banco]);
+  const args = ['-XqAt', '-v', 'ON_ERROR_STOP=1', '-d', banco];
+  const presente = execFileSync('psql', [...args, '-c', "select to_regclass('public.caixa_intencoes') is not null"], { encoding: 'utf8' }).trim();
+  // 048 pode já estar aplicada na base de CI. Os cenários isolados e compostos partem do clone limpo.
+  if (presente === 't') {
+    const down = readFileSync(new URL('../rollback/048_down.sql', import.meta.url), 'utf8');
+    execFileSync('psql', args, { input: down, encoding: 'utf8' });
+  }
+}
 const trocar = (sql, de, para) => { if (sql.split(de).length !== 2) throw new Error('Alvo do controle mudou: ' + de.slice(0, 70)); return sql.replace(de, () => para); };
 process.env.PGCLIENTENCODING = 'UTF8';
 const L = v => (v === null || v === undefined ? 'null' : typeof v === 'number' ? String(v) : `'${String(v).replaceAll("'", "''")}'`);
@@ -36,7 +46,7 @@ const um = async (s, q) => { const r = await s.sql(q); if (r.estado !== '00000')
 
 async function provar(origem, nome, up) {
   const banco = `prova_caixa_periodo_${nome}_${process.pid}`;
-  execFileSync('createdb', ['--template', origem, banco]);
+  cloneSemGuarda(origem, banco);
   const falhas = []; const abertas = []; let total = 0;
   const T = (id, ok, extra = '') => { total++; if (!ok) falhas.push(id); if (nome === 'normal' && !ok) console.log(`FALHOU ${id} | ${JSON.stringify(extra)}`); };
   const S = papel => { const s = new Sessao(banco, papel); abertas.push(s); return s; };
@@ -239,7 +249,7 @@ const [normal, ...controles] = await Promise.all([
 
 // Ciclo aplica → desfaz → reaplica, comparando o esquema.
 const ciclo = `prova_caixa_periodo_ciclo_${process.pid}`;
-execFileSync('createdb', ['--template', origem, ciclo]);
+cloneSemGuarda(origem, ciclo);
 const roda = sql => execFileSync('psql', ['-Xq', '-v', 'ON_ERROR_STOP=1', '-d', ciclo], { input: sql, stdio: ['pipe', 'ignore', 'inherit'] });
 const esquema = () => execFileSync('pg_dump', ['--schema-only', '-d', ciclo], { encoding: 'utf8', maxBuffer: 1 << 28 }).replace(/^\\(un)?restrict .*$/gm, '');
 const antes = esquema(); roda(UP); const com = esquema(); roda(DOWN); const depois = esquema(); roda(UP);
@@ -254,7 +264,7 @@ async function provarComposicao() {
   const guarda = readFileSync(caminho, 'utf8');
   const gUP = bloco('up', guarda), gDOWN = bloco('down', guarda);
   const banco = `prova_caixa_composicao_${process.pid}`;
-  execFileSync('createdb', ['--template', origem, banco]);
+  cloneSemGuarda(origem, banco);
   const adm = new Sessao(banco, null);
   let total = 0;
   const T = (condicao, nome) => { if (!condicao) throw new Error(nome); total++; };
