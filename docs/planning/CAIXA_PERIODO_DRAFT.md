@@ -42,12 +42,14 @@ Depois da primeira abertura, o app antigo não fecha caixa: recebe `CAIXA_FECHAR
 ## 5. Contrato da API (proposta, ainda sem código)
 | Rota | Permissão | Observação |
 |---|---|---|
-| `GET /caixa/atual` | `caixa:conferir` | sem o esperado para quem não tem `painel:financeiro` |
+| `GET /caixa/atual` | `caixa:conferir` | retorna `periodoId` e `cicloId` vigentes; sem o esperado para quem não tem `painel:financeiro` |
 | `POST /caixa/periodos` | `caixa:fechar` | abre |
 | `POST /caixa/periodos/:id/contagens` | `caixa:fechar` | confere sem fechar |
-| `POST /caixa/periodos/:id/fechamento` | `caixa:fechar` | `nao_bateu` e `precisa_motivo` saem sem valor para a recepção |
-| `POST /caixa/periodos/:id/reabertura` | `caixa:fechar` | motivo obrigatório |
+| `POST /caixa/periodos/:id/fechamento` | `caixa:fechar` | exige `cicloId` capturado ao criar a intenção; `nao_bateu` e `precisa_motivo` saem sem valor para a recepção |
+| `POST /caixa/periodos/:id/reabertura` | `caixa:fechar` | motivo obrigatório; retorna `cicloId` |
 | `POST /caixa/ajustes/:id/desfazer` | `caixa:movimentar` | lançamento inverso, uma vez |
+
+O `cicloId` inicial é o ID do período; cada reabertura usa o ID de seu registro imutável, ordenado por sequência. O GET deriva o ciclo vigente da última reabertura ou do período inicial. A API/PWA preservam o identificador original no reenvio e nunca atribuem o ciclo atual a uma intenção antiga. Tentativa nova de ciclo anterior é recusada; replay registrado valida o pedido inteiro e devolve o desfecho existente. A API ainda não existe e não aceitará pedido sem ciclo.
 
 Nenhuma permissão nova: `caixa:fechar` já é de recepção e gestão.
 
@@ -115,6 +117,7 @@ create index ix_caixa_fechamentos_periodo on public.caixa_fechamentos (empresa_i
 
 create table public.caixa_reaberturas (
   id uuid primary key default gen_random_uuid(),
+  ordem bigint generated always as identity,
   empresa_id uuid not null,
   periodo_id uuid not null,
   fechamento_id uuid not null unique,
@@ -126,7 +129,7 @@ create table public.caixa_reaberturas (
   foreign key (empresa_id, periodo_id) references public.caixa_periodos (empresa_id, id),
   foreign key (empresa_id, fechamento_id) references public.caixa_fechamentos (empresa_id, id)
 );
-create index ix_caixa_reaberturas_periodo on public.caixa_reaberturas (empresa_id, periodo_id);
+create index ix_caixa_reaberturas_periodo on public.caixa_reaberturas (empresa_id, periodo_id, ordem desc);
 
 alter table public.comandos add column caixa_periodo_id uuid null,
   add constraint comandos_periodo_fk foreign key (empresa_id, caixa_periodo_id) references public.caixa_periodos (empresa_id, id);
@@ -243,7 +246,7 @@ begin
     if v.unidade_id <> p_unidade or v.fundo_centavos <> p_contado or v.aberto_por <> p_actor or v.motivo_abertura is distinct from v_motivo then
       raise exception 'IDEMPOTENCY_MISMATCH' using errcode = 'HS409';
     end if;
-    return jsonb_build_object('periodoId', v.id, 'idempotent', true);
+    return jsonb_build_object('periodoId', v.id, 'cicloId', v.id, 'idempotent', true);
   end if;
   select * into v from public.caixa_periodos where empresa_id = p_empresa and unidade_id = p_unidade and gaveta = 1 order by ordem desc limit 1;
   if found then
@@ -262,7 +265,7 @@ begin
   end if;
   insert into public.caixa_periodos (empresa_id, unidade_id, fundo_centavos, sugerido_centavos, motivo_abertura, chave, aberto_por)
     values (p_empresa, p_unidade, p_contado, v_sugerido, v_motivo, p_chave, p_actor) returning * into v;
-  return jsonb_build_object('periodoId', v.id, 'idempotent', false);
+  return jsonb_build_object('periodoId', v.id, 'cicloId', v.id, 'idempotent', false);
 end $$;
 
 create function public.caixa_conferir(p_empresa uuid, p_periodo uuid, p_contado integer, p_chave text, p_actor uuid) returns jsonb
@@ -290,13 +293,13 @@ begin
 end $$;
 
 -- Não bateu: grava a contagem e devolve o resultado sem fechar. O valor esperado sai para a API, que o esconde da recepção.
-create function public.caixa_fechar(p_empresa uuid, p_periodo uuid, p_contado integer, p_fica integer, p_destino text, p_motivo text, p_data date, p_chave text, p_actor uuid) returns jsonb
+create function public.caixa_fechar(p_empresa uuid, p_periodo uuid, p_contado integer, p_fica integer, p_destino text, p_motivo text, p_data date, p_chave text, p_actor uuid, p_ciclo uuid) returns jsonb
 language plpgsql security definer set search_path = pg_catalog, public as $$
 declare
   v public.caixa_periodos%rowtype; f public.caixa_fechamentos%rowtype; c public.caixa_contagens%rowtype;
-  v_motivo text := nullif(btrim(p_motivo), ''); v_esperado integer; v_antes integer; v_primeira integer; v_desde timestamptz; v_total bigint; v_pedido jsonb; v_resultado text;
+  v_motivo text := nullif(btrim(p_motivo), ''); v_esperado integer; v_antes integer; v_primeira integer; v_ciclo uuid; v_total bigint; v_pedido jsonb; v_resultado text;
 begin
-  if p_actor is null or p_contado is null or p_contado < 0 or p_fica is null or p_fica not between 0 and p_contado
+  if p_actor is null or p_contado is null or p_contado < 0 or p_fica is null or p_fica not between 0 and p_contado or p_ciclo is null
      or nullif(btrim(p_chave), '') is null or (p_destino is not null) <> (p_fica < p_contado)
      or p_destino not in ('cofre', 'banco', 'dono') or char_length(v_motivo) > 500 or p_data is null then
     raise exception 'CAIXA_PEDIDO_INVALIDO' using errcode = 'HS422';
@@ -305,11 +308,16 @@ begin
   select * into v from public.caixa_periodos where empresa_id = p_empresa and id = p_periodo for update;
   if not found then raise exception 'CAIXA_NAO_ENCONTRADO' using errcode = 'HS404'; end if;
 
-  v_pedido := jsonb_build_object('data', p_data, 'fica', p_fica, 'destino', p_destino, 'motivo', v_motivo);
+  v_pedido := jsonb_build_object('data', p_data, 'fica', p_fica, 'destino', p_destino, 'motivo', v_motivo, 'cicloId', p_ciclo);
   select * into f from public.caixa_fechamentos where empresa_id = p_empresa and idempotency_key = p_chave;
   if found then
     if f.caixa_periodo_id is distinct from p_periodo or f.contado_dinheiro_centavos <> p_contado or f.fica_centavos <> p_fica
        or f.destino is distinct from p_destino or f.observacao is distinct from v_motivo or f.actor_id <> p_actor or f.data <> p_data then
+      raise exception 'IDEMPOTENCY_MISMATCH' using errcode = 'HS409';
+    end if;
+    select * into c from public.caixa_contagens where empresa_id = p_empresa and chave = p_chave;
+    if not found or c.periodo_id <> p_periodo or c.contado_centavos <> p_contado or c.actor_id <> p_actor
+       or c.tipo <> 'fechamento' or c.resultado_fechamento <> 'fechado' or (c.pedido_fechamento is distinct from v_pedido) then
       raise exception 'IDEMPOTENCY_MISMATCH' using errcode = 'HS409';
     end if;
     return jsonb_build_object('resultado', 'fechado', 'fechamentoId', f.id, 'esperadoCentavos', f.esperado_dinheiro_centavos, 'diferencaCentavos', f.diferenca_centavos, 'idempotent', true);
@@ -326,10 +334,12 @@ begin
   -- A janela limita somente pedidos novos; replay conserva o desfecho gravado.
   if abs(p_data - current_date) > 1 then raise exception 'CAIXA_PEDIDO_INVALIDO' using errcode = 'HS422'; end if;
   if v.fechado_em is not null then raise exception 'CAIXA_JA_FECHADO' using errcode = 'HS409', detail = v.id::text; end if;
-  -- Contagens deste fechamento: as feitas depois da última reabertura.
-  select max(created_at) into v_desde from public.caixa_reaberturas where empresa_id = p_empresa and periodo_id = p_periodo;
+  -- Só pedidos novos do ciclo vigente; replay histórico já foi resolvido acima.
+  select id into v_ciclo from public.caixa_reaberturas where empresa_id = p_empresa and periodo_id = p_periodo order by ordem desc limit 1;
+  v_ciclo := coalesce(v_ciclo, v.id);
+  if p_ciclo is distinct from v_ciclo then raise exception 'CAIXA_CICLO_ALTERADO' using errcode = 'HS409'; end if;
   select count(*) into v_antes from public.caixa_contagens where empresa_id = p_empresa and periodo_id = p_periodo
-    and tipo = 'fechamento' and (v_desde is null or created_at > v_desde);
+    and tipo = 'fechamento' and pedido_fechamento->>'cicloId' = p_ciclo::text;
   v_esperado := public.caixa_periodo_esperado(p_empresa, p_periodo);
   v_resultado := case when p_contado <> v_esperado and (v_antes = 0 or coalesce(char_length(v_motivo), 0) < 3)
     then case when v_antes = 0 then 'nao_bateu' else 'precisa_motivo' end else 'fechado' end;
@@ -340,7 +350,7 @@ begin
   end if;
 
   select contado_centavos into strict v_primeira from public.caixa_contagens where empresa_id = p_empresa and periodo_id = p_periodo
-    and tipo = 'fechamento' and (v_desde is null or created_at > v_desde) order by ordem limit 1;
+    and tipo = 'fechamento' and pedido_fechamento->>'cicloId' = p_ciclo::text order by ordem limit 1;
   select coalesce(sum(valor_centavos), 0) into v_total from public.caixa_movimentos where empresa_id = p_empresa and caixa_periodo_id = p_periodo
     and tipo = 'entrada_pagamento' and forma_code not in ('carteira_credito', 'carteira_fiado');
   insert into public.caixa_fechamentos (empresa_id, data, fundo_troco_centavos, esperado_dinheiro_centavos, contado_dinheiro_centavos, diferenca_centavos,
@@ -368,7 +378,7 @@ begin
   select * into x from public.caixa_reaberturas where empresa_id = p_empresa and chave = p_chave;
   if found then
     if x.periodo_id <> p_periodo or x.motivo <> btrim(p_motivo) or x.actor_id <> p_actor then raise exception 'IDEMPOTENCY_MISMATCH' using errcode = 'HS409'; end if;
-    return jsonb_build_object('periodoId', v.id, 'idempotent', true);
+    return jsonb_build_object('periodoId', v.id, 'cicloId', x.id, 'idempotent', true);
   end if;
   if v.fechado_em is null then raise exception 'CAIXA_JA_ABERTO' using errcode = 'HS409', detail = v.id::text; end if;
   if exists (select 1 from public.caixa_periodos n where n.empresa_id = p_empresa and n.unidade_id = v.unidade_id and n.gaveta = v.gaveta and n.ordem > v.ordem) then
@@ -377,9 +387,9 @@ begin
   select f.id into strict v_fechamento from public.caixa_fechamentos f where f.empresa_id = p_empresa and f.caixa_periodo_id = p_periodo
     and not exists (select 1 from public.caixa_reaberturas r where r.empresa_id = f.empresa_id and r.fechamento_id = f.id);
   insert into public.caixa_reaberturas (empresa_id, periodo_id, fechamento_id, motivo, chave, actor_id)
-    values (p_empresa, p_periodo, v_fechamento, btrim(p_motivo), p_chave, p_actor);
+    values (p_empresa, p_periodo, v_fechamento, btrim(p_motivo), p_chave, p_actor) returning * into x;
   update public.caixa_periodos set fechado_em = null where id = p_periodo;
-  return jsonb_build_object('periodoId', v.id, 'idempotent', false);
+  return jsonb_build_object('periodoId', v.id, 'cicloId', x.id, 'idempotent', false);
 end $$;
 
 -- Só a situação do período muda; o resto é histórico (D-013).
@@ -409,7 +419,7 @@ begin
   end loop;
 end $$;
 grant execute on function public.caixa_periodo_esperado(uuid, uuid), public.caixa_abrir(uuid, uuid, integer, text, text, uuid),
-  public.caixa_conferir(uuid, uuid, integer, text, uuid), public.caixa_fechar(uuid, uuid, integer, integer, text, text, date, text, uuid),
+  public.caixa_conferir(uuid, uuid, integer, text, uuid), public.caixa_fechar(uuid, uuid, integer, integer, text, text, date, text, uuid, uuid),
   public.caixa_reabrir(uuid, uuid, text, text, uuid) to service_role;
 commit;
 ```
@@ -429,7 +439,7 @@ drop trigger trg_caixa_periodo on public.caixa_ajustes;
 drop trigger trg_caixa_periodo on public.caixa_recebimentos_carteira;
 drop trigger trg_caixa_fechar_por_periodo on public.caixa_fechamentos;
 drop function public.caixa_reabrir(uuid, uuid, text, text, uuid);
-drop function public.caixa_fechar(uuid, uuid, integer, integer, text, text, date, text, uuid);
+drop function public.caixa_fechar(uuid, uuid, integer, integer, text, text, date, text, uuid, uuid);
 drop function public.caixa_conferir(uuid, uuid, integer, text, uuid);
 drop function public.caixa_abrir(uuid, uuid, integer, text, text, uuid);
 drop function public.caixa_periodo_esperado(uuid, uuid);

@@ -54,7 +54,7 @@ async function provar(origem, nome, up) {
     const erro = r => (r.estado === '00000' ? 'OK' : r.erro.split(' ')[0]);
     const json = async (s, q) => { const r = await s.sql(q); return r.estado === '00000' ? JSON.parse(r.linhas[0]) : { erro: erro(r), estado: r.estado }; };
     const abrir = (s, v, { m = null, k = uuid(), a = B, u = U, e = E } = {}) => json(s, `select caixa_abrir('${e}', '${u}', ${v}, ${L(m)}, '${k}', '${a}')`);
-    const fechar = (s, p, v, { f = 0, d = v > f ? 'cofre' : null, m = null, k = uuid(), a = B, e = E, data = 'current_date' } = {}) => json(s, `select caixa_fechar('${e}', '${p}', ${v}, ${f}, ${L(d)}, ${L(m)}, ${data}, '${k}', '${a}')`);
+    const fechar = (s, p, v, { f = 0, d = v > f ? 'cofre' : null, m = null, k = uuid(), a = B, e = E, data = 'current_date', ciclo = p } = {}) => json(s, `select caixa_fechar('${e}', '${p}', ${v}, ${f}, ${L(d)}, ${L(m)}, ${data}, '${k}', '${a}', ${L(ciclo)})`);
     const conferir = (s, p, v, { k = uuid(), a = B } = {}) => json(s, `select caixa_conferir('${E}', '${p}', ${v}, '${k}', '${a}')`);
     const reabrir = (s, p, m = 'Contei errado', { k = uuid(), a = B } = {}) => json(s, `select caixa_reabrir('${E}', '${p}', ${L(m)}, '${k}', '${a}')`);
     // A mesma RPC que o backend chama hoje.
@@ -124,12 +124,12 @@ async function provar(origem, nome, up) {
 
     // 5. Reabrir.
     T('reabrir sem motivo recusa', (await reabrir(x, p1, '')).erro === 'CAIXA_PEDIDO_INVALIDO');
-    const kr = uuid(); T('reabre', (await reabrir(x, p1, 'Contei errado', { k: kr })).periodoId === p1);
-    T('reenvio da reabertura', (await reabrir(x, p1, 'Contei errado', { k: kr })).idempotent === true);
+    const kr = uuid(); const r1 = await reabrir(x, p1, 'Contei errado', { k: kr }); T('reabre', r1.periodoId === p1 && r1.cicloId && r1.cicloId !== p1);
+    const replayR1 = await reabrir(x, p1, 'Contei errado', { k: kr }); T('reenvio da reabertura', replayR1.idempotent === true && replayR1.cicloId === r1.cicloId);
     T('o que saiu continua fora', await esperado(p1) === 15500, await esperado(p1));
     T('fechamento anterior guardado', await um(x, `select count(*) from caixa_fechamentos where id='${f1.fechamentoId}'`) === '1');
-    T('depois de reabrir, recomeça a contagem', (await fechar(x, p1, 15000, { f: 15000, m: 'Troco errado' })).resultado === 'nao_bateu');
-    const f2 = await fechar(x, p1, 15500, { f: 15000 }); T('fecha certo', f2.resultado === 'fechado' && f2.diferencaCentavos === 0, f2);
+    T('depois de reabrir, recomeça a contagem', (await fechar(x, p1, 15000, { f: 15000, m: 'Troco errado', ciclo: r1.cicloId })).resultado === 'nao_bateu');
+    const f2 = await fechar(x, p1, 15500, { f: 15000, ciclo: r1.cicloId }); T('fecha certo', f2.resultado === 'fechado' && f2.diferencaCentavos === 0, f2);
 
     // 6. Turno seguinte no mesmo dia; estorno do caixa antigo sai do novo.
     T('diferença na abertura pede motivo', (await abrir(x, 14000)).erro === 'CAIXA_MOTIVO_OBRIGATORIO');
@@ -176,7 +176,7 @@ async function provar(origem, nome, up) {
     // Fixture de desfechos históricos: sem relógio real avançado, representa respostas perdidas há 3 dias.
     const ka = uuid(); const krAntiga = uuid();
     await um(adm, `insert into caixa_fechamentos (empresa_id, data, fundo_troco_centavos, esperado_dinheiro_centavos, contado_dinheiro_centavos, diferenca_centavos, idempotency_key, actor_id, caixa_periodo_id, primeira_contagem_centavos, fica_centavos, destino) values ('${E2}', current_date-3, 0, 0, 0, 0, '${ka}', '${A}', '${pe2}', 0, 0, null)`);
-    await um(adm, `insert into caixa_contagens (empresa_id, periodo_id, tipo, contado_centavos, esperado_centavos, chave, actor_id, pedido_fechamento, resultado_fechamento) values ('${E2}', '${pe2}', 'fechamento', 1, 0, '${krAntiga}', '${A}', jsonb_build_object('data', current_date-3, 'fica', 1, 'destino', null, 'motivo', null), 'nao_bateu')`);
+    await um(adm, `insert into caixa_contagens (empresa_id, periodo_id, tipo, contado_centavos, esperado_centavos, chave, actor_id, pedido_fechamento, resultado_fechamento) values ('${E2}', '${pe2}', 'fechamento', 1, 0, '${krAntiga}', '${A}', jsonb_build_object('data', current_date-3, 'fica', 1, 'destino', null, 'motivo', null, 'cicloId', '${pe2}'::uuid), 'nao_bateu'), ('${E2}', '${pe2}', 'fechamento', 0, 0, '${ka}', '${A}', jsonb_build_object('data', current_date-3, 'fica', 0, 'destino', null, 'motivo', null, 'cicloId', '${pe2}'::uuid), 'fechado')`);
     const atraso = await fechar(x, pe2, 0, { e: E2, a: A, k: ka, data: 'current_date-3' });
     T('replay efetivado há 3 dias', atraso.resultado === 'fechado' && atraso.idempotent === true);
     const atrasoRecusado = await fechar(x, pe2, 1, { e: E2, a: A, k: krAntiga, f: 1, data: 'current_date-3' });
@@ -185,7 +185,7 @@ async function provar(origem, nome, up) {
 
     // 9b. Uma intenção de fechamento pertence ao ciclo em que foi criada.
     // Prova RED de contrato em uma empresa sintética própria: não envia a primeira intenção
-    // até depois da reabertura. A assinatura atual ainda não identifica a geração do período.
+    // até depois da reabertura. No RED anterior, a assinatura não identificava a geração.
     const [E4, U4] = Array.from({ length: 2 }, uuid);
     await um(adm, `insert into empresas (id, nome) values ('${E4}', 'Fixture ciclo'); insert into unidades (id, empresa_id, nome) values ('${U4}', '${E4}', 'U4'); insert into empresa_memberships (empresa_id, user_id, role) values ('${E4}', '${A}', 'admin')`);
     const p4 = (await abrir(x, 0, { e: E4, u: U4, a: A })).periodoId;
@@ -194,11 +194,14 @@ async function provar(origem, nome, up) {
     const fechado4 = await fechar(x, p4, 0, { e: E4, a: A, k: concluidaChave });
     T('ciclo original fecha', fechado4.resultado === 'fechado');
     const abriu4 = await json(x, `select caixa_reabrir('${E4}', '${p4}', 'Revisar contagem', '${uuid()}', '${A}')`);
-    T('reabre o ciclo mantendo seu período', abriu4.periodoId === p4);
+    T('reabre o ciclo mantendo seu período', abriu4.periodoId === p4 && abriu4.cicloId && abriu4.cicloId !== p4);
     const rep4 = await fechar(y, p4, 0, { e: E4, a: A, k: concluidaChave });
     T('replay original conserva o desfecho após reabrir', rep4.fechamentoId === fechado4.fechamentoId && rep4.idempotent === true);
     const antiga4 = await fechar(y, p4, 0, { e: E4, a: A, k: antigaChave });
-    T('intenção de ciclo anterior não fecha período reaberto', antiga4.resultado !== 'fechado' && !(await um(x, `select fechado_em from caixa_periodos where id='${p4}'`)), antiga4);
+    T('intenção de ciclo anterior não fecha período reaberto', antiga4.erro === 'CAIXA_CICLO_ALTERADO' && !(await um(x, `select fechado_em from caixa_periodos where id='${p4}'`)), antiga4);
+    T('replay original com ciclo trocado recusa', (await fechar(y, p4, 0, { e: E4, a: A, k: concluidaChave, ciclo: abriu4.cicloId })).erro === 'IDEMPOTENCY_MISMATCH');
+    T('fechamento sem ciclo recusa', (await fechar(y, p4, 0, { e: E4, a: A, ciclo: null })).erro === 'CAIXA_PEDIDO_INVALIDO');
+    T('intenção nova do ciclo vigente fecha', (await fechar(y, p4, 0, { e: E4, a: A, ciclo: abriu4.cicloId })).resultado === 'fechado');
 
     // 10. Permissões e histórico.
     for (const papel of ['anon', 'authenticated']) { const s = S(papel); T(`${papel} sem acesso`, (await s.sql('select * from caixa_periodos')).estado === '42501' && (await abrir(s, 1)).estado === '42501'); }
@@ -220,6 +223,7 @@ const [normal, ...controles] = await Promise.all([
   provar(origem, 'normal', UP),
   // Cada controle tira uma proteção; a prova tem de falhar no ponto certo.
   ...[
+    ['sem_ciclo', "if p_ciclo is distinct from v_ciclo then raise exception 'CAIXA_CICLO_ALTERADO' using errcode = 'HS409'; end if;", 'null;', 'intenção de ciclo anterior não fecha período reaberto'],
     ['sem_legado_share', "perform pg_advisory_xact_lock_shared(hashtextextended('caixa-inicio:' || new.empresa_id, 0));", 'null;', 'primeira abertura espera fechamento legado em curso'],
     ['sem_replay_antigo', 'if p_actor is null or p_contado is null or p_contado < 0 or p_fica is null or p_fica not between 0 and p_contado', 'if abs(p_data - current_date) > 1 or p_actor is null or p_contado is null or p_contado < 0 or p_fica is null or p_fica not between 0 and p_contado', 'replay efetivado há 3 dias'],
     ['sem_payload_recusado', 'or c.pedido_fechamento is distinct from v_pedido then', 'then', 'contagem recusada: mesma chave, outro fica recusa'],
