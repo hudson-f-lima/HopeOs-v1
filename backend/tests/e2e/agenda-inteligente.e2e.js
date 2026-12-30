@@ -11,6 +11,7 @@
 //   8) Profissional com escopo próprio: só a própria coluna (a do colega pareceria livre).
 //   9) Desktop: sem rolagem lateral, grade visível.
 const { chromium } = require('playwright');
+const novo = require('./montar-agendamento');
 const { irParaConta } = require('./navegacao');
 const API = 'http://127.0.0.1:3399';
 const APP = `http://127.0.0.1:5599/index.html?apiBase=${API}/api`;
@@ -136,7 +137,7 @@ const pequenos = p => p.evaluate(() => [...document.querySelectorAll('#btnAgBusc
     if (await r.isVisible('#btnSlotAgendar')) await r.click('#btnSlotAgendar');
     await r.waitForSelector('#modalNovoAgendamento:not(.hidden)');
     confere('horário livre abre o agendar com a data e a hora tocadas', await r.inputValue('#agData') === amanha && await r.inputValue('#agHorario') === hora, hora);
-    await r.click('#btnCancelarNovoAgendamento');
+    await novo.sair(r);
   } else { console.log('HORÁRIO LIVRE: nenhum horário livre da Ana depois das 11:00'); falhas.push('sem horário livre para testar'); }
   console.log('RECEPÇÃO erros:', JSON.stringify(r.erros)); falhas.push(...r.erros);
 

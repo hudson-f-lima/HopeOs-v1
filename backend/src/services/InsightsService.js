@@ -12,6 +12,35 @@ const { executarDiagnosticoCapacidadeHistorica } = require('./CapacityHistoryEnd
 const { recebidos } = require('../engines/formasInternas');
 const { itensNegativos, gorjetasNegativas, pagamentosNegativos } = require('../engines/EstornoEngine');
 
+// M28.2: projeção de leitura do M13, sem cálculo, acesso a dados ou cache adicional.
+// O horário da consulta não comprova atualização nem cobertura histórica da origem.
+const FONTES_RAIO_X = {
+  faturamento_liquido_cents: ['cents', 'metricasPeriodo.financeiroDoIntervalo'],
+  ticket_medio_limpo_cents: ['cents', 'metricasPeriodo.ticketDoPeriodo'],
+  rendimento_hora_cents: ['cents', 'metricasPeriodo.baseRendimento'],
+  ocupacao_pct: ['percent', 'metricasPeriodo.ocupacaoDoPeriodo']
+};
+
+function projetarRaioX(metricas, observadoEm, hoje) {
+  const indicadores = Object.fromEntries(Object.entries(FONTES_RAIO_X).map(([campo, [unidade_medida, fonte]]) => {
+    const valor = metricas[campo];
+    const valido = unidade_medida === 'cents' ? Number.isSafeInteger(valor) : Number.isFinite(valor);
+    // Sem prova de cobertura, um zero pode ser ausência de carga. Preserve o campo
+    // legado e só exponha o número no contrato novo quando sua leitura for segura.
+    const motivo = !valido ? 'sem_base' : valor === 0 ? 'zero_sem_cobertura_comprovada' : 'cobertura_nao_comprovada';
+    return [campo, {
+      valor: valido && valor !== 0 ? valor : null, unidade_medida, fonte,
+      qualidade: { status: 'parcial', cobertura_dias: null, motivo }
+    }];
+  }));
+  return {
+    periodo: { ...metricas.periodo, parcial: metricas.periodo.fim >= hoje },
+    escopo: metricas.periodo.escopo,
+    observado_em: observadoEm.toISOString(), atualizado_em: null,
+    indicadores
+  };
+}
+
 class InsightsService {
   async loadMetricasPeriodo(inicio, fim) {
     const filtro = { empresa_id: this.repo.empresaId };
@@ -28,7 +57,9 @@ class InsightsService {
     const { env } = require('../config/env');
     const metricas = metricasDoPeriodo({ comandos, comandoItens, estornos, estornoItens, agendamentos, profissionais, empresa: empresa || {} }, inicio, fim, env.APP_TIMEZONE);
     const { decisionCardM24 } = require('../engines/insights/decisionCardM24');
-    return { ...metricas, decisao_rendimento: decisionCardM24(metricas) };
+    const observadoEm = require('../config/clock').agora();
+    const hoje = require('../engines/SlotEngine').agoraNoFuso(env.APP_TIMEZONE, observadoEm).data;
+    return { ...metricas, decisao_rendimento: decisionCardM24(metricas), raio_x: projetarRaioX(metricas, observadoEm, hoje) };
   }
 
   constructor(empresaId) {

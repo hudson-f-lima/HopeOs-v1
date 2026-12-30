@@ -202,3 +202,120 @@ test('mês descarta resposta de sucesso e erro após contexto A → B → A', as
     } finally { f.destroy(); }
   }
 });
+
+// Remarcação com quem começou (Kata, #326): trocar de pessoa durante a pergunta ou antes do Desfazer não envia nada.
+function remarcacao({ recusa } = {}) {
+  const agenda = source('ui/agenda.js');
+  const trecho = nome => { const i = agenda.indexOf('\nfunction ' + nome + '('); assert.ok(i > 0, nome); return agenda.slice(i, agenda.indexOf('\n}\n', i) + 3); };
+  const f = { pessoa: 'A', envios: [], toasts: [], avisos: [], focos: [], leituras: 0, state: { selectedDay: '2026-12-30', currentWeekStart: '2026-12-28' } };
+  class StaleContextError extends Error { constructor() { super('A sessão mudou.'); this.name = 'StaleContextError'; } }
+  const deps = {
+    api: async (url, { body }) => {
+      f.envios.push({ pessoa: f.pessoa, url, body });
+      if (recusa && f.envios.length === 1) throw Object.assign(new Error('fora'), { code: recusa });
+      return { novo: { id: 'novo-' + f.envios.length } };
+    },
+    StaleContextError, state: f.state, navigator: {}, startOfWeek: d => 'semana de ' + d,
+    guardarAcesso: () => { const quem = f.pessoa; return () => f.pessoa === quem; },
+    loadWeekAgenda: async () => { f.leituras++; await f.naLeitura?.(); },
+    focarCard: id => f.focos.push(id), showToast: t => f.toasts.push(t), showBanner: m => f.avisos.push(m),
+    findProfissionalNome: () => 'Ana', formatTime: (h, m) => String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0'),
+    agoraNoSalao: () => ({ dia: '2026-12-29', segundos: 14 * 3600 + 7 * 60 + 59 }),
+    confirmarForaDaDisponibilidade: async e => { if (e.code !== 'FORA_DA_DISPONIBILIDADE') return false; await f.naPergunta?.(); return true; },
+    confirmarRegras: async e => { if (e.code !== 'REGRAS_DA_AGENDA') return false; await f.naPergunta?.(); return true; },
+    confirmarEncaixe: async e => { if (e.code !== 'SCHEDULE_CONFLICT') return false; await f.naPergunta?.(); return true; }
+  };
+  f.trazer = () => new Function(...Object.keys(deps), trecho('executarReagendar') + trecho('trazerParaHoje') + 'return trazerParaHoje;')(...Object.values(deps))(
+    { id: 'ag', profissional_id: 'prof', data: '2026-12-30', horario: '09:00:00', duracao_min: 45 });
+  return f;
+}
+
+test('Trazer para hoje: grava a hora do salão, segue o dia e Desfazer devolve dia, hora e duração', async () => {
+  for (const recusa of [undefined, 'FORA_DA_DISPONIBILIDADE', 'REGRAS_DA_AGENDA', 'SCHEDULE_CONFLICT']) {
+    const f = remarcacao({ recusa });
+    await f.trazer();
+    const ida = f.envios.at(-1);
+    assert.equal(f.envios.length, recusa ? 2 : 1, String(recusa));
+    assert.deepEqual([ida.url, ida.body.novaData, ida.body.novoHorario, ida.body.novoProfissionalId], ['/agenda/ag/status', '2026-12-29', '14:07', 'prof']);
+    assert.deepEqual([f.state.selectedDay, f.toasts.length, f.focos.length], ['2026-12-29', 1, 1]);
+    await f.toasts[0].action.onClick();
+    const volta = f.envios.at(-1);
+    assert.deepEqual([volta.body.novaData, volta.body.novoHorario, volta.body.novaDuracaoMin], ['2026-12-30', '09:00', 45]);
+    assert.deepEqual([f.state.selectedDay, f.avisos.length], ['2026-12-30', 0]);
+  }
+});
+
+test('Trazer para hoje: outra pessoa entra durante a pergunta, na leitura ou antes do Desfazer e nada é enviado no nome dela', async () => {
+  for (const recusa of ['FORA_DA_DISPONIBILIDADE', 'REGRAS_DA_AGENDA', 'SCHEDULE_CONFLICT']) {
+    const f = remarcacao({ recusa });
+    f.naPergunta = () => { f.pessoa = 'B'; };
+    await f.trazer();
+    assert.deepEqual(f.envios.map(e => e.pessoa), ['A'], recusa);
+    assert.deepEqual([f.toasts.length, f.leituras, f.state.selectedDay], [0, 0, '2026-12-30'], recusa);
+  }
+  const lendo = remarcacao();
+  lendo.naLeitura = () => { lendo.pessoa = 'B'; };
+  await lendo.trazer();
+  assert.deepEqual([lendo.toasts.length, lendo.focos.length, lendo.avisos.length], [0, 0, 0], 'o aviso de A não aparece para B');
+
+  const f = remarcacao();
+  await f.trazer();
+  f.pessoa = 'B';
+  await f.toasts[0].action.onClick();
+  assert.deepEqual(f.envios.map(e => e.pessoa), ['A'], 'Desfazer');
+  assert.deepEqual([f.state.selectedDay, f.avisos.length], ['2026-12-29', 1], 'a tela diz por que não desfez');
+});
+
+test('estoque: duas consultas no mesmo contexto preservam apenas o catálogo mais recente', async () => {
+  const f = await fixture();
+  try {
+    const antigo = f.mod.loadCatalog();
+    const pedidoAntigo = f.request('/catalog');
+    const novo = f.mod.loadCatalog();
+    const pedidoNovo = f.request('/catalog');
+    pedidoNovo.resolve({ produtos: [{ id: 'pomada', estoque_atual: 4 }] });
+    await novo;
+    pedidoAntigo.resolve({ produtos: [{ id: 'pomada', estoque_atual: 5 }] });
+    assert.equal(await antigo, false);
+    assert.equal(f.mod.state.catalog.produtos[0].estoque_atual, 4);
+  } finally { f.destroy(); }
+});
+
+test('estoque acompanha resposta canônica concorrente sem nova consulta ou saldo antigo', async () => {
+  const f = await fixture();
+  try {
+    const opening = f.mod.loadCatalog({ seguirAtual: true });
+    const old = f.request('/catalog');
+    const latest = f.mod.loadCatalog();
+    const next = f.request('/catalog');
+    old.resolve({ produtos: [{ id: 'p', estoque_atual: 5 }] });
+    next.resolve({ produtos: [{ id: 'p', estoque_atual: 4 }] });
+    const confirmed = await latest;
+    assert.equal(await opening, confirmed, 'a abertura deve aguardar a consulta concorrente canônica');
+    assert.equal(f.mod.state.catalog.produtos[0].estoque_atual, 4);
+    assert.equal(f.calls.length, 2, 'não dispara terceira leitura');
+  } finally { f.destroy(); }
+});
+
+test('estoque não acompanha outra sessão nem transforma erro concorrente em confirmação', async () => {
+  const f = await fixture();
+  try {
+    const opening = f.mod.loadCatalog({ seguirAtual: true });
+    const old = f.request('/catalog');
+    f.change({ ...f.session, empresa_id: 'empresa-b' });
+    const other = f.mod.loadCatalog();
+    f.request('/catalog').resolve({ produtos: [{ id: 'other' }] });
+    old.resolve({ produtos: [{ id: 'old' }] });
+    assert.equal(await opening, false);
+    await other;
+    const p = f.mod.loadCatalog({ seguirAtual: true });
+    const req = f.request('/catalog');
+    const q = f.mod.loadCatalog();
+    const rejected = assert.rejects(q, /offline/);
+    const openingRejected = assert.rejects(p, /offline/);
+    req.resolve({ produtos: [{ id: 'stale' }] });
+    f.request('/catalog').reject(new Error('offline'));
+    await rejected;
+    await openingRejected;
+  } finally { f.destroy(); }
+});

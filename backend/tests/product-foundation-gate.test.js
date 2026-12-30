@@ -137,6 +137,44 @@ test('12.8 produto sem vendedor tem comissão zero', () => {
   assert.strictEqual(out.totals.totalComissaoCentavos, 0);
 });
 
+// Mesmo SKU pode ocupar linhas distintas (inclusive vendedores distintos).
+const segundaPessoa = 'profissional-gate-2';
+const linhasMesmoProduto = [
+  { tipo: 'produto', produtoId, quantidade: 1, profissionalId },
+  { tipo: 'produto', produtoId, quantidade: 1, profissionalId: segundaPessoa }
+];
+const contextoEstoque = (saldo, controlaEstoque = true) => ({
+  produtos: [{ ...produtos[0], estoque_atual: saldo, controla_estoque: controlaEstoque }],
+  profissionais: [...profissionais, { ...profissionais[0], id: segundaPessoa }]
+});
+const pedidoDuasLinhas = { itens: linhasMesmoProduto, payments: [{ formaCode: 'dinheiro', valorCentavos: 9000 }] };
+
+test('12.9 bloqueia estoque agregado insuficiente entre vendedores distintos', () => {
+  assert.throws(() => runPreview(pedidoDuasLinhas, contextoEstoque(1)), err =>
+    err.code === 'PRODUCT_OUT_OF_STOCK' && err.details.produtoId === produtoId &&
+    err.details.estoqueAtual === 1 && err.details.quantidade === 2);
+});
+
+test('12.10 estoque agregado exato preserva linhas, preços, custos e comissões', () => {
+  const out = runPreview(pedidoDuasLinhas, contextoEstoque(2));
+  assert.deepStrictEqual(out.itens.map(i => i.profissionalId), [profissionalId, segundaPessoa]);
+  assert.deepStrictEqual(out.itens.map(i => [i.precoUnitarioCentavos, i.custoUnitarioCentavos, i.comissaoCentavos]), [[4500,1800,450],[4500,1800,450]]);
+  assert.strictEqual(out.totals.totalCustoProdutosCentavos, 3600);
+  assert.strictEqual(out.totals.totalComissaoCentavos, 900);
+});
+
+test('12.11 sem controle de estoque mantém venda mesmo com saldo zero', () => {
+  assert.strictEqual(runPreview(pedidoDuasLinhas, contextoEstoque(0, false)).itens.length, 2);
+});
+
+test('12.12 estoque de produtos distintos não se soma', () => {
+  const segundoId = 'produto-gate-2';
+  const ctx = contextoEstoque(1);
+  ctx.produtos.push({ ...ctx.produtos[0], id: segundoId });
+  const pedido = { ...pedidoDuasLinhas, itens: [linhasMesmoProduto[0], { ...linhasMesmoProduto[1], produtoId: segundoId }] };
+  assert.strictEqual(runPreview(pedido, ctx).itens.length, 2);
+});
+
 let passed = 0;
 for (const t of tests) {
   try {

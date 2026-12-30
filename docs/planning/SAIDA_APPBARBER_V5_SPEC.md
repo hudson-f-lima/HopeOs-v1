@@ -121,6 +121,15 @@ Na venda com sinal, a parcela recebida movimenta caixa e a diferença vira dívi
 
 Preço acima da soma avulsa vigente exige motivo confirmado, sem “corrigir” preço silenciosamente. O checkout reconhece o valor da sessão e a comissão oficial, aplica forma `pacote`, e apresenta R$ 0,00 recebido quando não há outro pagamento. Não representar consumo por Dinheiro ou somar novamente a venda à receita. Última sessão disputada em dois checkouts deve produzir exatamente um consumo confirmado; cancelamento/estorno libera a sessão por compensação, respeitando a política do pacote.
 
+**Trava de paridade (aceite antes de promover 048):** agenda, comanda, saldo/extrato de sessões e histórico devem refletir os mesmos vínculos e estados confirmados pela fonte canônica do pacote, no escopo autorizado. Rascunho/sugestão não equivale a consumo; enquanto não houver confirmação, mostrar estado pendente ou indisponível, sem apresentar saldo ou cobertura como efetivados. Depois de confirmar, trocar ou remover cobertura conforme as regras autorizadas, ou estornar, invalidar projeções defasadas e reler os vínculos e o saldo da fonte, sem reescrever o histórico original. Não somar a venda ao faturamento do consumo nem representar sessão coberta em Dinheiro.
+
+Provas obrigatórias em ambiente isolado, com registros sintéticos:
+
+- **Paridade em dois aparelhos:** revisar e confirmar a cobertura em A, reler agenda/comanda/extrato em B e após recarregar A; comparar IDs de venda, sessão e atendimento/item, saldo e estado. Trocar/remover cobertura antes do fechamento não consome sessão; depois da confirmação não permitir que projeção antiga seja exibida como atual.
+- **Resposta perdida e disputa:** simular perda de resposta após confirmação, recuperar a tentativa pela mesma chave e recarregar ambas as sessões; comprovar um único consumo, uma única comissão e reconhecimento por sessão, com o mesmo resultado persistido. Disputar a última sessão em dois aparelhos: exatamente um consumo confirmado, outro sem efeito; conferir registros persistidos, saldo e projeções, não somente HTTP.
+- **Cancelamento/estorno:** repetir a compensação autorizada com a mesma chave; conferir saldo, histórico, agenda, comanda e financeiro em A/B. Preservar evento original e referência da compensação, sem dupla restituição de sessão ou dupla reversão financeira.
+- **Fonte ausente/defasada:** antes de 048, ou sem leitura canônica disponível no escopo e período, manter `null` com motivo, sem inventar zero, cobertura, saldo ou receita. Com dado válido, reler e comparar com a fonte; zero confirmado é distinto de indisponível. Injetar resposta antiga/retorno tardio como controle negativo para que o teste detecte divergência de projeções.
+
 Pendentes do Owner antes do PR 11: destino das sessões vencidas e equivalência de serviços. Não assumir expiração como receita nem carteira automaticamente. Antes da carga inicial, reconciliar inventário App Barber 1:1 e fixar o instante de abertura para impedir consumo duplicado entre sistemas.
 
 ## 7. DRE Competência × Caixa (PR 13, sem nova DDL)
@@ -138,7 +147,7 @@ Excluir do resultado vales A2, recebimento de carteira e venda de pacote ainda n
 | Concorrência M16 | duas sessões independentes para mesmo lote; períodos cruzados; individual × equipe; replay após commit; falha entre payout/caixa; duas reversões | mais de um efeito lógico ou saldo indevidamente negativo |
 | Paridade D-137 | quatro leitores, assinatura, gorjeta/estorno, saldo de abertura, múltiplas unidades e inativo com saldo | qualquer diferença em centavos, inclusive quando CI diagnóstico passa |
 | 049 | 12 meses do último dia útil, feriado e mudança de ano; 7 recorrentes; Geral pago por origem autorizada; desconto/juros/estorno; duplicidade de fornecedor e baixa | caixa sem vínculo 1:1, A2 como despesa ou `a_confirmar` incluído em fechado |
-| 048 | inventário 1:1, sinal/dívida, última sessão concorrente, consumo/estorno, trava de preço e nenhuma sessão em Dinheiro | receita antecipada, dupla comissão ou saldo de sessões negativo |
+| 048 | inventário 1:1, sinal/dívida, última sessão concorrente, consumo/estorno, trava de preço, nenhuma sessão em Dinheiro e paridade multiaparelho/retry/fonte indisponível (§6) | receita antecipada, dupla comissão, saldo de sessões negativo ou divergência entre fonte e projeções |
 | DRE | mês completo, origem por célula, ponte competência/caixa, exportação idêntica e Geral sem duplicação | diferença da conferência manual |
 | E4 | restore-check do backup real, eliminação do aberto, hash da cópia SP, Red Team IAM/rota/CORS, doctor e smoke --pwa, uma rodada sem lembrete duplo | Scheduler e Render ativos simultaneamente sem prova de unicidade |
 | Cutover | 30 dias contínuos, quatro sábados com R$ 0,00 de diferença e nenhuma cobrança dupla de assinatura | CI/merge isolados usados como substituto de prova operacional |

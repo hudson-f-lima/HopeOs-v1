@@ -6,7 +6,8 @@
 // Uso: NODE_PATH=$(npm root -g) node backend/tests/e2e/estorno.e2e.js  (portas: E2E_WEB / E2E_API)
 const { autorizacaoAdmin } = require('./sessao-fixture');
 const { chromium } = require('playwright');
-const { abrirFolha } = require('./navegacao');
+const { abrirFolha, fecharFolhas, irParaGestao } = require('./navegacao');
+const { adicionarItem, escolherForma, fecharComanda } = require('./montar-comanda');
 const WEB = process.env.E2E_WEB || 'http://127.0.0.1:5599';
 const API = process.env.E2E_API || 'http://127.0.0.1:3399';
 const BASE = `${WEB}/index.html?apiBase=${API}/api`;
@@ -35,6 +36,7 @@ async function entrar(b, email, errs) {
   const id1 = c1.data.saved.comandoId; const id2 = c2.data.saved.comandoId;
   const itemBarba = (await db('comando_itens')).find(i => i.comando_id === id2 && i.servico_id === barba.id);
 
+  const produto = await preparar('/produtos', { nome: 'Pomada Estoque E2E', custoCentavos: 1000, precoVendaCentavos: 3000, estoqueInicial: 5 });
   const b = await chromium.launch();
   const p = await entrar(b, 'admin@dev.local', errs);
   await p.click('#navDashboard'); await abrirFolha(p, 'comandas');
@@ -80,6 +82,43 @@ async function entrar(b, email, errs) {
   if (!(await p.isDisabled('#btnConfirmarEstorno'))) falha('confirmação não é obrigatória');
   await p.click('#btnCancelarEstorno');
   await p.locator('#cardComandasEstorno').screenshot({ path: require('path').join(require('os').tmpdir(), 'hopeos-estorno.png') });
+
+  // Sem reload: catálogo canônico acompanha baixa e devolução (5 → 4 → 5).
+  await fecharFolhas(p);
+  const verificarEstoque = async saldo => {
+    await irParaGestao(p);
+    await p.click('[data-subtab="produtos"]');
+    await p.locator(`#listProdutos [data-id="${produto.data.id}"]`).getByText(new RegExp('Estoque: ' + saldo + ' ·')).waitFor({ timeout: 5000 });
+    const produtoBanco = (await db('produtos')).find(r => r.id === produto.data.id);
+    if (produtoBanco.estoque_atual !== saldo) falha('saldo do catálogo diverge do banco: ' + saldo);
+    await p.keyboard.press('Escape');
+  };
+  await verificarEstoque(5);
+  await p.click('#navCheckout'); await p.click('#btnNovaComanda');
+  await adicionarItem(p, 'Pomada Estoque E2E');
+  await escolherForma(p, 'pix'); await fecharComanda(p);
+  const vendaProduto = (await db('comando_itens')).find(i => i.produto_id === produto.data.id);
+  await verificarEstoque(4);
+  await p.click('#navDashboard'); await abrirFolha(p, 'comandas');
+  await p.click(`[data-estornar="${vendaProduto.comando_id}"]`);
+  await p.waitForSelector('#modalEstorno:not(.hidden)');
+  await p.selectOption('#estMotivoCodigo', 'desistencia_cliente');
+  await p.fill('#estMotivo', 'Devolução da pomada íntegra');
+  await p.check('#estConfirmo');
+  await p.click('#btnConfirmarEstorno');
+  await p.waitForSelector('#modalEstorno', { state: 'hidden' });
+  await fecharFolhas(p);
+  await verificarEstoque(5);
+  // Uma falha na leitura não deve devolver a listagem do estoque antigo.
+  await p.route('**/api/catalog', r => r.fulfill({ status: 503, json: { ok: false, error: { message: 'offline' } } }));
+  await p.click('[data-subtab="produtos"]');
+  await p.locator('#listProdutos').getByText('Não foi possível confirmar o estoque.', { exact: false }).waitFor();
+  if (!(await p.isDisabled('#chkProdutosInativos')) || await p.locator('#listProdutos [data-id]').count()) falha('a falha exibiu saldo não confirmado');
+  await p.keyboard.press('Escape');
+  await p.unroute('**/api/catalog');
+  await verificarEstoque(5);
+  if (!(await p.isEnabled('#chkProdutosInativos'))) falha('filtro não voltou após nova leitura');
+  console.log('OK catálogo atual após baixa e estorno: 5 → 4 → 5, sem reload; falha sem saldo antigo e retry');
 
   // Quem não é gestão não vê.
   for (const email of ['recepcao@dev.local', 'profissional@dev.local']) {

@@ -781,6 +781,42 @@ test('A7: fechar o app e reabrir devolve a comanda, e ela fecha uma vez só', as
   assert.deepEqual(resumoDaTela(await abrirApp(storage)), VAZIA, 'comanda fechada não volta');
 });
 
+test('preço combinado volta com o cliente dele; se o cliente saiu do cadastro, volta à tabela e a tela diz', async () => {
+  const ajustes = f => f.state.comandaItens.map(i => i.ajustePreco);
+  for (const [centavos, ajuste] of [[0, { tipo: 'cortesia' }], [700, { tipo: 'combinado', valorCentavos: 700 }]]) {
+    const storage = armazenamentoEmMemoria();
+    const antes = await abrirApp(storage);
+    await montarComanda(antes);
+    antes.mod.mudarPreco(0, centavos);
+    await assentar();
+    assert.deepEqual(ajustes(await abrirApp(storage)), [ajuste], 'mesmo cliente: nada se perde');
+
+    // O campo de verdade só aceita quem está no cadastro.
+    const depois = await montarCheckout(sessao, storage.transacao, () => assert.fail('nenhum fechamento esperado'), { vazia: true, rascunhos: storage.transacao });
+    const campo = depois.state.fuzzyCliente;
+    const gravar = campo.setValue;
+    campo.setValue = id => gravar(id === 'cliente-1' ? null : id);
+    depois.stateBus.dispatchEvent(new Event('catalog:updated'));
+    await assentar();
+    assert.equal(depois.state.comandaItens.length, 1);
+    const aviso = texto(depois, 'coRascunhoAviso');
+    campo.setValue('cliente-2');
+    depois.mod.onCheckoutFieldChanged('cliente');
+    assert.deepEqual(ajustes(depois), [undefined], 'não passa para outra pessoa');
+    assert.match(aviso, /o cliente não está mais disponível; o preço combinado ou a cortesia desse cliente voltou à tabela; o total mudou de/);
+  }
+
+  // Comanda que nunca teve cliente mantém o que foi combinado.
+  const storage = armazenamentoEmMemoria();
+  const semCliente = await abrirApp(storage);
+  await montarComanda(semCliente);
+  semCliente.state.fuzzyCliente.setValue(null);
+  semCliente.mod.onCheckoutFieldChanged('cliente');
+  semCliente.mod.mudarPreco(0, 0);
+  await assentar();
+  assert.deepEqual(ajustes(await abrirApp(storage)), [{ tipo: 'cortesia' }]);
+});
+
 test('rascunho não aparece para outra pessoa nem outra empresa, e sobrevive ao logout de quem criou', async () => {
   const storage = armazenamentoEmMemoria();
   const antes = await abrirApp(storage);
@@ -1532,6 +1568,72 @@ test('fechar esconde o formulário e avisa o retorno; sair e qualquer edição d
   assert.equal(avisos.at(-1), null);
 });
 
+test('preço combinado e cortesia: a escolha chega à conferência, ao fechamento e à recuperação; trocar o serviço volta à tabela', async () => {
+  // O servidor de teste recalcula como o de verdade: a tela manda a escolha, nunca o preço solto.
+  const preco = i => (i.ajustePreco ? i.ajustePreco.valorCentavos ?? 0 : 1000);
+  const preview = p => ({ revisaoFinanceira: 'r', totals: { totalRecebidoCentavos: p.itens.reduce((t, i) => t + preco(i), 0) } });
+  const rascunhos = armazenamentoEmMemoria();
+  const f = await montarCheckout(sessao, armazenamentoEmMemoria().transacao, () => ({}), { preview, rascunhos: rascunhos.transacao,
+    catalogo: c => c.servicos.push({ id: 'serv-2', nome: 'Barba', valor_centavos: 700 }) });
+  const conferir = async () => { await f.mod.simular(); return f.chamadas.filter(c => c.rota === '/checkout/preview').at(-1).opcoes.body; };
+  assert.ok(!('ajustePreco' in (await conferir()).itens[0]), 'sem ajuste, o pedido é o de antes');
+
+  f.mod.mudarPreco(0, 1500);
+  assert.equal(visivel(f, 'cardPreview'), false, 'mudar o preço derruba a conferência anterior');
+  let pedido = await conferir();
+  assert.deepEqual([pedido.itens[0].ajustePreco, pedido.payments[0].valorCentavos], [{ tipo: 'combinado', valorCentavos: 1500 }, 1500]);
+
+  f.mod.mudarPreco(0, 0);
+  pedido = await conferir();
+  assert.deepEqual([pedido.itens[0].ajustePreco, pedido.payments], [{ tipo: 'cortesia' }, []], 'zero vira cortesia, sem pagamento');
+  assert.deepEqual([f.mod.situacaoDaComanda().semCobranca, f.mod.situacaoDaComanda().cortesia], [true, true]);
+  await f.mod.fechar();
+  assert.deepEqual(f.chamadas.find(c => c.rota === '/checkout/close').opcoes.body.itens[0].ajustePreco, { tipo: 'cortesia' });
+
+  const g = await montarCheckout(sessao, armazenamentoEmMemoria().transacao, () => ({}), { preview, catalogo: c => c.servicos.push({ id: 'serv-2', nome: 'Barba', valor_centavos: 700 }) });
+  const item = () => g.state.comandaItens[0];
+  g.mod.mudarPreco(0, 1500);
+  g.mod.mudarPreco(0, 1000);
+  assert.equal(item().ajustePreco, undefined, 'o preço de tabela não é ajuste');
+  for (const invalido of [-1, 10.5, '900', undefined]) g.mod.mudarPreco(0, invalido);
+  assert.equal(item().ajustePreco, undefined);
+  g.mod.mudarPreco(0, 0);
+  g.mod.mudarPreco(0, null);
+  assert.equal(item().ajustePreco, undefined, 'dá para voltar à tabela');
+  g.mod.mudarPreco(0, 1500);
+  g.mod.trocarServico(0, 'serv-2');
+  assert.equal(item().ajustePreco, undefined, 'o preço era do serviço que saiu');
+  const voltou = () => g.avisos.filter(([texto]) => /voltou à tabela/.test(texto)).length;
+  assert.equal(voltou(), 1, 'a tela avisa que o preço combinado saiu com o serviço');
+  g.mod.trocarServico(0, 'serv-1');
+  assert.equal(voltou(), 1, 'sem preço combinado, não há o que avisar');
+  g.mod.mudarPreco(0, 0);
+  g.state.fuzzyCliente.setValue('cliente-1');
+  g.mod.onCheckoutFieldChanged('cliente');
+  assert.deepEqual(item().ajustePreco, { tipo: 'cortesia' }, 'escolher o cliente depois não desfaz a cortesia');
+  g.state.fuzzyCliente.setValue('cliente-2');
+  g.mod.onCheckoutFieldChanged('cliente');
+  assert.equal(item().ajustePreco, undefined, 'a cortesia de uma pessoa não passa para outra');
+  assert.equal(voltou(), 2, 'a tela avisa que a cortesia saiu com o cliente');
+});
+
+test('item com preço combinado não consulta nem usa o plano; voltar à tabela consulta de novo', async () => {
+  const consultas = [];
+  const cobertura = rota => { consultas.push(rota); return { melhor: { assinaturaId: 'ass-1', planoNome: 'Clube', situacaoUso: 'coberto', coberto: true, cobrarCentavos: 0, precoTabelaCentavos: 1000, consomeUso: true, usoDoCiclo: { usados: 0, limite: 4 } } }; };
+  const f = await montarCheckout(sessao, armazenamentoEmMemoria().transacao, () => ({}), { cobertura });
+  f.mod.mudarPreco(0, 800);
+  f.state.fuzzyCliente.setValue('cliente-1'); // o preço já combinado fica quando o cliente é identificado
+  f.mod.renderComandaItens();
+  await new Promise(setImmediate);
+  assert.equal(consultas.length, 0);
+  assert.equal(f.state.comandaItens[0].assinaturaId, undefined);
+  f.mod.mudarPreco(0, null);
+  await new Promise(setImmediate);
+  assert.equal(f.state.comandaItens[0].assinaturaId, 'ass-1');
+  f.mod.mudarPreco(0, 800);
+  assert.equal(f.state.comandaItens[0].ajustePreco, undefined, 'com o plano no item, primeiro se dispensa o plano');
+});
+
 test('sem internet, o botão fica parado e diz por quê; volta com a conexão', async () => {
   let offline = true;
   const f = await montarCheckout(sessao, armazenamentoEmMemoria().transacao, () => ({}), { extras: { _isOfflineCheckoutBlocked: () => offline } });
@@ -1557,4 +1659,168 @@ test('retorno: dias abertos mais perto da data, hora mais perto da de costume, e
   const aberta = Object.fromEntries(diasEmVolta('2027-01-01').map(d => [d, { opcoes: [vaga('14:00')] }]));
   assert.deepEqual((await achar(aberta)).certos.map(o => o.data), ['2026-12-31', '2027-01-01', '2027-01-02']);
   assert.equal(consultas.length, 3, 'agenda aberta: uma rodada de consultas basta');
+});
+
+test('P0 #324: identificar cliente de horário anônimo conserva o vínculo no fechamento', async () => {
+  const fixture = await montarCheckout(sessao, armazenamentoEmMemoria().transacao,
+    () => ({ saved: { comandoId: 'venda-324' }, vinculoAgenda: { aplicado: true } }), { vazia: true });
+  await fixture.mod.prefillCheckoutFromAgendamento({ ...agendaA, cliente_id: null });
+  fixture.state.fuzzyCliente.setValue('cliente-1');
+  fixture.mod.onCheckoutFieldChanged('cliente');
+  assert.equal(fixture.state.agendamentoIdParaCheckout, agendaA.id);
+  fixture.state.fuzzyForma.setValue('pix');
+  await fixture.mod.simular();
+  await fixture.mod.fechar();
+  const close = fixture.chamadas.find(c => c.rota === '/checkout/close');
+  assert.equal(close.opcoes.body.agendamentoId, agendaA.id);
+  assert.equal(close.opcoes.body.clienteId, 'cliente-1');
+});
+
+test('P0 #324: horário com titular mantém a regra de troca explícita', async () => {
+  const fixture = await montarCheckout(sessao, armazenamentoEmMemoria().transacao,
+    () => assert.fail('não deve gravar'), { vazia: true, confirmar: () => false });
+  await fixture.mod.prefillCheckoutFromAgendamento(agendaA);
+  fixture.state.fuzzyCliente.setValue('cliente-2');
+  fixture.mod.onCheckoutFieldChanged('cliente');
+  assert.equal(fixture.state.fuzzyCliente.getValue(), agendaA.cliente_id);
+  assert.equal(fixture.state.agendamentoIdParaCheckout, agendaA.id);
+});
+
+test('identificar o cliente de horário anônimo mantém a cortesia e o vínculo; trocar esse cliente desfaz e avisa', async () => {
+  const f = await montarCheckout(sessao, armazenamentoEmMemoria().transacao, () => ({}), { vazia: true,
+    preview: () => ({ revisaoFinanceira: 'r', totals: { totalRecebidoCentavos: 0 } }) });
+  await f.mod.prefillCheckoutFromAgendamento({ ...agendaA, cliente_id: null });
+  f.mod.mudarPreco(0, 0);
+  f.state.fuzzyCliente.setValue('cliente-1');
+  f.mod.onCheckoutFieldChanged('cliente');
+  const voltou = () => f.avisos.filter(([texto]) => /voltou à tabela/.test(texto)).length;
+  assert.equal(voltou(), 0);
+  await f.mod.simular();
+  const pedido = f.chamadas.filter(c => c.rota === '/checkout/preview').at(-1).opcoes.body;
+  assert.deepEqual([pedido.agendamentoId, pedido.clienteId, pedido.itens[0].ajustePreco], [agendaA.id, 'cliente-1', { tipo: 'cortesia' }]);
+  f.state.fuzzyCliente.setValue('cliente-2');
+  f.mod.onCheckoutFieldChanged('cliente');
+  assert.equal(f.state.comandaItens[0].ajustePreco, undefined);
+  assert.equal(voltou(), 1);
+});
+
+test('preço combinado espera a resposta do plano; sem resposta, só depois de dispensar o plano', async () => {
+  const cobre = { melhor: { assinaturaId: 'ass-1', planoNome: 'Clube', situacaoUso: 'coberto', coberto: true, cobrarCentavos: 0, precoTabelaCentavos: 1000, consomeUso: true, usoDoCiclo: { usados: 0, limite: 4 } } };
+  for (const [resposta, depois] of [[cobre, null], [{ melhor: null }, null], [null, 'indisponivel']]) {
+    let responder;
+    const f = await montarCheckout(sessao, armazenamentoEmMemoria().transacao, () => ({}), { cobertura: () => new Promise(ok => { responder = ok; }) });
+    const item = () => f.state.comandaItens[0];
+    f.state.fuzzyCliente.setValue('cliente-1');
+    f.mod.onCheckoutFieldChanged('cliente');
+    assert.equal(f.mod.planoSemResposta(item()), 'consultando');
+    for (const centavos of [800, 0]) f.mod.mudarPreco(0, centavos);
+    assert.equal(item().ajustePreco, undefined, 'antes da resposta, o preço não dispensa o plano');
+    responder(resposta);
+    await new Promise(setImmediate);
+    assert.equal(f.mod.planoSemResposta(item()), depois);
+    if (resposta === cobre) assert.equal(item().assinaturaId, 'ass-1', 'o plano do cliente vale');
+    if (!resposta) f.mod.mudarPreco(0, 800);
+    if (!resposta) assert.equal(item().ajustePreco, undefined);
+    if (resposta !== cobre && resposta) {
+      f.mod.mudarPreco(0, 800);
+      assert.deepEqual(item().ajustePreco, { tipo: 'combinado', valorCentavos: 800 }, 'sem plano, o preço vale direto');
+      continue;
+    }
+    f.mod.dispensarPlano(0);
+    f.mod.mudarPreco(0, 800);
+    assert.deepEqual(item().ajustePreco, { tipo: 'combinado', valorCentavos: 800 }, 'dispensar o plano libera o preço');
+  }
+});
+
+test('327: identificação persistida muda mesma agenda, troca/desfaz com prova e sem fechar enquanto aguarda', async () => {
+  // Extras não mudam a UI real; trocamos somente a resposta do transporte da identificação.
+  const horario = { ...agendaA, cliente_id: null, status: 'confirmado' };
+  let atual = null;
+  let podeEditar = true;
+  let anteriorEvento = null;
+  let liberar;
+  const primeiraResposta = new Promise(resolve => { liberar = resolve; });
+  const pedidos = [];
+  const toasts = [];
+  const f = await montarCheckout(sessao, armazenamentoEmMemoria().transacao, () => assert.fail('não deve fechar'), {
+    vazia: true,
+    extras: { sessionPode: codigo => codigo === 'agenda:editar' ? podeEditar : codigo === 'comanda:preco', findAgendaItemById: id => id === horario.id ? horario : null,
+      showToast: t => toasts.push(t), api: async (rota, opcoes) => {
+        if (rota.endsWith('/identificar-cliente')) {
+          const body = opcoes.body;
+          pedidos.push(body);
+          assert.equal(body.anteriorId, atual);
+          assert.equal(body.eventoId, anteriorEvento);
+          if (pedidos.length === 1) await primeiraResposta;
+          atual = body.clienteId;
+          anteriorEvento = atual ? 'evento-' + pedidos.length : null;
+          return { id: horario.id, cliente_id: atual, eventoId: 'evento-' + pedidos.length };
+        }
+        if (rota === '/checkout/close') assert.fail('não deve fechar');
+        return { servicos: [], produtos: [] };
+      }
+    }
+  });
+  await f.mod.prefillCheckoutFromAgendamento(horario);
+  f.mod.mudarPreco(0, 0);
+  assert.deepEqual(f.state.comandaItens[0].ajustePreco, { tipo: 'cortesia' });
+  f.state.fuzzyCliente.setValue('cliente-1');
+  const pendente = f.mod.onCheckoutFieldChanged('cliente');
+  assert.equal(horario.cliente_id, null);
+  assert.equal(f.mod.situacaoDaComanda().ocupada, true);
+  await f.mod.fechar();
+  liberar(); await pendente;
+  assert.equal(horario.cliente_id, 'cliente-1');
+  assert.deepEqual(f.state.comandaItens[0].ajustePreco, { tipo: 'cortesia' }, 'primeira identificação preserva a cortesia');
+  assert.equal(f.state.agendamentoIdParaCheckout, horario.id);
+  podeEditar = false;
+  f.state.fuzzyCliente.setValue('cliente-2'); await f.mod.onCheckoutFieldChanged('cliente');
+  assert.equal(f.state.fuzzyCliente.getValue(), 'cliente-1', 'sem edição, não exibe titular divergente');
+  assert.equal(horario.cliente_id, 'cliente-1');
+  assert.equal(pedidos.length, 1);
+  assert.deepEqual(f.state.comandaItens[0].ajustePreco, { tipo: 'cortesia' });
+  podeEditar = true;
+  f.state.fuzzyCliente.setValue('cliente-2'); await f.mod.onCheckoutFieldChanged('cliente');
+  assert.equal(horario.cliente_id, 'cliente-2');
+  assert.equal(f.state.comandaItens[0].ajustePreco, undefined, 'troca confirmada não herda cortesia');
+  toasts[0].action.onClick(); await Promise.resolve();
+  assert.equal(pedidos.length, 2, 'desfazer antigo não muda a segunda escolha');
+  f.state.fuzzyCliente.setValue(null); await f.mod.onCheckoutFieldChanged('cliente');
+  assert.equal(horario.cliente_id, null);
+  assert.equal(f.state.agendamentoIdParaCheckout, horario.id);
+  assert.equal(pedidos.length, 3);
+});
+
+
+test('327: resposta perdida repete a mesma chave, e logout durante a espera não repete nem altera outra sessão', async () => {
+  const horario = { ...agendaA, cliente_id: null };
+  let contagem = 0;
+  const pedidos = [];
+  const f = await montarCheckout(sessao, armazenamentoEmMemoria().transacao, () => assert.fail('não deve fechar'), { vazia: true,
+    extras: { sessionPode: codigo => codigo === 'agenda:editar', findAgendaItemById: id => id === horario.id ? horario : null,
+      api: async (rota, opcoes) => {
+        if (!rota.endsWith('/identificar-cliente')) return { servicos: [], produtos: [] };
+        pedidos.push(opcoes.body);
+        if (++contagem === 1) throw new Error('resposta perdida');
+        return { id: horario.id, cliente_id: 'cliente-1', eventoId: 'e1' };
+      }
+    } });
+  await f.mod.prefillCheckoutFromAgendamento(horario);
+  f.state.fuzzyCliente.setValue('cliente-1'); await f.mod.onCheckoutFieldChanged('cliente');
+  assert.equal(pedidos.length, 2);
+  assert.deepEqual(pedidos[0], pedidos[1]);
+  assert.equal(horario.cliente_id, 'cliente-1');
+  let rejeitar;
+  const falhou = new Promise((_, reject) => { rejeitar = reject; });
+  let enviou = 0;
+  const outro = { ...agendaA, cliente_id: null };
+  const g = await montarCheckout(sessao, armazenamentoEmMemoria().transacao, () => assert.fail('não deve fechar'), { vazia: true,
+    extras: { sessionPode: codigo => codigo === 'agenda:editar', findAgendaItemById: id => id === outro.id ? outro : null,
+      api: async rota => { if (rota.endsWith('/identificar-cliente')) { enviou++; return falhou; } return { servicos: [], produtos: [] }; }
+    } });
+  await g.mod.prefillCheckoutFromAgendamento(outro);
+  g.state.fuzzyCliente.setValue('cliente-1'); const aguardando = g.mod.onCheckoutFieldChanged('cliente');
+  g.sair(); rejeitar(new Error('rede')); await aguardando;
+  assert.equal(enviou, 1);
+  assert.equal(outro.cliente_id, null);
 });

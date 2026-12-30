@@ -16,11 +16,17 @@ const opcoes = (lista, atual, vazio) =>
   lista.map(([v, l]) => `<option value="${escapeHtml(v)}"${v === atual ? ' selected' : ''}>${escapeHtml(l)}</option>`).join('');
 
 function render() {
+  const conteudo = el('comissoesConteudo');
+  // Uma atualização da API não recolhe o assunto que a gestão está editando.
+  const abertos = new Set([...conteudo.querySelectorAll('details[data-comissao-grupo][open]')].map(d => d.dataset.comissaoGrupo));
+  const grupo = (chave, titulo, quantidade) => `<details class="dash-dobra" data-comissao-grupo="${escapeHtml(chave)}"${abertos.has(chave) ? ' open' : ''}>
+      <summary>${escapeHtml(titulo)} · ${escapeHtml(String(quantidade))}</summary><section class="card">`;
+  const profissionais = (state.catalog.profissionais || []).filter(p => p.ativo !== false);
+  const servicos = (state.catalog.servicos || []).filter(s => s.ativo !== false);
   const cargosOpt = dados.cargos.filter(c => c.ativo !== false).map(c => [c.id, `${c.nome} (${Number(c.comissao_pct)}%)`]);
   const catsOpt = dados.categorias.filter(c => c.ativo !== false).map(c => [c.id, c.nome]);
-  el('comissoesConteudo').innerHTML = `
-    <section class="card">
-      <h2 class="m-0">Cargos</h2>
+  conteudo.innerHTML = `
+    ${grupo('cargos', 'Cargos', dados.cargos.length)}
       <p class="body-sm text-tertiary">Comissão e taxa da maquininha padrão de cada função.</p>
       ${dados.cargos.map(c => `
         <div class="eq-row" data-tipo="cargo" data-id="${c.id}">
@@ -35,9 +41,8 @@ function render() {
         <input name="comissaoPct" ${maskAttrs('percent', 0, { touched: true })} aria-label="Comissão %" style="max-width:80px"/>
         <button class="btn btn-secondary" type="submit" style="width:auto">Adicionar</button>
       </form>
-    </section>
-    <section class="card">
-      <h2 class="m-0">Categorias</h2>
+    </section></details>
+    ${grupo('categorias', 'Categorias', dados.categorias.length)}
       <p class="body-sm text-tertiary">Comissão opcional, usada pelos serviços com herança "Pela categoria".</p>
       ${dados.categorias.map(c => `
         <div class="eq-row" data-tipo="categoria" data-id="${c.id}">
@@ -49,19 +54,17 @@ function render() {
         <input name="comissaoPct" ${maskAttrs('percent', null, { optional: true })} aria-label="Comissão %" style="max-width:80px"/>
         <button class="btn btn-secondary" type="submit" style="width:auto">Adicionar</button>
       </form>
-    </section>
-    <section class="card">
-      <h2 class="m-0">Cargo de cada profissional</h2>
-      ${(state.catalog.profissionais || []).filter(p => p.ativo !== false).map(p => `
+    </section></details>
+    ${grupo('profissionais', 'Cargo de cada profissional', profissionais.length)}
+      ${profissionais.map(p => `
         <div class="eq-row" data-tipo="profissional" data-id="${p.id}">
           <div class="eq-quem"><b>${escapeHtml(p.nome || p.apelido || 'Profissional indisponível')}</b></div>
           <div class="eq-ctrl"><select data-campo="cargoId" aria-label="Cargo de ${escapeHtml(p.nome || p.apelido || 'Profissional indisponível')}">${opcoes(cargosOpt, p.cargo_id || '', 'Sem cargo')}</select></div>
         </div>`).join('')}
-    </section>
-    <section class="card">
-      <h2 class="m-0">Comissão de cada serviço</h2>
+    </section></details>
+    ${grupo('servicos', 'Comissão de cada serviço', servicos.length)}
       <p class="body-sm text-tertiary">Sem cargo/categoria definidos, vale a comissão do próprio serviço. Ajustes por profissional sempre têm prioridade.</p>
-      ${(state.catalog.servicos || []).filter(s => s.ativo !== false).map(s => `
+      ${servicos.map(s => `
         <div class="eq-row" data-tipo="servico" data-id="${s.id}">
           <div class="eq-quem"><b>${escapeHtml(s.nome || 'Serviço indisponível')}</b><span>serviço: ${Number(s.comissao_pct)}%</span></div>
           <div class="eq-ctrl">
@@ -69,7 +72,7 @@ function render() {
             <select data-campo="categoriaId" aria-label="Categoria">${opcoes(catsOpt, s.categoria_id || '', 'Sem categoria')}</select>
           </div>
         </div>`).join('')}
-    </section>`;
+    </section></details>`;
 }
 
 const ROTA = { cargo: '/cargos', categoria: '/categorias', profissional: '/profissionais', servico: '/servicos' };

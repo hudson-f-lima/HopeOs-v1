@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { chromium } = require('playwright');
-const { fecharComanda, escolherForma, adicionarItem } = require('./montar-comanda');
+const { fecharComanda, escolherForma, adicionarItem, escolherCliente } = require('./montar-comanda');
 const API = process.env.E2E_API || 'http://127.0.0.1:3399';
 const BASE = `${process.env.E2E_WEB || 'http://127.0.0.1:5599'}/index.html?apiBase=${API}/api`;
 const HOJE = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
@@ -22,7 +22,8 @@ const plantar = async (t, linhas) => assert.equal((await fetch(`${API}/__db/${t}
   // Bruno tem o dia cheio: a lista e a grade precisam rolar.
   const ags = clientes.slice(0, 12).map((c, i) => horario(c, bruno, `${String(10 + Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`));
   const daAna = horario(clientes[12], ana, '07:00');
-  await plantar('agendamentos', [...ags, daAna]);
+  const anonimo = { ...horario(clientes[13], ana, '08:40'), cliente_id: null, status: 'confirmado', deposit_status: 'none' };
+  await plantar('agendamentos', [...ags, daAna, anonimo]);
 
   const b = await chromium.launch();
   const erros = [];
@@ -51,6 +52,40 @@ const plantar = async (t, linhas) => assert.equal((await fetch(`${API}/__db/${t}
       await p.waitForSelector('#comandasCheckout:not(.hidden)');
       return antes;
     };
+
+    // #327: identificação real antes de cobrar, no mesmo ID, outra sessão lê o mesmo nome.
+    const cardAnonimo = pagina => pagina.locator(`.ag-card[data-ag-id="${anonimo.id}"]`);
+    await cobrarNaAgenda(anonimo);
+    const lerAnonimo = async () => (await db('agendamentos')).find(a => a.id === anonimo.id);
+    await escolherCliente(p, clientes[13].nome);
+    await aviso('Agenda atualizada').waitFor();
+    await p.click('#navAgenda');
+    await cardAnonimo(p).waitFor();
+    await p.waitForFunction(({ id, nome }) => document.querySelector(`.ag-card[data-ag-id="${id}"]`)?.getAttribute('aria-label')?.includes(nome), { id: anonimo.id, nome: clientes[13].nome });
+    assert.equal((await lerAnonimo()).cliente_id, clientes[13].id);
+    const outroAparelho = await entrar('recepcao');
+    await cardAnonimo(outroAparelho).waitFor();
+    assert.match(await cardAnonimo(outroAparelho).getAttribute('aria-label'), new RegExp(clientes[13].nome));
+    await outroAparelho.close();
+    await cobrarNaAgenda(anonimo);
+    await escolherCliente(p, clientes[12].nome);
+    await aviso('Agenda atualizada').waitFor();
+    await p.waitForFunction(id => document.querySelector('#coTileCliente')?.innerText.includes('Origem 12'), anonimo.id);
+    assert.equal((await lerAnonimo()).cliente_id, clientes[12].id);
+    // Recuperar o rascunho mantém a prova da identificação, inclusive após recarregar.
+    await p.waitForFunction(() => /^Salvo/.test(document.getElementById('coRascunhoStatus').textContent));
+    await p.reload(); await p.waitForSelector('#appRoot:not(.hidden)');
+    await p.click('#navAgenda'); await cardAnonimo(p).waitFor();
+    assert.match(await cardAnonimo(p).getAttribute('aria-label'), new RegExp(clientes[12].nome));
+    await p.click('#navCheckout'); await p.click('#btnNovaComanda');
+    await escolherCliente(p, clientes[13].nome);
+    await p.waitForFunction(() => document.querySelector('#coTileCliente')?.innerText.includes('Origem 13'));
+    await aviso('Agenda atualizada').waitFor();
+    assert.equal((await lerAnonimo()).cliente_id, clientes[13].id);
+    await escolherForma(p, 'pix'); await fecharComanda(p);
+    await p.click('#btnSairDaComanda'); await p.click('#navAgenda');
+    assert.equal((await lerAnonimo()).cliente_id, clientes[13].id);
+    assert.equal((await lerAnonimo()).status, 'concluido');
 
     // ---- Agenda: "Fechar sem reagendar" é um toque, e a grade volta na mesma altura ----
     await p.locator(`.ag-card[data-ag-id="${ags[9].id}"]`).waitFor();

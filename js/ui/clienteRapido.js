@@ -1,8 +1,8 @@
 // Cadastro rápido de cliente no novo agendamento (D-032, 2026-11-15). Quem tem
 // clientes:criar (todos os papéis) cadastra nome e WhatsApp sem sair do agendamento.
 // O profissional não vê o contato de clientes já cadastrados: só o nome volta do servidor.
-import { api } from '../api.js';
-import { state, sessionPode, notifyCatalogUpdated } from '../state.js';
+import { api, StaleContextError } from '../api.js';
+import { state, stateBus, sessionPode, notifyCatalogUpdated } from '../state.js';
 import { clientesComNomeParecido, escolherOpcao, showBanner } from '../utils.js';
 
 const el = id => document.getElementById(id);
@@ -62,6 +62,7 @@ async function salvar() {
     if (!escolha || !aindaVale()) return;
     if (escolha.startsWith('usar:')) {
       state.fuzzyAgCliente.setValue(escolha.slice(5));
+      stateBus.dispatchEvent(new CustomEvent('agenda:novo-escolha'));
       fechar();
       return;
     }
@@ -69,13 +70,16 @@ async function salvar() {
   const botao = el('btnAgNovoClienteSalvar');
   botao.disabled = true;
   try {
+    if (!state.agAbertura?.mesmoAcesso()) throw new StaleContextError();
     const criado = await api('/clientes', { method: 'POST', body: whatsapp ? { nome, whatsapp } : { nome } });
     state.catalog.clientes.push({ id: criado.id, nome: criado.nome, ativo: true });
     const vale = aindaVale();
     state.fuzzyAgCliente.setItems(state.catalog.clientes);
     notifyCatalogUpdated(); // Hotfix H: a comanda também passa a achar o cliente novo.
-    if (vale) state.fuzzyAgCliente.setValue(criado.id);
-    else showBanner(criado.nome + ' foi cadastrado, mas não entrou neste agendamento.', 'info');
+    if (vale) {
+      state.fuzzyAgCliente.setValue(criado.id);
+      stateBus.dispatchEvent(new CustomEvent('agenda:novo-escolha'));
+    } else showBanner(criado.nome + ' foi cadastrado, mas não entrou neste agendamento.', 'info');
     if (vez === minha) fechar();
   } catch (err) {
     if (vez !== minha) return;
@@ -93,7 +97,8 @@ export function initClienteRapido() {
     if (!state.fuzzyAgCliente.getValue()) el('agNovoClienteNome').value = el('agCliente').value.trim();
     el('btnAgNovoCliente').classList.add('hidden');
     el('agNovoCliente').classList.remove('hidden');
-    el('agNovoClienteNome').focus();
+    state.fuzzyAgCliente.closeDropdown();
+    el(el('agNovoClienteNome').value ? 'agNovoClienteZap' : 'agNovoClienteNome').focus();
   });
   el('btnAgNovoClienteCancelar').addEventListener('click', fechar);
   el('btnAgNovoClienteSalvar').addEventListener('click', salvar);

@@ -3,6 +3,7 @@
 // gravada. No card de um horário da série: "Alterar na série" (este e os próximos) e depois
 // "Cancelar na série" (todos). O profissional não vê a opção de repetir.
 const { chromium } = require('playwright');
+const novo = require('./montar-agendamento');
 const API = 'http://127.0.0.1:3399';
 const APP = `http://127.0.0.1:5599/index.html?apiBase=${API}/api`;
 const db = async t => (await fetch(`${API}/__db/${t}`)).json();
@@ -34,19 +35,14 @@ const db = async t => (await fetch(`${API}/__db/${t}`)).json();
   // 1) Recepção cria a série pela tela.
   await login(p, 'recepcao@dev.local');
   await p.click('#fab'); await p.waitForSelector('#modalNovoAgendamento:not(.hidden)');
+  await novo.escolherCliente(p, 'Cliente');
+  await novo.escolherServico(p, 'Barba');
   console.log('REPETIR VISÍVEL (recepção):', await p.isVisible('#agRepetirBox'));
   if (!await p.isVisible('#agRepetirBox')) errs.push('recepção não vê "Repetir"');
-  await p.click('#agCliente'); await p.fill('#agCliente', 'Cliente'); await p.waitForTimeout(300);
-  await p.locator('#agCliente ~ div [data-value]').first().click();
-  await p.click('#agServico'); await p.fill('#agServico', 'Barba'); await p.waitForTimeout(300);
-  await p.locator('#agServico ~ div [data-value]').first().click();
-  await p.click('#agProfissional'); await p.fill('#agProfissional', 'Ana'); await p.waitForTimeout(300);
-  await p.locator('#agProfissional ~ div [data-value]').first().click();
-  await p.fill('#agData', amanha);
-  await p.fill('#agHorario', '09:30');
-  await p.selectOption('#agRepetir', 'semanal');
-  await p.fill('#agOcorrencias', '4');
-  await p.click('#btnConfirmarNovoAgendamento');
+  await novo.escolherProfissional(p, 'Ana');
+  await novo.definirQuando(p, amanha, '09:30');
+  await novo.repetir(p, 'semanal', 4);
+  await novo.agendar(p);
   await p.waitForTimeout(1500);
   console.log('PRÉVIA:', (dialogos[0] || '(sem prévia)').replace(/\s+/g, ' '));
   if (!/4 horários toda semana/.test(dialogos[0] || '')) errs.push('prévia não apareceu');
@@ -109,7 +105,7 @@ const db = async t => (await fetch(`${API}/__db/${t}`)).json();
   const prof = await ctx.browser().newContext({ viewport: { width: 390, height: 844 } });
   const pp = await prof.newPage();
   await login(pp, 'profissional@dev.local');
-  await pp.click('#fab'); await pp.waitForTimeout(500);
+  await novo.abrirPeloMais(pp); await novo.semCliente(pp); await novo.escolherServico(pp, 'Corte');
   const vePro = await pp.isVisible('#agRepetirBox');
   console.log('REPETIR VISÍVEL (profissional):', vePro);
   if (vePro) errs.push('profissional vê "Repetir"');

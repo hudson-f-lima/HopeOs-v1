@@ -23,7 +23,7 @@ const { CAMPOS_AGENDA_PRODUCAO, CAMPOS_COMANDA_PRODUCAO, CAMPOS_ITEM_PRODUCAO } 
 const { carregarVinculosDeProducao } = require('../repositories/producaoPeriodo');
 const { SupabaseRepository } = require('../repositories/SupabaseRepository');
 const { anexarCarteira } = require('../repositories/carteiraDasComandas');
-const { getIdentityStore } = require('../auth/identityStore');
+const { nomesDosAutores } = require('../auth/nomesDosAutores');
 
 const router = express.Router();
 
@@ -45,18 +45,6 @@ router.get(['/painel/metricas', '/cockpit/metricas', '/cockpit', '/cockpit/desem
     res.json({ ok: true, data });
   } catch (err) { next(err); }
 });
-
-// Nome de quem gravou (app_users), para o alerta de diferença de caixa. Sem nome, fica o e-mail; sem
-// conta, o alerta diz "alguém da equipe". Só ids que vieram de linhas da própria empresa.
-async function nomesDosAutores(ids) {
-  const store = getIdentityStore();
-  const out = {};
-  await require('../utils/mapLimit').mapLimit([...new Set(ids.filter(Boolean))].slice(0, 20), 4, async id => {
-    const u = await store.getAppUser(id).catch(() => null);
-    if (u) out[id] = u.nome || u.email || 'alguém da equipe';
-  });
-  return out;
-}
 
 // Mês do Painel (D-092): sem `mes` (ou com o mês atual), a conta é a de sempre, até hoje e agora.
 // Mês passado: o mesmo motor, como se fosse o último dia daquele mês já encerrado (minuto 1440).

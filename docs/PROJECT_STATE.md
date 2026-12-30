@@ -40,12 +40,11 @@ Também existe uma cópia estática no Render (`hopeos-v1-frontend`), que public
 2. As frentes de comanda e agenda avançam somente conforme as autorizações específicas do Owner; não há autorização ampla de código, prioridade ou release por esta seção. Montagem da comanda e histórico tiveram entregas parciais publicadas. Gorjeta para vários colaboradores continua em desenho, salvo autorização específica posterior. Consulte os PRs e decisões vigentes; rascunho/CI verde não liberam uso. Provar o dinheiro e liberar pagamentos à equipe são decisões distintas.
 
 ### PRs e merge
-- **Nenhum merge na `main` sem o sim do Owner para aquele PR.** Vale também para documentação. CI verde, revisão aprovada, comentário em PR e o sim dado a outro PR não substituem esse sim. O classificador de risco está em sombra e não libera nada.
-- **Retidos pelo Owner, não mexer sem o sim dele:** #236 e #238 (caixa; só entram juntos, porque envolvem banco, API e app), #262 (prévia semanal da equipe) e #273 (laboratório de unidade na agenda).
-- Qualquer outro PR aberto também espera o sim. Não estar na lista de retidos não o libera.
+- **Autorização Owner 29/12, 11h18–11h19:** documentação e mudanças com validação cruzada sem falhas podem integrar dentro do escopo/política de risco já autorizados; cumprir [AGENTS.md](../AGENTS.md) no SHA final e main atual. Não é aprovação genérica de ações irreversíveis, mudanças de regra financeira/fiscal, permissões, banco ou produção fora do escopo. O classificador em sombra não autoriza merge.
+- **Retidos:** #236, #238 (caixa), #262 (prévia semanal), #273 (laboratório histórico), #312 e #322; #333/#336 são laboratórios. Não promover sem autorização correspondente. Raio-X segue OFF. Não estar na lista de retidos não libera PR fora da política.
 - O que está aberto e o que entrou por último **não** se lista aqui, porque envelhece a cada merge: veja os [PRs abertos](https://github.com/hudson-f-lima/HopeOs-v1/pulls) e o `git log` da `main`.
 
-Fluxo: teste de segurança local existente → revisão final por outra família de IA → CI no SHA final contra a main atual → integração autorizada → validação publicada → próxima tarefa elegível. Registrar no PR a autoria, o modelo revisor e as provas. A revisão cruzada substitui a revisão independente anterior, sem acumular uma etapa extra nem criar gate automático nesta alteração. O classificador segue em sombra.
+Fluxo e limites em [AGENTS.md](../AGENTS.md#evidência-e-colaboração) e [TESTING.md](../TESTING.md). O piloto de rodízio Lean e handoff por eventos foi aprovado em [#331](https://github.com/hudson-f-lima/HopeOs-v1/pull/331#issuecomment-8192034886); resultados por PR, sem inferir homologação do gate em sombra.
 
 ### Pendências que dependem de pessoa
 - Celular de verdade: a comanda em andamento (#281) voltou depois de recarregar e foi editada sem internet. Falta provar com o app totalmente encerrado. Falta homologar o redesenho de Escalas.
