@@ -2693,6 +2693,13 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 - **E-mail transacional e entrada do salão** — aguardar; na retomada, escolher pelo melhor custo-benefício. Até lá, a entrada do salão continua assistida.
 - **Migrations** — nenhuma nova por enquanto. As pendências serão tratadas numa campanha futura, inventariada em `docs/planning/MIGRACOES_PENDENTES.md`. Cada arquivo continua exigindo autorização específica; esta decisão não autoriza SQL.
 
+## D-145 — Guarda do fechamento de caixa: só a preparação em PR rascunho
+
+- **Autorização do Platform Owner, 2026-12-23** — exceção à D-144 somente para preparar o SQL da guarda (efetivar ou cancelar uma tentativa de fechamento), com rollback, gates e validação isolada, em PR rascunho separado.
+- **Não autorizado** — merge, número de migration, lock, SQL remoto, aplicação em produção e liberação do #235. A promoção exige nova decisão.
+- **Fonte técnica** — `docs/planning/CAIXA_GUARDA_FECHAMENTO_DRAFT.md`.
+- **Inalterado** — D-013, D-099, limite de uso da D-144 e migrations 001–046.
+
 ## D-146 — Crédito, fiado e troco dentro do fechamento da comanda; vendido separado de recebido
 
 **Desenho aprovado pelo Platform Owner em 2026-12-27 ("Todos, e instale"; "Tudo aprovado").** Sem migration. Merge, concessão da permissão à equipe e qualquer mudança no banco têm autorização própria. A numeração pula a D-145, usada pelo rascunho do PR #236.
