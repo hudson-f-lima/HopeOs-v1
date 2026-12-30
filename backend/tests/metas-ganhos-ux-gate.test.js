@@ -44,7 +44,7 @@ test('unidade e fonte única: meta, produção e saldo isolados; escala ambígua
   const ana=d.linhas.find(p=>p.profissional_id===P),bruno=d.linhas.find(p=>p.profissional_id===P2);
   assert.equal(ana.meta.percentual,60);assert.equal(ana.producao_centavos,6000);assert.equal(ana.liquido_centavos,'3000');
   assert.equal(bruno.producao_centavos,0);assert.equal(bruno.liquido_centavos,'0');assert.equal(ana.rendimento_hora_cents,null);assert.equal(ana.status_base,'sem_base');
-  assert.ok(!JSON.stringify(d).includes('999999'));assert.ok(!JSON.stringify(d).includes('88888'));assert.ok(!JSON.stringify(d).includes('777777'));
+  assert.equal(d.pulso.ritmo_detalhe,null);assert.ok(!JSON.stringify(d).includes('999999'));assert.ok(!JSON.stringify(d).includes('88888'));assert.ok(!JSON.stringify(d).includes('777777'));
 });
 test('barbeiro recebe somente própria linha e extrato; vale/fechamento de terceiros bloqueados',async()=>{
   const r=await req('/metas/visao?mes=2026-11','profissional');assert.equal(r.status,200);assert.deepEqual(r.body.data.linhas.map(p=>p.profissional_id),[P]);assert.ok(!JSON.stringify(r.body).includes(P2));assert.equal(r.body.data.pode_extrato,true);assert.equal(r.body.data.linhas[0].liquido_centavos,'3000');assert.equal(r.body.data.linhas[0].meta.percentual,60);
@@ -83,6 +83,29 @@ test('pulso próprio de serviços e ritmo monetário diário declaram bases dist
     db.metas.pop();db.comando_itens.pop();require('../src/middleware/painelCache').cachePainel.invalidar(E);
   }
 });
+test('ritmo detalhado usa a mesma hora e o mesmo motor, separa feito hoje de agenda futura e não inventa mês fechado',async()=>{
+  const servico={id:randomUUID(),empresa_id:E,valor_centavos:3000};
+  db.servicos ||= [];db.servicos.push(servico);
+  const agendaHoje=(horario)=>({id:randomUUID(),empresa_id:E,unidade_id:U,profissional_id:P,data:hoje,horario,duracao_min:30,status:'confirmado',servico_id:servico.id});
+  db.agendamentos.push(agendaHoje('08:00'),agendaHoje('11:00'));
+  const profissional=db.profissionais.find(p=>p.id===P);
+  profissional.overrides={[servico.id]:{valor_centavos:2500}};
+  require('../src/middleware/painelCache').cachePainel.invalidar(E);
+  try {
+    const r=await req('/metas/visao?mes=2026-11','profissional');assert.equal(r.status,200);
+    const m=r.body.data.pulso;
+    assert.equal(m.ritmo_detalhe.feito_hoje_centavos,6000);
+    assert.equal(m.ritmo_detalhe.previsto_agenda_centavos,2500,'só agenda ainda futura, incluindo preço efetivo');
+    assert.equal(m.ritmo_detalhe.falta_hoje_centavos,0);
+    assert.ok(m.ritmo_detalhe.dias_restantes>0);
+    assert.equal(m.ritmo_detalhe.estimativa,true);
+    assert.equal((await req('/metas/visao?mes=2026-10')).body.data.pulso.ritmo_detalhe,null);
+  } finally {
+    db.servicos.pop();db.agendamentos.splice(-2);delete profissional.overrides;
+    require('../src/middleware/painelCache').cachePainel.invalidar(E);
+  }
+});
+
 test('tela de metas não apresenta comparação entre produção da unidade e meta da empresa',()=>{
   const source=fs.readFileSync(path.resolve(__dirname,'../../apps/business/js/ui/ganhos.js'),'utf8');
   const fn=source.match(/function render\(\) \{[\s\S]*?\n\}/)[0];
@@ -93,7 +116,10 @@ test('tela de metas não apresenta comparação entre produção da unidade e me
   const run=()=>require('node:vm').runInNewContext(fn+';render()', {dados,el:id=>nodes[id],dinheiro:x=>x==null?'Sem base':String(x),escapeHtml:String,ordem:'meta',selecionado:null});
   run();assert.doesNotMatch(nodes.mgPulso.innerHTML,/<progress|60%/);assert.doesNotMatch(nodes.metasEquipe.innerHTML,/60%/);assert.match(nodes.mgPulso.innerHTML,/Sem comparação/);
   dados.base_escala='empresa_unica_unidade';dados.pulso.ritmo_diario_centavos=1200;
-  run();assert.match(nodes.mgPulso.innerHTML,/Meta de serviços/);assert.match(nodes.mgPulso.innerHTML,/serviços e produtos/);assert.match(nodes.mgPulso.innerHTML,/60%/);
+  run();assert.doesNotMatch(nodes.mgPulso.innerHTML,/Falta hoje após agenda/);
+  dados.pulso.ritmo_detalhe={feito_hoje_centavos:6000,previsto_agenda_centavos:2500,falta_hoje_centavos:0,dias_restantes:4,estimativa:true};
+  run();assert.match(nodes.mgPulso.innerHTML,/Falta hoje após agenda/);assert.match(nodes.mgPulso.innerHTML,/Realizado hoje/);assert.match(nodes.mgPulso.innerHTML,/Previsto na agenda/);assert.match(nodes.mgPulso.innerHTML,/Estimativa/);
+  dados.base_escala='sem_vinculo_historico_de_unidade';run();assert.doesNotMatch(nodes.mgPulso.innerHTML,/Falta hoje após agenda/);dados.base_escala='empresa_unica_unidade';run();assert.match(nodes.mgPulso.innerHTML,/Meta de serviços/);assert.match(nodes.mgPulso.innerHTML,/serviços e produtos/);assert.match(nodes.mgPulso.innerHTML,/60%/);
 });
 
 test('registro modular e CSP: período/escopo/saldo visíveis e quatro colunas, sem escrita fora do drawer',()=>{

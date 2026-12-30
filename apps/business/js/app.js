@@ -133,28 +133,47 @@ async function abrirEscalas() {
   }
 }
 
+let gestaoAntesDaBusca = null;
 function filtrarGestao() {
   const consulta = document.getElementById('buscaGestao').value.trim();
   const botoes = [...document.querySelectorAll('.gestao-grupo .gestao-atalho')];
+  const grupos = [...document.querySelectorAll('.gestao-grupo')];
+  if (consulta && !gestaoAntesDaBusca) gestaoAntesDaBusca = new Map(grupos.map(grupo => [grupo, grupo.open]));
   const texto = b => `${b.closest('.gestao-grupo').querySelector('h3').textContent} ${b.textContent} ${b.dataset.termos || ''}`;
   // Atalho sem permissão (classe hidden) nunca conta como resultado.
   const { certos, parecidos } = buscar(consulta, botoes.filter(b => !b.classList.contains('hidden')), { texto, max: botoes.length });
   const achados = new Set(certos.length ? certos : parecidos);
   let total = 0;
-  for (const grupo of document.querySelectorAll('.gestao-grupo')) {
+  for (const grupo of grupos) {
     let resultados = 0;
     for (const botao of grupo.querySelectorAll('.gestao-atalho')) {
       botao.hidden = Boolean(consulta) && !achados.has(botao);
       if (!botao.hidden && !botao.classList.contains('hidden')) resultados++;
     }
     grupo.hidden = !resultados;
+    if (consulta) grupo.open = resultados > 0;
+    else if (gestaoAntesDaBusca?.has(grupo)) grupo.open = gestaoAntesDaBusca.get(grupo);
     total += resultados;
   }
+  if (!consulta) gestaoAntesDaBusca = null;
   const soParecidos = Boolean(consulta) && !certos.length && total > 0;
   const aviso = document.getElementById('gestaoSemResultados');
   aviso.textContent = soParecidos ? AVISO_PARECIDOS : 'Nenhum recurso encontrado.';
   aviso.classList.toggle('hidden', total > 0 && !soParecidos);
   if (!consulta) document.getElementById('navGestao').classList.toggle('hidden', total === 0);
+}
+
+// D-083: o atalho da Agenda usa o mesmo destino, mesmo após recolher ou buscar.
+function revelarAtalhoGestao(btn) {
+  if (!btn || btn.classList.contains('hidden')) return false;
+  if (btn.hidden) {
+    if (btn.id !== 'subtabBtnAparencia') return false;
+    document.getElementById('buscaGestao').value = '';
+    filtrarGestao();
+  }
+  const grupo = btn.closest('.gestao-grupo');
+  if (grupo) grupo.open = true;
+  return !btn.hidden;
 }
 
 // Isola falhas de montagem da Gestão sem remover os nós usados pelos outros módulos.
@@ -251,12 +270,13 @@ function initNavegacao() {
   });
   document.getElementById('subtabRow').addEventListener('click', ev => {
     const btn = ev.target.closest('[data-subtab]');
-    if (!btn || btn.hidden || btn.classList.contains('hidden')) return;
+    if (!btn || btn.classList.contains('hidden') || (btn.hidden && btn.id !== 'subtabBtnAparencia')) return;
     const alvo = document.getElementById('subtab-' + btn.dataset.subtab);
     if (!alvo) {
       showBanner('Este recurso não pôde ser aberto. Atualize a página e tente novamente.');
       return;
     }
+    if (!revelarAtalhoGestao(btn)) return;
     document.querySelectorAll('.subtab-content').forEach(el => el.classList.toggle('hidden', el !== alvo));
     atalhoDetalhe = btn;
     tituloDetalhe.textContent = btn.textContent;

@@ -10,6 +10,10 @@ Aplique AGENTS.md para boot, Git, orçamento, QA e saída. Preserve abaixo as re
  **Lembrete crítico (D-010):** merge na `main` aplica `supabase/migrations/` automaticamente em produção pela integração GitHub do Supabase.
 
 ## 1. Travas obrigatórias ANTES de criar qualquer arquivo `.sql`
+- Todas as migrations publicadas são imutáveis; supabase/migrations.lock é o contrato de hashes, sem faixas fixas neste core. Não editar arquivo publicado para corrigir schema.
+- SQL proposto fica em Markdown DRAFT ONLY. Promoção de migration nova, rollback e atualização do lock exigem autorização específica e decisão em docs/DECISIONS.md; validar hashes e ciclo SQL.
+- Desenhe e teste SQL DRAFT cedo em ambiente isolado; numere só após composição e ordem real de dependências, sem reservar números no core. Promova em pequenas migrations coesas, schema/guardas confirmados antes do runtime dependente; nunca acumule SQL em mega migration. Correção de aplicada em nova migration. Prove recuperação e não execute restauração destrutiva sem autorização específica.
+
 1. **Autorização explícita do Platform Owner** registrada como `D-xxx` em `docs/DECISIONS.md` indicando número e escopo exato da migration.
 2. **Desenho `DRAFT ONLY` revisado** em `docs/planning/<TEMA>_DRAFT.md`.
 3. **Nunca editar** migrations publicadas já aplicadas (`check_migrations.sh` reprova qualquer alteração de hash).
@@ -48,4 +52,4 @@ Abra [references/grupo-a.md](references/grupo-a.md) apenas para compatibilidade 
 ## 4. Atualização documental e operacional após a migration
 - Registrar decisão autorizada, hash no lock e estado da frente; preservar AGENTS.md/CLAUDE.md como contratos sem inventário histórico.
 - Atualizar `backend/scripts/ops/doctor.js` para conhecer todas as tabelas até `NNN`.
-- Confirmar 3/3 checks no CI (`Gates offline`, `Migrations + gates SQL`, `E2E da PWA`) antes de mesclar.
+- Confirmar os checks de produto (`Gates offline`, `Migrations + gates SQL`, `E2E da PWA`) e todos os gates obrigatórios vigentes de AGENTS.md/TESTING.md, incluindo CodeQL e check nativo, na versão final; não restringir a 3/3.

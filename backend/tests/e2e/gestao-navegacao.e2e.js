@@ -36,9 +36,14 @@ async function esperarFoco(p, id) {
     await admin.locator('#navGestao').press('Enter');
     await gestao.waitFor();
     assert.equal(await admin.getAttribute('#navGestao', 'aria-current'), 'page');
-    for (const grupo of ['Como o salão funciona', 'Como a agenda aparece', 'Clientes que agendam sozinhos', 'Equipe', 'O que o salão vende', 'Clientes', 'Dinheiro']) {
-      await gestao.getByRole('heading', { name: grupo, exact: true }).waitFor();
-    }
+    const grupos = gestao.locator('.gestao-grupo > summary');
+    assert.deepEqual(await grupos.locator('h3').allTextContents(), ['Agenda', 'Equipe', 'Catálogo', 'Clientes e fidelidade', 'Empresa e financeiro']);
+    assert.equal(await gestao.locator('.gestao-grupo[open]').count(), 5);
+    assert.equal(await gestao.locator('.gestao-atalho').count(), 19);
+    const resumoEquipe = grupos.filter({hasText:'Equipe'});
+    assert.ok((await resumoEquipe.boundingBox()).height >= 44);
+    await resumoEquipe.press('Enter');
+    assert.equal(await equipes.isVisible(), false);
     assert.equal(await conta.isVisible(), false);
     const busca = admin.locator('#buscaGestao');
     await busca.fill('Equipe');
@@ -51,6 +56,9 @@ async function esperarFoco(p, id) {
     await esperarFoco(admin, 'subtabBtnEquipe');
     assert.equal(await busca.inputValue(), 'Equipe');
     await busca.fill('');
+    assert.equal(await equipes.isVisible(), false);
+    await resumoEquipe.press('Enter');
+    assert.equal(await equipes.isVisible(), true);
 
     await admin.locator('#gestaoCaixa').click();
     await admin.locator('#folhaCaixa:not(.hidden)').waitFor();
