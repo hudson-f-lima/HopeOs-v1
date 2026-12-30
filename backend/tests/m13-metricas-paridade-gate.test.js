@@ -9,9 +9,11 @@ const { installMemoryBackend } = require('../src/dev/memoryBackend');
 const { setAuthProvider } = require('../src/auth/provider');
 const { createMemoryIdentityStore, setIdentityStore } = require('../src/auth/identityStore');
 const { app } = require('../src/app');
+const clock = require('../src/config/clock');
 const E = 'a1300000-0000-4000-8000-000000000001';
 const U = 'a1300000-0000-4000-8000-000000000002';
 const P = 'a1300000-0000-4000-8000-000000000003';
+const E2 = 'a1300000-0000-4000-8000-000000000004';
 const dados = {
   empresa: { id: E, disponibilidade: { semanal: [
     { profissional_id: null, dia_semana: 1, inicio: '09:00', fim: '10:00' },
@@ -63,8 +65,10 @@ test('estorno retroativo fica isolado do ticket limpo', () => {
 });
 let server, base;
 before(async () => {
+  clock.definirRelogio(() => new Date('2026-12-24T18:00:00.000Z'));
   installMemoryBackend({
-    empresas: [dados.empresa], profissionais: dados.profissionais, comandos: dados.comandos,
+    empresas: [dados.empresa, { id: E2 }], profissionais: dados.profissionais,
+    comandos: [...dados.comandos, { ...dados.comandos[0], id: 'venda-outra', empresa_id: E2, itens_liquidos_centavos: 999999 }],
     comando_itens: dados.comandoItens, agendamentos: dados.agendamentos
   });
   setIdentityStore(createMemoryIdentityStore({
@@ -76,7 +80,7 @@ before(async () => {
   await once(server, 'listening');
   base = 'http://127.0.0.1:' + server.address().port + '/api';
 });
-after(async () => { if (server) await new Promise(resolve => server.close(resolve)); });
+after(async () => { clock.definirRelogio(); if (server) await new Promise(resolve => server.close(resolve)); });
 test('Painel, Cockpit e Desempenho retornam contrato idêntico e exigem sessão', async () => {
   const resultados = [];
   for (const rota of ['/painel/metricas', '/cockpit', '/desempenho/metricas']) {
@@ -88,6 +92,39 @@ test('Painel, Cockpit e Desempenho retornam contrato idêntico e exigem sessão'
   }
   assert.deepEqual(resultados[0], resultados[1]);
   assert.deepEqual(resultados[1], resultados[2]);
+  const d = resultados[0];
+  assert.equal(d.raio_x.periodo.inicio, '2026-11-23');
+  assert.equal(d.raio_x.periodo.fim, '2026-11-24');
+  assert.equal(d.raio_x.periodo.parcial, false);
+  assert.equal(d.raio_x.escopo, 'empresa');
+  assert.equal(d.raio_x.observado_em, '2026-12-24T18:00:00.000Z');
+  assert.equal(d.raio_x.atualizado_em, null); // leitura não prova a atualidade da origem
+  const outroTenant = await fetch(base + '/painel/metricas?start_date=2026-11-23&end_date=2026-11-24&empresa_id=' + E2,
+    { headers: { authorization: 'Bearer h.admin.s' } });
+  assert.equal(outroTenant.status, 200);
+  assert.equal((await outroTenant.json()).data.raio_x.indicadores.faturamento_liquido_cents.valor, 10000);
+  for (const campo of ['faturamento_liquido_cents', 'ticket_medio_limpo_cents', 'rendimento_hora_cents', 'ocupacao_pct']) {
+    const indicador = d.raio_x.indicadores[campo];
+    assert.equal(indicador.valor, d[campo]);
+    assert.equal(indicador.qualidade.status, 'parcial');
+    assert.equal(indicador.qualidade.cobertura_dias, null);
+    assert.match(indicador.fonte, /^metricasPeriodo\./);
+  }
+  const get = async (inicio, fim) => (await (await fetch(base + '/painel/metricas?start_date=' + inicio + '&end_date=' + fim,
+    { headers: { authorization: 'Bearer h.admin.s' } })).json()).data;
+  const noventa = await get('2026-09-26', '2026-12-24');
+  assert.equal(noventa.raio_x.periodo.inicio, '2026-09-26');
+  assert.equal(noventa.raio_x.periodo.fim, '2026-12-24');
+  assert.equal(noventa.raio_x.periodo.parcial, true);
+  const futuro = await fetch(base + '/insights/margin?from=2026-12-24&to=2026-12-25',
+    { headers: { authorization: 'Bearer h.admin.s' } });
+  assert.equal(futuro.status, 200);
+  assert.equal((await futuro.json()).data.metricas_periodo.raio_x.periodo.parcial, true);
+  const vazio = await get('2026-11-24', '2026-11-24');
+  assert.equal(vazio.raio_x.indicadores.rendimento_hora_cents.valor, null);
+  assert.equal(vazio.raio_x.indicadores.rendimento_hora_cents.qualidade.motivo, 'sem_base');
+  assert.equal(vazio.raio_x.indicadores.faturamento_liquido_cents.valor, null);
+  assert.equal(vazio.raio_x.indicadores.faturamento_liquido_cents.qualidade.motivo, 'zero_sem_cobertura_comprovada');
   setIdentityStore(createMemoryIdentityStore({
     app_users: [{ id: U, email: 'recepcao@example.invalid', ativo: true }],
     empresa_memberships: [{ id: E, empresa_id: E, user_id: U, status: 'ativo', role: 'recepcao' }]

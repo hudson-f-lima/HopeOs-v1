@@ -593,10 +593,14 @@ function detalheAgenda(item) {
     ${irAoCliente}`;
 }
 
+// Preço mudado (D-150): quem fechou a comanda é quem mudou o preço.
+const ajusteLegivel = (i, autor) => (i.ajustePreco
+  ? [i.ajustePreco === 'cortesia' ? 'cortesia' : 'preço combinado', autor ? ' por ' + autor : '', ', tabela ', centsToBRL(i.precoTabelaCentavos)].join('') : '');
+
 function detalheHistorico(c) {
   const nome = c.clienteNome || 'Sem cliente';
   const itens = c.itens.map(i => linhaDetalhe((i.quantidade > 1 ? `${i.quantidade} × ` : '') + (i.descricao || (i.tipo === 'produto' ? 'Produto' : 'Serviço')),
-    i.profissionalId ? findProfissionalNome(i.profissionalId) : i.tipo === 'servico' ? 'sem profissional' : '', centsToBRL(i.valorLiquidoCentavos)));
+    [i.profissionalId ? findProfissionalNome(i.profissionalId) : i.tipo === 'servico' ? 'sem profissional' : '', ajusteLegivel(i, c.precoPor)].filter(Boolean).join(' · '), centsToBRL(i.valorLiquidoCentavos)));
   const pagos = (c.pagamentos || []).map(p => linhaDetalhe(formaLegivel(p.formaCode), '', centsToBRL(p.valorCentavos)));
   const estornos = (c.estornos || []).map(e => linhaDetalhe(`Estorno ${e.tipo === 'total' ? 'total' : 'parcial'} em ${formatDDMM(diaDe(e))}`,
     e.reembolsoCarteiraCentavos ? `${centsToBRL(e.reembolsoCarteiraCentavos)} em crédito ou fiado` : '', `− ${centsToBRL(e.reembolsoCentavos)}`));

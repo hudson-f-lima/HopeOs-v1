@@ -30,8 +30,11 @@ function mapCheckoutError(error) {
 // Guarda do fechamento de caixa (rascunho do PR #236): recusas do banco → erro da API. Nenhuma diz o desfecho da
 // tentativa, porque a chave pode ser de outra pessoa ou de outro pedido.
 const naoAceita = () => createAppError('CAIXA_TENTATIVA_NAO_ACEITA', 'O servidor não aceita mais o envio desta tentativa. Para confirmar o resultado, use "Cancelar esta tentativa".', 409);
+const tentativaDivergente = () => createAppError('CAIXA_TENTATIVA_DIVERGENTE', 'O servidor não reconheceu esta tentativa com estes dados. Nada foi cancelado.', 409);
 const cancelamentoErrors = {
-  INTENCAO_DIVERGENTE: () => createAppError('CAIXA_TENTATIVA_DIVERGENTE', 'O servidor não reconheceu esta tentativa com estes dados. Nada foi cancelado.', 409),
+  INTENCAO_DIVERGENTE: tentativaDivergente,
+  INTENCAO_PERIODO: tentativaDivergente,
+  INTENCAO_CANCELADA: tentativaDivergente,
   ATOR_SEM_VINCULO: () => createAppError('CAIXA_SEM_VINCULO', 'Seu acesso a esta empresa não está ativo. Nada foi cancelado.', 403)
 };
 function mapCancelamentoError(error) {
@@ -602,7 +605,68 @@ class SupabaseRepository {
     return Boolean(data?.length);
   }
 
-  async saveCheckoutClose({ payload, resolved, preview, autoria = {}, transactionClient, unidadeOrigemId }) {
+  // Identificação de uma agenda sem cliente, dentro do mesmo BEGIN da venda/ledger.
+  // A 046 pega FOR SHARE sobre a agenda ao vincular a comanda. Serializamos com
+  // esse lock e consultamos a relação numa instrução posterior (snapshot fresco).
+  async identificarClienteNoCheckout(identificacao, autoria, tx) {
+    if (!identificacao) return;
+    if (!tx) throw createAppError('CHECKOUT_TRANSACAO_NECESSARIA', 'Identificar este horário requer fechamento transacional. Nada foi gravado.', 503);
+    const { clienteId, ag, rascunho } = identificacao;
+    const recusa = () => createAppError('AGENDAMENTO_CLIENTE_ALTERADO', 'O horário mudou ou já foi fechado. Confira a agenda antes de cobrar.', 409, { identificacaoRecusada: true });
+    const anteriorId = rascunho ? rascunho.anteriorId : null;
+    const { rows: atuais } = await tx.query('select id, cliente_id from public.agendamentos where empresa_id=$1 and id=$2 for update', [this.empresaId, ag.id]);
+    if (atuais.length !== 1) throw recusa();
+    let ultimo;
+    if (rascunho) {
+      // Só a última identificação iniciada por este operador pode ser alterada ou desfeita.
+      // O histórico e a linha são conferidos sob a mesma trava; chaves repetidas não criam outro evento.
+      const { rows: eventos } = await tx.query(`select id, payload from public.agendamento_eventos
+        where empresa_id=$1 and agendamento_id=$2 and tipo='cliente_identificado'
+        order by created_at desc, id desc limit 1`, [this.empresaId, ag.id]);
+      ultimo = eventos[0];
+      const doOperador = ultimo?.payload?.origem === 'checkout_rascunho' && ultimo.payload.actor_id === autoria.actorId;
+      const { rows: usados } = await tx.query(`select id from public.agendamento_eventos
+        where empresa_id=$1 and agendamento_id=$2 and tipo='cliente_identificado' and payload->>'chave'=$3 limit 1`, [this.empresaId, ag.id, rascunho.chave]);
+      if (usados.length) {
+        if (doOperador && usados[0].id === ultimo.id && ultimo.payload.cliente_de === anteriorId &&
+            ultimo.payload.cliente_para === clienteId && atuais[0].cliente_id === clienteId) return { id: ag.id, cliente_id: clienteId, eventoId: ultimo.id };
+        throw recusa(); // resposta atrasada de uma escolha já desfeita não pode ressuscitá-la
+      }
+      if (anteriorId !== null && (!doOperador || ultimo.id !== rascunho.eventoId || ultimo.payload.cliente_para !== anteriorId)) throw recusa();
+      if (anteriorId === null && clienteId === null) throw recusa();
+    }
+    const { rows } = await tx.query(
+      `update public.agendamentos a set cliente_id=$3, updated_at=case when $12::boolean then clock_timestamp() else now() end, updated_by=$4
+        where a.empresa_id=$1 and a.id=$2 and a.cliente_id is not distinct from $11::uuid and a.status=$5
+          and a.profissional_id is not distinct from $6::uuid and a.unidade_id is not distinct from $7::uuid
+          and a.data=$8::date and a.horario=$9::time and a.servico_id is not distinct from $10::uuid
+          and a.deposit_status='none'
+          and ($3::uuid is null or exists (select 1 from public.clientes c where c.empresa_id=a.empresa_id and c.id=$3 and c.ativo))
+          and not exists (select 1 from public.checkout_agendamentos_046 v where v.empresa_id=a.empresa_id and v.agendamento_id=a.id)
+          and (not $12::boolean or (a.grupo_id is null and not exists (select 1 from public.agendamento_acessos x
+            where x.empresa_id=a.empresa_id and x.agendamento_id=a.id and x.revogado_em is null)))
+        returning a.id, a.cliente_id`,
+      [this.empresaId, ag.id, clienteId, autoria.actorId, ag.status, ag.profissional_id ?? null, ag.unidade_id ?? null, ag.data, ag.horario, ag.servico_id ?? null, anteriorId, Boolean(rascunho)]
+    );
+    if (rows.length !== 1) throw recusa();
+    const evento = await tx.query('insert into public.agendamento_eventos (empresa_id, agendamento_id, tipo, payload, created_at) values ($1,$2,$3,$4::jsonb,clock_timestamp()) returning id',
+      [this.empresaId, ag.id, 'cliente_identificado', JSON.stringify({ de: ag.status, para: ag.status, origem: rascunho ? 'checkout_rascunho' : 'checkout', actor_id: autoria.actorId, actor_type: 'user', cliente_de: anteriorId, cliente_para: clienteId, ...(rascunho ? { chave: rascunho.chave } : {}) })]);
+    return { ...rows[0], eventoId: evento.rows[0].id };
+  }
+
+  // #327: identificar antes do fechamento usa a mesma trava da venda. A 046 verifica unidade,
+  // mas não o cliente no checkout comum. Reler o titular sob FOR SHARE antes da RPC fecha a corrida.
+  async conferirClienteVinculadoNoCheckout(payload, tx, clienteEsperado = payload.clienteId || payload.cliente_id || null, exclusiva = false) {
+    if (!tx) return; // a identificação prévia é oferecida apenas no fluxo transacional
+    const ids = [...new Set([payload.agendamentoId, ...(payload.agendamentoIds || [])].filter(Boolean))].sort();
+    if (!ids.length) return;
+    const { rows } = await tx.query(`select id, cliente_id from public.agendamentos where empresa_id=$1 and id=any($2::uuid[]) order by id for ${exclusiva ? 'update' : 'share'}`, [this.empresaId, ids]);
+    if (rows.length !== ids.length || rows.some(a => a.cliente_id !== clienteEsperado)) {
+      throw createAppError('AGENDAMENTO_CLIENTE_ALTERADO', 'O cliente do atendimento mudou. Confira a comanda antes de cobrar.', 409, { identificacaoRecusada: true });
+    }
+  }
+
+  async saveCheckoutClose({ payload, resolved, preview, autoria = {}, transactionClient, unidadeOrigemId, identificacao, clienteEsperadoNoVinculo }) {
     const agendamentoIds = Array.isArray(payload.agendamentoIds) && payload.agendamentoIds.length > 1 ? payload.agendamentoIds : undefined;
     const rpcPayload = {
       id: payload.id || null,
@@ -624,13 +688,18 @@ class SupabaseRepository {
       }
     };
 
+    if (identificacao) await this.identificarClienteNoCheckout(identificacao, autoria, transactionClient);
+    if (clienteEsperadoNoVinculo !== undefined) await this.conferirClienteVinculadoNoCheckout(payload, transactionClient, clienteEsperadoNoVinculo);
     if (transactionClient) {
       try {
         const { rows } = await transactionClient.query(
           'select public.checkout_close_autoria($1,$2::jsonb,$3::jsonb,$4,$5) as data',
           [this.empresaId, rpcPayload, preview, autoria.actorId || null, autoria.integrationId || null]
         );
-        return rows[0].data;
+        const salvo = rows[0].data;
+        // RPC idempotente não autoriza vincular um cliente nesta transação: rollback.
+        if (identificacao && salvo.idempotent) throw createAppError('CHECKOUT_CONFIRMATION_PENDING', 'Confira o fechamento anterior.', 503);
+        return salvo;
       } catch (error) { throw mapCheckoutError(error); }
     }
     const { data, error } = await this.supabase.rpc('checkout_close_autoria', {
@@ -645,7 +714,7 @@ class SupabaseRepository {
   }
 
   // Fechamento com uso de plano de assinatura (022): mesmo payload do fechamento de sempre + usos.
-  async saveCheckoutCloseAssinatura({ payload, resolved, preview, autoria = {}, usos, transactionClient, unidadeOrigemId }) {
+  async saveCheckoutCloseAssinatura({ payload, resolved, preview, autoria = {}, usos, transactionClient, unidadeOrigemId, identificacao, clienteEsperadoNoVinculo }) {
     const agendamentoIds = Array.isArray(payload.agendamentoIds) && payload.agendamentoIds.length > 1 ? payload.agendamentoIds : undefined;
     const rpcPayload = {
       id: payload.id || null,
@@ -662,13 +731,18 @@ class SupabaseRepository {
     };
     const semItem = () => createAppError('ASSINATURA_USO_SEM_ITEM', 'Não foi possível ligar o uso do plano ao item da comanda; nada foi gravado.', 409);
     // Hotfix H: dentro da transação do fechamento (ledger M16 na mesma transação).
+    if (identificacao) await this.identificarClienteNoCheckout(identificacao, autoria, transactionClient);
+    if (clienteEsperadoNoVinculo !== undefined) await this.conferirClienteVinculadoNoCheckout(payload, transactionClient, clienteEsperadoNoVinculo);
     if (transactionClient) {
       try {
         const { rows } = await transactionClient.query(
           'select public.checkout_close_assinatura($1,$2::jsonb,$3::jsonb,$4::jsonb,$5,$6) as data',
           [this.empresaId, rpcPayload, preview, JSON.stringify(usos), autoria.actorId || null, autoria.integrationId || null]
         );
-        return rows[0].data;
+        const salvo = rows[0].data;
+        // RPC idempotente não autoriza vincular um cliente nesta transação: rollback.
+        if (identificacao && salvo.idempotent) throw createAppError('CHECKOUT_CONFIRMATION_PENDING', 'Confira o fechamento anterior.', 503);
+        return salvo;
       } catch (err) {
         if (err && err.code === 'P0002') throw semItem();
         throw mapCheckoutError(err);

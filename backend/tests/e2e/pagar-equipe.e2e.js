@@ -16,11 +16,34 @@ const confere = (rotulo, ok, detalhe = '') => { console.log(`${ok ? 'OK ' : 'FAL
 const brl = v => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(Number(v) / 100).replace(/\s/g, '');
 const semEspaco = s => String(s).replace(/\s/g, '');
 
+const ORIGENS_LOCAIS = new Set([new URL(WEB).origin, new URL(API).origin]);
+const TABELAS_FINANCEIRAS = [
+  'professional_wallet_ledger',
+  'professional_settlement_batches',
+  'professional_wallet_accounts',
+  'professional_advances',
+  'cash_flow_ledger'
+];
+const retratoFinanceiro = async () => {
+  const entradas = await Promise.all(TABELAS_FINANCEIRAS.map(async t => {
+    const linhas = await db(t);
+    return [t, [...linhas].sort((a, b) => String(a?.id ?? '').localeCompare(String(b?.id ?? '')))];
+  }));
+  const tabelas = Object.fromEntries(entradas);
+  return { tabelas, json: JSON.stringify(tabelas) };
+};
+
 async function entrar(b, email) {
   const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const p = await ctx.newPage();
-  p.erros = []; p.toques = 0;
+  p.erros = []; p.toques = 0; p.origensExternas = []; p.pedidosLotes = 0; p.escritasFinanceiras = [];
   p.on('pageerror', e => { p.erros.push(e.message); console.error('RUNTIME', e.stack); });
+  p.on('request', r => {
+    const u = new URL(r.url());
+    if ((u.protocol === 'http:' || u.protocol === 'https:') && !ORIGENS_LOCAIS.has(u.origin)) p.origensExternas.push(r.url());
+    if (u.pathname === '/api/contas/equipe/lotes') p.pedidosLotes += 1;
+    if (r.method() !== 'GET' && /^\/api\/(contas|comissoes|caixa|checkout)/.test(u.pathname)) p.escritasFinanceiras.push(`${r.method()} ${u.pathname}`);
+  });
   p.on('response', r => { if (r.status() >= 400) p.erros.push(`${r.status()} ${new URL(r.url()).pathname}`); });
   p.on('console', m => { if (m.type() === 'error' && /Content Security Policy/i.test(m.text())) p.erros.push('CSP: ' + m.text()); });
   await p.goto(BASE); await p.waitForSelector('#loginScreen:not(.hidden)');
@@ -65,12 +88,15 @@ const confirmarDialogo = async p => {
   await prof.locator(`#metasEquipe [data-equipe-prof="${ana.id}"] button`).click();
   await prof.waitForSelector('#mgDrawer[open] #o5ProfDisponivel');
   confere('profissional: drawer sem botão de pagar', !(await prof.isVisible('#mgPagar')));
+  confere('profissional: sem prévia semanal e sem chamada a /contas/equipe/lotes', !(await prof.isVisible('#pePrevia')) && prof.pedidosLotes === 0, String(prof.pedidosLotes));
+  confere('profissional: zero origens externas', prof.origensExternas.length === 0, JSON.stringify(prof.origensExternas));
   confere('profissional: sem erros (nenhum 403 de plano)', prof.erros.length === 0, JSON.stringify(prof.erros));
 
   // Gestão: abrir a tela.
   const admin = await entrar(b, 'admin@dev.local');
   await admin.click('#navGestao'); await admin.click('#navMetas');
   await admin.waitForSelector('#btnPagarEquipe:not(.hidden)');
+  const retratoAntesPrevia = await retratoFinanceiro();
   await admin.click('#btnPagarEquipe'); await pronto(admin);
   confere('tela: unidade sempre visível', /Unidade:/.test(await admin.innerText('#peUnidade')));
   confere('tela: semana fechada pré-selecionada', /^Semana \d{2}\/\d{2} a \d{2}\/\d{2}/.test(await admin.innerText('#pePeriodoResumo')));
@@ -81,6 +107,36 @@ const confirmarDialogo = async p => {
   await pronto(admin);
   const d = hojeSP.slice(8, 10) + '/' + hojeSP.slice(5, 7);
   confere('período escolhido no calendário', (await admin.innerText('#pePeriodoResumo')).includes(`${d} a ${d}`));
+
+  // Prévia semanal somente leitura (N2) antes de existir lote fechado: conferida contra o ledger (__db).
+  const diaSP = iso => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso));
+  const opsPrevia = new Set(['partner_quota', 'tip_exempt', 'tip_reversal', 'indemnity_no_show', 'advance_offset', 'bonus']);
+  const ledgerAntesPrevia = retratoAntesPrevia.tabelas.professional_wallet_ledger;
+  const lotesAntesPrevia = retratoAntesPrevia.tabelas.professional_settlement_batches;
+  const movDia = id => ledgerAntesPrevia
+    .filter(l => l.professional_id === id && l.unidade_id === unidade && diaSP(l.created_at) === hojeSP
+      && opsPrevia.has(l.tax_classification) && !(l.tax_classification === 'bonus' && l.source_type === 'min_guarantee_topup'))
+    .reduce((n, l) => n + Number(l.net_cents), 0);
+  const movEsperadoTotal = movDia(ana.id) + movDia(outro.id);
+  const prevTotalPeriodo = semEspaco(await admin.innerText('#pePrevia [data-pe-previa-total-periodo]'));
+  const prevTotalSaldo = semEspaco(await admin.innerText('#pePrevia [data-pe-previa-total-saldo]'));
+  confere('prévia N2: visível antes de lote fechado (SEM_LOTE)', lotesAntesPrevia.length === 0
+    && await admin.isVisible('#pePrevia .pe-previa') && /Somente leitura/.test(await admin.innerText('#pePrevia')));
+  confere('prévia N2: total do período e saldo conferem com ledger',
+    prevTotalPeriodo === brl(movEsperadoTotal) && prevTotalSaldo === brl(saldoInicialAna + saldoInicialOutro),
+    `${prevTotalPeriodo}/${prevTotalSaldo} vs ${brl(movEsperadoTotal)}/${brl(saldoInicialAna + saldoInicialOutro)}`);
+  confere('prévia N2: linhas por profissional com composição e zero botões de escrita',
+    await admin.locator(`#pePrevia [data-pe-previa-prof="${ana.id}"][data-pe-previa-disp="1"]`).count() === 1
+    && await admin.locator(`#pePrevia [data-pe-previa-prof="${outro.id}"][data-pe-previa-disp="1"]`).count() === 1
+    && /Comissão/.test(await admin.innerText(`#pePrevia [data-pe-previa-prof="${ana.id}"]`))
+    && /gorjeta/.test(await admin.innerText(`#pePrevia [data-pe-previa-prof="${ana.id}"]`))
+    && await admin.locator('#pePrevia button').count() === 0);
+  const retratoAposPrevia = await retratoFinanceiro();
+  confere('prévia N2: leitura pura sem escrita financeira, tabelas intactas e zero origens externas',
+    admin.escritasFinanceiras.length === 0
+    && retratoAposPrevia.json === retratoAntesPrevia.json
+    && admin.origensExternas.length === 0,
+    JSON.stringify({ escritas: admin.escritasFinanceiras, tabelasIguais: retratoAposPrevia.json === retratoAntesPrevia.json, externas: admin.origensExternas }));
 
   // Exceções no topo: semana não fechada -> "Fechar semana" (cenário de correção, fora da contagem).
   for (const p of [ana, outro]) {
@@ -177,6 +233,7 @@ const confirmarDialogo = async p => {
   confere('desktop: tela visível', await admin.isVisible('#pagarEquipe'));
   await admin.screenshot({ path: '/tmp/hopeos-pr6-pagar-equipe-desktop.png' });
   confere('gestão: sem erros/CSP', admin.erros.length === 0, JSON.stringify(admin.erros));
+  confere('gestão: zero origens externas', admin.origensExternas.length === 0, JSON.stringify(admin.origensExternas));
 
   } finally { await b.close(); }
   console.log('ERROS:', JSON.stringify(falhas));

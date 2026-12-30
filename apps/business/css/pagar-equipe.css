@@ -42,6 +42,21 @@
 .pe-conf-lista li span{min-width:0;overflow-wrap:anywhere}
 .pe-dialog textarea{width:100%;box-sizing:border-box;min-height:48px}
 .pe-conf-acoes{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+.pe-previa{margin:10px 0 12px;padding:10px;border:1px solid var(--border,#ddd);border-radius:12px;background:var(--bg-app,#fafafa)}
+.pe-previa-topo{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.pe-previa-topo .pe-sub{margin:0}
+.pe-previa-resumo{display:grid;grid-template-columns:1fr;gap:8px;margin:8px 0;padding:8px;border:1px solid var(--border,#ddd);border-radius:10px;background:var(--bg-surface,#fff)}
+.pe-previa-resumo dt{font-size:12px;color:var(--text-secondary)}
+.pe-previa-resumo dd{margin:2px 0 0;font-size:17px;font-weight:700;overflow-wrap:anywhere}
+.pe-previa-lista{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:8px}
+.pe-previa-linha{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;padding:8px;border:1px solid var(--border,#ddd);border-radius:10px;background:var(--bg-surface,#fff);min-width:0}
+.pe-previa-linha[data-pe-previa-disp="0"]{border-left:4px solid var(--error,#b3261e)}
+.pe-previa-nums{display:flex;flex-direction:column;gap:2px}
+.pe-previa-nums small{font-size:12px;color:var(--text-secondary)}
+.pe-previa-nums .pe-valor{text-align:left}
+.pe-previa-fora{color:var(--text-secondary)}
+.pe-previa-alerta{margin:4px 0 0;font-size:12px;line-height:1.4;color:var(--text-secondary);font-weight:600}
+.pe-previa-bloqueio{color:var(--error,#b3261e)}
 @media(max-width:759px){.pe-dialog{width:100%;margin:auto 0 0;border-radius:20px 20px 0 0;padding-bottom:max(20px,env(safe-area-inset-bottom))}}
-@media(min-width:600px){.pe-linha,.pe-excecao{grid-template-columns:minmax(0,1fr) auto auto}.pe-linha .pe-acao,.pe-excecao .pe-acao{grid-column:auto}.pe-lote{grid-template-columns:minmax(0,1fr) auto}.pe-lote .pe-acao{grid-column:auto}}
+@media(min-width:600px){.pe-linha,.pe-excecao{grid-template-columns:minmax(0,1fr) auto auto}.pe-linha .pe-acao,.pe-excecao .pe-acao{grid-column:auto}.pe-lote{grid-template-columns:minmax(0,1fr) auto}.pe-lote .pe-acao{grid-column:auto}.pe-previa-resumo{grid-template-columns:1fr 1fr}.pe-previa-linha{grid-template-columns:minmax(0,1fr) auto;align-items:center}.pe-previa-nums{align-items:flex-end}.pe-previa-nums .pe-valor{text-align:right}}
 @media(prefers-reduced-motion:reduce){.pe *,.pe-dialog{transition:none!important;animation:none!important}}

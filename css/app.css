@@ -1035,6 +1035,7 @@ dialog {
   box-shadow: 0 8px 24px rgba(0,0,0,0.3);
   padding: 0;
 }
+#conflict-dialog { margin: auto; } /* o reset tira a margem que centraliza a janela */
 
 /* Responsive timeline: week ≥768px, day <768px */
 @media (max-width: 767px) {

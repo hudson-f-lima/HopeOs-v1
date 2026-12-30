@@ -2,6 +2,7 @@ const { createAppError } = require('../errors');
 const { env } = require('../config/env');
 const repo = require('../repositories/Onda05Repository');
 const { equipeComSaldoDoLedger } = require('../services/alertasFinanceiros');
+const { agruparPreviaPeriodoLedger } = require('./previaPeriodoLedger');
 
 function cents(value, field = 'valor') {
   if (typeof value === 'bigint') return value;
@@ -89,6 +90,31 @@ function calculateNetCommissionCents({
 
 function menorCentavos(a, b) { return a < b ? a : b; }
 function positivo(valor) { return valor > 0n ? valor : 0n; }
+
+// Uma conta apenas para extrato e concessão. O acordo novo permanece sem
+// chamador: só poderá ser usado com base pura conciliada e vigência comprovada.
+function calculateAdvanceAllowanceCents({ available, openVales, maxPct, agreement }) {
+  let producedBase = available + openVales;
+  let availableToAdvance = available;
+  if (agreement !== undefined) {
+    if (agreement === null || agreement.pureProduced == null || agreement.pureAvailable == null) {
+      throw createAppError('ADVANCE_AGREEMENT_BASE_REQUIRED', 'Base de comissão do acordo indisponível.', 422);
+    }
+    producedBase = nonNeg(agreement.pureProduced, 'pureProduced');
+    const pureAvailable = nonNeg(agreement.pureAvailable, 'pureAvailable');
+    if (pureAvailable > producedBase || maxPct < 0n || maxPct > 100n) {
+      throw createAppError('ADVANCE_AGREEMENT_BASE_INVALID', 'Base de comissão do acordo inválida.', 422);
+    }
+    availableToAdvance = menorCentavos(available, pureAvailable);
+  }
+  const maxTotalVales = producedBase > 0n ? (producedBase * maxPct) / 100n : 0n;
+  let maxAdditional = positivo(maxTotalVales - openVales);
+  // No acordo novo, nem o valor informado como limite pode incluir outras rubricas.
+  if (agreement !== undefined) maxAdditional = menorCentavos(maxAdditional, positivo(availableToAdvance));
+  const remaining = maxAdditional > 0n ? menorCentavos(maxAdditional, availableToAdvance) : 0n;
+  return { producedBase, maxAdditional, remaining };
+}
+
 
 // O vale integral já foi debitado no ledger na concessão. O lote distribui essa
 // apropriação, sem outro débito. Quando a parcela faria o repasse superar o saldo
@@ -282,9 +308,9 @@ class ProfessionalAccountService {
     const avail = await tx.ledger.balance(scope, 'professional_wallet_ledger', professional_id);
     const openVales = nonNeg(acc.open_vales_balance_cents, 'open_vales_balance_cents');
     const maxPct = BigInt(acc.max_advance_pct ?? 80);
-    const producedBase = avail + openVales;
-    const maxTotalVales = producedBase > 0n ? (producedBase * maxPct) / 100n : 0n;
-    const maxAdditional = maxTotalVales > openVales ? maxTotalVales - openVales : 0n;
+    const { producedBase, maxAdditional } = calculateAdvanceAllowanceCents({
+      available: avail, openVales, maxPct
+    });
 
     if (amount > maxAdditional || amount > avail) {
       throw createAppError(
@@ -929,13 +955,13 @@ class ProfessionalAccountService {
       const run = t => this.getPaymentPlan(scope, { period_start: start, period_end: end }, { tx: t });
       return typeof this.store.readOnly === 'function' ? this.store.readOnly(run) : this.store.transaction(run);
     }
-    const [equipe, doPeriodo, lotesHistorico] = await Promise.all([
-      equipeComSaldoDoLedger(tx, scope),
+    const [equipe, lancamentos, doPeriodo, lotesHistorico] = await Promise.all([
+      repo.listTeamAccountsReadOnly(tx, scope),
+      tx.ledger.rows(scope, 'professional_wallet_ledger'),
       repo.listUnitPeriodBatchesReadOnly(tx, scope, start, end),
       repo.listUnitSettlementHistoryReadOnly(tx, scope)
     ]);
     const nomes = new Map(equipe.map(r => [r.professional_id, r.nome || null]));
-    const saldos = new Map(equipe.map(r => [r.professional_id, cents(r.available_balance_cents ?? 0, 'available_balance_cents')]));
     const ids = new Set(nomes.keys());
     const ativos = new Map();
     const estornados = new Map();
@@ -945,6 +971,20 @@ class ProfessionalAccountService {
       if (batch.status === 'reversed') estornados.set(pid, (estornados.get(pid) ?? 0) + 1);
       else if (!ativos.has(pid)) ativos.set(pid, batch);
     }
+    // A prévia usa a equipe ativa, como o saldo elegível. Lotes históricos permanecem
+    // nas linhas de conferência, mas não são integrantes da prévia.
+    // O saldo autoritativo não pode ser calculado omitindo centavos inválidos.
+    // A projeção tolera anomalias para explicar a prévia, mas o plano de pagamento
+    // deve falhar fechado antes de apresentar saldo/lote elegível incompleto.
+    for (const entrada of lancamentos) cents(entrada.net_cents, 'net_cents');
+    const previa = agruparPreviaPeriodoLedger(lancamentos, {
+      ids: [...nomes.keys()],
+      start,
+      end,
+      timeZone: env.APP_TIMEZONE
+    });
+    // Lotes históricos podem trazer inativos. O saldo para pagamento pertence à equipe ativa.
+    const saldos = new Map(equipe.map(r => [r.professional_id, previa.saldos.get(r.professional_id) ?? 0n]));
     let total = 0n; let quantidade = 0;
     const bloqueios = [];
     const linhas = [...ids].map(pid => {
@@ -964,6 +1004,7 @@ class ProfessionalAccountService {
         saldo_centavos: saldo.toString(),
         situacao,
         estornados_no_periodo: estornados.get(pid) ?? 0,
+        previa_periodo: previa.porProfissional.get(pid) ?? null,
         lote: lote ? {
           id: lote.id, status: lote.status,
           comissao_centavos: String(lote.pure_commission_cents ?? 0),
@@ -983,6 +1024,7 @@ class ProfessionalAccountService {
     }));
     return {
       unidade_id: scope.unidade_id, periodo_inicio: start, periodo_fim: end, linhas,
+      previa_periodo: previa.resumo,
       lote: { total_centavos: total.toString(), quantidade, bloqueios },
       historico
     };
@@ -1023,9 +1065,9 @@ class ProfessionalAccountService {
     const avail = cents(acc.available_balance_cents, 'available_balance_cents');
     const openVales = nonNeg(acc.open_vales_balance_cents, 'open_vales_balance_cents');
     const maxPct = BigInt(acc.max_advance_pct ?? 80);
-    const producedBase = avail + openVales;
-    const maxTotalVales = producedBase > 0n ? (producedBase * maxPct) / 100n : 0n;
-    const remainingAdvanceAllowance = maxTotalVales > openVales ? (maxTotalVales - openVales < avail ? maxTotalVales - openVales : avail) : 0n;
+    const { producedBase, remaining: remainingAdvanceAllowance } = calculateAdvanceAllowanceCents({
+      available: avail, openVales, maxPct
+    });
 
     const [advances, batches] = await Promise.all([
       repo.listAdvances(tx, scope, professionalId),
@@ -1054,5 +1096,6 @@ class ProfessionalAccountService {
 
 module.exports = {
   ProfessionalAccountService,
-  calculateNetCommissionCents
+  calculateNetCommissionCents,
+  calculateAdvanceAllowanceCents
 };

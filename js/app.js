@@ -12,7 +12,7 @@ import {
 import { readAuthStorage, writeAuthStorage } from './auth-storage.js';
 import {
   state, stateBus, loadCatalog, loadWeekAgenda, loadWeekExcecoes,
-  notifyCatalogUpdated, notifyAgendaUpdated, sessionPode
+  notifyCatalogUpdated, notifyAgendaUpdated, sessionPode, capturarContextoAgenda
 } from './state.js';
 import { 
   centsToBRL, 
@@ -28,6 +28,7 @@ import { initAgenda, openNovoAgendamentoModal, updateNovoAgendamentoPreview, ref
 import { initCheckout, onServicoSelected, onCheckoutFieldChanged, rotuloDeServico } from './ui/checkout.js';
 import { initContasOnda05 } from './ui/contasOnda05.js';
 import { initComandaTela } from './ui/comandaTela.js';
+import { initAgendaNovo } from './ui/agendaNovo.js';
 import { initRetornoCliente } from './ui/retornoCliente.js';
 import { initComandas, abrirComandas } from './ui/comandas.js';
 import { initDashboard, atualizarDashboard } from './ui/dashboard.js';
@@ -45,7 +46,7 @@ import { initPainelBento, abrirFolha, fecharFolhas, folhaAberta, atualizarCartoe
 import { initDesempenho, atualizarAcessoDesempenho, fecharDesempenho } from './ui/desempenhoSalao.js';
 import {
   initCadastros,
-  openListaEsperaModal
+  openListaEsperaModal, renderProdutosList
 } from './ui/cadastros.js';
 import { initEquipe } from './ui/equipe.js';
 import { initComissoes } from './ui/comissoes.js';
@@ -263,6 +264,27 @@ function initNavegacao() {
     app.inert = true;
     caixaGestao.scrollTop = gestaoScroll.get(btn.dataset.subtab) || 0;
     tituloDetalhe.focus({ preventScroll: true });
+    if (btn.dataset.subtab === 'produtos') {
+      // Estoque muda no checkout/estorno (inclusive em outro aparelho). Só
+      // consultar quando a gestão pede o estoque, sem duplicar a leitura na venda.
+      const lista = document.getElementById('listProdutos');
+      const filtro = document.getElementById('chkProdutosInativos');
+      const contextoValido = capturarContextoAgenda();
+      const pedido = Symbol('estoque');
+      lista.pedidoEstoque = pedido;
+      lista.textContent = 'Consultando estoque…';
+      filtro.disabled = true;
+      loadCatalog({ seguirAtual: true }).then(catalogo => {
+        if (!contextoValido() || lista.pedidoEstoque !== pedido) return;
+        if (!catalogo) throw new Error('Estoque não confirmado');
+        renderProdutosList();
+        filtro.disabled = false;
+      }).catch(() => {
+        if (contextoValido() && lista.pedidoEstoque === pedido) {
+          lista.textContent = 'Não foi possível confirmar o estoque. Feche e abra Produtos para tentar de novo.';
+        }
+      });
+    }
   });
   const fechar = () => closeModal('sheetGestao');
   fecharGestao.addEventListener('click', fechar);
@@ -741,6 +763,7 @@ async function init() {
     initRetornoCliente();
     initContasOnda05();
     initComandaTela();
+    initAgendaNovo();
     initComandas(() => showTab('checkout', { abrirLista: false }));
     initDashboard();
     initCockpit();
@@ -842,29 +865,34 @@ async function init() {
       valueFn: c => c.id,
       busca: BUSCA_CLIENTE,
       detalheFn: c => c.apelido,
-      onSelect: (clienteId) => { avisarReguaCliente(clienteId); }
+      fixa: true,
+      onSelect: (clienteId) => { avisarReguaCliente(clienteId); stateBus.dispatchEvent(new CustomEvent('agenda:novo-escolha')); }
     });
 
     state.fuzzyAgServico = new FuzzyField('agServico', state.catalog.servicos.filter(s => s.ativo !== false), {
       labelFn: s => `${s.nome} (${centsToBRL(s.valor_centavos)})`,
       valueFn: s => s.id,
+      fixa: true,
       onSelect: (servicoId) => {
         const links = state.catalog.profissional_servicos || [];
         const linkedProfIds = links.filter(l => l.servico_id === servicoId).map(l => l.profissional_id);
         state.fuzzyAgProfissional.setItems(state.catalog.profissionais.filter(p => p.ativo !== false && linkedProfIds.includes(p.id)));
         updateNovoAgendamentoPreview();
         refreshAgendaSlots();
+        stateBus.dispatchEvent(new CustomEvent('agenda:novo-escolha'));
       }
     });
 
     state.fuzzyAgProfissional = new FuzzyField('agProfissional', state.catalog.profissionais.filter(p => p.ativo !== false), {
       labelFn: p => p.nome,
       valueFn: p => p.id,
+      fixa: true,
       onSelect: (profissionalId) => {
         const links = state.catalog.profissional_servicos || [];
         const linkedServiceIds = links.filter(l => l.profissional_id === profissionalId).map(l => l.servico_id);
         state.fuzzyAgServico.setItems(state.catalog.servicos.filter(s => s.ativo !== false && linkedServiceIds.includes(s.id)));
         refreshAgendaSlots();
+        stateBus.dispatchEvent(new CustomEvent('agenda:novo-escolha'));
       }
     });
 

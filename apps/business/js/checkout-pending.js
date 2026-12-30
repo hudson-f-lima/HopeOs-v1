@@ -4,6 +4,9 @@ import { conferirRascunho, lerRascunho, rascunhoExpirou, soltarRascunho } from '
 const BANCO = 'hopeos.checkout';
 const PENDENCIAS = 'pendentes';
 
+// Preço combinado ou cortesia (D-150). Só aparece no item que tem: pendência sem ajuste continua idêntica.
+const ajusteDoPedido = ({ tipo, valorCentavos }) => (tipo === 'cortesia' ? { tipo } : { tipo, valorCentavos });
+
 export function dadosDoFechamento(body) {
   const { clienteId, idempotencyKey, itens, payments, carteira, gorjetaCentavos, descontoCentavos, agendamentoId, agendamentoIds } = body;
   const ids = Array.isArray(agendamentoIds) ? agendamentoIds.filter(Boolean) : [];
@@ -11,8 +14,8 @@ export function dadosDoFechamento(body) {
     clienteId: clienteId || null,
     idempotencyKey,
     ...(body.revisaoFinanceira ? { revisaoFinanceira: body.revisaoFinanceira } : {}),
-    itens: itens.map(({ tipo, servicoId, produtoId, quantidade, profissionalId, assinaturaId }) => (
-      tipo === 'servico' ? { tipo, servicoId, profissionalId, assinaturaId } : { tipo, produtoId, quantidade, profissionalId }
+    itens: itens.map(({ tipo, servicoId, produtoId, quantidade, profissionalId, assinaturaId, ajustePreco }) => (
+      tipo === 'servico' ? { tipo, servicoId, profissionalId, assinaturaId, ...(ajustePreco ? { ajustePreco: ajusteDoPedido(ajustePreco) } : {}) } : { tipo, produtoId, quantidade, profissionalId }
     )),
     payments: payments.map(({ formaCode, valorCentavos }) => ({ formaCode, valorCentavos })),
     // Pendência gravada antes da D-146 não tem o campo e continua sem: o servidor precisa saber a diferença.

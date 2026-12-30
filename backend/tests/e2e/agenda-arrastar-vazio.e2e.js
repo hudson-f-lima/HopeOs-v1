@@ -10,6 +10,7 @@
 //      ("10:00–10:50 (50 min)"); soltar → Bloquear já marca o trecho → bloqueio 10:00–10:50;
 //   4) o toque curto no vazio continua abrindo a escolha sem trecho.
 const { chromium } = require('playwright');
+const formulario = require('./montar-agendamento');
 const { randomUUID } = require('crypto');
 const API = 'http://127.0.0.1:3399';
 const APP = `http://127.0.0.1:5599/index.html?apiBase=${API}/api`;
@@ -20,6 +21,7 @@ const plantar = async (t, linhas) => {
 };
 const falhas = [];
 const confere = (rotulo, ok, detalhe = '') => { console.log(`${ok ? 'OK ' : 'FALHOU'} ${rotulo}${detalhe ? ' | ' + detalhe : ''}`); if (!ok) falhas.push(rotulo); };
+const emOito = new Date(Date.now() + 8 * 864e5).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
 const amanha = new Date(Date.now() + 864e5).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
 
 (async () => {
@@ -28,7 +30,8 @@ const amanha = new Date(Date.now() + 864e5).toLocaleDateString('en-CA', { timeZo
   const corte = (await db('servicos')).find(s => s.nome === 'Corte');
   const vizinho = { id: randomUUID(), empresa_id: empresa.id, nome: 'Vizinho Vazio', ativo: true };
   await plantar('clientes', [vizinho]);
-  await plantar('agendamentos', [{ id: randomUUID(), empresa_id: empresa.id, profissional_id: ana.id, servico_id: corte.id, cliente_id: vizinho.id, data: amanha, horario: '11:00:00', duracao_min: 30, status: 'agendado', valor_centavos: 6000 }]);
+  await plantar('agendamentos', [{ id: randomUUID(), empresa_id: empresa.id, profissional_id: ana.id, servico_id: corte.id, cliente_id: vizinho.id, data: amanha, horario: '11:00:00', duracao_min: 30, status: 'agendado', valor_centavos: 6000 },
+    { id: randomUUID(), empresa_id: empresa.id, profissional_id: ana.id, servico_id: corte.id, cliente_id: vizinho.id, data: emOito, horario: '10:30:00', duracao_min: 30, status: 'agendado', valor_centavos: 6000 }]);
 
   const b = await chromium.launch();
   const ctx = await b.newContext({ viewport: { width: 390, height: 844 } });
@@ -76,13 +79,20 @@ const amanha = new Date(Date.now() + 864e5).toLocaleDateString('en-CA', { timeZo
   confere('a escolha mostra o trecho no título', /09:20–10:00 \(40 min\)/.test(titulo), titulo);
   await p.click('#btnSlotAgendar'); await p.waitForSelector('#modalNovoAgendamento:not(.hidden)');
   confere('o formulário vem com 09:20', (await p.inputValue('#agHorario')) === '09:20');
-  await p.click('#agCliente'); await p.fill('#agCliente', 'Cliente'); await p.waitForTimeout(300);
-  await p.locator('#agCliente ~ div [data-value]').first().click();
-  await p.click('#agServico'); await p.fill('#agServico', 'Corte'); await p.waitForTimeout(300);
-  await p.locator('#agServico ~ div [data-value]').first().click(); await p.waitForTimeout(900);
+  await formulario.escolherCliente(p, 'Cliente');
+  await formulario.escolherServico(p, 'Corte'); await p.waitForTimeout(900);
   const prev = (await p.textContent('#agDuracaoPreview')).replace(/\s+/g, ' ');
   confere('mostra a duração escolhida e o botão da duração do serviço', /Duração: 40 min, escolhida na agenda \(até 10:00\)/.test(prev) && /Usar a do serviço \(\d+ min\)/.test(prev), prev);
-  await p.click('#btnConfirmarNovoAgendamento'); await p.waitForTimeout(1500);
+  // A duração escolhida é maior ou menor que a do serviço: "Livre" vale para o trecho inteiro.
+  const diz = re => p.waitForFunction(r => new RegExp(r).test(document.getElementById('anSituacao').innerText), re.source, { timeout: 8000 }).then(() => true, () => false);
+  await p.evaluate(async () => { (await import('/js/state.js')).state.agDuracaoEscolhida = 95; });
+  await formulario.definirQuando(p, emOito, '09:20');
+  confere('trecho longo que bate num horário de outra semana não aparece "Livre"', await diz(/Não cabe|Sem conferir/), await p.innerText('#anSituacao'));
+  await formulario.definirQuando(p, emOito, '11:00');
+  confere('trecho longo todo livre aparece "Livre" até o fim dele', await diz(/^Livre[^]*11:00 às 12:35/), await p.innerText('#anSituacao'));
+  await p.evaluate(async () => { (await import('/js/state.js')).state.agDuracaoEscolhida = 40; });
+  await formulario.definirQuando(p, amanha, '09:20');
+  await formulario.agendar(p); await p.waitForTimeout(1500);
   const novo = (await db('agendamentos')).find(a => a.profissional_id === ana.id && a.data === amanha && String(a.horario).startsWith('09:20') && a.status === 'agendado');
   confere('gravado 09:20 com 40 min', Boolean(novo && novo.duracao_min === 40), JSON.stringify(novo && [novo.horario, novo.duracao_min]));
 
