@@ -18,7 +18,7 @@ const http = require('http');
 const { env } = require('../src/config/env');
 const clock = require('../src/config/clock');
 const { setAuthProvider } = require('../src/auth/provider');
-const { setIdentityStore, createMemoryIdentityStore } = require('../src/auth/identityStore');
+const { setIdentityStore, getIdentityStore, createMemoryIdentityStore } = require('../src/auth/identityStore');
 const { installMemoryBackend } = require('../src/dev/memoryBackend');
 const { createAppError } = require('../src/errors');
 const { app } = require('../src/app');
@@ -58,11 +58,11 @@ memoria = installMemoryBackend({
 });
 
 let base;
-function request(p, token = 'p.admin.s', unidadeId) {
+function request(p, token = 'p.admin.s', unidadeId, empresaId) {
   return new Promise((resolve, reject) => {
-    const req = http.request(base + p, { headers: token ? { authorization: `Bearer ${token}`, ...(unidadeId ? { 'X-Unidade-Id': unidadeId } : {}) } : {} }, res => {
+    const req = http.request(base + p, { headers: token ? { authorization: `Bearer ${token}`, ...(unidadeId ? { 'X-Unidade-Id': unidadeId } : {}), ...(empresaId ? { 'X-Empresa-Id': empresaId } : {}) } : {} }, res => {
       let raw = ''; res.on('data', c => { raw += c; });
-      res.on('end', () => { let data = null; try { data = JSON.parse(raw); } catch (_) {} resolve({ status: res.statusCode, data }); });
+      res.on('end', () => { let data = null; try { data = JSON.parse(raw); } catch (_) {} resolve({ status: res.statusCode, data, headers: res.headers }); });
     });
     req.on('error', reject); req.end();
   });
@@ -130,6 +130,84 @@ test('CP05 unidade selecionada: vínculo da agenda decide; sem vínculo não atr
   } finally {
     linhas.splice(linhas.length - vendas.length);
     agendamentos.splice(agendamentos.length - 2);
+  }
+});
+
+test('CP06 recibo da agenda pelo vínculo 046, não pela data: agrupado, estorno, sem efeito e isolamento', async () => {
+  const db = memoria.db || memoria;
+  const aid = 'b0000000-0000-4000-8000-000000000006';
+  const bid = 'b0000000-0000-4000-8000-000000000007';
+  const cid = 'b0000000-0000-4000-8000-000000000008';
+  const outro = 'b0000000-0000-4000-8000-000000000009';
+  const venda = 'd0000000-0000-4000-8000-000000000006';
+  const v2 = 'd0000000-0000-4000-8000-000000000007';
+  const tamanhos = Object.fromEntries(['agendamentos','comandos','checkout_agendamentos_046','comanda_estornos'].map(k => [k, db[k].length]));
+  db.agendamentos.push(...[aid,bid,cid,outro].map((id,i) => ({ id, empresa_id: E, unidade_id: i===3 ? UNIT2 : UNIT, data: '2026-11-05', status:'concluido' })));
+  db.comandos.push(com(venda,'2026-11-20','09:00:00',5000), com(v2,'2026-11-20','09:00:00',10000));
+  db.checkout_agendamentos_046.push(...[aid,bid].map(agendamento_id => ({empresa_id:E, agendamento_id, comando_id:venda, unidade_id:UNIT})), { empresa_id: E, agendamento_id:outro, comando_id:v2, unidade_id:UNIT2 });
+  db.comanda_estornos.push({id:'est334',empresa_id:E,comando_id:venda,tipo:'parcial',data:'2026-11-21',reembolso_centavos:2000,itens_centavos:2000});
+  try {
+    const antes = JSON.stringify(db);
+    for (const id of [aid,bid]) {
+      const r = await request('/api/agenda/'+id+'/comanda','p.gestor.s',UNIT);
+      assert.strictEqual(r.status,200,JSON.stringify(r.data));
+      assert.strictEqual(r.data.data.comanda.id,venda);
+      assert.strictEqual(r.data.data.comanda.data,'2026-11-20');
+      assert.strictEqual(r.data.data.comanda.totalRecebidoCentavos,5000);
+      assert.strictEqual(r.data.data.comanda.status,'estornado_parcial');
+      assert.strictEqual(r.data.data.quantidadeHorarios,2);
+      assert.strictEqual(r.data.data.comanda.estornavel,false);
+    }
+    assert.strictEqual((await request('/api/agenda/'+cid+'/comanda','p.gestor.s',UNIT)).status,404);
+    assert.strictEqual((await request('/api/agenda/'+outro+'/comanda','p.gestor.s',UNIT)).status,404);
+    const negada = await request('/api/agenda/'+aid+'/comanda','p.prof.s',UNIT);
+    assert.strictEqual(negada.status,403);
+    assert(negada.headers['ratelimit-policy'], 'limite da rota deve preceder a autorização');
+    assert.strictEqual((await request('/api/agenda/'+aid+'/comanda',null)).status,401);
+    assert.strictEqual(JSON.stringify(db),antes);
+    // Se uma outra etapa do recibo pertence a outra unidade, nem o horário
+    // autorizado permite revelar itens de todo o grupo.
+    db.checkout_agendamentos_046.push({empresa_id:E,agendamento_id:outro,comando_id:venda,unidade_id:UNIT2});
+    assert.strictEqual((await request('/api/agenda/'+aid+'/comanda','p.gestor.s',UNIT)).status,404);
+    db.checkout_agendamentos_046.pop();
+  } finally { for (const [k,n] of Object.entries(tamanhos)) db[k].splice(n); }
+});
+
+test('CP07 limite focal de consulta: escopo por ator e empresa, sem alterações financeiras', async () => {
+  const db = memoria.db || memoria;
+  const memberships = getIdentityStore().db.empresa_memberships;
+  const horarioA = 'b0000000-0000-4000-8000-000000000010';
+  const horarioB = 'b0000000-0000-4000-8000-000000000011';
+  const vendaA = 'd0000000-0000-4000-8000-000000000010';
+  const vendaB = 'd0000000-0000-4000-8000-000000000011';
+  const tamanhos = Object.fromEntries(['agendamentos','comandos','checkout_agendamentos_046'].map(k => [k, db[k].length]));
+  memberships.push({ id: 'm5', empresa_id: EB, user_id: ADMIN, role: 'admin', status: 'ativo' });
+  db.agendamentos.push(
+    {id:horarioA,empresa_id:E,unidade_id:UNIT,data:'2026-11-20',status:'concluido'},
+    {id:horarioB,empresa_id:EB,unidade_id:null,data:'2026-11-20',status:'concluido'}
+  );
+  db.comandos.push(com(vendaA,'2026-11-20','09:00:00',5000), com(vendaB,'2026-11-20','09:00:00',6000,EB));
+  db.checkout_agendamentos_046.push(
+    {empresa_id:E,agendamento_id:horarioA,comando_id:vendaA,unidade_id:UNIT},
+    {empresa_id:EB,agendamento_id:horarioB,comando_id:vendaB,unidade_id:null}
+  );
+  try {
+    const antes = JSON.stringify(db);
+    const rotaA = '/api/agenda/'+horarioA+'/comanda';
+    for (let i=0; i<30; i++) {
+      const r = await request(rotaA, 'p.admin.s', UNIT, E);
+      assert.strictEqual(r.status, 200);
+    }
+    const limitada = await request(rotaA, 'p.admin.s', UNIT, E);
+    assert.strictEqual(limitada.status, 429);
+    assert.strictEqual(code(limitada), 'API_RATE_LIMITED');
+    assert(Number(limitada.headers['retry-after']) > 0);
+    assert.strictEqual((await request(rotaA, 'p.gestor.s', UNIT, E)).status, 200);
+    assert.strictEqual((await request('/api/agenda/'+horarioB+'/comanda', 'p.admin.s', undefined, EB)).status, 200);
+    assert.strictEqual(JSON.stringify(db), antes);
+  } finally {
+    memberships.pop();
+    for (const [k,n] of Object.entries(tamanhos)) db[k].splice(n);
   }
 });
 

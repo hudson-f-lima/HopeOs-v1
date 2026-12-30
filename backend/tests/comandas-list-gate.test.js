@@ -171,6 +171,15 @@ test('Só histórico: lê apenas a rota financeira; recibo preserva venda e esto
   assert.doesNotMatch(detalhe, /btnComandaDoAtendimento|data-comandas-estornar/);
 });
 
+test('#344 consulta de comanda da agenda em blocos, sem editar/cobrar/estornar nem chamar API', async () => {
+  const f = await montar(TUDO, servidor([]));
+  const antes = f.chamadas.length;
+  const html = f.detalheHistorico({ ...fechada, estornavel: true, pagamentos: [{formaCode: 'pix', valorCentavos: 5500}] }, true, 2);
+  assert.match(html, /agendaReciboTitulo[\s\S]*&lt;Nome&gt;[\s\S]*Somente leitura · 2 horário\(s\)[\s\S]*co-bloco[\s\S]*Corte &amp; barba[\s\S]*Pagamento[\s\S]*Estornos[\s\S]*Ficou recebido/);
+  assert.doesNotMatch(html, /btnComandaDoAtendimento|data-comandas-estornar|<button/);
+  assert.strictEqual(f.chamadas.length, antes);
+});
+
 test('Estornar aparece só com permissão e dentro do prazo, e abre o formulário de sempre', async () => {
   const f = await montar(TUDO, servidor([], [{ ...fechada, estornavel: true }, { ...fechada, id: 'velha', estornavel: false }]));
   await f.abrirComandas();

@@ -597,20 +597,21 @@ function detalheAgenda(item) {
 const ajusteLegivel = (i, autor) => (i.ajustePreco
   ? [i.ajustePreco === 'cortesia' ? 'cortesia' : 'preço combinado', autor ? ' por ' + autor : '', ', tabela ', centsToBRL(i.precoTabelaCentavos)].join('') : '');
 
-function detalheHistorico(c) {
+export function detalheHistorico(c, somenteLeitura = false, quantidadeHorarios = 0) {
   const nome = c.clienteNome || 'Sem cliente';
   const itens = c.itens.map(i => linhaDetalhe((i.quantidade > 1 ? `${i.quantidade} × ` : '') + (i.descricao || (i.tipo === 'produto' ? 'Produto' : 'Serviço')),
     [i.profissionalId ? findProfissionalNome(i.profissionalId) : i.tipo === 'servico' ? 'sem profissional' : '', ajusteLegivel(i, c.precoPor)].filter(Boolean).join(' · '), centsToBRL(i.valorLiquidoCentavos)));
   const pagos = (c.pagamentos || []).map(p => linhaDetalhe(formaLegivel(p.formaCode), '', centsToBRL(p.valorCentavos)));
   const estornos = (c.estornos || []).map(e => linhaDetalhe(`Estorno ${e.tipo === 'total' ? 'total' : 'parcial'} em ${formatDDMM(diaDe(e))}`,
     e.reembolsoCarteiraCentavos ? `${centsToBRL(e.reembolsoCarteiraCentavos)} em crédito ou fiado` : '', `− ${centsToBRL(e.reembolsoCentavos)}`));
-  const secao = (titulo, linhas) => (linhas.length ? `<h4>${escapeHtml(titulo)}</h4><ul class="comandas-detalhe-itens" role="list">${linhas.join('')}</ul>` : '');
-  const irAoCliente = botaoCliente(c.clienteId, nome);
-  return `<h3 id="comandasDetalheTitulo" tabindex="-1">${escapeHtml(nome)}</h3>
+  const secao = (titulo, linhas) => (linhas.length ? `<section${somenteLeitura ? ' class="co-bloco"' : ''}><h4>${escapeHtml(titulo)}</h4><ul class="comandas-detalhe-itens" role="list">${linhas.join('')}</ul></section>` : '');
+  const irAoCliente = somenteLeitura ? '' : botaoCliente(c.clienteId, nome);
+  return `<h3 id="${somenteLeitura ? 'agendaReciboTitulo' : 'comandasDetalheTitulo'}" tabindex="-1">${escapeHtml(nome)}</h3>
     <p>${escapeHtml(quando(diaDe(c)))}${c.hora ? ` às ${escapeHtml(hhmm(c.hora))}` : ''} · <b${c.status === 'fechado' ? '' : ' class="comandas-erro"'}>${escapeHtml(ESTADOS_HISTORICO[c.status] || c.status)}</b></p>
+    ${somenteLeitura ? `<p class="body-sm">Somente leitura · ${escapeHtml(String(quantidadeHorarios))} horário(s) na comanda.</p>` : ''}
     ${secao('Itens', itens)}${secao('Pagamento', pagos)}${secao('Estornos', estornos)}
-    <ul class="comandas-detalhe-itens comandas-total" role="list">${linhaDetalhe(estornos.length ? 'Ficou recebido' : 'Recebido', '', centsToBRL(liquidoDe(c)))}${c.trocoGuardadoCentavos ? linhaDetalhe('Troco guardado', 'virou crédito do cliente, fora da venda', centsToBRL(c.trocoGuardadoCentavos)) : ''}</ul>
-    ${c.estornavel && podeEstornar() ? '<button type="button" class="btn btn-secondary comandas-erro" data-comandas-estornar>Estornar</button>' : ''}
+    <ul class="comandas-detalhe-itens comandas-total" role="list">${somenteLeitura ? linhaDetalhe('Total original da comanda', '', centsToBRL(c.totalRecebidoCentavos)) : ''}${linhaDetalhe(estornos.length ? 'Ficou recebido' : 'Recebido', '', centsToBRL(liquidoDe(c)))}${c.trocoGuardadoCentavos ? linhaDetalhe('Troco guardado', 'virou crédito do cliente, fora da venda', centsToBRL(c.trocoGuardadoCentavos)) : ''}</ul>
+    ${!somenteLeitura && c.estornavel && podeEstornar() ? '<button type="button" class="btn btn-secondary comandas-erro" data-comandas-estornar>Estornar</button>' : ''}
     ${irAoCliente}`;
 }
 

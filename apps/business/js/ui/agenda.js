@@ -1,3 +1,4 @@
+import { detalheHistorico } from './comandas.js';
 import { showToast } from './toast.js';
 import { resetClienteRapido, initClienteRapido, clientePendente } from './clienteRapido.js';
 import { initAgendaMes, desenharFiltro, recarregarMesSeAberto, profsNaGrade, atualizarPaineis } from './agendaMes.js';
@@ -5,7 +6,7 @@ import { htmlCampos, htmlCliente, initCardAgendamento, resetarEditor, confirmarR
 import { bloqueiosDoDia, htmlBloqueios, abrirHorarioLivre, abrirBloqueio, initAgendaBloqueio, htmlFora, foraDaEscala, carregarGradeDia, gradeDoDia, motivoIncerto } from './agendaBloqueio.js';
 import { resetExtras, acoesDoAtendimento, abrirEtapas } from './atendimento.js';
 import { repeticaoEscolhida, resetRepeticao, criarSerieComPrevia, acoesDaSerie, abrirSerie, verSerie } from './series.js';
-import { api, getClientReliability, getListaEspera, getAgendaSlots, getAgendaHistorico, StaleContextError } from '../api.js';
+import { api, getClientReliability, getListaEspera, getAgendaSlots, getAgendaHistorico, StaleContextError, onAuthContextChanged } from '../api.js';
 import { guardarAcesso, idsAntesDoAgendamento } from './retornoCliente.js';
 import { state, stateBus, sessionRoleIn, activeProfissionais, findClienteNome, findServicoNome, findProfissionalNome, findAgendaItemById, computeEndTime, loadWeekAgenda, PROF_COLORS, sessionPode, podeFecharAtendimento, avisoDiaFuturo, podeTrazerParaHoje, semanaPronta } from '../state.js';
 import {
@@ -883,7 +884,8 @@ function openActionSheet(item) {
   } else if (item.status === 'em_atendimento') {
     actionsHtml = checkout;
   } else if (item.status === 'concluido') {
-    actionsHtml = `<p class="agc-feito">✓ Checkout feito</p>`;
+    const status = { fechado: 'Comanda fechada', estornado: 'Comanda estornada', estornado_parcial: 'Estorno parcial', indisponivel: 'Situação indisponível' }[item.comanda_status] || 'Atendimento concluído';
+    actionsHtml = `<p class="agc-feito">${status}</p>` + (sessionPode('comanda:historico') ? '<button type="button" class="btn primary" data-sheet-action="ver-comanda">Ver comanda</button>' : '');
   }
 
   // D-152: o cliente veio antes. Remarca para agora pelas mesmas regras, com Desfazer.
@@ -1063,6 +1065,26 @@ async function onActionSheetClick(ev) {
   const id = document.getElementById('actionSheet').dataset.agendaId;
   const item = findAgendaItemById(id);
   const action = btn.dataset.sheetAction;
+
+  if (action === 'voltar-comanda' && item?.status === 'concluido') { openActionSheet(item); return; }
+  if (action === 'ver-comanda' && item?.status === 'concluido' && sessionPode('comanda:historico')) {
+    const sheet = document.getElementById('actionSheet');
+    const conteudo = document.getElementById('actionSheetContent');
+    conteudo.innerHTML = '<h3>Comanda</h3><p id="agendaReciboCorpo" role="status">Consultando…</p><button class="btn" type="button" data-sheet-action="voltar-comanda">Voltar ao horário</button>';
+    const marcador = document.getElementById('agendaReciboCorpo');
+    const daMesmaConsulta = () => document.getElementById('agendaReciboCorpo') === marcador &&
+      sheet.dataset.agendaId === id && !sheet.classList.contains('hidden') && sessionPode('comanda:historico');
+    if (navigator.onLine === false) { marcador.textContent = 'Sem conexão. Não foi possível conferir a comanda.'; return; }
+    try {
+      const r = await api('/agenda/' + encodeURIComponent(id) + '/comanda');
+      if (!daMesmaConsulta()) return;
+      marcador.outerHTML = '<div id="agendaReciboCorpo" class="comandas-detalhe">' + detalheHistorico(r.comanda, true, r.quantidadeHorarios) + '</div>';
+      document.getElementById('agendaReciboTitulo')?.focus();
+    } catch (erro) {
+      if (daMesmaConsulta()) marcador.textContent = 'Comanda indisponível. Volte ao horário para tentar novamente.';
+    }
+    return;
+  }
 
   if (action === 'confirmar') { closeActionSheet(); await patchAgendaStatus(id, 'confirmado'); return; }
   if (action === 'chegou') { closeActionSheet(); await patchAgendaStatus(id, 'aguardando'); return; }
@@ -1778,6 +1800,13 @@ export async function confirmarNovoAgendamento({ encaixar = null, duracaoConfirm
 }
 
 export function initAgenda() {
+  const limparConsulta = () => {
+    if (!document.getElementById('agendaReciboCorpo')) return;
+    document.getElementById('actionSheetContent').replaceChildren();
+    closeActionSheet();
+  };
+  onAuthContextChanged(limparConsulta);
+  window.addEventListener('offline', limparConsulta);
   initAgendaBloqueio();
   initCardAgendamento();
   initAgendaMes({
