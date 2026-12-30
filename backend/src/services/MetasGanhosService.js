@@ -64,7 +64,7 @@ async function carregarVisao({ auth, scope, mes, hoje, own, verGanhos, verMetas,
   const ritmoAlvo = own ? ritmo?.profissionais.find(p => p.profissionalId === auth.profissional_id) : ritmo?.salao;
   return { periodo: { inicio, fim, label: `${inicio} – ${fim}`, escopo: 'unidade', empresa_id: scope.empresa_id, unidade_id: scope.unidade_id, unidade_nome: unidades.find(u => u.id === scope.unidade_id)?.nome || null, timezone: env.APP_TIMEZONE },
     escopo_meta: 'empresa', base_escala: escalaAtribuivel ? 'empresa_unica_unidade' : 'sem_vinculo_historico_de_unidade',
-    pulso: pulso && { ...pulso, ritmo_diario_centavos: ritmoAlvo?.meta?.metaDiaCentavos ?? null }, linhas,
+    pulso: pulso && { ...pulso, base: own ? 'servicos' : 'servicos_e_produtos', ritmo_base: 'servicos_e_produtos', ritmo_diario_centavos: ritmoAlvo?.meta?.metaDiaCentavos ?? null }, linhas,
     saldo_label: 'Saldo atual desta unidade', pode_extrato: verGanhos };
 }
 module.exports = { carregarVisao };
