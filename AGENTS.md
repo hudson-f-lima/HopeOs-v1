@@ -22,6 +22,7 @@
 - Em rotas autenticadas, tenant vem exclusivamente de req.auth.empresa_id. Body/query não conferem autoridade; valide pertencimento de unidade e de todas as FKs.
 - Exija RLS em tabelas novas com isolamento por empresa e, quando aplicável, unidade. Não declare multi-tenant seguro sem prova específica do ambiente.
 - Toda rota de negócio declara authorize com a ação correta. Exceção pública exige justificativa em ROTAS_SEM_RBAC; confirme ordem de montagem e alcance das guardas.
+- Autorizações gerenciais por exceção (estorno, correção de paga, caixa fechado, sangria): consultar [contrato DRAFT #344](docs/planning/AUTORIZACAO_GERENCIAL_DRAFT.md) antes de projetar/implementar. Não tratar a aprovação do desenho como alçada ativa; manter a decisão no servidor e o caminho normal sem novos passos.
 - JWT é o fluxo de sessão. Não reintroduza autenticação por API_ACCESS_TOKEN. service_role, chaves privadas e credenciais ficam no backend.
 - Backend é a autoridade de preço, comissão, taxa, gorjeta, líquido, saldo, estoque e agenda. Motores puros, sem I/O; valores monetários em centavos inteiros.
 - Preserve preço cheio, Lei do Salão-Parceiro, cotaParte.js e transaction_margin_snapshots. D-013: histórico financeiro e ledger são imutáveis; correções por estorno/novo lançamento compensatório.

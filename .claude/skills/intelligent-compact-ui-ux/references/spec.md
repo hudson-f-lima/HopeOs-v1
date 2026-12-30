@@ -36,6 +36,8 @@ Sugestão é reversível e valor padrão não autoriza ação.
 ### Checkout e comanda
 Consumo em uma lista só, com o profissional em cada item. Benefício só quando elegível; gorjeta e desconto separados; saldo que resta sempre explícito. Total e ação principal persistentes. Preservar motores de domínio, permissões, idempotência, concorrência, estoque, comissão, preço cheio e estorno. Prove em: um item, vários profissionais, assinatura, pagamento dividido, falha de rede e cada papel.
 
+Para exceções financeiras, a regra de interface é uma prévia de impacto e uma confirmação gerencial no contexto da mesma comanda, sem trocar a sessão do operador. Não pedir PIN no caminho normal, nem expor ações sem elegibilidade. Ver o [contrato DRAFT vigente](../../../../docs/planning/AUTORIZACAO_GERENCIAL_DRAFT.md) e seus estados; não ativar autorização por decisão visual.
+
 ### Microcard: dado de apoio dentro de uma tarefa
 Uma linha com nome, valor e no máximo uma ação. O detalhe abre ao tocar.
 
