@@ -7,13 +7,13 @@ const { podeUnidadeDoAgendamento } = require('../security/agendaUnidade');
 const { env } = require('../config/env');
 const { createAppError } = require('../errors');
 
-async function carregarVisao({ auth, scope, mes, hoje, own, verGanhos, verMetas, professionalAccount }) {
+async function carregarVisao({ auth, scope, mes, hoje, agoraMinuto, own, verGanhos, verMetas, professionalAccount }) {
   const [ano, numero] = mes.split('-').map(Number);
   const inicio = mes + '-01', ultimo = new Date(Date.UTC(ano, numero, 0)).toISOString().slice(0, 10);
   const fim = ultimo < hoje ? ultimo : hoje;
   const repo = new SupabaseRepository(scope.empresa_id), f = { empresa_id: scope.empresa_id };
   const [profissionais, comandos, comandoItens, estornos, estornoItens, agenda, metas, empresa, servicos, unidades] = await Promise.all([
-    repo.list('profissionais', f, { campos: 'id,nome,ativo,horario,escala_publicada_em' }), repo.list('comandos', f),
+    repo.list('profissionais', f, { campos: 'id,nome,ativo,overrides,horario,escala_publicada_em' }), repo.list('comandos', f),
     repo.list('comando_itens', f), repo.list('comanda_estornos', f), repo.list('comanda_estorno_itens', f),
     repo.list('agendamentos', f), verMetas ? repo.list('metas', { ...f, mes }) : [], repo.empresaComEscalaHistorica(), repo.list('servicos', f), repo.list('unidades', f, { campos: 'id,nome,ativo' })
   ]);
@@ -39,7 +39,7 @@ async function carregarVisao({ auth, scope, mes, hoje, own, verGanhos, verMetas,
   // A trilha histórica canônica reconstrói por empresa/profissional e não por unidade.
   // Só a empresa de unidade única permite atribuir esse denominador sem inferência.
   const escalaAtribuivel = unidades.length === 1 && unidades[0].id === scope.unidade_id;
-  const ritmo = escalaAtribuivel && mes === hoje.slice(0, 7) ? computeRitmoDia({ ...entrada, metas: metasLocais, hoje, servicos }) : null;
+  const ritmo = escalaAtribuivel && mes === hoje.slice(0, 7) ? computeRitmoDia({ ...entrada, metas: metasLocais, hoje, agoraMinuto, empresaId: scope.empresa_id, servicos }) : null;
   if (verGanhos && !professionalAccount) throw createAppError('ONDA05_UNAVAILABLE', 'Serviço de contas financeiras indisponível.', 503);
   const saldos = verGanhos ? await professionalAccount.getTeamSummary(scope) : { colaboradores: [] };
   const porSaldo = new Map(saldos.colaboradores.map(p => [p.profissional_id, p]));
@@ -62,9 +62,19 @@ async function carregarVisao({ auth, scope, mes, hoje, own, verGanhos, verMetas,
     } else pulso = computeMetaSalao({ metas: metasLocais, comandos: cs, estornos: es, mes });
   }
   const ritmoAlvo = own ? ritmo?.profissionais.find(p => p.profissionalId === auth.profissional_id) : ritmo?.salao;
+  // Mesmo motor/cálculo; detalhe somente com escala explícita e dias restantes.
+  const r = ritmoAlvo?.meta;
+  const escalaCompleta = pessoas.length > 0 && pessoas.every(p => empresa?.disponibilidade
+    ? Boolean(p.escala_publicada_em) : Boolean(p.horario && Object.keys(p.horario).length));
+  const ritmoDetalhe = escalaCompleta && ritmoAlvo?.fonteDias === 'escala' && r?.diasRestantes > 0 &&
+    [r.diasRestantes, r.feitoHojeCentavos, r.jaNaAgendaCentavos, r.faltaCentavos].every(Number.isSafeInteger)
+    ? { dias_restantes: r.diasRestantes, feito_hoje_centavos: r.feitoHojeCentavos,
+      previsto_agenda_centavos: r.jaNaAgendaCentavos, falta_hoje_centavos: r.faltaCentavos, estimativa: true }
+    : null;
+
   return { periodo: { inicio, fim, label: `${inicio} – ${fim}`, escopo: 'unidade', empresa_id: scope.empresa_id, unidade_id: scope.unidade_id, unidade_nome: unidades.find(u => u.id === scope.unidade_id)?.nome || null, timezone: env.APP_TIMEZONE },
     escopo_meta: 'empresa', base_escala: escalaAtribuivel ? 'empresa_unica_unidade' : 'sem_vinculo_historico_de_unidade',
-    pulso: pulso && { ...pulso, base: own ? 'servicos' : 'servicos_e_produtos', ritmo_base: 'servicos_e_produtos', ritmo_diario_centavos: ritmoAlvo?.meta?.metaDiaCentavos ?? null }, linhas,
+    pulso: pulso && { ...pulso, base: own ? 'servicos' : 'servicos_e_produtos', ritmo_base: 'servicos_e_produtos', ritmo_diario_centavos: ritmoAlvo?.meta?.metaDiaCentavos ?? null, ritmo_detalhe: ritmoDetalhe }, linhas,
     saldo_label: 'Saldo atual desta unidade', pode_extrato: verGanhos };
 }
 module.exports = { carregarVisao };
