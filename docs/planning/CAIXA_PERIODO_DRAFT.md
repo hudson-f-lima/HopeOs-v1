@@ -30,7 +30,7 @@ Somar por horário erra: `now()` é o início da transação, então uma venda q
 - **Todos os caminhos de escrita:** o carimbo é um gatilho, então as RPCs `checkout_close*` e `comanda_estornar` não mudam.
 - **Reenvio:** a comanda já gravada responde antes de qualquer insert, mesmo com o caixa fechado.
 - **Virada da meia-noite:** o fechamento leva o `id` do período que está na tela, nunca a data do toque.
-- **Fechamento sem resposta:** o mesmo pedido devolve o mesmo resultado, mesmo após a janela de data ou outra abertura; pedido divergente com a mesma chave recebe `IDEMPOTENCY_MISMATCH` e um pedido novo para um caixa fechado recebe `CAIXA_JA_FECHADO`. Isto pode dispensar a guarda por tentativa do #236. Decidir antes de promover qualquer uma das duas.
+- **Fechamento sem resposta:** o mesmo pedido devolve o mesmo resultado, mesmo após a janela de data ou outra abertura; pedido divergente com a mesma chave recebe `IDEMPOTENCY_MISMATCH` e um pedido novo para um caixa fechado recebe `CAIXA_JA_FECHADO`. A guarda por tentativa do #236 continua necessária para o fluxo legado; quando os dois rascunhos coexistem, a mesma chave não pode registrar cancelamento e fechamento/contagem. O período também funciona isoladamente. Em reversão, o período vazio deve sair antes da guarda; nenhum histórico pode ser removido para reverter.
 
 ## 4. Entrada em produção
 O banco só passa a exigir caixa aberto **depois da primeira abertura da empresa**. Até lá, tudo segue como hoje, e a migration pode entrar antes da API e do app. A API nova exige sempre; o banco protege a corrida.
@@ -148,7 +148,7 @@ create index ix_caixa_ajustes_periodo on public.caixa_ajustes (empresa_id, caixa
 
 -- Período aberto agora, travado até o fim da transação. Nulo só para empresa que nunca abriu caixa.
 create function public.caixa_periodo_travar(p_empresa uuid, p_unidade uuid) returns uuid
-language plpgsql security definer set search_path = pg_catalog, public as $$
+language plpgsql security definer set search_path = pg_catalog, public as $
 declare v_ids uuid[];
 begin
   -- Contra a primeira abertura: venda em andamento termina antes de a exigência começar.
@@ -165,10 +165,10 @@ begin
     raise exception 'CAIXA_FECHADO' using errcode = 'HS409', detail = 'abra o caixa para continuar';
   end if;
   return null;
-end $$;
+end $;
 
 create function public.caixa_periodo_carimbar() returns trigger
-language plpgsql security definer set search_path = pg_catalog, public as $$
+language plpgsql security definer set search_path = pg_catalog, public as $
 declare v_unidade uuid; v_periodo uuid; v_orig public.caixa_ajustes%rowtype;
 begin
   -- Quem grava nunca escolhe o período.
@@ -195,7 +195,7 @@ begin
     end if;
   end if;
   return new;
-end $$;
+end $;
 create trigger trg_caixa_periodo before insert on public.comandos for each row execute function public.caixa_periodo_carimbar();
 create trigger trg_caixa_periodo before insert on public.caixa_movimentos for each row execute function public.caixa_periodo_carimbar();
 create trigger trg_caixa_periodo before insert on public.caixa_ajustes for each row execute function public.caixa_periodo_carimbar();
@@ -203,7 +203,7 @@ create trigger trg_caixa_periodo before insert on public.caixa_recebimentos_cart
 
 -- App antigo: depois da primeira abertura, fechar por data deixa de valer.
 create function public.caixa_fechamento_exigir_periodo() returns trigger
-language plpgsql security definer set search_path = pg_catalog, public as $$
+language plpgsql security definer set search_path = pg_catalog, public as $
 begin
   if new.caixa_periodo_id is null then
     -- Mesma trava compartilhada dos movimentos legados, contra a primeira abertura.
@@ -213,12 +213,12 @@ begin
     end if;
   end if;
   return new;
-end $$;
+end $;
 create trigger trg_caixa_fechar_por_periodo before insert on public.caixa_fechamentos for each row execute function public.caixa_fechamento_exigir_periodo();
 
 -- Dinheiro que deveria estar na gaveta. O que saiu em fechamento já reaberto continua fora.
 create function public.caixa_periodo_esperado(p_empresa uuid, p_periodo uuid) returns integer
-language sql volatile security definer set search_path = pg_catalog, public as $$
+language sql volatile security definer set search_path = pg_catalog, public as $
   select (p.fundo_centavos
     + coalesce((select sum(m.valor_centavos) from public.caixa_movimentos m where m.empresa_id = p.empresa_id and m.caixa_periodo_id = p.id and m.forma_code = 'dinheiro'), 0)
     + coalesce((select sum(case a.tipo when 'sangria' then -a.valor_centavos else a.valor_centavos end) from public.caixa_ajustes a where a.empresa_id = p.empresa_id and a.caixa_periodo_id = p.id), 0)
@@ -227,10 +227,10 @@ language sql volatile security definer set search_path = pg_catalog, public as $
         join public.caixa_reaberturas x on x.empresa_id = f.empresa_id and x.fechamento_id = f.id
         where f.empresa_id = p.empresa_id and f.caixa_periodo_id = p.id), 0))::integer
   from public.caixa_periodos p where p.empresa_id = p_empresa and p.id = p_periodo
-$$;
+$;
 
 create function public.caixa_abrir(p_empresa uuid, p_unidade uuid, p_contado integer, p_motivo text, p_chave text, p_actor uuid) returns jsonb
-language plpgsql security definer set search_path = pg_catalog, public as $$
+language plpgsql security definer set search_path = pg_catalog, public as $
 declare v public.caixa_periodos%rowtype; v_sugerido integer; v_motivo text := nullif(btrim(p_motivo), '');
 begin
   if p_actor is null or p_contado is null or p_contado < 0 or nullif(btrim(p_chave), '') is null then
@@ -266,10 +266,10 @@ begin
   insert into public.caixa_periodos (empresa_id, unidade_id, fundo_centavos, sugerido_centavos, motivo_abertura, chave, aberto_por)
     values (p_empresa, p_unidade, p_contado, v_sugerido, v_motivo, p_chave, p_actor) returning * into v;
   return jsonb_build_object('periodoId', v.id, 'cicloId', v.id, 'idempotent', false);
-end $$;
+end $;
 
 create function public.caixa_conferir(p_empresa uuid, p_periodo uuid, p_contado integer, p_chave text, p_actor uuid) returns jsonb
-language plpgsql security definer set search_path = pg_catalog, public as $$
+language plpgsql security definer set search_path = pg_catalog, public as $
 declare v public.caixa_periodos%rowtype; c public.caixa_contagens%rowtype; v_repetido boolean := true;
 begin
   if p_actor is null or p_contado is null or p_contado < 0 or nullif(btrim(p_chave), '') is null then
@@ -290,11 +290,11 @@ begin
     v_repetido := false;
   end if;
   return jsonb_build_object('esperadoCentavos', c.esperado_centavos, 'diferencaCentavos', c.contado_centavos - c.esperado_centavos, 'idempotent', v_repetido);
-end $$;
+end $;
 
 -- Não bateu: grava a contagem e devolve o resultado sem fechar. O valor esperado sai para a API, que o esconde da recepção.
 create function public.caixa_fechar(p_empresa uuid, p_periodo uuid, p_contado integer, p_fica integer, p_destino text, p_motivo text, p_data date, p_chave text, p_actor uuid, p_ciclo uuid) returns jsonb
-language plpgsql security definer set search_path = pg_catalog, public as $$
+language plpgsql security definer set search_path = pg_catalog, public as $
 declare
   v public.caixa_periodos%rowtype; f public.caixa_fechamentos%rowtype; c public.caixa_contagens%rowtype;
   v_motivo text := nullif(btrim(p_motivo), ''); v_esperado integer; v_antes integer; v_primeira integer; v_ciclo uuid; v_total bigint; v_pedido jsonb; v_resultado text;
@@ -308,6 +308,12 @@ begin
   select * into v from public.caixa_periodos where empresa_id = p_empresa and id = p_periodo for update;
   if not found then raise exception 'CAIXA_NAO_ENCONTRADO' using errcode = 'HS404'; end if;
 
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('caixa-intencao:' || p_empresa || ':' || p_chave, 0));
+  if pg_catalog.to_regclass('public.caixa_intencoes') is not null then
+    if exists (select 1 from public.caixa_intencoes i where i.empresa_id = p_empresa and i.operacao = 'fechamento' and i.chave = p_chave and i.estado = 'CANCELADA') then
+      raise exception 'INTENCAO_CANCELADA' using errcode = 'P0001';
+    end if;
+  end if;
   v_pedido := jsonb_build_object('data', p_data, 'fica', p_fica, 'destino', p_destino, 'motivo', v_motivo, 'cicloId', p_ciclo);
   select * into f from public.caixa_fechamentos where empresa_id = p_empresa and idempotency_key = p_chave;
   if found then
@@ -360,10 +366,10 @@ begin
     returning * into f;
   update public.caixa_periodos set fechado_em = clock_timestamp() where id = p_periodo;
   return jsonb_build_object('resultado', 'fechado', 'fechamentoId', f.id, 'esperadoCentavos', v_esperado, 'diferencaCentavos', f.diferenca_centavos, 'idempotent', false);
-end $$;
+end $;
 
 create function public.caixa_reabrir(p_empresa uuid, p_periodo uuid, p_motivo text, p_chave text, p_actor uuid) returns jsonb
-language plpgsql security definer set search_path = pg_catalog, public as $$
+language plpgsql security definer set search_path = pg_catalog, public as $
 declare v public.caixa_periodos%rowtype; x public.caixa_reaberturas%rowtype; v_fechamento uuid;
 begin
   if p_actor is null or coalesce(char_length(btrim(p_motivo)), 0) not between 3 and 500 or nullif(btrim(p_chave), '') is null then
@@ -390,18 +396,18 @@ begin
     values (p_empresa, p_periodo, v_fechamento, btrim(p_motivo), p_chave, p_actor) returning * into x;
   update public.caixa_periodos set fechado_em = null where id = p_periodo;
   return jsonb_build_object('periodoId', v.id, 'cicloId', x.id, 'idempotent', false);
-end $$;
+end $;
 
 -- Só a situação do período muda; o resto é histórico (D-013).
-create function public.caixa_periodo_so_situacao() returns trigger language plpgsql set search_path = pg_catalog as $$
+create function public.caixa_periodo_so_situacao() returns trigger language plpgsql set search_path = pg_catalog as $
 begin
   if tg_op = 'UPDATE' and (to_jsonb(new) - 'fechado_em') = (to_jsonb(old) - 'fechado_em') then return new; end if;
   raise exception 'período de caixa é imutável (D-013)' using errcode = '55000';
-end $$;
+end $;
 create trigger trg_caixa_periodo_imutavel before update or delete on public.caixa_periodos for each row execute function public.caixa_periodo_so_situacao();
 create trigger trg_caixa_periodo_truncate before truncate on public.caixa_periodos for each statement execute function public.ledger_imutavel();
 
-do $$
+do $
 declare t text; f regprocedure;
 begin
   foreach t in array array['caixa_periodos', 'caixa_contagens', 'caixa_reaberturas'] loop
@@ -417,7 +423,7 @@ begin
       'caixa_periodo_esperado', 'caixa_abrir', 'caixa_conferir', 'caixa_fechar', 'caixa_reabrir') loop
     execute format('revoke all on function %s from public, anon, authenticated, service_role', f);
   end loop;
-end $$;
+end $;
 grant execute on function public.caixa_periodo_esperado(uuid, uuid), public.caixa_abrir(uuid, uuid, integer, text, text, uuid),
   public.caixa_conferir(uuid, uuid, integer, text, uuid), public.caixa_fechar(uuid, uuid, integer, integer, text, text, date, text, uuid, uuid),
   public.caixa_reabrir(uuid, uuid, text, text, uuid) to service_role;

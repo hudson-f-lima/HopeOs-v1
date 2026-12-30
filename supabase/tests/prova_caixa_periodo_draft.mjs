@@ -3,10 +3,10 @@
 // Uso: TEST_DB=<banco com todas as migrations> node supabase/tests/prova_caixa_periodo_draft.mjs
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID as uuid } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 
 const doc = readFileSync(new URL('../../docs/planning/CAIXA_PERIODO_DRAFT.md', import.meta.url), 'utf8');
-const bloco = nome => { const m = doc.match(new RegExp(`<!-- ${nome} -->\\n\`\`\`sql\\n([\\s\\S]*?)\\n\`\`\``)); if (!m) throw new Error(`Bloco ${nome} ausente.`); return m[1]; };
+const bloco = (nome, fonte = doc) => { const m = fonte.match(new RegExp(`<!-- ${nome} -->\\n\`\`\`sql\\n([\\s\\S]*?)\\n\`\`\``)); if (!m) throw new Error(`Bloco ${nome} ausente.`); return m[1]; };
 const UP = bloco('up'); const DOWN = bloco('down');
 const trocar = (sql, de, para) => { if (sql.split(de).length !== 2) throw new Error('Alvo do controle mudou: ' + de.slice(0, 70)); return sql.replace(de, () => para); };
 process.env.PGCLIENTENCODING = 'UTF8';
@@ -246,8 +246,49 @@ const antes = esquema(); roda(UP); const com = esquema(); roda(DOWN); const depo
 const cicloOk = antes === depois && com !== antes && esquema() === com;
 execFileSync('dropdb', ['--force', ciclo]);
 
+// Composição opcional no mesmo runner: se a guarda estiver presente, os dois
+// contratos são exercitados juntos em clones, sem criar uma segunda infraestrutura.
+async function provarComposicao() {
+  const caminho = new URL('../../docs/planning/CAIXA_GUARDA_FECHAMENTO_DRAFT.md', import.meta.url);
+  if (!existsSync(caminho)) return true;
+  const guarda = readFileSync(caminho, 'utf8');
+  const gUP = bloco('up', guarda), gDOWN = bloco('down', guarda);
+  const banco = `prova_caixa_composicao_${process.pid}`;
+  execFileSync('createdb', ['--template', origem, banco]);
+  const adm = new Sessao(banco, null);
+  let total = 0;
+  const T = (condicao, nome) => { if (!condicao) throw new Error(nome); total++; };
+  try {
+    await um(adm, gUP); await um(adm, UP);
+    let recusa = '';
+    try { execFileSync('psql', ['-Xq', '-v', 'ON_ERROR_STOP=1', '-d', banco], { input: gDOWN, stdio: 'pipe' }); } catch (e) { recusa = String(e.stderr); }
+    T(recusa.includes('reverta primeiro'), 'DOWN fora de ordem deve recusar');
+    await um(adm, DOWN); await um(adm, gDOWN);
+    T(await um(adm, "select to_regclass('public.caixa_periodos') is null and to_regclass('public.caixa_intencoes') is null") === 't', 'DOWN inverso limpo');
+    await um(adm, gUP);
+    const [e,u,a,k,k2] = Array.from({ length: 5 }, uuid);
+    await um(adm, `insert into empresas(id,nome) values('${e}','Fixture composição'); insert into unidades(id,empresa_id,nome) values('${u}','${e}','U'); insert into app_users(id,nome) values('${a}','Fixture'); insert into empresa_memberships(empresa_id,user_id,role) values('${e}','${a}','admin')`);
+    const cancelar = chave => adm.sql(`select caixa_fechamento_cancelar('${e}','${a}','${chave}',current_date,9000,0,null)`);
+    T((await cancelar(k)).linhas[0] === 'CANCELADA', 'cancelamento anterior preservado');
+    await um(adm, UP);
+    const p = JSON.parse(await um(adm, `select caixa_abrir('${e}','${u}',10000,null,'${uuid()}','${a}')`)).periodoId;
+    const fechar = chave => adm.sql(`select caixa_fechar('${e}','${p}',9000,0,'cofre',null,current_date,'${chave}','${a}','${p}')`);
+    const r = await fechar(k);
+    T(r.estado === 'P0001' && r.erro === 'INTENCAO_CANCELADA', 'chave cancelada recusa fechamento');
+    T(await um(adm, `select count(*) from caixa_contagens where empresa_id='${e}' and chave='${k}'`) === '0', 'sem contagem contraditória');
+    T(JSON.parse((await fechar(k2)).linhas[0]).resultado === 'nao_bateu', 'contagem válida');
+    const c = await cancelar(k2);
+    T(c.estado === 'P0001' && c.erro === 'INTENCAO_PERIODO', 'contagem impede cancelamento');
+    T(JSON.parse((await fechar(k2)).linhas[0]).resultado === 'nao_bateu', 'replay preservado');
+    console.log(`prova de composição: ${total}/8`);
+    return true;
+  } catch(e) { console.error('FALHOU composição:', e.message); return false; }
+  finally { await adm.fechar(); execFileSync('dropdb', ['--force', banco]); }
+}
+const composicaoOk = await provarComposicao();
+
 for (const c of controles) console.log(`${c.ok ? 'OK    ' : 'FALHOU'} controle ${c.nome}: ${c.ok ? 'detectado em' : 'não detectado; falhas: ' + c.falhas.join('; ') + ' | esperado'} "${c.alvo}"`);
 console.log(`${cicloOk ? 'OK    ' : 'FALHOU'} aplica, desfaz e reaplica`);
 console.log(`prova do caixa por período: ${normal.total - normal.falhas.length}/${normal.total}; ${controles.filter(c => c.ok).length}/${controles.length} controles detectados`);
 if (normal.falhas.length) console.log('Falhas: ' + normal.falhas.join('; '));
-process.exit(normal.falhas.length || !cicloOk || controles.some(c => !c.ok) ? 1 : 0);
+process.exit(normal.falhas.length || !cicloOk || !composicaoOk || controles.some(c => !c.ok) ? 1 : 0);
