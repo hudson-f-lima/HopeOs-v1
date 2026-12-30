@@ -160,7 +160,9 @@ test('CP06 recibo da agenda pelo vínculo 046, não pela data: agrupado, estorno
     }
     assert.strictEqual((await request('/api/agenda/'+cid+'/comanda','p.gestor.s',UNIT)).status,404);
     assert.strictEqual((await request('/api/agenda/'+outro+'/comanda','p.gestor.s',UNIT)).status,404);
-    assert.strictEqual((await request('/api/agenda/'+aid+'/comanda','p.prof.s',UNIT)).status,403);
+    const negada = await request('/api/agenda/'+aid+'/comanda','p.prof.s',UNIT);
+    assert.strictEqual(negada.status,403);
+    assert(negada.headers['ratelimit-policy'], 'limite da rota deve preceder a autorização');
     assert.strictEqual((await request('/api/agenda/'+aid+'/comanda',null)).status,401);
     assert.strictEqual(JSON.stringify(db),antes);
     // Se uma outra etapa do recibo pertence a outra unidade, nem o horário

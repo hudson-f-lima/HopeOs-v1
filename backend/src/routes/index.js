@@ -1856,10 +1856,10 @@ router.get('/comandas', authorize('comanda:historico'), async (req, res, next) =
 // Mesmo limite focal por ator/empresa das identificações; instância própria por rota.
 const rateLimitComandaAgenda = rateLimit({
   windowMs: 60000, limit: 30, standardHeaders: 'draft-8', legacyHeaders: false,
-  keyGenerator: req => JSON.stringify([req.auth.principal_type, req.auth.empresa_id, req.auth.actor_id || req.auth.integration_id]),
+  keyGenerator: req => JSON.stringify([req.auth?.principal_type, req.auth?.empresa_id, req.auth?.actor_id || req.auth?.integration_id]),
   handler: (req, res, next) => next(createAppError('API_RATE_LIMITED', 'Muitas consultas de comanda em sequência. Espere um minuto e tente de novo.', 429))
 });
-router.get('/agenda/:id/comanda', authorize('comanda:historico'), rateLimitComandaAgenda, async (req, res, next) => {
+router.get('/agenda/:id/comanda', rateLimitComandaAgenda, authorize('comanda:historico'), async (req, res, next) => {
   try {
     const id = validateUUID(req.params.id, 'id');
     const repo = new SupabaseRepository(req.auth.empresa_id);
