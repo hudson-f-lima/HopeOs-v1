@@ -30,8 +30,9 @@ insert into comando_itens (empresa_id, comando_id, tipo, servico_id, profissiona
 insert into comando_pagamentos (empresa_id, comando_id, forma_code, valor_centavos) values ('eb000000-0000-4000-8000-00000000000a', 'fb000000-0000-4000-8000-00000000000a', 'pix', 6000);
 insert into caixa_movimentos (empresa_id, comando_id, tipo, forma_code, valor_centavos) values ('eb000000-0000-4000-8000-00000000000a', 'fb000000-0000-4000-8000-00000000000a', 'entrada_pagamento', 'pix', 6000);
 insert into comissao_pagamentos (empresa_id, profissional_id, tipo, valor_centavos, data, idempotency_key, actor_id) values ('eb000000-0000-4000-8000-00000000000a', 'ab000000-0000-4000-8000-00000000000a', 'vale', 1000, current_date, 'k1', 'cb000000-0000-4000-8000-000000000001');
-insert into caixa_fechamentos (empresa_id, data, esperado_dinheiro_centavos, contado_dinheiro_centavos, diferenca_centavos, idempotency_key, actor_id) values ('eb000000-0000-4000-8000-00000000000a', current_date, 0, 0, 0, 'f1', 'cb000000-0000-4000-8000-000000000001');
 set session_replication_role = origin;
+insert into caixa_fechamentos (empresa_id, data, esperado_dinheiro_centavos, contado_dinheiro_centavos, diferenca_centavos, idempotency_key, actor_id) values ('eb000000-0000-4000-8000-00000000000a', current_date, 0, 0, 0, 'f1', 'cb000000-0000-4000-8000-000000000001');
+select public.caixa_fechamento_cancelar('eb000000-0000-4000-8000-00000000000a','cb000000-0000-4000-8000-000000000001','cancelada-bkp',current_date,0,0,null);
 insert into metas (empresa_id, profissional_id, mes, tipo, valor_alvo) values ('eb000000-0000-4000-8000-00000000000a', 'ab000000-0000-4000-8000-00000000000a', '2026-11', 'produtos', 30000);
 SQL
 
@@ -54,6 +55,8 @@ node backend/scripts/ops/restore-check.js --in "$TMP/backup.json" --db "$B"
 # Conteúdo que só a restauração real preserva: texto com aspas/acentos e JSON aninhado.
 test "$(psql -qXAt -d "$B" -c "select nome from clientes")" = 'Cliente "com aspas" e ç' || { echo "FALHA: texto do cliente não voltou igual"; exit 1; }
 test "$(psql -qXAt -d "$B" -c "select snapshot->'itens'->>1 from comandos")" = '2' || { echo "FALHA: JSON da comanda não voltou igual"; exit 1; }
+test "$(psql -qXAt -d "$B" -c "select estado from caixa_intencoes where chave='cancelada-bkp'")" = 'CANCELADA' || { echo "FALHA: cancelamento não restaurado"; exit 1; }
+test "$(psql -qXAt -d "$B" -c "select estado from caixa_intencoes where chave='f1'")" = 'EFETIVADA' || { echo "FALHA: fechamento não reconciliado"; exit 1; }
 # O banco restaurado continua imutável (os triggers só ficaram desligados durante a carga).
 if psql -qX -d "$B" -c "update comandos set total_recebido_centavos = 1" >/dev/null 2>&1; then echo "FALHA: ledger restaurado aceitou update"; exit 1; fi
 

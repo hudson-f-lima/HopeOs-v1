@@ -2787,3 +2787,12 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 - **Rótulo** — o número grande da barra é o que entra agora; se for diferente do total, o rótulo diz "Recebe agora" e o total. Na comanda fechada, o número grande é o total, e a linha de baixo diz quanto entrou.
 - **Taxa** — o recebimento de carteira não grava taxa. O caixa do dia calcula com a taxa atual do cadastro e diz isso; mudar a taxa muda o que aparece em dia passado. É informativa: não entra em Taxas de pagamento, no bruto nem na gaveta. O troco não paga de novo a taxa fixa da comanda; se só o troco passou no cartão (comanda coberta por plano ou crédito), a taxa fixa dele não aparece. O caixa por período ainda não mostra.
 - **Troco guardado** — aparece no recibo, fora do valor da venda, e no estorno, que não o desfaz: ele já é crédito do cliente (D-146).
+
+## D-154 — Preparação da migration 048: guarda do fechamento de caixa
+
+**Owner, 30/12/2026, 05h18 BRT: “Migração aprovada”; 05h19: “Autorizo todas essas migrações”.** O primeiro passo é transformar o contrato D-145 homologado no #236 em SQL numerado, com UP/DOWN idênticos aos blocos aprovados. A aprovação cobre a preparação das migrations da guarda, caixa por período, pacotes flexíveis, contas a pagar, conciliação de estornos e integração Asaas, em PRs separados. Este PR limita-se à 048 e seu lock; a promoção exige gates na base final, auditoria cruzada, recuperação e pré-checagem do ambiente. Nenhuma alteração financeira, dado real ou concessão a usuários.
+
+- Próximo número livre: 048, guarda. As reservas anteriores de pacotes e contas a pagar são substituídas por numeração na efetiva preparação, após o caixa por período; não aplicar migrações fora de ordem.
+- A guarda registra intenção terminal, não lançamento financeiro. Backfill sob trava transacional; referências, RLS, acesso exclusivo ao papel de serviço e imutabilidade preservados.
+- DOWN somente se não houver cancelamentos e o caixa por período não estiver aplicado; após uso, fix-forward. Nunca apagar histórico para liberar rollback.
+- Produção ainda não aplicada neste PR de preparação. #238 só fica apto após presença da 048, paridade e teste de recuperação.

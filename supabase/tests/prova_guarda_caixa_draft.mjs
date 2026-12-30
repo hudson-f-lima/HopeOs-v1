@@ -11,7 +11,16 @@ const bloco = nome => {
   if (!m) throw new Error(`Bloco ${nome} ausente.`);
   return m[1];
 };
-const UP = bloco('up'); const DOWN = bloco('down');
+const UP = readFileSync(new URL('../migrations/048_guarda_fechamento_caixa.sql', import.meta.url), 'utf8');
+const DOWN = readFileSync(new URL('../rollback/048_down.sql', import.meta.url), 'utf8');
+if (UP.trimEnd() !== bloco('up') || DOWN.trimEnd() !== bloco('down')) throw new Error('048 diverge do contrato homologado.');
+function criarCloneSemGuarda(origem, banco) {
+  execFileSync('createdb', ['--template', origem, banco]);
+  const args = ['-XqAt', '-v', 'ON_ERROR_STOP=1', '-d', banco];
+  const existe = execFileSync('psql', [...args, '-c', "select to_regclass('public.caixa_intencoes') is not null"], { encoding: 'utf8' }).trim();
+  // Somente o clone descartável: volta ao schema 047 para reexercitar backfill e controles.
+  if (existe === 't') execFileSync('psql', args, { input: DOWN, encoding: 'utf8' });
+}
 const trocar = (sql, de, para) => { if (sql.split(de).length !== 2) throw new Error('Alvo do controle mudou: ' + de.slice(0, 60)); return sql.replace(de, () => para); };
 const espera = ms => new Promise(r => setTimeout(r, ms));
 const abertas = new Set();
@@ -46,7 +55,7 @@ const texto = v => (v === null ? 'null' : `'${String(v).replaceAll("'", "''")}'`
 
 async function provar(origem, nome, up) {
   const banco = `prova_guarda_caixa_${nome}_${process.pid}`;
-  execFileSync('createdb', ['--template', origem, banco]);
+  criarCloneSemGuarda(origem, banco);
   const falhas = []; let total = 0;
   const confere = (id, ok, extra = '') => { total++; if (!ok) falhas.push(id); if (nome === 'normal') console.log(`${ok ? 'OK    ' : 'FALHOU'} ${id}${extra === '' ? '' : ' | ' + extra}`); };
   try {
@@ -178,7 +187,7 @@ async function provar(origem, nome, up) {
 
 async function ciclo(origem) {
   const banco = `prova_guarda_caixa_ciclo_${process.pid}`;
-  execFileSync('createdb', ['--template', origem, banco]);
+  criarCloneSemGuarda(origem, banco);
   try {
     const rodar = sql => execFileSync('psql', ['-XqAt', '-v', 'ON_ERROR_STOP=1', '-d', banco], { input: sql, encoding: 'utf8' });
     const esquema = () => rodar("select md5(coalesce(string_agg(x, '|' order by x), '')) from (select 'f' || oid::regprocedure::text x from pg_proc where pronamespace = 'public'::regnamespace union all select 'r' || relname || relkind::text from pg_class where relnamespace = 'public'::regnamespace union all select 't' || tgname || tgrelid::regclass::text from pg_trigger) s");
@@ -216,7 +225,7 @@ for (const [nome, sql, esperadas] of controles) {
   console.log(`${ok ? 'OK    ' : 'FALHOU'} controle ${nome}: derruba ${ids.join(', ') || 'nada'}`);
 }
 { // A verificação da carga aborta o UP inteiro quando a cópia diverge.
-  const banco = `prova_guarda_caixa_carga_${process.pid}`; execFileSync('createdb', ['--template', origem, banco]);
+  const banco = `prova_guarda_caixa_carga_${process.pid}`; criarCloneSemGuarda(origem, banco);
   try {
     const e = uuid(), a = uuid();
     execFileSync('psql', ['-Xq', '-v', 'ON_ERROR_STOP=1', '-d', banco], { input: `insert into empresas (id, nome) values ('${e}', 'F'); insert into app_users (id, nome) values ('${a}', 'F'); insert into caixa_fechamentos (empresa_id, data, esperado_dinheiro_centavos, contado_dinheiro_centavos, diferenca_centavos, idempotency_key, actor_id) values ('${e}', '2026-11-10', 0, 1, 1, 'k', '${a}');` });
@@ -226,4 +235,4 @@ for (const [nome, sql, esperadas] of controles) {
   } finally { execFileSync('dropdb', ['--if-exists', '--force', banco]); }
 }
 if (erro) { console.error('Prova da guarda do caixa reprovada.'); process.exit(1); }
-console.log(`OK prova da guarda do caixa (DRAFT ONLY): ${base.total + 1} verificações e ${controles.length + 1} controles`);
+console.log(`OK prova da guarda do caixa (048): ${base.total + 1} verificações e ${controles.length + 1} controles`);
