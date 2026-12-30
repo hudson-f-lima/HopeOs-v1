@@ -1,5 +1,5 @@
 import { api, getListaEspera, createListaEspera, updateListaEspera } from '../api.js';
-import { state, stateBus, sessionRoleIn, sessionPode } from '../state.js';
+import { state, stateBus, sessionRoleIn, sessionPode, loadCatalog, capturarContextoAgenda } from '../state.js';
 import { readCents, readNumber, setMasked, resetMasked, maskAttrs } from '../components/number-mask.js';
 import { buscar, BUSCA_CLIENTE, AVISO_PARECIDOS } from '../components/fuzzy-field.js';
 import { abrirSobDemanda } from './toast.js';
@@ -168,6 +168,7 @@ function atualizarResumoRegrasServico() {
 }
 function openServicoModal(servico) {
   servicoModalVersao++;
+  document.getElementById('btnSalvarServico').disabled = false;
   document.getElementById('modalServicoTitulo').textContent = servico ? 'Editar serviço' : 'Novo serviço';
   document.getElementById('svId').value = servico ? servico.id : '';
   document.getElementById('svNome').value = servico ? servico.nome : '';
@@ -191,8 +192,11 @@ function openServicoModal(servico) {
 }
 
 async function submitServicoForm() {
-  const versao = servicoModalVersao, sessao = state.session;
-  let campoErro;
+  const versao = servicoModalVersao, sessao = state.session, contextoValido = capturarContextoAgenda();
+  const botao = document.getElementById('btnSalvarServico');
+  const mesmaSessao = () => sessao === state.session && contextoValido();
+  const modalAtual = () => versao === servicoModalVersao && mesmaSessao() && !document.getElementById('modalServico').classList.contains('hidden');
+  if (botao.disabled || !modalAtual()) return;
   const id = document.getElementById('svId').value;
   const body = {
     nome: document.getElementById('svNome').value.trim(),
@@ -205,24 +209,38 @@ async function submitServicoForm() {
     cancelamentoPrazoMin: document.getElementById('svPrazo').value === '' ? null : Number(document.getElementById('svPrazo').value)
   };
   if (id) body.ativo = document.getElementById('svAtivo').checked;
-  const data = await submitCadastro(
-    async () => {
-      try { return await api(id ? `/servicos/${id}` : '/servicos', { method: id ? 'PATCH' : 'POST', body }); }
-      catch (err) {
-        campoErro = err.details?.field === 'antecedenciaMinOnline' ? 'svAntecedencia'
-          : err.details?.field === 'cancelamentoPrazoMin' ? 'svPrazo' : null;
-        throw err;
-      }
-    },
-    id ? 'Serviço atualizado.' : 'Serviço criado.',
-    renderServicosList,
-    'svError'
-  );
-  if (versao !== servicoModalVersao || sessao !== state.session || document.getElementById('modalServico').classList.contains('hidden')) return;
-  if (data) closeModal('modalServico');
-  else if (campoErro) {
-    document.getElementById('svRegrasOnline').open = true;
-    document.getElementById(campoErro).focus();
+  // Efeitos do modal são locais à abertura original; releitura canônica continua
+  // necessária após uma gravação confirmada, mesmo quando outro serviço foi aberto.
+  botao.disabled = true;
+  clearModalError('svError');
+  let gravado = false;
+  try {
+    await api(id ? `/servicos/${id}` : '/servicos', { method: id ? 'PATCH' : 'POST', body });
+    gravado = true;
+    if (!mesmaSessao()) return;
+    const atualizado = await loadCatalog({ seguirAtual: true });
+    if (!mesmaSessao()) return;
+    if (!atualizado) throw new Error('Catálogo não confirmado.');
+    renderServicosList();
+    if (!modalAtual()) return;
+    showBanner(id ? 'Serviço atualizado.' : 'Serviço criado.', 'ok');
+    closeModal('modalServico');
+  } catch (err) {
+    if (!modalAtual()) return;
+    if (gravado) {
+      // A API já confirmou: não repetir a mesma mutação só porque a leitura falhou.
+      showModalError('svError', 'Serviço salvo, mas catálogo não confirmado. Feche e reabra para conferir.');
+      return;
+    }
+    showModalError('svError', err.message);
+    const campo = err.details?.field === 'antecedenciaMinOnline' ? 'svAntecedencia'
+      : err.details?.field === 'cancelamentoPrazoMin' ? 'svPrazo' : null;
+    if (campo) {
+      document.getElementById('svRegrasOnline').open = true;
+      document.getElementById(campo).focus();
+    }
+  } finally {
+    if (modalAtual() && !gravado) botao.disabled = false;
   }
 }
 
