@@ -64,7 +64,7 @@ jobs:
           if gcloud artifacts docker images describe "$IMAGE" >/dev/null 2>&1; then
             echo "Imagem ${GITHUB_SHA} já existe; build ignorado."
           else
-            docker build -f backend/Dockerfile -t "$IMAGE" backend
+            docker build -f backend/Dockerfile --build-arg HOPEOS_BUILD_SHA="$GITHUB_SHA" -t "$IMAGE" backend
             docker push "$IMAGE"
           fi
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"

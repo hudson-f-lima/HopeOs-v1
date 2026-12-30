@@ -104,6 +104,31 @@ test('H07 /api/health sem SHA ou com SHA inválido não afirma revisão nem vaza
   }
 });
 
+test('H08 Cloud Run: health vincula a imagem ao SHA completo; divergência não passa', async () => {
+  const render = process.env.RENDER_GIT_COMMIT;
+  const build = process.env.HOPEOS_BUILD_SHA;
+  const sha = '0123456789abcdef0123456789abcdef01234567';
+  try {
+    delete process.env.RENDER_GIT_COMMIT;
+    process.env.HOPEOS_BUILD_SHA = sha.toUpperCase();
+    assert.strictEqual((await get('/api/health?commit_sha=forjado')).data.commit_sha, sha);
+    process.env.RENDER_GIT_COMMIT = 'a'.repeat(40);
+    assert.strictEqual((await get('/api/health')).data.commit_sha, null);
+    process.env.RENDER_GIT_COMMIT = sha;
+    assert.strictEqual((await get('/api/health')).data.commit_sha, sha);
+    delete process.env.RENDER_GIT_COMMIT;
+    process.env.HOPEOS_BUILD_SHA = 'nao_divulgar';
+    const r = await get('/api/health');
+    assert.strictEqual(r.data.commit_sha, null);
+    assert.ok(!r.raw.includes('nao_divulgar'));
+  } finally {
+    if (render === undefined) delete process.env.RENDER_GIT_COMMIT;
+    else process.env.RENDER_GIT_COMMIT = render;
+    if (build === undefined) delete process.env.HOPEOS_BUILD_SHA;
+    else process.env.HOPEOS_BUILD_SHA = build;
+  }
+});
+
 (async () => {
   const origErr = console.error; console.error = () => {};
   const server = app.listen(0);

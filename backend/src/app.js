@@ -97,10 +97,10 @@ app.get('/', (req, res) => {
 });
 
 app.get('/api/health', (req, res) => {
-  // Revisão servida pelo Render; sem SHA completo não há prova da publicação.
-  const sha = process.env.RENDER_GIT_COMMIT;
-  const commit_sha = typeof sha === 'string' && sha.length === 40 && /^[a-f0-9]{40}$/i.test(sha)
-    ? sha.toLowerCase() : null;
+  // Render injeta a revisão; Cloud Run recebe o SHA na imagem. Divergência é indisponível.
+  const shas = [process.env.RENDER_GIT_COMMIT, process.env.HOPEOS_BUILD_SHA].filter(Boolean);
+  const commit_sha = shas.length && shas.every(sha => sha.length === 40 && /^[a-f0-9]{40}$/i.test(sha))
+    && shas.every(sha => sha.toLowerCase() === shas[0].toLowerCase()) ? shas[0].toLowerCase() : null;
   res.json({ ok: true, app: 'HOPE OS V1 API', time: new Date().toISOString(), commit_sha });
 });
 

@@ -251,3 +251,11 @@ test('D139-12 Dockerfile: render.yaml e Dockerfile usam o mesmo Node (sem diverg
   const node = fs.readFileSync(path.join(raiz, '.node-version'), 'utf8').trim();
   assert.ok(render.includes(`value: ${node}`), 'render.yaml e .node-version divergem');
 });
+
+
+test('D139-13 Dockerfile: SHA da imagem declarado após dependências e sem segredo', () => {
+  const docker = fs.readFileSync(path.join(backend, 'Dockerfile'), 'utf8');
+  assert.match(docker, /^ARG HOPEOS_BUILD_SHA$/m);
+  assert.match(docker, /^ENV HOPEOS_BUILD_SHA=\$\{HOPEOS_BUILD_SHA\}$/m);
+  assert.ok(docker.indexOf('ARG HOPEOS_BUILD_SHA') > docker.indexOf('npm ci --omit=dev'));
+});
