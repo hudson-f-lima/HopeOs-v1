@@ -99,12 +99,29 @@ async function entrar(b, email, viewport = { width: 390, height: 844 }) {
   }, naSemana2.id);
   if (!destino || !alca) { falhas.push('arraste: sem destino livre ou sem alça'); console.log('ARRASTE: sem destino/alça', JSON.stringify({ destino, alca })); }
   else {
-    // A alça pode ter mudado de lugar com o scrollIntoView: mede de novo o destino.
-    const d2 = await r.evaluate(([bruno, hora]) => { const s = document.querySelector(`.slot-vazio[data-prof="${bruno}"][data-time="${hora}"]`); const rr = s.getBoundingClientRect(); return { top: rr.top, x: rr.left + rr.width / 2 }; }, [BRUNO, destino.hora]);
+    // O destino de 12:00 pode estar fora da vista na altura responsiva. Mantenha a
+    // mesma prova e use o auto-scroll real, não coordenadas que acertam a navegação.
+    const alvoVisivel = ([bruno, hora, pega]) => {
+      const rr = document.querySelector(`.slot-vazio[data-prof="${bruno}"][data-time="${hora}"]`).getBoundingClientRect();
+      const cr = document.getElementById('timelineContainer').getBoundingClientRect();
+      const y = rr.top + pega - 1;
+      return { x: rr.left + rr.width / 2, y, borda: cr.bottom - 10, visivel: y <= cr.bottom - 36 && y >= cr.top + 52 };
+    };
     const a2 = await r.evaluate(id => { const bb = document.querySelector(`[data-ag-id="${id}"].ag-block`).getBoundingClientRect(); return { x: bb.left + bb.width / 2, y: bb.top + 16, pega: 16 }; }, naSemana2.id);
+    const args = [BRUNO, destino.hora, a2.pega];
+    let d2 = await r.evaluate(alvoVisivel, args);
     await r.mouse.move(a2.x, a2.y); await r.mouse.down();
-    const yFinal = d2.top + a2.pega - 1; // topo do bloco 1 px acima da linha (arredonda para ela; o ponteiro fica dentro da coluna, não na borda da grade)
-    for (let i = 1; i <= 8; i++) { await r.mouse.move(a2.x + (d2.x - a2.x) * i / 8, a2.y + (yFinal - a2.y) * i / 8); await r.waitForTimeout(30); }
+    if (!d2.visivel) {
+      await r.mouse.move(d2.x, d2.borda, { steps: 8 });
+      await r.waitForFunction(([prof, hora, pega]) => {
+        const rr = document.querySelector(`.slot-vazio[data-prof="${prof}"][data-time="${hora}"]`).getBoundingClientRect();
+        const c = document.getElementById('timelineContainer').getBoundingClientRect();
+        const y = rr.top + pega - 1;
+        return y <= c.bottom - 36 && y >= c.top + 52;
+      }, args, { timeout: 5000 });
+      d2 = await r.evaluate(alvoVisivel, args);
+    }
+    await r.mouse.move(d2.x, d2.y, { steps: 6 });
     const previa = await r.evaluate(() => { const h = document.querySelector('.drag-highlight .dh-ini'); return h ? h.textContent.trim() : null; });
     confere('prévia do arraste mostra o horário da linha (' + destino.hora + ')', previa === destino.hora, String(previa));
     await r.mouse.up();
@@ -113,6 +130,36 @@ async function entrar(b, email, viewport = { width: 390, height: 844 }) {
     await r.waitForTimeout(600);
     const novo = (await db('agendamentos')).find(a => a.data === alvo2 && a.profissional_id === BRUNO && a.cliente_id === cli && ['agendado', 'confirmado'].includes(a.status));
     confere('arraste com a grade rolada grava o horário da prévia', Boolean(novo) && String(novo.horario).slice(0, 5) === destino.hora, JSON.stringify(novo && novo.horario) + ' esperado ' + destino.hora);
+    if (novo) {
+      // Depois de escolher um destino, sair da grade e soltar NÃO grava o último visto.
+      await r.waitForSelector(`[data-ag-id="${novo.id}"].ag-block`, { timeout: 5000 });
+      const pos = await r.evaluate(([id, ana]) => {
+        const card = document.querySelector(`[data-ag-id="${id}"].ag-block`);
+        if (!card) return null;
+        card.scrollIntoView({ block: 'center' });
+        const bb = card.getBoundingClientRect();
+        const col = document.querySelector(`.agenda-grid-col[data-prof-id="${ana}"]`).getBoundingClientRect();
+        const nav = document.querySelector('.bottom-nav').getBoundingClientRect();
+        return { x: bb.left + bb.width / 2, y: bb.top + 16, destinoX: col.left + col.width / 2, foraY: nav.top + nav.height / 2 };
+      }, [novo.id, ANA]);
+      if (!pos) falhas.push('arraste fora: card remarcado não visível');
+      else {
+        const antes = (await db('agendamentos')).filter(a => a.data === alvo2 && a.cliente_id === cli && ['agendado', 'confirmado'].includes(a.status)).map(a => [a.id, a.profissional_id, a.horario]).sort();
+        const gravacoes = [];
+        const registrar = req => { if (req.method() !== 'GET' && new URL(req.url()).pathname.startsWith('/api/agenda')) gravacoes.push(req.method()); };
+        r.on('request', registrar);
+        await r.mouse.move(pos.x, pos.y); await r.mouse.down();
+        await r.mouse.move(pos.destinoX, pos.y, { steps: 8 });
+        await r.waitForSelector('.drag-highlight', { timeout: 3000 });
+        await r.mouse.move(pos.destinoX, pos.foraY, { steps: 8 });
+        confere('fora da grade, não mantém prévia de outro horário', await r.locator('.drag-highlight').count() === 0);
+        await r.mouse.up(); await r.waitForTimeout(600);
+        r.off('request', registrar);
+        confere('soltar fora da grade não envia gravação', gravacoes.length === 0, JSON.stringify(gravacoes));
+        const depois = (await db('agendamentos')).filter(a => a.data === alvo2 && a.cliente_id === cli && ['agendado', 'confirmado'].includes(a.status)).map(a => [a.id, a.profissional_id, a.horario]).sort();
+        confere('soltar fora da grade não altera agendamento', JSON.stringify(antes) === JSON.stringify(depois), JSON.stringify({ antes, depois }));
+      }
+    }
   }
 
   // 3) Escala do dia sem resposta.

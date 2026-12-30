@@ -1456,6 +1456,12 @@ function atualizarAlvo(clientX, clientY) {
     d.rot.style.left = (cr.left + cr.width / 2) + 'px';
     d.rot.style.top = cr.top + 'px';
     profCol.closest('.agenda-grid')?.setAttribute('data-arraste-horario', formatTime(alvo.hora, alvo.mins));
+  } else {
+    // Na grade compacta, sair da área visível não é escolher o último horário.
+    d.targetProf = null; d.targetMin = null;
+    d.rot.textContent = ''; d.rot.classList.add('hidden');
+    clearHighlights();
+    document.getElementById('agendaGrid')?.removeAttribute('data-arraste-horario');
   }
   ajustarRolagemAuto(clientX, clientY);
 }
@@ -1501,7 +1507,12 @@ function onDragMove(e) {
   atualizarAlvo(e.touches?.[0].clientX ?? e.clientX, e.touches?.[0].clientY ?? e.clientY);
 }
 
-function onDragEnd(_ev, cancelar = false) {
+function onDragEnd(ev, cancelar = false) {
+  cancelar = cancelar || ev?.type === 'touchcancel';
+  const ponto = ev?.changedTouches?.[0] || ev;
+  if (!cancelar && state.dragging && Number.isFinite(ponto?.clientX) && Number.isFinite(ponto?.clientY)) {
+    atualizarAlvo(ponto.clientX, ponto.clientY);
+  }
   document.removeEventListener('keydown', onGestoKeydown);
   document.removeEventListener('mousemove', onDragMove);
   document.removeEventListener('touchmove', onDragMove);
@@ -1510,6 +1521,7 @@ function onDragEnd(_ev, cancelar = false) {
   document.removeEventListener('touchcancel', onDragEnd);
   pararRolagemAuto();
   clearHighlights();
+  document.getElementById('agendaGrid')?.removeAttribute('data-arraste-horario');
 
   const d = state.dragging;
   state.dragging = null;
