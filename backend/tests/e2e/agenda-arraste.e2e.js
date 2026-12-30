@@ -69,18 +69,28 @@ async function irPara(p, data) {
     return id;
   };
   // Centro do card (sem usar a alça) e topo de um horário na coluna de um profissional.
-  const centro = id => p.evaluate(id => { const el = document.querySelector(`.ag-card[data-ag-id="${id}"]`); el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, pega: r.height / 2 }; }, id);
+  const centro = (id, centralizar = true) => p.evaluate(([id, centralizar]) => { const el = document.querySelector(`.ag-card[data-ag-id="${id}"]`); if (centralizar) el.scrollIntoView({ block: 'center' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, pega: r.height / 2 }; }, [id, centralizar]);
   const linha = (profId, hhmm) => p.evaluate(([profId, hhmm]) => {
     const col = document.querySelector(`.agenda-grid-col[data-prof-id="${profId}"]`); const c = col.getBoundingClientRect();
     const [ini] = document.querySelector('.agenda-grid-ruler .ruler-mark').textContent.split(':').map(Number);
     const [h, m] = hhmm.split(':').map(Number);
     return { x: c.left + c.width / 2, y: c.top + ((h - ini) * 60 + m) * 3 };
   }, [profId, hhmm]);
-  async function arrastar(id, profId, hhmm, { soltar = true, voltar = false } = {}) {
-    const o = await centro(id);
+  async function arrastar(id, profId, hhmm, { soltar = true, voltar = false, desdeInicio = false } = {}) {
+    // 08:00 e o card de 09:00 cabem na grade compacta quando ela está no início;
+    // centralizar o card sozinho pode colocar o destino sob o cabeçalho sticky.
+    if (desdeInicio) await p.evaluate(() => { document.getElementById('timelineContainer').scrollTop = 0; });
+    const o = await centro(id, !desdeInicio);
     await p.mouse.move(o.x, o.y); await p.mouse.down();
     const d = await linha(profId, hhmm);
     const alvoY = d.y + o.pega + 2;
+    if (desdeInicio) {
+      const vis = await p.evaluate(([o, d, alvoY, id, profId]) => ({
+        origem: document.elementFromPoint(o.x, o.y)?.closest('.ag-card')?.dataset.agId === id,
+        destino: document.elementFromPoint(d.x, alvoY)?.closest('.agenda-grid-col')?.dataset.profId === profId
+      }), [o, d, alvoY, id, profId]);
+      confere('origem e 08:00 atingíveis na grade', vis.origem && vis.destino, JSON.stringify(vis));
+    }
     for (let i = 1; i <= 8; i++) { await p.mouse.move(o.x + (d.x - o.x) * i / 8, o.y + (alvoY - o.y) * i / 8); await p.waitForTimeout(25); }
     const previa = await p.evaluate(() => { const h = document.querySelector('.drag-highlight'); return h ? { cls: h.className, texto: h.innerText.replace(/\s+/g, ' ').trim() } : null; });
     if (voltar) { for (let i = 1; i <= 8; i++) { await p.mouse.move(d.x + (o.x - d.x) * i / 8, alvoY + (o.y - alvoY) * i / 8); await p.waitForTimeout(25); } }
@@ -138,7 +148,7 @@ async function irPara(p, data) {
 
   // 4) Fora da escala: prévia âmbar; voltar ao lugar e soltar não muda nada.
   id1 = await cardDe(cli[0]);
-  const pv4 = await arrastar(id1, ana.id, '08:00', { voltar: true });
+  const pv4 = await arrastar(id1, ana.id, '08:00', { voltar: true, desdeInicio: true });
   console.log('PRÉVIA fora:', JSON.stringify(pv4));
   confere('prévia fora da escala fica âmbar', pv4 && /fora/.test(pv4.cls) && pv4.texto.includes('Fora da escala'), JSON.stringify(pv4));
   confere('voltar ao lugar e soltar não muda nada', JSON.stringify(resumo(await ativosDe(cli[0]))) === JSON.stringify(['Ana 09:00']));

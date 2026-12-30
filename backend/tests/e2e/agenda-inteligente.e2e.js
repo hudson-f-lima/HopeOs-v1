@@ -9,7 +9,7 @@
 //   6) Data abre o calendário do mês; "Hoje" volta para hoje.
 //   7) Tocar no horário livre leva data e profissional para o fluxo de agendar.
 //   8) Profissional com escopo próprio: só a própria coluna (a do colega pareceria livre).
-//   9) Desktop: sem rolagem lateral, grade visível.
+//   9) Desktop e mobile: retrato, paisagem e viewport de site para computador; grade preenche o espaço útil.
 const { chromium } = require('playwright');
 const novo = require('./montar-agendamento');
 const { irParaConta } = require('./navegacao');
@@ -29,8 +29,8 @@ async function login(email) {
   const s = await (await fetch(`${API}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password: 'dev12345' }) })).json();
   return { 'content-type': 'application/json', authorization: `Bearer ${s.data.access_token || s.data.session.access_token}` };
 }
-async function entrar(b, email, viewport = { width: 390, height: 844 }) {
-  const ctx = await b.newContext({ viewport });
+async function entrar(b, email, viewport = { width: 390, height: 844 }, opcoes = {}) {
+  const ctx = await b.newContext({ viewport, ...opcoes });
   await ctx.addInitScript(() => { window.__csp = []; document.addEventListener('securitypolicyviolation', e => window.__csp.push(`${e.violatedDirective} ${e.blockedURI || '(inline)'}`)); });
   const p = await ctx.newPage();
   p.erros = [];
@@ -149,13 +149,48 @@ const pequenos = p => p.evaluate(() => [...document.querySelectorAll('#btnAgBusc
   confere('seletor de profissionais travado em "só você"', await txt(p, '#agProfsResumo') === 'só você' && await p.isDisabled('#btnAgProfs'));
   console.log('PROFISSIONAL erros:', JSON.stringify(p.erros)); falhas.push(...p.erros);
 
-  // 9) Desktop.
+  // 9) Resize sem reload: medir espaço real, navegação e alcance do fim da grade.
   const d = await entrar(b, 'admin@dev.local', { width: 1366, height: 900 });
-  const ld = await d.evaluate(() => ({ larg: document.documentElement.scrollWidth, grade: Math.round(document.getElementById('timelineContainer').getBoundingClientRect().height) }));
-  confere('desktop: sem rolagem lateral e grade com altura útil', ld.larg <= 1366 && ld.grade >= 400, JSON.stringify(ld));
-  falhas.push(...d.erros);
+  const m = await entrar(b, 'recepcao@dev.local', { width: 390, height: 844 }, { isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
+  async function medirGrade(pagina, width, height, rotulo, esperado = true) {
+    await pagina.setViewportSize({ width, height });
+    await pagina.waitForSelector('#timelineContainer .agenda-grid-header');
+    const med = await pagina.evaluate(async () => {
+      const g = document.getElementById('timelineContainer');
+      const nav = document.querySelector('.bottom-nav');
+      const limite = () => getComputedStyle(nav).flexDirection === 'column' ? innerHeight : nav.getBoundingClientRect().top;
+      const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      window.scrollTo(0, 0); g.scrollTop = 0; await frame();
+      const inicial = g.getBoundingClientRect();
+      const espaco = limite() - inicial.top;
+      const sobra = limite() - inicial.bottom;
+      const largura = document.documentElement.scrollWidth;
+      const viewport = document.documentElement.clientWidth;
+      // Se a altura é muito curta, alcançar o fim por rolagem do documento é válido.
+      window.scrollTo(0, document.documentElement.scrollHeight); await frame();
+      const final = g.getBoundingClientRect();
+      const topoVisivel = Math.max(final.top, document.querySelector('.topbar').getBoundingClientRect().bottom);
+      const visivel = Math.min(final.bottom, limite()) - topoVisivel;
+      g.scrollTop = g.scrollHeight; await frame();
+      const fimAlcancavel = Math.abs(g.scrollHeight - g.clientHeight - g.scrollTop) <= 2;
+      const altura = Math.round(inicial.height);
+      g.scrollTop = 0; window.scrollTo(0, 0);
+      return { altura, espaco: Math.round(espaco), sobra: Math.round(sobra), visivel: Math.round(visivel), largura, viewport, fimAlcancavel, fimForaDaNav: final.bottom <= limite() + 2 };
+    });
+    const preenche = med.espaco < 270 || (med.sobra >= -2 && med.sobra <= 90);
+    const ok = preenche && med.altura >= 180 && med.largura <= med.viewport + 1 && med.visivel >= 100 && med.fimAlcancavel && med.fimForaDaNav;
+    confere(`${rotulo} ${width}×${height}: ${esperado ? "preenche área disponível, sem corte/rolagem lateral" : "detecta altura fixa antiga"}`, ok === esperado, JSON.stringify(med));
+  }
+  for (const [w, h, rotulo] of [[390, 844, 'mobile retrato'], [844, 390, 'mobile paisagem'], [360, 800, 'mobile estreito'], [390, 844, 'mobile volta ao retrato']]) await medirGrade(m, w, h, rotulo);
+  for (const [w, h, rotulo] of [[1366, 900, 'desktop paisagem'], [900, 1366, 'desktop retrato'], [980, 1950, 'site computador retrato'], [980, 455, 'site computador paisagem'], [1280, 720, 'desktop compacto']]) await medirGrade(d, w, h, rotulo);
+  // Controle negativo: mesma geometria do defeito relatado (620px fixos em viewport alto).
+  const original = await d.evaluate(() => { const g = document.getElementById('timelineContainer'); const antes = g.getAttribute('style'); g.style.height = '620px'; g.style.flex = '0 0 auto'; return antes; });
+  try { await medirGrade(d, 980, 1950, 'controle negativo', false); }
+  finally { await d.evaluate(antes => { const g = document.getElementById('timelineContainer'); if (antes === null) g.removeAttribute('style'); else g.setAttribute('style', antes); }, original); }
+  await medirGrade(d, 980, 1950, 'após restaurar', true);
+  falhas.push(...d.erros, ...m.erros);
 
-  const viol = [...await r.evaluate(() => window.__csp), ...await p.evaluate(() => window.__csp), ...await d.evaluate(() => window.__csp)];
+  const viol = [...await r.evaluate(() => window.__csp), ...await p.evaluate(() => window.__csp), ...await d.evaluate(() => window.__csp), ...await m.evaluate(() => window.__csp)];
   console.log('VIOLAÇÕES CSP:', JSON.stringify(viol)); falhas.push(...viol);
   await b.close();
   console.log('ERROS:', JSON.stringify(falhas));
