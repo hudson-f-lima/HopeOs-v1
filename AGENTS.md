@@ -16,6 +16,7 @@
 ## Segurança e integridade
 - empresa_id equivale a tenant_id; unidade_id equivale a unit_id. Preserve nomes canônicos PT-BR.
 - Tenant exclusivamente de req.auth.empresa_id; body/query não conferem autoridade. Valide unidade/FKs; RLS obrigatória na tabela nova por empresa/unidade aplicável. Toda rota de negócio exige authorize correto; exceções públicas justificadas em ROTAS_SEM_RBAC; confira montagem das guardas. Multi-tenant seguro exige prova do ambiente.
+- Autorizações gerenciais por exceção (estorno, correção de paga, caixa fechado, sangria): consultar [contrato DRAFT #344](docs/planning/AUTORIZACAO_GERENCIAL_DRAFT.md) antes de projetar/implementar. Não tratar a aprovação do desenho como alçada ativa; manter a decisão no servidor e o caminho normal sem novos passos.
 - JWT é o fluxo de sessão. Não reintroduzir API_ACCESS_TOKEN (autenticação exclusivamente JWT). service_role, chaves privadas e credenciais ficam no backend.
 - Backend é a autoridade de preço, comissão, taxa, gorjeta, líquido, saldo, estoque e agenda. Motores puros, sem I/O; valores monetários em centavos inteiros.
 - Preserve preço cheio, Lei do Salão-Parceiro, cotaParte.js e transaction_margin_snapshots. D-013: histórico financeiro e ledger são imutáveis; correções por estorno/novo lançamento compensatório.
