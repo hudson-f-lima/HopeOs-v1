@@ -44,12 +44,29 @@ const GRUPOS = ['Como o salão funciona', 'Como a agenda aparece', 'Clientes que
   };
   const visiveis = p => p.evaluate(() => [...document.querySelectorAll('#subtabRow .gestao-grupo')].filter(g => !g.hidden && g.getClientRects().length).map(g => g.querySelector('h3').textContent.trim()));
   const atalhosVisiveis = p => p.evaluate(() => [...document.querySelectorAll('#subtabRow .gestao-atalho')].filter(x => x.getClientRects().length).map(x => x.textContent.trim()));
+  // Tab/Shift+Tab tornam o foco da busca e do seletor realmente visível (não só regra estática).
+  const conferirFoco = async (p, seletor, rotulo) => {
+    const alvo = p.locator(seletor);
+    await alvo.focus();
+    await p.keyboard.press('Tab');
+    await p.keyboard.press('Shift+Tab');
+    const foco = await alvo.evaluate(n => {
+      const e = getComputedStyle(n);
+      const hex = getComputedStyle(document.documentElement).getPropertyValue('--outline').trim();
+      const cor = /^#[0-9a-f]{6}$/i.test(hex) ? 'rgb(' + hex.slice(1).match(/../g).map(c => parseInt(c,16)).join(', ') + ')' : '';
+      return { ativo: document.activeElement === n, teclado: n.matches(':focus-visible'), estilo: e.outlineStyle,
+        largura: parseFloat(e.outlineWidth), cor: e.outlineColor, esperada: cor };
+    });
+    confere(rotulo, foco.ativo && foco.teclado && foco.estilo === 'solid' && foco.largura >= 3 && foco.cor === foco.esperada, JSON.stringify(foco));
+  };
+
 
   // 1) Admin: grupos e busca pelos nomes antigos.
   const a = await entrar('admin@dev.local');
   await a.click('#navGestao'); await a.waitForTimeout(400);
   const grupos = await visiveis(a);
   confere('admin vê os 8 grupos por intenção, na ordem', JSON.stringify(grupos) === JSON.stringify(GRUPOS), JSON.stringify(grupos));
+  await conferirFoco(a, '#buscaGestao', 'busca Gestão em 390px: foco de teclado opaco e neutro');
   await a.fill('#buscaGestao', 'financeiro'); await a.waitForTimeout(200);
   const fin = await atalhosVisiveis(a);
   confere('"financeiro" (nome antigo) acha Formas de pagamento e Regras de comissão', fin.includes('Formas de pagamento') && fin.includes('Regras de comissão'), JSON.stringify(fin));
@@ -76,6 +93,7 @@ const GRUPOS = ['Como o salão funciona', 'Como a agenda aparece', 'Clientes que
   await p.click('#subtabBtnAparencia'); await p.waitForSelector('#subtab-aparencia:not(.hidden)');
   confere('a tela diz que vale só neste aparelho', /Só neste aparelho/.test(await p.textContent('#subtab-aparencia')));
   confere('o passo padrão continua 10 min', (await p.inputValue('#agPasso')) === '10');
+  await conferirFoco(p, '#agZoom', 'select em 390px: foco de teclado neutro permanece visível');
   // Tema: mesmo contrato de Minha conta, toque/teclado, persistência, marca e sistema.
   const tema = p.locator('#gestaoThemeSwitch');
   confere('switch: nome e papel acessíveis',await p.getByRole('switch',{name:'Tema escuro',exact:true}).count()===1);
@@ -91,6 +109,7 @@ const GRUPOS = ['Como o salão funciona', 'Como a agenda aparece', 'Clientes que
   confere('switch: transições de 0,4s',await p.locator('.hope-theme-switch__slider').evaluate(n=>getComputedStyle(n).transitionDuration==='0.4s'&&getComputedStyle(n,'::before').transitionDuration==='0.4s'));
   await p.screenshot({path:'/tmp/hopeos-theme-switch-dark.png'});
   await p.setViewportSize({width:1280,height:900});
+  await conferirFoco(p, '#agZoom', 'select desktop em tema escuro: foco de teclado neutro permanece visível');
   confere('switch: desktop sem overflow e desenho preservado',await p.locator('.hope-theme-switch').evaluate(n=>{const r=n.getBoundingClientRect();return r.width===64&&r.height===34&&document.documentElement.scrollWidth<=innerWidth+1;}));
   await p.screenshot({path:'/tmp/hopeos-theme-switch-desktop.png'});await p.setViewportSize({width:390,height:844});
   await p.click('#btnFecharGestao');await p.click('#navAvatar');await p.click('#temaEscolha label:has(input[value="claro"])');
