@@ -6,7 +6,7 @@
 //   - "Precisa de você" é sempre o primeiro e NUNCA some (os alertas urgentes moram nele);
 //   - fixados vêm logo depois, na ordem padrão entre si; o resto segue a ordem padrão;
 //   - esconder um cartão não impede abrir a folha dele por um atalho (ex.: "Fechar caixa" no Precisa de você).
-import { state } from '../state.js';
+import { state, stateBus, sessionPode } from '../state.js';
 
 const el = id => document.getElementById(id);
 const SEMPRE = 'bentoPrecisa';
@@ -17,21 +17,28 @@ const chave = () => {
   const s = state.session;
   return s && s.user_id ? `hopeos.painel.preferencias.v1:${s.empresa_id || ''}:${s.user_id}` : null;
 };
+// Prévia M28.2: somente gestão com alcance total e uma unidade ativa comprovada.
+export function podePreviaRaioX() {
+  const s = state.session;
+  return Boolean(s?.principal === 'user' && ['admin', 'gestor'].includes(s.role) &&
+    sessionPode('painel:financeiro', true) &&
+    s.empresas?.find(e => e.empresa_id === s.empresa_id)?.unidades?.length === 1);
+}
 const lista = v => (Array.isArray(v) ? v.filter(x => typeof x === 'string') : []);
 
 export function lerPreferencias() {
   const k = chave();
-  if (!k) return { fixados: [], ocultos: [] };
+  if (!k) return { fixados: [], ocultos: [], raioHibrido: false };
   try {
     const p = JSON.parse(localStorage.getItem(k) || '{}');
-    return { fixados: lista(p.fixados), ocultos: lista(p.ocultos).filter(id => id !== SEMPRE) };
-  } catch { return { fixados: [], ocultos: [] }; }
+    return { fixados: lista(p.fixados), ocultos: lista(p.ocultos).filter(id => id !== SEMPRE), raioHibrido: p.raioHibrido === true };
+  } catch { return { fixados: [], ocultos: [], raioHibrido: false }; }
 }
 
 function gravar(prefs) {
   const k = chave();
   if (!k) return;
-  try { localStorage.setItem(k, JSON.stringify({ fixados: prefs.fixados, ocultos: prefs.ocultos.filter(id => id !== SEMPRE) })); } catch { /* sem armazenamento: vale só nesta tela */ }
+  try { localStorage.setItem(k, JSON.stringify({ fixados: prefs.fixados, ocultos: prefs.ocultos.filter(id => id !== SEMPRE), raioHibrido: prefs.raioHibrido === true })); } catch { /* sem armazenamento: vale só nesta tela */ }
 }
 
 function limpar() {
@@ -96,6 +103,15 @@ function renderPainelPersonalizar() {
     }
     return li;
   }));
+  if (podePreviaRaioX()) {
+    const li = document.createElement('li');
+    li.className = 'personalizar-linha raio-previa-opcao';
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'checkbox'; input.id = 'prefRaioHibrido'; input.checked = prefs.raioHibrido;
+    label.append(input, document.createTextNode(' Prévia Raio-X híbrido (Financeiro)'));
+    li.appendChild(label); corpo.appendChild(li);
+  }
 }
 
 function alternar(id, tipo, ligado) {
@@ -122,12 +138,20 @@ export function initPainelPreferencias() {
   });
   el('personalizarLista').addEventListener('change', ev => {
     const i = ev.target;
+    if (i.id === 'prefRaioHibrido' && podePreviaRaioX()) {
+      const prefs = lerPreferencias(); prefs.raioHibrido = i.checked; gravar(prefs);
+      aplicarPreferencias(); stateBus.dispatchEvent(new CustomEvent('painel:preferencias'));
+      el('personalizarMsg').textContent = 'Preferência guardada neste aparelho.';
+      el('prefRaioHibrido')?.focus();
+      return;
+    }
     const li = i.closest('[data-cartao]');
     if (li && i.dataset.pref) alternar(li.dataset.cartao, i.dataset.pref, i.checked);
   });
   el('btnRestaurarPainel').addEventListener('click', () => {
     limpar();
     aplicarPreferencias();
+    stateBus.dispatchEvent(new CustomEvent('painel:preferencias'));
     el('personalizarMsg').textContent = 'Painel de volta ao padrão.';
   });
 }
