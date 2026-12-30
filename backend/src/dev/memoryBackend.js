@@ -2,7 +2,7 @@
 // SupabaseRepository mantendo as regras que vivem no banco (tenant no insert,
 // conflito atômico de agenda, autoria nos wrappers). NUNCA usar em produção.
 const { randomUUID } = require('crypto');
-const { SupabaseRepository } = require('../repositories/SupabaseRepository');
+const { SupabaseRepository, mapCancelamentoError, mapInsertError } = require('../repositories/SupabaseRepository');
 const { findScheduleConflicts } = require('../engines/ScheduleEngine');
 const { disponibilidadeRecursoDoDia, cabe } = require('../engines/DisponibilidadeEngine');
 const { timeToMinutes } = require('../engines/ScheduleEngine');
@@ -30,6 +30,26 @@ function installMemoryBackend(seed = {}) {
   const rows = t => (db[t] = db[t] || []);
   const match = (row, filters) => Object.entries(filters).every(([k, v]) => v === undefined || v === null || v === '' || String(row[k]) === String(v));
   const P = SupabaseRepository.prototype;
+  // Guarda do fechamento de caixa (rascunho do PR #236). Só existe se o teste declarar `caixa_intencoes`; sem ela,
+  // como no banco de hoje, cancelar falha fechado.
+  const guardaDoCaixa = Array.isArray(db.caixa_intencoes);
+  const recusaDoBanco = message => Object.assign(new Error(message), { code: 'P0001' });
+  const pedidoDoCaixa = (data, contado, fundo, observacao) => JSON.stringify([String(data), contado, fundo, (observacao || '').trim() || null]);
+  // Um só desfecho por chave: quem registra primeiro decide.
+  function registrarIntencao(empresaId, chave, estado, actorId, pedido) {
+    let i = db.caixa_intencoes.find(x => x.empresa_id === empresaId && x.chave === chave);
+    if (!i) db.caixa_intencoes.push(i = { empresa_id: empresaId, operacao: 'fechamento', chave, estado, actor_id: actorId, pedido });
+    return i;
+  }
+  P.cancelarFechamentoCaixa = async function ({ actorId, chave, data, contado, fundo, observacao }) {
+    if (!guardaDoCaixa) throw mapCancelamentoError({ code: 'PGRST202' });
+    const vinculos = await getIdentityStore().listMembershipsByUser(actorId);
+    if (!vinculos.some(v => v.empresa_id === this.empresaId && v.status === 'ativo')) throw mapCancelamentoError(recusaDoBanco('ATOR_SEM_VINCULO'));
+    const pedido = pedidoDoCaixa(data, contado, fundo, observacao);
+    const i = registrarIntencao(this.empresaId, chave, 'CANCELADA', actorId, pedido);
+    if (i.actor_id !== actorId || i.pedido !== pedido) throw mapCancelamentoError(recusaDoBanco('INTENCAO_DIVERGENTE'));
+    return i.estado;
+  };
   P.rpcMesclaClientes = require('./memoriaMesclaClientes').criarRpcMesclaClientes(db);
 
   // `campos` como no PostgREST (D-071): só as colunas pedidas voltam. Sem isto, um motor que lê uma
@@ -132,12 +152,17 @@ function installMemoryBackend(seed = {}) {
     if (!this.empresaId) throw createAppError('TENANT_CONTEXT_MISSING', 'Contexto de tenant ausente.', 500);
     const { empresa_id, empresaId, ...rest } = p;
     const row = { id: p.id || randomUUID(), ...rest, empresa_id: this.empresaId };
-    // Chaves únicas do banco que os gates precisam sentir (020: lembrete e endpoint de push).
-    const UNICAS = { gap_fill_offers: ['slot_token'], agendamento_lembretes: ['agendamento_id', 'tipo', 'canal'], agendamento_push: ['endpoint_hash'], assinatura_cobrancas: ['assinatura_id', 'ciclo_inicio'] };
+    // Chaves únicas do banco que os gates precisam sentir (020: lembrete e endpoint de push; 010: tentativa do caixa).
+    const UNICAS = { gap_fill_offers: ['slot_token'], agendamento_lembretes: ['agendamento_id', 'tipo', 'canal'], agendamento_push: ['endpoint_hash'], assinatura_cobrancas: ['assinatura_id', 'ciclo_inicio'], caixa_ajustes: ['empresa_id', 'idempotency_key'], caixa_fechamentos: ['empresa_id', 'idempotency_key'] };
+    const guardado = guardaDoCaixa && t === 'caixa_fechamentos';
+    if (guardado && db.caixa_intencoes.some(i => i.empresa_id === row.empresa_id && i.chave === row.idempotency_key && i.estado === 'CANCELADA')) {
+      throw mapInsertError(t, recusaDoBanco('INTENCAO_CANCELADA'));
+    }
     if (UNICAS[t] && rows(t).some(r => UNICAS[t].every(c => r[c] === row[c]))) {
       const err = new Error(`duplicate key value violates unique constraint on ${t}`); err.code = '23505'; throw err;
     }
     if (t === 'assinatura_cobrancas') regra029(row, null);
+    if (guardado) registrarIntencao(row.empresa_id, row.idempotency_key, 'EFETIVADA', row.actor_id, pedidoDoCaixa(row.data, row.contado_dinheiro_centavos, row.fundo_troco_centavos, row.observacao));
     rows(t).push(row);
     return row;
   }

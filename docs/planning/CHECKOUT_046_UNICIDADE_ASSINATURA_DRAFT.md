@@ -764,3 +764,26 @@ Ensaio de 20/12/2026 sobre a base indicada, Node 22.23.5 e PostgreSQL 17.11 loca
 | Dependência do PR-4b | O gate 022 original passou na 045 e retornou `ASSINATURA_REGRA_ALTERADA` na proposta. Com cliente e item de plano incluídos apenas no laboratório, os oito blocos passaram. A fixture versionada permanece intacta. |
 
 **Limites.** O teste usa o proprietário do cluster e verifica a ativação da RLS no catálogo. Não certifica políticas no Supabase, identidade de usuários, PostgREST, deploy, aplicação em produção, volume real, concorrência com alteração de catálogo nem paridade da futura implementação em memória. O gate 022 ainda precisa da adaptação indicada no PR-4b. As demais etapas do roadmap continuam condicionadas à decisão do Owner.
+
+## 7. Testemunho da 046 em produção · evidência mínima
+
+Lista documental de 23/12/2026. **Não autoriza SQL remoto.** Serve para conciliar uma comanda **real, já concluída no atendimento normal**. Não criar, repetir nem estornar venda em produção para obter a prova.
+
+**Situação:** sem evidência. O último registro (`PROJECT_STATE.md`, 22/12) tem 52 comandas, 44 vinculadas, 45 vínculos e nenhuma comanda pelo caminho novo. Enquanto faltar, a 047 (PR #232) continua bloqueada.
+
+| # | Evidência | Aceite |
+|---|---|---|
+| 1 | Comanda criada depois da publicação do `6553f10` (22/12, 22:01 de Brasília) | `comandos.created_at` posterior; contagem total acima de 52 |
+| 2 | Veio da agenda, não é venda avulsa | `agendamentoId` ou `agendamentoIds` no pedido gravado em `snapshot.request.raw` |
+| 3 | O gatilho criou o vínculo | Linhas em `checkout_agendamentos_046` da comanda iguais aos agendamentos distintos do pedido |
+| 4 | Vínculo íntegro | Zero órfãos; mesma empresa; mesma unidade do agendamento |
+| 5 | Agenda e dinheiro fecham | Cada agendamento em uma só comanda; soma dos pagamentos igual ao total da comanda |
+| 6 | Só se houver item de assinatura | Um uso por item, no ciclo do dia do atendimento. Sem item de assinatura, BUG-14 e BUG-25 seguem sem prova em produção |
+
+**Registro permitido:** data e hora, contagens, igualdades (sim ou não), SHA publicado, SHA-256 da consulta e código de saída. Sem nome, telefone, cliente, identificador ou valor individual. A consulta roda em `BEGIN READ ONLY` e `ROLLBACK`.
+
+**Ação humana mínima**
+1. O Owner confirma que uma comanda com agendamento foi fechada no uso normal depois de 22/12, 22:01.
+2. O Owner autoriza e executa a conferência somente leitura desta lista, e o resultado entra em `PROJECT_STATE.md`.
+
+**Limites.** Uma comanda comprova o caminho feliz. Disputa simultânea e repetição seguem provadas só em PostgreSQL 17 no CI (PR #228). Esta prova não libera `EQUIPE_PAGAMENTOS_LIBERADOS` nem dispensa a pré-checagem e a liberação próprias da 047.

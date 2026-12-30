@@ -57,7 +57,7 @@ function listen(handler) {
 }
 
 // PostgREST + Auth falsos. Registra método de toda requisição (prova de read-only).
-function fakeSupabase({ key = KEY, missing = [], bookingCompanies = [] } = {}) {
+function fakeSupabase({ key = KEY, missing = [], bookingCompanies = [], caminhos = [] } = {}) {
   const requests = [];
   const tables = Object.values(doctor.TABLES).flat().filter(t => !missing.includes(t));
   return listen((req, res) => {
@@ -68,7 +68,7 @@ function fakeSupabase({ key = KEY, missing = [], bookingCompanies = [] } = {}) {
     if (u.pathname === '/auth/v1/settings') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end('{"disable_signup":true,"mailer_autoconfirm":false}'); }
     if (u.pathname === '/rest/v1/') {
       res.writeHead(200, { 'content-type': 'application/openapi+json' });
-      return res.end(JSON.stringify({ paths: Object.fromEntries(doctor.RPCS.map(r => [`/rpc/${r}`, {}])) }));
+      return res.end(JSON.stringify({ paths: Object.fromEntries([...doctor.RPCS.map(r => `/rpc/${r}`), ...caminhos].map(c => [c, {}])) }));
     }
     const t = u.pathname.replace('/rest/v1/', '');
     if (!tables.includes(t)) { res.writeHead(404); return res.end(); }
@@ -214,6 +214,18 @@ test('06 doctor online contra API local + PostgREST falso: 0; só GET/HEAD', asy
     const methods = sb.requests.map(r => r.method);
     assert.ok(methods.length > 10 && methods.every(m => m === 'GET' || m === 'HEAD'), `métodos: ${[...new Set(methods)]}`);
   } finally { sb.server.close(); }
+});
+
+test('06b doctor: guarda do caixa ausente informa, completa passa e pela metade reprova', async () => {
+  const [registro, rpc] = ['/caixa_intencoes', '/rpc/caixa_fechamento_cancelar'];
+  for (const [caminhos, level, code] of [[[], 'INFO', 0], [[registro, rpc], 'OK', 0], [[registro], 'FAIL', 1], [[rpc], 'FAIL', 1]]) {
+    const sb = await fakeSupabase({ caminhos });
+    try {
+      const r = await doctor.main(['--no-dotenv', '--json', '--supabase-endpoint', sb.base], prodEnv());
+      assert.strictEqual(JSON.parse(r.stdout).checks.find(c => c.id === 'db.caixa_guarda').level, level, caminhos.join());
+      assert.strictEqual(r.code, code);
+    } finally { sb.server.close(); }
+  }
 });
 
 test('07 doctor online: tabelas da 009 ausentes, chave recusada e API fora do ar = 1 (controles negativos)', async () => {

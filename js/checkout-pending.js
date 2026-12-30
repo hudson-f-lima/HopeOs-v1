@@ -37,6 +37,7 @@ function abrirBanco() {
   });
 }
 
+// Mesmo armazenamento para o caixa (caixa-pending.js), com chaves próprias por operação.
 // Mesmo armazenamento para o rascunho da comanda (checkout-rascunho.js), com chave própria.
 // Com uma lista de chaves, `decidir` recebe os valores na ordem e devolve `registros` na mesma ordem: a
 // leitura e as gravações são uma transação só, que o navegador enfileira entre todas as janelas.
