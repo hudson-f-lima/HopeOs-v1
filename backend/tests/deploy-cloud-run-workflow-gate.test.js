@@ -93,5 +93,7 @@ test('D139-W7: controle negativo — delimitador @ do gcloud quebra com VAPID_SU
 
 test('D139-W8: o build recebe apenas o SHA do checkout para identidade da imagem', () => {
   assert.match(base, /docker build[^\n]*--build-arg HOPEOS_BUILD_SHA="\$GITHUB_SHA"/);
-  assert.doesNotMatch(base, /--set-env-vars[^\n]*HOPEOS_BUILD_SHA/);
+  assert.deepEqual([...analisar(base).semComentario.matchAll(/\bHOPEOS_BUILD_SHA\b/g)].map(m => m[0]), ['HOPEOS_BUILD_SHA']);
+  const adulterado = base.replace('ENV_VARS="^;;^NODE_ENV', 'ENV_VARS="^;;^HOPEOS_BUILD_SHA=fixture;;NODE_ENV');
+  assert.notDeepEqual([...analisar(adulterado).semComentario.matchAll(/\bHOPEOS_BUILD_SHA\b/g)].map(m => m[0]), ['HOPEOS_BUILD_SHA']);
 });

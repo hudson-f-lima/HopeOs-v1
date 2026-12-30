@@ -66,7 +66,9 @@ test('H05 /api/health continua igual e não consulta o banco', async () => {
 
 test('H06 /api/health informa somente o SHA completo da publicação Render (sem autenticação)', async () => {
   const anterior = process.env.RENDER_GIT_COMMIT;
+  const build = process.env.HOPEOS_BUILD_SHA;
   try {
+    delete process.env.HOPEOS_BUILD_SHA;
     const sha = 'abcdef0123456789abcdef0123456789abcdef01';
     process.env.RENDER_GIT_COMMIT = sha;
     const r = await get('/api/health?commit_sha=forjado');
@@ -81,12 +83,16 @@ test('H06 /api/health informa somente o SHA completo da publicação Render (sem
   } finally {
     if (anterior === undefined) delete process.env.RENDER_GIT_COMMIT;
     else process.env.RENDER_GIT_COMMIT = anterior;
+    if (build === undefined) delete process.env.HOPEOS_BUILD_SHA;
+    else process.env.HOPEOS_BUILD_SHA = build;
   }
 });
 
 test('H07 /api/health sem SHA ou com SHA inválido não afirma revisão nem vaza o valor', async () => {
   const anterior = process.env.RENDER_GIT_COMMIT;
+  const build = process.env.HOPEOS_BUILD_SHA;
   try {
+    delete process.env.HOPEOS_BUILD_SHA;
     for (const valor of [undefined, '', 'abcdef0', 'g'.repeat(40), 'a'.repeat(41), 'a'.repeat(40) + '\n', 'fixture-segredo']) {
       if (valor === undefined) delete process.env.RENDER_GIT_COMMIT;
       else process.env.RENDER_GIT_COMMIT = valor;
@@ -101,6 +107,8 @@ test('H07 /api/health sem SHA ou com SHA inválido não afirma revisão nem vaza
   } finally {
     if (anterior === undefined) delete process.env.RENDER_GIT_COMMIT;
     else process.env.RENDER_GIT_COMMIT = anterior;
+    if (build === undefined) delete process.env.HOPEOS_BUILD_SHA;
+    else process.env.HOPEOS_BUILD_SHA = build;
   }
 });
 
