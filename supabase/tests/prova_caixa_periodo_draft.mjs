@@ -183,6 +183,23 @@ async function provar(origem, nome, up) {
     T('replay contagem recusada há 3 dias', atrasoRecusado.resultado === 'nao_bateu' && atrasoRecusado.idempotent === true);
     T('novo pedido há 3 dias continua recusado', (await fechar(x, pe2, 0, { e: E2, a: A, data: 'current_date-3' })).erro === 'CAIXA_PEDIDO_INVALIDO');
 
+    // 9b. Uma intenção de fechamento pertence ao ciclo em que foi criada.
+    // Prova RED de contrato em uma empresa sintética própria: não envia a primeira intenção
+    // até depois da reabertura. A assinatura atual ainda não identifica a geração do período.
+    const [E4, U4] = Array.from({ length: 2 }, uuid);
+    await um(adm, `insert into empresas (id, nome) values ('${E4}', 'Fixture ciclo'); insert into unidades (id, empresa_id, nome) values ('${U4}', '${E4}', 'U4'); insert into empresa_memberships (empresa_id, user_id, role) values ('${E4}', '${A}', 'admin')`);
+    const p4 = (await abrir(x, 0, { e: E4, u: U4, a: A })).periodoId;
+    const antigaChave = uuid();
+    const concluidaChave = uuid();
+    const fechado4 = await fechar(x, p4, 0, { e: E4, a: A, k: concluidaChave });
+    T('ciclo original fecha', fechado4.resultado === 'fechado');
+    const abriu4 = await json(x, `select caixa_reabrir('${E4}', '${p4}', 'Revisar contagem', '${uuid()}', '${A}')`);
+    T('reabre o ciclo mantendo seu período', abriu4.periodoId === p4);
+    const rep4 = await fechar(y, p4, 0, { e: E4, a: A, k: concluidaChave });
+    T('replay original conserva o desfecho após reabrir', rep4.fechamentoId === fechado4.fechamentoId && rep4.idempotent === true);
+    const antiga4 = await fechar(y, p4, 0, { e: E4, a: A, k: antigaChave });
+    T('intenção de ciclo anterior não fecha período reaberto', antiga4.resultado !== 'fechado' && !(await um(x, `select fechado_em from caixa_periodos where id='${p4}'`)), antiga4);
+
     // 10. Permissões e histórico.
     for (const papel of ['anon', 'authenticated']) { const s = S(papel); T(`${papel} sem acesso`, (await s.sql('select * from caixa_periodos')).estado === '42501' && (await abrir(s, 1)).estado === '42501'); }
     T('service_role não grava direto', (await x.sql(`update caixa_periodos set fechado_em = now()`)).estado === '42501');
