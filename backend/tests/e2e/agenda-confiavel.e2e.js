@@ -105,7 +105,7 @@ async function entrar(b, email, viewport = { width: 390, height: 844 }) {
       const rr = document.querySelector(`.slot-vazio[data-prof="${bruno}"][data-time="${hora}"]`).getBoundingClientRect();
       const cr = document.getElementById('timelineContainer').getBoundingClientRect();
       const y = rr.top + pega - 1;
-      return { x: rr.left + rr.width / 2, y, borda: cr.bottom - 10, visivel: y <= cr.bottom - 36 && y >= cr.top + 52 };
+      return { x: rr.left + rr.width / 2, y, borda: cr.bottom - 10, centro: cr.top + cr.height / 2, visivel: y <= cr.bottom - 36 && y >= cr.top + 52 };
     };
     const a2 = await r.evaluate(id => { const bb = document.querySelector(`[data-ag-id="${id}"].ag-block`).getBoundingClientRect(); return { x: bb.left + bb.width / 2, y: bb.top + 16, pega: 16 }; }, naSemana2.id);
     const args = [BRUNO, destino.hora, a2.pega];
@@ -119,6 +119,9 @@ async function entrar(b, email, viewport = { width: 390, height: 844 }) {
         const y = rr.top + pega - 1;
         return y <= c.bottom - 36 && y >= c.top + 52;
       }, args, { timeout: 5000 });
+      // Saia da faixa de borda antes de remedir: o rAF de auto-scroll ainda
+      // desloca a grade enquanto o ponteiro fica na borda (36px medidos no RED).
+      await r.mouse.move(d2.x, d2.centro, { steps: 1 });
       d2 = await r.evaluate(alvoVisivel, args);
     }
     await r.mouse.move(d2.x, d2.y, { steps: 6 });
