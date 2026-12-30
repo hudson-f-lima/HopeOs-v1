@@ -1301,10 +1301,13 @@
     <div class="field"><label for="svDuracao">Duração (min)</label><input id="svDuracao" type="number" min="5" max="480" step="1"/></div>
     <div class="field"><label for="svSlot">Slot (min, opcional)</label><input id="svSlot" type="number" min="5" max="480" step="1"/></div>
     <div class="field"><label for="svComissao">Comissão (%)</label><input id="svComissao" type="text" inputmode="numeric" autocomplete="off" data-mask="percent" value="0,00%"/></div>
+    <details class="dash-dobra" id="svRegrasOnline">
+      <summary><span>Regras do agendamento online · <span id="svRegrasOnlineResumo">Padrão do salão</span></span></summary>
     <div class="field"><label for="svAntecedencia">Antecedência no link (este serviço)</label>
       <select id="svAntecedencia"><option value="">Igual à do salão</option><option value="0">Sem antecedência</option><option value="60">1 h</option><option value="120">2 h</option><option value="240">4 h</option><option value="720">12 h</option><option value="1440">24 h</option><option value="2880">48 h</option></select></div>
     <div class="field"><label for="svPrazo">Prazo de cancelamento (este serviço)</label>
       <select id="svPrazo"><option value="">Igual ao do salão</option><option value="0">Até o horário</option><option value="60">1 h antes</option><option value="120">2 h antes</option><option value="240">4 h antes</option><option value="720">12 h antes</option><option value="1440">24 h antes</option><option value="2880">48 h antes</option></select></div>
+    </details>
     <div class="field hidden" id="svAtivoField">
       <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="svAtivo" style="width:auto;"/> Ativo</label>
     </div>

@@ -160,7 +160,14 @@ export function renderServicosList() {
   renderList('listServicos', state.catalog.servicos.filter(s => mostrarInativos || s.ativo !== false), renderServicoRow);
 }
 
+let servicoModalVersao = 0;
+function atualizarResumoRegrasServico() {
+  const n = ['svAntecedencia', 'svPrazo'].filter(id => document.getElementById(id).value !== '').length;
+  document.getElementById('svRegrasOnlineResumo').textContent = n ? `Personalizado · ${n}/2` : 'Padrão do salão';
+  return n > 0;
+}
 function openServicoModal(servico) {
+  servicoModalVersao++;
   document.getElementById('modalServicoTitulo').textContent = servico ? 'Editar serviço' : 'Novo serviço';
   document.getElementById('svId').value = servico ? servico.id : '';
   document.getElementById('svNome').value = servico ? servico.nome : '';
@@ -176,6 +183,7 @@ function openServicoModal(servico) {
     if (v && ![...sel.options].some(o => o.value === v)) sel.add(new Option(v + ' min', v));
     sel.value = v;
   }
+  document.getElementById('svRegrasOnline').open = atualizarResumoRegrasServico();
   document.getElementById('svAtivoField').classList.toggle('hidden', !servico);
   document.getElementById('svAtivo').checked = servico ? servico.ativo !== false : true;
   clearModalError('svError');
@@ -183,6 +191,8 @@ function openServicoModal(servico) {
 }
 
 async function submitServicoForm() {
+  const versao = servicoModalVersao, sessao = state.session;
+  let campoErro;
   const id = document.getElementById('svId').value;
   const body = {
     nome: document.getElementById('svNome').value.trim(),
@@ -196,12 +206,24 @@ async function submitServicoForm() {
   };
   if (id) body.ativo = document.getElementById('svAtivo').checked;
   const data = await submitCadastro(
-    () => api(id ? `/servicos/${id}` : '/servicos', { method: id ? 'PATCH' : 'POST', body }),
+    async () => {
+      try { return await api(id ? `/servicos/${id}` : '/servicos', { method: id ? 'PATCH' : 'POST', body }); }
+      catch (err) {
+        campoErro = err.details?.field === 'antecedenciaMinOnline' ? 'svAntecedencia'
+          : err.details?.field === 'cancelamentoPrazoMin' ? 'svPrazo' : null;
+        throw err;
+      }
+    },
     id ? 'Serviço atualizado.' : 'Serviço criado.',
     renderServicosList,
     'svError'
   );
+  if (versao !== servicoModalVersao || sessao !== state.session || document.getElementById('modalServico').classList.contains('hidden')) return;
   if (data) closeModal('modalServico');
+  else if (campoErro) {
+    document.getElementById('svRegrasOnline').open = true;
+    document.getElementById(campoErro).focus();
+  }
 }
 
 /* ---------- Profissionais ---------- */
@@ -751,6 +773,7 @@ export function initCadastros() {
   document.getElementById('btnNovoServico').addEventListener('click', () => openServicoModal(null));
   document.getElementById('btnCancelarServico').addEventListener('click', () => closeModal('modalServico'));
   document.getElementById('btnSalvarServico').addEventListener('click', submitServicoForm);
+  for (const id of ['svAntecedencia', 'svPrazo']) document.getElementById(id).addEventListener('change', atualizarResumoRegrasServico);
   document.getElementById('listServicos').addEventListener('click', (ev) => {
     const btn = ev.target.closest('button[data-action]');
     if (!btn) return;
