@@ -197,7 +197,7 @@
 }
 :root[data-theme="light"]{color-scheme:light;}
 *{box-sizing:border-box;margin:0;padding:0;}
-body{background:var(--bg-app);color:var(--text-primary);font-family:'Inter',system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;min-height:100vh;padding-bottom:104px;}
+body{background:var(--bg-app);color:var(--text-primary);font-family:'Inter',system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;min-height:100vh;--app-bottom-space:104px;padding-bottom:var(--app-bottom-space);}
 button{cursor:pointer;font-family:inherit;border:none;outline:none;background:none;color:inherit;}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--outline);outline-offset:3px;}
 input,select{width:100%;min-height:var(--tap-min);background:var(--md-surface);border:1px solid var(--border);color:var(--md-on-surface);border-radius:12px;padding:10px 12px;font-size:15px;font-family:inherit;}
@@ -429,7 +429,9 @@ h2{font-size:15px;font-weight:600;letter-spacing:-.005em;color:var(--text-primar
 /* Agenda: Android/Material skin + real backend timeline com CSS Grid Unificado */
 .agenda-scroll-container {
   overflow: auto;
-  height: 600px;
+  height:calc(100vh - 330px);
+  height:calc(100dvh - 330px);
+  min-height:180px;
   border-radius: 12px;
   background: var(--md-surface);
   position: relative;
@@ -438,7 +440,6 @@ h2{font-size:15px;font-weight:600;letter-spacing:-.005em;color:var(--text-primar
 }
 
 .agenda-android .agenda-scroll-container {
-  height: 620px;
   border: 1px solid var(--border);
   border-top: none;
   border-radius: 0 0 16px 16px;
@@ -1041,12 +1042,9 @@ dialog {
 
 /* Responsive timeline: week ≥768px, day <768px */
 @media (max-width: 767px) {
-  /* A grade fica com o resto da tela (D-053): cabeçalho ~250px + navegação inferior. */
-  .agenda-scroll-container { height: calc(100dvh - 330px); min-height: 380px; }
   .agenda-grid { grid-template-columns: 52px repeat(var(--prof-count, 1), minmax(100px, 1fr)); }
 }
 @media (min-width: 768px) {
-  .agenda-scroll-container { height: 600px; }
   .agenda-grid { grid-template-columns: 52px repeat(var(--prof-count, 1), minmax(120px, 1fr)); }
 }
 
@@ -1286,7 +1284,7 @@ body{font-variant-numeric:tabular-nums;}
   .sheet-box{max-width:720px;}
 }
 @media (min-width:1200px){
-  body{padding-bottom:24px;}
+  body{--app-bottom-space:24px;}
   #appRoot{padding-left:104px;}
   .bottom-nav{top:0;bottom:0;right:auto;width:104px;height:auto;flex-direction:column;justify-content:flex-start;gap:6px;padding:96px 8px 24px;border-top:0;border-right:1px solid var(--glass-border);}
   .bottom-nav .nav-btn{flex:0 0 auto;min-height:64px;border-radius:14px;font-size:12px;}
@@ -1295,7 +1293,6 @@ body{font-variant-numeric:tabular-nums;}
   .fab{right:32px;bottom:32px;}
   .agenda-today-pill{left:128px;bottom:32px;}
   .agenda-online-pill{left:128px;}
-  .agenda-scroll-container{height:calc(100vh - 260px);min-height:600px;}
   .agenda-grid{grid-template-columns:56px repeat(var(--prof-count, 1), minmax(140px, 1fr));}
   .checkout-grid{grid-template-columns:minmax(0,1.2fr) minmax(360px,.8fr);}
 }
@@ -1404,6 +1401,24 @@ body{font-variant-numeric:tabular-nums;}
 .agc-grupo-tit{flex-basis:100%;margin:4px 0 0;font-size:11px;font-weight:700;color:var(--md-neutral);}
 
 /* Agenda (D-053): leitura data → profissionais → grade; ícones abrem painéis, um por vez. */
+/* D-053: preencher o espaço útil real, independente da largura/“site para computador”.
+   Cabeçalhos, avisos e rodapé participam do fluxo; em telas muito baixas a página
+   também rola, sem cortar controles nem mudar a escala dos horários. */
+body:has(#appRoot:not(.hidden) #tab-agenda:not(.hidden)){min-height:100dvh;}
+#appRoot:has(>main>#tab-agenda:not(.hidden)){
+  display:flex;flex-direction:column;
+  height:calc(100vh - var(--app-bottom-space));
+  height:calc(100dvh - var(--app-bottom-space));
+  min-height:min-content;
+}
+#appRoot:has(>main>#tab-agenda:not(.hidden))>main,
+#tab-agenda:not(.hidden),#tab-agenda .agenda-surface{
+  display:flex;flex-direction:column;flex:1 0 auto;min-width:0;
+}
+#appRoot:has(>main>#tab-agenda:not(.hidden))>main{width:100%;}
+#appRoot:has(>main>#tab-agenda:not(.hidden)) .agenda-scroll-container{
+  height:0;min-height:180px;flex:1 1 0;
+}
 .agenda-android .agenda-surface{padding:10px 10px 0;}
 .agx-top{display:flex;align-items:center;justify-content:space-between;gap:8px;}
 .agx-titulo{font-size:22px;line-height:1.1;font-weight:800;color:var(--text-primary);margin:0;text-transform:none;letter-spacing:0;}
