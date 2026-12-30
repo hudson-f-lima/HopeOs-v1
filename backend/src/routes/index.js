@@ -1852,6 +1852,37 @@ router.get('/comandas', authorize('comanda:historico'), async (req, res, next) =
   } catch (err) { next(err); }
 });
 
+// #344: uma consulta por vínculo canônico da agenda, ainda que a venda tenha outra data.
+router.get('/agenda/:id/comanda', authorize('comanda:historico'), async (req, res, next) => {
+  try {
+    const id = validateUUID(req.params.id, 'id');
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    const naoEncontrada = () => createAppError('COMANDA_NOT_FOUND', 'Comanda não disponível para este horário.', 404);
+    const links = await repo.list('checkout_agendamentos_046', { empresa_id: repo.empresaId }, { agendamentoIds: [id] });
+    if (links.length !== 1 || !podeUnidadeDoAgendamento(req.auth, links[0])) throw naoEncontrada();
+    const c = await repo.getByIdScoped('comandos', links[0].comando_id);
+    if (!c) throw naoEncontrada();
+    const grupo = await repo.list('checkout_agendamentos_046', { empresa_id: repo.empresaId }, { comandoIds: [c.id] });
+    if (!grupo.length || !grupo.some(v => v.agendamento_id === id) ||
+        !grupo.every(v => podeUnidadeDoAgendamento(req.auth, v))) throw naoEncontrada();
+    const agendas = await emLotes(grupo.map(v => v.agendamento_id), l => repo.list('agendamentos', { empresa_id: repo.empresaId }, { ids: l, campos: 'id,unidade_id' }));
+    const porId = new Map(agendas.map(a => [a.id, a]));
+    if (!grupo.every(v => porId.has(v.agendamento_id) && podeUnidadeDoAgendamento(req.auth, porId.get(v.agendamento_id)))) throw naoEncontrada();
+    if (!(await comandasVisiveis(req, repo, [c], { vinculos: new Map([[c.id, grupo.map(v => v.agendamento_id)]]), porId })).length) throw naoEncontrada();
+    const [ledger, cliente] = await Promise.all([
+      carregarLedgerDasComandas(repo, [c.id]), c.cliente_id ? repo.getByIdScoped('clientes', c.cliente_id) : null
+    ]);
+    const hoje = agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data;
+    const comanda = comandaComSaldo(c, ledger, hoje, new Map(cliente ? [[cliente.id, cliente.nome]] : []));
+    if (comanda.itens.some(item => item.ajustePreco)) {
+      const autores = await nomesDosAutores([c.actor_id]);
+      comanda.precoPor = autores[c.actor_id] || 'alguém da equipe';
+    }
+    // A primeira fatia não abre fluxo de alteração, mesmo a quem tem permissão de estorno.
+    res.json({ ok: true, data: { comanda: { ...comanda, estornavel: false }, quantidadeHorarios: grupo.length } });
+  } catch (err) { next(err); }
+});
+
 router.get('/comandas/:id/estornos', authorize('comanda:historico'), async (req, res, next) => {
   try {
     const id = validateUUID(req.params.id, 'id');

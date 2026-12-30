@@ -133,6 +133,44 @@ test('CP05 unidade selecionada: vínculo da agenda decide; sem vínculo não atr
   }
 });
 
+test('CP06 recibo da agenda pelo vínculo 046, não pela data: agrupado, estorno, sem efeito e isolamento', async () => {
+  const db = memoria.db || memoria;
+  const aid = 'b0000000-0000-4000-8000-000000000006';
+  const bid = 'b0000000-0000-4000-8000-000000000007';
+  const cid = 'b0000000-0000-4000-8000-000000000008';
+  const outro = 'b0000000-0000-4000-8000-000000000009';
+  const venda = 'd0000000-0000-4000-8000-000000000006';
+  const v2 = 'd0000000-0000-4000-8000-000000000007';
+  const tamanhos = Object.fromEntries(['agendamentos','comandos','checkout_agendamentos_046','comanda_estornos'].map(k => [k, db[k].length]));
+  db.agendamentos.push(...[aid,bid,cid,outro].map((id,i) => ({ id, empresa_id: E, unidade_id: i===3 ? UNIT2 : UNIT, data: '2026-11-05', status:'concluido' })));
+  db.comandos.push(com(venda,'2026-11-20','09:00:00',5000), com(v2,'2026-11-20','09:00:00',10000));
+  db.checkout_agendamentos_046.push(...[aid,bid].map(agendamento_id => ({empresa_id:E, agendamento_id, comando_id:venda, unidade_id:UNIT})), { empresa_id: E, agendamento_id:outro, comando_id:v2, unidade_id:UNIT2 });
+  db.comanda_estornos.push({id:'est334',empresa_id:E,comando_id:venda,tipo:'parcial',data:'2026-11-21',reembolso_centavos:2000,itens_centavos:2000});
+  try {
+    const antes = JSON.stringify(db);
+    for (const id of [aid,bid]) {
+      const r = await request('/api/agenda/'+id+'/comanda','p.gestor.s',UNIT);
+      assert.strictEqual(r.status,200,JSON.stringify(r.data));
+      assert.strictEqual(r.data.data.comanda.id,venda);
+      assert.strictEqual(r.data.data.comanda.data,'2026-11-20');
+      assert.strictEqual(r.data.data.comanda.totalRecebidoCentavos,5000);
+      assert.strictEqual(r.data.data.comanda.status,'estornado_parcial');
+      assert.strictEqual(r.data.data.quantidadeHorarios,2);
+      assert.strictEqual(r.data.data.comanda.estornavel,false);
+    }
+    assert.strictEqual((await request('/api/agenda/'+cid+'/comanda','p.gestor.s',UNIT)).status,404);
+    assert.strictEqual((await request('/api/agenda/'+outro+'/comanda','p.gestor.s',UNIT)).status,404);
+    assert.strictEqual((await request('/api/agenda/'+aid+'/comanda','p.prof.s',UNIT)).status,403);
+    assert.strictEqual((await request('/api/agenda/'+aid+'/comanda',null)).status,401);
+    assert.strictEqual(JSON.stringify(db),antes);
+    // Se uma outra etapa do recibo pertence a outra unidade, nem o horário
+    // autorizado permite revelar itens de todo o grupo.
+    db.checkout_agendamentos_046.push({empresa_id:E,agendamento_id:outro,comando_id:venda,unidade_id:UNIT2});
+    assert.strictEqual((await request('/api/agenda/'+aid+'/comanda','p.gestor.s',UNIT)).status,404);
+    db.checkout_agendamentos_046.pop();
+  } finally { for (const [k,n] of Object.entries(tamanhos)) db[k].splice(n); }
+});
+
 (async () => {
   clock.definirRelogio(() => new Date('2026-11-26T15:00:00Z'));
   const server = app.listen(0, '127.0.0.1');
