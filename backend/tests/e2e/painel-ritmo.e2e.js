@@ -1,7 +1,7 @@
 // E2E do Ritmo de hoje (D-094, parte 2): o gestor vê o bloco nas folhas Dinheiro e Caixa e a linha curta
 // na face do cartão Caixa; os números da tela são os da resposta de GET /cockpit/ritmo (a rota é
 // capturada no próprio teste e comparada); a barra tem as 2 partes e a estimativa vem marcada.
-// Sem meta: aparece o motivo e nenhum R$ do ritmo. Meta batida: "Meta de hoje alcançada". Recepção: a
+// Sem meta: aparece o motivo e nenhum R$ do ritmo. Meta coberta pela agenda ≠ meta batida; vitória só pelo realizado. Recepção: a
 // rota nem é chamada. Controle negativo: a mesma conferência, com um número adulterado, reprova; e o
 // nome de profissional com HTML aparece como texto.
 //
@@ -167,7 +167,7 @@ async function divergencias(p, id, r) {
   if (SHOTS) { await a.waitForTimeout(300); await a.screenshot({ path: path.join(SHOTS, 'painel-ritmo-caixa.png') }); }
   await fecharFolhas(a);
   const face = await a.textContent('#bentoCaixaRitmo');
-  confere('face do Caixa: "Falta R$ W para a meta de hoje" com o W da rota', await a.isVisible('#bentoCaixaRitmo') && new RegExp('^Falta R\\$').test(face.trim()) && /para a meta de hoje$/.test(face.trim()) && digitos(face) === reais(m.faltaCentavos), face);
+  confere('face do Caixa: "Falta R$ W após agenda para a meta de hoje" com o W da rota', await a.isVisible('#bentoCaixaRitmo') && new RegExp('^Falta R\\$').test(face.trim()) && /após agenda para a meta de hoje$/.test(face.trim()) && digitos(face) === reais(m.faltaCentavos), face);
 
   // Controle negativo: a mesma conferência, com um número adulterado, tem de reprovar.
   const adulterada = JSON.parse(JSON.stringify(r)); adulterada.salao.meta.faltaCentavos += 1;
@@ -176,11 +176,21 @@ async function divergencias(p, id, r) {
   const adulterada2 = JSON.parse(JSON.stringify(r)); adulterada2.salao.meta.faltaPorClienteCentavos = null;
   confere('controle negativo: sem o "por cliente" na rota, a tela que o mostra reprova', (await divergencias(a, 'ritmoDinheiro', adulterada2)).some(x => /porCliente/.test(x)));
 
-  // ---- C) Meta batida: metas baixas, o que já foi feito + agenda cobre a meta de hoje ----
-  const baixas = [await definir(ana.id, 4000), await definir(bruno.id, 100), await definir(profXss.id, 100)];
+  // ---- C) A agenda cobre a previsão mas não comprova venda; depois a venda cobre de fato.
+  const alvoPrevisto = m.realizadoAteOntemCentavos + (m.feitoHojeCentavos + Math.floor(m.jaNaAgendaCentavos / 2)) * m.diasRestantes;
+  const previstas = [await definir(ana.id, alvoPrevisto - 200), await definir(bruno.id, 100), await definir(profXss.id, 100)];
+  confere('preparo: alvo de hoje acima do feito e coberto pela agenda', previstas.every(g => g.ok));
+  const coberta = await painelComRitmo(a);
+  confere('rota: falta zero, mas realizado abaixo da meta de hoje', coberta.salao.meta.faltaCentavos === 0 && coberta.salao.meta.feitoHojeCentavos < coberta.salao.meta.metaDiaCentavos, JSON.stringify(coberta.salao.meta));
+  await abrirFolha(a, 'dinheiro');
+  confere('previsão: sem selo de vitória no detalhe', /coberta pela agenda/i.test(await a.textContent('#ritmoDinheiro [data-ritmo="prevista"]')) && (await a.locator('#ritmoDinheiro [data-ritmo="alcancada"]').count()) === 0 && (await divergencias(a, 'ritmoDinheiro', coberta)).length === 0);
+  await fecharFolhas(a);
+  confere('previsão: face não declara vitória', /coberta pela agenda/i.test(await a.textContent('#bentoCaixaRitmo')));
+  const alvoReal = m.realizadoAteOntemCentavos + Math.max(1, m.feitoHojeCentavos - 1) * m.diasRestantes;
+  const baixas = [await definir(ana.id, alvoReal - 200), await definir(bruno.id, 100), await definir(profXss.id, 100)];
   confere('preparo: metas baixas gravadas', baixas.every(g => g.ok), JSON.stringify(baixas));
   const batida = await painelComRitmo(a);
-  confere('a rota diz falta 0 e a tela diz "Meta de hoje alcançada"', batida.salao.meta.faltaCentavos === 0, JSON.stringify(batida.salao.meta));
+  confere('a rota diz falta 0 e a tela diz "Meta de hoje alcançada"', batida.salao.meta.faltaCentavos === 0 && batida.salao.meta.feitoHojeCentavos >= batida.salao.meta.metaDiaCentavos, JSON.stringify(batida.salao.meta));
   await abrirFolha(a, 'dinheiro');
   confere('falta 0 (Dinheiro): "Meta de hoje alcançada", sem "por cliente"', /Meta de hoje alcançada/.test(await a.textContent('#ritmoDinheiro [data-ritmo="alcancada"]')) && (await a.locator('#ritmoDinheiro [data-ritmo="porCliente"]').count()) === 0
     && (await divergencias(a, 'ritmoDinheiro', batida)).length === 0, (await divergencias(a, 'ritmoDinheiro', batida)).join(' | '));

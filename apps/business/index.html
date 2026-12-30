@@ -738,49 +738,40 @@
       </div>
       <p id="gestaoSemResultados" class="empty-state hidden" role="status">Nenhum recurso encontrado.</p>
       <div class="gestao-grupos" id="subtabRow">
-        <section class="gestao-grupo" aria-labelledby="gestaoFuncionaTitulo">
-          <h3 id="gestaoFuncionaTitulo">Como o salão funciona</h3>
-          <button type="button" class="gestao-atalho subtab-btn hidden" data-subtab="escalas" id="subtabBtnEscalas" aria-haspopup="dialog" aria-controls="subtab-escalas" data-termos="agenda e atendimento expediente folga">Horários e escalas</button>
-          <button type="button" class="gestao-atalho subtab-btn hidden" data-subtab="regras" id="subtabBtnRegras" aria-haspopup="dialog" aria-controls="subtab-regras" data-termos="agenda e atendimento antecedência tolerância atraso faltas no-show intervalo buffer sugestão de horários">Regras da agenda</button>
-          <button type="button" class="gestao-atalho subtab-btn hidden" data-subtab="identidade" id="subtabBtnIdentidade" aria-haspopup="dialog" aria-controls="subtab-identidade" data-termos="marca logo tema cores white-label aparencia escuro claro">Identidade da marca</button>
-        </section>
-        <section class="gestao-grupo" aria-labelledby="gestaoApareceTitulo">
-          <h3 id="gestaoApareceTitulo">Como a agenda aparece</h3>
-          <button type="button" class="gestao-atalho subtab-btn" data-subtab="aparencia" id="subtabBtnAparencia" aria-haspopup="dialog" aria-controls="subtab-aparencia" data-termos="neste aparelho zoom grade passo arraste tema claro escuro aparência">Zoom e passo do arraste</button>
-        </section>
-        <section class="gestao-grupo" aria-labelledby="gestaoSozinhosTitulo">
-          <h3 id="gestaoSozinhosTitulo">Clientes que agendam sozinhos</h3>
-          <button type="button" class="gestao-atalho subtab-btn hidden" data-subtab="online" id="subtabBtnOnline" aria-haspopup="dialog" aria-controls="subtab-online" data-termos="agenda e atendimento link">Agendamento online</button>
-          <button type="button" class="gestao-atalho subtab-btn" data-subtab="espera" aria-haspopup="dialog" aria-controls="subtab-espera" data-termos="agenda e atendimento fila">Lista de espera</button>
-        </section>
-        <section class="gestao-grupo" aria-labelledby="gestaoEquipeTitulo">
-          <h3 id="gestaoEquipeTitulo">Equipe</h3>
-          <button type="button" class="gestao-atalho subtab-btn" data-subtab="profissionais" aria-haspopup="dialog" aria-controls="subtab-profissionais" data-termos="pessoas e acessos">Profissionais</button>
-          <button type="button" class="gestao-atalho subtab-btn hidden" data-subtab="equipe" id="subtabBtnEquipe" aria-haspopup="dialog" aria-controls="subtab-equipe" data-termos="pessoas e acessos permissões convites usuários">Equipe e acessos</button>
-        </section>
-        <section class="gestao-grupo" aria-labelledby="gestaoVendeTitulo">
-          <h3 id="gestaoVendeTitulo">O que o salão vende</h3>
-          <button type="button" class="gestao-atalho subtab-btn" data-subtab="servicos" aria-haspopup="dialog" aria-controls="subtab-servicos" data-termos="serviços e produtos duração preço">Serviços</button>
-          <button type="button" class="gestao-atalho subtab-btn" data-subtab="produtos" aria-haspopup="dialog" aria-controls="subtab-produtos" data-termos="serviços e produtos estoque">Produtos</button>
-          <button type="button" class="gestao-atalho subtab-btn hidden" data-subtab="planos" id="subtabBtnPlanos" aria-haspopup="dialog" aria-controls="subtab-planos" data-termos="clientes e assinaturas clube">Planos de assinatura</button>
-        </section>
-        <section class="gestao-grupo" aria-labelledby="gestaoClientesTitulo">
-          <h3 id="gestaoClientesTitulo">Clientes</h3>
-          <button type="button" class="gestao-atalho subtab-btn" data-subtab="clientes" aria-haspopup="dialog" aria-controls="subtab-clientes" data-termos="clientes e assinaturas cadastro">Clientes</button>
-          <button type="button" class="gestao-atalho subtab-btn hidden" data-subtab="assinantes" id="subtabBtnAssinantes" aria-haspopup="dialog" aria-controls="subtab-assinantes" data-termos="clientes e assinaturas inadimplente">Assinantes</button>
-        </section>
-        <section class="gestao-grupo" aria-labelledby="gestaoDinheiroTitulo">
-          <h3 id="gestaoDinheiroTitulo">Dinheiro</h3>
-          <button type="button" class="gestao-atalho subtab-btn hidden" data-subtab="saas-conta" id="subtabBtnSaasConta" aria-haspopup="dialog" aria-controls="subtab-saas-conta" data-termos="plano unidades créditos carteira recarga pix sms whatsapp cobrança assinatura sistema">Conta SaaS</button>
-          <button type="button" class="gestao-atalho subtab-btn" data-subtab="formas" aria-haspopup="dialog" aria-controls="subtab-formas" data-termos="financeiro taxas pix cartão">Formas de pagamento</button>
-          <button type="button" class="gestao-atalho subtab-btn hidden" data-subtab="comissoes" id="subtabBtnComissoes" aria-haspopup="dialog" aria-controls="subtab-comissoes" data-termos="financeiro">Regras de comissão</button>
-          <button type="button" class="gestao-atalho hidden" id="gestaoCaixa" aria-controls="folhaCaixa" data-termos="financeiro">Caixa</button>
-          <button type="button" class="gestao-atalho hidden" id="navMetas" aria-controls="tab-metas" data-termos="financeiro desempenho"><span id="navMetasLabel">Metas e ganhos</span></button>
-        </section>
-        <section class="gestao-grupo" aria-labelledby="gestaoPassosTitulo">
-          <h3 id="gestaoPassosTitulo">Primeiros passos</h3>
-          <button type="button" class="gestao-atalho hidden" id="btnAbrirAssistente" data-termos="pessoas e acessos onboarding">Assistente de configuração</button>
-        </section>
+        <details class="gestao-grupo" open>
+          <summary><h3 id="gestaoFuncionaTitulo">Agenda</h3></summary>
+          <button type="button" class="gestao-atalho subtab-btn hidden" data-subtab="escalas" id="subtabBtnEscalas" aria-haspopup="dialog" aria-controls="subtab-escalas" data-termos="agenda e atendimento expediente folga Como o salão funciona">Horários e escalas</button>
+          <button type="button" class="gestao-atalho subtab-btn hidden" data-subtab="regras" id="subtabBtnRegras" aria-haspopup="dialog" aria-controls="subtab-regras" data-termos="agenda e atendimento antecedência tolerância atraso faltas no-show intervalo buffer sugestão de horários Como o salão funciona">Regras da agenda</button>
+          <button type="button" class="gestao-atalho subtab-btn" data-subtab="aparencia" id="subtabBtnAparencia" aria-haspopup="dialog" aria-controls="subtab-aparencia" data-termos="neste aparelho zoom grade passo arraste tema claro escuro aparência Como a agenda aparece">Zoom e passo do arraste</button>
+          <button type="button" class="gestao-atalho subtab-btn hidden" data-subtab="online" id="subtabBtnOnline" aria-haspopup="dialog" aria-controls="subtab-online" data-termos="agenda e atendimento link Clientes que agendam sozinhos">Agendamento online</button>
+          <button type="button" class="gestao-atalho subtab-btn" data-subtab="espera" aria-haspopup="dialog" aria-controls="subtab-espera" data-termos="agenda e atendimento fila Clientes que agendam sozinhos">Lista de espera</button>
+        </details>
+        <details class="gestao-grupo" open>
+          <summary><h3 id="gestaoEquipeTitulo">Equipe</h3></summary>
+          <button type="button" class="gestao-atalho subtab-btn" data-subtab="profissionais" aria-haspopup="dialog" aria-controls="subtab-profissionais" data-termos="pessoas e acessos Equipe">Profissionais</button>
+          <button type="button" class="gestao-atalho subtab-btn hidden" data-subtab="equipe" id="subtabBtnEquipe" aria-haspopup="dialog" aria-controls="subtab-equipe" data-termos="pessoas e acessos permissões convites usuários Equipe">Equipe e acessos</button>
+          <button type="button" class="gestao-atalho subtab-btn hidden" data-subtab="comissoes" id="subtabBtnComissoes" aria-haspopup="dialog" aria-controls="subtab-comissoes" data-termos="financeiro Dinheiro">Regras de comissão</button>
+          <button type="button" class="gestao-atalho hidden" id="navMetas" aria-controls="tab-metas" data-termos="financeiro desempenho Dinheiro"><span id="navMetasLabel">Metas e ganhos</span></button>
+        </details>
+        <details class="gestao-grupo" open>
+          <summary><h3 id="gestaoVendeTitulo">Catálogo</h3></summary>
+          <button type="button" class="gestao-atalho subtab-btn" data-subtab="servicos" aria-haspopup="dialog" aria-controls="subtab-servicos" data-termos="serviços e produtos duração preço O que o salão vende">Serviços</button>
+          <button type="button" class="gestao-atalho subtab-btn" data-subtab="produtos" aria-haspopup="dialog" aria-controls="subtab-produtos" data-termos="serviços e produtos estoque O que o salão vende">Produtos</button>
+        </details>
+        <details class="gestao-grupo" open>
+          <summary><h3 id="gestaoClientesTitulo">Clientes e fidelidade</h3></summary>
+          <button type="button" class="gestao-atalho subtab-btn" data-subtab="clientes" aria-haspopup="dialog" aria-controls="subtab-clientes" data-termos="clientes e assinaturas cadastro Clientes">Clientes</button>
+          <button type="button" class="gestao-atalho subtab-btn hidden" data-subtab="assinantes" id="subtabBtnAssinantes" aria-haspopup="dialog" aria-controls="subtab-assinantes" data-termos="clientes e assinaturas inadimplente Clientes">Assinantes</button>
+          <button type="button" class="gestao-atalho subtab-btn hidden" data-subtab="planos" id="subtabBtnPlanos" aria-haspopup="dialog" aria-controls="subtab-planos" data-termos="clientes e assinaturas clube O que o salão vende">Planos de assinatura</button>
+        </details>
+        <details class="gestao-grupo" open>
+          <summary><h3 id="gestaoDinheiroTitulo">Empresa e financeiro</h3></summary>
+          <button type="button" class="gestao-atalho subtab-btn hidden" data-subtab="identidade" id="subtabBtnIdentidade" aria-haspopup="dialog" aria-controls="subtab-identidade" data-termos="marca logo tema cores white-label aparencia escuro claro Como o salão funciona">Identidade da marca</button>
+          <button type="button" class="gestao-atalho subtab-btn hidden" data-subtab="saas-conta" id="subtabBtnSaasConta" aria-haspopup="dialog" aria-controls="subtab-saas-conta" data-termos="plano unidades créditos carteira recarga pix sms whatsapp cobrança assinatura sistema Dinheiro">Conta SaaS</button>
+          <button type="button" class="gestao-atalho subtab-btn" data-subtab="formas" aria-haspopup="dialog" aria-controls="subtab-formas" data-termos="financeiro taxas pix cartão Dinheiro">Formas de pagamento</button>
+          <button type="button" class="gestao-atalho hidden" id="gestaoCaixa" aria-controls="folhaCaixa" data-termos="financeiro Dinheiro">Caixa</button>
+          <button type="button" class="gestao-atalho hidden" id="btnAbrirAssistente" data-termos="pessoas e acessos onboarding Primeiros passos">Assistente de configuração</button>
+        </details>
       </div>
     </section>
   </main>
@@ -1301,10 +1292,13 @@
     <div class="field"><label for="svDuracao">Duração (min)</label><input id="svDuracao" type="number" min="5" max="480" step="1"/></div>
     <div class="field"><label for="svSlot">Slot (min, opcional)</label><input id="svSlot" type="number" min="5" max="480" step="1"/></div>
     <div class="field"><label for="svComissao">Comissão (%)</label><input id="svComissao" type="text" inputmode="numeric" autocomplete="off" data-mask="percent" value="0,00%"/></div>
+    <details class="dash-dobra" id="svRegrasOnline">
+      <summary><span>Regras do agendamento online · <span id="svRegrasOnlineResumo">Padrão do salão</span></span></summary>
     <div class="field"><label for="svAntecedencia">Antecedência no link (este serviço)</label>
       <select id="svAntecedencia"><option value="">Igual à do salão</option><option value="0">Sem antecedência</option><option value="60">1 h</option><option value="120">2 h</option><option value="240">4 h</option><option value="720">12 h</option><option value="1440">24 h</option><option value="2880">48 h</option></select></div>
     <div class="field"><label for="svPrazo">Prazo de cancelamento (este serviço)</label>
       <select id="svPrazo"><option value="">Igual ao do salão</option><option value="0">Até o horário</option><option value="60">1 h antes</option><option value="120">2 h antes</option><option value="240">4 h antes</option><option value="720">12 h antes</option><option value="1440">24 h antes</option><option value="2880">48 h antes</option></select></div>
+    </details>
     <div class="field hidden" id="svAtivoField">
       <label style="display:flex;align-items:center;gap:6px;"><input type="checkbox" id="svAtivo" style="width:auto;"/> Ativo</label>
     </div>

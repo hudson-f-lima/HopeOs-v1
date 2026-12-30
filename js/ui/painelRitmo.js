@@ -23,11 +23,28 @@ const linha = (chave, rotulo, centavos, classe = '') => '<div class="ritmo-linha
 // Sem dia de trabalho restante e meta do dia zerada: não é "meta alcançada", é "não há mais dia".
 const semDiaRestante = m => m.diasRestantes === 0 && m.metaDiaCentavos === 0;
 
-// Linha curta da face do cartão Caixa: só quando há meta (sem meta a face não muda).
+// A falta do motor já desconta a agenda (estimativa). Só o realizado confirma vitória.
+function estadoVisualMeta(m) {
+  if (!m || ![m.diasRestantes, m.metaDiaCentavos, m.feitoHojeCentavos, m.jaNaAgendaCentavos, m.faltaCentavos].every(Number.isSafeInteger)
+      || m.diasRestantes <= 0 || m.metaDiaCentavos < 0 || m.jaNaAgendaCentavos < 0 || m.faltaCentavos < 0) return null;
+  if (m.metaDiaCentavos === 0) {
+    return Number.isSafeInteger(m.metaMesCentavos) && m.metaMesCentavos > 0 &&
+      Number.isSafeInteger(m.realizadoAteOntemCentavos) && m.realizadoAteOntemCentavos >= m.metaMesCentavos
+      ? { tipo: 'mes', texto: 'Meta do mês alcançada' } : null;
+  }
+  if (m.feitoHojeCentavos >= m.metaDiaCentavos) {
+    return m.faltaCentavos === 0 ? { tipo: 'alcancada', texto: 'Meta de hoje alcançada' } : null;
+  }
+  if (m.faltaCentavos > 0) return { tipo: 'falta', texto: 'Falta ' + centsToBRL(m.faltaCentavos) + ' após agenda para a meta de hoje' };
+  if (m.jaNaAgendaCentavos >= m.metaDiaCentavos - m.feitoHojeCentavos) {
+    return { tipo: 'prevista', texto: 'Meta de hoje coberta pela agenda (estimativa)' };
+  }
+  return null;
+}
+
+// Linha curta da face do cartão Caixa e mesmo estado no detalhe.
 export function textoDaFace(d) {
-  const m = d && d.salao && d.salao.meta;
-  if (!m || semDiaRestante(m)) return null;
-  return m.faltaCentavos > 0 ? 'Falta ' + centsToBRL(m.faltaCentavos) + ' para a meta de hoje' : 'Meta de hoje alcançada';
+  return estadoVisualMeta(d?.salao?.meta)?.texto ?? null;
 }
 
 // Barra do dia: "feito" (cheio) e "na agenda" (listrado) contra a meta de hoje.
@@ -55,7 +72,7 @@ function porProfissional(lista) {
         + '<div><dt>Meta de hoje</dt><dd>' + dinheiro(m.metaDiaCentavos, ' data-centavos="' + escapeHtml(String(m.metaDiaCentavos)) + '"') + '</dd></div>'
         + '<div><dt>Feito + agenda</dt><dd>' + dinheiro(naFrente, ' data-centavos="' + escapeHtml(String(naFrente)) + '"')
         + '<small>feito ' + escapeHtml(centsToBRL(m.feitoHojeCentavos)) + ' · agenda ' + escapeHtml(centsToBRL(m.jaNaAgendaCentavos)) + '</small></dd></div>'
-        + '<div><dt>Falta</dt><dd>' + dinheiro(m.faltaCentavos, ' data-centavos="' + escapeHtml(String(m.faltaCentavos)) + '"') + '</dd></div>'
+        + '<div><dt>Falta após agenda</dt><dd>' + dinheiro(m.faltaCentavos, ' data-centavos="' + escapeHtml(String(m.faltaCentavos)) + '"') + '</dd></div>'
         + '</dl></li>';
     }).join('') + '</ul></details>';
 }
@@ -68,7 +85,7 @@ function semMeta(d, atalho, pode) {
 function comMeta(d) {
   const s = d.salao;
   const m = s.meta;
-  const alcancada = m.faltaCentavos === 0 && !semDiaRestante(m);
+  const estado = estadoVisualMeta(m);
   const base = 'Meta do mês ' + centsToBRL(m.metaMesCentavos) + ' − realizado até ontem ' + centsToBRL(m.realizadoAteOntemCentavos)
     + ', dividido por ' + plural(m.diasRestantes, 'dia de trabalho restante', 'dias de trabalho restantes') + '.';
   return barra(m)
@@ -76,13 +93,14 @@ function comMeta(d) {
     + linha('meta', 'Meta de hoje', m.metaDiaCentavos)
     + linha('feito', 'Feito', m.feitoHojeCentavos)
     + linha('agenda', 'Já na agenda', m.jaNaAgendaCentavos)
-    + linha('falta', 'Falta', m.faltaCentavos, 'ritmo-linha-falta')
+    + linha('falta', 'Falta após agenda', m.faltaCentavos, 'ritmo-linha-falta')
     + (m.faltaPorClienteCentavos !== null && m.faltaPorClienteCentavos !== undefined && m.faltaCentavos > 0
       ? '<div class="ritmo-linha"><dt>Por cliente que ainda vem</dt><dd><span class="ritmo-valor" data-ritmo="porCliente" data-centavos="'
         + escapeHtml(String(m.faltaPorClienteCentavos)) + '">+ ' + escapeHtml(centsToBRL(m.faltaPorClienteCentavos)) + '</span> <span class="ritmo-estimativa">(estimativa)</span></dd></div>'
       : '')
     + '</dl>'
-    + (alcancada ? '<p class="ritmo-alcancada" data-ritmo="alcancada" role="status">Meta de hoje alcançada</p>' : '')
+    + (estado && estado.tipo !== 'falta' ? '<p class="' + (estado.tipo === 'prevista' ? 'ritmo-nota' : 'ritmo-alcancada')
+      + '" data-ritmo="' + escapeHtml(estado.tipo) + '" role="status">' + escapeHtml(estado.texto) + '</p>' : '')
     + (semDiaRestante(m) ? '<p class="ritmo-alcancada" data-ritmo="sem-dia">Sem dia de trabalho restante neste mês.</p>' : '')
     + '<p class="ritmo-nota" data-ritmo="nota">' + escapeHtml(base) + (s.nota ? ' ' + escapeHtml(s.nota) : '') + '</p>'
     + porProfissional((d.profissionais || []).filter(p => p.meta));
