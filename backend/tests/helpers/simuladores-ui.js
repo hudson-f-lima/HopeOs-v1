@@ -49,7 +49,8 @@ async function painel(mutar) {
   ui.run('dados.simulador.planoMaisBaratoMensalCentavos = NaN');
   node('ckSimConverter').listeners.input();
   assert.match(node('ckSimConverterRes').textContent, /Dados insuficientes/);
-  const bento = carregar('painelBento.js', { ...common, document, localStorage: { getItem() {}, setItem() {} }, MutationObserver: class { observe() {} } });
+  const bento = carregar('painelBento.js', { ...common, document, localStorage: { getItem() {}, setItem() {} },
+    onAuthContextChanged() {}, window: { addEventListener() {} }, MutationObserver: class { observe() {} } });
   bento.run('initPainelBento()');
   node('painelBento').listeners.click({ target: { closest: () => ({ dataset: { folha: 'folhaSimulador' } }) } });
   assert.equal(node('folhaSimulador').classList.contains('hidden'), false, 'clique abre a folha real');
