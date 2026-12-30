@@ -7,7 +7,7 @@ description: Protocolo plan → exec → consolidate para dividir entrega comple
 
 Aplique AGENTS.md para boot, Git, orçamento, QA e saída. Preserve abaixo as regras específicas desta skill.
 
-Alinhada às regras de **Delegação eficiente de tarefas** (`AGENTS.md`) e à política de zero PII (`docs/SECURITY_PII_POLICY.md`).
+Alinhada à seção Evidência e colaboração (`AGENTS.md`) e à política de zero PII (`docs/SECURITY_PII_POLICY.md`).
 
 ## 1. Quando usar (e quando NÃO usar)
 - **Usar:** entregas com 3+ frentes independentes ou separáveis por risco/camada (ex.: Grupo A — `031` Múltiplos Serviços no App Cliente e `032` Base de Clientes LGPD + Higiene P2), onde paralelizar pesquisa/validação/testes reduz tempo sem gerar conflito de arquivo.
@@ -58,6 +58,14 @@ Recebe `meta`, `plan` e `results` (`{ "<id>": <output> | {"error":"...","attempt
   `{"final":{"status":"ok|partial|failed","answer":"string","sources":["string"],"confidence":"low|medium|high","notes":["string"]}}`
 
 ## 3. Handoff e fallback
+- Delegue apenas com ganho concreto, responsabilidade por arquivo, contexto mínimo e integração pelo coordenador. Paralelize frentes independentes com isolamento de branch. Ao terminar ou bloquear, encaminhe a próxima tarefa elegível; redistribua por capacidade/cota real, sem duplicar trabalho.
+- Use menor capacidade suficiente; escale por risco ou evidência nova. Sugestão de roteamento: Reasoning para segurança/fiscal/SQL; Fast para inventário/extração. Disponibilidade e temperatura dependem do runtime.
+- Auto-QA é do executor; a revisão independente já exigida deve ser feita por outra família de modelo, em sessão separada (Claude/GPT/Gemini), independentemente da plataforma. Aplique critérios e diff antes de ler o veredito do executor. **Quem corrige não certifica a própria correção:** falha simples volta ao autor; se o auditor editar, outra família independente dos autores do conteúdo revalida a versão final. Revise o delta e dependências afetadas; amplie se o efeito não for comprovadamente idêntico. Sem auditor compatível, mantenha o rascunho e siga tarefas independentes.
+- Rodízio dinâmico Lean: eventos primeiro, CI e revisão em paralelo após QA focal; indisponibilidade/cota transfere apenas a etapa pendente, sem releitura integral, nova compra ou renovação automática. Sem evento disponível, piloto de coleta em 3–5 min e uma contingência se necessário; registre despacho, conclusão (se observável), coleta e merge. Piloto das próximas cinco entregas autorizado em [#331](https://github.com/hudson-f-lima/HopeOs-v1/pull/331#issuecomment-8192034886), não homologação automática.
+- Registre no PR: executor/revisor (identidade e família/modelo efetivo), base/head SHA, achados, evidência verificável e PASS/FAIL. Identidade e autoria declaradas não provam independência; lacuna = DESCONHECIDO. CI/CodeQL, Code scanning results (check nativo distinto) e recuperação continuam obrigatórios conforme [TESTING.md](../../../TESTING.md); reuso exige árvore, dependências e base idênticas ou equivalência do delta demonstrada; SHA final sempre testado. Sem promoção automática fora da política homologada e da autorização vigente.
+- Alegações de economia exigem medição; inventário em disco não prova impacto de boot. Meça por função e risco: acerto na primeira tentativa, achados confirmados/falsos PASS, autonomia útil, retrabalho, espera/handoff, regressão e tokens/custo reais por entrega aceita. Não invente dados ou ranking; uma hipótese Kaizen por vez, antes/depois. CodeGraph não substitui testes nem comprova economia só por reduzir bytes.
+- Use git ls-files, rg/AST e sed -n em trechos de até 80 linhas. Sem varredura global por padrão. CodeGraph é opcional em análise de dependências/impacto: índice fresco no SHA correto, reutilizado no mesmo ambiente; se faltar, volte à busca dirigida. MCP por runtime com acesso existente, sem novos segredos. SpannerCG só após ganho comprovado e autorização de custo/privacidade.
+
 - Aplique o [rodízio dinâmico e a revisão por diff de AGENTS.md](../../../AGENTS.md#evidência-e-colaboração). Ao transferir, devolva somente `pr`, `head_sha`, `base_sha`, `autor/modelo`, `etapa`, `achado`, `evidencia`, `limite`, `proximo`. Use YAML curto fora do protocolo JSON.
 - `retry_same` só vale com evidência nova e cota disponível; falta de cota não é motivo para repetir. O coordenador redireciona a etapa a runtime competente disponível, preservando a separação de autoria/revisão. O fallback não libera merge.
 

@@ -67,5 +67,10 @@ Diferencie fato, inferência e hipótese.
 - Auditoria repetida em poucos dias rende pouco: diga isso no veredito e recomende uso real em vez de mais benchmark.
 
 ## 5. Fechamento
+- Classificações: REAL, PARCIAL, MOCKADO, HARDCODED, CRÍTICO, BLOQUEADO, DESCONHECIDO, OBSOLETO e CONTRADITÓRIO.
+- Aprovação documental e evidência de produção são distintas. Produção aprovada exige prova do ambiente e Red Team quando aplicável.
+- Corrija documentação in-place. Preserve auditorias, prompts históricos e evidências do Owner; não criar cópias *_REVISED/final.
+- No PR, registre arquivos alterados, bloqueios, testes executados e gaps, vinculados ao SHA. Estado e handoff só no PROJECT_STATE.md, atualizado quando a frente mudar.
+- Nova rodada com fatos novos pode ter arquivo datado próprio; correção de auditoria existente é in-place, sem substituir evidência histórica.
 - Registre mudanças da frente no estado canônico; decisões somente autorizadas e contrato HTTP somente se afetado, conforme AGENTS.md.
 - Entregar: o contrato de AGENTS.md, incluindo evidências e prioridades da auditoria no PR.

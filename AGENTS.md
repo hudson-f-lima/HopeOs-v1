@@ -1,62 +1,55 @@
 # Contrato dos agentes do HopeOs®
 
 ## Boot e orçamento
-- Leia este contrato uma vez. Em seguida leia só a seção Estado atual de docs/PROJECT_STATE.md: é a única fonte do status (uso real, publicação, PRs retidos, prioridade) e diz como conferir se ainda vale. O resto daquele arquivo é histórico; TASKS.md e HANDOFF.md são índices.
-- Antes de seguir uma decisão D-xxx, confira em docs/DECISIONS_INDICE.yaml, com rg por número ou tema, se ela ainda vale; depois abra só a seção dela em DECISIONS.md.
-- Consulte docs/INDEX.md para localizar um documento. Não leia integralmente DECISIONS.md, PROJECT_STATE.md, CHANGELOG.md, lockfiles de dependências ou arquivos maiores que 20 KB.
-- Use git ls-files, rg/AST e sed -n em trechos de até 80 linhas. Sem varredura global por padrão. CodeGraph é opcional em análise de dependências/impacto: índice fresco no SHA correto, reutilizado no mesmo ambiente; se faltar, volte à busca dirigida. MCP por runtime com acesso existente, sem novos segredos. SpannerCG só após ganho comprovado e autorização de custo/privacidade.
-- Carregue no máximo uma skill por tarefa. Não siga encadeamentos automáticos para outras skills; aplique as invariantes deste core e consulte referências do domínio apenas quando necessárias.
-- .claudeignore registra exclusões pretendidas; suporte nativo NÃO VERIFICADO. Delimite buscas explicitamente, independentemente desse arquivo. Exclusão de busca não proíbe leitura dirigida de documento canônico.
-- Ao alterar código, consulte apenas as seções pertinentes de ARCHITECTURE.md. Ao selecionar gates, consulte TESTING.md. SQL exige autorização e leitura dirigida do contrato vigente.
+- Leia este contrato uma vez e só a seção Estado atual de [PROJECT_STATE.md](docs/PROJECT_STATE.md); status (uso real, publicação, PRs retidos, prioridade) e handoff têm fonte única; confira atualidade. TASKS.md e HANDOFF.md são índices.
+- Antes de agir por D-xxx, confirme vigência em docs/DECISIONS_INDICE.yaml e leia só a seção correspondente de DECISIONS.md; use docs/INDEX.md para localizar fontes.
+- Busca dirigida: git ls-files, rg/AST, sed em até 80 linhas. Sem varredura global; não ler integralmente DECISIONS.md, PROJECT_STATE.md, CHANGELOG.md, lockfiles ou arquivos >20 KB. .claudeignore: suporte nativo não verificado; delimite buscas, sem impedir leitura dirigida canônica. CodeGraph opcional: índice fresco no SHA certo, mesmo ambiente; fallback busca dirigida. MCP por runtime sem novos segredos; SpannerCG somente com ganho e custo/privacidade autorizados.
+- Carregue no máximo uma skill por tarefa e apenas as regras contextuais aplicáveis abaixo; não encadeie skills automaticamente. Consulte ARCHITECTURE.md e TESTING.md por seção; SQL exige leitura do contrato vigente.
 
 ## Autoridade e Git
 - Preserve os limites V1.0–V1.4 e bloqueios P0. V1.5, escala global e novas regras exigem autorização específica do Platform Owner.
-- Antes de editar: git status -s. Preserve mudanças preexistentes e trabalho alheio. Nunca faça commit ou push direto na main.
-- Fluxo trunk-based: git fetch origin → branch nova feat/* ou chore/* a partir de origin/main → commit atômico → push da branch → PR rascunho → CI → merge autorizado pelo Owner.
-- Confira sobreposição de PRs e IDs D-xxx contra a main antes de integrar. Nunca rebase/force-push em branch alheia. Preserve ambas as entradas documentais em conflitos; na seção Estado atual, fica a conferência mais recente.
+- Antes de editar, git status -s; preserve trabalho alheio. git fetch origin → branch isolada feat/* ou chore/* de origin/main → commit atômico → push da branch → PR draft → CI → merge autorizado pelo Owner. Nunca commit/push direto na main ou rebase/force-push alheio.
+- Confira sobreposição de PRs e D-xxx contra main; preserve ambas as entradas documentais em conflitos, com estado mais recente no PROJECT_STATE.md. Merge por dependência real e schema confirmado, não número.
 - SQL remoto, dados reais, deploy e operação de produção exigem autorização expressa. Merge de migrations autorizadas na main pode aplicar SQL em produção (D-010).
 - Autorizações já concedidas valem para seu escopo. Não transforme regras de procedimento em nova exigência de aprovação.
 
 ## Segurança e integridade
 - empresa_id equivale a tenant_id; unidade_id equivale a unit_id. Preserve nomes canônicos PT-BR.
-- Em rotas autenticadas, tenant vem exclusivamente de req.auth.empresa_id. Body/query não conferem autoridade; valide pertencimento de unidade e de todas as FKs.
-- Exija RLS em tabelas novas com isolamento por empresa e, quando aplicável, unidade. Não declare multi-tenant seguro sem prova específica do ambiente.
-- Toda rota de negócio declara authorize com a ação correta. Exceção pública exige justificativa em ROTAS_SEM_RBAC; confirme ordem de montagem e alcance das guardas.
-- JWT é o fluxo de sessão. Não reintroduza autenticação por API_ACCESS_TOKEN. service_role, chaves privadas e credenciais ficam no backend.
+- Tenant exclusivamente de req.auth.empresa_id; body/query não conferem autoridade. Valide unidade/FKs; RLS obrigatória na tabela nova por empresa/unidade aplicável. Toda rota de negócio exige authorize correto; exceções públicas justificadas em ROTAS_SEM_RBAC; confira montagem das guardas. Multi-tenant seguro exige prova do ambiente.
+- JWT é o fluxo de sessão. Não reintroduzir API_ACCESS_TOKEN (autenticação exclusivamente JWT). service_role, chaves privadas e credenciais ficam no backend.
 - Backend é a autoridade de preço, comissão, taxa, gorjeta, líquido, saldo, estoque e agenda. Motores puros, sem I/O; valores monetários em centavos inteiros.
 - Preserve preço cheio, Lei do Salão-Parceiro, cotaParte.js e transaction_margin_snapshots. D-013: histórico financeiro e ledger são imutáveis; correções por estorno/novo lançamento compensatório.
 - Eventos de agenda são imutáveis; metas_historico é append-only desde 030. Não confirme pagamento por resposta do frontend; preserve idempotência e atomicidade.
-- Escape texto livre com escapeHtml ao compor HTML. Logs 4xx em uma linha, sem PII ou tokens. Traduza erros RPC no repositório e prove paridade banco/memoryBackend.
-- Em testes, injete relógio; fixtures não dependem da data real. E2E usa America/Sao_Paulo e helpers de backend/tests/e2e/navegacao.js.
-- Todas as migrations publicadas são imutáveis; supabase/migrations.lock é o contrato de hashes, sem faixas fixas neste core. Não editar arquivo publicado para corrigir schema.
-- SQL proposto fica em Markdown DRAFT ONLY. Promoção de migration nova, rollback e atualização do lock exigem autorização específica e decisão em docs/DECISIONS.md; validar hashes e ciclo SQL.
-- Nenhum segredo, .env, data/*.json ou dado pessoal em commit, PR ou documento.
+- Nenhum segredo, .env, data/*.json, PII ou token em commit, PR, documento ou log. Escape texto livre com escapeHtml; paridade RPC banco/memoryBackend. Preserve CSP, isolamento, permissões e regras financeiras/fiscais. Não enfraquecer gates.
+- Migration publicada imutável; supabase/migrations.lock confere hashes, sem faixas fixas neste core. SQL em Markdown DRAFT ONLY desde cedo; numerar após composição. Promoção, rollback e lock exigem autorização específica e decisão em docs/DECISIONS.md; validar hashes/ciclo SQL. Pequenas migrations em ordem, nunca SQL prematuro nem mega migration; recuperação comprovada.
 
 ## Evidência e colaboração
-- Classificações: REAL, PARCIAL, MOCKADO, HARDCODED, CRÍTICO, BLOQUEADO, DESCONHECIDO, OBSOLETO e CONTRADITÓRIO.
-- Aprovação documental e evidência de produção são distintas. Produção aprovada exige prova do ambiente e Red Team quando aplicável.
-- Corrija documentação in-place. Preserve auditorias, prompts históricos e evidências do Owner; não criar cópias *_REVISED/final.
-- Delegue apenas com ganho concreto, responsabilidade por arquivo, contexto mínimo e integração pelo coordenador. Paralelize frentes independentes com isolamento de branch. Ao terminar ou bloquear, encaminhe a próxima tarefa elegível; redistribua por capacidade/cota real, sem duplicar trabalho.
-- Use menor capacidade suficiente; escale por risco ou evidência nova. Sugestão de roteamento: Reasoning para segurança/fiscal/SQL; Fast para inventário/extração. Disponibilidade e temperatura dependem do runtime.
-- Auto-QA é do executor; a revisão independente já exigida deve ser feita por outra família de modelo, em sessão separada (Claude/GPT/Gemini), independentemente da plataforma. Aplique critérios e diff antes de ler o veredito do executor. **Quem corrige não certifica a própria correção:** falha simples volta ao autor; se o auditor editar, outra família independente dos autores do conteúdo revalida a versão final. Revise o delta e dependências afetadas; amplie se o efeito não for comprovadamente idêntico. Sem auditor compatível, mantenha o rascunho e siga tarefas independentes.
-- Rodízio dinâmico Lean: eventos primeiro, CI e revisão em paralelo após QA focal; indisponibilidade/cota transfere apenas a etapa pendente, sem releitura integral, nova compra ou renovação automática. Sem evento disponível, piloto de coleta em 3–5 min e uma contingência se necessário; registre despacho, conclusão (se observável), coleta e merge. Piloto das próximas cinco entregas autorizado em [#331](https://github.com/hudson-f-lima/HopeOs-v1/pull/331#issuecomment-8192034886), não homologação automática.
-- Registre no PR: executor/revisor (identidade e família/modelo efetivo), base/head SHA, achados, evidência verificável e PASS/FAIL. Identidade e autoria declaradas não provam independência; lacuna = DESCONHECIDO. CI/CodeQL, Code scanning results (check nativo distinto) e recuperação continuam obrigatórios conforme [TESTING.md](TESTING.md); reuso exige árvore, dependências e base idênticas ou equivalência do delta demonstrada; SHA final sempre testado. Sem promoção automática fora da política homologada e da autorização vigente.
-- Alegações de economia exigem medição; inventário em disco não prova impacto de boot. Meça por função e risco: acerto na primeira tentativa, achados confirmados/falsos PASS, autonomia útil, retrabalho, espera/handoff, regressão e tokens/custo reais por entrega aceita. Não invente dados ou ranking; uma hipótese Kaizen por vez, antes/depois. CodeGraph não substitui testes nem comprova economia só por reduzir bytes.
+- Classificações: REAL, PARCIAL, MOCKADO, HARDCODED, CRÍTICO, BLOQUEADO, DESCONHECIDO, OBSOLETO e CONTRADITÓRIO. Documentação aprovada ≠ produção homologada; exigir prova do ambiente e Red Team quando aplicável. Corrija docs in-place; preserve auditorias, prompts históricos e evidências do Owner; sem cópias *_REVISED/final.
+- Delegue só com ganho concreto; contexto mínimo, arquivos isolados, responsável único. Trave apenas dependentes; menor modelo suficiente, escale por risco/evidência; eventos primeiro; sem compra/renovação automática. Detalhes na skill orquestracao-multiagente.
+- Auto-QA ≠ auditoria. Outra família em sessão separada, critérios e diff antes do parecer. Quem corrige não certifica a própria correção; auditor que editou exige outra família independente de todos os autores. Sem auditor compatível, manter draft e seguir independentes.
+- PR: autor/revisor/família efetiva, base/head SHA, achados, prova e PASS/FAIL. CI, CodeQL, check nativo e recuperação obrigatórios; reuso só com árvore/deps/base iguais ou delta equivalente. Mudou SHA: CI/revalidação final; Code scanning results é o check nativo distinto. Identidade declarada ≠ independência provada; lacuna = DESCONHECIDO. Sem promoção fora da política homologada e autorização.
+- Kaizen: medir acerto, retrabalho, espera/handoff, falhas, autonomia útil, tokens/custo por entrega aceita. Sem inventar dados/ranking nem inferir ganho de bytes; CodeGraph não substitui testes. Uma hipótese por vez. Silêncio/dado vencido ≠ verde.
 
 ## QA e publicação
-- Node 22 conforme .node-version. Execute da raiz ou resolva a raiz no runner; use ambiente offline com fixtures fictícias e sem credenciais reais.
-- QA focal: npm run test:ai -- <alias> somente para aliases permitidos; node --test <spec> somente para specs compatíveis. Scripts próprios usam o comando real documentado.
-- node:test suporta --test-reporter=dot. Não passe flags de outro runner. Capture stdout/stderr completos em log privado, preserve exit code antes de filtrar e exiba até 15 linhas úteis.
-- Máximo de duas tentativas totais (a inicial e uma correção focal com evidência nova); skills podem impor limite mais restrito. Sem progresso ou falha de infraestrutura → HALT da frente; prossiga nas independentes. Não repita CI/revisão sem mudança ou necessidade comprovada; gates finais continuam obrigatórios.
-- Teste focal não substitui build, compatibilidade, gates SQL ou suítes exigidas pelo CI. Registre comando, SHA e exit code; nunca declare PASS para etapa não executada.
-- Para mudanças funcionais, prove o teste com controle negativo dirigido e registre-o no agregado correspondente. Registre E2E em CASOS; selecione cenários afetados conforme TESTING.md.
-- Mutação que afeta mais de uma tela: prove escrita canônica → releitura pela rota existente → paridade nas telas afetadas, na mesma sessão e em novo contexto/reload quando aplicável → retry/estorno sem dupla gravação. Falha ou indisponibilidade nunca parece dado saudável. RED/GREEN na suíte existente.
-- Fontes canônicas: apps/business/, apps/client/ e packages/shared/. scripts/public-assets.json identifica espelhos publicados. Edite fontes e execute compat:sync quando mudarem.
-- Shell Business: revise SHELL_ASSETS e preserve o escopo dos caches. Não altere CACHE_NAME: a publicação gera a versão pelo conteúdo. Em conflito nessa linha, fica a da main. Confira compat:check após sincronizar.
-- Nunca matar processos de outra tarefa nem enfraquecer CSP, gates, isolamento ou regra fiscal para obter sucesso.
+- Node 22 (.node-version), raiz ou raiz resolvida, ambiente isolado sem credenciais/dados reais. npm run test:ai -- <alias> permitido; node --test --test-reporter=dot <spec> compatível; npm run test:gate e gates obrigatórios em TESTING.md.
+- Máximo duas tentativas totais (inicial + uma correção focal com evidência nova; skill pode restringir); sem progresso/infra → HALT local; continue independentes. Não repetir CI/revisão sem delta ou necessidade.
+- Mudança funcional: RED/GREEN com controle negativo e agregados/E2E CASOS. Teste focal não substitui integração; registrar comando/SHA/exit. Nunca afirmar PASS não executado.
+- Mutação multitela: escrita canônica → releitura → paridade em telas/contexto/reload → retry/estorno sem duplicação. Indisponível nunca é saudável.
+- Fontes canônicas apps/business/, apps/client/, packages/shared/; scripts/public-assets.json identifica espelhos. npm run compat:sync quando necessário, npm run compat:check; git diff --check; bash supabase/tests/check_migrations.sh. Não matar processos alheios. Nunca enfraquecer CSP, gates, isolamento ou regra fiscal.
+
+## Roteamento sob demanda
+| Intenção/arquivos | Leia |
+|---|---|
+| backend/src/** | .claude/rules/backend.md |
+| apps/**, packages/shared/**, scripts/public-assets.json | .claude/rules/frontend.md |
+| testes, CI, scripts de teste | .claude/rules/qa.md e seção TESTING.md |
+| criação de UI / revisão PWA / agenda | skill intelligent-compact-ui-ux / usabilidade-pwa / agenda-cards |
+| backend/lacuna / SQL | skill completar-lacuna / migration-segura / provar-draft-pg17 |
+| auditoria / correção / publicação | skill red-team / blue-team / deploy-producao / hopeos-release-readiness |
+| ondas, handoff ou revisão por diff | skill orquestracao-multiagente; .claude/agents/ci-triage.md / .claude/agents/review-diff.md só sob demanda |
+| estado atual / demais domínios | skill auditoria-estado / índice docs/INDEX.md |
+Skills: .claude/skills/<nome>/SKILL.md. Runtimes sem carga contextual automática leem o caminho explícito.
 
 ## Contrato de saída
-- Sem saudações, narração de rotina ou conclusões. Sucesso: PASS. Falha: YAML de até oito linhas totais com status, arquivo/linha, erro, comando, exit_code e log quando disponíveis.
-- Contratos estruturados expressamente pedidos e contratos especializados de Red Team, Blue Team e design prevalecem sobre a saída genérica.
-- Mantenha log completo fora do resumo. Ausência de infraestrutura é DESCONHECIDO/HALT, nunca PASS.
-- No PR, registre arquivos alterados, bloqueios, testes executados e gaps, vinculados ao SHA. Estado e handoff só no PROJECT_STATE.md, atualizado quando a frente mudar.
+- Sem prosa: PASS ou YAML ≤8 linhas (status, arquivo/linha, erro, comando, exit_code, log). Contratos especializados Red Team, Blue Team, design e pedidos explícitos prevalecem. Logs completos privados, exit code antes do filtro, até 15 linhas úteis; infra ausente = DESCONHECIDO/HALT.
+- No PR, arquivos, bloqueios, testes e gaps no SHA; estado/handoff só PROJECT_STATE.md, atualizado quando a frente mudar.
