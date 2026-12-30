@@ -16,6 +16,10 @@ RUN npm ci --omit=dev --ignore-scripts && npm cache clean --force
 # Só o código da API. Sem testes, .env, dados nem segredos (ver .dockerignore).
 COPY src ./src
 
+# Identidade pública da revisão; injetada pelo build, nunca pelo usuário.
+ARG HOPEOS_BUILD_SHA
+ENV HOPEOS_BUILD_SHA=${HOPEOS_BUILD_SHA}
+
 # Usuário sem privilégios. Segredos chegam como variáveis do Secret Manager em tempo de execução.
 USER node
 EXPOSE 8080

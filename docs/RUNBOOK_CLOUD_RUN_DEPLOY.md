@@ -17,6 +17,14 @@ Etapas E2 e E3 feitas em 2026-12-13: os dois serviços estão no ar em homologa�
 | Conta de serviço padrão do Compute | papel Editor removido |
 | GitHub Environment | `production`: revisor obrigatório, só a branch `main`. Regra do revisor `DESCONHECIDO` até o 1º deploy (ver abaixo) |
 
+## Retomada E3/E4 — 2026-12-30 (sem autorização de despesa implícita)
+- A última prova de homologação E3 é histórica (13/12); não equivale a versão atual. Render permanece produção até E4.
+- Pré-checagem gratuita: confirmar existência de serviços, região, configuração e IAM pelo console somente leitura; não imprimir valores de segredos. Confrontar apenas nomes e requisitos do Render com variáveis/Secret Manager/WIF vigentes. Acesso indisponível = lacuna, não autorização para ampliar IAM.
+- Identidade de build: `HOPEOS_BUILD_SHA` provém de `GITHUB_SHA` na imagem; `/api/health.commit_sha` deve coincidir com a revisão exata, ou `null` em ausência/divergência. Não confundir saúde HTTP com publicação comprovada. Render continua usando `RENDER_GIT_COMMIT`.
+- Antes do workflow manual, registrar orçamento e projeção atualizados (incl. Registry, Scheduler, Secret Manager, egress, logs e franquias). Alertas financeiros **não** constituem teto; respeitar política de consumo e solicitar aceite do Owner a qualquer custo novo, inclusive deploy de homologação. Manter min 0/máx 1 nesta fase; nenhuma compra/renovação automática.
+- No laboratório, usar ambiente descartável/dados sintéticos; Scheduler pausado, nenhuma chamada que produza notificações reais. Comparar mesma versão e rotas de leitura, p50/p95 e partida fria. Validar saúde/SHA, conexão, login, agenda, checkout, CORS/CSP, idempotência e recuperação. Sem executar tráfego real antes do aceite e prova recente de backup/restauração.
+- No corte, seguir E4 abaixo; preservar configuração do Render para retorno. Verificar agendamento em um único serviço e nenhuma duplicidade; manter `SERVER_TIMING_ENABLED` desligado no tráfego real.
+
 ## Antes do primeiro deploy (dono)
 1. No GitHub: Settings → Environments → `production` → Environment variables. Cadastrar **variáveis** (não segredos): `SUPABASE_URL`, `CORS_ORIGIN` (sem barra final), `APP_PUBLIC_URL`, `VAPID_PUBLIC_KEY`, `VAPID_SUBJECT`. Valores iguais aos do Render (feito em 2026-12-13). `DEFAULT_EMPRESA_ID` é **opcional**: o Render de produção não a define, e o workflow só a envia se existir. Nunca o `hyzoocmmtmjlgdyifwhu` (staging).
 2. Não copiar `API_ACCESS_TOKEN` nem o token legado: não migram.
