@@ -170,6 +170,48 @@ test('M08 pago: só o concluído pelo caixa; o concluído à mão e o agendado n
   assert.deepStrictEqual([pago[A(8)], pago[A(9)], pago[A(1)]], [true, false, false]);
 });
 
+test('M08a: pós estorno a agenda usa a comanda vinculada, sem reabrir ou confundir pagamento', async () => {
+  const id = '90000000-0000-4000-8000-000000000088';
+  const estornos = db.comanda_estornos || (db.comanda_estornos = []);
+  const links = db.checkout_agendamentos_046;
+  const estAntes = estornos.length, linksAntes = links.length, comandasAntes = db.comandos.length;
+  try {
+    db.comandos.push({ id, empresa_id: E, cliente_id: null, data: D, status: 'fechado' });
+    links.push({ empresa_id: E, agendamento_id: A(8), comando_id: id });
+    const ler = async rota => (await request(rota)).data.data;
+    const dia = `/api/agenda?data=${D}&marcadores=1`;
+    let a = (await ler(dia)).find(x => x.id === A(8));
+    assert.equal(a.pago, true);
+    assert.equal(a.comanda_status, 'fechado');
+    estornos.push({ empresa_id: E, comando_id: id, tipo: 'parcial' });
+    a = (await ler(dia)).find(x => x.id === A(8));
+    assert.equal(a.pago, false);
+    assert.equal(a.comanda_status, 'estornado_parcial');
+    assert.equal(a.status, 'concluido');
+    estornos.push({ empresa_id: E, comando_id: id, tipo: 'total' });
+    a = (await ler(dia)).find(x => x.id === A(8));
+    assert.equal(a.pago, false);
+    assert.equal(a.comanda_status, 'estornado');
+    assert.equal(a.status, 'concluido');
+    const semana = await ler(`/api/agenda/semana?de=${DE}&marcadores=1`);
+    assert.deepEqual(semana[D].find(x => x.id === A(8)), a);
+    const { SupabaseRepository } = require('../src/repositories/SupabaseRepository');
+    const listar = SupabaseRepository.prototype.list;
+    try {
+      SupabaseRepository.prototype.list = function (t, ...args) {
+        if (t === 'comanda_estornos') return Promise.reject(new Error('fonte temporariamente indisponível'));
+        return listar.call(this, t, ...args);
+      };
+      a = (await ler(dia)).find(x => x.id === A(8));
+      assert.equal(a.status, 'concluido');
+      assert.equal(a.pago, false);
+      assert.equal(a.comanda_status, 'indisponivel');
+    } finally { SupabaseRepository.prototype.list = listar; }
+
+  } finally { estornos.splice(estAntes); links.splice(linksAntes); db.comandos.splice(comandasAntes); }
+});
+
+
 test('M05 sem token = 401', async () => {
   assert.strictEqual((await request(`/api/agenda?data=${D}&marcadores=1`, null)).status, 401);
 });

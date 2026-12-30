@@ -50,6 +50,15 @@ export function avisoDiaFuturo(sessao, item, hoje = hojeNoSalao()) {
     ? 'A comanda só fecha no dia do atendimento ou depois. Se o cliente veio antes, mude o horário para hoje na Agenda.' : '';
 }
 
+// O cliente veio antes: o horário futuro pode vir para hoje. Fica fora o que a remarcação não leva
+// inteiro ou o servidor recusa: etapa de atendimento com vários serviços, sinal e quem já está na cadeira.
+export function podeTrazerParaHoje(sessao, item, hoje = hojeNoSalao()) {
+  const alcance = alcanceDaPermissao(sessao, 'agenda:editar');
+  return Boolean(avisoDiaFuturo(sessao, item, hoje)) && ['agendado', 'confirmado', 'aguardando'].includes(item.status)
+    && !item.grupo_id && (!item.deposit_status || item.deposit_status === 'none')
+    && (alcance === 'total' || (alcance === 'proprio' && item.profissional_id === sessao.profissional_id));
+}
+
 const diaFuturo = (item, hoje) => String(item?.data || '').slice(0, 10) > hoje;
 
 function temPermissaoDeFechar(sessao, item) {
@@ -191,17 +200,34 @@ export async function salvarEmpresa(body) {
 export function invalidarEmpresa() { limparEmpresa(); }
 
 let seqCatalog = 0;
-export async function loadCatalog({ silent = false } = {}) {
+let ultimaConsultaCatalogo = null;
+export async function loadCatalog({ silent = false, seguirAtual = false } = {}) {
   const meu = ++seqCatalog;
   const contextoValido = capturarContextoAgenda();
-  const catalog = await api('/catalog').catch(err => {
-    if (meu !== seqCatalog || !contextoValido()) return null;
+  const consulta = (async () => {
+    const catalog = await api('/catalog').catch(err => {
+      if (meu !== seqCatalog || !contextoValido()) return null;
+      throw err;
+    });
+    if (meu !== seqCatalog || !contextoValido()) return false;
+    state.catalog = catalog;
+    if (!silent) stateBus.dispatchEvent(new CustomEvent('catalog:updated', { detail: state.catalog }));
+    return state.catalog;
+  })();
+  ultimaConsultaCatalogo = consulta;
+  const resultado = await consulta;
+  if (resultado || !seguirAtual || !contextoValido()) return resultado;
+  // A abertura de estoque pode aproveitar uma resposta concorrente mais recente,
+  // uma única vez, sem nova consulta nem confirmação de outro contexto.
+  const seguinte = ultimaConsultaCatalogo;
+  if (!seguinte || seguinte === consulta) return false;
+  try {
+    const confirmado = await seguinte;
+    return contextoValido() && seguinte === ultimaConsultaCatalogo ? confirmado : false;
+  } catch (err) {
+    if (!contextoValido() || seguinte !== ultimaConsultaCatalogo) return false;
     throw err;
-  });
-  if (meu !== seqCatalog || !contextoValido()) return false;
-  state.catalog = catalog;
-  if (!silent) stateBus.dispatchEvent(new CustomEvent('catalog:updated', { detail: state.catalog }));
-  return state.catalog;
+  }
 }
 
 export function notifyCatalogUpdated() {
@@ -235,6 +261,7 @@ onAuthContextChanged(() => {
   seqSemana++;
   seqExcecoes++;
   seqCatalog++;
+  ultimaConsultaCatalogo = null;
   contextoSemana = null;
   state.semanaCarregada = null;
   state.weekAgenda = {};

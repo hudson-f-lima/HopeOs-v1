@@ -34,25 +34,27 @@ function instanteLocal(data, hhmm, timeZone) {
 
 // Cria um acesso para o agendamento e devolve o código em claro (única vez em que ele existe
 // fora do navegador do cliente). Mantém no máximo MAX_ACESSOS_ATIVOS por agendamento.
-async function criarAcesso(repo, agendamento, { origem = 'link_publico', createdBy = null, timeZone, agora = new Date() } = {}) {
+async function criarAcesso(repo, agendamento, { origem = 'link_publico', createdBy = null, timeZone, agora = new Date(), transactionClient } = {}) {
   const token = gerarToken();
   const inicio = instanteLocal(agendamento.data, agendamento.horario, timeZone);
   const agoraIso = agora.toISOString();
-  const ativos = (await repo.list('agendamento_acessos', { empresa_id: repo.empresaId, agendamento_id: agendamento.id }))
-    .filter(a => !a.revogado_em)
-    .sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
+  // Se a rota já reteve a agenda, não abra outra conexão para inserir a FK do link.
+  const existentes = transactionClient
+    ? (await transactionClient.query('select id, revogado_em, created_at from public.agendamento_acessos where empresa_id=$1 and agendamento_id=$2', [repo.empresaId, agendamento.id])).rows
+    : await repo.list('agendamento_acessos', { empresa_id: repo.empresaId, agendamento_id: agendamento.id });
+  const ativos = existentes.filter(a => !a.revogado_em)
+    .sort((a, b) => new Date(a.created_at || 0).getTime() - new Date(b.created_at || 0).getTime());
   for (const velho of ativos.slice(0, Math.max(0, ativos.length - (MAX_ACESSOS_ATIVOS - 1)))) {
-    await repo.updateScoped('agendamento_acessos', velho.id, { revogado_em: agoraIso, updated_at: agoraIso });
+    if (transactionClient) await transactionClient.query('update public.agendamento_acessos set revogado_em=$3, updated_at=$3 where empresa_id=$1 and id=$2', [repo.empresaId, velho.id, agoraIso]);
+    else await repo.updateScoped('agendamento_acessos', velho.id, { revogado_em: agoraIso, updated_at: agoraIso });
   }
-  await repo.insert('agendamento_acessos', {
-    agendamento_id: agendamento.id,
-    token_hash: hashToken(token),
-    expira_em: new Date(inicio.getTime() + VALIDADE_APOS_INICIO_MS).toISOString(),
-    origem,
-    created_by: createdBy,
-    created_at: agoraIso,
-    updated_at: agoraIso
-  });
+  const registro = { agendamento_id: agendamento.id, token_hash: hashToken(token),
+    expira_em: new Date(inicio.getTime() + VALIDADE_APOS_INICIO_MS).toISOString(), origem,
+    created_by: createdBy, created_at: agoraIso, updated_at: agoraIso };
+  if (transactionClient) await transactionClient.query(`insert into public.agendamento_acessos
+    (empresa_id, agendamento_id, token_hash, expira_em, origem, created_by, created_at, updated_at)
+    values ($1,$2,$3,$4,$5,$6,$7,$8)`, [repo.empresaId, registro.agendamento_id, registro.token_hash, registro.expira_em, registro.origem, registro.created_by, registro.created_at, registro.updated_at]);
+  else await repo.insert('agendamento_acessos', registro);
   return token;
 }
 

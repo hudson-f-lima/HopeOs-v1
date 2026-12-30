@@ -10,7 +10,7 @@ process.env.SUPABASE_URL = process.env.SUPABASE_URL || 'https://example.invalid'
 process.env.SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || 'fixture-local';
 
 const { app } = require('../src/app');
-const { createMemoryIdentityStore, setIdentityStore } = require('../src/auth/identityStore');
+const { createMemoryIdentityStore, getIdentityStore, setIdentityStore } = require('../src/auth/identityStore');
 const { setAuthProvider } = require('../src/auth/provider');
 const { installMemoryBackend } = require('../src/dev/memoryBackend');
 const { MemoryFlowStore } = require('../src/repositories/FlowStore');
@@ -32,7 +32,7 @@ const M_REC = randomUUID();
 const M_PROF = randomUUID();
 // Um cliente por caso do fechamento único: saldo, dívida e lotes não se misturam.
 const cx = Object.fromEntries(['fiado', 'quita', 'credito', 'troco', 'semSaldo', 'disputa', 'replay', 'perm', 'antigo', 'gorjeta', 'parcial', 'volta', 'pago',
-  'ambiguo', 'cashback', 'relatorio', 'entrada', 'vencido', 'teto', 'profReceb', 'varios', 'divergente', 'cbGasto', 'cbParte', 'cbVolta', 'cbOrdem', 'cbPartes', 'cbVence', 'cbAjuste', 'cbDevAjuste', 'cbDevVence', 'cbDevFica', 'cbDeNovo', 'cbTetoA', 'cbTetoB', 'limite', 'revogado', 'preco', 'sobra', 'corrida', 'recibo'].map(k => [k, randomUUID()]));
+  'ambiguo', 'cashback', 'relatorio', 'entrada', 'vencido', 'teto', 'profReceb', 'varios', 'divergente', 'cbGasto', 'cbParte', 'cbVolta', 'cbOrdem', 'cbPartes', 'cbVence', 'cbAjuste', 'cbDevAjuste', 'cbDevVence', 'cbDevFica', 'cbDeNovo', 'cbTetoA', 'cbTetoB', 'limite', 'revogado', 'preco', 'sobra', 'corrida', 'recibo', 'identificacao324'].map(k => [k, randomUUID()]));
 const SEM_LIMITE = randomUUID();
 const users = { admin: randomUUID(), recepcao: randomUUID(), prof1: randomUUID() };
 
@@ -56,7 +56,7 @@ async function req(path, { actor, method = 'GET', body, unidade = actor === 'adm
       ...(unidade ? { 'x-unidade-id': unidade } : {}) },
     body: body ? JSON.stringify(body) : undefined
   });
-  return { status: r.status, json: await r.json() };
+  return { status: r.status, json: await r.json(), headers: r.headers };
 }
 const ledger = () => flowStore.state.client_wallet_ledger || [];
 const recebimentos = () => flowStore.state.caixa_recebimentos_carteira || [];
@@ -67,7 +67,7 @@ before(async () => {
   setAuthProvider({ async getUser(token) { const id = users[token.split('.')[1]]; assert.ok(id); return { id }; } });
   const mAdmin = randomUUID(); const mRec = M_REC; const mProf = M_PROF;
   setIdentityStore(createMemoryIdentityStore({
-    app_users: Object.values(users).map(id => ({ id, ativo: true })),
+    app_users: Object.entries(users).map(([nome, id]) => ({ id, nome: 'Conta ' + nome, ativo: true })),
     empresas: [{ id: E1, nome: 'Salao Gate' }],
     unidades: [{ id: U1, empresa_id: E1, nome: 'Matriz', ativo: true }, { id: U2, empresa_id: E1, nome: 'Filial', ativo: true }],
     empresa_memberships: [
@@ -878,7 +878,27 @@ test('preço combinado: total, comissão e recibo seguem o combinado, e o preço
   assert.deepEqual(comando.snapshot.preview.itens[0].ajustePreco, COMBINADO);
   assert.equal(comando.actor_id, users.admin, 'quem mudou o preço é quem fechou');
   const lista = (await req(`/api/comandas?data=${HOJE}`, { actor: 'admin' })).json.data.comandas.find(c => c.id === id);
-  assert.deepEqual([lista.itens[0].ajustePreco, lista.itens[0].precoTabelaCentavos], ['combinado', 6000]);
+  assert.deepEqual([lista.itens[0].ajustePreco, lista.itens[0].precoTabelaCentavos, lista.precoPor], ['combinado', 6000, 'Conta admin']);
+  // Histórico não expõe o e-mail de quem fechou quando o nome declarado não está disponível.
+  const autor = await getIdentityStore().getAppUser(users.admin);
+  const nomeOriginal = autor.nome;
+  const emailOriginal = autor.email;
+  try {
+    autor.nome = null;
+    autor.email = 'autor-sem-nome@example.invalid';
+    const resultado = await req(`/api/comandas?data=${HOJE}`, { actor: 'admin' });
+    assert.equal(resultado.status, 200);
+    const semNome = resultado.json.data.comandas.find(c => c.id === id);
+    assert.equal(semNome.precoPor, 'alguém da equipe');
+    assert.ok(!JSON.stringify(resultado.json).includes(autor.email));
+    autor.nome = autor.email.toUpperCase();
+    const nomeEmail = await req(`/api/comandas?data=${HOJE}`, { actor: 'admin' });
+    assert.equal(nomeEmail.json.data.comandas.find(c => c.id === id).precoPor, 'alguém da equipe');
+    assert.equal(comando.actor_id, users.admin);
+  } finally {
+    autor.nome = nomeOriginal;
+    autor.email = emailOriginal;
+  }
   const acima = await vender(cx.antigo, { pago: 7000, carteira: null, itens: comAjuste({ tipo: 'combinado', valorCentavos: 7000 }) });
   assert.equal(itensDe(acima)[0].comissao_centavos, 2800);
 });
@@ -989,6 +1009,9 @@ test('o histórico marca só a linha que teve o preço mudado, mesmo com serviç
   assert.deepEqual(await marcas(9000, COMBINADO, COMBINADO), [[4500, 'combinado'], [4500, 'combinado']]);
   // Combinar o próprio preço de tabela não muda nada: não há ajuste para marcar em nenhuma das linhas iguais.
   assert.deepEqual(await marcas(12000, { tipo: 'combinado', valorCentavos: 6000 }, null), [[6000, null], [6000, null]]);
+  const semAjuste = await vender(cx.antigo, { pago: 6000, carteira: null });
+  const lista = (await req(`/api/comandas?data=${HOJE}`, { actor: 'admin' })).json.data.comandas;
+  assert.ok(!('precoPor' in lista.find(c => c.id === semAjuste)), 'sem preço mudado, ninguém é citado');
 });
 
 test('preço combinado e cortesia com limite de fiado, crédito e estorno: tudo pelo valor combinado, e repetir não muda nada', async () => {
@@ -1101,4 +1124,123 @@ test('limite de fiado: pedidos em laço da mesma pessoa param, sem travar outra'
   for (let i = 0; i < 31; i++) respostas.push(await pedir('prof1'));
   assert.deepEqual([respostas[0], respostas.at(-1)], [403, 429]);
   assert.equal(await pedir('admin'), 200);
+});
+
+test('P0 #324: checkout de horário anônimo com crédito é uma venda e conclui o mesmo ID', async () => {
+  const clienteId = cx.identificacao324;
+  await depositar(clienteId, 6000);
+  const ag = { id: randomUUID(), empresa_id: E1, unidade_id: U1, cliente_id: null, profissional_id: PROF,
+    servico_id: CORTE, data: HOJE, horario: '09:00:00', status: 'confirmado' };
+  (memDb.agendamentos ??= []).push(ag);
+  const pedido = { clienteId, idempotencyKey: randomUUID(), agendamentoId: ag.id, itens: corte(),
+    payments: [], carteira: { resgateCentavos: 6000 } };
+  const prev = await req('/api/checkout/preview', { actor: 'admin', method: 'POST', body: pedido });
+  assert.equal(prev.status, 200, JSON.stringify(prev.json));
+  assert.equal(ag.cliente_id, null, 'preview não escreve');
+  const antes = (memDb.comandos || []).length;
+  const fechar324 = () => req('/api/checkout/close', { actor: 'admin', method: 'POST', body: pedido });
+  const r = await fechar324();
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+  assert.equal(r.json.data.vinculoAgenda.aplicado, true);
+  assert.equal(ag.cliente_id, clienteId);
+  assert.equal(ag.status, 'concluido');
+  assert.equal(memDb.comandos.length, antes + 1);
+  assert.equal((await conta(clienteId)).credito, 0);
+  const replay = await fechar324();
+  assert.equal(replay.status, 201, JSON.stringify(replay.json));
+  assert.equal(replay.json.data.saved.comandoId, r.json.data.saved.comandoId);
+  assert.equal(memDb.comandos.length, antes + 1);
+  assert.equal(doCliente(clienteId).filter(l => l.order_id === r.json.data.saved.comandoId).length, 1);
+});
+
+test('P0 #324: identificação não substitui titular, cruza unidade nem antecipa horário futuro', async () => {
+  const clienteId = cx.identificacao324;
+  const ag = { id: randomUUID(), empresa_id: E1, unidade_id: U1, cliente_id: cx.credito, profissional_id: PROF,
+    servico_id: CORTE, data: HOJE, horario: '10:00:00', status: 'confirmado' };
+  (memDb.agendamentos ??= []).push(ag);
+  const pedido = { clienteId, idempotencyKey: randomUUID(), agendamentoId: ag.id, itens: corte(), payments: dinheiro(6000), carteira: null };
+  const antes = (memDb.comandos || []).length;
+  const enviar = () => req('/api/checkout/close', { actor: 'admin', method: 'POST', body: pedido });
+  assert.equal((await enviar()).json.error.code, 'AGENDAMENTO_CLIENTE_ALTERADO');
+  assert.equal(ag.cliente_id, cx.credito);
+  ag.cliente_id = null; ag.unidade_id = U2;
+  assert.equal((await enviar()).status, 403);
+  ag.unidade_id = U1; ag.data = '2026-07-16';
+  assert.equal((await enviar()).json.error.code, 'AGENDAMENTO_FUTURO');
+  assert.equal(ag.cliente_id, null);
+  assert.equal((memDb.comandos || []).length, antes);
+});
+
+test('cortesia em horário anônimo: identifica o cliente, conclui o mesmo horário e não cobra nada', async () => {
+  const clienteId = cx.identificacao324;
+  const ag = { id: randomUUID(), empresa_id: E1, unidade_id: U1, cliente_id: null, profissional_id: PROF,
+    servico_id: CORTE, data: HOJE, horario: '11:00:00', status: 'confirmado' };
+  (memDb.agendamentos ??= []).push(ag);
+  const pedido = { clienteId, idempotencyKey: randomUUID(), agendamentoId: ag.id, itens: comAjuste(CORTESIA), payments: [], carteira: null };
+  const fechar = () => req('/api/checkout/close', { actor: 'admin', method: 'POST', body: pedido });
+  const r = await fechar();
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+  const id = r.json.data.saved.comandoId;
+  assert.deepEqual([ag.cliente_id, ag.status, itensDe(id)[0].comissao_centavos], [clienteId, 'concluido', 0]);
+  assert.equal(r.json.data.preview.totals.totalRecebidoCentavos, 0);
+  assert.equal((await fechar()).json.data.saved.comandoId, id, 'repetir devolve a mesma venda');
+});
+
+test('327: identificação antes da cobrança mantém ID, autor, histórico e permite troca/desfazer protegidos', async () => {
+  const ag = { id: randomUUID(), empresa_id: E1, unidade_id: U1, cliente_id: null, profissional_id: PROF,
+    servico_id: CORTE, data: HOJE, horario: '11:00:00', status: 'confirmado', deposit_status: 'none' };
+  (memDb.agendamentos ??= []).push(ag);
+  const antes = (memDb.comandos || []).length;
+  const url = `/api/agenda/${ag.id}/identificar-cliente`;
+  const identificar = (clienteId, anteriorId = null, eventoId = null, chave = randomUUID(), actor = 'admin') =>
+    req(url, { actor, method: 'POST', body: { clienteId, anteriorId, eventoId, chave } });
+  const chave = randomUUID();
+  const primeira = await identificar(CLI, null, null, chave);
+  assert.equal(primeira.status, 200, JSON.stringify(primeira.json));
+  assert.match(primeira.headers.get('ratelimit-policy') || '', /q=30; w=60/, 'a rota tem o limite explícito por ator');
+  assert.equal(ag.cliente_id, CLI);
+  assert.equal(ag.status, 'confirmado');
+  const evento1 = primeira.json.data.eventoId;
+  const replay = await identificar(CLI, null, null, chave);
+  assert.equal(replay.status, 200);
+  assert.equal(replay.json.data.eventoId, evento1);
+  assert.equal((await identificar(CLI_SEM_FIADO)).status, 409, 'outro aparelho não pode substituir sem prova');
+  assert.equal((await identificar(CLI_SEM_FIADO, CLI, evento1, randomUUID(), 'recepcao')).status, 409, 'outro ator não usa prova alheia');
+  const segunda = await identificar(CLI_SEM_FIADO, CLI, evento1);
+  assert.equal(segunda.status, 200, JSON.stringify(segunda.json));
+  assert.equal(ag.cliente_id, CLI_SEM_FIADO);
+  assert.equal((await identificar(null, CLI_SEM_FIADO, evento1)).status, 409, 'Desfazer antigo não altera escolha nova');
+  const desfeita = await identificar(null, CLI_SEM_FIADO, segunda.json.data.eventoId);
+  assert.equal(desfeita.status, 200);
+  assert.equal(ag.cliente_id, null);
+  assert.equal((await identificar(CLI, null, null, chave)).status, 409, 'retry antigo não ressuscita cliente desfeito');
+  assert.equal((memDb.comandos || []).length, antes, 'identificar não cria venda');
+  assert.equal(memDb.agendamento_eventos.filter(e => e.agendamento_id === ag.id && e.tipo === 'cliente_identificado').length, 3);
+  const nova = await identificar(CLI_CONC);
+  assert.equal(nova.status, 200);
+  const pedido = { clienteId: CLI_CONC, idempotencyKey: randomUUID(), agendamentoId: ag.id, itens: corte(), payments: dinheiro(6000) };
+  const venda = await req('/api/checkout/close', { actor: 'admin', method: 'POST', body: pedido });
+  assert.equal(venda.status, 201, JSON.stringify(venda.json));
+  assert.equal(ag.status, 'concluido');
+  assert.equal(ag.cliente_id, CLI_CONC);
+  assert.equal((await identificar(null, CLI_CONC, nova.json.data.eventoId)).status, 409, 'não altera horário vendido');
+  assert.equal((await req('/api/checkout/close', { actor: 'admin', method: 'POST', body: pedido })).json.data.saved.comandoId, venda.json.data.saved.comandoId);
+  assert.equal(memDb.comandos.length, antes + 1);
+});
+
+
+test('327: unidade, próprio, titular anterior, sinal, grupo e link não mudam por identificação da comanda', async () => {
+  const ag = { id: randomUUID(), empresa_id: E1, unidade_id: U1, cliente_id: null, profissional_id: PROF2,
+    servico_id: CORTE, data: HOJE, horario: '12:00:00', status: 'confirmado', deposit_status: 'none' };
+  (memDb.agendamentos ??= []).push(ag);
+  const enviar = (actor = 'admin') => req(`/api/agenda/${ag.id}/identificar-cliente`, { actor, method: 'POST', body: { clienteId: CLI, anteriorId: null, eventoId: null, chave: randomUUID() } });
+  assert.equal((await enviar('prof1')).status, 403);
+  ag.unidade_id = U2; assert.equal((await enviar()).status, 403); ag.unidade_id = U1;
+  ag.cliente_id = CLI_SEM_FIADO; assert.equal((await enviar()).status, 409); ag.cliente_id = null;
+  ag.deposit_status = 'pending'; assert.equal((await enviar()).status, 409); ag.deposit_status = 'none';
+  ag.grupo_id = randomUUID(); assert.equal((await enviar()).status, 409); ag.grupo_id = null;
+  (memDb.agendamento_acessos ??= []).push({ id: randomUUID(), empresa_id: E1, agendamento_id: ag.id, revogado_em: null });
+  assert.equal((await enviar()).status, 409);
+  assert.equal(ag.cliente_id, null);
+  assert.equal(memDb.agendamento_eventos.filter(e => e.agendamento_id === ag.id).length, 0);
 });

@@ -6,7 +6,8 @@ const { getSnapshot } = require('../services/SnapshotService');
 const { buildDashboard, indicadoresOperacionais, pagamentosERepassesDoPainel } = require('../services/DashboardService');
 const { buildFinanceReadModel } = require('../services/FinanceReadModel');
 const { previewCheckout } = require('../engines/FinanceEngine');
-const { resolveCheckoutInput } = require('../engines/CheckoutInputResolver');
+const { resolveCheckoutInput, parseOverrides } = require('../engines/CheckoutInputResolver');
+const { resolveComissaoPct } = require('../engines/CommissionResolver');
 const { exigirServicoDoProfissional } = require('../services/ServicoDoProfissional');
 const { validateCheckoutPayload, exigirChaveDoFechamento } = require('../validators/checkout.validator');
 const { DEPOSIT_PAYMENT_CODE } = require('../flow/BookingDepositService');
@@ -14,6 +15,7 @@ const { ehFormaCarteira, partesDaCarteira } = require('../engines/formasInternas
 const { prepararEstornoCarteira, lancarEstornoCarteira, resumoDoEstorno } = require('../flow/EstornoCarteira');
 const { normalizarCarteira, incluirCarteiraNoCheckout, resumoDaCarteira, conferirCarteira, lancarCarteiraNoFechamento } = require('../flow/CarteiraNoFechamento');
 const { conferirAjusteComPlano, mudaPreco } = require('../engines/AjustePrecoEngine');
+const { nomesDosAutores } = require('../auth/nomesDosAutores');
 const { fecharComLedger, lancarFechamentoNoLedger, espelharComandaNaMemoria, espelharEstornoNaMemoria, escopoDoFechamento } = require('../flow/FechamentoLedger');
 const { checkoutAnterior, revisaoFinanceira, comandoIdDoAgendamento, agendamentoDoCheckout, agendamentosDoCheckout, conflitoComandaDoAgendamento, AGENDAMENTO_COMANDA_JA_FECHADA } = require('../services/CheckoutReplay');
 const { exigirDataExistente, validateCreateAgendamentoPayload, validateStatusChangePayload, validateReagendamentoPayload, validateSlotsQuery, assertTransicaoStatus, TRANSICOES } = require('../validators/agenda.validator');
@@ -587,8 +589,31 @@ router.get('/profissionais/:id/servicos', authorize('cadastros:ver'), async (req
   try {
     const repo = new SupabaseRepository(req.auth.empresa_id);
     const id = validateUUID(req.params.id, 'id');
-    await requireScopedEntity(repo, 'profissionais', id, 'Profissional', 'PROFESSIONAL_NOT_FOUND');
-    res.json({ ok: true, data: await repo.list('profissional_servicos', { empresa_id: repo.empresaId, profissional_id: id }) });
+    const profissional = await requireScopedEntity(repo, 'profissionais', id, 'Profissional', 'PROFESSIONAL_NOT_FOUND');
+    const f = { empresa_id: repo.empresaId };
+    const links = await repo.list('profissional_servicos', { ...f, profissional_id: id });
+    // O detalhe financeiro é sob demanda, com a mesma alçada da ficha (gestão ou titular).
+    // Não acrescenta leituras ao catálogo geral nem modifica a resposta legada.
+    if (req.query.comissoes !== '1' || !links.length || !(pode(req.auth, 'catalogo:editar') || req.auth.profissional_id === id)) {
+      return res.json({ ok: true, data: links });
+    }
+    const lerIds = (table, ids) => emLotes([...new Set(ids.filter(Boolean))], lote => repo.list(table, f, { ids: lote, ordem: 'id' }));
+    const [servicos, cargos] = await Promise.all([
+      lerIds('servicos', links.map(l => l.servico_id)),
+      lerIds('cargos', [profissional.cargo_id])
+    ]);
+    const categorias = await lerIds('servico_categorias', servicos.map(s => s.categoria_id));
+    const porId = new Map(servicos.map(s => [s.id, s]));
+    const overrides = parseOverrides(profissional);
+    res.json({ ok: true, data: links.map(link => {
+      const servico = porId.get(link.servico_id);
+      if (!servico || servico.ativo === false || profissional.ativo === false) return { ...link, comissao_padrao: null, comissao_efetiva: null };
+      const contexto = { servico, profissional, cargos, categorias };
+      return { ...link,
+        comissao_padrao: resolveComissaoPct(contexto),
+        comissao_efetiva: resolveComissaoPct({ ...contexto, override: overrides[servico.id] || {} })
+      };
+    }) });
   } catch (err) { next(err); }
 });
 
@@ -636,16 +661,33 @@ async function emLotes(ids, ler) {
   const lotes = Array.from({ length: Math.ceil(ids.length / 100) }, (_, i) => ids.slice(i * 100, (i + 1) * 100));
   return (await require('../utils/mapLimit').mapLimit(lotes, 4, ler)).flat();
 }
+// Vínculo 046 é fonte de recibo inclusive sem cliente. Se a leitura falhar, o horário permanece
+// visível, mas o card não pode se declarar pago. Nenhum valor financeiro é exposto.
+async function estadosDasComandasDaAgenda(repo, agendamentos, f) {
+  const finalizados = agendamentos.filter(a => ['concluido', 'fechado'].includes(a.status)).map(a => a.id);
+  if (!finalizados.length) return new Map();
+  try {
+    const vinculos = await emLotes(finalizados, l => repo.list('checkout_agendamentos_046', f, { agendamentoIds: l, campos: 'agendamento_id,comando_id' }));
+    const recibos = [...new Set(vinculos.map(v => v.comando_id))];
+    const estornos = await emLotes(recibos, l => repo.list('comanda_estornos', f, { comandoIds: l, campos: 'comando_id,tipo' }));
+    const porRecibo = Map.groupBy(estornos, e => e.comando_id);
+    return new Map(vinculos.map(v => [v.agendamento_id, saldoDaComanda({ estornos: porRecibo.get(v.comando_id) || [] }).status]));
+  } catch (err) {
+    console.error('[agenda] situação da comanda indisponível:', err?.code || 'erro');
+    return new Map(finalizados.map(id => [id, 'indisponivel']));
+  }
+}
 async function marcadoresDaAgenda(repo, agendamentos, verAssinatura) {
   const clienteIds = [...new Set(agendamentos.map(a => a.cliente_id).filter(Boolean))];
   const agendamentoIds = agendamentos.map(a => a.id);
   const f = { empresa_id: repo.empresaId };
-  const [empresas, historico, comandas, eventos, assinaturas] = await Promise.all([
+  const [empresas, historico, comandas, eventos, assinaturas, estadosComanda] = await Promise.all([
     repo.list('empresas', { id: repo.empresaId }, { campos: 'id,regua_alerta_faltas,regua_sinal_faltas' }),
     emLotes(clienteIds, l => repo.list('agendamentos', f, { clienteIds: l, campos: 'id,cliente_id,data,horario,status' })),
     emLotes(clienteIds, l => repo.list('comandos', f, { clienteIds: l, campos: 'id,cliente_id,data,status' })),
     emLotes(agendamentoIds, l => repo.list('agendamento_eventos', f, { agendamentoIds: l, campos: 'agendamento_id,tipo,payload' })),
-    verAssinatura ? emLotes(clienteIds, l => repo.list('assinaturas', f, { clienteIds: l })) : []
+    verAssinatura ? emLotes(clienteIds, l => repo.list('assinaturas', f, { clienteIds: l })) : [],
+    estadosDasComandasDaAgenda(repo, agendamentos, f)
   ]);
   const assinaturaIds = new Set(assinaturas.map(a => a.id));
   const [planos, cobrancas] = assinaturas.length ? await Promise.all([
@@ -657,7 +699,7 @@ async function marcadoresDaAgenda(repo, agendamentos, verAssinatura) {
       agendamentos, historico, comandas, eventos, assinaturas, planos, cobrancas,
       empresa: empresas[0] || {}, hoje: agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data, verAssinatura
     }),
-    pagos: pagosDoDia({ agendamentos, eventos })
+    pagos: pagosDoDia({ agendamentos, eventos, estadosComanda }), estadosComanda
   };
 }
 
@@ -673,8 +715,8 @@ async function agendaVisivel(req, repo, filtros = {}, opcoes = {}) {
 }
 async function comMarcadores(req, repo, data) {
   if (!data.length) return data;
-  const { marcadores, pagos } = await marcadoresDaAgenda(repo, data, pode(req.auth, 'assinatura:ver'));
-  return data.map(a => ({ ...a, marcadores: marcadores[a.id] || [], pago: pagos.has(a.id) }));
+  const { marcadores, pagos, estadosComanda } = await marcadoresDaAgenda(repo, data, pode(req.auth, 'assinatura:ver'));
+  return data.map(a => ({ ...a, marcadores: marcadores[a.id] || [], pago: pagos.has(a.id), ...(estadosComanda.has(a.id) ? { comanda_status: estadosComanda.get(a.id) } : {}) }));
 }
 
 router.get('/agenda', authorize('agenda:ver'), async (req, res, next) => {
@@ -1099,6 +1141,42 @@ router.post('/agenda/:id/trocar-cliente', authorize('agenda:editar'), async (req
   } catch (err) { next(err); }
 });
 
+// #327: salvar explicitamente a escolha do cliente no mesmo horário, antes da cobrança.
+// Sem trocar titular preexistente nem movimentar caixa, lista de espera ou link público.
+// Mesmo limite por ator/empresa das mutações pontuais protegidas, sem nova infraestrutura.
+const rateLimitIdentificarCliente = rateLimit({
+  windowMs: 60000, limit: 30, standardHeaders: 'draft-8', legacyHeaders: false,
+  keyGenerator: req => `${req.auth?.empresa_id || '-'}|${req.auth?.actor_id || '-'}`,
+  handler: (req, res, next) => next(createAppError('API_RATE_LIMITED', 'Muitas identificações em sequência. Espere um minuto e tente de novo.', 429))
+});
+router.post('/agenda/:id/identificar-cliente', rateLimitIdentificarCliente, authorize('agenda:editar'), async (req, res, next) => {
+  try {
+    exigirTambem(req, 'comanda:fechar');
+    if (req.auth.principal_type !== 'user' || !req.auth.actor_id) throw createAppError('ACTOR_REQUIRED', 'Identificar o horário exige usuário autenticado.', 403);
+    const id = validateUUID(req.params.id, 'id');
+    const b = req.body || {};
+    const opcional = (v, campo) => v === null ? null : validateUUID(v, campo);
+    const clienteId = opcional(b.clienteId, 'clienteId');
+    const anteriorId = opcional(b.anteriorId, 'anteriorId');
+    const eventoId = opcional(b.eventoId, 'eventoId');
+    const chave = typeof b.chave === 'string' && /^[a-zA-Z0-9_-]{12,100}$/.test(b.chave) ? b.chave : null;
+    if (!chave || (anteriorId === null) !== (eventoId === null) || clienteId === anteriorId) throw createAppError('INVALID_FIELD', 'Confira a identificação anterior.', 422);
+    const repo = new SupabaseRepository(req.auth.empresa_id);
+    const ag = await repo.getByIdScoped('agendamentos', id);
+    if (!ag) throw createAppError('AGENDAMENTO_NOT_FOUND', 'Horário não encontrado.', 404);
+    assertUnidadeDoAgendamento(req.auth, ag);
+    assertOwn(req, ag.profissional_id);
+    assertTransicaoStatus(ag.status, 'concluido');
+    const hoje = agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data;
+    if (String(ag.data).slice(0, 10) > hoje || ag.grupo_id || (ag.deposit_status && ag.deposit_status !== 'none')) throw createAppError('AGENDAMENTO_CLIENTE_ALTERADO', 'Identifique este atendimento pela agenda.', 409);
+    if (clienteId) await requireActiveEntity(repo, 'clientes', clienteId, 'Cliente', 'CLIENT_NOT_FOUND');
+    const store = req.app.locals.onda05?.store;
+    if (!store) throw createAppError('CHECKOUT_TRANSACAO_NECESSARIA', 'Este horário exige identificação no fechamento.', 409);
+    const data = await store.transaction(tx => repo.identificarClienteNoCheckout({ clienteId, ag: { ...ag }, rascunho: { anteriorId, eventoId, chave } }, autoriaDe(req.auth), tx.client));
+    res.json({ ok: true, data });
+  } catch (err) { next(err); }
+});
+
 // Aviso de agendamento online novo para a recepção (C3, D-038). Sem migration: "visto" fica no
 // aparelho (a tela manda `desde`, o instante em que alguém viu pela última vez ali). Devolve os
 // agendamentos criados pelo link público desde então (até 7 dias, no máximo 50). Profissional
@@ -1149,7 +1227,14 @@ router.post('/agenda/:id/link-cliente', authorize('agenda:lembretes'), async (re
       throw createAppError('AGENDAMENTO_ENCERRADO', 'Só dá para gerar o link de um horário agendado ou confirmado.', 409, { status: ag.status });
     }
     const { actorId } = autoriaDe(req.auth);
-    const token = await criarAcesso(repo, ag, { origem: 'recepcao', createdBy: actorId || null, timeZone: env.APP_TIMEZONE, agora: clock.agora() });
+    const clienteEsperado = ag.cliente_id ?? null;
+    const gerar = transactionClient => criarAcesso(repo, ag, { origem: 'recepcao', createdBy: actorId || null, timeZone: env.APP_TIMEZONE, agora: clock.agora(), transactionClient });
+    const store = req.app.locals.onda05?.store;
+    // #327: enquanto nasce o link, a identificação não muda o destinatário. A escrita usa a mesma conexão da trava.
+    const token = store ? await store.transaction(async tx => {
+      await repo.conferirClienteVinculadoNoCheckout({ agendamentoId: id }, tx.client, clienteEsperado, true);
+      return gerar(tx.client);
+    }) : await gerar();
     res.status(201).json({ ok: true, data: { token } });
   } catch (err) { next(err); }
 });
@@ -1257,6 +1342,7 @@ async function validarVinculoAgendamento(req, repo) {
   const clienteBody = clienteDoCheckout(req.body);
   const hoje = agoraNoFuso(env.APP_TIMEZONE, clock.agora()).data;
   const ags = [];
+  let identificacao = null;
   for (const agendamentoId of ids) {
     const ag = await repo.getByIdScoped('agendamentos', agendamentoId);
     if (!ag) throw createAppError('AGENDAMENTO_NOT_FOUND', `Agendamento não encontrado: ${agendamentoId}`, 404, { id: agendamentoId });
@@ -1283,9 +1369,20 @@ async function validarVinculoAgendamento(req, repo) {
       throw err;
     }
     if (informouCliente && clienteBody !== (ag.cliente_id ?? null)) {
-      throw createAppError('AGENDAMENTO_CLIENTE_ALTERADO', 'O cliente do atendimento mudou. Abra o atendimento atualizado para conferir a comanda.', 409);
+      if (ids.length !== 1 || ag.cliente_id != null || !clienteBody ||
+          (ag.deposit_status && ag.deposit_status !== 'none')) {
+        throw createAppError('AGENDAMENTO_CLIENTE_ALTERADO', 'O cliente do atendimento mudou. Abra o atendimento atualizado para conferir a comanda.', 409);
+      }
+      if (req.auth.principal_type !== 'user' || !req.auth.actor_id) {
+        throw createAppError('ACTOR_REQUIRED', 'Identificar o atendimento exige usuário autenticado.', 403);
+      }
+      if (!req.app.locals.onda05) throw createAppError('CHECKOUT_TRANSACAO_NECESSARIA', 'Identificar este horário requer fechamento transacional. Nada foi gravado.', 409);
+      const clienteId = validateUUID(clienteBody, 'clienteId');
+      await requireActiveEntity(repo, 'clientes', clienteId, 'Cliente', 'CLIENT_NOT_FOUND');
+      // Só o servidor pode criar este contexto; o preview não altera a agenda.
+      identificacao = { clienteId, ag: { ...ag } };
     }
-    ags.push(ag);
+    ags.push({ ...ag });
   }
   if (ags.length > 1) {
     const unidades = new Set(ags.map(a => a.unidade_id).filter(Boolean));
@@ -1299,7 +1396,7 @@ async function validarVinculoAgendamento(req, repo) {
       throw createAppError('AGENDAMENTOS_DIAS_DIFERENTES', 'Agrupe apenas agendamentos do mesmo dia na mesma comanda.', 422);
     }
   }
-  return { ag: ags[0], ags };
+  return { ag: ags[0], ags, identificacao };
 }
 
 function incluirSinalNoCheckout(req, vinculo, resolved, cobertura) {
@@ -1565,13 +1662,15 @@ router.post('/checkout/close', authorize('comanda:fechar'), async (req, res, nex
       }
     };
     // Com uso de plano: fechamento e usos na mesma transação (D-043). Sem: o fechamento de sempre.
+    // #327: a trava compara a identidade lida da agenda, não a escolha de cliente omitida pelo checkout legado.
+    const clienteEsperadoNoVinculo = vinculo ? (vinculo.identificacao?.clienteId ?? vinculo.ag.cliente_id ?? null) : undefined;
     let saved;
     if (sinal) {
       enviouRpc = true;
       const applied = await sinal.deposits.applyDepositAtCheckout(sinal.scope, {
         appointmentId: sinal.row.id, orderId: payload.id, totalCents: preview.totals.totalRecebidoCentavos,
         async fecharCheckout(tx) {
-          saved = await repo.saveCheckoutClose({ payload, resolved, preview, autoria, transactionClient: tx.client, unidadeOrigemId });
+          saved = await repo.saveCheckoutClose({ payload, resolved, preview, autoria, transactionClient: tx.client, unidadeOrigemId, clienteEsperadoNoVinculo });
           await lancarNoLedger(tx, saved);
         }
       });
@@ -1580,8 +1679,8 @@ router.post('/checkout/close', authorize('comanda:fechar'), async (req, res, nex
       const persistir = transactionClient => {
         enviouRpc = true;
         return cobertura.usos.length
-          ? repo.saveCheckoutCloseAssinatura({ payload, resolved, preview, autoria, usos: cobertura.usos, transactionClient, unidadeOrigemId })
-          : repo.saveCheckoutClose({ payload, resolved, preview, autoria, transactionClient, unidadeOrigemId });
+          ? repo.saveCheckoutCloseAssinatura({ payload, resolved, preview, autoria, usos: cobertura.usos, transactionClient, unidadeOrigemId, identificacao: vinculo?.identificacao, clienteEsperadoNoVinculo })
+          : repo.saveCheckoutClose({ payload, resolved, preview, autoria, transactionClient, unidadeOrigemId, identificacao: vinculo?.identificacao, clienteEsperadoNoVinculo });
       };
       saved = escopoLedger
         ? await fecharComLedger(onda05.store, {
@@ -1603,9 +1702,15 @@ router.post('/checkout/close', authorize('comanda:fechar'), async (req, res, nex
       throw createAppError('CHECKOUT_CONFIRMATION_PENDING', 'O fechamento precisa de conferência. Retome com a mesma chave.', 503);
     }
     const idsParaReconciliar = vinculo ? vinculo.ags.map(a => a.id) : [];
-    const agenda = await reconciliarAgendaCheckout(req, repo, autoria, idsParaReconciliar, vinculo?.ag.cliente_id ?? null);
+    const agenda = await reconciliarAgendaCheckout(req, repo, autoria, idsParaReconciliar, vinculo?.identificacao?.clienteId ?? vinculo?.ag.cliente_id ?? null);
     res.status(201).json({ ok: true, data: { preview, saved, ...agenda } });
   } catch (err) {
+    // #324: a mesma chave pode ter vencido a trava da identificação enquanto esta esperava.
+    // A transação desta tentativa já voltou; quem responde é a venda gravada, não um erro falso.
+    if (verificouAusencia && err.details?.identificacaoRecusada) {
+      try { if (await confirmarFechamentoAnterior()) return; }
+      catch (erroConfirmacao) { return next(erroConfirmacao); }
+    }
     // Apenas uma recusa comprovada anterior à RPC pode liberar uma tentativa nova
     // no journal. Retomadas com resposta anterior desconhecida seguem ambíguas.
     if (verificouAusencia && !enviouRpc && err.statusCode >= 400 && err.statusCode < 500) {
@@ -1732,6 +1837,10 @@ router.get('/comandas', authorize('comanda:historico'), async (req, res, next) =
     ]);
     const nomes = new Map(clientes.map(c => [c.id, c.nome]));
     const lista = comandos.map(c => comandaComSaldo(c, ledger, hoje, nomes));
+    // Quem mudou o preço (D-150): só nas comandas que têm item ajustado.
+    const comAjuste = comandos.filter((c, i) => lista[i].itens.some(item => item.ajustePreco));
+    const autores = await nomesDosAutores(comAjuste.map(c => c.actor_id));
+    for (const c of comAjuste) lista.find(x => x.id === c.id).precoPor = autores[c.actor_id] || 'alguém da equipe';
     // Resumo do período, do servidor: o recebido nas vendas e, à parte, o devolvido em estornos delas.
     const resumo = {
       comandas: lista.length,

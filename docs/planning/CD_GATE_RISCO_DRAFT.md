@@ -1,7 +1,7 @@
 # Produção contínua por risco — DRAFT, modo SOMBRA (HOPE-CD-001)
 
 **Situação em 2026-12-24, base `783c806` (HOPE-CD-002):** proposta e classificador local, com três classes candidatas para homologação (seção 9). Nada ativo: sem workflow, sem merge automático, sem mudança de configuração, AGENTS.md intacto.
-`PASS_CANDIDATE` quer dizer "nada encontrado contra". **Não autoriza merge nem release** (`autoriza_release` e `automacao_permitida` são sempre `false`).
+`PASS_CANDIDATE` quer dizer "nada encontrado contra". **Não autoriza merge nem release** (`autoriza_release` e `automacao_permitida` são sempre `false`). Este documento preserva a proposta histórica de 24/12; prazos e lacunas abaixo não são decisões atuais. Para o fluxo vigente, consulte [AGENTS.md](../../AGENTS.md#evidência-e-colaboração) e [estado atual](../PROJECT_STATE.md#estado-atual).
 
 ## 1. O que o merge na `main` fazia em 24/12
 

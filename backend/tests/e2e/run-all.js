@@ -51,6 +51,9 @@ const CASOS = [
   { nome: 'consultas-brasil-escala' },
   { nome: 'onda-b' },
   { nome: 'agenda-novo' },
+  { nome: 'agenda-novo-resposta' },
+  { nome: 'agenda-combinacoes-atrasadas' },
+  { nome: 'agenda-intencao' },
   { nome: 'slots', env: { E2E_DATE: amanha } },
   { nome: 'lembretes' },
   { nome: 'presenca', env: { DEV_CLOCK_ISO: '2026-12-01T02:59:59Z' } },
@@ -70,6 +73,7 @@ const CASOS = [
   { nome: 'comanda' },
   { nome: 'comanda-tela' },
   { nome: 'comanda-guardas' },
+  { nome: 'comanda-preco' },
   { nome: 'comanda-origem' },
   { nome: 'comandas-navegacao' }, // 046: fechamento unitário e agrupado na unidade da sessão.
   { nome: 'comandas-checkout-lista' },
