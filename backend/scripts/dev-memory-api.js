@@ -335,7 +335,11 @@ function sincronizarComDb(state) {
     if (Array.isArray(db.assinaturas)) mergeById('assinaturas');
     // Formas de pagamento (044: recebimento de carteira com FK em formas_pagamento).
     state.formas_pagamento = structuredClone(db.formas_pagamento || []);
+    // Caixa por período (049): o recebimento é carimbado com o caixa aberto.
+    state.caixa_periodos = structuredClone(db.caixa_periodos || []);
 }
+// O esperado do caixa soma os recebimentos, que vivem no fluxo financeiro.
+Object.defineProperty(db, 'caixa_recebimentos_carteira', { enumerable: true, get: () => flowStore.state.caixa_recebimentos_carteira || [], set() {} });
 
 const originalFlowTx = flowStore.transaction.bind(flowStore);
 flowStore.transaction = function syncedFlowTransaction(work) {

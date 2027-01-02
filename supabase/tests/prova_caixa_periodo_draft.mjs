@@ -7,15 +7,16 @@ import { readFileSync, existsSync } from 'node:fs';
 
 const doc = readFileSync(new URL('../../docs/planning/CAIXA_PERIODO_DRAFT.md', import.meta.url), 'utf8');
 const bloco = (nome, fonte = doc) => { const m = fonte.match(new RegExp(`<!-- ${nome} -->\\n\`\`\`sql\\n([\\s\\S]*?)\\n\`\`\``)); if (!m) throw new Error(`Bloco ${nome} ausente.`); return m[1]; };
-const UP = bloco('up'); const DOWN = bloco('down');
+const UP = readFileSync(new URL('../migrations/049_caixa_por_periodo.sql', import.meta.url), 'utf8');
+const DOWN = readFileSync(new URL('../rollback/049_down.sql', import.meta.url), 'utf8');
+if (UP.trimEnd() !== bloco('up') || DOWN.trimEnd() !== bloco('down')) throw new Error('049 diverge do contrato homologado.');
 function cloneSemGuarda(origem, banco) {
   execFileSync('createdb', ['--template', origem, banco]);
   const args = ['-XqAt', '-v', 'ON_ERROR_STOP=1', '-d', banco];
-  const presente = execFileSync('psql', [...args, '-c', "select to_regclass('public.caixa_intencoes') is not null"], { encoding: 'utf8' }).trim();
-  // 048 pode já estar aplicada na base de CI. Os cenários isolados e compostos partem do clone limpo.
-  if (presente === 't') {
-    const down = readFileSync(new URL('../rollback/048_down.sql', import.meta.url), 'utf8');
-    execFileSync('psql', args, { input: down, encoding: 'utf8' });
+  // 049 e 048 já estão na base de CI. Os cenários isolados e compostos partem do clone limpo, na ordem inversa.
+  for (const [tabela, arquivo] of [['caixa_periodos', '049_down.sql'], ['caixa_intencoes', '048_down.sql']]) {
+    const presente = execFileSync('psql', [...args, '-c', `select to_regclass('public.${tabela}') is not null`], { encoding: 'utf8' }).trim();
+    if (presente === 't') execFileSync('psql', args, { input: readFileSync(new URL(`../rollback/${arquivo}`, import.meta.url), 'utf8'), encoding: 'utf8' });
   }
 }
 const trocar = (sql, de, para) => { if (sql.split(de).length !== 2) throw new Error('Alvo do controle mudou: ' + de.slice(0, 70)); return sql.replace(de, () => para); };

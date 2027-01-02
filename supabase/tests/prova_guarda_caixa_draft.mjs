@@ -17,6 +17,9 @@ if (UP.trimEnd() !== bloco('up') || DOWN.trimEnd() !== bloco('down')) throw new 
 function criarCloneSemGuarda(origem, banco) {
   execFileSync('createdb', ['--template', origem, banco]);
   const args = ['-XqAt', '-v', 'ON_ERROR_STOP=1', '-d', banco];
+  // O caixa por período (049) sai primeiro: a 048 recusa o DOWN fora de ordem.
+  const periodo = execFileSync('psql', [...args, '-c', "select to_regclass('public.caixa_periodos') is not null"], { encoding: 'utf8' }).trim();
+  if (periodo === 't') execFileSync('psql', args, { input: readFileSync(new URL('../rollback/049_down.sql', import.meta.url), 'utf8'), encoding: 'utf8' });
   const existe = execFileSync('psql', [...args, '-c', "select to_regclass('public.caixa_intencoes') is not null"], { encoding: 'utf8' }).trim();
   // Somente o clone descartável: volta ao schema 047 para reexercitar backfill e controles.
   if (existe === 't') execFileSync('psql', args, { input: DOWN, encoding: 'utf8' });

@@ -2796,3 +2796,14 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 - A guarda registra intenção terminal, não lançamento financeiro. Backfill sob trava transacional; referências, RLS, acesso exclusivo ao papel de serviço e imutabilidade preservados.
 - DOWN somente se não houver cancelamentos e o caixa por período não estiver aplicado; após uso, fix-forward. Nunca apagar histórico para liberar rollback.
 - Produção ainda não aplicada neste PR de preparação. #238 só fica apto após presença da 048, paridade e teste de recuperação.
+
+## D-155 — Preparação da migration 049: caixa por período
+
+**Owner, 28/12/2026:** adotou o desenho às 6h15 ("Adotar, recepção também abre") e às 7h44 autorizou "Criar em rascunho após o Kata": migration, servidor e telas em rascunho, depois do PASS no #312. O PASS saiu em 30/12 e o #312 entrou na `main` só com documento e prova. A D-154 também cobre a preparação desta migration. **Não autoriza aplicar:** o merge aplica SQL em produção (D-010) e pede sim próprio, depois da `048` confirmada.
+
+- **Caixa** — vale da abertura ao fechamento, não mais um dia. O fundo é o contado na abertura. Cada comanda, movimento, retirada e recebimento de carteira grava em qual caixa entrou. Substitui, para a conferência, o "fechar é de um dia" da D-088 depois da primeira abertura; os relatórios continuam por data.
+- **Trava** — com o caixa fechado, comanda, estorno com devolução, retirada, reforço e recebimento de carteira são recusados. Só vale depois da primeira abertura da empresa.
+- **Quem** — recepção e gestão abrem, conferem e fecham (`caixa:fechar`). Reabrir é só da gestão, com motivo, até a próxima abertura: o desenho adotado deixava a recepção reabrir, e o contrato gerencial de 30/12 trata reabertura como exceção. Ficou o mais restrito, sem PIN, até o Owner decidir.
+- **Contagem cega (D-099)** — continua: antes de fechar, a recepção só sabe que não bateu.
+- **Restauração de backup** — `ordem` é identity. `restore-check.js` passou a restaurar colunas identity e a continuar a sequência. Sem isso, a restauração falhava em qualquer tabela com identity que tivesse linhas, inclusive o extrato de carteira (`lot_sequence`, 038).
+- **Falta** — telas, E2E, auditoria de outra família, backup real restaurado e a `048` ativa.

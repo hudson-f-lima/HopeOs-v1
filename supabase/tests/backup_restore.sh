@@ -20,6 +20,7 @@ psql -v ON_ERROR_STOP=1 -qX -d "$A" >/dev/null <<'SQL'
 insert into empresas (id, nome) values ('eb000000-0000-4000-8000-00000000000a', 'Salão Backup');
 insert into app_users (id, email, nome) values ('cb000000-0000-4000-8000-000000000001', 'dono@bkp.test', 'Dono');
 insert into empresa_memberships (empresa_id, user_id, role) values ('eb000000-0000-4000-8000-00000000000a', 'cb000000-0000-4000-8000-000000000001', 'admin');
+insert into unidades (empresa_id, nome) values ('eb000000-0000-4000-8000-00000000000a', 'Matriz');
 insert into profissionais (id, empresa_id, nome) values ('ab000000-0000-4000-8000-00000000000a', 'eb000000-0000-4000-8000-00000000000a', 'Ana');
 insert into servicos (id, empresa_id, nome, valor_centavos) values ('bb000000-0000-4000-8000-00000000000a', 'eb000000-0000-4000-8000-00000000000a', 'Corte', 6000);
 insert into clientes (id, empresa_id, nome) values ('db000000-0000-4000-8000-00000000000a', 'eb000000-0000-4000-8000-00000000000a', 'Cliente "com aspas" e ç');
@@ -33,6 +34,7 @@ insert into comissao_pagamentos (empresa_id, profissional_id, tipo, valor_centav
 set session_replication_role = origin;
 insert into caixa_fechamentos (empresa_id, data, esperado_dinheiro_centavos, contado_dinheiro_centavos, diferenca_centavos, idempotency_key, actor_id) values ('eb000000-0000-4000-8000-00000000000a', current_date, 0, 0, 0, 'f1', 'cb000000-0000-4000-8000-000000000001');
 select public.caixa_fechamento_cancelar('eb000000-0000-4000-8000-00000000000a','cb000000-0000-4000-8000-000000000001','cancelada-bkp',current_date,0,0,null);
+select public.caixa_abrir('eb000000-0000-4000-8000-00000000000a', (select id from unidades where empresa_id = 'eb000000-0000-4000-8000-00000000000a' limit 1), 700, null, 'abre-bkp', 'cb000000-0000-4000-8000-000000000001');
 insert into metas (empresa_id, profissional_id, mes, tipo, valor_alvo) values ('eb000000-0000-4000-8000-00000000000a', 'ab000000-0000-4000-8000-00000000000a', '2026-11', 'produtos', 30000);
 SQL
 
@@ -57,6 +59,8 @@ test "$(psql -qXAt -d "$B" -c "select nome from clientes")" = 'Cliente "com aspa
 test "$(psql -qXAt -d "$B" -c "select snapshot->'itens'->>1 from comandos")" = '2' || { echo "FALHA: JSON da comanda não voltou igual"; exit 1; }
 test "$(psql -qXAt -d "$B" -c "select estado from caixa_intencoes where chave='cancelada-bkp'")" = 'CANCELADA' || { echo "FALHA: cancelamento não restaurado"; exit 1; }
 test "$(psql -qXAt -d "$B" -c "select estado from caixa_intencoes where chave='f1'")" = 'EFETIVADA' || { echo "FALHA: fechamento não reconciliado"; exit 1; }
+test "$(psql -qXAt -d "$B" -c "select fundo_centavos || '|' || (fechado_em is null) from caixa_periodos where chave='abre-bkp'")" = '700|true' || { echo "FALHA: caixa aberto não restaurado"; exit 1; }
+test "$(psql -qXAt -d "$B" -c "begin; select nextval(pg_get_serial_sequence('public.caixa_periodos', 'ordem')) > max(ordem) from caixa_periodos; rollback")" = 't' || { echo "FALHA: a ordem do próximo caixa não continua depois da restaurada"; exit 1; }
 # O banco restaurado continua imutável (os triggers só ficaram desligados durante a carga).
 if psql -qX -d "$B" -c "update comandos set total_recebido_centavos = 1" >/dev/null 2>&1; then echo "FALHA: ledger restaurado aceitou update"; exit 1; fi
 

@@ -32,8 +32,12 @@ function conferir(backup, db) {
       if (!linhas.length) continue;
       const arq = path.join(tmp, `${t}.json`);
       fs.writeFileSync(arq, JSON.stringify(linhas));
-      sql += `\\set conteudo \`cat ${arq}\`\ninsert into ${ident(t)} select * from jsonb_populate_recordset(null::${ident(t)}, :'conteudo'::jsonb);\n`;
+      sql += `\\set conteudo \`cat ${arq}\`\ninsert into ${ident(t)} overriding system value select * from jsonb_populate_recordset(null::${ident(t)}, :'conteudo'::jsonb);\n`;
     }
+    // Colunas identity: a sequência continua depois do maior valor restaurado, senão a linha nova nasce "mais antiga".
+    sql += `select setval(pg_get_serial_sequence(format('public.%I', c.table_name), c.column_name), m.maior) from information_schema.columns c
+      cross join lateral (select (xpath('/row/m/text()', query_to_xml(format('select max(%I) as m from public.%I', c.column_name, c.table_name), false, true, '')))[1]::text::bigint as maior) m
+      where c.table_schema = 'public' and c.is_identity = 'YES' and m.maior is not null;\n`;
     sql += 'commit;\n';
     psql(db, ['-f', '-'], sql);
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }

@@ -15,6 +15,8 @@ const { calcularEstorno } = require('../engines/EstornoEngine');
 const { resolvePublicBookingClient } = require('../growth/clientIdentityResolver');
 const { setMemoryFotoStore } = require('../services/ProfissionalFotoStorage');
 const { setMemoryLogoStore } = require('../services/EmpresaLogoStorage');
+const { criarCaixaPeriodo } = require('./memoriaCaixaPeriodo');
+const { mapCaixaError, mapCaixaRpcError } = require('../repositories/caixaPeriodoErros');
 
 // JSON com chaves ordenadas: o "hash" do pedido não depende da ordem das chaves (como o jsonb).
 const canonico = v => Array.isArray(v) ? `[${v.map(canonico).join(',')}]`
@@ -30,6 +32,13 @@ function installMemoryBackend(seed = {}) {
   const rows = t => (db[t] = db[t] || []);
   const match = (row, filters) => Object.entries(filters).every(([k, v]) => v === undefined || v === null || v === '' || String(row[k]) === String(v));
   const P = SupabaseRepository.prototype;
+  const caixaPeriodo = criarCaixaPeriodo(rows);
+  const noCaixa = fn => async function (pedido) { try { return structuredClone(fn(this.empresaId, pedido)); } catch (err) { throw mapCaixaRpcError(err); } };
+  P.abrirCaixa = noCaixa(caixaPeriodo.abrir);
+  P.conferirCaixa = noCaixa(caixaPeriodo.conferir);
+  P.fecharCaixa = noCaixa(caixaPeriodo.fechar);
+  P.reabrirCaixa = noCaixa(caixaPeriodo.reabrir);
+  P.esperadoDoCaixa = noCaixa(caixaPeriodo.esperado);
   P.rpcMesclaClientes = require('./memoriaMesclaClientes').criarRpcMesclaClientes(db);
 
   // `campos` como no PostgREST (D-071): só as colunas pedidas voltam. Sem isto, um motor que lê uma
@@ -138,6 +147,7 @@ function installMemoryBackend(seed = {}) {
       const err = new Error(`duplicate key value violates unique constraint on ${t}`); err.code = '23505'; throw err;
     }
     if (t === 'assinatura_cobrancas') regra029(row, null);
+    try { caixaPeriodo.carimbar(t, row); } catch (err) { throw mapCaixaError(err); }
     rows(t).push(row);
     return row;
   }
@@ -964,6 +974,10 @@ function installMemoryBackend(seed = {}) {
       estornos: daComanda('comanda_estornos'), estornoItens: daComanda('comanda_estorno_itens'),
       estornoPagamentos: daComanda('comanda_estorno_pagamentos'), produtos: rows('produtos').filter(p => p.empresa_id === E)
     });
+    // No banco, o caixa fechado desfaz a transação inteira; aqui a recusa vem antes de gravar.
+    if (calc.reembolsos.length) {
+      try { caixaPeriodo.periodoAberto(E, comanda.snapshot?.request?.raw?.unidadeOrigemId || null); } catch (err) { throw mapCaixaError(err); }
+    }
     const now = clock.agora().toISOString();
     const evento = await this.insert('comanda_estornos', {
       comando_id: comandoId, tipo: payload.tipo, motivo_codigo: payload.motivoCodigo, motivo: payload.motivo, data,

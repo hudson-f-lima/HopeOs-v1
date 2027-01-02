@@ -57,7 +57,8 @@ const TABLES = {
   '042': ['unit_resources', 'waitlist_entries', 'gap_fill_offers'],
   '044': ['caixa_recebimentos_carteira'],
   '046': ['checkout_agendamentos_046'],
-  '048': ['caixa_intencoes']
+  '048': ['caixa_intencoes'],
+  '049': ['caixa_periodos', 'caixa_contagens', 'caixa_reaberturas']
 };
 const COUNT_TABLES = ['empresas', 'unidades', 'app_users', 'empresa_memberships'];
 const RPCS = [

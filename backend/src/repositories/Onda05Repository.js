@@ -1,6 +1,8 @@
 const { assertWritable } = require('./readOnlyTransaction');
 const { randomUUID } = require('node:crypto');
 const { createAppError } = require('../errors');
+const { mapCaixaError } = require('./caixaPeriodoErros');
+const { periodoAberto } = require('../engines/CaixaPeriodoEngine');
 
 function memRows(tx, table) {
   if (tx.readOnly) return tx.state[table] ?? [];
@@ -527,7 +529,10 @@ async function insertCashReceipt(tx, scope, receipt) {
     }
     const lista = memRows(tx, 'caixa_recebimentos_carteira');
     if (lista.some(r => r.idempotency_key === row.idempotency_key)) throw createAppError('IDEMPOTENCY_CONFLICT', 'Chave de recebimento já usada.', 409);
-    const linha = { ...row, id: randomUUID(), created_at: tx.now || new Date().toISOString() };
+    // Espelho do gatilho da 049; sem caixa_periodos no estado, a empresa nunca abriu caixa.
+    let periodo = null;
+    try { periodo = periodoAberto(tx.state.caixa_periodos, scope.empresa_id, scope.unidade_id); } catch (err) { throw mapCaixaError(err); }
+    const linha = { ...row, ...(periodo ? { caixa_periodo_id: periodo } : {}), id: randomUUID(), created_at: tx.now || new Date().toISOString() };
     lista.push(linha);
     return { ...linha };
   }
@@ -540,7 +545,7 @@ async function insertCashReceipt(tx, scope, receipt) {
   } catch (err) {
     if (err && err.code === '23503') throw createAppError('PAYMENT_METHOD_INVALID', 'Forma de pagamento não cadastrada nesta empresa.', 422);
     if (err && err.code === '23505') throw createAppError('IDEMPOTENCY_CONFLICT', 'Chave de recebimento já usada.', 409);
-    throw err;
+    throw mapCaixaError(err);
   }
 }
 
