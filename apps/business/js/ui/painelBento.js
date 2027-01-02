@@ -92,6 +92,7 @@ function lenteDoCartao(id) {
 let cockpit;              // undefined = ainda não veio; null = falhou
 let cockpitErro = '';
 let cockpitDia = null; // dia civil observado da requisição, não o dia da resposta
+let gaveta = null;        // evento gaveta:status (D-155): caixa aberto ou fechado agora
 let caixaHoje = null;     // evento caixa:status (só quem confere o caixa)
 let ritmo = null;         // GET /cockpit/ritmo (só quem tem painel:financeiro)
 
@@ -190,9 +191,18 @@ function faceDinheiro() {
   }
 }
 
+// Com o caixa por período em uso, a situação é a do caixa de agora, não a do dia.
+function situacaoDaGaveta() {
+  if (!gaveta || gaveta.situacao === 'nunca_aberto') return null;
+  return gaveta.situacao === 'aberto' ? 'aberto por ' + (gaveta.abertoPor || 'alguém') : 'ficaram ' + centsToBRL(gaveta.ficaCentavos) + ' na gaveta';
+}
+
 function faceCaixa() {
   if (!caixaHoje) return escrever('bentoCaixa', '…', 'Carregando…', true);
   const n = caixaHoje.comandas || 0;
+  const agora = situacaoDaGaveta();
+  if (agora && typeof caixaHoje.totalBrutoCentavos !== 'number') return escrever('bentoCaixa', gaveta.situacao === 'aberto' ? 'Aberto' : 'Fechado', agora[0].toUpperCase() + agora.slice(1), true);
+  if (agora) return escrever('bentoCaixa', centsToBRL(caixaHoje.totalBrutoCentavos || 0), (gaveta.situacao === 'aberto' ? '' : 'Fechado, ') + agora);
   const situacao = !caixaHoje.fechado ? 'caixa aberto' : caixaHoje.desatualizado ? 'mudou depois do fechamento' : 'caixa fechado';
   // Contagem cega (D-099): sem a gestão do caixa não vem o total; a face mostra a situação.
   if (typeof caixaHoje.totalBrutoCentavos !== 'number') {
@@ -468,6 +478,7 @@ export function initPainelBento() {
   stateBus.addEventListener('painel:preferencias', facesRaioX);
   window.addEventListener('offline', facesHibrido);
   window.addEventListener('online', () => { invalidarRaioAntesDaConexao(); facesHibrido(); });
+  stateBus.addEventListener('gaveta:status', ev => { gaveta = ev.detail; renderFaces(); });
   stateBus.addEventListener('caixa:status', ev => { caixaHoje = ev.detail; renderFaces(); });
   stateBus.addEventListener('ritmo:dados', ev => { ritmo = ev.detail || null; renderFaces(); });
   stateBus.addEventListener('metricas:dados', ev => { metricas = ev.detail; renderFaces(); });

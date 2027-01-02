@@ -23,6 +23,7 @@ import { abrirPermissoesDaPessoa } from './permissoes.js';
 import { htmlContaClienteLeitura, htmlContaColaboradorLeitura, htmlAcoesCarteira, htmlFormCarteira, textoPreviaQuitacao } from './contasOnda05.js';
 import { readCents, maskAttrs } from '../components/number-mask.js';
 import { abrirGanhosDoProfissional } from './ganhos.js';
+import { avisoDeCaixaFechado, oferecerAbertura } from './gaveta.js';
 
 const MODELO_COMISSAO_LABEL = {
   bruto_salao: 'Bruto salão',
@@ -517,6 +518,7 @@ async function enviarAcaoCarteira(ev) {
     }
     if (err.code === 'IDEMPOTENCY_CONFLICT') contaAcao.chave = novaChave();
     if (botao) { botao.disabled = false; botao.textContent = 'Confirmar'; }
+    if (err.code === 'CAIXA_FECHADO') { erroAcao(avisoDeCaixaFechado()); void oferecerAbertura(); return; }
     erroAcao(err.status === 403 ? 'Sem permissão para esta ação nesta unidade.'
       : (err.status >= 500 || !err.status) ? 'Não foi possível concluir agora. Os dados continuam no formulário; tente de novo.'
         : (err.message || 'Não foi possível concluir.'));

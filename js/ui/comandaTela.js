@@ -13,6 +13,7 @@ import {
   anotarBaseDoRecebido, baseDoRecebido, carteiraDigitada, confirmarRecebido, consultarContaDeNovo, creditoAntesDoFiado, definirRecebido, desistirDoRecebido, editarRecebido, isOfflineCheckoutBlocked,
   perguntarRecebido, podeLancarCarteira, resumoDaConta, sugerirRecebido, usarCredito, valorDeAntes, valorInformado
 } from './contasOnda05.js';
+import { botoesDeAbrir, caixaFechado } from './gaveta.js';
 
 const ATE_QUANTOS_BOTOES = 6; // acima disso, escolher pessoa é buscar pelo nome
 const ESPERA_PARA_CONFERIR = 400;
@@ -418,8 +419,10 @@ function pintarBarra(s) {
 
   mostrar('btnFalta', Boolean(falta) && !s.pendente);
   if (falta) texto('btnFalta', falta[0]);
-  mostrar('btnFechar', !falta && (s.conferido || s.fechando));
-  mostrar('btnSimular', !falta && !s.conferido && !s.fechando);
+  const caixaParado = !falta && !s.pendente && !s.fechando && caixaFechado() && sessionPode('caixa:fechar');
+  mostrar('coCaixaFechado', caixaParado);
+  mostrar('btnFechar', !falta && !caixaParado && (s.conferido || s.fechando));
+  mostrar('btnSimular', !falta && !caixaParado && !s.conferido && !s.fechando);
   if (s.conferido && !s.fechando) texto('btnFechar', textoDeFechar(s));
   const automatica = !semInternet && !s.parada && !s.pendente;
   el('btnSimular').classList.toggle('co-cta-espera', automatica || semInternet);
@@ -463,6 +466,7 @@ export function initComandaTela() {
   stateBus.addEventListener('comanda:adicionar', ({ detail }) => adicionar(detail.tipo, detail.id));
   onAuthContextChanged(() => { clearTimeout(espera); fecharJanelas(); });
   stateBus.addEventListener('checkout:draft-open', pintar);
+  stateBus.addEventListener('gaveta:status', () => { el('coCaixaAbrir').innerHTML = caixaFechado() ? botoesDeAbrir('co') : ''; pintar(); });
 
   const toque = (id, fn) => el(id).addEventListener('click', fn);
   toque('coTileCliente', abrirCliente);

@@ -40,6 +40,7 @@
 <link rel="stylesheet" href="css/checkout-onda05.css"/>
 <link rel="stylesheet" href="css/novo-agendamento.css"/>
 <link rel="stylesheet" href="css/ficha-conta.css"/>
+<link rel="stylesheet" href="css/gaveta.css"/>
 </head>
 <body>
 
@@ -307,6 +308,10 @@
               <span aria-live="polite"><small id="coTotalMeta">Total</small><strong id="coTotalVivo">R$ 0,00</strong></span>
               <span class="co-total-dif" id="coTotalDif">Valor recebido</span><svg class="co-lapis" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-4.5L16.5 4a2.1 2.1 0 013 3L8 18.5z"/><path d="M14 6.5l3 3"/></svg>
             </button>
+            <div id="coCaixaFechado" class="gv-comanda hidden">
+              <div class="gv-aviso"><b>O caixa está fechado</b>Abra aqui mesmo para continuar. Nada do que você lançou se perde.</div>
+              <div id="coCaixaAbrir" class="gv-comanda"></div>
+            </div>
             <button type="button" class="co-cta co-cta-falta hidden" id="btnFalta"></button>
             <button type="button" class="co-cta co-cta-conferir" id="btnSimular">Conferir o total</button>
             <button type="button" class="co-cta hidden" id="btnFechar" disabled>Fechar comanda</button>
@@ -913,11 +918,14 @@
   <div class="sheet-box painel-folha-box" role="dialog" aria-modal="true" aria-labelledby="folhaCaixaTitulo">
     <div class="sheet-handle"></div>
     <div class="painel-folha-topo">
-      <h2 id="folhaCaixaTitulo" tabindex="-1">Fechamento de caixa</h2>
-      <button type="button" class="painel-folha-fechar" data-fechar-folha aria-label="Fechar Fechamento de caixa">×</button>
+      <h2 id="folhaCaixaTitulo" tabindex="-1">Caixa</h2>
+      <button type="button" class="painel-folha-fechar" data-fechar-folha aria-label="Fechar Caixa">×</button>
     </div>
     <div class="ritmo-bloco hidden" id="ritmoCaixa" data-ritmo-bloco data-ritmo-atalho="bentoCaixa"></div>
     <section class="dashboard-list hidden" id="cardCaixa" aria-labelledby="folhaCaixaTitulo">
+      <p class="gv-erro" id="gavetaErro" role="alert"></p>
+      <div id="gaveta"></div>
+      <h3 id="gvRelatorio">Relatório por dia</h3>
       <div id="caixaPeriodo" aria-label="Período do caixa"></div>
       <form id="caixaForm" class="caixa-form">
         <div class="field"><label for="caixaFundo">Fundo de troco (R$)</label><input id="caixaFundo" type="text" inputmode="numeric" autocomplete="off" data-mask="currency" data-mask-optional="true" value="R$ 0,00"/></div>
@@ -1100,6 +1108,7 @@
 </div>
 
 <!-- Janelas de escolha do novo agendamento (agendaNovo.js). Os campos guardam o que foi escolhido. -->
+<dialog id="dlgGaveta" class="co-dlg gv-dlg" aria-labelledby="dlgGavetaTitulo"></dialog>
 <dialog id="dlgAgCliente" class="co-dlg" aria-labelledby="dlgAgClienteTitulo">
   <div class="co-dlg-cab"><h2 id="dlgAgClienteTitulo">Cliente</h2><button type="button" class="co-link" data-an-fechar>Fechar</button></div>
   <div class="co-busca"><input id="agCliente" type="search" enterkeyhint="search" autocomplete="off" class="input-light" placeholder="Nome ou final do telefone" aria-label="Buscar cliente"/></div>

@@ -8,6 +8,7 @@ import { escapeHtml, centsToBRL, openModal, closeModal, todayStr } from '../util
 import { createHopeDateCalendar, PAST_PRESETS } from './components/dateCalendar.js';
 import { formatRange, MAX_RANGE_DAYS } from '../calendar-grid.js';
 import { showToast } from './toast.js';
+import { avisoDeCaixaFechado, caixaEmUso, oferecerAbertura } from './gaveta.js';
 
 const el = id => document.getElementById(id);
 const MOTIVOS = [
@@ -102,7 +103,7 @@ function montarPedido() {
 function textoDoEstorno(r, trocoGuardadoCentavos = 0) {
   const c = r.carteira;
   const dinheiro = c ? c.dinheiroDevolvidoCentavos : r.reembolsoCentavos;
-  const partes = dinheiro || !c ? [`${centsToBRL(dinheiro)} devolvido ao cliente. Lançado no caixa de hoje.`] : ['Nada sai do caixa.'];
+  const partes = dinheiro || !c ? [`${centsToBRL(dinheiro)} devolvido ao cliente. ${caixaEmUso() ? 'Saiu do caixa aberto agora.' : 'Lançado no caixa de hoje.'}`] : ['Nada sai do caixa.'];
   const credito = (c?.creditoDevolvidoCentavos || 0) + (c?.fiadoPagoViraCreditoCentavos || 0);
   if (credito) partes.push(`${centsToBRL(credito)} voltou como crédito do cliente.`);
   if (c?.fiadoCanceladoCentavos) partes.push(`${centsToBRL(c.fiadoCanceladoCentavos)} de fiado cancelado.`);
@@ -128,7 +129,8 @@ async function confirmar() {
     stateBus.dispatchEvent(new CustomEvent('estorno:feito', { detail: r }));
     await atualizarComandasEstorno();
   } catch (err) {
-    falha(err.message);
+    falha(err.code === 'CAIXA_FECHADO' ? avisoDeCaixaFechado() : err.message);
+    if (err.code === 'CAIXA_FECHADO') void oferecerAbertura(); // depois de abrir, a mesma chave segue valendo
     el('btnConfirmarEstorno').disabled = !el('estConfirmo').checked;
   }
 }

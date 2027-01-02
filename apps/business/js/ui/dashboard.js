@@ -80,11 +80,12 @@ function renderPagamentosERepasses(dash) {
 
 // "Precisa de você": só o que pede ação hoje, calculado do que a tela já carregou.
 let caixaHoje = null;
+let caixaPorPeriodo = false; // D-155: aberto não é pendência do dia; o caixa pode passar de um dia para outro
 
 function pendencias() {
   const itens = [];
   const { dia: hoje, segundos } = agoraNoSalao();
-  if (caixaHoje && caixaHoje.data === hoje && caixaHoje.comandas > 0 && (!caixaHoje.fechado || caixaHoje.desatualizado)) {
+  if (!caixaPorPeriodo && caixaHoje && caixaHoje.data === hoje && caixaHoje.comandas > 0 && (!caixaHoje.fechado || caixaHoje.desatualizado)) {
     itens.push({
       id: 'caixa',
       titulo: caixaHoje.fechado ? 'O caixa mudou depois do fechamento' : 'O caixa de hoje ainda não foi fechado',
@@ -637,6 +638,7 @@ export function initDashboard() {
     });
   }
 
+  stateBus.addEventListener('gaveta:status', (ev) => { caixaPorPeriodo = ev.detail.situacao !== 'nunca_aberto'; renderActionStrip(); });
   stateBus.addEventListener('caixa:status', (ev) => { caixaHoje = ev.detail; renderActionStrip(); });
   stateBus.addEventListener('painel:periodo', atualizarPeloPeriodo);
   registrarDetalhesDoPainel();
