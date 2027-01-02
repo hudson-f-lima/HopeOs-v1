@@ -131,6 +131,8 @@ test('CP05 caixa fechado: comanda, retirada e fechamento por dia recusam sem gra
   assert.strictEqual(db.comandos[0].caixa_periodo_id, p.periodoId);
   assert.strictEqual(db.caixa_movimentos[0].caixa_periodo_id, p.periodoId);
   assert.strictEqual((await fechar('recep', p, 5000)).data.resultado, 'fechado');
+  // A recusa vem de dentro da transação do checkout: nada foi gravado, e a tela precisa saber para abrir o caixa e seguir com a mesma comanda.
+  assert.ok((await vender()).raw.includes('"checkoutNotCommitted":true'));
   const antes = [db.comandos.length, db.comando_itens.length, db.caixa_movimentos.length, db.caixa_ajustes.length];
   assert.deepStrictEqual([(await vender()).erro, (await vender('pix')).erro, (await ajuste('recep', 'sangria', 100)).erro], ['CAIXA_FECHADO', 'CAIXA_FECHADO', 'CAIXA_FECHADO']);
   assert.strictEqual((await pedir('recep', 'POST', '/caixa/fechamentos', { contadoDinheiroCentavos: 5000, idempotencyKey: k() })).erro, 'CAIXA_FECHAR_POR_PERIODO');
