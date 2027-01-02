@@ -198,7 +198,7 @@ const JANELAS = {
     ${dados.sugeridoCentavos !== null ? `<div class="gv-bloco"><h3>Deve ter na gaveta</h3><div class="gv-valor">${centsToBRL(dados.sugeridoCentavos)}</div></div>` : ''}${botoesDeAbrir('dlg')}` },
   abrir: { cabeca: () => 'Abrir o caixa', corpo: () => campoDoValor('Dinheiro na gaveta agora') + porCedula(), vivo: () => {
     const d = diferencaDaAbertura();
-    return (d ? `${aviso(diferenca(d), 'Não conta contra quem está abrindo. Fica registrado para a gestão.', 'gvDiferencaAbertura')}<p class="gv-pergunta">O que pode ter sido?</p>${opcoesDe('abrir')}` : '')
+    return (d ? `${aviso(diferenca(d), 'Não conta contra a pessoa que abre. Fica registrado para a gestão.', 'gvDiferencaAbertura')}<p class="gv-pergunta">O que pode ter sido?</p>${opcoesDe('abrir')}` : '')
       + enviar(J.contado === null ? 'Abrir caixa' : `Abrir com ${centsToBRL(J.contado)}`, J.contado !== null && (!d || J.causa));
   } },
   fechar: { cabeca: () => (J.etapa === 3 ? 'Ainda não bateu' : J.etapa === 2 ? 'Conte de novo' : 'Fechar caixa'), corpo: () => {
