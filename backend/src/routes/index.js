@@ -1713,7 +1713,8 @@ router.post('/checkout/close', authorize('comanda:fechar'), async (req, res, nex
     }
     // Apenas uma recusa comprovada anterior à RPC pode liberar uma tentativa nova
     // no journal. Retomadas com resposta anterior desconhecida seguem ambíguas.
-    if (verificouAusencia && !enviouRpc && err.statusCode >= 400 && err.statusCode < 500) {
+    // Caixa fechado (D-155) vem do gatilho dentro da RPC: a exceção desfaz a transação inteira, então também é prova.
+    if (verificouAusencia && (!enviouRpc || err.code === 'CAIXA_FECHADO') && err.statusCode >= 400 && err.statusCode < 500) {
       try {
         // A tentativa anterior pode ter confirmado enquanto esta lia agenda ou estoque.
         if (await confirmarFechamentoAnterior()) return;
