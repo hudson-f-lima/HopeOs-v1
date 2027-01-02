@@ -2806,4 +2806,5 @@ Pela D-013, o estorno preserva todos os lançamentos originais. Cada compensaç�
 - **Quem** — recepção e gestão abrem, conferem e fecham (`caixa:fechar`). Reabrir é só da gestão, com motivo, até a próxima abertura: o desenho adotado deixava a recepção reabrir, e o contrato gerencial de 30/12 trata reabertura como exceção. Ficou o mais restrito, sem PIN, até o Owner decidir.
 - **Contagem cega (D-099)** — continua: antes de fechar, a recepção só sabe que não bateu.
 - **Restauração de backup** — `ordem` é identity. `restore-check.js` passou a restaurar colunas identity e a continuar a sequência. Sem isso, a restauração falhava em qualquer tabela com identity que tivesse linhas, inclusive o extrato de carteira (`lot_sequence`, 038).
-- **Falta** — telas, E2E, auditoria de outra família, backup real restaurado e a `048` ativa.
+- **Telas** — em PR próprio, empilhado neste: `ui/gaveta.js`. Antes da primeira abertura, a tela de um dia continua inteira; depois, ela vira relatório por dia da gestão.
+- **Falta** — auditoria de outra família, teste no aparelho, backup real restaurado e a `048` ativa.

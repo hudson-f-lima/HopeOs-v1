@@ -12,7 +12,7 @@ const el = id => document.getElementById(id);
 const FUSO = 'America/Sao_Paulo';
 const SEMANA = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
 const DESTINOS = [['cofre', 'Cofre'], ['banco', 'Banco'], ['dono', 'Dono']];
-const MOTIVOS = {
+const OPCOES = {
   abrir: ['Usaram como troco', 'Contaram errado no fechamento', 'Não sei'],
   fechar: ['Troco errado', 'Retirada sem registro', 'Não sei'],
   reabrir: ['Contei errado', 'Esqueci uma retirada', 'Fechei antes da hora'],
@@ -40,14 +40,14 @@ export const caixaFechado = () => dados?.situacao === 'fechado';
 const diaDe = iso => new Date(iso).toLocaleDateString('en-CA', { timeZone: FUSO });
 const horaDe = iso => new Date(iso).toLocaleTimeString('pt-BR', { timeZone: FUSO, hour: '2-digit', minute: '2-digit' });
 const diasEntre = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
-function nomeDoDia(iso) {
+function diaFalado(iso) {
   const dia = diaDe(iso);
   const passou = diasEntre(dia, hojeNoSalao());
   if (passou === 0) return 'hoje';
   if (passou === 1) return 'ontem';
   return `${SEMANA[new Date(`${dia}T12:00:00Z`).getUTCDay()]}, ${Number(dia.slice(8))}/${Number(dia.slice(5, 7))}`;
 }
-const quando = iso => (nomeDoDia(iso) === 'hoje' ? `às ${horaDe(iso)}` : `${nomeDoDia(iso)} às ${horaDe(iso)}`);
+const quando = iso => (diaFalado(iso) === 'hoje' ? `às ${horaDe(iso)}` : `${diaFalado(iso)} às ${horaDe(iso)}`);
 function haQuanto(iso) {
   const min = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 6e4));
   if (min < 1) return 'instantes';
@@ -57,9 +57,9 @@ function haQuanto(iso) {
   return `${dias} ${dias === 1 ? 'dia' : 'dias'}`;
 }
 const diferenca = c => (c === 0 ? 'Bateu certinho' : c < 0 ? `Faltaram ${centsToBRL(-c)}` : `Sobraram ${centsToBRL(c)}`);
-const quem = nome => escapeHtml(nome || 'Alguém');
-const linha = (rotulo, valor, nota = '') => `<div class="gv-linha"><span>${rotulo}${nota ? `<small>${nota}</small>` : ''}</span><b>${valor}</b></div>`;
-const aviso = (titulo, texto, id = '') => `<div class="gv-aviso"${id ? ` id="${id}"` : ''}><b>${titulo}</b>${texto}</div>`;
+const pessoa = n => n || 'Alguém';
+const linha = (rotulo, valor, nota = '') => `<div class="gv-linha"><span>${escapeHtml(rotulo)}${nota ? `<small>${escapeHtml(nota)}</small>` : ''}</span><b>${escapeHtml(valor)}</b></div>`;
+const aviso = (titulo, texto, id = '') => `<div class="gv-aviso"${id ? ` id="${id}"` : ''}><b>${escapeHtml(titulo)}</b>${escapeHtml(texto)}</div>`;
 
 // ---------- Servidor ----------
 // Sessão vencida, limite de uso e falta de resposta não dizem se gravou.
@@ -119,7 +119,7 @@ export const botoesDeAbrir = (pre = 'gv') => (!podeOperar() ? '' : dados.sugerid
 function telaFechado() {
   const u = dados.ultimoFechamento;
   if (!u) return `<div class="gv-bloco"><h3>Caixa ainda não aberto</h3><p class="gv-nota">Conte a gaveta para começar. Depois disso, comanda só fecha com o caixa aberto.</p></div>${botoesDeAbrir()}`;
-  return `<p class="gv-nota" id="gvSituacao" data-situacao="fechado">Fechado por ${quem(u.fechadoPor)}, ${quando(u.fechadoEm)}</p>
+  return `<p class="gv-nota" id="gvSituacao" data-situacao="fechado">Fechado por ${escapeHtml(pessoa(u.fechadoPor))}, ${quando(u.fechadoEm)}</p>
     <div class="gv-bloco"><h3>Deve ter na gaveta</h3><div class="gv-valor" id="gvSugerido">${centsToBRL(dados.sugeridoCentavos)}</div><p class="gv-nota">Foi o que ficou no último fechamento.</p></div>
     <button type="button" class="co-opcao co-opcao-linha" data-gv="janela" data-v="ultimo" id="gvUltimo"><span>Último fechamento<small>${diferenca(u.diferencaCentavos)}${u.saiCentavos ? `. Saíram ${centsToBRL(u.saiCentavos)}` : ''}</small></span></button>
     ${botoesDeAbrir()}`;
@@ -127,10 +127,10 @@ function telaFechado() {
 
 const ROTULOS = { venda: 'Comanda', estorno: 'Devolução ao cliente', recebimento: 'Recebimento de carteira', conferencia: 'Conferência sem fechar', reabertura: 'Caixa reaberto', saida_fechamento: 'Saiu no fechamento' };
 function linhaDoMovimento(m) {
-  const nome = escapeHtml(m.motivo && m.tipo !== 'reabertura' ? m.motivo : ROTULOS[m.tipo]);
+  const oQue = escapeHtml(m.motivo && m.tipo !== 'reabertura' ? m.motivo : ROTULOS[m.tipo]);
   const nota = [m.em ? horaDe(m.em) : '', m.autor ? escapeHtml(m.autor) : '', m.tipo === 'reabertura' ? escapeHtml(m.motivo) : '', m.destino ? `para ${escapeHtml(m.destino)}` : '',
     m.tipo === 'conferencia' && m.diferencaCentavos !== undefined ? diferenca(m.diferencaCentavos) : '', m.desfeita ? 'Desfeita' : ''].filter(Boolean).join('. ');
-  const miolo = `<span>${m.desfeita ? `<s>${nome}</s>` : nome}<small>${nota}</small></span>${m.valorCentavos === null ? '' : `<b>${centsToBRL(m.valorCentavos)}</b>`}`;
+  const miolo = `<span>${m.desfeita ? `<s>${oQue}</s>` : oQue}<small>${nota}</small></span>${m.valorCentavos === null ? '' : `<b>${centsToBRL(m.valorCentavos)}</b>`}`;
   const desfaz = ['retirada', 'reforco'].includes(m.tipo) && !m.desfeita && sessionPode('caixa:movimentar') && (gestao() || m.meu);
   return desfaz ? `<button type="button" class="gv-linha" data-gv="janela" data-v="movimento" data-id="${escapeHtml(m.id)}" data-tipo="${m.tipo}">${miolo}</button>`
     : `<div class="gv-linha" data-tipo="${m.tipo}">${miolo}</div>`;
@@ -140,7 +140,7 @@ function listaDeMovimentos(movimentos, variosDias) {
   let dia = null;
   return [...movimentos].reverse().map(m => {
     const d = m.em ? diaDe(m.em) : null;
-    const titulo = variosDias && d && d !== dia ? `<h4>${nomeDoDia(m.em)}</h4>` : '';
+    const titulo = variosDias && d && d !== dia ? `<h4>${diaFalado(m.em)}</h4>` : '';
     dia = d || dia;
     return titulo + linhaDoMovimento(m);
   }).join('');
@@ -151,7 +151,7 @@ function telaAberto() {
   const dias = diasEntre(diaDe(p.abertoEm), hojeNoSalao());
   const conferiuHoje = p.movimentos.some(m => m.tipo === 'conferencia' && diaDe(m.em) === hojeNoSalao());
   const mexe = sessionPode('caixa:movimentar');
-  return `<p class="gv-nota" id="gvSituacao" data-situacao="aberto">Aberto por ${quem(p.abertoPor)}, ${quando(p.abertoEm)}</p>
+  return `<p class="gv-nota" id="gvSituacao" data-situacao="aberto">Aberto por ${escapeHtml(pessoa(p.abertoPor))}, ${quando(p.abertoEm)}</p>
     ${duvida ? `<div class="gv-aviso" id="gvDuvida"><b>Não sei se o fechamento foi gravado</b>A resposta não chegou. Conferir envia o mesmo pedido, e ele grava uma vez só.<button type="button" class="co-opcao" data-gv="conferir-envio">Conferir agora</button></div>` : ''}
     <div class="gv-bloco">${gestao() ? `<h3>Deve ter na gaveta</h3><div class="gv-valor" id="gvEsperado" data-centavos="${p.esperadoCentavos}">${centsToBRL(p.esperadoCentavos)}</div>`
       : `<h3>Caixa aberto há</h3><div class="gv-valor" id="gvTempo">${haQuanto(p.abertoEm)}</div>`}
@@ -167,82 +167,84 @@ function telaAberto() {
 }
 
 // ---------- Janelas ----------
-const botaoDeEscolha = (acao, valor, rotulo, sel) => `<button type="button" class="co-opcao" data-gv="${acao}" data-v="${escapeHtml(valor)}" aria-pressed="${sel}">${rotulo}</button>`;
-const motivosDe = lista => `<div class="gv-escolhas">${MOTIVOS[lista].map(m => botaoDeEscolha('motivo', m, m, J.motivo === m)).join('')}</div>`;
-const campoDoValor = rotulo => `<label class="gv-campo" for="gvCont">${rotulo}<input id="gvCont" class="input-light co-valor-grande" ${maskAttrs('currency', J.contado, { unit: 'cents', optional: true })}/></label>`;
+const botaoDeEscolha = (acao, valor, rotulo, sel) => `<button type="button" class="co-opcao" data-gv="${acao}" data-v="${escapeHtml(valor)}" aria-pressed="${sel}">${escapeHtml(rotulo)}</button>`;
+const opcoesDe = lista => `<div class="gv-escolhas">${OPCOES[lista].map(m => botaoDeEscolha('causa', m, m, J.causa === m)).join('')}</div>`;
+const campoDoValor = rotulo => `<label class="gv-campo" for="gvCont">${escapeHtml(rotulo)}<input id="gvCont" class="input-light co-valor-grande" ${maskAttrs('currency', J.contado, { unit: 'cents', optional: true })}/></label>`;
+const campoDaCedula = n => `<label for="gvCed${n}">R$ ${n} ×<input id="gvCed${n}" class="input-light" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="0" data-cedula="${n}"/></label>`;
 const porCedula = () => (J.cedulas
-  ? `<div class="gv-cedulas">${CEDULAS.map(n => `<label for="gvCed${n}">R$ ${n} ×<input id="gvCed${n}" class="input-light" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="0" data-cedula="${n}"/></label>`).join('')}</div>
+  ? `<div class="gv-cedulas">${CEDULAS.map(campoDaCedula).join('')}</div>
      <label class="gv-campo" for="gvMoedas">Moedas<input id="gvMoedas" class="input-light" ${maskAttrs('currency', null, { optional: true })}/></label>`
   : '<button type="button" class="co-link gv-solto" data-gv="cedulas" id="gvPorCedula">Somar por cédula</button>');
-const explicar = rotulo => `<label class="gv-campo" for="gvTexto">${rotulo}<input id="gvTexto" class="input-light" maxlength="200" autocomplete="off" value="${escapeHtml(J.texto || '')}"/></label>`;
-const resumoDoFechamento = u => `<div class="gv-bloco" id="gvResumo">${linha('Abriu', quem(u.abertoPor), quando(u.abertoEm))}${linha('Fechou', quem(u.fechadoPor), quando(u.fechadoEm))}
+const explicar = rotulo => `<label class="gv-campo" for="gvTexto">${escapeHtml(rotulo)}<input id="gvTexto" class="input-light" maxlength="200" autocomplete="off" value="${escapeHtml(J.texto || '')}"/></label>`;
+const linhaDaCausa = u => (u.motivo ? linha('Motivo', u.motivo) : '');
+const resumoDoFechamento = u => `<div class="gv-bloco" id="gvResumo">${linha('Abriu', pessoa(u.abertoPor), quando(u.abertoEm))}${linha('Fechou', pessoa(u.fechadoPor), quando(u.fechadoEm))}
   ${linha('Dinheiro contado', centsToBRL(u.contadoCentavos), u.primeiraContagemCentavos !== null && u.primeiraContagemCentavos !== u.contadoCentavos ? `Primeira contagem: ${centsToBRL(u.primeiraContagemCentavos)}` : '')}
-  ${linha('Deveria ter', centsToBRL(u.esperadoCentavos))}${linha('Fica na gaveta', centsToBRL(u.ficaCentavos))}${u.saiCentavos ? linha(`Sai para ${escapeHtml(u.destino)}`, centsToBRL(u.saiCentavos)) : ''}
-  ${u.motivo ? linha('Motivo', escapeHtml(u.motivo)) : ''}</div>`;
+  ${linha('Deveria ter', centsToBRL(u.esperadoCentavos))}${linha('Fica na gaveta', centsToBRL(u.ficaCentavos))}${u.saiCentavos ? linha(`Sai para ${u.destino}`, centsToBRL(u.saiCentavos)) : ''}
+  ${linhaDaCausa(u)}</div>`;
 
 const ficaNaGaveta = () => Math.min(J.contado || 0, J.fica === 'tudo' ? J.contado || 0 : J.fica === 'outro' ? J.ficaValor || 0 : dados.periodo.fundoCentavos);
 const textoDoMotivo = () => {
   const t = (J.texto || '').trim();
-  if (J.motivo === 'Compra') return `Compra: ${t}`;
-  if (J.motivo === 'Outro') return t;
-  return J.motivo ? (t ? `${J.motivo}: ${t}` : J.motivo) : null;
+  if (J.causa === 'Compra') return `Compra: ${t}`;
+  if (J.causa === 'Outro') return t;
+  return J.causa ? (t ? `${J.causa}: ${t}` : J.causa) : null;
 };
-const faltaTexto = () => ['Outro', 'Compra'].includes(J.motivo) && (J.texto || '').trim().length < 3;
+const faltaTexto = () => ['Outro', 'Compra'].includes(J.causa) && (J.texto || '').trim().length < 3;
 const diferencaDaAbertura = () => (dados.sugeridoCentavos === null || J.contado === null ? 0 : J.contado - dados.sugeridoCentavos);
 
 // Cada janela: título, corpo e a parte que muda enquanto a pessoa digita (sem tocar no campo em foco).
 const JANELAS = {
-  fechado: { titulo: () => 'O caixa está fechado', corpo: () => `<p class="gv-nota">Abra aqui mesmo para continuar. Nada do que você lançou se perde.</p>
+  fechado: { cabeca: () => 'O caixa está fechado', corpo: () => `<p class="gv-nota">Abra aqui mesmo para continuar. Nada do que você lançou se perde.</p>
     ${dados.sugeridoCentavos !== null ? `<div class="gv-bloco"><h3>Deve ter na gaveta</h3><div class="gv-valor">${centsToBRL(dados.sugeridoCentavos)}</div></div>` : ''}${botoesDeAbrir('dlg')}` },
-  abrir: { titulo: () => 'Abrir o caixa', corpo: () => campoDoValor('Dinheiro na gaveta agora') + porCedula(), vivo: () => {
+  abrir: { cabeca: () => 'Abrir o caixa', corpo: () => campoDoValor('Dinheiro na gaveta agora') + porCedula(), vivo: () => {
     const d = diferencaDaAbertura();
-    return (d ? `${aviso(diferenca(d), 'Não conta contra quem está abrindo. Fica registrado para a gestão.', 'gvDiferencaAbertura')}<p class="gv-rotulo">O que pode ter sido?</p>${motivosDe('abrir')}` : '')
-      + enviar(J.contado === null ? 'Abrir caixa' : `Abrir com ${centsToBRL(J.contado)}`, J.contado !== null && (!d || J.motivo));
+    return (d ? `${aviso(diferenca(d), 'Não conta contra quem está abrindo. Fica registrado para a gestão.', 'gvDiferencaAbertura')}<p class="gv-pergunta">O que pode ter sido?</p>${opcoesDe('abrir')}` : '')
+      + enviar(J.contado === null ? 'Abrir caixa' : `Abrir com ${centsToBRL(J.contado)}`, J.contado !== null && (!d || J.causa));
   } },
-  fechar: { titulo: () => (J.etapa === 3 ? 'Ainda não bateu' : J.etapa === 2 ? 'Conte de novo' : 'Fechar caixa'), corpo: () => {
+  fechar: { cabeca: () => (J.etapa === 3 ? 'Ainda não bateu' : J.etapa === 2 ? 'Conte de novo' : 'Fechar caixa'), corpo: () => {
     if (J.etapa === 3) return aviso(J.diferenca !== undefined ? diferenca(J.diferenca) : 'O valor contado é diferente do registrado', 'As contagens ficam guardadas.', 'gvNaoBateu')
-      + `<p class="gv-rotulo">O que pode ter sido?</p>${motivosDe('fechar')}${explicar('Se quiser, explique')}`;
+      + `<p class="gv-pergunta">O que pode ter sido?</p>${opcoesDe('fechar')}${explicar('Se quiser, explique')}`;
     return (J.etapa === 2 ? aviso('Não bateu', J.diferenca !== undefined ? `Você contou ${centsToBRL(J.primeira)}. Deveria ter ${centsToBRL(J.primeira - J.diferenca)}.` : 'Conte mais uma vez, com calma.', 'gvNaoBateu')
       : comandaPorFechar() ? aviso('Há uma comanda por fechar neste aparelho', 'Com o caixa fechado, ela só fecha depois de abrir de novo.') : '') + campoDoValor('Notas e moedas na gaveta') + porCedula();
   }, vivo: () => {
-    if (J.etapa === 3) return enviar(`Fechar com ${centsToBRL(J.contado)}`, J.motivo);
+    if (J.etapa === 3) return enviar(`Fechar com ${centsToBRL(J.contado)}`, J.causa);
     if (J.contado === null) return enviar('Fechar caixa', false);
     const sai = J.contado - ficaNaGaveta();
-    return `<p class="gv-rotulo">Quanto fica na gaveta</p><div class="gv-escolhas">${[['fundo', centsToBRL(Math.min(J.contado, dados.periodo.fundoCentavos))], ['tudo', 'Tudo'], ['outro', 'Outro']].map(([v, r]) => botaoDeEscolha('fica', v, r, J.fica === v)).join('')}</div>
+    return `<p class="gv-pergunta">Quanto fica na gaveta</p><div class="gv-escolhas">${[['fundo', centsToBRL(Math.min(J.contado, dados.periodo.fundoCentavos))], ['tudo', 'Tudo'], ['outro', 'Outro']].map(([v, r]) => botaoDeEscolha('fica', v, r, J.fica === v)).join('')}</div>
       ${J.fica === 'outro' ? `<label class="gv-campo" for="gvFica">Fica na gaveta<input id="gvFica" class="input-light" ${maskAttrs('currency', J.ficaValor, { unit: 'cents', optional: true })}/></label>` : ''}
       <div id="gvSaida">${saida(sai)}</div>${enviar(`Fechar com ${centsToBRL(J.contado)}`, J.fica !== 'outro' || J.ficaValor !== null)}`;
   } },
-  conferir: { titulo: () => 'Conferir sem fechar', corpo: () => campoDoValor('Notas e moedas na gaveta') + porCedula(), vivo: () => enviar('Registrar conferência', J.contado !== null) },
-  retirar: { titulo: () => 'Retirar da gaveta', corpo: () => `${campoDoValor('Valor')}<p class="gv-rotulo">Para quê?</p>${motivosDe('retirar')}${faltaCampo()}`, vivo: () => mexer('Retirar') },
-  colocar: { titulo: () => 'Colocar na gaveta', corpo: () => `${campoDoValor('Valor')}<p class="gv-rotulo">De onde veio?</p>${motivosDe('colocar')}${faltaCampo()}`, vivo: () => mexer('Colocar') },
-  movimento: { titulo: () => (J.movimento.tipo === 'retirada' ? 'Retirada' : 'Reforço'), corpo: () => `<div class="gv-valor">${centsToBRL(Math.abs(J.movimento.valorCentavos))}</div><p class="gv-nota">${escapeHtml(J.movimento.motivo)}. ${quem(J.movimento.autor)}, ${quando(J.movimento.em)}</p>
+  conferir: { cabeca: () => 'Conferir sem fechar', corpo: () => campoDoValor('Notas e moedas na gaveta') + porCedula(), vivo: () => enviar('Registrar conferência', J.contado !== null) },
+  retirar: { cabeca: () => 'Retirar da gaveta', corpo: () => `${campoDoValor('Valor')}<p class="gv-pergunta">Para quê?</p>${opcoesDe('retirar')}${faltaCampo()}`, vivo: () => mexer('Retirar') },
+  colocar: { cabeca: () => 'Colocar na gaveta', corpo: () => `${campoDoValor('Valor')}<p class="gv-pergunta">De onde veio?</p>${opcoesDe('colocar')}${faltaCampo()}`, vivo: () => mexer('Colocar') },
+  movimento: { cabeca: () => (J.movimento.tipo === 'retirada' ? 'Retirada' : 'Reforço'), corpo: () => `<div class="gv-valor">${centsToBRL(Math.abs(J.movimento.valorCentavos))}</div><p class="gv-nota">${escapeHtml(J.movimento.motivo)}. ${escapeHtml(pessoa(J.movimento.autor))}, ${quando(J.movimento.em)}</p>
     <p class="gv-nota">Desfazer não apaga. Fica o registro e quem desfez.</p>`, vivo: () => enviar('Desfazer', true) },
-  ultimo: { titulo: () => 'Último fechamento', corpo: () => resumoDoFechamento(dados.ultimoFechamento) + (J.reabrindo
-    ? `<p class="gv-rotulo">Por que reabrir?</p>${motivosDe('reabrir')}<p class="gv-nota">O fechamento anterior continua guardado. O que saiu da gaveta entra como retirada.</p>`
+  ultimo: { cabeca: () => 'Último fechamento', corpo: () => resumoDoFechamento(dados.ultimoFechamento) + (J.reabrindo
+    ? `<p class="gv-pergunta">Por que reabrir?</p>${opcoesDe('reabrir')}<p class="gv-nota">O fechamento anterior continua guardado. O que saiu da gaveta entra como retirada.</p>`
     : dados.ultimoFechamento.podeReabrir ? '<button type="button" class="co-opcao" data-gv="reabrindo" id="gvReabrir">Reabrir este caixa</button>' : '<p class="gv-nota">Só a gestão reabre.</p>'),
-  vivo: () => (J.reabrindo ? enviar('Reabrir o caixa', J.motivo) : '') },
-  feito: { titulo: () => 'Caixa fechado', corpo: () => { const u = dados.ultimoFechamento; return u ? `<div class="gv-feito${u.diferencaCentavos ? ' gv-feito-dif' : ''}" id="gvFeito"><div class="gv-valor">${diferenca(u.diferencaCentavos)}</div>${u.diferencaCentavos ? '<p>Fica registrado para a gestão.</p>' : ''}</div>${resumoDoFechamento(u)}` : ''; },
+  vivo: () => (J.reabrindo ? enviar('Reabrir o caixa', J.causa) : '') },
+  feito: { cabeca: () => 'Caixa fechado', corpo: () => { const u = dados.ultimoFechamento; return u ? `<div class="gv-feito${u.diferencaCentavos ? ' gv-feito-dif' : ''}" id="gvFeito"><div class="gv-valor">${diferenca(u.diferencaCentavos)}</div>${u.diferencaCentavos ? '<p>Fica registrado para a gestão.</p>' : ''}</div>${resumoDoFechamento(u)}` : ''; },
     vivo: () => '<button type="button" class="co-cta" data-gv="sair" id="gvPronto">Pronto</button>' }
 };
-const enviar = (rotulo, pronto) => `<button type="button" class="co-cta" data-gv="enviar" id="gvEnviar"${pronto && !enviando ? '' : ' disabled'}>${enviando ? 'Gravando…' : rotulo}</button>`;
-const saida = sai => (sai > 0 ? `<p class="gv-rotulo">Saem ${centsToBRL(sai)} para</p><div class="gv-escolhas">${DESTINOS.map(([v, r]) => botaoDeEscolha('destino', v, r, J.destino === v)).join('')}</div>` : '');
-const faltaCampo = () => (['Outro', 'Compra'].includes(J.motivo) ? explicar(J.motivo === 'Compra' ? 'O que comprou' : 'Escreva o motivo') : '');
+const enviar = (acao, pronto) => `<button type="button" class="co-cta" data-gv="enviar" id="gvEnviar"${pronto && !enviando ? '' : ' disabled'}>${enviando ? 'Gravando…' : escapeHtml(acao)}</button>`;
+const saida = sai => (sai > 0 ? `<p class="gv-pergunta">Saem ${centsToBRL(sai)} para</p><div class="gv-escolhas">${DESTINOS.map(([v, r]) => botaoDeEscolha('destino', v, r, J.destino === v)).join('')}</div>` : '');
+const faltaCampo = () => (['Outro', 'Compra'].includes(J.causa) ? explicar(J.causa === 'Compra' ? 'O que comprou' : 'Escreva o motivo') : '');
 function mexer(verbo) {
   const passa = verbo === 'Retirar' && gestao() && J.contado > dados.periodo.esperadoCentavos;
   return (passa ? aviso('É mais do que o registrado na gaveta', `Registrado: ${centsToBRL(dados.periodo.esperadoCentavos)}.`, 'gvMuito') : '')
-    + enviar(passa ? 'Retirar mesmo assim' : J.contado ? `${verbo} ${centsToBRL(J.contado)}` : verbo, J.contado > 0 && J.motivo && !faltaTexto());
+    + enviar(passa ? 'Retirar mesmo assim' : J.contado ? `${verbo} ${centsToBRL(J.contado)}` : verbo, J.contado > 0 && J.causa && !faltaTexto());
 }
 
 function pintarJanela() {
   const j = JANELAS[J.nome];
-  el('dlgGaveta').innerHTML = `<div class="co-dlg-cab"><h2 id="dlgGavetaTitulo" tabindex="-1">${j.titulo()}</h2><button type="button" class="co-link" data-gv="sair">Fechar</button></div>
+  el('dlgGaveta').innerHTML = `<div class="co-dlg-cab"><h2 id="dlgGavetaTitulo" tabindex="-1">${escapeHtml(j.cabeca())}</h2><button type="button" class="co-link" data-gv="sair">Voltar</button></div>
     ${j.corpo()}<p class="gv-erro" id="gvErro" role="alert">${escapeHtml(J.erro || '')}</p><div id="gvVivo" class="gv-vivo"></div>`;
   pintarVivo();
 }
 function pintarVivo() { el('gvVivo').innerHTML = JANELAS[J.nome].vivo?.() || ''; }
 function focar() { (el('gvCont') || el('dlgGavetaTitulo')).focus(); }
 function abrirJanela(nome, extra = {}) {
-  J = { nome, contado: null, motivo: null, texto: '', etapa: 1, fica: 'fundo', ficaValor: null, destino: 'cofre', ...extra };
+  J = { nome, contado: null, causa: null, texto: '', etapa: 1, fica: 'fundo', ficaValor: null, destino: 'cofre', ...extra };
   pintarJanela();
   const d = el('dlgGaveta');
   if (!d.open) d.showModal();
@@ -294,7 +296,7 @@ async function fecharCaixa() {
 }
 
 const ENVIOS = {
-  abrir: () => abrirCaixa(J.contado, diferencaDaAbertura() ? J.motivo : null),
+  abrir: () => abrirCaixa(J.contado, diferencaDaAbertura() ? J.causa : null),
   fechar: fecharCaixa,
   async conferir() {
     const r = await gravar(`/caixa/periodos/${dados.periodo.id}/contagens`, { contadoCentavos: J.contado });
@@ -311,7 +313,7 @@ const ENVIOS = {
     showToast({ type: 'success', message: 'Desfeito, com registro.' });
   },
   async ultimo() {
-    await gravar(`/caixa/periodos/${dados.ultimoFechamento.periodoId}/reabertura`, { motivo: J.motivo });
+    await gravar(`/caixa/periodos/${dados.ultimoFechamento.periodoId}/reabertura`, { motivo: J.causa });
     fecharJanela();
     await depoisDeGravar();
     showToast({ type: 'success', message: 'Caixa reaberto. Conte e feche de novo.' });
@@ -357,10 +359,10 @@ const ACOES = {
   'conferir-envio': () => duvida && executar(() => enviarFechamento(duvida)),
   reabrindo() { J.reabrindo = true; pintarJanela(); el('dlgGavetaTitulo').focus(); },
   cedulas() { J.cedulas = {}; pintarJanela(); el('gvCed100').focus(); },
-  motivo(b) {
-    J.motivo = b.dataset.v;
+  causa(b) {
+    J.causa = b.dataset.v;
     if (J.nome === 'abrir') pintarVivo(); else pintarJanela();
-    const alvo = ['Outro', 'Compra'].includes(J.motivo) ? el('gvTexto') : el('dlgGaveta').querySelector('[data-gv="motivo"][aria-pressed="true"]');
+    const alvo = ['Outro', 'Compra'].includes(J.causa) ? el('gvTexto') : el('dlgGaveta').querySelector('[data-gv="causa"][aria-pressed="true"]');
     alvo?.focus();
   },
   fica(b) { J.fica = b.dataset.v; pintarVivo(); (el('gvFica') || el('gvVivo').querySelector('[data-gv="fica"][aria-pressed="true"]')).focus(); },

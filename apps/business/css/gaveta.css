@@ -4,7 +4,7 @@
 .gv-dlg { color: var(--co5-ink); }
 .gv-dlg > * { min-width: 0; }
 .gv-bloco { min-width: 0; padding: 14px; border-radius: 18px; background: var(--co5-surface-alt); }
-.gv-bloco h3, .gv-rotulo { margin: 0; font-size: 14px; font-weight: 600; color: var(--co5-ink-muted); }
+.gv-bloco h3, .gv-pergunta { margin: 0; font-size: 14px; font-weight: 600; color: var(--co5-ink-muted); }
 .gv-bloco h4 { margin: 12px 0 2px; font-size: 14px; }
 .gv-valor { margin: 4px 0; font-size: 32px; font-weight: 800; line-height: 1.1; letter-spacing: -.02em; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .gv-nota { margin: 0; font-size: 14px; color: var(--co5-ink-muted); }

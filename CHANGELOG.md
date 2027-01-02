@@ -1,5 +1,14 @@
 # Changelog
 
+## Caixa abre e fecha quando a pessoa quiser
+
+- O caixa vale da abertura ao fechamento: vários turnos no mesmo dia, ou aberto na terça e fechado no sábado. O fundo é o contado ao abrir; ninguém digita fundo ao fechar.
+- Com o caixa fechado, comanda, devolução e recebimento não entram. A comanda oferece abrir ali mesmo e continua de onde estava.
+- Retirar e Colocar têm motivo pronto e podem ser desfeitos, com registro. Conferir não fecha.
+- Se não bater, conta de novo e depois escreve o motivo. A recepção continua sem ver o esperado antes de fechar. Reabrir é só da gestão.
+- Se a resposta do fechamento não chegar, a tela diz que não sabe e confere com o mesmo pedido.
+- Nada muda até o primeiro caixa ser aberto. Depende da migration 049.
+
 ## Agenda: "Trazer para hoje"
 
 - O horário de outro dia, que não fecha a comanda, ganha o botão "Trazer para hoje". Ele remarca para a hora de agora com o mesmo profissional e serviço, a tela vai para o dia de hoje e o aviso oferece Desfazer.

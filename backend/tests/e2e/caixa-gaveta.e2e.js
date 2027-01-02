@@ -80,7 +80,7 @@ async function montarCorte(p) {
   // Retirar e desfazer
   await caixa(r);
   await r.click('#gvRetirar'); await contar(r, 2000);
-  await r.click('[data-gv="motivo"][data-v="Compra"]');
+  await r.click('[data-gv="causa"][data-v="Compra"]');
   confere('compra pede o que foi comprado', await r.isDisabled('#gvEnviar') && await r.inputValue('#gvCont') === 'R$ 20,00', await r.inputValue('#gvCont'));
   await r.fill('#gvTexto', 'café <b>e</b> copos'); await mede(r, 'retirar', '#dlgGaveta');
   await r.click('#gvEnviar'); await sairDaJanela(r);
@@ -102,7 +102,7 @@ async function montarCorte(p) {
   await r.waitForFunction(() => document.getElementById('dlgGavetaTitulo')?.textContent === 'Ainda não bateu');
   confere('segunda diferença pede motivo', await r.isDisabled('#gvEnviar') && !/210|10,00/.test(await texto(r, '#dlgGaveta')));
   confere('antes de fechar nenhuma resposta trouxe o esperado', r.atuais.length > 5 && !r.atuais.some(t => /esperadoCentavos|diferencaCentavos|foraDaGaveta/.test(t)));
-  await r.click('[data-gv="motivo"][data-v="Troco errado"]'); await r.click('#gvEnviar');
+  await r.click('[data-gv="causa"][data-v="Troco errado"]'); await r.click('#gvEnviar');
   await r.waitForSelector('#gvFeito');
   confere('fechou: agora mostra a diferença', /Faltaram R\$ 10,00/.test(await texto(r, '#gvFeito')) && /Primeira contagem/.test(await texto(r, '#gvResumo')) === false, await texto(r, '#gvResumo'));
   await mede(r, 'fechado', '#dlgGaveta');
@@ -155,7 +155,7 @@ async function montarCorte(p) {
   await a.click('#gvFechar'); await contar(a, 1); await a.click('#gvEnviar'); await a.waitForSelector('#gvNaoBateu');
   confere('gestão vê quanto deveria ter', /Deveria ter R\$ 210,00/.test(await texto(a, '#gvNaoBateu')), await texto(a, '#gvNaoBateu'));
   await contar(a, 21000); await a.click('#dlgGaveta [data-gv="fica"][data-v="tudo"]'); await a.click('#gvEnviar'); await a.waitForSelector('#gvFeito'); await a.click('#gvPronto');
-  await a.click('#gvUltimo'); await a.click('#gvReabrir'); await a.click('[data-gv="motivo"][data-v="Fechei antes da hora"]'); await mede(a, 'reabrir', '#dlgGaveta');
+  await a.click('#gvUltimo'); await a.click('#gvReabrir'); await a.click('[data-gv="causa"][data-v="Fechei antes da hora"]'); await mede(a, 'reabrir', '#dlgGaveta');
   await a.click('#gvEnviar'); await sairDaJanela(a); await a.waitForSelector('#gvSituacao[data-situacao="aberto"]');
   confere('reabriu o mesmo caixa, com registro', (await db('caixa_reaberturas')).length === 1 && /Caixa reaberto/.test(await texto(a, '#gaveta')) && await a.getAttribute('#gvEsperado', 'data-centavos') === '21000');
 

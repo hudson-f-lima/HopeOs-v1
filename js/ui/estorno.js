@@ -100,10 +100,10 @@ function montarPedido() {
 }
 
 // Dinheiro sai do caixa; crédito e fiado voltam para a conta do cliente (D-146).
-function textoDoEstorno(r, trocoGuardadoCentavos = 0) {
+function textoDoEstorno(r, trocoGuardadoCentavos = 0, porPeriodo = false) {
   const c = r.carteira;
   const dinheiro = c ? c.dinheiroDevolvidoCentavos : r.reembolsoCentavos;
-  const partes = dinheiro || !c ? [`${centsToBRL(dinheiro)} devolvido ao cliente. ${caixaEmUso() ? 'Saiu do caixa aberto agora.' : 'Lançado no caixa de hoje.'}`] : ['Nada sai do caixa.'];
+  const partes = dinheiro || !c ? [`${centsToBRL(dinheiro)} devolvido ao cliente. ${porPeriodo ? 'Saiu do caixa aberto agora.' : 'Lançado no caixa de hoje.'}`] : ['Nada sai do caixa.'];
   const credito = (c?.creditoDevolvidoCentavos || 0) + (c?.fiadoPagoViraCreditoCentavos || 0);
   if (credito) partes.push(`${centsToBRL(credito)} voltou como crédito do cliente.`);
   if (c?.fiadoCanceladoCentavos) partes.push(`${centsToBRL(c.fiadoCanceladoCentavos)} de fiado cancelado.`);
@@ -125,7 +125,7 @@ async function confirmar() {
   try {
     const r = await api(`/comandas/${atual.id}/estorno`, { method: 'POST', body: pedido });
     closeModal('modalEstorno');
-    showToast({ type: 'success', title: 'Estorno registrado', message: textoDoEstorno(r, atual.trocoGuardadoCentavos) });
+    showToast({ type: 'success', title: 'Estorno registrado', message: textoDoEstorno(r, atual.trocoGuardadoCentavos, caixaEmUso()) });
     stateBus.dispatchEvent(new CustomEvent('estorno:feito', { detail: r }));
     await atualizarComandasEstorno();
   } catch (err) {
