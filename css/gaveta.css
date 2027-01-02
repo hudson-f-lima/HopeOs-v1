@@ -1,0 +1,46 @@
+/* Caixa por período (gaveta.js). Reusa as cores e os botões da comanda (checkout-onda05.css). */
+#gaveta, .gv-vivo, .gv-comanda { display: grid; gap: 8px; }
+#gaveta { margin-bottom: 16px; }
+.gv-dlg { color: var(--co5-ink); }
+.gv-dlg > * { min-width: 0; }
+.gv-bloco { min-width: 0; padding: 14px; border-radius: 18px; background: var(--co5-surface-alt); }
+.gv-bloco h3, .gv-pergunta { margin: 0; font-size: 14px; font-weight: 600; color: var(--co5-ink-muted); }
+.gv-bloco h4 { margin: 12px 0 2px; font-size: 14px; }
+.gv-valor { margin: 4px 0; font-size: 32px; font-weight: 800; line-height: 1.1; letter-spacing: -.02em; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.gv-nota { margin: 0; font-size: 14px; color: var(--co5-ink-muted); }
+.gv-bloco .co-opcao, #gaveta > .co-opcao { background: var(--co5-surface-alt); }
+.gv-linha { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 44px; padding: 8px 2px; border: 0; background: none; color: inherit; font: inherit; font-size: 15px; text-align: left; font-variant-numeric: tabular-nums; }
+button.gv-linha { min-height: 48px; cursor: pointer; }
+.gv-linha + .gv-linha { border-top: 1px solid var(--co5-border); }
+.gv-linha > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.gv-linha b { font-weight: 650; white-space: nowrap; }
+.gv-linha small { display: block; font-size: 13px; color: var(--co5-ink-muted); }
+.gv-aviso { padding: 12px 14px; border-radius: 16px; background: var(--co5-warn-bg); color: var(--co5-warn-ink); font-size: 15px; }
+.gv-aviso b { display: block; }
+.gv-aviso .co-opcao { margin-top: 8px; }
+.gv-par, .gv-cedulas { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.gv-par .co-opcao { text-align: left; padding-inline: 14px; min-height: 64px; }
+.gv-escolhas { display: flex; flex-wrap: wrap; gap: 8px; }
+.gv-escolhas .co-opcao { flex: 1 1 auto; width: auto; min-height: 48px; }
+.gv-campo { display: grid; gap: 4px; font-size: 14px; font-weight: 600; }
+.gv-campo .co-valor-grande { margin: 0; }
+.gv-cedulas label { display: grid; grid-template-columns: 68px minmax(0, 1fr); align-items: center; font-size: 14px; font-weight: 600; }
+.gv-solto { justify-self: start; margin-left: -8px; }
+.gv-erro { margin: 0; color: var(--co5-err-ink); font-size: 14px; }
+.gv-erro:empty { display: none; }
+#gvSaida { display: grid; gap: 8px; }
+#gvSaida:empty { display: none; }
+.gv-feito { padding: 18px 14px; border-radius: 18px; text-align: center; background: var(--co5-ok-bg); color: var(--co5-ok-ink); }
+.gv-feito p { margin: 0; }
+.gv-feito .gv-valor { font-size: 24px; }
+.gv-feito-dif { background: var(--co5-warn-bg); color: var(--co5-warn-ink); }
+.co-dlg.gv-dlg .co-cta:disabled, #gaveta .co-cta:disabled { background: var(--co5-surface-alt); color: var(--co5-ink-muted); }
+#gaveta :focus-visible, .gv-linha:focus-visible { outline: 3px solid var(--co5-accent); outline-offset: 2px; }
+
+/* Com o caixa por período em uso, a tela de um dia vira relatório: fechar e movimentar ficam só acima. */
+#gvRelatorio { display: none; margin: 16px 0 8px; font-size: 16px; }
+.gv-em-uso #gvRelatorio { display: block; }
+.gv-em-uso #caixaForm, .gv-em-uso #btnFecharCaixa, .gv-em-uso #caixaFechamentoMsg, .gv-em-uso #caixaAjusteForm,
+.gv-em-uso #caixaStatusFechamento, .gv-em-uso #caixaDiferenca, .gv-em-uso #caixaPendencias, .gv-em-uso .caixa-do-dia,
+.gv-em-uso .row:has(> #caixaEsperado) { display: none; }
+.gv-em-uso.gv-cego > :not(#gaveta):not(#gavetaErro) { display: none; }

@@ -116,7 +116,7 @@ function render(f) {
     ${renderDiferenca(f.dinheiro)}
     ${renderUltimoFechamento(f)}
     ${f.ledger.consistente ? '' : '<p class="body-sm" style="color:var(--md-error)">Atenção: pagamentos e movimentos de caixa do dia não batem. Avise a gestão.</p>'}
-    <p class="list-count-hint">"Conferir" só mostra. "Fechar caixa do dia" grava o valor contado e a diferença. Prazo de recebimento conforme o cadastro atual da forma.</p>`;
+    <p class="list-count-hint caixa-do-dia">"Conferir" só mostra. "Fechar caixa do dia" grava o valor contado e a diferença. Prazo de recebimento conforme o cadastro atual da forma.</p>`;
 }
 
 // Período do caixa (D-088, HopeDateCalendar D-127): um dia = conferir e fechar, como sempre; mais de um dia = só consulta
@@ -140,7 +140,8 @@ function renderPeriodo(r) {
   const formas = t.porForma.length
     ? t.porForma.map(p => `<div class="row" data-forma="${escapeHtml(p.formaCode)}"><span>${escapeHtml(p.label || p.formaCode)} (${p.quantidadePagamentos}x)${p.taxaCentavos ? ` · taxa ${centsToBRL(p.taxaCentavos)}` : ''}</span><b>${centsToBRL(p.valorCentavos)}</b></div>`).join('')
     : '<p class="empty-state">Nenhuma comanda fechada neste período.</p>';
-  const situacao = d => !d.quantidadeComandas && !d.fechamento ? '' : !d.fechamento ? '<span style="color:var(--md-error)">sem fechar</span>'
+  // Caixa por período (D-155): o caixa pode passar de um dia para outro; "sem fechar" não é pendência do dia.
+  const situacao = d => el('cardCaixa').classList.contains('gv-em-uso') ? '' : !d.quantidadeComandas && !d.fechamento ? '' : !d.fechamento ? '<span style="color:var(--md-error)">sem fechar</span>'
     : d.fechamento.desatualizado ? '<span style="color:var(--md-error)">fechado, mas mudou depois</span>'
     : d.fechamento.diferencaCentavos ? `<span style="color:var(--md-error)">fechado com diferença de ${centsToBRL(d.fechamento.diferencaCentavos)}</span>` : 'fechado, confere';
   const dias = r.dias.map(d => `<div class="row" data-dia-caixa="${escapeHtml(d.data)}"><span>${escapeHtml(formatRange(d.data, d.data))} · ${d.quantidadeComandas} ${d.quantidadeComandas === 1 ? 'comanda' : 'comandas'}${situacao(d) ? ' · ' + situacao(d) : ''}</span><b>${centsToBRL(d.saldoDoDiaCentavos)}</b></div>`).join('');

@@ -474,7 +474,8 @@ commit;
 - Pagamento da equipe em dinheiro não baixa a gaveta. Até ligar os dois, a pessoa lança em Retirar.
 - Movimentos antigos ficam sem período e continuam só no relatório por dia.
 - O destino do dinheiro que sai é informado, não conferido.
-- Telas e E2E não foram feitos. **Produção não verificada.**
+- Telas em `ui/gaveta.js`, prova em `caixa-gaveta.e2e.js`. **Produção não verificada.**
+- Diferença na abertura e na conferência fica no registro da gestão, sem alerta no Painel. Lista de caixas anteriores não foi feita.
 - O recibo não grava o ciclo da venda; correção de comanda paga (#344) ainda precisa disso.
 
 ## 8. Prova

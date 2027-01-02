@@ -82,6 +82,7 @@ const CASOS = [
   { nome: 'estorno-periodo' },
   { nome: 'caixa-periodo', env: { DEV_CLOCK_ISO: '2026-12-01T02:59:59Z' } },
   { nome: 'caixa-cego' },
+  { nome: 'caixa-gaveta' }, // D-155: caixa por período.
   { nome: 'periodo-escala' },
   { nome: 'periodo-mes' },
   { nome: 'gestao-navegacao' },

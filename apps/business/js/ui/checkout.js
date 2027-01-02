@@ -27,6 +27,7 @@ import {
   restaurarExtrasDoRascunho as _restaurarExtrasDoRascunho,
   relerContaRecusada as _relerContaRecusada
 } from './contasOnda05.js';
+import { avisoDeCaixaFechado, oferecerAbertura } from './gaveta.js';
 
 const atualizarCarteiraCliente = (...a) => (typeof _atualizarCarteiraCliente === 'function' ? _atualizarCarteiraCliente(...a) : undefined);
 const atualizarPreviewDelta = (...a) => (typeof _atualizarPreviewDelta === 'function' ? _atualizarPreviewDelta(...a) : undefined);
@@ -1303,7 +1304,11 @@ async function enviarFechamento(retomando) {
       esconderPendencia();
       const daTela = pertenceAoRascunho();
       if (comandaDaTela.envio?.chave === payload.idempotencyKey) delete comandaDaTela.envio;
-      if (daTela) {
+      if (daTela && err.code === 'CAIXA_FECHADO') {
+        // Nada a corrigir na comanda: o total conferido e a chave continuam. Abre o caixa ali e fecha com outro toque.
+        showBanner(avisoDeCaixaFechado(), 'error');
+        void oferecerAbertura();
+      } else if (daTela) {
         invalidatePreview();
         const msg = desvincularSeAgendaInvalida(err);
         relerContaRecusada(err); // antes de marcar a parada: zerar o crédito usado muda o rascunho

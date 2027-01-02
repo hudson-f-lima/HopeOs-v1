@@ -25,7 +25,7 @@ import {
 } from './utils.js';
 import { FuzzyField, buscar, BUSCA_CLIENTE, AVISO_PARECIDOS } from './components/fuzzy-field.js';
 import { initAgenda, openNovoAgendamentoModal, updateNovoAgendamentoPreview, refreshAgendaSlots, avisarReguaCliente } from './ui/agenda.js';
-import { initCheckout, onServicoSelected, onCheckoutFieldChanged, rotuloDeServico } from './ui/checkout.js';
+import { initCheckout, temRascunhoCheckout, onServicoSelected, onCheckoutFieldChanged, rotuloDeServico } from './ui/checkout.js';
 import { initContasOnda05 } from './ui/contasOnda05.js';
 import { initComandaTela } from './ui/comandaTela.js';
 import { initAgendaNovo } from './ui/agendaNovo.js';
@@ -66,6 +66,7 @@ import { initOnlineNovos } from './ui/onlineNovos.js';
 import { initSeries } from './ui/series.js';
 import { initAtendimento } from './ui/atendimento.js';
 import { initCaixa, atualizarCaixa } from './ui/caixa.js';
+import { initGaveta, atualizarGaveta } from './ui/gaveta.js';
 import { initEstorno, atualizarComandasEstorno, podeEstornar } from './ui/estorno.js';
 import { abrirOnboarding } from './ui/onboarding.js';
 import { initNumberMasks } from './components/number-mask.js';
@@ -93,6 +94,7 @@ export function showTab(name, { abrirLista = true } = {}) {
   }
   // Hotfix H: o Caixa vale para quem confere caixa, com ou sem acesso ao painel operacional.
   if (name === 'dashboard' && anterior !== 'dashboard' && state.session && sessionPode('caixa:conferir')) atualizarCaixa();
+  if (name === 'checkout' && anterior !== 'checkout' && state.session) atualizarGaveta(); // a comanda avisa antes se o caixa está fechado
   if (name === 'checkout' && anterior !== 'checkout' && abrirLista) abrirComandas();
   document.querySelectorAll('.nav-btn[data-tab]').forEach(btn => {
     const current = btn.dataset.tab === name;
@@ -973,6 +975,7 @@ async function init() {
     initPagarEquipe();
     initAgora();
     initCaixa();
+    initGaveta({ temComandaPorFechar: temRascunhoCheckout });
     initEstorno();
     atualizarCartoes();
     if (sessionPode('empresa:configurar')) {
