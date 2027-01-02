@@ -2,10 +2,13 @@ const { randomUUID } = require('crypto');
 const { getSupabase } = require('../db/supabaseClient');
 const { env } = require('../config/env');
 const { createAppError } = require('../errors');
+const { mapCaixaError, mapCaixaRpcError } = require('./caixaPeriodoErros');
 
 // SQLSTATE HS4xx da RPC comanda_estornar → status HTTP; a mensagem é o código da API.
 const ESTORNO_STATUS = { HS403: 403, HS404: 404, HS409: 409, HS422: 422 };
 function mapEstornoError(error) {
+  const doCaixa = mapCaixaError(error);
+  if (doCaixa !== error) return doCaixa;
   if (ESTORNO_STATUS[error.code]) return createAppError(error.message, error.details || error.message, ESTORNO_STATUS[error.code]);
   // Corrida da mesma idempotencyKey em comandas diferentes: o unique do banco decide.
   if (error.code === '23505') return createAppError('IDEMPOTENCY_MISMATCH', 'idempotencyKey já usada com outro pedido.', 409);
@@ -22,7 +25,7 @@ const checkoutErrors = new Map([
 ]);
 function mapCheckoutError(error) {
   const mapped = checkoutErrors.get(error?.message);
-  if (!mapped) return error;
+  if (!mapped) return mapCaixaError(error);
   const [status, message] = mapped;
   return createAppError(error.message, message, status);
 }
@@ -166,7 +169,7 @@ class SupabaseRepository {
     const { empresa_id: _ignoredEmpresaId, empresaId: _ignoredEmpresaIdCamel, ...safePayload } = payload;
     const row = { id: payload.id || randomUUID(), ...safePayload, empresa_id: this.empresaId };
     const { data, error } = await this.supabase.from(table).insert(row).select('*').single();
-    if (error) throw error;
+    if (error) throw mapCaixaError(error);
     return data;
   }
 
@@ -557,6 +560,28 @@ class SupabaseRepository {
     });
     if (error) throw mapEstornoError(error);
     return data;
+  }
+
+  // Caixa por período (049): trava, conferência e idempotência vivem nas RPCs.
+  async rpcCaixa(nome, args) {
+    const { data, error } = await this.supabase.rpc(nome, { p_empresa: this.empresaId, ...args });
+    if (error) throw mapCaixaRpcError(error);
+    return data;
+  }
+  async abrirCaixa({ unidadeId, contado, motivo, chave, actorId }) {
+    return this.rpcCaixa('caixa_abrir', { p_unidade: unidadeId, p_contado: contado, p_motivo: motivo, p_chave: chave, p_actor: actorId });
+  }
+  async conferirCaixa({ periodoId, contado, chave, actorId }) {
+    return this.rpcCaixa('caixa_conferir', { p_periodo: periodoId, p_contado: contado, p_chave: chave, p_actor: actorId });
+  }
+  async fecharCaixa({ periodoId, cicloId, contado, fica, destino, motivo, data, chave, actorId }) {
+    return this.rpcCaixa('caixa_fechar', { p_periodo: periodoId, p_contado: contado, p_fica: fica, p_destino: destino, p_motivo: motivo, p_data: data, p_chave: chave, p_actor: actorId, p_ciclo: cicloId });
+  }
+  async reabrirCaixa({ periodoId, motivo, chave, actorId }) {
+    return this.rpcCaixa('caixa_reabrir', { p_periodo: periodoId, p_motivo: motivo, p_chave: chave, p_actor: actorId });
+  }
+  async esperadoDoCaixa(periodoId) {
+    return this.rpcCaixa('caixa_periodo_esperado', { p_periodo: periodoId });
   }
 
   async loadCheckoutContext() {

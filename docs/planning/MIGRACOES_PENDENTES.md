@@ -26,7 +26,7 @@ Os números a partir da 048 são reserva; o definitivo sai no PR.
 | 9 | Autocadastro de salão | Sem desenho | Decidir se vai existir; conferir se exige SQL | D-144 |
 | 10 | `unidade_id` em disponibilidade e em `atendimento_criar`; rede de unidades | Direção aprovada, **bloqueado até a V1.5** | Contador, jurídico e autorização da V1.5 | D-073 |
 | 11 | Guarda do fechamento de caixa: efetivar ou cancelar uma tentativa | 048 preparada, ainda não aplicada | CI, auditoria, backup e autorização de promoção; rota e tela depois do #235 | `CAIXA_GUARDA_FECHAMENTO_DRAFT.md` (D-145) |
-| 12 | Caixa por período: abrir, conferir, fechar e reabrir | SQL em rascunho com prova local; desenho adotado pelo Owner em 28/12 | Autorização da migration e número; preservar a guarda do #236 para o legado e provar composição | `CAIXA_PERIODO_DRAFT.md` |
+| 12 | Caixa por período: abrir, conferir, fechar e reabrir | `049` preparada com servidor (D-155), ainda não aplicada | `048` aplicada e confirmada, telas, auditoria, backup real restaurado e autorização de promoção | `CAIXA_PERIODO_DRAFT.md` |
 
 Itens menores para avaliar junto, sem prioridade: chaves estrangeiras restantes sem índice, limite de tolerância
 do caixa por salão, taxa por número de parcelas, escala histórica e anamnese (dado de saúde: exige parecer jurídico).

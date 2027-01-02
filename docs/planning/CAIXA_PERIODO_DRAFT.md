@@ -1,6 +1,6 @@
 # Caixa por período: abrir, conferir, fechar e reabrir
 
-**DRAFT ONLY · 28/12/2026 · base `d03c067`.** Nenhuma migration foi criada e nada aqui autoriza SQL em produção. O número sai na promoção: `048` e `049` estão reservadas em [MIGRACOES_PENDENTES](MIGRACOES_PENDENTES.md).
+**Migration `049` preparada em 02/01/2027 (D-155), depois da `048`. Não aplicada.** O SQL numerado é igual aos blocos abaixo, e a prova confere. Nada aqui autoriza SQL em produção: o merge aplica (D-010) e pede sim próprio.
 
 O Owner adotou o desenho em 28/12 ("Adotar, recepção também abre"). O sim vale para o rascunho; migration e merge pedem outro.
 
@@ -33,23 +33,25 @@ Somar por horário erra: `now()` é o início da transação, então uma venda q
 - **Fechamento sem resposta:** o mesmo pedido devolve o mesmo resultado, mesmo após a janela de data ou outra abertura; pedido divergente com a mesma chave recebe `IDEMPOTENCY_MISMATCH` e um pedido novo para um caixa fechado recebe `CAIXA_JA_FECHADO`. A guarda por tentativa do #236 continua necessária para o fluxo legado; quando os dois rascunhos coexistem, a mesma chave não pode registrar cancelamento e fechamento/contagem. O período também funciona isoladamente. Em reversão, o período vazio deve sair antes da guarda; nenhum histórico pode ser removido para reverter.
 
 ## 4. Entrada em produção
-O banco só passa a exigir caixa aberto **depois da primeira abertura da empresa**. Até lá, tudo segue como hoje, e a migration pode entrar antes da API e do app. A API nova exige sempre; o banco protege a corrida.
+O banco só passa a exigir caixa aberto **depois da primeira abertura da empresa**. Até lá, tudo segue como hoje, e a migration pode entrar antes da API e do app. A API segue o banco e não exige antes: entre a publicação da API e a do app, ninguém teria onde abrir o caixa. Quem pede a primeira abertura é o app, pela situação `nunca_aberto`.
 
 1. Migration. 2. API, com `memoryBackend` igual. 3. App, com abrir caixa na mesma versão.
 
 Depois da primeira abertura, o app antigo não fecha caixa: recebe `CAIXA_FECHAR_POR_PERIODO`. Fechamento legado em curso segura a mesma trava compartilhada da venda até terminar; abertura em curso segura a trava exclusiva e o fechamento legado que esperou é recusado após o commit.
 
-## 5. Contrato da API (proposta, ainda sem código)
+## 5. Contrato da API (`routes/caixaPeriodo.js`)
 | Rota | Permissão | Observação |
 |---|---|---|
 | `GET /caixa/atual` | `caixa:conferir` | retorna `periodoId` e `cicloId` vigentes; sem o esperado para quem não tem `painel:financeiro` |
 | `POST /caixa/periodos` | `caixa:fechar` | abre |
 | `POST /caixa/periodos/:id/contagens` | `caixa:fechar` | confere sem fechar |
 | `POST /caixa/periodos/:id/fechamento` | `caixa:fechar` | exige `cicloId` capturado ao criar a intenção; `nao_bateu` e `precisa_motivo` saem sem valor para a recepção |
-| `POST /caixa/periodos/:id/reabertura` | `caixa:fechar` | motivo obrigatório; retorna `cicloId` |
-| `POST /caixa/ajustes/:id/desfazer` | `caixa:movimentar` | lançamento inverso, uma vez |
+| `POST /caixa/periodos/:id/reabertura` | `caixa:fechar` e `painel:financeiro` | exceção da gestão ([contrato gerencial](AUTORIZACAO_GERENCIAL_DRAFT.md)), sem PIN; motivo obrigatório; retorna `cicloId` |
+| `POST /caixa/ajustes/:id/desfazer` | `caixa:movimentar` | lançamento inverso, uma vez; sem `painel:financeiro`, só o próprio |
 
-O `cicloId` inicial é o ID do período; cada reabertura usa o ID de seu registro imutável, ordenado por sequência. O GET deriva o ciclo vigente da última reabertura ou do período inicial. A API/PWA preservam o identificador original no reenvio e nunca atribuem o ciclo atual a uma intenção antiga. Tentativa nova de ciclo anterior é recusada; replay registrado valida o pedido inteiro e devolve o desfecho existente. A API ainda não existe e não aceitará pedido sem ciclo.
+O pedido de fechar leva `data`, o dia que estava na tela. O servidor não recalcula: o reenvio depois da meia-noite precisa ser o mesmo pedido. Conferir sem fechar não diz à recepção se bateu, e depois de 3 tentativas cegas no ciclo só fecha com motivo (D-099).
+
+O `cicloId` inicial é o ID do período; cada reabertura usa o ID de seu registro imutável, ordenado por sequência. O GET deriva o ciclo vigente da última reabertura ou do período inicial. A API/PWA preservam o identificador original no reenvio e nunca atribuem o ciclo atual a uma intenção antiga. Tentativa nova de ciclo anterior é recusada; replay registrado valida o pedido inteiro e devolve o desfecho existente. A API recusa pedido sem ciclo.
 
 Nenhuma permissão nova: `caixa:fechar` já é de recepção e gestão.
 
@@ -472,7 +474,10 @@ commit;
 - Pagamento da equipe em dinheiro não baixa a gaveta. Até ligar os dois, a pessoa lança em Retirar.
 - Movimentos antigos ficam sem período e continuam só no relatório por dia.
 - O destino do dinheiro que sai é informado, não conferido.
-- `memoryBackend`, API, telas e E2E não foram feitos. **Produção não verificada.**
+- Telas e E2E não foram feitos. **Produção não verificada.**
+- O recibo não grava o ciclo da venda; correção de comanda paga (#344) ainda precisa disso.
 
 ## 8. Prova
-`TEST_DB=<banco com 001–047> node supabase/tests/prova_caixa_periodo_draft.mjs`: lê o SQL deste documento, aplica em clones descartáveis e roda o caminho feliz, as recusas, as corridas entre venda e fechamento e os controles negativos.
+Servidor: `node --test backend/tests/caixa-por-periodo-049-gate.test.js`.
+
+Banco: `TEST_DB=<banco com as migrations> node supabase/tests/prova_caixa_periodo_draft.mjs`: lê a `049`, confere que é igual a este documento, aplica em clones descartáveis e roda o caminho feliz, as recusas, as corridas entre venda e fechamento e os controles negativos.

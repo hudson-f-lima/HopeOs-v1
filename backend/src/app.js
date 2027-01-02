@@ -119,6 +119,7 @@ app.use('/api', adminRouter);
 app.use('/api', onboardingRouter);
 app.use('/api', estruturaRouter);
 app.use('/api', caixaRouter);
+app.use('/api', require('./routes/caixaPeriodo').caixaPeriodoRouter);
 app.use('/api', pilotoRouter);
 app.use('/api', relatoriosRouter);
 app.use('/api', financeiroOpsRouter);

@@ -764,4 +764,4 @@ router.get('/contas/equipe/corte', authorize('comissoes:pagar'), async (req, res
   } catch (err) { next(err); }
 });
 
-module.exports = { resolverEscopoUnidade, financeiroOpsRouter: router, resumoDoDia, recebimentosCarteiraDoPeriodo, fechamentoPublico, dataValida, resetRecusasCegas, MAX_RECUSAS_CEGAS };
+module.exports = { corpo, centavos, chave, texto, hoje, idempotente, gravar, resolverEscopoUnidade, financeiroOpsRouter: router, resumoDoDia, recebimentosCarteiraDoPeriodo, fechamentoPublico, dataValida, resetRecusasCegas, MAX_RECUSAS_CEGAS };
